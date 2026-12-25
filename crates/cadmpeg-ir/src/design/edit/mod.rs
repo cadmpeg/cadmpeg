@@ -307,9 +307,6 @@ fn findings(document: &CadIr) -> Result<Vec<Finding>, EditError> {
     validate(document).map(|report| report.findings)
 }
 
-/// The Error findings of `after` beyond those of `before`: for each rule
-/// and record, the findings past the count `before` holds. A finding that
-/// names no record counts under its rule alone. A Warning is never added.
 fn added_errors(before: &[Finding], after: &[Finding]) -> Vec<Finding> {
     let rule = |finding: &Finding| (finding.rule.clone(), finding.entity.clone());
     let mut held = std::collections::BTreeMap::<_, usize>::new();
@@ -345,9 +342,6 @@ impl Editor<'_> {
         &self.findings
     }
 
-    /// Applies an edit to a copy of the document, and keeps the copy only
-    /// where the edit succeeds and its result holds no Error finding that
-    /// the document did not hold.
     fn apply<T>(
         &mut self,
         edit: impl FnOnce(&mut CadIr) -> Result<T, EditError>,

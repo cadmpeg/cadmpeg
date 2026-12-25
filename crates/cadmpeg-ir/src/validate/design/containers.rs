@@ -144,8 +144,6 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
     }
 }
 
-/// An ordered container's rollback names one of its members, and its folders
-/// are runs of its members that nest or are disjoint.
 fn check_order(container: &Container, findings: &mut Vec<Finding>) {
     let Container::Ordered {
         id,

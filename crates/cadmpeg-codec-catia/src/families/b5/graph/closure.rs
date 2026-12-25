@@ -9,12 +9,8 @@ use crate::families::object_frames::{
     insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame,
 };
 
-/// The surface records that a set of faces names, with every geometry record
-/// that they reference.
 pub(in crate::families) struct SurfaceClosure {
-    /// Each requested tag and the surface that it names.
     pub(in crate::families) bindings: Vec<(u32, u32)>,
-    /// The frames of the records, in stream order.
     pub(in crate::families) bytes: Vec<u8>,
 }
 

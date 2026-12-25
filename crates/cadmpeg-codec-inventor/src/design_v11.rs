@@ -25,7 +25,6 @@ use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
 
-/// Why a resolved plane or frame is left out.
 const AXES_REFUSED: &str =
     "has axes that are not orthonormal within the angular tolerance of the document";
 
@@ -44,25 +43,20 @@ mod sketches;
 pub(crate) mod step_effects;
 mod sweep;
 
-/// The native records the parameters of a part project from.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ParameterRecords<'a> {
     pub(crate) parameters: &'a [crate::design::PmDcParameter],
     pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
 }
 
-/// Parameters, sketches, history nodes, and operations just read from the
-/// part's records.
 #[derive(Clone, Copy)]
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
-    /// The history nodes, and the operation records keyed by their record id.
     pub(crate) nodes: Nodes<'a>,
 }
 
 impl Reads<'static> {
-    /// Nothing read. A test that builds nothing passes this.
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
@@ -70,7 +64,6 @@ impl Reads<'static> {
     };
 }
 
-/// The feature and spatial-sketch inventories of one design segment.
 #[derive(Clone, Copy)]
 pub(crate) struct Inventories<'a> {
     pub(crate) features: &'a crate::feature::FeatureInventory,
@@ -176,7 +169,6 @@ pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
         .sum()
 }
 
-/// The members of an ordered container before its rollback.
 fn members_before_rollback<'a>(
     members: &'a [Member],
     rollback: Option<&Rollback>,
@@ -186,9 +178,6 @@ fn members_before_rollback<'a>(
         .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
 }
 
-/// Checks each part scope's states through the IR's checked state resolver:
-/// every current state and evaluation resolves, and the part owns every
-/// body of a current state's extent.
 pub(crate) fn validate_states(
     ir: &CadIr,
     limits: &cadmpeg_core::decode::ResourceLimits,
@@ -253,8 +242,6 @@ fn project_history(
     has_rules: bool,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    // A part without features, parameters, or sheet-metal rules has no
-    // design history, so it gets no scope or timeline.
     if reads.nodes.nodes.is_empty() && reads.parameters.is_empty() && !has_rules {
         return Ok(());
     }
@@ -390,7 +377,6 @@ fn project_history(
     Ok(())
 }
 
-/// A sketch without a stored history position belongs to an unordered group.
 fn unplaced_sketch(node: &Node) -> bool {
     matches!(node.kind, NodeKind::Sketch) && !node.placed
 }
@@ -407,7 +393,6 @@ fn place_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
-/// The ordered container that holds the position `at`.
 fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
     match at {
         Position::Start(id) => ir.design.containers.iter().find(|c| c.id() == id),
@@ -426,8 +411,6 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     ))
 }
 
-/// The native options that state the folder holding a work-geometry datum
-/// and its shown state.
 fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOptions {
     let mut options = match holder {
         WorkGeometryHolder::User => BTreeMap::new(),
@@ -449,8 +432,6 @@ fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOpti
     options
 }
 
-/// The construction inputs of a work item: a pick on each datum feature its
-/// label lists as the work geometry it is built from, with no determined role.
 fn work_inputs(
     ids: &[cadmpeg_ir::design::ids::FeatureId],
 ) -> Result<Vec<ConstructionInput>, CodecError> {
@@ -459,8 +440,6 @@ fn work_inputs(
         .collect()
 }
 
-/// A datum feature whose construction states its stored value, the work
-/// geometry its label lists as inputs, and its shown state.
 fn stored_datum(
     element: DatumElement,
     holder: WorkGeometryHolder,
@@ -474,10 +453,6 @@ fn stored_datum(
     }))
 }
 
-/// The operation of a history node that its own record states: a work plane,
-/// work axis, work point, or user coordinate system, or the native family of
-/// a record without read operands. A sketch takes its statement from the
-/// sketch read, and a feature with an operation record from that record.
 fn node_operation(
     node: &Node,
     nodes: Nodes<'_>,

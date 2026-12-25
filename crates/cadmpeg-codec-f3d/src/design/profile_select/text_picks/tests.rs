@@ -38,8 +38,6 @@ fn entity(name: &str, definition: SketchGeometry) -> SketchEntity {
     )
 }
 
-/// A plate from the origin to `(10, 5)` with a hole of radius 1 at
-/// `(8, 2.5)`, which bound two regions, and a text `content` on the plate.
 fn plate_with_text(content: &str, construction_text: bool) -> Vec<SketchEntity> {
     let mut entities: Vec<_> = [
         ("bottom", (0.0, 0.0), (10.0, 0.0)),

@@ -19,7 +19,6 @@ use crate::design::refs::Member;
 use crate::document::Design;
 use crate::CadIr;
 
-/// The id of every record of a design's arenas.
 pub(super) fn design_ids(design: &Design) -> Result<BTreeSet<String>, EditError> {
     let json = crate::hash::finite_json::to_json_value(design).map_err(malformed)?;
     let mut found = BTreeSet::new();
@@ -37,9 +36,6 @@ pub(super) fn design_ids(design: &Design) -> Result<BTreeSet<String>, EditError>
     Ok(found)
 }
 
-/// The one member `records` adds: the feature or container that no
-/// container of `records` holds. Every other record is one of its members,
-/// or is owned by one of them.
 fn new_member(records: &Design) -> Result<Member, EditError> {
     let refuse = |reason: String| Err(EditError::NotOneMember(reason));
     let others = [
@@ -158,8 +154,6 @@ fn new_member(records: &Design) -> Result<Member, EditError> {
 }
 
 impl CadIr {
-    /// The features whose states change with an edit at a member's position:
-    /// the features at or after it and every feature that depends on one.
     pub(super) fn features_after_edit(
         &self,
         history: &History,
@@ -175,8 +169,6 @@ impl CadIr {
             .features)
     }
 
-    /// [`Editor::insert_member`](super::Editor::insert_member) on the
-    /// document itself.
     pub(super) fn insert_member(
         &mut self,
         container: &ContainerId,

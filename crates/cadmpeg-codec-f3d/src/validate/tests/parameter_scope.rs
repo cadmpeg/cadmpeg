@@ -254,7 +254,6 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
                 && finding.entity.as_deref() == Some(assembly_id.as_str())
         }));
     };
-    // The kind code belongs to a rigid `As-built` scope.
     let mut invalid = native.clone();
     invalid.design_parameter_scopes[0]
         .assembly_alignment_mut()
@@ -500,7 +499,6 @@ fn offset_faces_counted_member_runs_validate() {
                 }
                 changed
             };
-            // A first-position distance needs the selected-face group second.
             assert_eq!(findings(&with_distance(301)).len(), 1);
             let mut distance_first = with_distance(301);
             distance_first
@@ -997,8 +995,6 @@ fn joint_origin_inline_frame_is_hosted_by_a_reference_member() {
             super::super::parameter_scopes::validate_parameter_scopes(ctx, findings).unwrap();
         })
     };
-    // The construction record follows the frame record and has no
-    // header entry of its own.
     let all = [91, host, 95];
     let valid = findings(native(60, 46, construction, &all));
     assert!(valid.is_empty(), "{valid:?}");

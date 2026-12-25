@@ -3,7 +3,6 @@
 
 use crate::layout::jt_document_header;
 
-/// An exact admitted JT version field; decoded numbers are not stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct JtVersionField(String);
 
@@ -64,7 +63,6 @@ impl JtVersionField {
     }
 }
 
-/// Decode a constructor-checked u16 token, including its optional plus sign.
 fn decimal(bytes: impl Iterator<Item = u8>) -> u16 {
     bytes
         .filter(|byte| *byte != b'+')

@@ -4,7 +4,6 @@ use crate::native::F3dNative;
 use crate::test_support::inline_mesh_fixture::f3d_with_inline_mesh;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 
-/// The findings on the inline meshes of a decoded design after `change`.
 fn findings(change: impl Fn(&mut F3dNative)) -> usize {
     let result = decode_full(&f3d_with_inline_mesh(1, None));
     crate::test_support::with_decode_context(|service| {

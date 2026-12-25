@@ -47,7 +47,6 @@ fn chamfer_stream() -> Vec<u8> {
     bytes
 }
 
-/// The point of the surface of record `index` at the stored parameters `uv`.
 fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
     let records = consolidated_records(bytes);
     let source = Source {
@@ -100,9 +99,6 @@ fn chamfer_requires_matching_result_kind_and_resolved_support_types() {
     assert_eq!(carrier_point(&unresolved, CHAMFER, CHAMFER_SITE), None);
 }
 
-/// The stored U of a cylinder is an arc length. A line at a constant height is
-/// an arc about the axis, and the sweep of it is a part of the cylinder. The
-/// sweep has the parameter of the line, also over a part of the line.
 #[test]
 fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
     let numbers = |values: &[f64]| {
@@ -112,20 +108,16 @@ fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
             .collect::<Vec<_>>()
     };
     let mut bytes = Vec::new();
-    // Record 0 sweeps the curve of record 1 along Z.
     let mut extrusion = vec![0x03];
     extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
     extrusion.extend([0x05, 0x05]);
     frame(&mut bytes, 0x2c, &extrusion);
-    // Record 1 is the curve of record 2 over `0..2`.
     let mut wrapper = vec![0x81, 0x03, 0x0f];
     wrapper.extend(numbers(&[0.0, 2.0]));
     frame(&mut bytes, 0x24, &wrapper);
-    // Record 2 is the line `V = 1` over `0..3` on the surface of record 3.
     let mut line = vec![0x03, 0x02, 0x00];
     line.extend(numbers(&[1.0, 0.0, 3.0]));
     frame(&mut bytes, 0x18, &line);
-    // Record 3 is a cylinder of radius 2 about Z.
     let mut cylinder = numbers(&[0.0, 0.0, 0.0]);
     cylinder.push(0);
     cylinder.extend(numbers(&[
@@ -143,26 +135,22 @@ fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
 #[test]
 fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
     let mut bytes = Vec::new();
-    // Record 0: b2 03 2c extrusion referencing wrapper 1.
-    let mut ext = vec![0x03]; // OwnedChild(0) -> record 1
+    let mut ext = vec![0x03];
     for value in [0.0_f64, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0] {
         ext.extend(value.to_le_bytes());
     }
     ext.extend([0x05, 0x05]);
     frame(&mut bytes, 0x2c, &ext);
-    // Record 1: b2 03 24 wrapper referencing pcurve 2 over [0, 1].
     let mut wrapper = vec![0x81, 0x03, 0x0f];
     wrapper.extend(0.0_f64.to_le_bytes());
     wrapper.extend(1.0_f64.to_le_bytes());
     frame(&mut bytes, 0x24, &wrapper);
-    // Record 2: b2 03 18 line pcurve referencing surface copy 3.
     let mut line = vec![0x03, 0x01, 0x00];
     for value in [0.0_f64, 0.0, 1.0] {
         line.extend(value.to_le_bytes());
     }
     frame(&mut bytes, 0x18, &line);
-    // Record 3: b2 03 3d surface copy referencing extrusion 0.
-    let mut copy = vec![0x0d]; // BackwardDistance(3) -> record 0
+    let mut copy = vec![0x0d];
     for value in [0.0_f64, 0.0, 1.0, 1.0] {
         copy.extend(value.to_le_bytes());
     }
@@ -202,7 +190,6 @@ fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
 fn sphere_bridge_matches_construction_radius_not_geometric_radius() {
     let sphere_bytes = |radius: f64, construction_radius: f64| {
         let mut bytes = Vec::new();
-        // Record 0: b2 03 2a sphere with distinct geometric and construction radii.
         let mut sphere = Vec::new();
         let chart_origin = construction_radius * (0.5 - std::f64::consts::PI);
         for value in [

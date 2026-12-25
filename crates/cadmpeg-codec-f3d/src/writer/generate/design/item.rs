@@ -32,11 +32,8 @@ use body_faces::BodyFaces;
 
 pub(super) mod body_faces;
 
-/// The smallest linear tolerance the faces are checked with, in mm: the
-/// decoder's linear resolution.
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 
-/// What the design writes for the scope's geometry features.
 #[derive(Debug)]
 pub(super) enum Decision<'a> {
     /// The scope holds no typed sketch-driven feature among its geometry
@@ -57,9 +54,6 @@ pub(super) enum Decision<'a> {
 }
 
 impl<'a> Decision<'a> {
-    /// The reason the Base Feature holds `feature`, where the decision
-    /// names it: the decided feature, or the later feature that causes the
-    /// decision.
     pub(super) fn reason(&self, feature: &FeatureId) -> Option<String> {
         let Self::BaseFeature {
             feature: decided,
@@ -79,7 +73,6 @@ impl<'a> Decision<'a> {
         }
     }
 
-    /// The written geometry items, in timeline order.
     pub(super) fn items(&self) -> &[Item<'a>] {
         match self {
             Self::Items(items) => items,
@@ -88,8 +81,6 @@ impl<'a> Decision<'a> {
     }
 }
 
-/// The sketch-driven feature the design writes as a timeline item in place
-/// of the Base Feature.
 #[derive(Debug)]
 pub(super) enum Item<'a> {
     Extrude(Box<ExtrudePlan<'a>>),
@@ -104,7 +95,6 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// The feature-family name of the item.
     pub(super) fn family(&self) -> &'static str {
         match self {
             Self::Extrude(_) => super::roster::extrude::FAMILY,
@@ -112,7 +102,6 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// The number of `Sketch` items before it in the timeline.
     pub(super) fn after(&self) -> usize {
         match self {
             Self::Extrude(plan) => plan.after,
@@ -120,7 +109,6 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// The body of its state; `None` for a rolled-back item.
     pub(super) fn body(&self) -> Option<&'a BodyId> {
         match self {
             Self::Extrude(plan) => plan.result.as_ref().map(|result| result.body),
@@ -128,7 +116,6 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// Whether the result's generated name group carries a structured name.
     pub(super) fn writes_name(
         &self,
         entity: &EntityRef,
@@ -195,7 +182,6 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// The parameters the item owns, in owner-local order.
     pub(super) fn owned(&self) -> Vec<&OwnedParameter> {
         match self {
             Self::Extrude(plan) => vec![&plan.along, &plan.taper],
@@ -203,14 +189,11 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// The source ordinal after the item's parameters, which take the
-    /// ordinals from `ordinal`.
     pub(super) fn next_ordinal(&self, ordinal: u32) -> Option<u32> {
         ordinal.checked_add(u32::try_from(self.owned().len()).ok()?)
     }
 }
 
-/// The feature's typed operation the writer can write as an item.
 #[derive(Clone, Copy)]
 enum Typed<'a> {
     Extrude(&'a Extrude),
@@ -218,8 +201,6 @@ enum Typed<'a> {
 }
 
 impl Typed<'_> {
-    /// Whether the operation states a new body: it leaves the bodies of
-    /// the state before it unchanged.
     fn makes_new_body(self) -> bool {
         let output = match self {
             Self::Extrude(extrude) => &extrude.output,
@@ -253,10 +234,6 @@ fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     }
 }
 
-/// Whether the writer can write `feature` with its state as a geometry
-/// item of a run: a family it writes as an item that makes a new body, or
-/// any such family where the feature is the run's `first` stateful feature.
-/// `Err` names why it cannot.
 pub(super) fn carries(
     target: &CadIr,
     feature: &FeatureId,
@@ -270,11 +247,7 @@ pub(super) fn carries(
     }
 }
 
-/// Why a geometry feature is not written with its state where the writer
-/// writes no item of its family.
 const OTHER_FAMILY: &str = "the writer writes no item of its family with its state";
-/// Why a geometry feature after the first is not written with its state
-/// where it changes a body of the state before it.
 const CHANGES_AN_EARLIER_BODY: &str = "it changes a body of the state before it, and f3d-open-items.md DR-1054 leaves open the record changes of such a state";
 
 /// The features the geometry item is chosen from: the scope's features in
@@ -283,7 +256,6 @@ const CHANGES_AN_EARLIER_BODY: &str = "it changes a body of the state before it,
 #[derive(Clone, Copy)]
 pub(super) struct Run<'a, 'p> {
     pub(super) features: &'p [&'a FeatureId],
-    /// Whether features follow the run in the timeline, rolled back.
     pub(super) ends: bool,
 }
 
@@ -443,8 +415,6 @@ pub(super) fn rolled_back<'a>(
     family_plan(&rows, operation, parameters, ordinal)
 }
 
-/// The rows of the feature's family. A failed plan leaves `parameters` as
-/// it was.
 fn family_plan<'a>(
     rows: &Rows<'a, '_>,
     operation: Typed<'a>,
@@ -459,7 +429,6 @@ fn family_plan<'a>(
     }
 }
 
-/// What the shared rows read.
 pub(super) struct Rows<'a, 'p> {
     pub(super) target: &'a CadIr,
     body_faces: &'p OnceCell<BodyFaces<'a>>,
@@ -471,8 +440,6 @@ pub(super) struct Rows<'a, 'p> {
     position: usize,
     /// Whether rolled-back features follow `features` in the timeline.
     ends: bool,
-    /// Whether the feature itself follows the timeline marker: the rows of
-    /// its state do not apply.
     pub(super) rolled_back: bool,
     /// The body of its state, which [`Rows::state`] holds; `None` for a
     /// rolled-back feature.
@@ -481,35 +448,21 @@ pub(super) struct Rows<'a, 'p> {
     items_before: usize,
 }
 
-/// What the shared rows establish of a sketch-driven feature.
 pub(super) struct Profiled<'a, 'p> {
-    /// The body of its state; `None` for a rolled-back feature.
     pub(super) body: Option<&'a BodyId>,
-    /// The position of its sketch in [`SketchPlan::items`].
     pub(super) sketch: usize,
     pub(super) planned: &'p PlannedSketch<'a>,
-    /// The number of `Sketch` items before it in the timeline.
     pub(super) after: usize,
-    /// The persistent identities that the timeline items before it own:
-    /// one for each `Sketch` item and each `WorkPlane` item before them, two
-    /// for each geometry item.
     pub(super) preceding: usize,
-    /// The profile region. Its loops are in stored order: the exterior loop
-    /// in ring order from the curve of side token `3`, then the holes.
     pub(super) region: ProfileRegion,
-    /// The linear tolerance, in mm.
     pub(super) linear: f64,
 }
 
 impl<'a, 'p> Rows<'a, 'p> {
-    /// The faces and edges of the design's bodies, indexed on first use.
     pub(super) fn body_faces(&self) -> &'p BodyFaces<'a> {
         self.body_faces.get_or_init(|| BodyFaces::new(self.target))
     }
 
-    /// The shared rows of the profile in order; the first that fails names
-    /// the reason: the profile `selection` is one region of one written
-    /// sketch before the feature, on an origin plane and not mirrored.
     pub(super) fn profiled(
         &self,
         selection: &ProfileRef,
@@ -560,12 +513,6 @@ impl<'a, 'p> Rows<'a, 'p> {
         })
     }
 
-    /// The bodies of the state of the run's `items` geometry items, in the
-    /// design's body order, where the feature is the last of them; the
-    /// first row that fails names the reason: the design holds one body
-    /// for each item, the timeline is rolled to its end, and the current
-    /// state is the result of the feature. A current state after the
-    /// timeline marker fails first.
     fn state(&self, items: usize) -> Result<Vec<&'a BodyId>, &'static str> {
         const AFTER_THE_MARKER: &str = "the current state stands after the timeline marker, and the writer writes no evaluation of the document as the state at the marker";
         if let [state] = self.scope.current.as_slice() {
@@ -624,8 +571,6 @@ impl<'a, 'p> Rows<'a, 'p> {
         }
     }
 
-    /// The current state is the state after the feature or a later member
-    /// of the run, and holds the design's `bodies`.
     fn current(&self, bodies: &[cadmpeg_ir::topology::Body]) -> Result<(), &'static str> {
         const NOT_ITS_RESULT: &str = "the current state is not its result";
         let positions = self.features[self.position..]
@@ -647,16 +592,11 @@ impl<'a, 'p> Rows<'a, 'p> {
         Ok(())
     }
 
-    /// The profile is one written sketch before the feature. Returns its
-    /// position in the plan and the number of written sketches before the
-    /// feature.
     fn sketch(&self, selection: &ProfileRef) -> Result<(usize, usize), &'static str> {
         let sketch = selection
             .sketch(&self.target.design.sketch_entities)
             .ok_or(SKETCH_NOT_WRITTEN)?;
         let items = &self.sketches.items;
-        // The item of a sketch that a feature keeps stands just before the
-        // feature's own.
         let after = items
             .iter()
             .take_while(|item| {
@@ -692,12 +632,8 @@ pub(super) fn unwritten_inputs(feature: &Feature) -> Vec<String> {
         .collect()
 }
 
-/// Why the writer writes no item of a feature whose profile is not on one
-/// written sketch.
 pub(super) const SKETCH_NOT_WRITTEN: &str = "its sketch is not written";
 
-/// The sketch the profile of `feature` lies on, where the writer writes
-/// items of its family.
 pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<&'a SketchId> {
     let selection = match typed(target, feature)? {
         Typed::Extrude(extrude) => &extrude.profile,
@@ -706,8 +642,6 @@ pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Opti
     selection.sketch(&target.design.sketch_entities)
 }
 
-/// Whether the state at `at` stands after every feature of `run`: after a
-/// feature outside the run, or after a timeline.
 pub(super) fn after_the_run(at: &Position, run: &[&FeatureId]) -> bool {
     match at {
         Position::After(Member::Feature(at)) => !run.contains(&at),
@@ -716,7 +650,6 @@ pub(super) fn after_the_run(at: &Position, run: &[&FeatureId]) -> bool {
     }
 }
 
-/// One new solid; the one-body row leaves no body for a join to act on.
 pub(super) fn new_solid(output: &SolidOutput) -> Result<(), &'static str> {
     let new = matches!(
         output.boolean,

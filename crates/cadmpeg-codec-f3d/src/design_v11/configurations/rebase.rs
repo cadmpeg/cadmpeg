@@ -19,17 +19,12 @@ use cadmpeg_ir::units::Tolerances;
 use super::{agree, chain, evaluated_and_held, evaluations, resolved, spelled};
 use crate::design::configurations::{CellValue, OwnParameter};
 
-/// A document whose parameters hold, as their own, the values that the
-/// active configuration of their scope resolves.
 pub(crate) struct Rebased {
     pub(crate) ir: CadIr,
-    /// The text and the value of each parameter that takes the active
-    /// configuration's.
     pub(crate) parameters: BTreeMap<ParameterId, Own>,
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// A parameter's own Fusion text, where it changes, and its own value.
 #[derive(Debug, Clone)]
 pub(crate) struct Own {
     expression: Option<String>,
@@ -37,8 +32,6 @@ pub(crate) struct Own {
 }
 
 impl Rebased {
-    /// Write each rebased parameter's own expression and value into
-    /// `parameters`.
     pub(crate) fn apply(&self, parameters: &mut BTreeMap<ParameterId, OwnParameter>) {
         for (id, own) in &self.parameters {
             let Some(parameter) = parameters.get_mut(id) else {
@@ -52,7 +45,6 @@ impl Rebased {
     }
 }
 
-/// One parameter that takes the active configuration's expression or value.
 struct Taken<'a> {
     id: &'a ParameterId,
     /// The expression the active configuration gives it, where that is
@@ -62,19 +54,6 @@ struct Taken<'a> {
     own: Own,
 }
 
-/// `ir` with each parameter that the active configuration of its scope
-/// resolves otherwise than its own taking that configuration's expression
-/// and value as its own; `None` where no parameter does.
-///
-/// The active configuration's own override of such a parameter is removed.
-/// A configuration that does not inherit from the active one, and resolves
-/// the parameter to its own expression, states its previous value as an
-/// override: its own value where nothing it inherits states one, and the
-/// previous expression with the value of the override it inherits where
-/// that override states no expression. A parameter whose expression has no
-/// Fusion text, or whose value is of another kind, keeps its own. The
-/// losses name each parameter whose previous own value no configuration
-/// resolves.
 pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
     let design = &ir.design;
     let records = design
@@ -209,13 +188,6 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
     })
 }
 
-/// `ir` with each feature that the active configuration of its scope
-/// suppresses or defines otherwise than the base taking that state as its
-/// own; `None` where no feature does.
-///
-/// The active configuration's own override of such a state is removed. A
-/// configuration that does not inherit from the active one, and inherits no
-/// override of the state, states the previous one.
 pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
     let design = &ir.design;
     let mut out = None::<CadIr>;
@@ -350,11 +322,6 @@ fn held<'a>(
     held
 }
 
-/// The parameters of `scoped` whose expression or value in the
-/// configuration that resolves `stated` differs from their own, with their
-/// Fusion text and value there: each that `stated` names, where it has
-/// Fusion text and a value of its kind, and then each other one whose
-/// expression evaluates otherwise once those take their values.
 fn taken<'a>(
     overrides: &Overrides,
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,

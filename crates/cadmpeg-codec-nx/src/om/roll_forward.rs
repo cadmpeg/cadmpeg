@@ -5,7 +5,6 @@ use super::discriminators::OperationStatePairTag;
 use super::state_group::{OperationStateGroupCount, OperationStateGroupOpener, StateGroupMembers};
 use super::state_index::{OperationStateIndex, StateIndexToken};
 
-/// One row in an `m_rollForwardStates` group table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupRow {
     /// `4a object_index position ff` list member. The common position is a
@@ -28,7 +27,6 @@ pub(crate) enum OperationStateGroupRow {
     },
 }
 
-/// One counted group whose row positions follow from its header and tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationStateGroup<O = usize> {
     offset: O,
@@ -216,7 +214,6 @@ pub(super) fn operation_state_group_at(
     })
 }
 
-/// A nonempty contiguous group sequence with its exact boundary suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationStateGroupTable {
     groups: cadmpeg_core::nonempty::NonEmpty<OperationStateGroup>,

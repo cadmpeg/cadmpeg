@@ -6,7 +6,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// A right-handed orthonormal frame in model millimetres.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Frame {
     pub(super) origin: Point3,
@@ -16,8 +15,6 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    /// The frame of a decoded placement: its location, its axis as z, and
-    /// its reference direction as x.
     pub(super) fn from_placement(
         (origin, axis, reference): (FinitePoint3, UnitVector3, UnitVector3),
     ) -> Self {
@@ -31,8 +28,6 @@ impl Frame {
         }
     }
 
-    /// The frame at `origin` whose z axis is `axis`, with an x axis chosen
-    /// perpendicular to it.
     pub(super) fn about(origin: Point3, axis: Vector3) -> Option<Self> {
         let axis = UnitVector3::normalized(axis)?;
         let z = *axis.as_raw();
@@ -45,7 +40,6 @@ impl Frame {
         })
     }
 
-    /// The model point at frame coordinates `(x, y, z)`.
     pub(super) fn point(&self, x: f64, y: f64, z: f64) -> Point3 {
         self.origin
             .translated(self.x, x)
@@ -53,7 +47,6 @@ impl Frame {
             .translated(self.z, z)
     }
 
-    /// The frame moved by `distance` along its own z axis.
     pub(super) fn shifted(&self, distance: f64) -> Self {
         Self {
             origin: self.origin.translated(self.z, distance),
@@ -62,7 +55,6 @@ impl Frame {
     }
 }
 
-/// `vector` scaled to unit length, or `None` for a zero or non-finite one.
 pub(super) fn unit(vector: Vector3) -> Option<Vector3> {
     vector.unit().filter(Vector3::is_finite)
 }

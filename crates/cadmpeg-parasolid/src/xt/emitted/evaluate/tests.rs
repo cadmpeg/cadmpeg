@@ -9,8 +9,6 @@ fn a_surface_foot_converges_far_from_the_origin() {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
-    // A cylinder of radius 2 about the z axis through (5000, 5000, 5000);
-    // the point 3 mm from the axis along x has its foot 2 mm from it.
     let origin = Point3::new(5000.0, 5000.0, 5000.0);
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -34,8 +32,6 @@ fn a_surface_foot_converges_with_large_parameters() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Vector3;
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
-    // Supports whose origins lie far along their own extent reach a
-    // point near the model origin through parameters near 6e5.
     let length = 14.0_f64.sqrt();
     let axis = Vector3::new(1.0 / length, 2.0 / length, 3.0 / length);
     let reference = Vector3::new(2.0 / 5.0_f64.sqrt(), -1.0 / 5.0_f64.sqrt(), 0.0);
@@ -103,10 +99,6 @@ fn a_surface_foot_converges_on_a_torus_with_a_reversed_parameter_frame() {
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
-    // A spindle torus about the x axis, major radius 18 and minor radius
-    // 53, whose source states its major radius negative. Its tube circle in
-    // the half-plane z > 0 has its centre at (0, 0, 18); the point lies on
-    // the line from that centre at 49 from it.
     let standard = TorusSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),

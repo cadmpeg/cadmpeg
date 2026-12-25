@@ -78,8 +78,6 @@ pub(in crate::design_v11) fn project(
                 .collect::<Vec<_>>()
         });
 
-    // Evaluation is used only to compare configuration samples; it is never
-    // installed as a source-stored base cache.
     let base_evaluated = samples.get(&active).map(|observed| {
         formulas.settle(|position, evaluated| {
             let parameter = &parameters[position];

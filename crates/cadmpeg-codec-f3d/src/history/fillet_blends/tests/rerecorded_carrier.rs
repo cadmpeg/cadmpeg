@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// Face 12 persists in the fillet output of `output()` on surface 212 in place
-/// of surface 112, as a plane through `origin` with `normal`; the input holds
-/// surface 112 as the plane x = 0.
 fn recarried(origin: Point3, normal: Vector3) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut before = input(z());
     plane(&mut before, 112, Point3::new(0.0, 0.0, 0.0), x());

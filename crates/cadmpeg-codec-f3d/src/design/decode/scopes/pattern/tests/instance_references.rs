@@ -4,12 +4,9 @@
 use super::{distribution_inputs, distribution_payload, push_marked_reference};
 use crate::test_support::indexed_header;
 
-/// Record index of the first instance record.
 const FIRST_INSTANCE: u32 = 200;
-/// Record index of `distribution_payload`.
 const PAYLOAD: u32 = 77;
 
-/// `distribution_payload` with its first `count` instance references.
 pub(super) fn payload_with_references(count: u32, distance_type: u8) -> Vec<u8> {
     const COUNT_AT: usize = 195;
     const REFERENCE_LEN: usize = 11;
@@ -22,7 +19,6 @@ pub(super) fn payload_with_references(count: u32, distance_type: u8) -> Vec<u8> 
     bytes
 }
 
-/// The keys of the 5 by 3 grid without the seed.
 fn keys_without_seed() -> Vec<u32> {
     (0..3)
         .flat_map(|v| (0..5).map(move |u| (u + v + 1) * (u + v + 2) / 2 - v))
@@ -30,7 +26,6 @@ fn keys_without_seed() -> Vec<u32> {
         .collect()
 }
 
-/// A payload that references one instance record for each of `keys`.
 fn payload_with_instances(keys: &[u32], payload: u32) -> Vec<u8> {
     let mut bytes = payload_with_references(u32::try_from(keys.len()).unwrap(), 1);
     for (record_index, key) in (FIRST_INSTANCE..).zip(keys) {
@@ -62,8 +57,6 @@ fn a_payload_can_omit_the_reference_of_the_seed_instance() {
     let distribution = parse(&bytes).expect("a payload without the seed reference");
     assert!(distribution.total_extent.value);
 
-    // The seed, a repeated key, a position past direction one's count, a
-    // position past direction two's count, and key zero.
     for key in [1, keys[1], 21, 7, 0] {
         let mut other = keys.clone();
         other[0] = key;
@@ -74,7 +67,6 @@ fn a_payload_can_omit_the_reference_of_the_seed_instance() {
     }
     assert!(parse(&payload_with_instances(&keys[1..], PAYLOAD)).is_none());
     assert!(parse(&payload_with_instances(&keys, PAYLOAD + 1)).is_none());
-    // No instance record states the keys.
     assert!(parse(&payload_with_references(14, 1)).is_none());
 
     let last_record = bytes.len() - 11 - 36;

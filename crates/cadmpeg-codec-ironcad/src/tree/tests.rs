@@ -108,8 +108,6 @@ fn trailing_bytes_shorter_than_an_item_are_rejected() {
     assert!(read(View::over_retained(&payload)).is_err());
 }
 
-/// A part pair: a child node that holds a feature record, then the result
-/// record.
 fn pair(result: &[u8]) -> [Vec<u8>; 2] {
     [
         node(&[node(&[node(&[])]), record(ACIS, b"feature")]),

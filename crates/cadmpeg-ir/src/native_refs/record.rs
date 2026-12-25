@@ -5,7 +5,6 @@
 use serde::de::value::Error;
 use serde::ser::{self, Serialize};
 
-/// The key under which a record states the native record it projects.
 const NATIVE_REF: &str = "native_ref";
 
 /// Calls `found` with each text value that `value` states under a field or
@@ -24,14 +23,11 @@ pub(crate) fn of_record<T: Serialize + ?Sized>(
     })
 }
 
-/// A serializer of one value, which a `native_ref` key holds where `keyed`
-/// is set.
 struct Walker<'a, 'f> {
     found: &'a mut (dyn FnMut(&str) + 'f),
     keyed: bool,
 }
 
-/// A serializer of the members of one compound value.
 struct Members<'a, 'f> {
     found: &'a mut (dyn FnMut(&str) + 'f),
     /// Whether the key of the map entry whose value comes next is
@@ -214,7 +210,6 @@ impl<'a, 'f> ser::Serializer for Walker<'a, 'f> {
 }
 
 impl Members<'_, '_> {
-    /// Reads `value`, which the key `key` holds where there is one.
     fn member<T: Serialize + ?Sized>(&mut self, key: Option<&str>, value: &T) -> Result<(), Error> {
         value.serialize(Walker {
             found: &mut *self.found,

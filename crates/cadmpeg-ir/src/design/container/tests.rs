@@ -11,8 +11,6 @@ fn feature(name: &str) -> Member {
     Member::Feature(FeatureId::mint(format!("test:model:feature#{name}")).unwrap())
 }
 
-/// A timeline of a nested container, the feature `a`, a second nested
-/// container, and the feature `b`.
 fn timeline(rollback: Option<Rollback>) -> Container {
     Container::Ordered {
         id: container_id("timeline"),

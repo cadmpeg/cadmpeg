@@ -579,7 +579,6 @@ fn a_binding_that_no_parameter_holds_or_reads_is_named() {
             .map(|note| note.message.clone())
             .collect::<Vec<_>>()
     };
-    // Two objects have the label `Twins`, so the label names neither.
     let dropped = messages(crate::loss::FreecadLossCode::ParameterDependencyDropped);
     assert!(
         matches!(dropped.as_slice(), [message] if message.contains("Box:Width")
@@ -594,9 +593,6 @@ fn a_binding_that_no_parameter_holds_or_reads_is_named() {
     );
 }
 
-/// A path names the parameter of an object by its name, by its label, and
-/// through a link of another object, and a path that goes on to `Value` names
-/// the number of a quantity in millimetres.
 #[test]
 fn a_binding_reads_a_parameter_by_label_through_a_link_and_as_a_number() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -652,8 +648,6 @@ fn a_binding_reads_a_parameter_by_label_through_a_link_and_as_a_number() {
     }
 }
 
-/// Both paths of one constraint bind the same text, or two texts whose order
-/// no stored file shows.
 #[test]
 fn index_and_name_bindings_of_one_constraint_agree_or_conflict() {
     for (indexed, named, text) in [("6 mm * 2", "6 mm * 2", "6"), ("6 mm * 2", "7 mm", "12")] {

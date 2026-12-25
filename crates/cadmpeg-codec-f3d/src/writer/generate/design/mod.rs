@@ -85,34 +85,24 @@ use item::{Decision, Item, Run};
 use parameters::ParameterPlan;
 use sketch::SketchPlan;
 
-/// The smallest linear tolerance a dimension is checked with, in mm: the
-/// decoder's linear resolution.
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 
 #[cfg(test)]
 thread_local! {
-    /// The number of next attempts that write the design scope on this
-    /// thread and fail in the design module.
     static FAIL_NEXT_PLAN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Makes each plan on this thread fail where its fallback ends the
-    /// history-true run at a feature.
     static FAIL_ENDED_PLANS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes a `Sketch` item on this thread
-    /// fail in the sketch records.
     static FAIL_NEXT_SKETCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The failure [`FAIL_NEXT_SKETCHES`] requests, once.
 #[cfg(test)]
 fn requested_sketch_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_SKETCHES
@@ -124,12 +114,9 @@ fn requested_sketch_failure() -> Option<cadmpeg_core::CodecError> {
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes a construction plane on this
-    /// thread fail in the plane records.
     static FAIL_NEXT_PLANES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The failure [`FAIL_NEXT_PLANES`] requests, once.
 #[cfg(test)]
 fn requested_plane_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_PLANES.with(|fail| fail.replace(false)).then(|| {
@@ -139,12 +126,9 @@ fn requested_plane_failure() -> Option<cadmpeg_core::CodecError> {
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes a sketch dimension on this thread
-    /// fail in the dimension records.
     static FAIL_NEXT_DIMENSIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The failure [`FAIL_NEXT_DIMENSIONS`] requests, once.
 #[cfg(test)]
 fn requested_dimension_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_DIMENSIONS
@@ -158,23 +142,15 @@ fn requested_dimension_failure() -> Option<cadmpeg_core::CodecError> {
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes the history of a geometry item on
-    /// this thread find the last item's result body unwritten.
     static HIDE_NEXT_RESULT_BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The identities whose records fail to write in every attempt on this
-    /// thread: a feature, plane or constraint; `rolled {feature}` for the
-    /// rolled-back item of a feature; `body of {feature}` and
-    /// `rolled body of {feature}` for the bodies of its item in either form.
     static FAIL_RECORDS: std::cell::RefCell<BTreeSet<String>> =
         const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 
-/// `written` without the result body of the last of `items` where
-/// [`HIDE_NEXT_RESULT_BODY`] requests it, once.
 #[cfg(test)]
 fn hide_requested_body<'a>(written: Vec<&'a BodyId>, items: &[Item<'_>]) -> Vec<&'a BodyId> {
     let Some(hidden) = items.last().and_then(Item::body) else {
@@ -186,7 +162,6 @@ fn hide_requested_body<'a>(written: Vec<&'a BodyId>, items: &[Item<'_>]) -> Vec<
     written.into_iter().filter(|body| *body != hidden).collect()
 }
 
-/// The failure [`FAIL_RECORDS`] requests for the records of `id`.
 #[cfg(test)]
 fn requested_record_failure(id: &impl std::fmt::Display) -> Option<cadmpeg_core::CodecError> {
     let id = id.to_string();
@@ -199,7 +174,6 @@ fn requested_record_failure(id: &impl std::fmt::Display) -> Option<cadmpeg_core:
         })
 }
 
-/// The failure [`FAIL_NEXT_PLAN`] requests, once per requested attempt.
 #[cfg(test)]
 pub(super) fn requested_test_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_PLAN.with(|fail| {
@@ -211,8 +185,6 @@ pub(super) fn requested_test_failure() -> Option<cadmpeg_core::CodecError> {
     })
 }
 
-/// The design arenas where the design is dropped: [`dropped_records`]
-/// charges each of their records.
 pub(super) const DROPPED: DesignArenaDispositions = DesignArenaDispositions {
     scopes: ArenaDisposition::Dropped,
     containers: ArenaDisposition::Dropped,
@@ -222,8 +194,6 @@ pub(super) const DROPPED: DesignArenaDispositions = DesignArenaDispositions {
     ..DesignArenaDispositions::uniform(ArenaDisposition::Omitted)
 };
 
-/// A part of the design scope's form the writer drops after a failure with
-/// it, in the order it drops them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Part {
     /// The sketch dimensions: their parameters stay user parameters.
@@ -240,7 +210,6 @@ impl Part {
     const ORDER: [Self; 4] = [Self::Dimensions, Self::Item, Self::Planes, Self::Sketches];
 }
 
-/// The records a failure to write the design scope names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Culprit {
     /// The records of the geometry item of `feature`, rolled back after the
@@ -259,8 +228,6 @@ pub(super) enum Culprit {
     History(Option<FeatureId>),
 }
 
-/// A failure to write the records of the design scope, and the records it
-/// names where the writer can drop them alone.
 #[derive(Debug)]
 pub(super) struct RecordFailure {
     pub(super) error: CodecError,
@@ -268,7 +235,6 @@ pub(super) struct RecordFailure {
 }
 
 impl RecordFailure {
-    /// The failure, naming `culprit` where it names no records yet.
     pub(super) fn or_named(self, culprit: impl FnOnce() -> Culprit) -> Self {
         Self {
             culprit: self.culprit.or_else(|| Some(culprit())),
@@ -286,8 +252,6 @@ impl From<CodecError> for RecordFailure {
     }
 }
 
-/// The parts and records the writer has dropped, each with the failure that
-/// dropped it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Fallback {
     dropped: Vec<(Part, String)>,
@@ -307,9 +271,6 @@ pub(super) struct Fallback {
     dimensions: BTreeMap<SketchConstraintId, String>,
 }
 
-/// What failed where the geometry items written with their states are
-/// dropped. The rolled-back items commit no state and do not need them, so
-/// the writer still writes those.
 #[derive(Clone, Debug)]
 enum ItemFault {
     /// The ASM history, with the feature whose state the failure concerns
@@ -320,7 +281,6 @@ enum ItemFault {
 }
 
 impl Fallback {
-    /// Why `part` is dropped.
     fn reason(&self, part: Part) -> Option<&str> {
         self.dropped
             .iter()
@@ -328,13 +288,10 @@ impl Fallback {
             .map(|(_, reason)| reason.as_str())
     }
 
-    /// Whether the geometry items written with their states are dropped.
     pub(super) fn drops_items(&self) -> bool {
         self.reason(Part::Item).is_some()
     }
 
-    /// Why the geometry items are dropped, and the feature the failure
-    /// concerns where it names one.
     fn item_failure(&self) -> Option<(String, Option<&FeatureId>)> {
         let reason = self.reason(Part::Item)?;
         Some(match &self.fault {
@@ -344,22 +301,16 @@ impl Fallback {
         })
     }
 
-    /// Whether the writer writes no rolled-back item: the geometry items
-    /// are dropped for a failure that names no records.
     fn drops_rolled_items(&self) -> bool {
         self.reason(Part::Item).is_some() && self.fault.is_none()
     }
 
-    /// Why the writer writes no rolled-back item for `feature`, where its
-    /// records failed.
     fn rolled_failure(&self, feature: &FeatureId) -> Option<String> {
         self.rolled
             .get(feature)
             .map(|reason| records_reason(reason))
     }
 
-    /// Drop the records `culprit` names for `reason`. Returns whether the
-    /// writer had not dropped them yet.
     pub(super) fn drop_records(
         &mut self,
         target: &CadIr,
@@ -457,8 +408,6 @@ impl Fallback {
         at < end && newly(&mut self.ends, feature, reason)
     }
 
-    /// Drop the geometry items written with their states for `reason`, a
-    /// failure of `fault`. Returns whether they were dropped.
     fn drop_items(
         &mut self,
         target: &CadIr,
@@ -473,9 +422,6 @@ impl Fallback {
         dropped
     }
 
-    /// Drop the first part in [`Part::ORDER`] not yet dropped that the
-    /// design of `target` in the form `missing_states` writes, for `reason`.
-    /// Returns whether a part was dropped.
     pub(super) fn drop_next(
         &mut self,
         target: &CadIr,
@@ -487,9 +433,6 @@ impl Fallback {
             .any(|part| self.drop_part(target, missing_states, part, reason))
     }
 
-    /// Drop `part` for `reason` where it is not yet dropped and the design
-    /// of `target` in the form `missing_states` writes it. Returns whether
-    /// it was dropped.
     fn drop_part(
         &mut self,
         target: &CadIr,
@@ -516,7 +459,6 @@ impl Fallback {
     }
 }
 
-/// What the writer writes of the root definition's design scope.
 pub(super) struct NeutralDesign<'a> {
     parameters: ParameterPlan,
     sketches: SketchPlan<'a>,
@@ -550,10 +492,6 @@ pub(super) struct NeutralDesign<'a> {
     losses: Vec<LossNote>,
 }
 
-/// The plan for the root definition's design scope in the form
-/// `missing_states`; `None` when the document holds none. Each part
-/// `fallback` drops is written in its fallback form and charged with the
-/// failure that dropped it.
 pub(super) fn plan<'a>(
     target: &'a CadIr,
     missing_states: MissingStateForm,
@@ -610,8 +548,6 @@ pub(super) fn plan_with_expressions<'a>(
     }
     let mut rolled = features.len();
     let mut body_less = None;
-    // The feature the timeline marker stands before where the writer cannot
-    // write it with its state, and why.
     let mut cause = None;
     let item = if target.geometry.bodies.is_empty() {
         Decision::None
@@ -702,8 +638,6 @@ pub(super) fn plan_with_expressions<'a>(
                     && !sketches.planes.iter().any(|plane| plane.first == marker)
             }),
     });
-    // Why the writer writes `feature` without its state: the reason the run
-    // holds no body, or the reason the marker stands before it.
     let unstated = |feature: &FeatureId| {
         body_less
             .as_ref()
@@ -891,10 +825,6 @@ pub(super) fn plan_with_expressions<'a>(
     }))
 }
 
-/// The display names of the timeline items of each feature that has one: the
-/// `Sketch` item of its sketch, and its geometry item, among `items` or
-/// `rolled` back after the marker. Fusion numbers the items of a family in
-/// timeline order.
 fn item_names<'a>(
     sketches: &SketchPlan<'a>,
     items: &[Item<'a>],
@@ -928,9 +858,6 @@ fn item_names<'a>(
     names
 }
 
-/// The features of `held`, which have no item of their own, whose result the
-/// one Base Feature holds. The feature that `decision` names as the cause,
-/// else the first that has no form as an item, else the first, is the trigger.
 fn held_by_base_feature<'a>(
     target: &CadIr,
     held: impl Iterator<Item = &'a &'a Feature>,
@@ -964,11 +891,6 @@ fn held_by_base_feature<'a>(
     })
 }
 
-/// The stateful features at `positions` of `features`, the scope's features
-/// in timeline order, that the writer writes after the timeline marker with
-/// their definitions, with the reason for each it does not write. Their
-/// parameters take the source ordinals from `ordinal`, or `ordinal` names
-/// why no item is written.
 fn rolled_back_items<'a>(
     target: &'a CadIr,
     scope: &'a DesignScope,
@@ -1005,8 +927,6 @@ fn rolled_back_items<'a>(
     (items, reasons)
 }
 
-/// Insert `value` at `key` where `map` holds no value there. Returns
-/// whether it did.
 fn newly<K: Ord + Clone>(map: &mut BTreeMap<K, String>, key: &K, value: String) -> bool {
     match map.entry(key.clone()) {
         std::collections::btree_map::Entry::Vacant(entry) => {
@@ -1017,19 +937,14 @@ fn newly<K: Ord + Clone>(map: &mut BTreeMap<K, String>, key: &K, value: String) 
     }
 }
 
-/// Why the writer writes no item whose records failed with `reason`.
 fn records_reason(reason: &str) -> String {
     format!("the writer cannot write its records ({reason})")
 }
 
-/// Why the writer writes no state of an item whose ASM history failed with
-/// `reason`.
 fn history_reason(reason: &str) -> String {
     format!("the writer cannot write its history state ({reason})")
 }
 
-/// The first stateful feature of the root scope of `target` whose profile
-/// lies on `sketch`.
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
     let scope = target.root_scope()?;
     scope_features(target, scope).into_iter().find(|feature| {
@@ -1037,14 +952,9 @@ fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a Feature
     })
 }
 
-/// Why a rolled-back item is not written where its parameters exceed the
-/// source ordinals.
 const ORDINALS_EXCEEDED: &str = "its parameters exceed the source ordinals";
-/// Why a rolled-back item is not written after an attempt failed with the
-/// records of a geometry item.
 const ITEM_DROPPED: &str = "the writer cannot write the records of its item";
 
-/// The timeline marker the history-true form writes.
 #[derive(Clone, Copy)]
 struct Marker<'a> {
     /// The first feature it rolls back.
@@ -1119,7 +1029,6 @@ pub(in crate::writer::generate) fn state_at_marker(
     target: &CadIr,
     limits: &ResourceLimits,
 ) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
-    // A native Design names the records of the current state.
     if target.native.own(token).is_some() {
         return Ok(None);
     }
@@ -1203,12 +1112,8 @@ pub(in crate::writer::generate) fn state_at_marker(
     Ok(Some((staged, loss)))
 }
 
-/// The state the history-true form writes at its timeline marker where a
-/// failure ends the run at an item: the state after the items before it.
 pub(super) struct HeldState {
-    /// The state, as the scope's current state.
     pub(super) state: CurrentState,
-    /// The feature the timeline marker stands before.
     pub(super) before: FeatureId,
 }
 
@@ -1259,26 +1164,18 @@ pub(super) fn held_state(
 }
 
 impl NeutralDesign<'_> {
-    /// Whether the design stores a body: its B-rep stream then carries the
-    /// Base Feature's names and history.
     pub(super) fn has_bodies(&self) -> bool {
         self.base_feature.has_item()
     }
 
-    /// Whether the timeline marker stands before a feature of the scope.
     pub(super) fn rolls_back(&self) -> bool {
         self.rolls_back
     }
 
-    /// Whether the design writes the roster of a timeline: a design with a
-    /// result body, or the history-true form whose state at the timeline
-    /// marker holds no body.
     pub(super) fn writes_timeline(&self) -> bool {
         self.has_bodies() || self.body_less
     }
 
-    /// Name the result bodies and their faces in `native`, whose records the
-    /// B-rep stream is written from.
     pub(super) fn stamp(&mut self, native: &mut F3dNative) -> Result<(), CodecError> {
         let items = self.item.items();
         if items.is_empty() {
@@ -1316,8 +1213,6 @@ impl NeutralDesign<'_> {
         )
     }
 
-    /// The parameter records and the design's records, with their types
-    /// registered in `registry`.
     pub(super) fn records(
         &mut self,
         registry: &mut GeneratedDesignRegistry,
@@ -1399,23 +1294,18 @@ impl NeutralDesign<'_> {
         Ok((members, configurations))
     }
 
-    /// Whether the insertion history writes evaluation geometry and reports its omitted values.
     pub(super) fn restates_evaluations(&self) -> bool {
         self.restates
     }
 
-    /// Whether the design writes a feature of the scope as a timeline item:
-    /// a `Sketch` item, a geometry item, or a rolled-back item.
     pub(super) fn writes_features(&self) -> bool {
         self.writes_sketches() || !self.item.items().is_empty() || !self.rolled.is_empty()
     }
 
-    /// Whether the design writes a `Sketch` item.
     pub(super) fn writes_sketches(&self) -> bool {
         !self.sketches.items.is_empty()
     }
 
-    /// Whether the design writes a sketch dimension.
     fn writes_dimensions(&self) -> bool {
         self.sketches
             .items
@@ -1423,12 +1313,10 @@ impl NeutralDesign<'_> {
             .any(|item| !item.dimensions.is_empty())
     }
 
-    /// The ids of the parameters a written record restates.
     pub(super) fn restated_parameters(&self) -> BTreeSet<ParameterId> {
         self.parameters.restated()
     }
 
-    /// What became of each feature of `target`.
     pub(super) fn lowering(&self, target: &CadIr) -> Result<LoweringReport, CodecError> {
         lowering_report(target, self.timeline.iter().cloned(), self.freeze.clone())
     }
@@ -1441,11 +1329,6 @@ impl NeutralDesign<'_> {
     }
 }
 
-/// The plan of the sketches among `features`, without the sketches off the
-/// origin planes where `planes` names the failure that dropped them and
-/// without the sketches `dropped` names. The
-/// `Sketch` items precede the `Base Feature`, which a design with no body
-/// does not write.
 fn sketch_plan<'a>(
     target: &'a CadIr,
     features: &[&'a FeatureId],
@@ -1459,8 +1342,6 @@ fn sketch_plan<'a>(
     }
 }
 
-/// The native record of each sketch of the root scope whose every curve the
-/// writer writes in its `Sketch` item with `fallback`.
 pub(super) fn written_sketch_records<'a>(
     target: &'a CadIr,
     fallback: &Fallback,
@@ -1507,8 +1388,6 @@ pub(super) fn written_sketch_records<'a>(
         .collect()
 }
 
-/// Whether the root scope states a timeline: an ordered container among its
-/// roots.
 pub(super) fn states_timeline(target: &CadIr) -> bool {
     target.root_scope().is_some_and(|scope| {
         target.design.containers.iter().any(|container| {
@@ -1517,9 +1396,6 @@ pub(super) fn states_timeline(target: &CadIr) -> bool {
     })
 }
 
-/// The losses of a design the writer drops: every design scope, container,
-/// feature, parameter and evaluation of the document, and the current
-/// states' values.
 pub(super) fn dropped_records(target: &CadIr, reason: &str) -> Vec<LossNote> {
     let design = &target.design;
     let unwritten = format!("the F3D writer writes no design ({reason})");
@@ -1559,9 +1435,6 @@ pub(super) fn dropped_records(target: &CadIr, reason: &str) -> Vec<LossNote> {
     losses
 }
 
-/// The losses of the scopes' states: a current state's `Stale` or `Failed`
-/// status and each pose, which the written bodies do not carry, and each
-/// evaluation outside `restated`, which no written history state holds.
 fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
     let mut stale = Vec::new();
     let mut poses = Vec::new();
@@ -1634,8 +1507,6 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
     losses
 }
 
-/// The states whose geometry the insertion history writes. Report the
-/// other values it cannot write before marking their evaluations covered.
 fn restated<'a>(
     target: &'a CadIr,
     scope: &DesignScope,
@@ -1764,13 +1635,6 @@ pub(in crate::writer) fn position(at: &Position) -> String {
     }
 }
 
-/// The losses of the design records outside the root scope's written form:
-/// the root scope's arrangements and occurrence states, its configuration
-/// where the selected form holds no table, the
-/// other scopes with their features and parameters, every container but the
-/// one the written timeline stands for, and that container's folders,
-/// placement and rollback, unless the written timeline `marker` stands
-/// where the rollback does.
 fn unwritten_records(
     target: &CadIr,
     root: &DesignScope,
@@ -1956,10 +1820,6 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
-/// Whether `feature` changes no state in the base of the design, which holds
-/// the state of the active configuration ([`rebased_features`]).
-///
-/// [`rebased_features`]: crate::design_v11::configurations::rebase::rebased_features
 fn is_stateless(target: &CadIr, feature: &FeatureId) -> bool {
     target.is_stateless(feature, None).unwrap_or(false)
 }
@@ -1994,19 +1854,12 @@ fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a Feat
     features
 }
 
-/// A history state whose result body the B-rep stream does not write.
 #[derive(Debug)]
 pub(super) struct MissingResult {
-    /// The feature of the state.
     pub(super) feature: FeatureId,
-    /// The failure, which names the feature and its body.
     pub(super) error: CodecError,
 }
 
-/// The position among `written` of the result body of each feature of
-/// `results`, in order. A feature whose result body is not among `written`
-/// fails the history with its name and the body's, so the design's
-/// fallback charges it.
 fn state_bodies<'a>(
     results: impl IntoIterator<Item = (&'a FeatureId, &'a BodyId)>,
     written: &[&BodyId],

@@ -62,7 +62,6 @@ fn stored_json_part_refusals_are_losses_and_session_entities_remain_errors() {
                 })
                 .collect();
             assert_eq!(notes.len(), 1, "{resource}");
-            // The give-up of the member is the one entry for the lost history.
             assert!(!decoded
                 .body
                 .losses
@@ -82,8 +81,6 @@ fn stored_json_part_refusals_are_losses_and_session_entities_remain_errors() {
     }
 }
 
-/// The Onshape admission of `root` with a backend that builds an empty
-/// document.
 fn admission_only(
     ctx: &DecodeContext<'_>,
     root: cadmpeg_core::decode::View<'_>,
@@ -100,11 +97,6 @@ fn admission_only(
     backend.decode_impl(ctx, cadmpeg_ir::codec::Codec::native_token(&backend), root)
 }
 
-/// A stored JSON member's tree is charged to the session's expanded bytes
-/// (decode-resource-caps). The `features.json` member with 4096 added
-/// numbers needs at least 64 bytes for each of their values. A ceiling one
-/// below the session's count at that member refuses the decode in the
-/// session, and the default ceiling admits it.
 #[test]
 fn a_json_member_past_the_expanded_bytes_ceiling_refuses_the_session() {
     use cadmpeg_core::decode::test_support::at_charge;
@@ -813,8 +805,6 @@ fn manifest_detection_preserves_the_context_tree_refusal() {
             response["extra"] = json!(vec![0; 4096]);
         }
     });
-    // The edited manifest holds 4096 added numbers, a tree of more than
-    // 4096 * 64 bytes.
     let mut policy = DecodePolicy::default();
     policy.limits.max_decompressed_bytes_total = 32_768;
     let arena = DecodeArena::new();
@@ -905,8 +895,6 @@ fn embedded_step_consumes_the_parent_entity_allowance() {
             br#"{"features":[]}"#.to_vec(),
         );
     });
-    // The history admission of an empty feature list charges 2; the embedded
-    // STEP member's records then draw on the same allowance.
     let mut policy = DecodePolicy::default();
     policy.limits.max_entities = 3;
     let arena = DecodeArena::new();

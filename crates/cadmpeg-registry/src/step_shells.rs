@@ -22,8 +22,6 @@ use cadmpeg_measure::{
     state_document, MeasureError, MeasureInput, MeasureOptions, Measurer, Selection, WorkProfile,
 };
 
-/// [`StepCodec`] with [`StepWriteOptions::region_shells`] measured from the
-/// document it writes.
 pub(crate) struct StepWriter;
 
 impl EncoderBackend for StepWriter {
@@ -55,8 +53,6 @@ impl EncoderBackend for StepWriter {
     }
 }
 
-/// The shell roles of each solid region of `ir` that states every child and
-/// more than one shell.
 fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     let several: Vec<&Region> = ir
         .geometry
@@ -133,8 +129,6 @@ impl MeasuredShell {
                 volume.value().value.get(),
                 volume.numeric_error().get() + volume.model_uncertainty().get(),
             ),
-            // The measured body states its shell as the outer one. With every
-            // face orientation consistent, only a negative volume conflicts.
             Some(Quantity::Unavailable(volume))
                 if volume.reason() == UnavailableReason::VolumeOrientationConflict
                     && *row.orientation().consistent() == Some(true) =>
@@ -195,8 +189,6 @@ impl MeasuredShell {
     }
 }
 
-/// Measures each shell as the one shell of a body of its own, so the order of
-/// a region's shells gives no shell a role.
 fn measure_shells<'ir>(
     ir: &CadIr,
     shells: impl Iterator<Item = &'ir ShellId>,
@@ -260,8 +252,6 @@ fn measure_shells<'ir>(
         .collect())
 }
 
-/// The solids that `shells` bound, each its outer shell and then its voids, or
-/// why their roles are not certain.
 fn roles(
     shells: &[ShellId],
     measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,

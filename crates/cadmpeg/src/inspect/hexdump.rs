@@ -5,36 +5,19 @@ use std::num::NonZeroUsize;
 
 use anyhow::{anyhow, Result};
 
-/// Number of hexadecimal digits used for the offset column.
-///
-/// Eight digits address 4 GiB. Wider files widen the column so the layout stays
-/// aligned instead of ragged.
 fn offset_digits(last_offset: u64) -> usize {
     let needed = format!("{last_offset:x}").len();
     needed.max(8)
 }
 
-/// Renders `bytes` as a hexadecimal dump whose first byte sits at `base`.
-///
-/// Each line prints the absolute offset, `width` bytes in hexadecimal grouped in
-/// eights, and the printable ASCII for the same bytes between pipes. A short
-/// final line is padded so the gutter stays in one column.
 pub(super) fn render(base: u64, bytes: &[u8], width: NonZeroUsize) -> Result<String> {
     rows(base, bytes, width.get())
 }
 
-/// Renders `bytes` at sixteen bytes per line, the width the `hex` command
-/// takes when its argument states none.
 pub(super) fn render_default_width(base: u64, bytes: &[u8]) -> Result<String> {
     rows(base, bytes, 16)
 }
 
-/// Writes one line per `width` bytes of `bytes`, starting at absolute offset
-/// `base`.
-///
-/// The two entry points above are the only callers: one states the row length
-/// as a `NonZeroUsize` and the other as the literal beside this walk, so the
-/// row length is at least one byte.
 fn rows(base: u64, bytes: &[u8], width: usize) -> Result<String> {
     if bytes.is_empty() {
         return Ok(String::new());
@@ -78,7 +61,6 @@ fn rows(base: u64, bytes: &[u8], width: usize) -> Result<String> {
     Ok(out)
 }
 
-/// Maps one byte to its ASCII gutter character.
 fn printable(byte: u8) -> char {
     if byte.is_ascii_graphic() || byte == b' ' {
         char::from(byte)

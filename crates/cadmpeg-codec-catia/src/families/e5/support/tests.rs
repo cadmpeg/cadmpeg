@@ -140,7 +140,6 @@ fn incomplete_or_inconsistent_programs_are_rejected() {
         assert!(admit(&unknown).is_none());
     }
     let mut bytes = sampled();
-    // Repeated reference site violates strict monotonicity.
     bytes[22 + 25 + 8..22 + 25 + 16].copy_from_slice(&8.0_f64.to_le_bytes());
     assert!(admit(&bytes).is_none());
     let mut bytes = affine();
@@ -200,7 +199,6 @@ fn mode_two_shares_one_parameter_and_stores_a_second_reference_interval() {
 #[test]
 fn an_affine_map_and_the_two_intervals_are_independent() {
     let mut bytes = affine();
-    // Upper co-facet limit 1e6: its image is far outside the reference limits.
     bytes[38..46].copy_from_slice(&1.0e6_f64.to_le_bytes());
     let support = E5EdgeSupport::Read(admit(&bytes).expect("affine map"));
     assert_eq!(support.corresponding_parameter(1, 3.0), Some(2.0));
@@ -216,7 +214,6 @@ fn a_correspondence_maps_a_parameter_to_the_other_facet() {
     assert_eq!(support.other_facet(1), Some(2));
     assert_eq!(support.other_facet(2), Some(1));
     assert_eq!(support.other_facet(3), None);
-    // reference = -2 * co + 8
     assert_eq!(support.corresponding_parameter(1, 3.0), Some(2.0));
     assert_eq!(support.corresponding_parameter(2, 2.0), Some(3.0));
 

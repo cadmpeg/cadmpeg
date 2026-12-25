@@ -762,8 +762,6 @@ mod tests {
             pitch: Some(half),
         };
         assert_eq!(write(driven, None).unwrap(), "(half) * (3 - 1)");
-        // The fifth instance of a quarter-turn step lies on the seed, and a
-        // written full turn would move the instances apart.
         for pitch in [FRAC_PI_2, -FRAC_PI_2] {
             assert!(write(step(5, pitch), None).is_err());
         }

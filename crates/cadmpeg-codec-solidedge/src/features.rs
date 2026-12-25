@@ -32,15 +32,10 @@ use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The class of a feature stored as a part function.
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
-/// The class of a feature stored as a mirror copy or pattern.
 pub(crate) const GROUP_CLASS: &str = "CLSID_JMGroup";
-/// The class of a feature-tree folder.
 const FOLDER_CLASS: &str = "CLSID_JMFeatureGroup";
-/// The class of a feature that creates a construction body.
 pub(crate) const CONSTRUCTION_CLASS: &str = "CLSID_JMConstruction";
-/// The class of the object that owns the part's features.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 
 /// The navigator's class GUID in the GUID byte order of the type table:
@@ -48,34 +43,21 @@ const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 const NAVIGATOR_GUID: [u8; 16] = [
     0x50, 0x6D, 0xF6, 0x44, 0xD1, 0x4D, 0xCE, 0x11, 0xBF, 0x4E, 0x08, 0x00, 0x36, 0x01, 0xC7, 0x2A,
 ];
-/// The bytes of each constant block of the navigator, before and after the
-/// navigator name.
 const BLOCK_BEFORE_NAME: usize = 147;
 const BLOCK_AFTER_NAME: usize = 68;
-/// The navigator name with its length word's count: the name and one zero
-/// byte.
 const NAVIGATOR_NAME: &[u8] = b"JMFeatureNavigatorPartModified\0";
-/// The name of the second function record of a navigator, with its zero byte, and
-/// the bytes between the two names without the count word.
 const SOLVER_NAME: &[u8] = b"SEPartSolveFunction\0";
 const BLOCK_BEFORE_SOLVER: usize = 115;
-/// The bytes before the section count.
 const WORDS_BEFORE_SECTIONS: usize = 8;
-/// The entries that are the three base reference planes.
 const BASE_PLANES: usize = 3;
-/// The most sections of a navigator: synchronous, ordered and flat pattern.
 const SECTIONS_MAX: usize = 3;
 /// The function of a cutout in a sheet-metal part, which the decoder reads as a
 /// cutout by assumption (§6.1).
 pub(crate) const SHEET_CUTOUT_FUNCTION: &str = "JMSheetMetalCutoutFunction";
-/// The function of the feature that holds the synchronous edits.
 const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
-/// The class of a derived sketch region listed with link word 1.
 const REGION_PROFILE_CLASS: &str = "CLSID_SERegionProfile";
-/// The class of a profile set named in a navigator tail.
 const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
-/// The result of reading the feature navigator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Navigator {
     /// No cluster-0 object is a part feature navigator.
@@ -95,13 +77,10 @@ pub(crate) enum Navigator {
     },
 }
 
-/// One listed feature: its object and what its class states of its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listed {
     pub(crate) object: u32,
     pub(crate) kind: Kind,
-    /// Whether the feature is suppressed; `None` for a class that states no
-    /// state word and for an unreadable one.
     pub(crate) suppressed: Option<bool>,
 }
 
@@ -109,14 +88,11 @@ pub(crate) struct Listed {
 const SUPPRESSED_BIT: u32 = 0x10;
 /// The stream that names the feature-tree items (§4.3).
 const NAMES_STREAM: &str = "PartsLiteData";
-/// The most name code units a name record can state, with its zero.
 const NAME_UNITS_MAX: usize = 256;
 
 /// The length of the opaque block after the final state word (§4.1).
 const OPAQUE_TAIL: usize = 32;
-/// The length of a navigator tail holding a duplicated profile-set identifier.
 const PROFILE_SET_TAIL: usize = 8;
-/// The length of that tail followed by one trailing word.
 const PROFILE_SET_TAIL_WITH_WORD: usize = 12;
 
 /// One counted section of the navigator (§4.1).
@@ -128,14 +104,12 @@ struct Section {
     entries: Vec<(u32, u32)>,
 }
 
-/// The kind words of a section.
 mod section_kind {
     pub(super) const FLAT: u32 = 0;
     pub(super) const ORDERED: u32 = 1;
     pub(super) const SYNCHRONOUS: u32 = 2;
 }
 
-/// The sections of the navigator.
 struct Entries {
     sections: Vec<Section>,
     /// Length of an unread trailing block after the final word (§4.1).
@@ -144,7 +118,6 @@ struct Entries {
     tail_profile_set: Option<u32>,
 }
 
-/// The feature list that the sections of a navigator state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SectionList {
     last: u32,
@@ -161,7 +134,6 @@ pub(crate) struct SectionList {
     built: Option<usize>,
 }
 
-/// What a feature object states of its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A part function and its function name; `None` where the stored block
@@ -182,15 +154,11 @@ pub(crate) enum Kind {
     Unreadable,
 }
 
-/// The navigator of `cluster`, with the kind of each feature it lists.
 #[cfg(test)]
 fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     read_navigator(cluster, types).0
 }
 
-/// Read the navigator or predecessor chain of `cluster`, returning whether
-/// the result came from the predecessor chain and any chain-order error when
-/// unread.
 fn read_navigator(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -425,7 +393,6 @@ fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
     )
 }
 
-/// The assumptions of a feature order read from the predecessor chain.
 fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed]) -> String {
     let mut text =
         "feature order uses the predecessor chain and unique mirror or pattern carriers".to_owned();
@@ -583,7 +550,6 @@ fn ordered_chain(predecessors: &BTreeMap<u32, u32>) -> Result<Vec<u32>, &'static
     Ok(order)
 }
 
-/// Whether the cluster holds an object of a feature class.
 pub(crate) fn has_feature_objects(cluster: &Cluster<'_>, types: &TypeTable) -> bool {
     cluster.objects().any(|object| {
         matches!(
@@ -600,7 +566,6 @@ fn word(bytes: &[u8], at: &mut usize) -> Option<u32> {
     Some(value)
 }
 
-/// Skip a `u32` count and that many `u32` identifiers.
 fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
     let count = usize::try_from(word(bytes, at)?).ok()?;
     let size = count.checked_mul(4)?;
@@ -611,7 +576,6 @@ fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
     Some(())
 }
 
-/// Skip `count` bytes.
 fn skip(bytes: &[u8], at: &mut usize, count: usize) -> Option<()> {
     let end = at.checked_add(count)?;
     if end > bytes.len() {
@@ -654,7 +618,6 @@ fn sections_offset(bytes: &[u8]) -> Option<usize> {
     Some(at)
 }
 
-/// Whether the counted name `name` stands at `*at`; advances past it.
 fn counted_name(bytes: &[u8], at: &mut usize, name: &[u8]) -> bool {
     let mut end = *at;
     let counted = word(bytes, &mut end)
@@ -669,7 +632,6 @@ fn counted_name(bytes: &[u8], at: &mut usize, name: &[u8]) -> bool {
     counted
 }
 
-/// `count` sections at `at` that end with the final word and an accepted tail.
 fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     let mut sections = Vec::new();
     for _ in 0..count {
@@ -717,7 +679,6 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     })
 }
 
-/// Verify duplicated profile-set tails and single-section `link = 1` entries.
 fn valid_entries(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
     if entries.tail_profile_set.is_some_and(|profile_set| {
         cluster
@@ -759,7 +720,6 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
         .then(|| sections(bytes, at, count))
         .flatten()
         .filter(|read| {
-            // Each section has a known kind, and no kind occurs twice.
             let mut kinds = BTreeSet::new();
             read.sections.iter().all(|section| {
                 matches!(
@@ -784,16 +744,12 @@ fn owns_no_body(cluster: &Cluster<'_>, types: &TypeTable, owner: u32) -> bool {
         == Some(0)
 }
 
-/// The feature-tree items of the sections in build order: the synchronous
-/// section, then the ordered section, without the base planes and the link
-/// entries. The flat-pattern section stands apart.
 fn section_list(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     mut sections: Vec<Section>,
 ) -> SectionList {
     let mut list = SectionList::default();
-    // Each object apart from the items, with the number of items before it.
     let mut skipped = Vec::new();
     let mut planes = BASE_PLANES;
     if let [section] = sections.as_mut_slice() {
@@ -874,8 +830,6 @@ fn unread_form(cluster: &Cluster<'_>) -> String {
     "unresolved or duplicate entry form".to_owned()
 }
 
-/// The kind of each listed object. An identifier listed twice makes the list
-/// unreadable; an object that does not read is `Kind::Unreadable`.
 fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<Vec<Listed>> {
     let mut seen = BTreeSet::new();
     let mut features = Vec::new();
@@ -967,9 +921,6 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
-/// Each `CLSID_JMPart` feature of `listed` whose function name `wanted`
-/// admits: its object identifier, that name, the object and the offset after
-/// the name.
 pub(crate) fn part_functions<'c, 'a>(
     cluster: &'c Cluster<'a>,
     types: &'c TypeTable,
@@ -992,9 +943,6 @@ pub(crate) fn part_functions<'c, 'a>(
     })
 }
 
-/// The operation family of a function name. The families are the decoder's
-/// reading of each function: a protrusion and a cutout extrude, a thin wall
-/// shells, and a base tab and a flange are sheet-metal features.
 fn function_family(function: &str) -> Option<OperationFamily> {
     Some(match function {
         "JMProtrusionFunction" | "JMCutoutFunction" | SHEET_CUTOUT_FUNCTION => {
@@ -1025,7 +973,6 @@ fn function_family(function: &str) -> Option<OperationFamily> {
     })
 }
 
-/// The operation of a listed feature, and the name that no family covers.
 fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
@@ -1081,7 +1028,6 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     )
 }
 
-/// Map each feature identifier in `features` to its slice index.
 pub(crate) fn feature_indices(features: &[Feature]) -> BTreeMap<FeatureId, usize> {
     features
         .iter()
@@ -1097,15 +1043,12 @@ pub(crate) fn container_id() -> ContainerId {
     ))
 }
 
-/// The features of a timeline and the folders over them.
 struct Timeline {
     features: Vec<Feature>,
     folders: Vec<Folder>,
     objects: Vec<u32>,
 }
 
-/// The index run of a folder's members among the timeline features: every
-/// member is a timeline feature and the indices are consecutive ascending.
 fn folder_run(members: &[u32], index: &BTreeMap<u32, u32>, name: Option<String>) -> Option<Folder> {
     let mut first = None;
     let mut previous: Option<u32> = None;
@@ -1127,9 +1070,6 @@ fn folder_run(members: &[u32], index: &BTreeMap<u32, u32>, name: Option<String>)
     })
 }
 
-/// The features of `listed` in order, the folders over them, and a loss for
-/// each kind no family covers, each folder that does not state a run of
-/// features and each feature with no readable suppression state.
 fn timeline(
     listed: &[Listed],
     names: &BTreeMap<u32, String>,
@@ -1290,7 +1230,6 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
     names
 }
 
-/// The place of each of the timeline `objects`: the first where one is repeated.
 fn object_positions(objects: &[u32]) -> BTreeMap<u32, usize> {
     objects
         .iter()
@@ -1300,8 +1239,6 @@ fn object_positions(objects: &[u32]) -> BTreeMap<u32, usize> {
         .collect()
 }
 
-/// The number of timeline `members` before the member after the first
-/// `listed` items `built`.
 fn members_built(
     built: usize,
     positions: &BTreeMap<u32, usize>,
@@ -1315,10 +1252,6 @@ fn members_built(
         .unwrap_or(members)
 }
 
-/// The number of timeline members that the navigator's last-feature identifier
-/// builds. An unreadable listed object uses the next decoded member and adds
-/// `feature.rollback-unread`. An absent identifier states no number and adds
-/// the same loss.
 fn members_through(
     last: u32,
     positions: &BTreeMap<u32, usize>,
@@ -1376,7 +1309,6 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     };
     let mut unproduced = ir.unproduced_bodies(&scopes[index]);
     if scopes[index].unstated.is_some() {
-        // A feature that the scope leaves out can have made them.
         for body in &bodies {
             unproduced.remove(body);
         }
@@ -1385,7 +1317,6 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
-/// Preserve assembly copy definitions independently of the part navigator.
 fn assembly_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1468,8 +1399,6 @@ fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     ))
 }
 
-/// Whether the cluster holds an object of an older operand class that the
-/// decoder reads with an assumed layout, and `read` accepts that layout's class.
 pub(crate) fn holds_assumed_class(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1482,7 +1411,6 @@ pub(crate) fn holds_assumed_class(
     })
 }
 
-/// Charge `feature.legacy-operands-assumed` once for the document.
 pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     let note = SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
         "older class names use the corresponding profile, curve, axis, pattern, dimension, \
@@ -1493,8 +1421,6 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Carrier part identifier of a `JMGroupDummyFastPatternFunction` wrapper
-/// when it names a `CLSID_JMPart` object in `cluster`.
 pub(super) fn dummy_fast_carrier(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1640,11 +1566,6 @@ fn expand_hole_groups(
     (last, built, listed)
 }
 
-/// Read the feature order of the document and state it as one timeline on
-/// `definition`. A stream that does not parse adds `feature.storage-unread`.
-/// A document with feature objects and no navigator adds
-/// `feature.navigator-absent`; one with no feature objects, such as an
-/// assembly, adds nothing. Features state their family and no operands.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,

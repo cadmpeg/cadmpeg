@@ -9,9 +9,6 @@ use std::collections::HashSet;
 const INCOMPLETE: &str = "Fusion Design edge-treatment group has incomplete selection operands";
 const UNCLOSED: &str = "Fusion Design construction operand group frame does not close";
 
-/// The incomplete-group and unclosed-group warnings of a Fillet scope with
-/// `unclosed` members and its closed group when `closed`, whose member is
-/// backed by an edge operand exactly when `backed`.
 fn unread_findings(closed: bool, backed: bool, unclosed: Vec<u32>) -> (usize, usize) {
     unread_findings_of(DesignFeatureKind::Fillet, closed, backed, unclosed)
 }

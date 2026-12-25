@@ -523,7 +523,6 @@ fn sketch_constraint_loci_compatible_with_policy(
                 ) || matches!(geometry,
                     SectionGeometry::Native { native_kind }
                         if matches!(native_kind.as_str(), "circle" | "arc")
-                            // A centered type-47 row retains its center on a native line.
                             || native_line_center_allowed && native_kind == "line"
                 )
             }
@@ -536,7 +535,6 @@ fn sketch_constraint_loci_compatible_with_policy(
             .places()
             .into_iter()
             .all(place_compatible);
-    // A relation whose entity kind the IR refuses retains its native form.
     let kind_compatible = match definition {
         SectionRelationKind::Midpoint { entity, .. } => {
             geometry.get(entity).is_some_and(|geometry| {
@@ -912,8 +910,6 @@ mod tests {
             entity: target.clone(),
             angle: PositiveAngle::QUARTER_TURN,
         };
-        // Each row states whether the midpoint and arc-angle
-        // relations admit the target geometry.
         for (geometry, admitted) in [
             (&point_target, [false, false]),
             (&line, [true, false]),
@@ -932,9 +928,6 @@ mod tests {
         }
     }
 
-    /// Decode one `FeatDefs` section. Its skamp table starts with a type-35
-    /// incidence between entity 42 and the type-5 point entity 43 at section
-    /// point 9, followed by `further_skamps`, each closed by the table trailer.
     fn decode_type35_section(
         variables: &[(u8, u8, &[u8])],
         target_row: [u8; 12],
@@ -970,12 +963,8 @@ mod tests {
     }
 
     const X: [u8; 8] = [0x46, 0x08, 0, 0, 0, 0, 0, 0];
-    /// A type-25 section-reference row with external identifier 42 and the
-    /// endpoint references 7 and 8.
     const REFERENCE_LINE_ROW: [u8; 12] = [25, 0, 0, 0, 7, 8, 0xf6, 0, 0xf6, 0xf6, 0xf6, 42];
 
-    /// Assert that the type-35 incidence retains its native form over the
-    /// target entity and the point entity, and that the document validates.
     fn assert_type35_retains_its_native_form(
         result: &cadmpeg_ir::codec::DecodeResult,
         target: &SketchEntityId,
@@ -1077,7 +1066,6 @@ mod tests {
 
     #[test]
     fn a_midpoint_incidence_on_an_unresolved_reference_line_retains_its_native_form() {
-        // Endpoint 8 has no stored coordinates, so the row has no solved carrier.
         let result = decode_type35_section(
             &[
                 (1, 7, &[0xe4]),
@@ -1100,10 +1088,6 @@ mod tests {
 
     #[test]
     fn a_midpoint_incidence_on_an_unresolved_axis_line_retains_its_native_form() {
-        // Entity 42 is a type-5 row at section point 10 with the vertical
-        // selector. An inactive unary vertical incidence and an inactive
-        // symmetry incidence with 42 as its axis make it an axis line. Point
-        // 10 has no stored coordinates, so the axis has no solved carrier.
         let result = decode_type35_section(
             &[(1, 9, &X), (2, 9, &[0xe4])],
             [5, 0, 0, 0, 10, 0xf6, 0xf6, 0, 0, 0xf6, 0xf6, 42],
@@ -1122,8 +1106,6 @@ mod tests {
         assert_type35_retains_its_native_form(&result, &axis_line.id);
     }
 
-    /// An opaque `segtab` row with the unknown type 99 and external identifier
-    /// `external_id`.
     fn opaque_row(external_id: u8) -> [u8; 12] {
         [
             99,
@@ -1141,7 +1123,6 @@ mod tests {
         ]
     }
 
-    /// The decoded sketch entity with external identifier 42.
     fn entity_42(result: &cadmpeg_ir::codec::DecodeResult) -> &SketchEntityId {
         &result
             .ir()
@@ -1163,14 +1144,12 @@ mod tests {
 
     #[test]
     fn a_midpoint_target_role_does_not_make_a_solver_only_entity_a_midpoint_target() {
-        // Entity 42 has no `segtab` row; the row is entity 44.
         let result = decode_type35_section(&POINT_9, opaque_row(44), &[]);
         assert_type35_retains_its_native_form(&result, entity_42(&result));
     }
 
     #[test]
     fn a_midpoint_target_role_does_not_make_a_bounded_curve_row_a_midpoint_target() {
-        // A type-12 row between the unsolved section points 7 and 8.
         let result = decode_type35_section(
             &POINT_9,
             [12, 0, 0, 0, 7, 8, 0xf6, 0, 0xf6, 0xf6, 0xf6, 42],
@@ -1181,7 +1160,6 @@ mod tests {
 
     #[test]
     fn an_endpoint_role_does_not_make_an_opaque_row_a_midpoint_target() {
-        // An inactive type-0 incidence selects the first endpoint of entity 42.
         let result = decode_type35_section(
             &POINT_9,
             opaque_row(42),
@@ -1190,7 +1168,6 @@ mod tests {
         assert_type35_retains_its_native_form(&result, entity_42(&result));
     }
 
-    /// The native kind of entity 42, after the document validates.
     fn native_kind_42(result: &cadmpeg_ir::codec::DecodeResult) -> &str {
         let validation =
             cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
@@ -1213,14 +1190,12 @@ mod tests {
 
     #[test]
     fn a_type35_target_role_labels_a_solver_only_entity_line_or_arc() {
-        // Entity 42 has no `segtab` row; the row is entity 44.
         let result = decode_type35_section(&POINT_9, opaque_row(44), &[]);
         assert_eq!(native_kind_42(&result), "creo:line_or_arc");
     }
 
     #[test]
     fn a_unary_line_role_makes_an_opaque_row_a_midpoint_target() {
-        // An inactive unary vertical incidence on entity 42.
         let result = decode_type35_section(
             &POINT_9,
             opaque_row(42),

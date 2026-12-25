@@ -99,7 +99,6 @@ struct Entry<'a> {
     body: Option<&'a ContainerId>,
 }
 
-/// The features of the scope in the order in which a rebuild runs them.
 fn history<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,
@@ -209,7 +208,6 @@ fn history<'a>(
     if ordered.len() != features.len() || timeline.containers.len() != containers.len() {
         return Err(unsupported("feature or container outside the design scope"));
     }
-    // A group's independent sweeps can depend on sketches in that group.
     for group in &timeline.containers {
         if matches!(group.container, Container::Unordered { .. }) {
             ordered[group.features.clone()].sort_by_key(|entry| {

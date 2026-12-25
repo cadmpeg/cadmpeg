@@ -789,7 +789,6 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 
-/// What an operation states about the body it builds.
 enum Built<Output, Field> {
     /// A solid output, with its form and its `Boolean`.
     Solid(Output),
@@ -983,9 +982,6 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
 }
 
 impl crate::document::Design {
-    /// Every feature definition the design states, with the record that
-    /// states it and the feature it defines: each feature's own, and each
-    /// definition override of a configuration or an arrangement.
     pub(crate) fn feature_definitions(
         &self,
     ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {

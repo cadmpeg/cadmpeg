@@ -24,9 +24,6 @@ pub struct PmarkState {
 }
 
 impl PmarkState {
-    /// Decode fields at an already established instance cursor.
-    ///
-    /// This reader assigns no ownership to a type-shaped payload occurrence.
     pub(crate) fn read(view: &mut View<'_>) -> Option<Self> {
         let xmt = NonNullXmt::try_from(crate::records::positive(view)?.checked_add(1)?).ok()?;
         let preceding = NonZeroU32::new(crate::records::positive(view)?.checked_add(1)?)?;

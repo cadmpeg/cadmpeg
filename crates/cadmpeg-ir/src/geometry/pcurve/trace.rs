@@ -11,8 +11,6 @@ use crate::math::solve::least_squares_step;
 use crate::math::{Point2, Vector3};
 use crate::units::FiniteVector3;
 
-/// Fractions of a span at which it is compared with its curve. An error of
-/// odd shape vanishes at the middle and shows at the quarters.
 const CHECKS: [f64; 3] = [0.5, 0.25, 0.75];
 
 /// One place of a traced pcurve.

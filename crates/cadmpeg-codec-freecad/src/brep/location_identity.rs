@@ -12,7 +12,6 @@ const MAX_LOCATION_TERMS: usize = 65_536;
 // resource-cap: MAX_LOCATION_WORK = 4
 const MAX_LOCATION_WORK: usize = 16_777_216;
 
-/// A local canonicalization bound or a decode failure.
 #[derive(Debug)]
 pub(crate) enum LocationIdentityError {
     Bounded,
@@ -25,7 +24,6 @@ impl From<CodecError> for LocationIdentityError {
     }
 }
 
-/// Ordered elementary datum identities with signed composition powers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct LocationIdentity(Vec<(usize, i64)>);
 

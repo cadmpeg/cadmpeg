@@ -59,7 +59,6 @@ impl<'a> ParameterUsage<'a> {
         }
     }
 
-    /// Account `key`, whose design field states it in the form `remark` names.
     pub(super) fn remark(&self, key: &str, remark: &'static str) {
         if let Some(state) = self.dispositions.get(key) {
             state.set(Disposition::Remarked(remark));
@@ -81,7 +80,6 @@ impl<'a> ParameterUsage<'a> {
         });
     }
 
-    /// Accounts each of `keys` whose parameter row satisfies `ignored`.
     fn ignore_rows(&self, keys: &[&str], ignored: impl Fn(&Value) -> bool) {
         for &key in keys {
             if features::parameter(self.record, key).is_ok_and(&ignored) {
@@ -90,18 +88,14 @@ impl<'a> ParameterUsage<'a> {
         }
     }
 
-    /// Whether a stored parameter has no design field.
     pub(super) fn unread(&self) -> bool {
         Self::keys(self.record).any(|key| !self.read(key))
     }
 
-    /// Whether [`Self::report`] names the parameter `key`: the record stores it
-    /// and no design field states it.
     pub(super) fn reports(&self, key: &str) -> bool {
         self.dispositions.contains_key(key) && !self.read(key)
     }
 
-    /// Whether a design field states the parameter `key`.
     pub(super) fn read(&self, key: &str) -> bool {
         matches!(
             self.dispositions.get(key).map(Cell::get),

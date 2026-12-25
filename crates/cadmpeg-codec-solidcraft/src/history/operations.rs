@@ -60,33 +60,20 @@ use super::names;
 use super::sketch::{self, Frame, V3};
 use super::SketchUse;
 
-/// How far a draft pull direction may stray from the neutral plane normal
-/// and still count as its pull frame.
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
-/// How small the sine between a coil axis and +x may be before the axis
-/// counts as along x, whose start direction is then perpendicular.
 const COIL_AXIS_ALONG_X: f64 = 1.0e-6;
 
-/// The model state an operation reads.
 pub(super) struct Inputs<'i> {
-    /// The parameter scope.
     pub(super) scope: &'i Scope,
-    /// The frames of the construction planes, by feature id.
     pub(super) planes: &'i BTreeMap<u64, Frame>,
-    /// The resolved sketches, by feature id.
     pub(super) sketches: &'i BTreeMap<u64, SketchUse>,
-    /// Face-name flags of the extrudes decoded so far, with timeline order.
     pub(super) faces: super::names::FaceCatalog<'i>,
-    /// Count parameters stored as integers.
     pub(super) integers: &'i BTreeSet<String>,
-    /// Replay class of each feature decoded so far.
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
     /// The names of the bodies that the features so far make.
     pub(super) bodies: &'i super::bind::BodyNames,
 }
 
-/// The selection of picked edges or faces: the picks and their persistent
-/// names, kept as the source's own text.
 fn picked<O: cadmpeg_ir::design::selection::MemberOrder>(
     record: &Value,
     picks: &str,
@@ -220,8 +207,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// A simple, drilled or counterbored hole at a fixed position and
-    /// direction. Points, thread, countersink, and reference fields stay native.
     fn hole(&self, record: &Value) -> Option<FeatureOperation> {
         let position = sketch::point(record.get("position"), self.scope)?;
         let direction = sketch::numbers3(record.get("direction"))?;
@@ -275,8 +260,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// The resolved plane of `reference`, with one live input when the writer
-    /// would emit that reference unchanged.
     fn built_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
         let frame = sketch::plane(reference, self.scope, self.planes, 0)?;
         let mut plane = make::plane(&frame)?;
@@ -286,17 +269,11 @@ impl Inputs<'_> {
         Some(plane)
     }
 
-    /// The plane a split or mirror can name. A resolved-only frame has no
-    /// input, so the split stays native and the mirror keeps the frame.
     fn datum_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
         let plane = self.built_plane(reference)?;
         (!plane.inputs.is_empty()).then_some(plane)
     }
 
-    /// One input the plane writer reproduces: an XY, XZ, or YZ origin or a
-    /// datum, that plane flipped, or an offset of either. A flip about Y
-    /// reverses X, and the written flip reverses Y, so it stays resolved.
-    /// A named view and a deeper plane stay resolved for the same reason.
     fn plane_input(&self, reference: &Value) -> Option<ConstructionInput> {
         match reference.get("type")?.as_str()? {
             "origin" => origin_input(reference.get("name")?.as_str()?),
@@ -339,8 +316,6 @@ impl Inputs<'_> {
         }
     }
 
-    /// A split by a construction plane. A tool given by faces or a point has
-    /// no neutral form here and stays native.
     fn split(&self, targets: Selection<Unordered>, record: &Value) -> Option<FeatureOperation> {
         let tool = self.datum_plane(record.get("plane")?)?;
         Some(FeatureOperation::Split(Box::new(Split {
@@ -355,9 +330,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// A taper of faces about an XY, XZ or YZ origin plane. A neutral plane
-    /// object has no neutral form here and stays native, as does a draft
-    /// whose angle does not evaluate.
     fn draft(&self, record: &Value) -> Option<FeatureOperation> {
         let faces = picked(record, "faces", "face_names")?;
         let name = record.get("neutral")?.as_str()?.to_ascii_uppercase();
@@ -371,7 +343,6 @@ impl Inputs<'_> {
             pull => {
                 let direction = unit(sketch::numbers3(pull)?)?;
                 let offset = cross(normal, direction);
-                // A pull off the plane normal has no neutral pull frame.
                 if sketch::dot(offset, offset).sqrt() > DRAFT_PULL_PARALLEL {
                     return None;
                 }
@@ -403,9 +374,6 @@ impl Inputs<'_> {
         })))
     }
 
-    /// A cosmetic thread on a cylindrical face. The standard is metric only
-    /// when the designation is an M size; the diameter, pitch, modeled
-    /// state and extent are not in the record and stay unset.
     fn thread(record: &Value) -> Option<FeatureOperation> {
         let selection = json!({
             "face": [record.get("face")?],
@@ -622,7 +590,6 @@ impl Inputs<'_> {
         )))
     }
 
-    /// The seeds of a pattern or mirror: its features, or its bodies.
     fn seeds(&self, record: &Value) -> Option<PatternSeeds> {
         if let Some(names) = record
             .get("bodies")
@@ -675,8 +642,6 @@ impl Inputs<'_> {
         self.patterned(record, layout)
     }
 
-    /// One direction of a rectangular pattern: its direction, count,
-    /// spacing, and whether it spreads to both sides.
     fn run(
         &self,
         pattern: &Value,
@@ -698,8 +663,6 @@ impl Inputs<'_> {
         if signed < 0.0 {
             direction = direction.map(|component| -component);
         }
-        // A negative spacing is carried by the direction. Binding the name
-        // would keep that flip and also emit the negative expression.
         let pitch = if spacing >= 0.0 {
             bind::length_link(self.scope, spacing_expr, spacing)
                 .or_else(|| make::length(spacing))?
@@ -744,11 +707,6 @@ impl Inputs<'_> {
         }))
     }
 
-    /// A circular pattern about the stored axis. A pattern about a model
-    /// face or edge (`axis_ref`) or a construction axis (`axis_feature`)
-    /// keeps `origin` and `axis` as they were when it was made, and that frame
-    /// is the axis here, as a face plane takes the frame it had when picked.
-    /// The reference stays in the retained document.
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {
         let origin = sketch::point(pattern.get("origin"), self.scope)?;
         let mut axis = unit(sketch::numbers3(pattern.get("axis"))?)?;
@@ -758,8 +716,6 @@ impl Inputs<'_> {
         let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
             None | Some("right") => (false, RunSides::One),
             Some("left") => (true, RunSides::One),
-            // The copies alternate about the seed, the first on the positive
-            // side.
             Some("center") => (
                 false,
                 RunSides::Symmetric {
@@ -773,8 +729,6 @@ impl Inputs<'_> {
         if (total < 0.0) != (left != reversed) {
             axis = axis.map(|component| -component);
         }
-        // The axis carries the sign of a negative angle, so its span is the
-        // literal magnitude and binds no parameter.
         let span = if total < 0.0 {
             make::angle(-total)?
         } else {
@@ -794,7 +748,6 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The chain of `curves` of the sketch `sketch`, as a path.
     fn chain(&self, sketch: u64, curves: &Value) -> Option<Selection<Ordered>> {
         let entities = &self.sketches.get(&sketch)?.entities;
         let mut chain = Vec::new();
@@ -811,13 +764,10 @@ impl Inputs<'_> {
         make::named(chain)
     }
 
-    /// The sketch curves of a path in the sketch `path_sketch`.
     fn path_curves(&self, record: &Value) -> Option<Selection<Ordered>> {
         self.chain(record.get("path_sketch")?.as_u64()?, record.get("path")?)
     }
 
-    /// A pattern along a path that translates its copies. A copy that turns
-    /// with the path, or a reversed path, has no neutral form.
     fn path(&self, pattern: &Value) -> Option<PatternLayout> {
         if ["flip", "orient"]
             .iter()
@@ -871,16 +821,12 @@ impl Inputs<'_> {
         )
     }
 
-    /// The profile section of the sketch that `record` names.
     fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
         let sketch = record.get("sketch")?.as_u64()?;
         self.sketches.contains_key(&sketch).then_some(())?;
         profile(record, sketch)
     }
 
-    /// A sweep with the orientation, twist, and end scale of the source.
-    /// Guide rails, an orientation held by a direction, and a thin wall have
-    /// no neutral form here and stay native.
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {
         let unsupported = ["guide", "taper", "thin"]
             .iter()
@@ -988,7 +934,6 @@ impl Inputs<'_> {
             Hand::Right
         };
         let output = make::output(record, self.bodies);
-        // The helix starts on the frame's x axis.
         let placed = make::frame(FrameValue::from_axes(
             make::point3(base)?,
             axis,
@@ -1031,8 +976,6 @@ impl Inputs<'_> {
                     .get(*field)
                     .is_some_and(|value| !value.is_null() && value != &json!([]))
             });
-        // Rails reshape the sections evenly unless the source asks for the
-        // fit across the rails, which has no neutral form.
         let scale_fit = record
             .get("rail_fit")
             .is_none_or(|fit| fit.is_null() || fit.as_str() == Some("scale"));
@@ -1122,13 +1065,10 @@ fn open_coincident(input: &ConstructionInput) -> bool {
         })
 }
 
-/// `all` takes every face, including the inside of a nested loop.
 pub(super) fn loop_nesting(record: &Value) -> Option<LoopNesting> {
     (record.get("profiles")?.get("type")?.as_str()? == "all").then_some(LoopNesting::EveryLevel)
 }
 
-/// The profile of an operation on the sketch of `sketch`: the whole sketch,
-/// or the source's own choice of its regions.
 pub(super) fn profile(record: &Value, sketch: u64) -> Option<Selection<Ordered>> {
     let id = make::sketch_id(&sketch.to_string());
     let chosen = record.get("profiles").filter(|profiles| {

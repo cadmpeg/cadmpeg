@@ -133,8 +133,6 @@ fn sketch_feature(id: &str) -> cadmpeg_ir::design::feature::Feature {
     }
 }
 
-/// The scope `definition` of the stream prefix `prefix`, which holds
-/// `features` as sketch features.
 fn held_scopes(
     prefix: &str,
     definition: ProductDefinitionId,
@@ -219,8 +217,6 @@ fn a_timeline_folder_holds_its_items_after_members_enter_and_leave() {
     assert_eq!(held(&projected), [vec![member("joint")]]);
 }
 
-/// The validator spans of `scopes` over the product definitions of `ir`,
-/// restricted to the groups that place their bodies, and the losses.
 fn restricted_spans(
     ir: &cadmpeg_ir::CadIr,
     scopes: &BTreeMap<String, (ProductDefinitionId, super::super::timeline::Projected)>,
@@ -307,8 +303,6 @@ fn a_root_group_excludes_unplaced_member_bodies() {
     assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
 }
 
-/// The root component of an archive member folds into the definition that
-/// stands for the member, and its scopes keep the id of the component.
 #[test]
 fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member() {
     let member = "f3d:xref:product-definition#outer.f3d";
@@ -338,10 +332,6 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
     );
 }
 
-/// The document owns the features of the root component without a definition in a
-/// stream that binds a naming space, and they name the root definition where the
-/// scope spans another one. The document of a stream that binds none gives its
-/// features no component, and neither does a scope without an owner.
 #[test]
 fn a_feature_of_the_document_names_the_root_definition() {
     let root = crate::tree::file_root_id();

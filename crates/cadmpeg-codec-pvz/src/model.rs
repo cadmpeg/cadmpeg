@@ -36,15 +36,10 @@ use crate::pvs::{DefinitionRole, Placement, Structure};
 /// [`Transform::similarity`] measures it: an error `e` in the length of a
 /// vector is a deviation of `2e`.
 const EPS_BASIS_SIMILARITY: f64 = 2e-5;
-/// Distance of a basis length from 1 below which the placement is rigid.
 const EPS_UNIT_SCALE: f64 = 1e-6;
-/// Operation that charges the text a definition carries into the model.
 const RETAIN_DEFINITION_TEXT: &str = "pvz_definition_text";
-/// Operation that charges the name an occurrence carries into the model.
 const RETAIN_OCCURRENCE_NAME: &str = "pvz_occurrence_name";
 
-/// Adds one product definition per structure definition, with its general
-/// `Title` property as its title and every other property as an attribute.
 pub(crate) fn definitions(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
@@ -334,8 +329,6 @@ pub(crate) fn occurrences(
     Ok(())
 }
 
-/// The id of child occurrence `occurrence` of definition `definition` in
-/// loss messages.
 fn child_occurrence(definition: usize, occurrence: usize) -> cadmpeg_ir::ids::Identity {
     cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "child-occurrence"),
@@ -343,7 +336,6 @@ fn child_occurrence(definition: usize, occurrence: usize) -> cadmpeg_ir::ids::Id
     )
 }
 
-/// Marks the definition the file holds at its top as the root definition.
 fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
     if let Some(definition) = ir
         .model
@@ -358,14 +350,12 @@ fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
     }
 }
 
-/// The uniform scale a similarity applies before its rigid transform.
 fn uniform_scale_transform(scale: PositiveReal) -> Result<Transform, CodecError> {
     let s = scale.get();
     Transform::affine([[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]])
         .ok_or_else(|| CodecError::malformed("occurrence scale must be finite"))
 }
 
-/// A placement in model terms.
 enum Placed {
     /// A rigid transform and the uniform scale applied before it.
     Similarity(ProperRigidTransform, PositiveReal),
@@ -397,11 +387,6 @@ fn placement(placement: &Placement) -> Placed {
     }
 }
 
-/// Adds the display geometry of one geometry member: one tessellation per
-/// mesh, and the appearances the meshes use. A mesh displays `exact`, the
-/// member's first exact body, where the member holds one, and is otherwise the
-/// geometry of `definition`, the one definition that uses the member. Each
-/// mesh names the member as the object it was read from.
 pub(crate) fn display_geometry(
     ctx: &DecodeContext<'_>,
     member: &str,
@@ -499,7 +484,6 @@ pub(crate) fn display_geometry(
     Ok(())
 }
 
-/// Builds the tessellation of one mesh.
 fn tessellation(
     id: cadmpeg_ir::tessellation::TessellationId,
     mesh: &Mesh,

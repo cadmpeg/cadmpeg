@@ -427,8 +427,6 @@ fn unsupported_manager_fields_keep_a_retained_member() {
     assert_eq!(sections, before);
 }
 
-/// An attribute no record can hold, stored in a member the write does not
-/// hold, is named as not written, not as kept in its retained bytes.
 #[test]
 fn a_null_value_in_an_unavailable_owner_is_named_as_not_written() {
     let (decoded, _) = shared_member();
@@ -973,9 +971,6 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             .find(|block| block.section.name() == Some("swXmlContents/Features"))
             .unwrap();
         assert_eq!(original_xml.payload, xml);
-        // Source XML deliberately has no SourceIndex. An indexed active
-        // partition enriches the decoded native configuration to Some(0),
-        // while the untouched complete Keywords bytes must still replay.
         let source_native = sldprt_native(&source);
         assert_eq!(source_native.feature_histories.len(), 1);
         let native_configuration = &source_native.feature_histories[0].configurations[0];
