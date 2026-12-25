@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The materials of `ShapeAppearance` on bodies and faces.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{AppearanceId, IdentityKey};
+use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::color::decode_color;
@@ -15,9 +15,8 @@ use super::plan::{
     binding_id, object_appearance_id, provider_identity_key, push_body_update,
     shape_material_appearance_id, AppearancePlan, Assignment, Retired,
 };
-use super::shape_index::{
-    bodies_under, displayed_shape_payload, displayed_shape_topology, GuiLookups, TopologyIndex,
-};
+use super::shape_index::{bodies_under, displayed_shape_payload, GuiLookups};
+use super::subelements::{Spread, Subelement, Subelements};
 use super::{material, property_record_provenance, push_gui_appearance_loss, Graph};
 use crate::loss::FreecadLossCode;
 
@@ -71,17 +70,13 @@ pub(super) fn transfer_shape_appearances(
             ),
             None => Vec::new(),
         };
-        let group = displayed_shape_topology(object_id, &lookups.shapes, "Face")?;
-        let mapped_count = group.len().max(lookups.unbound_count(object_id, "Face"));
-        if materials.len() == 1 {
-            retired.retire(object_appearance_id(&provider_key)?);
-        } else {
-            if mapped_count == 0
-                && (materials.is_empty() || !lookups.shapes.holds_payload(object_id)?)
-            {
-                continue;
-            }
-            if materials.len() != mapped_count {
+        let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
+        let spread = faces.spread(materials.len());
+        match spread {
+            Spread::Whole => retired.retire(object_appearance_id(&provider_key)?),
+            Spread::Each => {}
+            Spread::NoShape => continue,
+            Spread::Mismatch { mapped } => {
                 push_gui_appearance_loss(
                     losses,
                     FreecadLossCode::AppearanceTopologyColorCountMismatch,
@@ -89,7 +84,7 @@ pub(super) fn transfer_shape_appearances(
                         "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
                         provider.name,
                         materials.len(),
-                        mapped_count
+                        mapped
                     ),
                     property_record_provenance(property),
                 );
@@ -104,7 +99,7 @@ pub(super) fn transfer_shape_appearances(
                 index,
                 material,
             )?);
-            if materials.len() == 1 {
+            if spread == Spread::Whole {
                 for (body_index, body) in body_ids.iter().enumerate() {
                     push_body_update(
                         plan,
@@ -112,26 +107,25 @@ pub(super) fn transfer_shape_appearances(
                         Assignment::Keep,
                         decode_color(material.diffuse, Some(material.transparency.get())).map(Some),
                     )?;
-                    plan.bindings.push(AppearanceBinding {
-                        source_entity_id: Some(object_id.to_owned()),
-                        ..AppearanceBinding::new(
-                            binding_id(format_args!(
-                            "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
-                        ))?,
-                            AppearanceTarget::Body(body.clone()),
-                            appearance_id.clone(),
-                        )
-                    });
+                    let id = binding_id(format_args!(
+                        "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
+                    ))?;
+                    let target = AppearanceTarget::Body(body.clone());
+                    plan.bind(id, target, &appearance_id, object_id);
                 }
-            } else if let Some(faces) = group.get(index) {
-                bind_material_faces(
+            } else {
+                faces.bind(
                     ir,
-                    &lookups.topology,
                     plan,
-                    &retired,
-                    faces,
+                    faces.at(Spread::Each, index),
                     &appearance_id,
-                    (&provider_key, object_id),
+                    object_id,
+                    |plan, _| {
+                        let live = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
+                        binding_id(format_args!(
+                            "fcstd:appearance:binding#shape-material:{provider_key}:{live}"
+                        ))
+                    },
                 )?;
             }
         }
@@ -182,38 +176,4 @@ pub(super) fn material_appearance(
             decode_color(material.diffuse, Some(material.transparency.get()))?,
         )
     })
-}
-
-fn bind_material_faces(
-    ir: &CadIr,
-    topology: &TopologyIndex<'_>,
-    plan: &mut AppearancePlan,
-    retired: &Retired,
-    topology_ids: &[&str],
-    appearance_id: &AppearanceId,
-    provider: (&IdentityKey, &str),
-) -> Result<(), CodecError> {
-    let (provider_key, object_id) = provider;
-    let mut bound = HashSet::new();
-    for &topology_id in topology_ids {
-        if !bound.insert(topology_id) {
-            continue;
-        }
-        let Some(index) = topology.faces.position(topology_id) else {
-            continue;
-        };
-        let face = ir.geometry.faces[index].id.clone();
-        let binding_index = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
-        plan.bindings.push(AppearanceBinding {
-            source_entity_id: Some(object_id.to_owned()),
-            ..AppearanceBinding::new(
-                binding_id(format_args!(
-                    "fcstd:appearance:binding#shape-material:{provider_key}:{binding_index}"
-                ))?,
-                AppearanceTarget::Face(face),
-                appearance_id.clone(),
-            )
-        });
-    }
-    Ok(())
 }

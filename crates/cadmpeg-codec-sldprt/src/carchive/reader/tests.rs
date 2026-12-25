@@ -652,3 +652,38 @@ fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     assert_eq!(read(&["Chamfer_c"]), []);
     assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);
 }
+
+/// An edge radius object names its length parameter and its edge. An object with two length
+/// parameters is not kept.
+#[test]
+fn an_edge_radius_object_names_its_dimension_and_its_edge() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    for lengths in [1, 2] {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let edge = WalkedEntity::Edge(vec![vec![74, 5, 7, 0, 1], vec![40, 5, 7, 0, 1, 0]]);
+        reader.entities.insert(40, Some(edge.clone()));
+        reader.positions.insert(9, 40);
+        reader.open.push(("edgeRadiusObject_c".into(), 10));
+        for at in 20..20 + lengths {
+            reader.trace.push(Trace {
+                class: "moLengthParameter_c".into(),
+                body: at,
+                at,
+            });
+            reader.names.insert(at, "D2".to_owned());
+        }
+        let earlier = Ptr::Ref {
+            index: 9,
+            class: Some("moCompEdge_c".into()),
+        };
+        reader.note_edge_radius(34, &earlier);
+        let radius = WalkedRadius {
+            at: 10,
+            name: "D2".to_owned(),
+            edge: Some(edge),
+        };
+        let kept = (lengths == 1).then_some(radius);
+        assert_eq!(reader.edge_radii, Vec::from_iter(kept));
+    }
+}

@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    group, names, noted_with, place_last_parameter, scope, scope_at, Document, Stated, SCOPE,
+    STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{

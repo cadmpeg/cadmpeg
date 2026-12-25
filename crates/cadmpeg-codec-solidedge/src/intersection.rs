@@ -10,8 +10,9 @@ use cadmpeg_ir::geometry::section::{
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::geometry::{self, Nodes};
@@ -214,7 +215,8 @@ fn plane_support(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
     match surface {
         SolvedSurfaceGeometry::Plane(plane) => Some(*plane),
         SolvedSurfaceGeometry::Nurbs(surface) => {
-            let plane = planar_poles(&surface.poles())?;
+            let poles = surface.poles().into_iter().map(FinitePoint3::get);
+            let plane = planar_poles(&poles.collect::<Vec<_>>())?;
             let origin = surface.pole(0, 0)?.get();
             let u = (1..surface.u_count())
                 .filter_map(|index| surface.pole(index, 0))
@@ -244,24 +246,12 @@ fn plane_support(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
     }
 }
 
-fn planar_poles(points: &[cadmpeg_ir::units::FinitePoint3]) -> Option<PlaneSurface> {
-    let origin = points.first()?.get();
-    let direction = points
-        .iter()
-        .map(|point| point.get().vector_from(origin))
-        .max_by(|first, second| first.norm().total_cmp(&second.norm()))?;
-    let reference = UnitVector3::normalized(direction)?;
-    let cross = points
-        .iter()
-        .map(|point| reference.as_raw().cross(point.get().vector_from(origin)))
-        .max_by(|first, second| first.norm().total_cmp(&second.norm()))?;
-    let normal = UnitVector3::normalized(cross)?;
-    if points.iter().any(|point| {
-        point.get().vector_from(origin).dot(*normal.as_raw()).abs() > EPS_PLANAR_SUPPORT_MM
-    }) {
+fn planar_poles(points: &[Point3]) -> Option<PlaneSurface> {
+    let plane = PointPlane::through(points)?;
+    if plane.gap > EPS_PLANAR_SUPPORT_MM {
         return None;
     }
-    PlaneSurface::try_new(origin, *normal.as_raw(), *reference.as_raw()).ok()
+    PlaneSurface::try_new(plane.origin, plane.normal, plane.direction).ok()
 }
 
 fn oriented_normal(normal: UnitVector3, center: Point3, points: [Point3; 2]) -> UnitVector3 {
@@ -547,11 +537,9 @@ mod tests {
             Point3::new(2.0, 0.0, 0.0),
             Point3::new(0.0, 3.0, 0.0),
             Point3::new(2.0, 3.0, 0.0),
-        ]
-        .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite pole"));
+        ];
         assert!(planar_poles(&poles).is_some());
-        poles[3] =
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 1.0)).expect("finite pole");
+        poles[3] = Point3::new(2.0, 3.0, 1.0);
         assert!(planar_poles(&poles).is_none());
     }
     #[test]
@@ -562,8 +550,7 @@ mod tests {
             Point3::new(3.0, 6.0, 9.0),
             Point3::new(4.0, 1.0, 0.0),
             Point3::new(5.0, 3.0, 3.0),
-        ]
-        .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite pole"));
+        ];
         assert!(planar_poles(&poles).is_some());
     }
     #[test]

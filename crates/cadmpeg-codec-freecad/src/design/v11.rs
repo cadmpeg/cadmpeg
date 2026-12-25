@@ -297,16 +297,9 @@ pub(crate) fn project(
             bodies.contains(property.owner.as_str()) && property.name == "ExpressionEngine"
         })
         .flat_map(|engine| {
-            engine.values().iter().filter_map(move |value| {
-                if value.tag != "Expression" || !value.attributes.contains_key("expression") {
-                    return None;
-                }
-                let path = value.attributes.get("path")?;
-                let name = path
-                    .strip_prefix('.')
-                    .unwrap_or(path)
-                    .strip_suffix(".Enum")?;
-                Some((engine.owner.as_str(), name))
+            engine.bindings().filter_map(move |binding| {
+                binding.expression?;
+                Some((engine.owner.as_str(), binding.path.strip_suffix(".Enum")?))
             })
         })
         .collect::<BTreeSet<_>>();

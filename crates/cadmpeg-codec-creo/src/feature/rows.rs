@@ -681,7 +681,7 @@ pub(super) fn field_value(payload: &[u8]) -> FeatureFieldValue {
         }) else {
             return FeatureFieldValue::Raw(payload.to_vec());
         };
-        let cache = scalar::ScalarCache::from_section_checked(payload);
+        let cache = scalar::ScalarCache::from_section(payload);
         let decoded_values = decode_exact_scalars(remaining, slot_count, &cache);
         return FeatureFieldValue::ScalarArray {
             dimensions,
