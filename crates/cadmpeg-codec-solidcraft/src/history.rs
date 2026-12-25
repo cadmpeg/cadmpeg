@@ -1173,8 +1173,7 @@ fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin>
             let distance = if reversed {
                 make::length(scope.eval_json(offset, Kind::Length)?)?
             } else {
-                bind::signed_length(scope, offset)
-                    .or_else(|| make::length(scope.eval_json(offset, Kind::Length)?))?
+                bind::signed_length(scope, offset)?
             };
             ExtrudeOrigin::Offset(distance)
         }
@@ -1364,10 +1363,7 @@ fn primitive(
             .eval_json(record.get(key)?, Kind::Length)
             .filter(|value| *value > 0.0)
     };
-    let positive = |key: &str| {
-        let value = length(key)?;
-        bind::length_link(scope, record.get(key)?, value).or_else(|| make::positive(value))
-    };
+    let positive = |key: &str| bind::positive_length(scope, record.get(key)?);
     let radius = |key: &str| positive(key).map(RadialDimension::Radius);
     let full = || make::angle(TAU);
     let upright =
@@ -1413,16 +1409,18 @@ fn primitive(
             axial()?,
         ),
         "cone" => {
-            let top = scope
-                .eval_json(record.get("top_radius")?, Kind::Length)
-                .and_then(make::non_negative)?;
+            let bounded = |key: &str, value: f64| {
+                let literal = make::non_negative(value)?;
+                Some(RadialDimension::Radius(
+                    bind::length_link(scope, record.get(key)?, value).unwrap_or(literal),
+                ))
+            };
+            let top = scope.eval_json(record.get("top_radius")?, Kind::Length)?;
             (
                 PrimitiveShape::Cone {
                     radii: [
-                        Some(RadialDimension::Radius(
-                            length("radius").and_then(make::non_negative)?,
-                        )),
-                        Some(RadialDimension::Radius(top)),
+                        Some(bounded("radius", length("radius")?)?),
+                        Some(bounded("top_radius", top)?),
                     ],
                     height: Some(positive("height")?),
                     angle: Some(full()?),

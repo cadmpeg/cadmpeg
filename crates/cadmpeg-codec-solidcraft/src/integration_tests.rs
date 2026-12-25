@@ -22,6 +22,11 @@ fn literal(value: impl serde::Serialize) -> serde_json::Value {
     json!({"kind": "literal", "value": value})
 }
 
+/// The wire form of a dimension that the parameter `name` drives.
+fn bound(name: &str) -> serde_json::Value {
+    json!({"kind": "parameter", "value": format!("solidcraft:design:parameter#{name}")})
+}
+
 fn loss_codes(bytes: &[u8]) -> Vec<String> {
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -532,7 +537,7 @@ fn the_operation_families_carry_their_semantics() {
     let operation = |index: usize| features[index]["definition"]["operation"]["value"].clone();
     assert_eq!(
         operation(1)["sets"][0]["section"]["size"],
-        json!({"kind": "radius", "value": literal(2.0)})
+        json!({"kind": "radius", "value": bound("r")})
     );
     assert_eq!(
         operation(4)["layout"]["value"]["second"]["run"]["sides"]["kind"],
@@ -1659,6 +1664,7 @@ fn generated_primitive_keeps_its_parameter_binding() {
 }
 
 mod live_chain;
+mod operation_sizes;
 mod patterns;
 mod sketch_constructs;
 pub(crate) mod sketch_writer;
