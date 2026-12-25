@@ -2132,7 +2132,7 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Conflict.** None.
 
-**Note.** The decoder reads the slot as the thickness copy in every version, and reports `feature.sheet-metal-scope-scalar-not-thickness` where the value differs from the thickness of the rule. A Hem states the value as `f3d:hem_scope_scalar` where no rule thickness equals it, and a flange as `f3d:flange_scope_scalar` where neither a rule thickness nor its own bend radius states it. A flange that has no `BendRadius` parameter, no `BendRadius` override in its settings and no rule with a readable bend radius takes the slot as its radius with `feature.edge-flange-stored-radius-inside-assumed`.
+**Note.** The decoder reads the slot as the thickness copy in every version, and reports `feature.sheet-metal-scope-scalar-not-thickness` where the value differs from the thickness of the rule. A Hem states the value as `f3d:hem_scope_scalar` where no rule thickness equals it, and a flange as `f3d:flange_scope_scalar` where neither a rule thickness nor its own bend radius states it. A version-7 `ContourFlange` that stores another value than its rule takes the thickness of the rule and keeps the copy as `f3d:contour_flange_thickness`. A flange that has no `BendRadius` parameter, no `BendRadius` override in its settings and no rule with a readable bend radius takes the slot as its radius with `feature.edge-flange-stored-radius-inside-assumed`.
 
 ### DR-117. Current mixed face and distance extent payload
 
