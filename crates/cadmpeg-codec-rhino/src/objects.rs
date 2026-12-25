@@ -249,7 +249,12 @@ pub(crate) struct ObjectDisplayFlags {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceIdentity {
-    pub(crate) source_id: String,
+    /// Position in the object table.
+    pub(crate) source_order: usize,
+    /// The key that names the entities of the object: its UUID where that is
+    /// not nil and no earlier object holds it, else its position and offset.
+    pub(crate) key: String,
+    /// Raw object UUID.
     pub(crate) object_id: Uuid,
     pub(crate) class_uuid: Uuid,
     pub(crate) name: String,
@@ -267,6 +272,11 @@ pub(crate) struct SourceIdentity {
 impl SourceIdentity {
     pub(crate) fn shown(&self) -> Option<bool> {
         self.own_visible.map(|_| self.effective_visible)
+    }
+
+    /// The retained source record of the object.
+    pub(crate) fn record_id(&self) -> cadmpeg_ir::ids::UnknownId {
+        crate::container::object_record_id(self.source_order)
     }
 }
 
@@ -1495,7 +1505,7 @@ fn resolve_identity(
     descriptor: &ObjectDescriptor<()>,
     layers: &LayerLookup<'_>,
     warnings: &mut Diagnostics,
-    index: usize,
+    source_order: usize,
     seen_ids: &mut HashSet<Uuid>,
 ) -> Result<SourceIdentity, cadmpeg_core::CodecError> {
     let attributes = descriptor.attributes.parsed();
@@ -1555,24 +1565,18 @@ fn resolve_identity(
             None
         }
     };
-    let source_id = if object_id.is_nil() {
-        warnings.push(format_args!(
-            "object at {} has nil object UUID",
-            descriptor.range.start
-        ));
-        format!(
-            "rhino:object:record#record-{index:06}-offset-{}",
-            descriptor.range.start
-        )
-    } else if seen_ids.contains(&object_id) {
-        warnings.push(format_args!("duplicate object UUID {object_id}"));
-        format!(
-            "rhino:object:record#record-{index:06}-offset-{}",
-            descriptor.range.start
-        )
+    let key = if !object_id.is_nil() && seen_ids.insert(object_id) {
+        format!("{object_id}")
     } else {
-        seen_ids.insert(object_id);
-        format!("rhino:object:record#{object_id}")
+        if object_id.is_nil() {
+            warnings.push(format_args!(
+                "object at {} has nil object UUID",
+                descriptor.range.start
+            ));
+        } else {
+            warnings.push(format_args!("duplicate object UUID {object_id}"));
+        }
+        format!("record-{source_order:06}-offset-{}", descriptor.range.start)
     };
     let layer = layer
         .map(|value| {
@@ -1583,7 +1587,8 @@ fn resolve_identity(
         })
         .transpose()?;
     Ok(SourceIdentity {
-        source_id,
+        source_order,
+        key,
         object_id,
         class_uuid: descriptor.class_uuid,
         name,

@@ -1034,6 +1034,12 @@ pub(crate) fn restate_derivation_sources(
     *losses = updated;
 }
 
+/// The statement of `constraint` of the sketch of `owner`, which `stated`
+/// reads with its name, and whether it is a dimension that binds no design
+/// parameter of the scope.
+/// A native relation that names a parameter measures the quantity of that
+/// design parameter, else of the value its parameter record stores. It states
+/// an operand that names no entity in a selection anchored at `at`.
 fn relation(
     constraint: &sketches::SketchConstraint,
     (name, stated): (&str, &StatedRelation<'_, Planar>),
@@ -1076,22 +1082,13 @@ fn relation(
             .or_else(|| scope.records.stored_quantity(parameter)),
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
-    let mut bound = parameter.is_none();
     let reference = constraint.driving == Some(false);
-    let value = parameter.zip(quantity).and_then(|(parameter, quantity)| {
-        bound = scope.parameters.iter().any(|candidate| {
-            &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
-        }) || out.parameters.iter().any(|minted| &minted.id == parameter)
-            || (reference && mint(parameter, quantity, owner, scope, out));
-        if bound {
-            ScalarDimension::bound(parameter.clone(), quantity)
-        } else if reference {
-            None
-        } else {
-            let stored = scope.records.stored_value(parameter, quantity)?;
-            ScalarDimension::literal(stored, quantity)
+    let (bound, value) = match (parameter, quantity) {
+        (Some(parameter), Some(quantity)) => {
+            dimension(parameter, quantity, reference, owner, scope, out)
         }
-    });
+        _ => (parameter.is_none(), None),
+    };
     let statement = stated
         .typed(points, value.as_ref(), reference)
         .or_else(|| relations::compound(kind, value.as_ref(), points))
@@ -1104,6 +1101,39 @@ fn relation(
     (statement, !bound)
 }
 
+/// The value of `quantity` that a dimension of the sketch of `owner` states,
+/// and whether it binds `parameter`. A dimension binds a design parameter of
+/// the scope or one that the sketches minted. A `reference` dimension that can
+/// bind neither binds a `Driven` parameter minted for it, else it states no
+/// value. Any other states the value that its parameter record stores.
+fn dimension(
+    parameter: &ParameterId,
+    quantity: Quantity,
+    reference: bool,
+    owner: &FeatureId,
+    scope: &Scope<'_>,
+    out: &mut Sketches,
+) -> (bool, Option<ScalarDimension>) {
+    let bound = scope.parameters.iter().any(|candidate| {
+        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
+    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
+        || (reference && mint(parameter, quantity, owner, scope, out));
+    let value = if bound {
+        ScalarDimension::bound(parameter.clone(), quantity)
+    } else if reference {
+        None
+    } else {
+        let stored = scope.records.stored_value(parameter, quantity);
+        stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
+    };
+    (bound, value)
+}
+
+/// Mint the `Driven` parameter `parameter` of `quantity` for a reference
+/// dimension of the sketch of `owner`, where no design parameter of the
+/// scope has its id. It has the name of its parameter record where no
+/// parameter of the scope has that name, and the value the record stores
+/// where it is one of `quantity`.
 fn mint(
     parameter: &ParameterId,
     quantity: Quantity,

@@ -560,7 +560,9 @@ pub(crate) fn is_assembly(
     Ok(docstruct(ctx, scan)?.is_none_or(|docstruct| docstruct.doc_type == "assembly-design"))
 }
 
-fn file_name(path: &str) -> Option<&str> {
+/// The last component of `path` that is not empty. A separator is `/` or `\`,
+/// or one of `/`, `\` and `:` in percent encoding.
+pub(crate) fn file_name(path: &str) -> Option<&str> {
     let bytes = path.as_bytes();
     let mut last = None;
     let mut start = 0;

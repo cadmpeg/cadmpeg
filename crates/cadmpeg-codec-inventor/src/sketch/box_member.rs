@@ -20,7 +20,8 @@ use crate::layout::{
     pm_dc_box_group_body as group_body_layout,
 };
 use crate::loss::InventorLossCode;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 const FRAME_TYPE: [u8; 16] = [
     0x08, 0xdb, 0x93, 0xdc, 0xc1, 0x49, 0xf2, 0x6f, 0xf2, 0x29, 0xec, 0xb1, 0x80, 0x4d, 0x97, 0x84,

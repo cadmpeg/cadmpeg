@@ -32,12 +32,7 @@ pub struct ArrayWrite {
     pub values: Vec<f64>,
 }
 
-/// Byte length of a type-45 value-array header after its type tag.
-pub const ARRAY_HEADER_LEN: usize = arr_hdr::LEN;
-
-/// Byte length of a short `B_CURVE` payload after its type tag.
-pub const B_CURVE_SHORT_LEN: usize = b_curve::LEN;
-
+/// Offsets of a compact tag-zero value array.
 pub(crate) mod compact_arr {
     pub(crate) const COUNT: usize = 1;
     pub(crate) const ATTR: usize = 2;

@@ -396,16 +396,11 @@ fn attempt(
             &ArchiveEntries::BaseFeature { members: &members },
         )
         .map_err(Failure::terminal)?;
-        let mut configuration_losses = Vec::new();
-        if let Some(destination) = configurations.destination {
-            destination.read_back(
-                token,
-                ctx.policy(),
-                staged.get_ref(),
-                target,
-                &mut configuration_losses,
-            );
-        }
+        let configuration_losses = configurations
+            .destination
+            .map_or_else(Vec::new, |destination| {
+                destination.read_back(token, ctx.policy(), staged.get_ref(), target)
+            });
         let mut coverage = coverage(false, true, ArenaDisposition::Reported);
         coverage.design.configurations = ArenaDisposition::Reported;
         if design.writes_sketches() {
@@ -612,13 +607,12 @@ fn attempt(
     )
     .map_err(Failure::terminal)?;
     if let Some(destination) = destination {
-        destination.read_back(
+        configuration_losses.extend(destination.read_back(
             token,
             ctx.policy(),
             staged.get_ref(),
             target,
-            &mut configuration_losses,
-        );
+        ));
     }
     let mut native_losses = Vec::new();
     match native_parameters {

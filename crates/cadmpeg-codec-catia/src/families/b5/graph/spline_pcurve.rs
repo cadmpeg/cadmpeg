@@ -21,7 +21,7 @@ pub(super) fn a8_pcurves(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Pcurve> 
 }
 
 /// Read one class-`21` record.
-pub(super) fn parse(record: &B5Record) -> Option<B5Pcurve> {
+pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     (matches!(record.family, 0xa8 | 0xb5) && record.class == 0x21).then_some(())?;
     let payload = record.payload.as_slice();
     (payload.first() == Some(&0x81)).then_some(())?;

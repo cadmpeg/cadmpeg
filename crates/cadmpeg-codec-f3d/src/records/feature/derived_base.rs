@@ -52,9 +52,9 @@ impl DesignDerivedBaseSource {
     }
 }
 
-rewrite_native_record!(DesignDerivedBaseSource, []; {parameter_body, result_body, owner_record, source_body, result_repeat_offset, snapshot});
-rewrite_native_record!(DesignDerivedBaseSnapshot, []; {body_slot});
-
+/// The record of the timeline object that owns the derived base `scope`. A
+/// source-pair scope names it where a history captures its result body, or
+/// where the scope stores the states after and before it.
 pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     scope
         .derived_base_owner
@@ -219,8 +219,7 @@ impl DesignDerivedBaseRun {
     }
 }
 
-rewrite_native_record!(DesignDerivedBaseRun, []; {owner, results});
-
+/// The saved result bodies that the frame of the derived base `scope` names.
 pub(crate) fn derived_base_results(scope: &super::scope::DesignParameterScope) -> Vec<u64> {
     if let Some(run) = &scope.derived_base_run {
         return run
@@ -258,8 +257,12 @@ pub(crate) fn is_derived_base_kind(kind: &str) -> bool {
     matches!(kind, FAMILY | "DerivedBaseFeature")
 }
 
-rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset, result_body});
-
+/// The derived base scopes among `scopes` that name one owner, keyed by
+/// stream and owner record index, in record-index order. A group holds only
+/// when each scope after the first takes the history state of the scope
+/// before it as its previous history state, and no derived base scope that
+/// names no owner continues the group or precedes it. Of an owner of several
+/// scopes, a source-pair scope with no captured result body is in no group.
 pub(crate) fn derived_base_groups<'a>(
     scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
 ) -> std::collections::HashMap<(&'a str, u32), Vec<&'a super::scope::DesignParameterScope>> {

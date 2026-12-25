@@ -316,7 +316,7 @@ impl DesignAxis {
     }
 }
 
+rewrite_attached_record!(CreationTimestamp);
+
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

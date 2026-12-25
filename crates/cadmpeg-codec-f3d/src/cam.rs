@@ -130,6 +130,8 @@ fn unrecognised_form(node: XmlNode<'_>) -> bool {
 }
 
 struct Index<'a> {
+    /// The archive entry of the document.
+    member: String,
     /// Local descendant elements of each record, in document order.
     locals: HashMap<usize, Vec<XmlNode<'a>>>,
     setup: Vec<bool>,
@@ -152,6 +154,7 @@ impl<'a> Index<'a> {
     fn new(
         ctx: &DecodeContext<'_>,
         document: &'a roxmltree::Document<'a>,
+        member: &str,
     ) -> Result<Self, CodecError> {
         let count = document.descendants().count();
         let mut owner = ctx.alloc_filled(count, None::<usize>, "index CAM owners")?;
@@ -185,10 +188,21 @@ impl<'a> Index<'a> {
             }
         }
         Ok(Self {
+            member: member.to_owned(),
             locals,
             setup,
             setup_ancestor,
         })
+    }
+
+    /// What a note calls `node`: its document, element and text offset.
+    fn place(&self, node: XmlNode<'_>) -> String {
+        format!(
+            "CAM document {}, <{}> at offset {}",
+            self.member,
+            node.tag_name().name(),
+            node.range().start
+        )
     }
 
     fn is_setup(&self, node: XmlNode<'_>) -> bool {
@@ -271,9 +285,10 @@ fn parameters<'a>(
             })
     });
     if unread {
-        losses.push(F3dLossCode::CamParameterUnitUnread.note(
-            "a CAM parameter states a unit suffix the format does not state; its value has no unit and no process binding",
-        ));
+        losses.push(F3dLossCode::CamParameterUnitUnread.note(format!(
+            "{}: a parameter states a unit suffix the format does not state; its value has no unit and no process binding",
+            index.place(node)
+        )));
     }
     index
         .local(node)
@@ -331,9 +346,11 @@ fn selections<'a>(
         });
     }
     if !result.is_empty() {
-        losses.push(F3dLossCode::CamSelectionUnresolved.note(
-            "CAM geometry selections retain native XML references; topology resolution is pending",
-        ));
+        losses.push(F3dLossCode::CamSelectionUnresolved.note(format!(
+            "{}: {} geometry selection(s) retain native XML references; topology resolution is pending",
+            index.place(node),
+            result.len()
+        )));
     }
     Ok(result)
 }
@@ -475,14 +492,16 @@ fn parse(
         "admit CAM XML elements",
     )?;
     if document.descendants().any(unrecognised_form) {
-        losses.push(F3dLossCode::CamRecordFormUnread.note(
-            "CAM records in section, operation, setup, or job elements are not forms the format states; they stay in the native XML",
-        ));
+        losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
+            "CAM document {member}: records in section, operation, setup, or job elements are not forms the format states; they stay in the native XML"
+        )));
     }
     if document.descendants().any(|node| record(node)) {
-        losses.push(F3dLossCode::CamStructureAssumed.note("CAM object nesting, strategy and tool attributes, and named parameter metadata use the source-definition reading; native XML retains all source fields"));
+        losses.push(F3dLossCode::CamStructureAssumed.note(format!(
+            "CAM document {member}: object nesting, strategy and tool attributes, and named parameter metadata use the source-definition reading; native XML retains all source fields"
+        )));
     }
-    let index = Index::new(ctx, document.tree())?;
+    let index = Index::new(ctx, document.tree(), member)?;
     let mut setups = BTreeMap::new();
     let mut memo = HashMap::new();
     let objects: BTreeMap<_, _> = document
@@ -497,10 +516,10 @@ fn parse(
         let id = NativeId::new(identity(member, node, "cam_setup"))
             .map_err(|error| CodecError::malformed(format_args!("CAM setup identity: {error}")))?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
-            losses.push(
-                F3dLossCode::CamSetupUnreadable
-                    .note("CAM setup contains an unnamed parameter; its source XML is retained"),
-            );
+            losses.push(F3dLossCode::CamSetupUnreadable.note(format!(
+                "{}: the setup contains an unnamed parameter; its source XML is retained",
+                index.place(node)
+            )));
         }
         setups.insert(node.range().start, id.clone());
         target.setups.push(ManufacturingSetup {
@@ -521,17 +540,17 @@ fn parse(
         let id = NativeId::new(identity(member, node, "cam_tool"))
             .map_err(|error| CodecError::malformed(format_args!("CAM tool identity: {error}")))?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
-            losses.push(
-                F3dLossCode::CamToolUnreadable
-                    .note("CAM tool contains an unnamed parameter; its source XML is retained"),
-            );
+            losses.push(F3dLossCode::CamToolUnreadable.note(format!(
+                "{}: the tool contains an unnamed parameter; its source XML is retained",
+                index.place(node)
+            )));
         }
         if let Some(key) = node.attribute("id") {
             if tools.insert(key, id.clone()).is_some() {
-                losses.push(
-                    F3dLossCode::CamToolReferenceLastAssumed
-                        .note("CAM tool reference is repeated; the last tool is selected"),
-                );
+                losses.push(F3dLossCode::CamToolReferenceLastAssumed.note(format!(
+                    "{}: the tool id is repeated; the last tool with this id is selected",
+                    index.place(node)
+                )));
             }
         }
         let holder = node
@@ -587,6 +606,10 @@ fn parse(
         {
             setup
         } else {
+            losses.push(F3dLossCode::CamSetupAssumed.note(format!(
+                "{}: the operation has no enclosing setup; a setup of the document is assumed",
+                index.place(node)
+            )));
             let root = document.root_element();
             if let Some(setup) = setups.get(&root.range().start) {
                 setup.clone()
@@ -594,10 +617,6 @@ fn parse(
                 let id = NativeId::new(identity(member, root, "cam_setup")).map_err(|error| {
                     CodecError::malformed(format_args!("CAM setup identity: {error}"))
                 })?;
-                losses.push(
-                    F3dLossCode::CamSetupAssumed
-                        .note("CAM operation has no enclosing setup; a document setup is assumed"),
-                );
                 let mut inferred_source = source(ctx, root, member, &document)?;
                 inferred_source.exactness = cadmpeg_ir::Exactness::Inferred;
                 target.setups.push(ManufacturingSetup {
@@ -622,16 +641,16 @@ fn parse(
             parameters.extend(self::parameters(ctx, &index, descriptor, losses)?);
         }
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
-            losses.push(
-                F3dLossCode::CamOperationUnreadable.note(
-                    "CAM operation contains an unnamed parameter; its source XML is retained",
-                ),
-            );
+            losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
+                "{}: the operation contains an unnamed parameter; its source XML is retained",
+                index.place(node)
+            )));
         }
         let strategy = owned(ctx, node.attribute("strategy").unwrap_or(""))?;
         if family(&strategy) == ManufacturingStrategy::Other {
             losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
-                "CAM operation strategy {strategy:?} is not one the format states; the operation keeps its strategy name and source XML"
+                "{}: strategy {strategy:?} is not one the format states; the operation keeps its strategy name and source XML",
+                index.place(node)
             )));
         }
         let valid = path
@@ -642,10 +661,10 @@ fn parse(
             Some("false" | "0") => Some(false),
             None => None,
             Some(_) => {
-                losses.push(
-                    F3dLossCode::CamOperationUnreadable
-                        .note("CAM operation has an unreadable computed-path validity flag"),
-                );
+                losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
+                    "{}: the operation has an unreadable computed-path validity flag",
+                    index.place(node)
+                )));
                 None
             }
         };
@@ -661,19 +680,23 @@ fn parse(
                     .or_else(|| candidates.first())
                     .map(|(_, id)| id.clone());
                 if tool.is_some() {
-                    losses.push(F3dLossCode::CamToolNumberReferenceAssumed.note("CAM operation tool number selects the nearest preceding tool definition, or the first following definition"));
+                    losses.push(F3dLossCode::CamToolNumberReferenceAssumed.note(format!(
+                        "{}: tool number {number} selects the nearest preceding tool definition, or the first following definition",
+                        index.place(node)
+                    )));
                 } else {
-                    losses.push(
-                        F3dLossCode::CamToolUnreadable
-                            .note("CAM operation tool number is unresolved"),
-                    );
+                    losses.push(F3dLossCode::CamToolUnreadable.note(format!(
+                        "{}: tool number {number} names no tool",
+                        index.place(node)
+                    )));
                 }
             }
         }
         if tool_key.is_some() && tool.is_none() {
-            losses.push(
-                F3dLossCode::CamToolUnreadable.note("CAM operation tool reference is unresolved"),
-            );
+            losses.push(F3dLossCode::CamToolUnreadable.note(format!(
+                "{}: the tool id of the operation names no tool",
+                index.place(node)
+            )));
         }
         let mut geometry = selections(ctx, &index, node, losses)?;
         for descriptor in frame.into_iter().chain(path) {

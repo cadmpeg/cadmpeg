@@ -30,6 +30,11 @@ impl SpanBasis {
         })
     }
 
+    /// Each row that has a value here, with the value.
+    pub fn values(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
+        (self.first..).zip(self.values.iter().copied())
+    }
+
     /// The sum of the rows, each times its value here. `None` where `row` has
     /// none of them.
     pub fn blend<const D: usize>(
@@ -37,8 +42,8 @@ impl SpanBasis {
         row: impl Fn(usize) -> Option<[f64; D]>,
     ) -> Option<[f64; D]> {
         let mut sum = [0.0; D];
-        for (offset, value) in self.values.iter().enumerate() {
-            let row = row(self.first + offset)?;
+        for (index, value) in self.values() {
+            let row = row(index)?;
             for (sum, coordinate) in sum.iter_mut().zip(row) {
                 *sum += value * coordinate;
             }

@@ -12,6 +12,7 @@ use super::conics::MAX_FUNCTION_DEPTH;
 use super::limit_program::CurveLimits;
 use super::records::read_nurbs_axis;
 use crate::layout::{early_geometry_header as stream_header, early_geometry_record as wide_record};
+use crate::wire::cursor::object_ref;
 
 const HEADER_TEXTS: [&[u8]; 3] = [b"CGA-", b"CGM-", b"CXR"];
 /// Record kinds of the wide form and the `e5 0d` kind of each.
@@ -149,7 +150,7 @@ fn header(head: &[u8], stream_length: usize) -> Option<Header> {
 fn trailer(mut view: View<'_>, order: ByteOrder, integers: Integers) -> Option<()> {
     let integer = |view: &mut View<'_>| match integers {
         Integers::Wide => word(view, order),
-        Integers::Token => reference(view),
+        Integers::Token => object_ref(view),
     };
     for _ in 0..integer(&mut view)? {
         integer(&mut view)?;
@@ -262,24 +263,6 @@ fn scalar(view: &mut View<'_>, order: ByteOrder) -> Option<f64> {
         ByteOrder::Little => view.f64_le(),
         ByteOrder::Big => view.f64_be(),
     }
-}
-
-/// A reference token. Its value bytes are little-endian in each stream.
-fn reference(view: &mut View<'_>) -> Option<u32> {
-    let lead = view.u8()?;
-    if lead >= 0x80 {
-        return Some(u32::from(lead - 0x80));
-    }
-    if !matches!(lead, 0x08 | 0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38) {
-        return None;
-    }
-    let mut value = 0;
-    for (flag, shift) in [(0x08, 0), (0x10, 8), (0x20, 16)] {
-        if lead & flag != 0 {
-            value |= u32::from(view.u8()?) << shift;
-        }
-    }
-    Some(value)
 }
 
 /// Copies the fields of one payload to the little-endian token form.
@@ -522,7 +505,7 @@ impl Fields<'_> {
     fn token(&mut self) -> Option<u32> {
         let value = match self.integers {
             Integers::Wide => word(&mut self.view, self.order)?,
-            Integers::Token => reference(&mut self.view)?,
+            Integers::Token => object_ref(&mut self.view)?,
         };
         push_token(&mut self.out, value)?;
         Some(value)

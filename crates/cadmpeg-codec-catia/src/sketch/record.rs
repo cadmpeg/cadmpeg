@@ -8,7 +8,9 @@
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{DerivationMode, Planar, PlanarCurve, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{
+    DerivationMode, Planar, PlanarCurve, SketchEntity, SketchRelation,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -68,6 +70,9 @@ pub(crate) struct SketchRecord {
     pub(crate) curves: Vec<SketchCurve>,
     pub(crate) splines: Vec<SketchSpline>,
     pub(crate) projections: Vec<SketchProjection>,
+    /// The ends of the lines whose length a constraint states.
+    pub(crate) line_ends: Vec<SketchEntity<Planar>>,
+    /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     pub(crate) unread_entities: bool,
 }

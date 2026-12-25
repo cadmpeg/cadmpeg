@@ -1,7 +1,7 @@
 //! The sheet-metal rules: flat patterns and their per-body data, fold transform data, bends and
 //! their bend line records, and the edges of a multiple-edge flange.
 
-use super::super::reader::{bad, Reader, Res, WalkedEntity, V};
+use super::super::reader::{bad, Ptr, Reader, Res, WalkedEntity, V};
 use super::feature::{
     f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
@@ -55,17 +55,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad("flat pattern: no fixed face"));
         };
         r.jump(k)?;
-        r.ptr(None)?;
-        let first = r.entity_in(k..r.p);
-        r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
-        let second_at = r.p;
-        r.ptr(Some(&["moCompFace_c"]))?;
-        let second = r.entity_in(second_at..r.p);
-        if let (V::Str(name), Some(WalkedEntity::Face(list))) = (n.get("name"), &first) {
-            if second.is_none() || second == first {
-                r.flat_faces.push((name.clone(), list.clone()));
-            }
-        }
+        fixed_faces(r, &n)?;
         if isclass(r, r.p + FLAT_PATTERN_STATE_AT, &["featureStateData_c"])? {
             // Fourteen bytes and the feature's state data in place of the 66
             // bytes.
@@ -163,9 +153,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             // Values, the fixed face and its second face, values and the words block before the
             // per-body sheet-metal data.
             r.p = face;
-            let fixed = r.ptr(Some(&["moCompFace_c"]))?;
-            r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
-            let second = r.ptr(Some(&["moCompFace_c"]))?;
+            let faces = fixed_faces(r, &n)?;
             let Some(at) = (r.p..r.p + FLAT_PATTERN_FACE_WORDS_REACH)
                 .find(|&q| r.eq(q, &want[..head]) && objat(r, q + want.len() + 4))
             else {
@@ -183,7 +171,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([
                 ("n", n),
                 ("cf", V::from(cf)),
-                ("faces", V::List(vec![V::from(fixed), V::from(second)])),
+                ("faces", V::List(faces.map(V::from).into())),
                 ("values", V::Bytes(values)),
                 ("data", V::from(data)),
             ]));
@@ -195,6 +183,27 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("n", n), ("cf", V::from(cf))]))
 }
 
+/// Reads the two fixed faces of the flat pattern `pattern`, u16 `0` between them, and keeps the
+/// list of the one face that both name.
+fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
+    let first_at = r.p;
+    let first = r.ptr(Some(&["moCompFace_c"]))?;
+    let named = r.entity_in(first_at..r.p);
+    r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
+    let second_at = r.p;
+    let second = r.ptr(Some(&["moCompFace_c"]))?;
+    // The second face can refer back to the reference of the first.
+    let again = r.entity_in(second_at..r.p);
+    if let (V::Str(name), Some(WalkedEntity::Face(list))) = (pattern.get("name"), &named) {
+        if again.is_none() || again == named {
+            r.flat_faces.push((name.clone(), list.clone()));
+        }
+    }
+    Ok([first, second])
+}
+
+/// The most bytes of a flat pattern's block values before its per-body
+/// sheet-metal data.
 const FLAT_PATTERN_DATA_REACH: usize = 512;
 
 const PER_BODY_DATA_BODIES: u16 = 64;

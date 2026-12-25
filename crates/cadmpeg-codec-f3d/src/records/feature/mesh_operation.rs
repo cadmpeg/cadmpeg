@@ -102,5 +102,3 @@ impl DesignMeshSettings {
         }
     }
 }
-
-rewrite_native_scalar!(DesignMeshOperation);

@@ -14,7 +14,9 @@ use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
 use crate::classification::{
     classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
 };
-use crate::history::literals::{valid_direction, valid_plane_frame};
+use crate::history::literals::{
+    parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
+};
 use crate::history::project::{source_lookup_key, unique_source_bindings};
 use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
@@ -533,14 +535,16 @@ pub(super) fn reference_planes(
     Ok(planes)
 }
 
+/// The distance a `D1` display shows: a bare number in the document's length
+/// unit `unit` where the part states one, otherwise the literal as
+/// [`parse_dimension_display_length`] reads it.
 fn displayed_offset_distance(text: &str, unit: Option<UnitSymbol>) -> Option<Length> {
-    let literal = crate::history::literals::parse_dimension_length_mm(text)?;
-    let (Ok(number), Some(unit)) = (text.trim().parse::<f64>(), unit) else {
-        return Some(literal);
+    let (Some(shown), Some(unit)) = (DisplayNumber::of(text), unit) else {
+        return parse_dimension_display_length(text);
     };
     let (factor, quantity) = unit.canonical();
     (quantity == Quantity::LENGTH)
-        .then(|| Length::new(number * factor))
+        .then(|| Length::new(shown.number * factor))
         .flatten()
 }
 
@@ -569,29 +573,19 @@ fn stored_offset_distance(
 }
 
 fn display_shows(text: &str, distance: Length, unit: Option<UnitSymbol>) -> bool {
-    let text = text.trim();
-    let Ok(number) = text.parse::<f64>() else {
-        return crate::history::literals::parse_dimension_length_mm(text).is_some_and(|shown| {
+    let Some(shown) = DisplayNumber::of(text) else {
+        return parse_dimension_display_length(text).is_some_and(|shown| {
             (shown.get() - distance.get()).abs()
                 <= DISPLAY_LITERAL_TOLERANCE * shown.get().abs().max(1.0)
         });
     };
-    let places = text
-        .split_once('.')
-        .map_or(0, |(_, fraction)| fraction.len());
-    let Ok(places) = i32::try_from(places) else {
-        return false;
-    };
-    let half_step = 0.5 / 10_f64.powi(places);
     let units = match unit {
         Some(unit) => vec![unit],
         None => DISPLAY_LENGTH_UNITS.to_vec(),
     };
     units.into_iter().any(|unit| {
         let (factor, quantity) = unit.canonical();
-        quantity == Quantity::LENGTH
-            && (distance.get() / factor - number).abs()
-                <= half_step + DISPLAY_LITERAL_TOLERANCE * number.abs().max(1.0)
+        quantity == Quantity::LENGTH && shown.shows(distance.get() / factor)
     })
 }
 
@@ -2642,6 +2636,7 @@ const REFERENCE_PLANE_FRAME_TOLERANCE: f64 = 1.0e-9;
 
 const NATIVE_TO_MM: f64 = 1000.0;
 
+/// Relative tolerance within which a length literal shows a stored distance.
 const DISPLAY_LITERAL_TOLERANCE: f64 = 1.0e-9;
 
 const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [

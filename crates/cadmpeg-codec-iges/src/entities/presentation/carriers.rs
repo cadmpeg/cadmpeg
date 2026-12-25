@@ -31,6 +31,7 @@ pub(super) fn state(
     ir: &mut CadIr,
     sources: &Sources<'_>,
     resolve: &dyn Fn(i64) -> Result<Option<(AppearanceId, Color)>, CodecError>,
+    colors: &mut super::Colors,
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -105,7 +106,7 @@ pub(super) fn state(
             }
             continue;
         };
-        super::appearance(&mut ir.model, appearance.clone(), None, color, ctx)?;
+        colors.state(&mut ir.model, &appearance, None, color, ctx)?;
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.appearance_bindings.push(carrier.binding(
             &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),

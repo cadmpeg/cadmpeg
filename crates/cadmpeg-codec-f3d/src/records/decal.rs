@@ -184,8 +184,6 @@ pub(crate) struct DesignDecalPrefix {
     pub(crate) target_group_record_index: u32,
 }
 
-rewrite_native_scalar!(DesignDecalPrefix);
-
 impl DesignDecalScopeLayout {
     pub(crate) const ALL: [Self; 4] = [
         Self::Compact,

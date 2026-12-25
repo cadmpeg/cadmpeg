@@ -430,30 +430,11 @@ fn linked_polygon_faces(
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
+/// The ends of a curve in sketch coordinates.
 fn curve_endpoints(
     geometry: &crate::design_read::sketches::SketchGeometry,
 ) -> Option<([f64; 2], [f64; 2])> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
-            let (start, end) = (start.get(), end.get());
-            Some(([start.u, start.v], [end.u, end.v]))
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let center = center.get();
-            let radius = radius.get();
-            let point = |angle: f64| {
-                let (sin, cos) = angle.sin_cos();
-                [center.u + radius * cos, center.v + radius * sin]
-            };
-            Some((point(start_angle.get()), point(end_angle.get())))
-        }
-        _ => None,
-    }
+    Some(geometry.ends()?.map(<[f64; 2]>::from).into())
 }
 
 fn tail_line_sides(tail: CurveSideTail) -> LineSides {

@@ -60,10 +60,12 @@ pub(crate) struct SelectionHops<'c> {
 /// The classes of a hop that wraps the hop of a face it copies or offsets: the class, its code
 /// in a `FACE_ID_2001` list (§5), and its own words, which stand before the wrapped hop there and
 /// after it in a lane. A word that the lane leaves out is `0`.
-const WRAPPING_CLASSES: [(&str, u32, usize); 9] = [
+const WRAPPING_CLASSES: [(&str, u32, usize); 11] = [
     ("moDerivedSurfIdRep_c", code::DERIVED, 1),
+    ("moDerivedSurfIdRep2_c", code::DERIVED_2, 1),
     ("moPLineSurfIdRep_c", code::SPLIT_LINE, 1),
     ("moMirPatternSurfIdRep_c", code::MIRROR_PATTERN, 0),
+    ("moMirPatternSurfIdRep2_c", code::MIRROR_PATTERN_2, 1),
     ("moIndirectSurfIdRep_c", code::INDIRECT, 0),
     ("moLPatternSurfIdRep_c", code::LINEAR_PATTERN, 2),
     ("moCirPatternSurfIdRep_c", code::CIRCULAR_PATTERN, 1),
@@ -81,7 +83,9 @@ pub(crate) mod code {
     pub(crate) const MIRROR_PATTERN: u32 = 59;
     pub(crate) const SPLIT_LINE: u32 = 62;
     pub(crate) const SHELL: u32 = 65;
+    pub(crate) const DERIVED_2: u32 = 109;
     pub(crate) const CIRCULAR_PATTERN_2: u32 = 124;
+    pub(crate) const MIRROR_PATTERN_2: u32 = 132;
 }
 
 pub(crate) fn listed_class(class: &str) -> bool {
@@ -95,6 +99,46 @@ pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
         .map(|(_, _, words)| *words)
 }
 
+/// A `FACE_ID_2001` list of a wrapping class.
+pub(crate) struct Wrapped<'a> {
+    pub(crate) code: u32,
+    /// The source id of the feature that made the face.
+    pub(crate) producer: u32,
+    /// The own words of the hop.
+    pub(crate) words: &'a [u32],
+    /// The list of the face that the hop copies or offsets.
+    pub(crate) inner: &'a [u32],
+}
+
+/// The parts of `list`, whose first hop is of a wrapping class.
+pub(crate) fn split_wrapped(list: &[u32]) -> Option<Wrapped<'_>> {
+    let &[code, producer, _, 0, ref fields @ ..] = list else {
+        return None;
+    };
+    let (words, inner) = fields.split_at_checked(wrapper_words(code)?)?;
+    Some(Wrapped {
+        code,
+        producer,
+        words,
+        inner,
+    })
+}
+
+/// The instance that the own words `words` of a circular pattern's hop of the
+/// class `code` name: positive on the first arm, negative on the second, which
+/// turns against it. `None` for a hop of another class.
+pub(crate) fn circular_instance(code: u32, words: &[u32]) -> Option<i32> {
+    match (code, words) {
+        (code::CIRCULAR_PATTERN, &[first]) | (code::CIRCULAR_PATTERN_2, &[first, 0]) => {
+            i32::try_from(first).ok()
+        }
+        (code::CIRCULAR_PATTERN_2, &[0, second]) => Some(-i32::try_from(second).ok()?),
+        _ => None,
+    }
+}
+
+/// The `FACE_ID_2001` list of a hop of `class` that wraps the hop of the list `inner` and
+/// writes `words` after it.
 pub(crate) fn wrapper_list(
     class: &str,
     producer: u32,

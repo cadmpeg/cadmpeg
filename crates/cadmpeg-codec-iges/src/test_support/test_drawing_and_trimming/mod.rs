@@ -12,10 +12,15 @@ pub(crate) mod test_mixed_sense;
 pub(crate) mod test_surface_domains;
 
 pub(crate) fn dimension_forms_file() -> Vec<u8> {
+    dimension_forms_file_with_note_form(0)
+}
+
+/// Dimensions whose note is a general note of `form` with one string.
+pub(crate) fn dimension_forms_file_with_note_form(form: i64) -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(
             212,
-            0,
+            form,
             "DIMNOTE",
             "00010100",
             "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",

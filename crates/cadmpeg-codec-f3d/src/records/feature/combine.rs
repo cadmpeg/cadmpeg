@@ -794,8 +794,6 @@ pub(crate) enum BooleanKind {
     Intersect,
 }
 
-rewrite_native_scalar!(BooleanKind);
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -990,5 +988,3 @@ mod tests {
         );
     }
 }
-
-mod identity_rewrite;

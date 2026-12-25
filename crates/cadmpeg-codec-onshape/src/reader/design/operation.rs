@@ -25,7 +25,7 @@ use cadmpeg_ir::design::options::{
     Targets, ThinWall,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
@@ -119,6 +119,31 @@ impl Context<'_, '_> {
         self.topology.input_state(source.ordinal, source.record)
     }
 
+    /// The frame of the plane that the feature `native` makes, where that
+    /// feature stands before `source` and is not suppressed.
+    fn earlier_plane(
+        &self,
+        source: &Source<'_>,
+        native: &str,
+    ) -> Reading<crate::reader::sketch::SketchFrame> {
+        let id = crate::reader::id("feature", native);
+        let plane = self
+            .sources
+            .features
+            .iter()
+            .find(|candidate| {
+                candidate.id == id
+                    && candidate.ordinal < source.ordinal
+                    && candidate.suppressed != Some(true)
+            })
+            .ok_or("the picked plane feature is not an earlier active plane")?;
+        match &plane.read {
+            Read::Plane(plane) => Ok(plane.support.offset(plane.distance.get())),
+            _ => Err("the picked plane feature has no mapped plane".into()),
+        }
+    }
+
+    /// The parameter `source` owns for `role`.
     fn owned(&self, source: &Source<'_>, role: &str) -> Option<ParameterId> {
         self.owned
             .get(&(source.id.as_str(), role))
@@ -525,6 +550,11 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if refusal.cause == Cause::BodyFaceProfile {
         OnshapeLossCode::ExtrudeBodyFaceUnsupported
+    } else if source.kind() == Some("shell")
+        && refusal.cause != Cause::Parameters
+        && features::shell_record_valid(source.record)
+    {
+        OnshapeLossCode::ShellNotSupported
     } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
@@ -632,6 +662,22 @@ fn signed<Q>(
     Ok(dimension)
 }
 
+/// The size `key`, bound to the parameter of `role` where the feature owns one. A value of zero or
+/// less is refused in both cases. An expression without a value keeps its parameter.
+fn positive_length(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+    key: &'static str,
+    role: &str,
+) -> Reading<Dimension<PositiveLength>> {
+    let literal = || source.quantity_value(key, PositiveLength::new);
+    if source.quantities.contains_key(key) {
+        literal()?;
+    }
+    signed(source, key, context.owned(source, role), literal, false)
+}
+
+/// The length `key`, against its direction where `reverse` is set.
 fn signed_length(
     source: &Source<'_>,
     key: &'static str,

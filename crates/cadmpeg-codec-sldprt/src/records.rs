@@ -366,20 +366,6 @@ impl Feature {
 pub(crate) const REVOLUTION_AXIS_PROPERTIES: [&str; 2] = ["AxisOrigin", "AxisDirection"];
 pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
 pub(crate) const EXTRUSION_TERMINATION_GATE: [&str; 1] = ["EndCondition"];
-pub(crate) const CIRCULAR_PATTERN_WALKED_PROPERTIES: [&str; 5] = [
-    "AxisOrigin",
-    "AxisDirection",
-    CIRCULAR_PATTERN_SEED_SOURCES,
-    CIRCULAR_PATTERN_COUNT_DIMENSION,
-    CIRCULAR_PATTERN_ANGLE_DIMENSION,
-];
-
-pub(crate) const CIRCULAR_PATTERN_SEED_SOURCES: &str = "SeedSources";
-
-pub(crate) const CIRCULAR_PATTERN_COUNT_DIMENSION: &str = "CountDimension";
-
-pub(crate) const CIRCULAR_PATTERN_ANGLE_DIMENSION: &str = "AngleDimension";
-
 /// One parametric construction-history feature (e.g. an extrude or fillet operation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Feature {

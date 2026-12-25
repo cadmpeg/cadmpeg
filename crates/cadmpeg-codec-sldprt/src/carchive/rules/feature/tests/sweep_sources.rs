@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::carchive::reader::{Ptr, V};
-use crate::carchive::rules::feature::curve_source;
+use crate::carchive::rules::feature::sweep_options::curve_source;
 
 fn object(class: &str, value: V) -> V {
     V::Ptr(Box::new(Ptr::Obj {

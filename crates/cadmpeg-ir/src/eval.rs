@@ -75,6 +75,8 @@ pub mod edge_sample;
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
 
+mod helix_surface;
+
 /// Circular sections of a rolling-ball jet.
 pub mod jet_section;
 

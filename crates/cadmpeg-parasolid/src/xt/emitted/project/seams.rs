@@ -13,6 +13,7 @@ use super::{
 use cadmpeg_ir::geometry::periods::pole_travel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
 
 /// One write the host applies for a synthesized seam, in emission order.
@@ -638,10 +639,39 @@ fn ring_seam_points(
 
 const PINNED_SEAM_ALIGNMENT_MM: f64 = 1.0e-3;
 
+/// Distance in millimetres within which a vertex lies at a sphere pole: the
+/// modeller linear resolution, `1e-8` m.
 const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
 
 const POLE_ANGLE_RESOLUTION: f64 = 1.0e-9;
 
+/// Distance in millimetres within which a vertex of an edge that is a point lies
+/// at a sphere pole: the largest of the linear resolution and the tolerances
+/// that the edge and the vertex state.
+pub(crate) fn pole_allowance(stated: [Option<f64>; 2]) -> f64 {
+    stated
+        .into_iter()
+        .flatten()
+        .fold(POLE_VERTEX_RESOLUTION_MM, f64::max)
+}
+
+/// The poles of `sphere`: the one along its axis, then the one against it.
+pub(crate) fn sphere_poles(
+    sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
+) -> [cadmpeg_ir::math::Point3; 2] {
+    let center = sphere.center().get();
+    let axis = sphere.frame().axis().as_raw();
+    let radius = sphere.radius().get();
+    [radius, -radius].map(|along| {
+        cadmpeg_ir::math::Point3::new(
+            center.x + along * axis.x,
+            center.y + along * axis.y,
+            center.z + along * axis.z,
+        )
+    })
+}
+
+/// The edge at a pole that closes the ring of one sphere face.
 struct PoleSeam {
     face_index: usize,
     loop_id: LoopId,
@@ -685,7 +715,8 @@ pub struct SphereSeams {
 /// Synthesize the degenerate seam curve and pole seam of sphere faces.
 ///
 /// A four-coedge sphere face with three circle edges and one curve-less edge
-/// gets a degenerate curve at the north pole for that edge. A three-circle
+/// whose vertices lie at one pole, within the tolerances of the edge and the
+/// vertex, gets a degenerate curve at that pole for that edge. A three-circle
 /// sphere face whose ring has a vertex at a pole gets a closed seam edge at
 /// that vertex, one coedge, and one pcurve from the angle at which the ring
 /// arrives at the pole to the one at which it leaves, with the face ring
@@ -741,13 +772,17 @@ pub fn synthesize_sphere_seams(
     let mut seams = SphereSeams::default();
     let mut edges_local = edges.to_vec();
     let mut curves_local = curves.to_vec();
-    let vertex_point_ids: HashMap<_, _> =
-        vertices.iter().rev().map(|v| (&v.id, &v.point)).collect();
-    let mut points_local: HashMap<_, _> = points
+    let positions = points
         .iter()
-        .rev()
-        .map(|p| (&p.id, p.position().get()))
-        .collect();
+        .map(|point| (&point.id, point.position().get()))
+        .collect::<HashMap<_, _>>();
+    let vertex_points = vertices
+        .iter()
+        .filter_map(|vertex| {
+            let tolerance = vertex.tolerance.map(PositiveLength::get);
+            Some((&vertex.id, (*positions.get(&vertex.point)?, tolerance)))
+        })
+        .collect::<HashMap<_, _>>();
     let mut existing = Vec::new();
     for face in faces {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) =
@@ -755,9 +790,6 @@ pub fn synthesize_sphere_seams(
         else {
             continue;
         };
-        let center = sphere_surface.center().get();
-        let axis = sphere_surface.frame().axis().as_raw();
-        let radius = sphere_surface.radius().get();
         let mut face_loops = face.loops.stated();
         let (Some(loop_id), None) = (face_loops.next(), face_loops.next()) else {
             continue;
@@ -799,31 +831,25 @@ pub fn synthesize_sphere_seams(
             if circle_count != 3 {
                 continue;
             }
-            let north = cadmpeg_ir::math::Point3::new(
-                center.x + radius * axis.x,
-                center.y + radius * axis.y,
-                center.z + radius * axis.z,
-            );
-            existing.push((*edge_index, north));
+            let edge = &edges_local[*edge_index];
+            let edge_tolerance = edge.tolerance.map(PositiveLength::get);
+            let pole = sphere_poles(sphere_surface).into_iter().find(|&pole| {
+                edge.vertices().next().is_some()
+                    && edge.vertices().all(|id| {
+                        vertex_points.get(id).is_some_and(|(position, tolerance)| {
+                            position.distance(pole) <= pole_allowance([edge_tolerance, *tolerance])
+                        })
+                    })
+            });
+            if let Some(pole) = pole {
+                existing.push((*edge_index, pole));
+            }
         }
     }
     for (edge_index, point) in existing {
         let Ok(degenerate) = cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(point) else {
             continue;
         };
-        let seam_vertices: Vec<VertexId> = edges_local[edge_index].vertices().cloned().collect();
-        for vertex_id in &seam_vertices {
-            let Some(&point_id) = vertex_point_ids.get(vertex_id) else {
-                continue;
-            };
-            seams.steps.push(SeamStep::Point {
-                id: point_id.clone(),
-                position: degenerate.point(),
-            });
-            if let Some(vertex_point) = points_local.get_mut(point_id) {
-                *vertex_point = degenerate.point().get();
-            }
-        }
         let key = format!(
             "{}{}",
             inputs.edge_key_prefix,
@@ -881,14 +907,6 @@ pub fn synthesize_sphere_seams(
         .iter()
         .map(|curve| (&curve.id, curve))
         .collect::<HashMap<_, _>>();
-    let vertex_points = vertices
-        .iter()
-        .filter_map(|vertex| {
-            points_local
-                .get(&vertex.point)
-                .map(|point| (&vertex.id, *point))
-        })
-        .collect::<HashMap<_, _>>();
     let mut candidates = Vec::new();
     for (face_index, face) in faces.iter().enumerate() {
         let Some(surface) = surfaces.get(&face.surface) else {
@@ -897,7 +915,6 @@ pub fn synthesize_sphere_seams(
         let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface.geometry.solved() else {
             continue;
         };
-        let center = sphere_surface.center().get();
         let radius = sphere_surface.radius().get();
         if face.loops.stated().count() != 1 {
             continue;
@@ -926,30 +943,25 @@ pub fn synthesize_sphere_seams(
             continue;
         }
         let axis = *sphere_surface.frame().axis().as_raw();
-        let pole = [true, false].into_iter().find_map(|upper| {
-            let side: f64 = if upper { 1.0 } else { -1.0 };
-            let point = cadmpeg_ir::math::Point3::new(
-                center.x + side * radius * axis.x,
-                center.y + side * radius * axis.y,
-                center.z + side * radius * axis.z,
-            );
-            lp.coedges()
-                .iter()
-                .filter_map(|id| coedges.get(id))
-                .filter_map(|coedge| edges.get(&coedge.edge))
-                .flat_map(|edge| edge.vertices())
-                .filter(|vertex| {
-                    vertex_points.get(vertex).is_some_and(|position| {
-                        let dx = position.x - point.x;
-                        let dy = position.y - point.y;
-                        let dz = position.z - point.z;
-                        dx * dx + dy * dy + dz * dz
-                            <= POLE_VERTEX_RESOLUTION_MM * POLE_VERTEX_RESOLUTION_MM
+        // The seam lies at the pole that is a vertex of the ring; the north
+        // pole takes precedence.
+        let pole = [true, false]
+            .into_iter()
+            .zip(sphere_poles(sphere_surface))
+            .find_map(|(upper, point)| {
+                lp.coedges()
+                    .iter()
+                    .filter_map(|id| coedges.get(id))
+                    .filter_map(|coedge| edges.get(&coedge.edge))
+                    .flat_map(|edge| edge.vertices())
+                    .filter(|vertex| {
+                        vertex_points.get(vertex).is_some_and(|(position, _)| {
+                            position.distance(point) <= POLE_VERTEX_RESOLUTION_MM
+                        })
                     })
-                })
-                .min_by(|left, right| left.as_str().cmp(right.as_str()))
-                .map(|vertex| (point, upper, (*vertex).clone()))
-        });
+                    .min_by(|left, right| left.as_str().cmp(right.as_str()))
+                    .map(|vertex| (point, upper, (*vertex).clone()))
+            });
         let Some((seam_point, upper, pole_vertex)) = pole else {
             continue;
         };

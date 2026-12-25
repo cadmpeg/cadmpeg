@@ -337,5 +337,3 @@ impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
         }
     }
 }
-
-mod identity_rewrite;

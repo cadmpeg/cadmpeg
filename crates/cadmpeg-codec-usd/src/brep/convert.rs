@@ -23,6 +23,7 @@ use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode,
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{reflected_knots, Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -2144,9 +2145,12 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         out.nurbs_pcurves = pcurves;
         wind(&mut out);
     }
-    let mut grid = VertexGrid::new(out.tolerance);
-    for face in 0..out.faces.len() {
-        if out.faces[face].loops.is_empty() {
+    let bare = out.faces.iter().map(|face| face.loops.is_empty());
+    let bare = bare.enumerate().filter(|(_, bare)| *bare);
+    let bare = bare.map(|(face, _)| face).collect::<Vec<_>>();
+    if !bare.is_empty() {
+        let mut grid = PointGrid::of(out.tolerance, out.vertices.iter().copied());
+        for face in bare {
             boundary_loop(&mut out, &mut grid, face, trimmed)?;
         }
     }
@@ -2474,75 +2478,13 @@ fn boundary_curve(
     })
 }
 
-/// Cell coordinates below this keep the rounding of a cell far below one
-/// cell, so that two points within the tolerance lie in adjacent cells.
-const GRID_REACH: f64 = 1_099_511_627_776.0;
-
-struct VertexGrid {
-    tolerance: f64,
-    /// The vertices of each cell, by the bits of its whole coordinates.
-    cells: HashMap<[u64; 3], Vec<usize>>,
-    /// The vertices with no cell: out of reach or not finite.
-    loose: Vec<usize>,
-    /// The length of the arena part in `cells` and `loose`.
-    indexed: usize,
-}
-
-impl VertexGrid {
-    fn new(tolerance: f64) -> Self {
-        Self {
-            tolerance,
-            cells: HashMap::new(),
-            loose: Vec::new(),
-            indexed: 0,
-        }
-    }
-
-    fn cell(&self, point: V3) -> Option<V3> {
-        let cell = point.map(|value| (value / (2.0 * self.tolerance)).floor());
-        cell.iter()
-            .all(|value| value.abs() < GRID_REACH)
-            .then_some(cell)
-    }
-
-    fn key(cell: V3) -> [u64; 3] {
-        cell.map(|value| (value + 0.0).to_bits())
-    }
-
-    fn first_near(&mut self, vertices: &[V3], point: V3) -> Option<usize> {
-        for (index, vertex) in vertices.iter().enumerate().skip(self.indexed) {
-            match self.cell(*vertex) {
-                Some(cell) => self.cells.entry(Self::key(cell)).or_default().push(index),
-                None => self.loose.push(index),
-            }
-        }
-        self.indexed = vertices.len();
-        let near = |known: &V3| {
-            let gap = sub(*known, point);
-            dot(gap, gap).sqrt() <= self.tolerance
-        };
-        let Some([x, y, z]) = self.cell(point) else {
-            return vertices.iter().position(near);
-        };
-        let steps = [-1.0, 0.0, 1.0];
-        steps
-            .iter()
-            .flat_map(|dx| steps.iter().map(move |dy| (dx, dy)))
-            .flat_map(|(dx, dy)| steps.iter().map(move |dz| [x + dx, y + dy, z + dz]))
-            .filter_map(|cell| self.cells.get(&Self::key(cell)))
-            .chain(std::iter::once(&self.loose))
-            .filter_map(|cell| {
-                cell.iter()
-                    .copied()
-                    .find(|index| vertices.get(*index).is_some_and(near))
-            })
-            .min()
-    }
-}
-
+/// Gives face `face`, which has no loop, the boundary of its surface domain
+/// as its outer loop: an edge for each side that does not collapse to a
+/// point, one seam edge for two sides that coincide, and, when `trimmed`,
+/// the sides of the domain as pcurves. `grid` holds the vertices of `brep`.
 fn boundary_loop(
     brep: &mut Brep,
-    grid: &mut VertexGrid,
+    grid: &mut PointGrid<V3, 3>,
     face: usize,
     trimmed: bool,
 ) -> Result<(), String> {
@@ -2556,11 +2498,11 @@ fn boundary_loop(
         .collect::<Option<_>>()
         .ok_or_else(refused)?;
     let mut vertex = |brep: &mut Brep, point: V3| -> usize {
-        if let Some(found) = grid.first_near(&brep.vertices, point) {
-            return found;
+        let number = grid.weld(point);
+        if number == brep.vertices.len() {
+            brep.vertices.push(point);
         }
-        brep.vertices.push(point);
-        brep.vertices.len() - 1
+        number
     };
     let same_sense = brep.faces[face].same_sense;
     let boundary = NaturalBoundary::new(

@@ -68,17 +68,40 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What the components of each object list of a fillet name, by the tag position of the list.
+    pub(crate) fillet_lists: Vec<reader::WalkedList>,
+    /// The radii of single edges of fillets, in stream order.
+    pub(crate) edge_radii: Vec<reader::WalkedRadius>,
+    /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<reader::ThreadValues>,
+    /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each end of a revolution starts, and its end condition.
+    pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// Where the data of each revolved surface starts, and its reverse byte.
+    pub(crate) surface_turns: Vec<(usize, u32)>,
+    /// The counted lists of references read, in stream order.
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
+    /// The numbers of the child features that each feature object names, by its own number.
+    pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
+    /// The surface extensions read, in stream order.
+    pub(crate) extensions: Vec<reader::WalkedExtension>,
+    /// The curves of the contacts of fill surfaces, in stream order.
+    pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
+    /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
@@ -90,6 +113,8 @@ pub(crate) struct Walk {
     pub(crate) jumped: bool,
     pub(crate) native_body_lists: Vec<reader::V>,
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The identifiers of the bodies that each named feature makes in its body head.
+    pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
     /// The object identifier of each hole whose scope lists bodies, where the list starts, and
     /// its count.
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
@@ -363,6 +388,10 @@ fn read<'b>(
         }
     }
     let reference_lists = references::lists(&r);
+    let made_bodies = r.made_bodies.iter();
+    let made_bodies = made_bodies
+        .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
+        .collect();
     let known_tags = r
         .known
         .iter()
@@ -393,14 +422,23 @@ fn read<'b>(
         edge_refs: r.edge_refs,
         entities: r.entity_reads,
         contexts: r.contexts,
+        fillet_lists: r.fillet_lists,
+        edge_radii: r.edge_radii,
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
+        thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
+        turn_ends: r.turn_ends,
+        surface_turns: r.surface_turns,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
+        feature_children: r.feature_children,
+        extensions: r.extensions,
+        curve_contacts: r.curve_contacts,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,
@@ -417,6 +455,7 @@ fn read<'b>(
         jumped: r.jumped,
         native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        made_bodies,
         hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,

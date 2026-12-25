@@ -19,7 +19,10 @@ const MIN_CELL: f64 = 1.0e-6;
 pub struct PointGrid<P, const N: usize> {
     tolerance: f64,
     points: Vec<P>,
-    cells: HashMap<[i64; N], Vec<usize>, FastBuildHasher>,
+    /// The last point of each cell.
+    cells: HashMap<[i64; N], usize, FastBuildHasher>,
+    /// For each point, the point before it in its cell.
+    before: Vec<Option<usize>>,
 }
 
 impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
@@ -29,6 +32,7 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
             tolerance,
             points: Vec::new(),
             cells: HashMap::default(),
+            before: Vec::new(),
         }
     }
 
@@ -56,7 +60,7 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         let number = self.points.len();
         self.points.push(point);
         let cell = self.cell(point.into(), 0.0);
-        self.cells.entry(cell).or_default().push(number);
+        self.before.push(self.cells.insert(cell, number));
         number
     }
 
@@ -108,10 +112,10 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
             });
             Some(cell)
         });
-        cells
-            .filter_map(|cell| self.cells.get(&cell))
-            .flatten()
-            .copied()
+        cells.flat_map(|cell| {
+            let last = self.cells.get(&cell).copied();
+            std::iter::successors(last, |number| self.before[*number])
+        })
     }
 
     fn cell(&self, point: [f64; N], offset: f64) -> [i64; N] {

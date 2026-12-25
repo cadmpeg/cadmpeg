@@ -89,6 +89,7 @@ fn hit(slot: i64) -> SourceHit {
         entity_kind: SketchDerivationEntityKind::Face,
         state_id: 1,
         slot,
+        every_name: false,
     }
 }
 
@@ -311,7 +312,7 @@ fn a_recipe_search_past_its_limit_leaves_the_source_open() {
     }
     assert_eq!(
         picked(ResultPick::One(10), false, kind),
-        Some(Finding::Assumed((kind, 10)))
+        Some(Finding::Assumed(SourceEntity::new(kind, 10)))
     );
     assert_eq!(picked(ResultPick::NoMatch, false, kind), None);
 }

@@ -879,7 +879,7 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
     let later_source = u32::try_from(LATER_GENERATOR).expect("source");
     assert_eq!(index.first.get(&loft_source), Some(&0));
     assert_eq!(index.first.get(&later_source), Some(&1));
-    let closed = Closed::new(*chain, index);
+    let closed = Closed::new(*chain, index, header.metadata.save_format_version);
     let views = StateViews::new(&carrier, &closed, 1 << 20);
     let curves = |section: usize| vec![LOFT_CURVES[section]];
     assert!(loft_proof(

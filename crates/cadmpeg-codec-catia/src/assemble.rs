@@ -11,6 +11,8 @@ use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::eval::edge_range::conic_angle_within;
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -78,15 +80,32 @@ pub(crate) fn annotate(
     )
 }
 
-pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
-    ir.geometry.bodies.clear();
-    ir.geometry.regions.clear();
-    ir.geometry.shells.clear();
-    ir.geometry.faces.clear();
-    ir.geometry.loops.clear();
-    ir.geometry.coedges.clear();
-    ir.geometry.edges.clear();
-    ir.geometry.pcurves.clear();
+/// Adds topology to a copy of the model, and keeps the copy when `transfer`
+/// completes and the result is admissible.
+///
+/// `None` leaves the model and its annotations as they were, so a route can
+/// read its source carriers for a simpler result.
+pub(crate) fn try_topology<T>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    pending_unknowns: &[UnknownRecord],
+    transfer: impl FnOnce(
+        &mut CadIr,
+        &mut AnnotationBuilder<cadmpeg_ir::annotations::TransactionStorage>,
+    ) -> Result<Option<T>, cadmpeg_core::CodecError>,
+) -> Result<Option<T>, cadmpeg_core::CodecError> {
+    let mut trial = ir.clone();
+    let mut trial_annotations = annotations.copy_transaction();
+    let Some(transferred) = transfer(&mut trial, &mut trial_annotations)? else {
+        return Ok(None);
+    };
+    if !neutral_model_is_admissible(ctx, &mut trial, pending_unknowns)? {
+        return Ok(None);
+    }
+    *ir = trial;
+    *annotations = trial_annotations.into_retained();
+    Ok(Some(transferred))
 }
 
 pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
@@ -515,6 +534,11 @@ pub(crate) fn ordered_range(range: [f64; 2]) -> [f64; 2] {
         [range[1], range[0]]
     }
 }
+
+/// The distance from its circle within which an end or the middle of an arc
+/// lies on it.
+const CIRCLE_BRANCH_TOLERANCE: f64 = 2e-3;
+
 #[derive(Clone, Copy)]
 pub(crate) struct CircleParameterRangeFromSurfaceBranchInputs<'input0> {
     pub(crate) surface: &'input0 SurfaceGeometry,
@@ -544,48 +568,20 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
         pcurve_direction,
     } = inputs;
 
-    if !center.is_finite()
-        || !start.is_finite()
-        || !end.is_finite()
-        || !axis.is_finite()
-        || !ref_direction.is_finite()
-        || !radius.is_finite()
-        || radius <= 0.0
-    {
+    let Ok(circle) = CircleCurve::try_new(center, axis, ref_direction, radius) else {
         return Ok(None);
-    }
-    let tangent = axis.cross(ref_direction);
-    if !tangent.is_finite()
-        || tangent.x.hypot(tangent.y).hypot(tangent.z) == 0.0
-        || ref_direction
-            .x
-            .hypot(ref_direction.y)
-            .hypot(ref_direction.z)
-            == 0.0
-    {
-        return Ok(None);
-    }
-    let angle = |point: Point3| {
-        let offset = point.vector_from(center);
-        offset.dot(tangent).atan2(offset.dot(ref_direction))
     };
-    let start = angle(start);
-    let end = angle(end);
-    if !start.is_finite() || !end.is_finite() {
+    let circle = SolvedCurveGeometry::Circle(circle);
+    let angle = |point| conic_angle_within(&circle, point, CIRCLE_BRANCH_TOLERANCE);
+    let (Some(start), Some(end)) = (angle(start), angle(end)) else {
         return Ok(None);
-    }
+    };
     let short_end = unwrap_angle(end, start);
-    if !short_end.is_finite() {
-        return Ok(None);
-    }
     let delta = short_end - start;
-    if !delta.is_finite() || delta == 0.0 {
+    if delta == 0.0 {
         return Ok(None);
     }
     let long_end = short_end - delta.signum() * std::f64::consts::TAU;
-    if !long_end.is_finite() {
-        return Ok(None);
-    }
     let (pcurve_origin, pcurve_direction) = (pcurve_origin.as_raw(), pcurve_direction.as_raw());
     let midpoint_uv = Point2::new(
         pcurve_origin.u + 0.5 * pcurve_direction.u,
@@ -602,21 +598,13 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
         return Ok(None);
     };
     let surface_midpoint = surface_midpoint.get();
+    let tangent = axis.cross(ref_direction);
     let mut candidates = [short_end, long_end].into_iter().filter(|end| {
         let parameter = 0.5 * (start + end);
-        if !parameter.is_finite() {
-            return false;
-        }
-        let circle_midpoint = Point3::new(
-            center.x + radius * (parameter.cos() * ref_direction.x + parameter.sin() * tangent.x),
-            center.y + radius * (parameter.cos() * ref_direction.y + parameter.sin() * tangent.y),
-            center.z + radius * (parameter.cos() * ref_direction.z + parameter.sin() * tangent.z),
-        );
-        if !circle_midpoint.is_finite() {
-            return false;
-        }
-        let distance_squared = circle_midpoint.distance_squared(surface_midpoint);
-        distance_squared.is_finite() && distance_squared.sqrt() <= 2e-3
+        let circle_midpoint = center
+            .translated(ref_direction, radius * parameter.cos())
+            .translated(tangent, radius * parameter.sin());
+        circle_midpoint.distance(surface_midpoint) <= CIRCLE_BRANCH_TOLERANCE
     });
     let Some(end) = candidates.next() else {
         return Ok(None);
@@ -624,7 +612,7 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
     if candidates.next().is_some() {
         return Ok(None);
     }
-    Ok((end.is_finite() && end != start).then_some([start, end]))
+    Ok(Some([start, end]))
 }
 
 #[derive(Debug, Default)]
@@ -662,6 +650,7 @@ pub(crate) struct GeometryReportCounts {
 pub(crate) fn source_meta(
     scan: &ContainerScan,
     matched: &DialectMatch,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
     for (index, preview) in scan.previews.iter().enumerate() {
@@ -682,26 +671,29 @@ pub(crate) fn source_meta(
         )?;
     }
     if let Some(name) = &scan.document_name {
-        resource::source_attribute(
+        resource::source_text(
             &mut attributes,
-            format_args!("document_name"),
-            format_args!("{name}"),
-        )?;
+            losses,
+            &cadmpeg_core::nonblank_literal!("document_name"),
+            name,
+        );
     }
     for (index, reference) in scan.external_references.iter().enumerate() {
-        resource::source_attribute(
+        resource::source_text(
             &mut attributes,
-            format_args!("external_reference_{index}"),
-            format_args!("{}", reference.target),
-        )?;
+            losses,
+            &cadmpeg_core::nonblank_literal!("external_reference_{index}"),
+            &reference.target,
+        );
     }
     for (index, segment) in scan.finjpl_segments.iter().enumerate() {
         if let Some(name) = &segment.name {
-            resource::source_attribute(
+            resource::source_text(
                 &mut attributes,
-                format_args!("finjpl_segment_{index}_name"),
-                format_args!("{name}"),
-            )?;
+                losses,
+                &cadmpeg_core::nonblank_literal!("finjpl_segment_{index}_name"),
+                name,
+            );
         }
         resource::source_attribute(
             &mut attributes,
@@ -1721,7 +1713,8 @@ mod route_tests {
         })
         .expect("scan the container");
         let matched = crate::dialect::classify(&scan).expect("classify the dialect");
-        let source = source_meta(&scan, &matched).expect("build the source metadata");
+        let source =
+            source_meta(&scan, &matched, &mut Vec::new()).expect("build the source metadata");
         for key in [
             "file_size",
             "outer_dir_offset",

@@ -82,7 +82,7 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
-pub(crate) use parameters::{bare_display_number, display_body, displayed_length, DisplayedLength};
+pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
 #[derive(Clone, Copy)]
@@ -394,6 +394,7 @@ pub(crate) fn project(
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
     decoded.repeat_dimensions(histories);
+    decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
         decoded,
         length,
@@ -933,6 +934,7 @@ pub(crate) fn project(
                         &read.configurations,
                         histories,
                         &bodies,
+                        losses,
                     )?,
                     ..Default::default()
                 },
@@ -1255,9 +1257,17 @@ pub(crate) fn state_current_model(
             }
         }
     }
+    let mut losses = Vec::new();
     let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
-            states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
+            states::retired_records(
+                ctx,
+                ir,
+                &read.configurations,
+                histories,
+                &bodies,
+                &mut losses,
+            )
         })?
         else {
             return Ok(CurrentModel::default());
@@ -1273,7 +1283,6 @@ pub(crate) fn state_current_model(
     } else {
         BTreeMap::new()
     };
-    let mut losses = Vec::new();
     let unassigned =
         configurations::unassigned_bodies(&ir.geometry.bodies, &bodies, &retired, &mut losses);
     bodies.extend(unassigned);

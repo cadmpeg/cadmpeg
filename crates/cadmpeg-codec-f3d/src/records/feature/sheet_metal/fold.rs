@@ -69,10 +69,6 @@ cadmpeg_core::named_optional_field!(
     "rule_k_factor"
 );
 
-rewrite_native_scalar!(DesignBendOperation);
-rewrite_native_scalar!(DesignUnfoldOperation);
-rewrite_native_scalar!(DesignRefoldOperation);
-
 impl DesignBendOperation {
     pub(crate) fn valid_for_scope(
         &self,

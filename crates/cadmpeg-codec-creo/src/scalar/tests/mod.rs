@@ -70,7 +70,7 @@ fn assert_depth_refusal(
 #[test]
 fn scalar_cache_deduplicates_equal_images() {
     let images = [0x46, 0x08, 0, 0, 0, 0, 0, 0, 0x46, 0x08, 0, 0, 0, 0, 0, 0];
-    let cache = ScalarCache::from_section_checked(&images);
+    let cache = ScalarCache::from_section(&images);
     assert_eq!(cache.entries.len(), 1, "equal images remain deduplicated");
 }
 
@@ -230,25 +230,25 @@ fn with_context<T>(
 #[test]
 fn scalar_cache_records_one_unique_image() {
     let bytes = [0x46, 0x08, 1, 2, 3, 4, 5, 6];
-    let cache = ScalarCache::from_section_checked(&bytes);
+    let cache = ScalarCache::from_section(&bytes);
     assert_eq!(cache.entries.len(), 1);
     assert_eq!(cache.paired_byte_1(&[1, 2, 3, 4, 5, 6]), Some(0x08));
 }
 
 #[test]
-fn scalar_cache_checked_preserves_first_image_order_and_tail_conflicts() {
+fn scalar_cache_keeps_first_image_order_and_refuses_a_tail_with_two_heads() {
     let bytes = [
         0x46, 0x08, 1, 2, 3, 4, 5, 6, 0x46, 0x09, 1, 2, 3, 4, 5, 6, 0x46, 0x08, 1, 2, 3, 4, 5, 6,
     ];
-    let checked = ScalarCache::from_section_checked(&bytes);
-    let original = ScalarCache::from_section(&bytes);
-    assert_eq!(checked.entries, original.entries);
+    let cache = ScalarCache::from_section(&bytes);
     assert_eq!(
-        checked.paired_byte_1_by_tail,
-        original.paired_byte_1_by_tail
+        cache.entries,
+        [
+            f64::from_bits(0x4008_0102_0304_0506),
+            f64::from_bits(0x4009_0102_0304_0506),
+        ]
     );
-    assert_eq!(checked.entries.len(), 2);
-    assert_eq!(checked.paired_byte_1(&[1, 2, 3, 4, 5, 6]), None);
+    assert_eq!(cache.paired_byte_1(&[1, 2, 3, 4, 5, 6]), None);
 }
 #[test]
 fn a_surface_row_lane_decode_advances_inside_the_body() {

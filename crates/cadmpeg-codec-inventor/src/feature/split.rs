@@ -11,18 +11,17 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use crate::pmdc::PmDcReference;
 use crate::record_identity::RecordTypeId;
 
+use super::motion::BODY_SELECTION_TYPE;
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
     parse_enumeration, parse_property, ClassId, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE,
+    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE,
     PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
 };
 
 pub(crate) mod face;
-pub(crate) mod plane_trim;
-mod sketch_trim;
 pub(crate) mod trim;
 
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
@@ -54,6 +53,17 @@ pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     }
 }
 
+/// The ten slots of a split with the usual feature record type.
+fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
+    if source.properties.marker() != 2
+        || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
+    {
+        return None;
+    }
+    source.properties.references().try_into().ok()
+}
+
+/// The operand records of a split, read through qualified references.
 struct Operands<R>(R);
 
 impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
@@ -112,6 +122,19 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
+    /// The one entry of the body selection in the target slot.
+    fn target(&self, inputs: PmDcReference) -> Option<PmDcReference> {
+        match self.references(
+            inputs,
+            BODY_SELECTION_TYPE,
+            PmDcFeatureReferenceFamily::BodySelection,
+        )? {
+            [target] => Some(*target),
+            _ => None,
+        }
+    }
+
+    /// The id of a surface-body wrapper that names a body without a qualifier.
     fn body(&self, reference: PmDcReference) -> Option<String> {
         let property = self.record(reference, SURFACE_BODY_TYPE)?;
         match property.kind {
@@ -181,10 +204,7 @@ pub(crate) fn noted<'a>(
         };
     let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
     if mode == 1 {
-        return trim::definition(source, &resolve)
-            .or_else(|| plane_trim::definition(source, &resolve, &plane))
-            .or_else(|| sketch_trim::definition(source, &resolve, &sketch))
-            .ok_or(NativeReason::Mode(1));
+        return trim::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
         return face::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(2));

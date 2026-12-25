@@ -28,7 +28,7 @@ use super::history_states::{
     creates_body, Binding, Closed, FeatureHistoryState, VisitedState, BASE_TAG, NATIVE_BASE_KIND,
     SPLIT_TAG,
 };
-use super::history_views::{stream_subtype_table, with_state_table, Decoded};
+use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
 // resource-cap: MAX_HISTORY_BODIES = 4
@@ -285,7 +285,7 @@ pub(crate) fn build(
     if wants.is_empty() {
         return Ok(built);
     }
-    let Some(archive) = closed.archive() else {
+    let Some(source) = closed.stream() else {
         built.outcome.undecoded += wants.len();
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
@@ -294,8 +294,7 @@ pub(crate) fn build(
     };
     let head_work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
     let extra_work = WorkBudget::new(MAX_HISTORY_BODY_EXTRA);
-    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
-    let carriers = StreamCarriers::new(&subtypes);
+    let carriers = StreamCarriers::new(source.subtypes);
     let mut by_ordinal = BTreeMap::<u32, Vec<usize>>::new();
     for (index, want) in wants.iter().enumerate() {
         by_ordinal.entry(want.ordinal).or_default().push(index);
@@ -326,7 +325,7 @@ pub(crate) fn build(
                 .any(|&index| wants[index].index < HISTORY_BODY_PRIORITY);
             let budget = if priority { &head_work } else { &extra_work };
             let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
-                match with_state_table(ctx, archive, versions, |state_ctx, table| {
+                match with_state_table(ctx, source.archive, versions, |state_ctx, table| {
                     let decoded = inspect_with_source_carriers(
                         state_ctx,
                         table,

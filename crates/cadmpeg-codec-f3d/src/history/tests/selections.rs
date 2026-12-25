@@ -18,7 +18,6 @@ use crate::history::body_producers::{
     singleton_body_revision_across_state_chain, singleton_revised_input_body_across_state_chain,
     TopologyStableBodyRevision,
 };
-use crate::history::face_resolution::active_brep_face_matches_source;
 use crate::history::face_resolution::grouped_reference_face_candidate;
 use crate::history::historical_record_archive;
 use crate::history::insert_only_active_record_count;
@@ -496,8 +495,12 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
                 .collect(),
         )
     };
-    let history =
-        |states| crate::test_support::history::history("history".into(), 0, None, false, states);
+    let history = |mut states: Vec<(AsmDeltaState, _, _)>| {
+        for newer in 1..states.len() {
+            states[newer - 1].0.next_ref = Some(states[newer].0.node_index);
+        }
+        crate::test_support::history::history("history".into(), 0, None, false, states)
+    };
     let stable = history(vec![state(11, &[7], &[(7, 2)]), state(10, &[7], &[(7, 1)])]);
     assert_eq!(
         body_revision_without_topology_change(&stable.states()[0]),
@@ -526,13 +529,8 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
     intermediate.2[0].record_ref = 2;
     carrier_new.2[0].record_ref = 3;
     let chain = history(vec![carrier_new.clone(), intermediate, carrier_old.clone()]);
-    let states = chain
-        .states()
-        .iter()
-        .map(|state| (state.state_id, Some(state)))
-        .collect();
     assert_eq!(
-        singleton_body_revision_across_state_chain(&chain, &chain.states()[0], 10, &states),
+        singleton_body_revision_across_state_chain(&chain, &chain.states()[0], 10),
         Some(7)
     );
 
@@ -540,31 +538,16 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
         state(21, &[7, 8, 9], &[(7, 2), (8, 1), (9, 1)]),
         state(20, &[7, 8], &[(7, 1), (8, 1)]),
     ]);
-    let states = split
-        .states()
-        .iter()
-        .map(|state| (state.state_id, Some(state)))
-        .collect();
     assert_eq!(
-        singleton_revised_input_body_across_state_chain(&split, &split.states()[0], 20, &states),
+        singleton_revised_input_body_across_state_chain(&split, &split.states()[0], 20),
         Some(7)
     );
     let ambiguous = history(vec![
         state(21, &[7, 8, 9], &[(7, 2), (8, 2), (9, 1)]),
         state(20, &[7, 8], &[(7, 1), (8, 1)]),
     ]);
-    let states = ambiguous
-        .states()
-        .iter()
-        .map(|state| (state.state_id, Some(state)))
-        .collect();
     assert_eq!(
-        singleton_revised_input_body_across_state_chain(
-            &ambiguous,
-            &ambiguous.states()[0],
-            20,
-            &states
-        ),
+        singleton_revised_input_body_across_state_chain(&ambiguous, &ambiguous.states()[0], 20),
         None
     );
 
@@ -737,24 +720,6 @@ fn combine_recipe_family_proves_unordered_generated_tools() {
         &duplicate_selector
     )
     .is_none());
-}
-
-#[test]
-fn active_brep_face_namespace_accepts_default_or_matching_named_source() {
-    use cadmpeg_ir::ids::FaceId;
-
-    assert!(active_brep_face_matches_source(
-        &FaceId::mint("f3d:brep:entity#17").expect("identity grammar"),
-        "history"
-    ));
-    assert!(active_brep_face_matches_source(
-        &FaceId::mint("f3d:brep/history/brep:entity#17").expect("identity grammar"),
-        "history"
-    ));
-    assert!(!active_brep_face_matches_source(
-        &FaceId::mint("f3d:brep/other/brep:entity#17").expect("identity grammar"),
-        "history"
-    ));
 }
 
 #[test]

@@ -44,6 +44,7 @@ pub(crate) mod geometry;
 mod groups;
 mod header;
 mod index;
+mod management;
 mod ownership;
 mod placement2;
 mod plant_dimensions;
@@ -516,6 +517,14 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
+    session.charge_pending_ir_entities("step_management_decode")?;
+    let management = management::decode(
+        exchange,
+        &product.value,
+        &mut session.ir,
+        session.ctx,
+        &mut session.admitted_ir_entities,
+    )?;
     if !session.ir.geometry.points.is_empty()
         || !session.ir.geometry.curves.is_empty()
         || !session.ir.geometry.surfaces.is_empty()
@@ -538,6 +547,7 @@ fn decode_exchange_mode(
     session.absorb(&mut pmi);
     session.absorb(&mut validation);
     session.absorb(&mut user_attributes);
+    session.typed_records.append(management);
 
     session.charge_pending_ir_entities("step_drawing_decode")?;
     let mut drawing = drawing::decode(
@@ -606,6 +616,7 @@ fn decode_exchange_mode(
         }
         unread_carrier_ids.insert(carrier.to_owned());
     }
+    claim_styled_representations(exchange, &mut session.typed_records);
     let (instances, instance_losses) = give_up_instances(
         input,
         exchange,
@@ -843,6 +854,37 @@ fn decode_exchange_mode(
     Ok(session.into_result(source_fidelity, opaque_offsets))
 }
 
+/// Claims each `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` that
+/// states only the set of its styled items: its name is blank, and the decode
+/// reads its context and every item.
+fn claim_styled_representations(exchange: &Exchange, claims: &mut Claims) {
+    const NAME: &str = "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION";
+    for (id, record) in exchange.entities(NAME) {
+        let [name, items, context] = record.parameters() else {
+            continue;
+        };
+        let blank = matches!(string_text(exchange, name, id, "representation name"),
+            Ok(Some(name)) if name.trim().is_empty());
+        let claimed = |value: &Value| {
+            value
+                .reference()
+                .is_some_and(|member| claims.contains(member))
+        };
+        if record.simple_name() == Some(NAME)
+            && blank
+            && claimed(context)
+            && items
+                .list()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(claimed))
+        {
+            claims.insert(id);
+        }
+    }
+}
+
+/// Gives up each statement the parser could not read or keep as one part,
+/// with the `record.dropped-with` note of each record dropped because it
+/// needs the part.
 fn give_up_statements(
     input: &[u8],
     exchange: &Exchange,

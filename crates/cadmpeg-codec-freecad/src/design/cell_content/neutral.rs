@@ -79,10 +79,17 @@ pub(crate) fn text(
 }
 
 fn internal(quantity: Quantity) -> Option<String> {
-    let factors = [
+    let factors = unit_factors(quantity, "deg");
+    (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
+}
+
+/// The factors of the unit of `quantity`, in millimetres, kilograms, the angle
+/// unit `angle`, and seconds, as `FreeCAD` writes a unit.
+pub(crate) fn unit_factors(quantity: Quantity, angle: &str) -> Vec<String> {
+    [
         ("mm", quantity.length),
         ("kg", quantity.mass),
-        ("deg", quantity.angle),
+        (angle, quantity.angle),
         ("s", quantity.time),
     ]
     .into_iter()
@@ -91,8 +98,7 @@ fn internal(quantity: Quantity) -> Option<String> {
         1 => symbol.to_owned(),
         _ => format!("{symbol}^{power}"),
     })
-    .collect::<Vec<_>>();
-    (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
+    .collect()
 }
 
 enum Join {
@@ -385,8 +391,8 @@ fn aggregate(name: &str, numbers: Vec<Stated>, kind: Kind) -> Option<Stated> {
 }
 
 /// A function of one number of quantity `quantity`. A bare number is an
-/// angle in degrees to `sin`, `cos`, and `tan`, and a rounding of a quantity
-/// rounds its number in the internal unit.
+/// angle in degrees to `sin`, `cos`, and `tan`. A rounding and a cube root of
+/// a quantity take its number in the internal unit.
 fn unary(name: &str, operand: &Stated, quantity: Quantity) -> Option<Stated> {
     let kind = Kind::Quantity(quantity);
     let real = quantity == Quantity::REAL;
@@ -411,6 +417,15 @@ fn unary(name: &str, operand: &Stated, quantity: Quantity) -> Option<Stated> {
             format!("if({x} >= 0, {tight}^(1 / 3), -(-{tight})^(1 / 3))"),
             REAL,
         ),
+        "cbrt" => {
+            let root = internal(scaled(quantity, 1.0 / 3.0)?)?;
+            let number = format!("({} / {})", operand.at(Level::Product), internal(quantity)?);
+            Stated::new(
+                format!("if({number} >= 0, {number}^(1 / 3), -(-{number})^(1 / 3)) * {root}"),
+                Kind::Quantity(scaled(quantity, 1.0 / 3.0)?),
+                Level::Product,
+            )
+        }
         "sqrt" => {
             let root = scaled(quantity, 0.5)?;
             Stated::atom(format!("sqrt({x})"), Kind::Quantity(root))

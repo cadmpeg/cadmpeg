@@ -178,6 +178,7 @@ fn bind(
         &[timeline(order)],
         &recipes,
         &[history],
+        &std::collections::HashMap::new(),
     )
     .unwrap();
     operand

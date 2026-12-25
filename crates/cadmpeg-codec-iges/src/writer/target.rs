@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses, kept_source::KeptSource, target::ResolvedWrite, ArenaCoverage,
-    Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions, WritePath,
+    kept_source::KeptSource, target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput,
+    ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
 use cadmpeg_ir::display::with_own_display;
 use cadmpeg_ir::native::NativeToken;
@@ -53,7 +53,7 @@ fn replayed_body(token: NativeToken, input: EncodeInput<'_>, bytes: Vec<u8>) -> 
         WritePath::VerbatimReplay,
         ArenaCoverage::Complete,
         native,
-        carried_source_losses(input.fidelity, &WritePath::VerbatimReplay),
+        Vec::new(),
         "preserved source container replayed verbatim",
         super::counts_for_ir(token, input.ir),
     )

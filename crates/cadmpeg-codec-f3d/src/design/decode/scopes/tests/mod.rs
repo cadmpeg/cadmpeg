@@ -28,6 +28,7 @@ mod labeled_tail;
 mod legacy_class_397;
 mod legacy_frames;
 mod legacy_work_planes;
+mod marked_symmetric_revolve;
 mod move_reference_forms;
 mod move_transform;
 mod named_empty_label;

@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::Point2;
 
 use crate::curve::TwoChartPcurveSamples;
-use crate::decode::analytic::stored_samples::paired_points;
+use crate::decode::analytic::stored_samples::record_points;
 use crate::decode::sweep::nurbs::interpolation_nurbs_curve;
 use crate::vecmath::points_agree_within;
 
@@ -79,6 +79,30 @@ fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64
     (finite(first) && finite(last)).then_some([first, last])
 }
 
+/// The share of the total chord length at each point, or `None` where two
+/// neighbours are one point.
+fn chord_parameters(points: &[[f64; 3]]) -> Option<Vec<f64>> {
+    let mut parameters = Vec::with_capacity(points.len());
+    let mut total = 0.0;
+    parameters.push(0.0);
+    for pair in points.windows(2) {
+        let delta = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
+        let length = delta[0].hypot(delta[1]).hypot(delta[2]);
+        if !length.is_finite() || length <= 0.0 {
+            return None;
+        }
+        total += length;
+        parameters.push(total);
+    }
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    for parameter in &mut parameters {
+        *parameter /= total;
+    }
+    Some(parameters)
+}
+
 fn chart_parameter_derivatives(
     samples: &[[[f64; 2]; 2]],
     face_index: usize,
@@ -120,45 +144,24 @@ fn pcurve_nurbs(
 
 pub(super) fn chart_pcurve(
     ctx: &DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
     record: &TwoChartPcurveSamples,
     face_index: usize,
-    face_id: u32,
 ) -> Result<Option<PcurveGeometry>, CodecError> {
     if record.samples.len() < 3 {
         return Ok(None);
     }
-    let sign = scan
-        .surfaces
-        .legacy_pcurve_v_signs
-        .canonicalize(face_id, [[0.0, 1.0], [0.0, 1.0]])[0][1];
     let samples: Vec<_> = record
         .samples
         .iter()
-        .map(|sample| [sample[face_index][0], sample[face_index][1] * sign])
+        .map(|sample| sample[face_index])
         .collect();
     let chart_points: Vec<[f64; 3]> = samples
         .iter()
         .map(|point| [point[0], point[1], 0.0])
         .collect();
-    let mut parameters = Vec::with_capacity(chart_points.len());
-    let mut total = 0.0;
-    parameters.push(0.0);
-    for pair in chart_points.windows(2) {
-        let delta = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
-        let length = delta[0].hypot(delta[1]).hypot(delta[2]);
-        if !length.is_finite() || length <= 0.0 {
-            return Ok(None);
-        }
-        total += length;
-        parameters.push(total);
-    }
-    if !total.is_finite() || total <= 0.0 {
+    let Some(parameters) = chord_parameters(&chart_points) else {
         return Ok(None);
-    }
-    for parameter in &mut parameters {
-        *parameter /= total;
-    }
+    };
     let Some(derivatives) = endpoint_derivatives(&chart_points, &parameters) else {
         return Ok(None);
     };
@@ -182,16 +185,12 @@ pub(super) fn carrier(
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    let mut points = Vec::with_capacity(record.samples.len());
-    for sample in &record.samples {
-        let Some([first, second]) = paired_points(ctx, surfaces, *sample)? else {
-            return Ok(None);
-        };
-        if !agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale) {
-            return Ok(None);
-        }
-        points.push(first);
-    }
+    let Some(mut points) = record_points(ctx, record, surfaces, |_, [first, second]| {
+        agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale).then_some(first)
+    })?
+    else {
+        return Ok(None);
+    };
     let forward = agrees_within_scaled(
         points[0],
         endpoints[0],
@@ -227,24 +226,9 @@ pub(super) fn carrier(
     if reversed {
         points.reverse();
     }
-    let mut parameters = Vec::with_capacity(points.len());
-    let mut total = 0.0;
-    parameters.push(0.0);
-    for pair in points.windows(2) {
-        let delta = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
-        let length = delta[0].hypot(delta[1]).hypot(delta[2]);
-        if !length.is_finite() || length <= 0.0 {
-            return Ok(None);
-        }
-        total += length;
-        parameters.push(total);
-    }
-    if !total.is_finite() || total <= 0.0 {
+    let Some(parameters) = chord_parameters(&points) else {
         return Ok(None);
-    }
-    for parameter in &mut parameters {
-        *parameter /= total;
-    }
+    };
     let Some(derivatives) = endpoint_derivatives(&points, &parameters) else {
         return Ok(None);
     };
@@ -401,11 +385,9 @@ mod tests {
     fn sampled_chart_pcurve_demands_a_complete_sample_path() {
         let mut record = quarter_circle_samples();
         record.samples.truncate(2);
-        let scan = crate::test_support::empty_container_scan();
-        let result = crate::decode::with_service_context(|ctx| {
-            super::chart_pcurve(ctx, &scan, &record, 0, 10)
-        })
-        .expect("chart pcurve evaluation");
+        let result =
+            crate::decode::with_service_context(|ctx| super::chart_pcurve(ctx, &record, 0))
+                .expect("chart pcurve evaluation");
         assert!(result.is_none());
     }
 }

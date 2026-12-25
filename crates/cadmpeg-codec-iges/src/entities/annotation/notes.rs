@@ -215,8 +215,7 @@ pub(super) fn project(
                 sequence,
                 entries,
                 records,
-                global.length_factor_mm(),
-                global.real_precision(),
+                global.matrix_context(),
                 &mut BTreeSet::new(),
                 ctx,
             )

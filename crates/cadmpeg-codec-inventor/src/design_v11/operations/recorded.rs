@@ -375,7 +375,7 @@ fn project(
             )?),
             path: selections::path_read(path)?,
             controls: new::SweepControls {
-                orientation: None,
+                orientation: Some(new::SweepOrientation::FollowPath),
                 twist: None,
                 scaling: None,
             },

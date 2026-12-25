@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Strip};
 use cadmpeg_ir::units::FinitePoint2;
@@ -81,11 +82,7 @@ pub(crate) fn finest_t1_level<'a>(names: impl IntoIterator<Item = &'a str>) -> O
 }
 
 fn parse_t1_level_number(name: &str) -> Option<u32> {
-    let rest = name.strip_prefix('L')?.strip_suffix("-T1")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    rest.parse().ok()
+    decimal_number(name.strip_prefix('L')?.strip_suffix("-T1")?)
 }
 
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {

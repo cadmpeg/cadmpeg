@@ -324,9 +324,7 @@ pub(crate) fn face_source_record_is_registered(
                 && other.byte_offset < row.byte_offset
         })
         .count();
-    ordinal
-        .checked_add(256)
-        .is_some_and(|value| value.to_string() == class_tag)
+    crate::records::references::tagged_row(class_tag) == Some(ordinal)
 }
 
 pub(super) fn source_profile(

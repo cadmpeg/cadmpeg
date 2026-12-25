@@ -971,11 +971,7 @@ fn literal(
         }
         return Node::literal(f64_from_i64(*integer)?, Unit::default());
     }
-    let stored = text
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
+    let stored = crate::native::parse_finite(text.trim())?;
     neutral::literal(stored, carrier_unit(value?, carrier)?)
 }
 

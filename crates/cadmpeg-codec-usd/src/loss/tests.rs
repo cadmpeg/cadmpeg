@@ -9,6 +9,7 @@ fn code_strings_are_pinned() {
         codes,
         [
             "source.dialect-unverified",
+            "metadata.header-controls-omitted",
             "composition.sublayers-not-composed",
             "composition.external-arc",
             "composition.layer-unavailable",
@@ -30,6 +31,7 @@ fn code_strings_are_pinned() {
             "xform.not-transferred",
             "mesh.subdivision-not-applied",
             "mesh.face-rejected",
+            "mesh.face-cut-approximated",
             "mesh.primvar-not-transferred",
             "mesh.normals-not-transferred",
             "mesh.subset-not-transferred",
@@ -41,6 +43,7 @@ fn code_strings_are_pinned() {
             "nurbs.range-not-transferred",
             "appearance.display-color-not-transferred",
             "appearance.material-not-transferred",
+            "appearance.texture-mapping-approximated",
             "appearance.texture-unlocated",
             "brep.element-not-transferred",
             "brep.subset-not-transferred",

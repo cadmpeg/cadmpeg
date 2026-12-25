@@ -48,13 +48,15 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::sketch_curve::ReadEntity;
 use crate::design::stored::{StoredParameter, StoredValue};
 
+use super::attached_geometry::{self, AttachedGeometry};
 use super::text_outlines::{Outline, TextOutlines};
 use super::Source;
 use crate::design::{
     EXTERNAL_GEOMETRY_DEFINING_FLAG, EXTERNAL_GEOMETRY_FROZEN_FLAG, EXTERNAL_GEOMETRY_MISSING_FLAG,
 };
 use crate::loss::FreecadLossCode;
-use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
+use crate::native::{Binding, LinkTarget, ObjectRecord, PropertyRecord};
+use crate::placement::TurnAxis;
 
 /// The `ExternalGeometryExtension` flags that the definition of an external
 /// geometry states.
@@ -157,6 +159,8 @@ pub(super) struct Scope<'a> {
     pub(super) bodies: HashMap<&'a str, ContainerId>,
     pub(super) grouped: &'a BTreeSet<Member>,
     pub(super) containers: &'a [Container],
+    /// The stored shapes, where an attachment of the document needs them.
+    pub(super) attached_geometry: Option<AttachedGeometry<'a>>,
 }
 
 #[derive(Debug, Default)]
@@ -630,7 +634,7 @@ fn sketch(
         solve: SketchSolve {
             state: object
                 .and_then(|object| scope.source.property(object, "FullyConstrained"))
-                .and_then(stored_bool)
+                .and_then(PropertyRecord::sole_flag)
                 .map(|full| {
                     if full {
                         SolveState::Full
@@ -1098,10 +1102,10 @@ fn typed(
                 return None;
             }
         }
-        (6, [_, second]) => SketchRelation::Distance {
+        (6, [_, _]) => SketchRelation::Distance {
             a: at(0)?,
             b: at(1)?,
-            along: (*second != 0).then_some(DistanceAxis::Aligned),
+            along: Some(DistanceAxis::Aligned),
             doubled: None,
             value: bind(parameter)?,
         },
@@ -1546,8 +1550,8 @@ fn origins(scope: &Scope<'_>) -> HashMap<String, PickTarget> {
             let role = scope
                 .source
                 .property(object, "Role")
-                .and_then(stored_text)
-                .unwrap_or(object);
+                .and_then(|property| property.sole_value("String")?.attributes.get("value"))
+                .map_or(object, String::as_str);
             let entity = [
                 ("XY_Plane", PrincipalEntity::XyPlane),
                 ("XZ_Plane", PrincipalEntity::XzPlane),
@@ -1673,10 +1677,12 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
     }
 }
 
-fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> {
+/// The links of the support of `object`, one per subelement, as
+/// `FreeCAD` reads each subelement of a link as one reference.
+pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
     crate::attachment::SUPPORT_NAMES
         .iter()
-        .find_map(|name| scope.source.property(object, name))
+        .find_map(|name| source.property(object, name))
         .map(|support| {
             support
                 .links()
@@ -1747,7 +1753,7 @@ impl Attached<'_> {
 }
 
 pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
-    attachment_mode(scope, object).is_some() && !support_links(scope, object).is_empty()
+    attachment_mode(scope, object).is_some() && !support_links(scope.source, object).is_empty()
 }
 
 fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
@@ -1783,7 +1789,7 @@ pub(super) fn attachment(
         return construction;
     };
     let property = |name| scope.source.property(object, name);
-    let links = support_links(scope, object);
+    let links = support_links(scope.source, object);
     let Some(mode) = attachment_mode(scope, object) else {
         return construction;
     };
@@ -1799,7 +1805,7 @@ pub(super) fn attachment(
     }
     construction.inputs = support(scope, targets, attached, &links, mode, losses);
     let reversed = property("MapReversed")
-        .and_then(stored_bool)
+        .and_then(PropertyRecord::sole_flag)
         .map(|value| map_reversed(scope, attached.feature, value));
     let mut source_settings = NativeOptions::new();
     match (mode, reversed) {
@@ -1909,7 +1915,10 @@ pub(super) fn leading_offset<K: ConstructionKind>(
 /// - `ParallelPlane`: a `Whole` `Parallel` input that picks the XY plane of
 ///   the first reference's placement, and a `Whole` `Coincident` input that
 ///   picks the vertex;
-/// - `Folding`: a `Whole` `Fold` input that picks the four edges.
+/// - `Folding`: a `Whole` `Fold` input that picks the four edges;
+/// - `NormalToEdge` and `TangentPlane`: the inputs that the stored geometry
+///   and the stored frame prove (`attached_geometry::roles`). A reference
+///   with no design pick is a native pick there and keeps its role.
 ///
 /// Every other mode, and a reference these readings have no pick of, is one
 /// input with no role that picks each reference's shape (§5.9, Unread
@@ -1943,20 +1952,35 @@ fn support(
             selection,
         )
     };
+    let unproven = if attached_geometry::needs_geometry(mode) {
+        match attached_geometry::roles(scope, attached, links, mode)
+            .and_then(|roles| proven_inputs(scope, targets, attached, links, roles, losses))
+        {
+            Ok(inputs) => return inputs,
+            Err(reason) => Some(reason),
+        }
+    } else {
+        None
+    };
+    // A reference with no design pick in a state the sketch reads makes the
+    // support the native pick of each reference.
     let native = |losses: &mut Vec<LossNote>| {
         let native = native_source(scope, links, &unlinked(targets, feature));
         losses.push(
             attached
                 .code(FreecadLossCode::DesignSketchSupportUnread)
                 .note(format!(
-            "{} is attached to an object that no design pick restates in a state the {} reads; {}",
+            "{} is attached to an object that no design pick restates in a state the {} reads; {}{}",
             attached.label,
             attached.noun(),
             if native.is_some() {
                 "its support is the native pick of each reference"
             } else {
                 "its support is unread"
-            }
+            },
+            unproven.map_or_else(String::new, |reason| {
+                format!(", with no role in mode {mode} because {reason}")
+            })
         )),
         );
         vec![input(
@@ -2011,29 +2035,94 @@ fn support(
     let Some(selection) = picks(targets, feature, links, Reading::Shape) else {
         return native(losses);
     };
-    losses.push(attached.code(FreecadLossCode::DesignSketchSupportUnread).note(format!(
-        "{} is attached in mode {mode}, which no input role of its references states; its support input has no role",
-        attached.label
-    )));
+    losses.push(attached.code(FreecadLossCode::DesignSketchSupportUnread).note(match unproven {
+        Some(reason) => format!(
+            "{} is attached in mode {mode}, whose input roles are not proven because {reason}; its support input has no role",
+            attached.label
+        ),
+        None => format!(
+            "{} is attached in mode {mode}, which no input role of its references states; its support input has no role",
+            attached.label
+        ),
+    }));
     vec![input(None, selection)]
 }
 
+/// The inputs of the proven `roles` of the references `links`. A reference
+/// with no design pick in a state the object reads is its native pick, which
+/// is charged.
+fn proven_inputs(
+    scope: &Scope<'_>,
+    targets: &Targets,
+    attached: &Attached<'_>,
+    links: &[(String, Vec<String>)],
+    roles: Vec<attached_geometry::ProvenRole>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<ConstructionInput>, &'static str> {
+    let at = unlinked(targets, attached.feature);
+    let mut unpicked = Vec::new();
+    let mut selections = Vec::new();
+    for link in links {
+        let one = std::slice::from_ref(link);
+        let selection = match picks(targets, attached.feature, one, Reading::Shape) {
+            Some(selection) => selection,
+            None => {
+                let name = scope
+                    .by_object
+                    .get(link.0.as_str())
+                    .map_or(&link.0, |record| record.name());
+                unpicked.push(format!("{name}.{}", link.1.join(".")));
+                native_source(scope, one, &at).ok_or("a reference has no name")?
+            }
+        };
+        selections.push(selection);
+    }
+    let inputs = roles
+        .into_iter()
+        .map(|role| {
+            let selection = selections
+                .get(role.reference)
+                .ok_or("a role has no reference")?;
+            Ok(ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: role.relation,
+                }),
+                reference: Some(InputReference::Picks(selection.clone())),
+                value: role.value,
+                reversed: role.reversed,
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    if !unpicked.is_empty() {
+        losses.push(
+            attached
+                .code(FreecadLossCode::DesignSketchSupportUnread)
+                .note(format!(
+                    "{} is attached to {}, which no design pick restates in a state the {} reads; the input of that reference has its role and a native pick",
+                    attached.label,
+                    unpicked.join(", "),
+                    attached.noun()
+                )),
+        );
+    }
+    Ok(inputs)
+}
+
+/// Whether an expression binds the `AttachmentOffset` of `object` or a
+/// component of it.
 fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
     scope
         .source
         .property(object, "ExpressionEngine")
         .is_some_and(|engine| {
-            engine.values().iter().any(|value| {
-                value.tag == "Expression"
-                    && value
-                        .attributes
-                        .get("path")
-                        .is_some_and(|path| path.starts_with(".AttachmentOffset"))
-            })
+            engine
+                .bindings()
+                .any(|binding| binding.path.starts_with("AttachmentOffset"))
         })
 }
 
-/// The parameters that bind the components of an object's `AttachmentOffset`
+/// The parameters that hold the components of an object's `AttachmentOffset`
 /// (§5.9 After).
 #[derive(Debug, Default)]
 struct OffsetBindings {
@@ -2044,8 +2133,21 @@ struct OffsetBindings {
     /// The rotation is one about the axis whose rotation `rotation` binds:
     /// a bound `Rotation.Angle` about X, Y, or Z.
     about_axis: bool,
+    /// That turn is about the opposite direction of its axis.
+    reversed: bool,
+    /// A bound `Rotation.Angle` about another axis: the rotation that turns Z
+    /// onto the axis, the inverse, and the parameter of the angle.
+    other_axis: Option<(Box<[Transform; 2]>, ParameterId)>,
 }
 
+/// The parameter that binds each component of the `AttachmentOffset`
+/// `offset` of the attached object `object`: `Base.x`, `.y`, and
+/// `.z` bind the translations, `Rotation.Yaw`, `.Pitch`, and `.Roll` the
+/// rotations. `Rotation.Angle` binds one turn: `other_axis` where the property
+/// stores another axis than X, Y, or Z, and the rotation about the axis it
+/// stores where that axis is X, Y, or Z and no other rotation component is
+/// bound. Every other bound component stays a literal, charged. A translation
+/// that no expression binds takes the parameter that holds it, if any.
 fn offset_bindings(
     scope: &Scope<'_>,
     attached: &Attached<'_>,
@@ -2058,19 +2160,11 @@ fn offset_bindings(
         .property(object, "ExpressionEngine")
         .map(|engine| {
             engine
-                .values()
-                .iter()
-                .filter(|value| value.tag == "Expression")
-                .filter_map(|value| {
-                    let path = value.attributes.get("path")?;
-                    let component = path.strip_prefix(".AttachmentOffset")?;
-                    (component.is_empty() || component.starts_with('.')).then(|| {
-                        (
-                            path.as_str(),
-                            component.trim_start_matches('.'),
-                            value.attributes.get("expression").map(String::as_str),
-                        )
-                    })
+                .bindings()
+                .filter_map(|binding| {
+                    let component = binding.path.strip_prefix("AttachmentOffset")?;
+                    (component.is_empty() || component.starts_with('.'))
+                        .then(|| (component.trim_start_matches('.'), binding))
                 })
                 .collect::<Vec<_>>()
         })
@@ -2086,7 +2180,7 @@ fn offset_bindings(
     let mut unbound = Vec::new();
     let rotations = paths
         .iter()
-        .map(|(_, component, _)| *component)
+        .map(|(component, _)| *component)
         .filter(|component| component.starts_with("Rotation"))
         .collect::<Vec<_>>();
     let euler = rotations.iter().all(|component| {
@@ -2095,18 +2189,24 @@ fn offset_bindings(
             "Rotation.Yaw" | "Rotation.Pitch" | "Rotation.Roll"
         )
     });
-    let axis = match rotations.as_slice() {
-        ["Rotation.Angle"] => offset
-            .and_then(crate::placement::placement_axis_angle)
-            .and_then(|(axis, _)| match axis {
-                [0.0, 0.0, 1.0] => Some(0),
-                [0.0, 1.0, 0.0] => Some(1),
-                [1.0, 0.0, 0.0] => Some(2),
-                _ => None,
-            }),
+    let turn = match rotations.as_slice() {
+        ["Rotation.Angle"] => offset.and_then(crate::placement::turn_axis),
         _ => None,
     };
-    for (path, component, expression) in &paths {
+    let (axis, reversed, other) = match turn {
+        // The rotations are in the order Z, Y, X.
+        Some(TurnAxis::Frame { axis, reversed }) => (Some(2 - axis), reversed, None),
+        Some(TurnAxis::Other(turns)) => (None, false, Some(turns)),
+        None => (None, false, None),
+    };
+    let mut other_angle = None;
+    for (
+        component,
+        Binding {
+            path, expression, ..
+        },
+    ) in &paths
+    {
         let slot = match *component {
             "Base.x" => Some(&mut bindings.base[0]),
             "Base.y" => Some(&mut bindings.base[1]),
@@ -2114,19 +2214,31 @@ fn offset_bindings(
             "Rotation.Yaw" if euler => Some(&mut bindings.rotation[0]),
             "Rotation.Pitch" if euler => Some(&mut bindings.rotation[1]),
             "Rotation.Roll" if euler => Some(&mut bindings.rotation[2]),
-            "Rotation.Angle" => axis.map(|axis| &mut bindings.rotation[axis]),
+            "Rotation.Angle" => match axis {
+                Some(axis) => Some(&mut bindings.rotation[axis]),
+                None if other.is_some() => Some(&mut other_angle),
+                None => None,
+            },
             _ => None,
         };
         match (slot, parameter(component)) {
             (Some(slot), Some(parameter)) => *slot = Some(parameter),
-            (None, Some(parameter)) => unbound.push(format!("{path} (parameter {parameter})")),
+            (None, Some(parameter)) => unbound.push(format!(".{path} (parameter {parameter})")),
             (_, None) => unbound.push(match expression {
-                Some(expression) => format!("{path} = {expression}"),
-                None => (*path).to_owned(),
+                Some(expression) => format!(".{path} = {expression}"),
+                None => format!(".{path}"),
             }),
         }
     }
+    // A formula can name a component that no expression binds.
+    for (slot, component) in bindings.base.iter_mut().zip(["Base.x", "Base.y", "Base.z"]) {
+        if slot.is_none() {
+            *slot = parameter(component);
+        }
+    }
     bindings.about_axis = axis.is_some() && bindings.rotation.iter().any(Option::is_some);
+    bindings.reversed = reversed;
+    bindings.other_axis = other.zip(other_angle);
     if !unbound.is_empty() {
         losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnbound).note(format!(
             "{} binds AttachmentOffset {} by an expression that no offset step states; each step holds its stored value",
@@ -2141,7 +2253,8 @@ fn offset_bindings(
 /// and whose components `bindings` binds: `Translate` along X, Y, and Z,
 /// then `Rotate` about Z (yaw), Y (pitch), and X (roll), each the
 /// parameter that binds it or the stored value, a zero value left out where
-/// no step of its kind is bound (§5.9).
+/// no step of its kind is bound. A bound turn about another axis is a `Fixed`
+/// rotation of Z onto the axis, the `Rotate` about Z, and the inverse (§5.9).
 fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep> {
     let mut steps = Vec::new();
     let translated = bindings.base.iter().any(Option::is_some);
@@ -2163,6 +2276,18 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
             steps.push(PostStep::Translate { axis, distance });
         }
     }
+    if let Some((turns, angle)) = &bindings.other_axis {
+        let [onto, back] = **turns;
+        steps.extend([
+            PostStep::Fixed(onto),
+            PostStep::Rotate {
+                axis: FrameAxis::Z,
+                angle: Dimension::Parameter(angle.clone()),
+            },
+            PostStep::Fixed(back),
+        ]);
+        return steps;
+    }
     let rotated = bindings.rotation.iter().any(Option::is_some);
     let (yaw, pitch, roll) = if bindings.about_axis {
         (0.0, 0.0, 0.0)
@@ -2178,6 +2303,7 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
     .zip(&bindings.rotation)
     {
         let angle = match parameter {
+            Some(parameter) if bindings.reversed => Some(Dimension::Negated(parameter.clone())),
             Some(parameter) => Some(Dimension::Parameter(parameter.clone())),
             None => Angle::new(angle)
                 .filter(|_| rotated || angle != 0.0)
@@ -2190,20 +2316,7 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
     steps
 }
 
-fn stored_bool(property: &PropertyRecord) -> Option<bool> {
-    match property.values() {
-        [value] if value.tag == "Bool" => crate::native::parse_bool(value.attributes.get("value")?),
-        _ => None,
-    }
-}
-
-fn stored_text(property: &PropertyRecord) -> Option<&str> {
-    match property.values() {
-        [value] if value.tag == "String" => value.attributes.get("value").map(String::as_str),
-        _ => None,
-    }
-}
-
+/// Insert `value` under the `fcstd` key `key`.
 fn option(options: &mut NativeOptions, key: &str, value: NativeOption) {
     if let Some(key) = CodecName::new(&cadmpeg_core::codec_id!("fcstd"), key) {
         options.insert(key, value);

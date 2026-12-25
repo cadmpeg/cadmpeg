@@ -30,6 +30,7 @@ use crate::units::{FiniteVector, NonzeroVector};
 
 pub mod display;
 pub mod modifiers;
+pub mod stated;
 pub mod zones;
 
 use display::{LineDirections, NumberFormat};

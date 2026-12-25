@@ -10,7 +10,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::InventorLossCode;
-use crate::pmdc::{reference_list, state_content_header, Cursor};
+use crate::pmdc::{reference_list, state_content_header};
+use crate::reader::Cursor;
 
 const GROUP_TYPE: [u8; 16] = [
     0x9d, 0x85, 0x8c, 0x5d, 0x53, 0x46, 0x66, 0xea, 0x4b, 0xf6, 0xda, 0xa1, 0x82, 0xa8, 0x38, 0xf2,

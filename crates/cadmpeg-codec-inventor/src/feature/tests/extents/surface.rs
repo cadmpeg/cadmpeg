@@ -456,26 +456,26 @@ fn true_boolean(ordinal: u32) -> PmDcFeatureProperty {
 }
 
 #[derive(Clone, Copy)]
-enum Shape {
+pub(super) enum Shape {
     Line([f64; 2], [f64; 2]),
     Point([f64; 2]),
     /// Centre and radius.
     Circle([f64; 2], f64),
     /// Centre and radius; the angles are 0 to pi/2.
     Arc([f64; 2], f64),
-    /// Centre, major radius and minor radius.
-    Ellipse([f64; 2], f64, f64),
+    /// A line through a point along the first axis of the plane.
+    InfiniteLine([f64; 2]),
 }
 
 #[derive(Clone, Copy)]
-struct Member {
+pub(super) struct Member {
     shape: Shape,
     construction: bool,
     other_sketch: bool,
 }
 
 impl Member {
-    fn profile(shape: Shape) -> Self {
+    pub(super) fn profile(shape: Shape) -> Self {
         Self {
             shape,
             construction: false,
@@ -484,6 +484,76 @@ impl Member {
     }
 }
 
+/// Puts `members` into the profile sketch of `index`. Entities that are not
+/// projected neutrally make `incomplete` true.
+pub(super) fn add_profile_members(
+    index: &mut crate::feature::ProjectionIndex<'_>,
+    members: &[Member],
+    incomplete: bool,
+) {
+    use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+    let sketch = index
+        .sketch_ids
+        .values()
+        .next()
+        .expect("neutral sketch")
+        .clone();
+    let other = SketchId::mint("test:design:sketch#other".to_owned()).expect("sketch id");
+    if incomplete {
+        index.incomplete_sketches.insert(("generated", 50));
+    }
+    for (ordinal, member) in members.iter().enumerate() {
+        let point = |p: [f64; 2]| FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point");
+        let length = |r: f64| PositiveLength::new(r).expect("length");
+        let geometry = match member.shape {
+            Shape::Line(a, b) => Curve::Line {
+                start: point(a),
+                end: point(b),
+            },
+            Shape::Point(p) => Curve::Point(point(p)),
+            Shape::Circle(c, r) => Curve::Circle {
+                center: point(c),
+                radius: length(r),
+            },
+            Shape::Arc(c, r) => Curve::Arc {
+                center: point(c),
+                radius: length(r),
+                start: Angle::new(0.0).expect("angle"),
+                end: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
+            },
+            Shape::InfiniteLine(p) => Curve::InfiniteLine {
+                through: point(p),
+                direction: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
+            },
+        };
+        let id = SketchEntityId::mint(format!("test:design:entity#{ordinal}")).expect("entity id");
+        let entity = ReadEntity {
+            id: id.clone(),
+            sketch: if member.other_sketch {
+                other.clone()
+            } else {
+                sketch.clone()
+            },
+            curve: ReadCurve::geometric(geometry),
+            construction: member.construction,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
+        };
+        let entity: &'static ReadEntity = Box::leak(Box::new(entity));
+        index
+            .neutral_entities
+            .insert(Box::leak(id.as_str().to_owned().into_boxed_str()), entity);
+    }
+}
+
+/// A from-to surface extrusion between two faces whose profile sketch is
+/// placed by `matrix` (centimetres) and holds the given entities. Entities
+/// that are not projected neutrally make `incomplete` true.
 fn from_to_over_sketch(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
@@ -491,13 +561,6 @@ fn from_to_over_sketch(
     members: &[Member],
     incomplete: bool,
 ) -> Option<Operation> {
-    use crate::sketch::read::{ReadCurve, ReadEntity};
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
-    let members = members.to_vec();
     build_extent_extrusion(
         ExtentCase {
             output: Output::Surface,
@@ -512,64 +575,7 @@ fn from_to_over_sketch(
         &FROM_TO_SLOTS,
         from_to_properties(1, start, end),
         matrix,
-        |index| {
-            let sketch = index
-                .sketch_ids
-                .values()
-                .next()
-                .expect("neutral sketch")
-                .clone();
-            let other = SketchId::mint("test:design:sketch#other".to_owned()).expect("sketch id");
-            if incomplete {
-                index.incomplete_sketches.insert(("generated", 50));
-            }
-            for (ordinal, member) in members.into_iter().enumerate() {
-                let point =
-                    |p: [f64; 2]| FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point");
-                let length = |r: f64| PositiveLength::new(r).expect("length");
-                let geometry = match member.shape {
-                    Shape::Line(a, b) => Curve::Line {
-                        start: point(a),
-                        end: point(b),
-                    },
-                    Shape::Point(p) => Curve::Point(point(p)),
-                    Shape::Circle(c, r) => Curve::Circle {
-                        center: point(c),
-                        radius: length(r),
-                    },
-                    Shape::Arc(c, r) => Curve::Arc {
-                        center: point(c),
-                        radius: length(r),
-                        start: Angle::new(0.0).expect("angle"),
-                        end: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
-                    },
-                    Shape::Ellipse(c, major, minor) => Curve::Ellipse {
-                        center: point(c),
-                        major: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
-                        radii: [length(major), length(minor)],
-                        range: None,
-                    },
-                };
-                let id = SketchEntityId::mint(format!("test:design:entity#{ordinal}"))
-                    .expect("entity id");
-                let entity = ReadEntity {
-                    id: id.clone(),
-                    sketch: if member.other_sketch {
-                        other.clone()
-                    } else {
-                        sketch.clone()
-                    },
-                    curve: ReadCurve::geometric(geometry),
-                    construction: member.construction,
-                    native_ref: None,
-                    endpoint_refs: Vec::new(),
-                };
-                let entity: &'static ReadEntity = Box::leak(Box::new(entity));
-                index
-                    .neutral_entities
-                    .insert(Box::leak(id.as_str().to_owned().into_boxed_str()), entity);
-            }
-        },
+        |index| add_profile_members(index, members, incomplete),
         |_, _, _, _| {},
     )
 }
@@ -621,11 +627,15 @@ fn ordered_over(shapes: &[Shape]) -> bool {
 }
 
 #[test]
-fn from_to_profile_corners_cover_points_circles_and_arcs() {
+fn from_to_profile_bounds_cover_points_circles_and_arcs() {
+    // The gap is positive at y up to 51.4 mm, so the highest point decides.
     assert!(ordered_over(&[Shape::Point([0.0, 50.0])]));
     assert!(!ordered_over(&[Shape::Point([0.0, 52.0])]));
+    // A circle of centre (0, 40) reaches y = 40 + r:
+    // r = 10 reaches 50, r = 12 reaches 52.
     assert!(ordered_over(&[Shape::Circle([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Circle([0.0, 40.0], 12.0)]));
+    // A quarter arc ends at the top of its circle.
     assert!(ordered_over(&[Shape::Arc([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Arc([0.0, 40.0], 12.0)]));
     assert!(!ordered_over(&[
@@ -635,7 +645,7 @@ fn from_to_profile_corners_cover_points_circles_and_arcs() {
 }
 
 #[test]
-fn from_to_profile_corners_exclude_construction_and_other_sketches() {
+fn from_to_profile_bounds_exclude_construction_and_other_sketches() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     let far = Shape::Line([0.0, 100.0], [10.0, 100.0]);
     let build = |far_member: Member| {
@@ -660,11 +670,13 @@ fn from_to_profile_corners_exclude_construction_and_other_sketches() {
 }
 
 #[test]
-fn from_to_unsupported_curves_keep_nonparallel_planes_native() {
+fn from_to_unbounded_curves_keep_nonparallel_planes_native() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     assert!(ordered_over(&[near]));
-    assert!(!ordered_over(&[near, Shape::Ellipse([0.0, 0.0], 2.0, 1.0)]));
-    let members = [Member::profile(Shape::Ellipse([0.0, 0.0], 2.0, 1.0))];
+    // A line without ends has no bounds, so the order is not defined.
+    assert!(!ordered_over(&[near, Shape::InfiniteLine([0.0, 0.0])]));
+    // Parallel planes have a point-independent gap and project without it.
+    let members = [Member::profile(Shape::InfiniteLine([0.0, 0.0]))];
     assert!(from_to_over_sketch(
         plane_face_at(21, 1.0),
         plane_face_at(23, 4.0),

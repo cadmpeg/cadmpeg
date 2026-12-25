@@ -102,14 +102,14 @@ fn edge_item_bytes(version: u8, indices: &[u32]) -> Vec<u8> {
 fn edge_item_reads_its_edge_id_source_indexes() {
     for version in [15, 22, 23, 25, 28, 30, 31] {
         let bytes = edge_item_bytes(version, &[202, 210]);
-        let item = parse(&bytes, |ctx, source| {
-            parse_edge_item(ctx, source, version).expect("item")
+        let item = parse(&bytes, |_, source| {
+            parse_edge_item(source, version).expect("item")
         });
         assert_eq!(item.indices.values(), &[202, 210]);
         assert_eq!(item.header.source_index, 11);
         let empty = edge_item_bytes(version, &[]);
-        let item = parse(&empty, |ctx, source| {
-            parse_edge_item(ctx, source, version).expect("empty item")
+        let item = parse(&empty, |_, source| {
+            parse_edge_item(source, version).expect("empty item")
         });
         assert!(item.indices.values().is_empty());
     }

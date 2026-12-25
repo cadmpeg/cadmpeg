@@ -8,7 +8,7 @@ use cadmpeg_ir::tessellation::Meshed;
 
 use crate::brep::ShapePayloadMeta;
 use crate::gui::Graph;
-use crate::native::{parse_bool, PropertyRecord, ValueRecord};
+use crate::native::{parse_bool, PropertyRecord};
 
 pub(crate) fn project(
     ir: &mut CadIr,
@@ -35,7 +35,11 @@ pub(crate) fn project(
         })
         .filter_map(|property| {
             let object = providers.get(property.owner.as_str())?;
-            Some((*object, stored_bool(&property.values)?))
+            let value = property
+                .values
+                .first()
+                .filter(|value| value.tag == "Bool")?;
+            Some((*object, parse_bool(value.attributes.get("value")?)?))
         })
         .collect::<HashMap<_, _>>();
     let hidden_objects = application_hidden(properties, &visible);
@@ -157,11 +161,8 @@ pub(crate) fn project(
     }
 }
 
-fn stored_bool(values: &[ValueRecord]) -> Option<bool> {
-    let value = values.first().filter(|value| value.tag == "Bool")?;
-    parse_bool(value.attributes.get("value")?)
-}
-
+/// The objects that no view provider gives a visibility and whose own
+/// `Visibility` property is false.
 fn application_hidden<'p>(
     properties: &'p [PropertyRecord],
     provided: &HashMap<&str, bool>,
@@ -172,7 +173,7 @@ fn application_hidden<'p>(
             property.name == "Visibility"
                 && property.type_name == "App::PropertyBool"
                 && !provided.contains_key(property.owner.as_str())
-                && stored_bool(property.values()) == Some(false)
+                && property.sole_flag() == Some(false)
         })
         .map(|property| property.owner.as_str())
         .collect()

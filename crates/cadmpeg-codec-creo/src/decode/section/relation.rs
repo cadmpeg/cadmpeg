@@ -230,6 +230,7 @@ impl SectionRelationKind {
                 between,
                 along,
                 doubled: false,
+                signed: false,
             }
         }
         match self {

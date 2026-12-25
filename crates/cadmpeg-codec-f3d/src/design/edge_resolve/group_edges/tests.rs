@@ -33,12 +33,12 @@ fn one_member_takes_one_selected_edge() {
 #[test]
 fn equal_radius_blend_edges_fill_only_the_unresolved_member_positions() {
     assert_eq!(
-        super::blend_member_slots(
+        super::clause_member_slots(
             &[None, Some(7), None, Some(3)],
             &[&[], &[], &[], &[]],
             &[9, 3, 5, 7]
         ),
-        Some(vec![Some(5), Some(7), Some(9), Some(3)])
+        Some((vec![Some(5), Some(7), Some(9), Some(3)], false))
     );
 }
 
@@ -53,7 +53,6 @@ fn blend_member_order_requires_a_bijection_with_the_edge_set() {
         (vec![Some(3), Some(5)], vec![3, 5]),
     ] {
         let clauses = vec![&[][..]; members.len()];
-        assert_eq!(super::blend_member_slots(&members, &clauses, &slots), None);
         assert_eq!(super::clause_member_slots(&members, &clauses, &slots), None);
     }
 }
@@ -66,25 +65,25 @@ fn endpoint_clauses_give_the_one_assignment_of_the_blend_edges() {
             vec![None, None, None],
             vec![&[9][..], &[3], &[5]],
             vec![3, 5, 9],
-            Some(vec![Some(9), Some(3), Some(5)]),
+            Some((vec![Some(9), Some(3), Some(5)], true)),
         ),
         (
             vec![None, None, None],
             vec![&[3, 5][..], &[5], &[]],
             vec![3, 5, 9],
-            Some(vec![Some(3), Some(5), Some(9)]),
+            Some((vec![Some(3), Some(5), Some(9)], true)),
         ),
         (
             vec![Some(5), None],
             vec![&[][..], &[]],
             vec![3, 5],
-            Some(vec![Some(5), Some(3)]),
+            Some((vec![Some(5), Some(3)], true)),
         ),
         (
             vec![None, None, None],
             vec![&[3, 5][..], &[3, 5], &[9]],
             vec![3, 5, 9],
-            None,
+            Some((vec![Some(3), Some(5), Some(9)], false)),
         ),
         (vec![None, None], vec![&[3][..], &[7]], vec![3, 5], None),
         (vec![None, None], vec![&[3][..], &[3]], vec![3, 5], None),
@@ -100,17 +99,32 @@ fn endpoint_clauses_give_the_one_assignment_of_the_blend_edges() {
 #[test]
 fn the_assumed_member_order_keeps_to_the_edges_of_each_clause() {
     assert_eq!(
-        super::blend_member_slots(
+        super::clause_member_slots(
             &[None, None, None, None],
             &[&[5, 9], &[3, 7], &[3, 7], &[5, 9]],
             &[3, 5, 7, 9]
         ),
-        Some(vec![Some(5), Some(3), Some(7), Some(9)])
+        Some((vec![Some(5), Some(3), Some(7), Some(9)], false))
     );
     assert_eq!(
-        super::blend_member_slots(&[None, None], &[&[3], &[3]], &[3, 5]),
+        super::clause_member_slots(&[None, None], &[&[3], &[3]], &[3, 5]),
         None
     );
+}
+
+/// The first member takes the first edge that it allows, and the third then
+/// has none, so the first one gives it up.
+#[test]
+fn a_member_gives_up_the_edge_that_a_later_member_needs() {
+    let (bound, only) = super::clause_member_slots(
+        &[None, None, None],
+        &[&[1, 3], &[1, 2], &[1, 2]],
+        &[1, 2, 3],
+    )
+    .unwrap();
+    assert!(!only);
+    assert_eq!(bound[0], Some(3));
+    assert!([[Some(1), Some(2)], [Some(2), Some(1)]].contains(&[bound[1], bound[2]]));
 }
 
 #[test]

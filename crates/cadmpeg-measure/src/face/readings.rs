@@ -9,9 +9,9 @@
 //! puts the face in conflict. Otherwise the area is measured under the
 //! declared reading with the complement as a candidate.
 
-use crate::area::{domain_area, region_area, Area};
+use crate::area::{domain_area_with_bases, region_area_with_bases, Area};
 use crate::boundary::ResolvedLoop;
-use crate::canonical::surface::Chart;
+use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::Measure;
 use crate::reason::UnavailableReason;
@@ -32,6 +32,8 @@ pub(super) struct AreaInput<'a, 'b, 'ir> {
     pub(super) scale: f64,
     pub(super) boundary_model: f64,
     pub(super) placement: &'a dyn Fn(f64) -> f64,
+    /// Optional per-face precomputed span bases.
+    pub(super) span_bases: Option<&'a FaceSpanBases>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,13 +192,14 @@ impl AreaInput<'_, '_, '_> {
 }
 
 pub(super) fn face_area(eval: &Eval<'_, '_>, input: &AreaInput<'_, '_, '_>) -> Measure<FaceArea> {
-    let declared = region_area(
+    let declared = region_area_with_bases(
         eval,
         input.chart,
         input.region,
         input.shapes,
         input.resolved,
         input.scale,
+        input.span_bases,
     )?;
     if input.region.rule != RegionRule::DeclaredOrientation {
         return Ok(FaceArea {
@@ -204,7 +207,7 @@ pub(super) fn face_area(eval: &Eval<'_, '_>, input: &AreaInput<'_, '_, '_>) -> M
             verdict: Verdict::Settled,
         });
     }
-    let domain = domain_area(eval, input.chart, input.scale)?;
+    let domain = domain_area_with_bases(eval, input.chart, input.scale, input.span_bases)?;
     let complement = Area {
         value: domain.value - declared.value,
         numeric_error: domain.numeric_error + declared.numeric_error,

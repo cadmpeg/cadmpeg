@@ -336,5 +336,3 @@ impl DesignFilletSetLaw {
         })
     }
 }
-
-mod identity_rewrite;

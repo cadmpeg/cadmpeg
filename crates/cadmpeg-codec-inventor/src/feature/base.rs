@@ -22,7 +22,7 @@ use crate::reader;
 use crate::records::ReferenceTable;
 use crate::rse::{RseInventory, SegmentDescriptor, SegmentMetaState};
 
-fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+pub(super) fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
@@ -179,7 +179,8 @@ fn carrier_link(
     carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
-fn keyed_bodies<'a>(
+/// Bodies of the final model that carry the key of `link`.
+pub(super) fn keyed_bodies<'a>(
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
     carrier_ordinal: u32,

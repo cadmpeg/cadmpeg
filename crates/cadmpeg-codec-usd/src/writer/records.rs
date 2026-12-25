@@ -409,6 +409,15 @@ pub(super) fn part_record(
     nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)
 }
 
+/// The point where a curve carrier starts over its IR parameter `range`.
+fn curve_start(geometry: &SolvedCurveGeometry, range: [f64; 2]) -> Option<[f64; 3]> {
+    let (curve, [start, _]) = match part_record(geometry, range) {
+        Some(part) => (part, range),
+        None => wire_nurbs(geometry, range)?,
+    };
+    crate::brep::convert::evaluate(&curve, start)
+}
+
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve(solved),
@@ -585,7 +594,8 @@ struct Exporter<'t, 'ir> {
     meshes: FaceMeshes,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
-    edges: BTreeMap<EdgeId, usize>,
+    /// The record of each edge, or `None` for an edge that is not written.
+    edges: BTreeMap<EdgeId, Option<usize>>,
     /// The IR parameter range of each written edge with a curve record,
     /// from the IR edge or derived from its vertices, and of each point edge
     /// whose IR edge states one.
@@ -795,13 +805,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some(index)
     }
 
+    /// The edge record of an IR edge. The record runs from the IR start
+    /// vertex to the IR end vertex. A `BrepArray` edge has two vertices, so
+    /// an IR edge with none gets one at the start of its closed curve.
     fn edge(&mut self, id: &EdgeId) -> Option<usize> {
         if let Some(index) = self.edges.get(id) {
-            return Some(*index);
+            return *index;
         }
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
-        let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
-        let point_edge = self.point_edge(edge, vertices);
         let carrier = edge
             .curve()
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex));
@@ -813,6 +824,24 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .filter(|_| edge.start() == edge.end())
             .and_then(|curve| whole_range(self.index, curve));
         let stated = range.or(whole);
+        let vertices = match &edge.ends {
+            Some(ends) => [self.vertex(&ends.start)?, self.vertex(&ends.end)?],
+            None => {
+                let start = carrier
+                    .and_then(|curve| curve.geometry.solved())
+                    .zip(stated)
+                    .and_then(|(geometry, range)| curve_start(geometry, range));
+                let Some(start) = start else {
+                    self.unwritten.edges += 1;
+                    self.brep.valid = false;
+                    self.edges.insert(id.clone(), None);
+                    return None;
+                };
+                self.brep.vertices.push(start);
+                [self.brep.vertices.len() - 1; 2]
+            }
+        };
+        let point_edge = self.point_edge(edge, vertices);
         let curve = carrier.filter(|_| !point_edge).and_then(|curve| {
             let part = curve.geometry.solved().zip(stated);
             match part.and_then(|(geometry, range)| part_record(geometry, range)) {
@@ -866,7 +895,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             ..record
         });
         let index = self.brep.edges.len() - 1;
-        self.edges.insert(id.clone(), index);
+        self.edges.insert(id.clone(), Some(index));
         Some(index)
     }
 

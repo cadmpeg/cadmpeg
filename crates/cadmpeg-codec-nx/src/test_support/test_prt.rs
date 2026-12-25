@@ -148,6 +148,19 @@ pub(crate) fn prt_with_arrangement_attribute(active_name: Option<&str>) -> Vec<u
     prt_with_arrangements_over(active_name, &topology_partition_stream())
 }
 
+/// A part whose arrangement table is `arrangements`.
+pub(crate) fn prt_with_arrangement_table(arrangements: &[u8]) -> Vec<u8> {
+    prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            zlib_compress(&topology_partition_stream()),
+        ),
+        ("/Root/part/arrangements", arrangements.to_vec()),
+    ])
+}
+
+/// A part with two arrangements, `active_name` the active one, over the
+/// partition `stream`.
 pub(crate) fn prt_with_arrangements_over(active_name: Option<&str>, stream: &[u8]) -> Vec<u8> {
     let mut arrangements = br#"<Arrangements><Arrangement Default="YES" Name="Model"/><Arrangement Default="NO" Name="Exploded"/></Arrangements>"#.to_vec();
     arrangements.push(0);

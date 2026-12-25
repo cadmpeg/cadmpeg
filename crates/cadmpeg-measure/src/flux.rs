@@ -263,6 +263,8 @@ pub(crate) struct FluxFrame<'a, 'ir> {
     /// ride along on the same panels.
     pub(crate) active: [bool; FLUX],
     pub(crate) exact_orientation: bool,
+    /// Optional per-face precomputed span bases.
+    pub(crate) span_bases: Option<&'a crate::canonical::surface::FaceSpanBases>,
 }
 
 pub(crate) fn outer_breaks(
@@ -1005,8 +1007,14 @@ impl FluxFrame<'_, '_> {
             return self.loop_orientation_flux(eval, resolved, base, cut);
         }
         let along_u = self.along_u();
-        let span_bases = self.chart.span_bases(along_u.is_some());
-        let bases = span_bases.as_deref();
+        let owned_bases;
+        let bases = match self.span_bases {
+            Some(fb) => fb.get(self.chart, along_u.is_some()),
+            None => {
+                owned_bases = self.chart.span_bases(along_u.is_some());
+                owned_bases.as_deref()
+            }
+        };
         let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
             outer_sample(
                 sample,
@@ -1088,8 +1096,14 @@ impl FluxFrame<'_, '_> {
         cut: Option<LoopCut<'_>>,
     ) -> Measure<Flux> {
         let along_u = self.along_u();
-        let span_bases = self.chart.span_bases(along_u.is_some());
-        let bases = span_bases.as_deref();
+        let owned_bases;
+        let bases = match self.span_bases {
+            Some(fb) => fb.get(self.chart, along_u.is_some()),
+            None => {
+                owned_bases = self.chart.span_bases(along_u.is_some());
+                owned_bases.as_deref()
+            }
+        };
         let node =
             |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; ORIENTATION_TRACKED]> {
                 outer_sample(
@@ -1117,8 +1131,14 @@ impl FluxFrame<'_, '_> {
         v: [f64; 2],
         u_breaks: &[f64],
     ) -> Measure<Flux> {
-        let span_bases = self.chart.span_bases(false);
-        let bases = span_bases.as_deref();
+        let owned_bases;
+        let bases = match self.span_bases {
+            Some(fb) => fb.get(self.chart, false),
+            None => {
+                owned_bases = self.chart.span_bases(false);
+                owned_bases.as_deref()
+            }
+        };
         if self.is_orientation_only() {
             let mut charge = |units| eval.charge(units);
             let mut integrand = |u: f64| -> Measure<[f64; ORIENTATION_TRACKED]> {

@@ -13,15 +13,14 @@
 //! the current placement.
 
 use cadmpeg_ir::math::array::cross;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, PlaneValue,
+    AxisValue, Construction, FrameAxis, FrameValue, PlaneValue,
 };
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -30,7 +29,6 @@ use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget,
     Picked, StepRef,
@@ -133,42 +131,13 @@ pub(crate) fn project(
     if features.is_empty() {
         return Ok(());
     }
-    let scope_index = match ir
-        .design
-        .scopes
-        .iter()
-        .position(|scope| scope.definition == root_id)
-    {
-        Some(index) => index,
-        None => {
-            let Some(scope) = super::scope_for(ir, &BTreeSet::new(), true)? else {
-                return Ok(());
-            };
-            ctx.charge_entities(1, "project Inventor assembly design scope")?;
-            ir.design.scopes.push(scope);
-            ir.design.scopes.len() - 1
-        }
-    };
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let group = ContainerId::from(Identity::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "container"),
         cadmpeg_ir::identity_key!("constraints"),
     ));
-    ctx.charge_entities(1, "project Inventor assembly constraint group")?;
-    ir.design.containers.push(Container::Unordered {
-        name: None,
-        id: group.clone(),
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.features.extend(features);
-    let roots = &mut ir.design.scopes[scope_index].roots;
-    if !roots.contains(&group) {
-        roots.push(group);
-    }
+    super::charge_group(ctx, ir, &root_id)?;
+    ir.add_scope_group(&root_id, group, features);
     Ok(())
 }
 
@@ -483,15 +452,10 @@ fn pick_selection(side: &ConstraintSide<'_>, context: &PickContext) -> OrderedSe
     OrderedSelection::one(Anchor::Current, pick)
 }
 
-fn inputs(selection: OrderedSelection) -> Vec<ConstructionInput> {
-    vec![ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
-    }]
-}
-
+/// The connector of a side: a construction on a pick of the side's geometry
+/// copy, with the copy's value as its resolved value in the owner's
+/// coordinates, in millimetres. A suppressed constraint states no resolved
+/// value.
 fn connector(
     side: &ConstraintSide<'_>,
     context: &PickContext,
@@ -509,14 +473,11 @@ fn connector(
             } else {
                 Some(plane_value(*origin, normal, *u).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Plane(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Plane(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Line { point, direction } => {
             let direction = if turned { neg(*direction) } else { *direction };
@@ -525,14 +486,11 @@ fn connector(
             } else {
                 Some(axis_value(*point, direction).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Axis(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Axis(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Circle { centre, normal, .. } => {
             let normal = if turned { neg(*normal) } else { *normal };
@@ -541,14 +499,11 @@ fn connector(
             } else {
                 Some(axis_value(*centre, normal).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Axis(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Axis(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Direction { direction } => {
             let direction = if turned { neg(*direction) } else { *direction };
@@ -557,14 +512,11 @@ fn connector(
             } else {
                 Some(direction_value(direction).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Direction(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Direction(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Point { .. } | GeometryCopy::Cylinder { .. } | GeometryCopy::Frame { .. } => {
             Err(geometry_rejection(format!(
@@ -1369,14 +1321,11 @@ fn frame_connector(
         Rejection::new(InventorLossCode::AssemblyConstraintGeometryNative, reason)
     })?;
     let resolved = if suppressed { None } else { Some(frame) };
-    Ok(JointConnector::Frame(Construction {
-        inputs: inputs(pick_selection(side, context)),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
+    Ok(JointConnector::Frame(Construction::on_pick(
+        None,
+        pick_selection(side, context),
         resolved,
-        resolved_in: BTreeMap::new(),
-    }))
+    )))
 }
 
 fn unit_frame(geometry: &GeometryCopy) -> bool {
@@ -1599,6 +1548,7 @@ mod tests {
         AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_FIRST_FLAG, TURNED_SECOND_FLAG,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
+    use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_test_support::design::design_errors;
 

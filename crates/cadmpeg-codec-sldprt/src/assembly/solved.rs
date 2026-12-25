@@ -9,12 +9,12 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::read_framed_string;
+use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 
 use super::{instance_name, placement, Model, Walk, METRES_TO_MILLIMETRES};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
+/// Classes whose object body starts with an instance path.
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
 const CLASS_REFERENCE_BIT: u16 = 0x8000;
 const EPS_SAME_TRANSLATION_MM: f64 = 1e-6;
@@ -80,19 +80,17 @@ fn instance_record(
     payload: &[u8],
     offset: usize,
 ) -> Result<Option<(InstancePath, Transform)>, CodecError> {
-    let mut view = View::over_retained(payload);
-    if view.seek(offset).is_none() {
+    let Some((text, end)) = string_at(ctx, payload, offset)? else {
         return Ok(None);
-    }
-    let text = match read_framed_string(ctx, &mut view) {
-        Ok(Some(text)) => text.value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Ok(None) | Err(_) => return Ok(None),
     };
     let Some(path) = instance_path(&text) else {
         return Ok(None);
     };
-    Ok(record_placement(&mut view).map(|pose| (path, pose)))
+    let mut view = View::over_retained(payload);
+    Ok(view
+        .seek(end)
+        .and_then(|()| record_placement(&mut view))
+        .map(|pose| (path, pose)))
 }
 
 fn instance_path(text: &str) -> Option<InstancePath> {

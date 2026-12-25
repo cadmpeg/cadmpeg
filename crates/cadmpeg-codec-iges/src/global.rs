@@ -238,6 +238,7 @@ pub(crate) struct ResolvedGlobal {
     drafting_standard: i64,
     numeric: NumericDeclarations,
     minimum_resolution: NonNegativeReal,
+    maximum_coordinate: Option<PositiveReal>,
     unit_mm: Option<PositiveReal>,
     length_factor_mm: Option<PositiveReal>,
     line_weight_scale: Option<LineWeightScale>,
@@ -272,6 +273,7 @@ pub(crate) struct ProjectedGlobal {
     unit_mm: PositiveReal,
     length_factor_mm: PositiveReal,
     minimum_resolution_mm: f64,
+    maximum_coordinate_mm: Option<f64>,
     precision: RealPrecision,
     line_weight_scale: Option<LineWeightScale>,
     global_table: GlobalTable,
@@ -287,6 +289,17 @@ struct LineWeightScale {
 enum LineWeightMode {
     Absolute { maximum_width: PositiveReal },
     Relative,
+}
+
+/// What the Global Section states about the reading of a Type 124 matrix.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MatrixContext {
+    pub(crate) length_factor_mm: f64,
+    pub(crate) precision: RealPrecision,
+    pub(crate) minimum_resolution_mm: f64,
+    /// The bound on every model-space coordinate, `None` where the file gives
+    /// none.
+    pub(crate) maximum_coordinate_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1084,7 +1097,9 @@ impl Resolution {
         supplied
     }
 
-    fn charge_maximum_coordinate(&mut self, global_table: GlobalTable) {
+    /// The bound on every model-space coordinate, `None` where the file
+    /// gives none: a zero value states that the bound is unspecified.
+    fn maximum_coordinate(&mut self, global_table: GlobalTable) -> Option<PositiveReal> {
         match self.supplied_real(FIELD_MAXIMUM_COORDINATE) {
             SuppliedReal::Absent if global_table == GlobalTable::V5_0 => {}
             SuppliedReal::Absent if global_table == GlobalTable::V4_0 => {
@@ -1096,9 +1111,12 @@ impl Resolution {
                 );
             }
             SuppliedReal::Absent => {}
-            SuppliedReal::Value(value) if value.get() >= 0.0 => {}
+            SuppliedReal::Value(value) if value.get() >= 0.0 => {
+                return PositiveReal::try_from(value).ok();
+            }
             SuppliedReal::Recovered(value) if value.get() >= 0.0 => {
                 self.charge_recovered_real(FIELD_MAXIMUM_COORDINATE, value.get());
+                return PositiveReal::try_from(value).ok();
             }
             SuppliedReal::Value(_) | SuppliedReal::Recovered(_) | SuppliedReal::Malformed => {
                 self.charge(
@@ -1109,6 +1127,7 @@ impl Resolution {
                 );
             }
         }
+        None
     }
 
     fn significance(&mut self, index: usize, global_table: GlobalTable) -> Supplied<u32> {
@@ -1477,7 +1496,7 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
     let line_weight_scale = resolution.line_weight_scale(global_table);
     resolution.metadata_date(FIELD_GENERATION_DATE, global_table);
     let minimum_resolution = resolution.minimum_resolution(global_table);
-    resolution.charge_maximum_coordinate(global_table);
+    let maximum_coordinate = resolution.maximum_coordinate(global_table);
     let author = resolution.metadata_string(FIELD_AUTHOR, global_table);
     let organization = resolution.metadata_string(FIELD_ORGANIZATION, global_table);
     let drafting_standard =
@@ -1525,6 +1544,7 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
             double_significance,
         },
         minimum_resolution,
+        maximum_coordinate,
         unit_mm,
         length_factor_mm,
         line_weight_scale,
@@ -1540,6 +1560,9 @@ impl ResolvedGlobal {
             unit_mm: self.unit_mm?,
             length_factor_mm,
             minimum_resolution_mm: self.minimum_resolution.get() * length_factor_mm.get(),
+            maximum_coordinate_mm: self
+                .maximum_coordinate
+                .map(|bound| bound.get() * length_factor_mm.get()),
             precision: self.real_precision(),
             line_weight_scale: self.line_weight_scale,
             global_table: self.global_table(),
@@ -1724,6 +1747,15 @@ impl ProjectedGlobal {
 
     pub(crate) fn real_precision(&self) -> RealPrecision {
         self.precision
+    }
+
+    pub(crate) fn matrix_context(&self) -> MatrixContext {
+        MatrixContext {
+            length_factor_mm: self.length_factor_mm.get(),
+            precision: self.precision,
+            minimum_resolution_mm: self.minimum_resolution_mm,
+            maximum_coordinate_mm: self.maximum_coordinate_mm,
+        }
     }
 
     pub(crate) fn single_precision_significance(&self) -> u32 {

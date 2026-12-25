@@ -14,18 +14,12 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::brep::attrib::NativeIdentity;
+use crate::resolved_features::hops;
 
 #[cfg(test)]
 mod tests;
 
-pub(super) const COPY_HOPS: [(u32, usize); 2] = [(52, 1), (124, 2)];
-
-pub(super) const HOP_HEAD: usize = 4;
-
-pub(super) const HOP_PRODUCER: usize = 1;
-
-pub(super) const HOP_ZERO: usize = 3;
-
+/// How far a line may turn from the axis and still count as parallel to it.
 const EPS_PARALLEL_SINE: f64 = 1e-6;
 
 const MIN_PLANE_SINE: f64 = 1e-3;
@@ -33,8 +27,9 @@ const MIN_PLANE_SINE: f64 = 1e-3;
 struct Groups<'a> {
     members: Vec<Vec<&'a FaceId>>,
     surface_of: HashMap<&'a FaceId, &'a SolvedSurfaceGeometry>,
-    /// The instance that the copy hop of each copy names.
-    instance_of: HashMap<&'a FaceId, u32>,
+    /// The instance that the copy hop of each copy names, negative on the
+    /// second arm.
+    instance_of: HashMap<&'a FaceId, i32>,
 }
 
 impl<'a> Groups<'a> {
@@ -63,11 +58,11 @@ impl<'a> Groups<'a> {
         let mut groups = HashMap::<(&[u32], &ShellId), Vec<&FaceId>>::new();
         let mut instance_of = HashMap::new();
         for identity in wrapped {
-            if let (Some(seed), Some(shell)) = (
+            if let (Some((instance, seed)), Some(shell)) = (
                 copied(&identity.values, source),
                 shell_of.get(&identity.target),
             ) {
-                instance_of.insert(&identity.target, identity.values[HOP_HEAD]);
+                instance_of.insert(&identity.target, instance);
                 groups
                     .entry((seed, *shell))
                     .or_default()
@@ -178,8 +173,8 @@ pub(super) fn placed_axis(
 /// where their axis points, seen along that direction, are at least three
 /// distinct points on one circle within the linear resolution: the axis runs
 /// along that direction through the circle's centre, directed so that a
-/// right-hand turn about it carries the seed face towards the copy of least
-/// instance. Groups that place the axis agree, and the copies hold it.
+/// right-hand turn about it carries the seed face towards the first copy of the
+/// first arm, or away from the first of the second. Groups that place the axis agree, and the copies hold it.
 pub(super) fn unstated_axis(
     source: u32,
     wrapped: &[NativeIdentity<FaceId>],
@@ -237,8 +232,8 @@ pub(super) fn unstated_axis(
 
 /// `along` or its opposite: the direction about which a right-hand turn
 /// carries the seed face of the group `members`, whose faces have the axis
-/// points `lines`, towards its copy of least instance about the line through
-/// `centre`. `None` where the group holds no seed face or no copy, or where
+/// points `lines`, towards its nearest copy about the line through `centre`,
+/// or away from it where that copy is on the second arm. `None` where the group holds no seed face or no copy, or where
 /// the two lie opposite each other.
 fn turn_sense(
     groups: &Groups<'_>,
@@ -250,19 +245,22 @@ fn turn_sense(
     let seed = members
         .iter()
         .position(|face| !groups.instance_of.contains_key(face))?;
-    let copy = members
+    let (instance, copy) = members
         .iter()
         .enumerate()
         .filter_map(|(at, face)| Some((*groups.instance_of.get(face)?, at)))
-        .min()
-        .map(|(_, at)| at)?;
+        .min_by_key(|&(instance, at)| (instance.unsigned_abs(), at))?;
     let from = lines[seed].0.vector_from(centre);
     let to = lines[copy].0.vector_from(centre);
     let sine = from.cross(to).dot(along);
     if sine.abs() <= LINEAR_RESOLUTION_MM * LINEAR_RESOLUTION_MM {
         return None;
     }
-    Some(if sine > 0.0 { along } else { along.scale(-1.0) })
+    Some(if (sine > 0.0) == (instance > 0) {
+        along
+    } else {
+        along.scale(-1.0)
+    })
 }
 
 fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3> {
@@ -307,13 +305,13 @@ fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Optio
     Some(origin.translated(u, centre.u).translated(v, centre.v))
 }
 
-fn copied(values: &[u32], source: u32) -> Option<&[u32]> {
-    let (_, own) = COPY_HOPS
-        .iter()
-        .find(|(code, _)| values.first() == Some(code))?;
-    let (head, seed) = values.split_at_checked(HOP_HEAD + own)?;
-    (head[HOP_PRODUCER] == source && head[HOP_ZERO] == 0 && head[HOP_HEAD] > 0 && !seed.is_empty())
-        .then_some(seed)
+/// The instance and the list of the seed face of a copy whose stored list
+/// starts with a copy hop of the circular pattern `source`.
+fn copied(list: &[u32], source: u32) -> Option<(i32, &[u32])> {
+    let copy = hops::split_wrapped(list)?;
+    let instance = hops::circular_instance(copy.code, copy.words)?;
+    (copy.producer == source && instance != 0 && !copy.inner.is_empty())
+        .then_some((instance, copy.inner))
 }
 
 fn distance(

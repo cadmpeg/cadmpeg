@@ -10,7 +10,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchSpace};
+use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::Anchor;
@@ -94,7 +94,11 @@ impl Relations<'_> {
         let statement = typed.unwrap_or_else(|| {
             let stored = match kind {
                 Kind::Native { operands, .. } => {
-                    native_operands(operands, self.at, |operand| self.record(operand))
+                    let operands = operands.iter().map(StoredOperand::from);
+                    let codec = cadmpeg_ir::codec_id!("sldprt");
+                    StoredOperand::operands(&codec, self.at, operands, |operand| {
+                        self.record(operand).map(Operand::Entity)
+                    })
                 }
                 _ => Vec::new(),
             };
@@ -175,12 +179,12 @@ impl Relations<'_> {
         ))
     }
 
-    fn record(&self, operand: &SketchNativeOperand) -> Option<SketchEntityId> {
-        if operand.native_kind.as_str().ends_with(":unresolved") {
+    /// The one entity that holds the marker a resolved operand names.
+    fn record(&self, operand: &StoredOperand<'_>) -> Option<SketchEntityId> {
+        if operand.kind.as_str().ends_with(":unresolved") {
             return None;
         }
-        let native = operand.native_ref.as_deref()?;
-        self.records.get(native).map(|id| (*id).clone())
+        self.records.get(operand.record?).map(|id| (*id).clone())
     }
 }
 
@@ -210,22 +214,7 @@ fn class_quantity(kind: &Kind) -> Option<Quantity> {
     }
 }
 
-pub(super) fn native_operands<S: SketchSpace>(
-    operands: &[SketchNativeOperand],
-    at: &Anchor,
-    record: impl Fn(&SketchNativeOperand) -> Option<S::Entity>,
-) -> Vec<Operand<S>> {
-    operands
-        .iter()
-        .map(|operand| {
-            record(operand).map_or_else(
-                || StoredOperand::from(operand).unresolved(cadmpeg_ir::codec_id!("sldprt"), at),
-                Operand::Entity,
-            )
-        })
-        .collect()
-}
-
+/// `name` as a native kind of this codec.
 pub(super) fn native_name(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("sldprt").qualify(name)
 }

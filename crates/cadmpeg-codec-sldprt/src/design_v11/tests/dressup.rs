@@ -38,7 +38,13 @@ fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
     ]
 }
 
-fn lane(slot: &str, record: &str, edges: &[(Vec<Vec<u32>>, Option<&str>)]) -> FeatureInputLane {
+/// The lane `slot` with one vector of the record `record` for each edge of
+/// `edges`: its hops, and the record whose result holds it.
+pub(super) fn lane(
+    slot: &str,
+    record: &str,
+    edges: &[(Vec<Vec<u32>>, Option<&str>)],
+) -> FeatureInputLane {
     lane_from(EdgeLane::new(), slot, record, edges)
 }
 

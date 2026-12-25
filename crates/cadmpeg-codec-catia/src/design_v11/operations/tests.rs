@@ -64,6 +64,7 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
         curves: Vec::new(),
         splines: Vec::new(),
         projections: Vec::new(),
+        line_ends: Vec::new(),
         unstated_constraints: false,
         unread_entities: true,
     })));

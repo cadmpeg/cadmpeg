@@ -429,9 +429,6 @@ fn decode_site_suffix(
     extras
         .losses
         .extend(super::xt_loss::completion_losses(&decode.ir, &decode.stats));
-    extras
-        .losses
-        .extend(super::xt_loss::intersection_rejection_loss(&decode.stats));
     if let Some(annotations) = attribute_annotations.take() {
         decode.annotations.append(annotations.build())?;
     }

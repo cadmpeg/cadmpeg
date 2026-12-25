@@ -743,5 +743,4 @@ impl DesignPipeConstruction {
     }
 }
 
-mod identity_rewrite;
 pub(crate) mod pipe;

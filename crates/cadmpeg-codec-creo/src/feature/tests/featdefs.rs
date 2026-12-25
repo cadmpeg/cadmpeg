@@ -1353,7 +1353,7 @@ fn nameless_placement_header_states_its_sketch_plane() {
 fn unlabelled_section_location_frame_is_the_compact_body_before_the_close() {
     let mut payload = NAMELESS_PLACEMENT.to_vec();
     payload.extend_from_slice(NAMELESS_FRAME);
-    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let cache = crate::scalar::ScalarCache::from_section(&payload);
     let frame = crate::feature::definitions::unlabelled_section_location_frame(
         &payload,
         0,
@@ -1377,7 +1377,7 @@ fn unlabelled_section_location_frame_is_the_compact_body_before_the_close() {
 fn unlabelled_section_location_frame_needs_the_nameless_header() {
     let mut payload = b"\xe3\x07S2D0001\0\x01\xf6\xe1\xf6\x4d\xf6".to_vec();
     payload.extend_from_slice(NAMELESS_FRAME);
-    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let cache = crate::scalar::ScalarCache::from_section(&payload);
     assert!(
         crate::feature::definitions::unlabelled_section_location_frame(
             &payload,
@@ -1394,7 +1394,7 @@ fn two_nameless_frame_candidates_state_no_frame() {
     let mut payload = NAMELESS_PLACEMENT.to_vec();
     payload.extend_from_slice(NAMELESS_FRAME);
     payload.extend_from_slice(NAMELESS_FRAME);
-    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let cache = crate::scalar::ScalarCache::from_section(&payload);
     assert!(
         crate::feature::definitions::unlabelled_section_location_frame(
             &payload,
@@ -1410,7 +1410,7 @@ fn two_nameless_frame_candidates_state_no_frame() {
 fn bounded_section_replay_states_unique_unlabelled_frame_without_placement_header() {
     let mut payload = b"\xe3S2D0003\0".to_vec();
     payload.extend_from_slice(NAMELESS_FRAME);
-    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let cache = crate::scalar::ScalarCache::from_section(&payload);
     let frame = crate::feature::definitions::unlabelled_section_location_frame(
         &payload,
         0,
@@ -1425,7 +1425,7 @@ fn bounded_section_replay_states_unique_unlabelled_frame_without_placement_heade
         Some([1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])
     );
     payload.extend_from_slice(NAMELESS_FRAME);
-    let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+    let cache = crate::scalar::ScalarCache::from_section(&payload);
     assert!(
         crate::feature::definitions::unlabelled_section_location_frame(
             &payload,
@@ -1442,7 +1442,7 @@ fn unlabelled_frame_requires_complete_numeric_section_name() {
     for header in [b"\xe3S2D\0".as_slice(), b"\xe3S2Dword\0", b"\xe3S2D0003"] {
         let mut payload = header.to_vec();
         payload.extend_from_slice(NAMELESS_FRAME);
-        let cache = crate::scalar::ScalarCache::from_section_checked(&payload);
+        let cache = crate::scalar::ScalarCache::from_section(&payload);
         assert!(
             crate::feature::definitions::unlabelled_section_location_frame(
                 &payload,

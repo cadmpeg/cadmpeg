@@ -259,7 +259,10 @@ impl Straight {
         Residual::new(off, tolerance.angle(self.spread()))
     }
 
-    fn at_angle(self, other: Self, stated: f64, tolerance: &impl Tolerance) -> Residual {
+    /// The angle `stated` between the lines. Neither line has a stated
+    /// direction, and the angle can be stated for each sector.
+    #[must_use]
+    pub fn at_angle(self, other: Self, stated: f64, tolerance: &impl Tolerance) -> Residual {
         let between = self.angle(other);
         let off = [between, PI - between, PI + between, TAU - between]
             .into_iter()
@@ -509,7 +512,9 @@ impl Shape {
         Some(long.parallel(short, tolerance).and(on))
     }
 
-    fn tangent(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+    /// A line and a circle or an ellipse, or two circles, that touch.
+    #[must_use]
+    pub fn tangent(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         match (self, other) {
             (Self::Line(line), Self::Circle { center, radius, .. })
             | (Self::Circle { center, radius, .. }, Self::Line(line)) => {
@@ -847,6 +852,7 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
                 between,
                 along,
                 doubled,
+                ..
             } => {
                 let (a, b) = pair(*between)?;
                 a.at_distance(b, Some(along), *doubled, value?, tolerance)

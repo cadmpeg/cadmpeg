@@ -10,6 +10,7 @@
 //! measures in side lists, [`NeutralWire`]. Reading parses the text, prints
 //! the tree, and refuses text that does not print back to itself.
 
+mod canonical;
 mod parse;
 mod print;
 mod tree;
@@ -25,6 +26,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use self::canonical::CanonicalText;
 pub use self::parse::parse;
 pub use self::print::{format_number, format_unit, print, shortest_decimal};
 use super::construction::FrameAxis;

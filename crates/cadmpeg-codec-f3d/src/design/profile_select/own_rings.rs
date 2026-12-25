@@ -37,6 +37,9 @@ pub(super) enum Coincident {
     /// assumed node at angle pi, which is noted. A profile without such a line
     /// has no reading.
     AssumedWithLengthenedLines,
+    /// As `Assumed`, and the entries of fewer than half of the edges of a loop
+    /// can run against it, when these edges are lines.
+    AssumedWithLinesAgainstFlags,
 }
 
 pub(super) fn of_extrude(
@@ -320,13 +323,19 @@ pub(super) fn region(
     if face.is_some() || matches!(coincident, Coincident::Refused) {
         return Ok(face);
     }
-    region_of_named_pieces(rings, sketch, resolution)
+    let flags = if matches!(coincident, Coincident::AssumedWithLinesAgainstFlags) {
+        named_pieces::Flags::FewLinesAgainst
+    } else {
+        named_pieces::Flags::WithLoop
+    };
+    region_of_named_pieces(rings, sketch, resolution, flags)
 }
 
 fn region_of_named_pieces(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    flags: named_pieces::Flags,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -335,7 +344,8 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let Some(traced) = named_pieces::loops_of_rings(rings, sketch, entities, tolerance, work, ctx)?
+    let Some(traced) =
+        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)?
     else {
         return Ok(None);
     };

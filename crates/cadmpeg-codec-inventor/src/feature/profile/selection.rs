@@ -512,7 +512,7 @@ fn sweep_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> Sw
         LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius } => {
             SweepCurve::Arc {
                 center: frame.point(center),
-                radius,
+                radius: radius.get(),
                 normal: frame.normal,
             }
         }
@@ -585,7 +585,7 @@ fn path_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> Pat
         LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius } => {
             PathCurve::Arc {
                 center: frame.point(center),
-                radius,
+                radius: radius.get(),
             }
         }
     }

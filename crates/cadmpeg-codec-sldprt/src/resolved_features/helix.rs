@@ -1,6 +1,6 @@
 //! Helix polyline fitting and the linear solvers it uses.
 
-use crate::parasolid::control_vertices::ConstructionCurve;
+use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::planar::circle;
@@ -26,7 +26,7 @@ pub(crate) fn fitted(
 ) -> Result<HashMap<String, Fit>, CodecError> {
     use crate::classification::{classify, FeatureClass};
     use crate::history::literals::{
-        parse_angle_rad, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
+        parse_angle_rad, parse_dimension_display_length, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
     use crate::resolved_features::scalars::FeatureObjects;
@@ -69,7 +69,7 @@ pub(crate) fn fitted(
             continue;
         }
         let Some((rise, revolutions, start_angle)) = (|| {
-            let rise = parse_dimension_length_mm(parameters.get("D3")?)?;
+            let rise = parse_dimension_display_length(parameters.get("D3")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
@@ -92,12 +92,8 @@ pub(crate) fn fitted(
             };
             let object = &lane.native_payload[span];
             for stream in crate::parasolid::extract_streams_with_offsets(object, ctx)?.streams {
-                if let Some(curve) = crate::parasolid::control_vertices::construction_curve(
-                    ctx,
-                    &stream.payload,
-                    &stream.header,
-                )? {
-                    meshes.push(fit_points(ctx, curve)?);
+                if let Some(curve) = construction_curve(&stream.payload)? {
+                    meshes.push(curve.sample(ctx, SAMPLES_PER_SPAN)?);
                 }
             }
         }
@@ -172,16 +168,9 @@ pub(crate) fn fitted(
 
 const SAMPLES_PER_SPAN: u32 = 8;
 
-fn fit_points(
-    ctx: &DecodeContext<'_>,
-    curve: ConstructionCurve,
-) -> Result<Vec<Point3>, CodecError> {
-    Ok(match curve.sample(ctx, SAMPLES_PER_SPAN)? {
-        Some(points) => points,
-        None => curve.vertices,
-    })
-}
-
+// Mesh coordinates are an approximation of the analytic helix. This fixed
+// relative bound is the decoder's promotion policy, not a value inferred from
+// the mesh spacing.
 const HELIX_MAX_RELATIVE_RESIDUAL: f64 = 5.0e-4;
 
 struct LinearModel {
@@ -597,6 +586,7 @@ fn solve_linear<const N: usize, const M: usize>(
 
 #[cfg(test)]
 mod tests {
+    use crate::parasolid::control_vertices::ConstructionCurve;
 
     const EPS_COORD_E12: f64 = 1.0e-12;
     const EPS_COORD_E9: f64 = 1.0e-9;
@@ -1099,12 +1089,14 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let header = crate::parasolid::stream_header(&bytes).unwrap().unwrap();
-        let curve = crate::parasolid::control_vertices::construction_curve(&ctx, &bytes, &header)
+        let curve = super::construction_curve(&bytes)
             .unwrap()
             .expect("construction curve");
-        let controls = curve.vertices.clone();
-        let sampled = super::fit_points(&ctx, curve).unwrap();
+        let ConstructionCurve::Spline(spline) = &curve else {
+            panic!("the stream states the knots");
+        };
+        let controls = spline.pole_rows().raw_points();
+        let sampled = curve.sample(&ctx, super::SAMPLES_PER_SPAN).unwrap();
         assert!(
             super::fit_helix_polyline(&ctx, &controls, revolutions(2.0), false)
                 .unwrap()
@@ -1126,7 +1118,6 @@ mod tests {
     #[test]
     fn control_vertices_stand_in_where_the_stream_states_no_valid_knots() {
         let mut bytes = interpolating_helix_stream(65);
-        let header = crate::parasolid::stream_header(&bytes).unwrap().unwrap();
         let marker = bytes
             .windows(3)
             .position(|window| window == [0, 127, 255])
@@ -1140,10 +1131,16 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let curve = crate::parasolid::control_vertices::construction_curve(&ctx, &bytes, &header)
+        let curve = super::construction_curve(&bytes)
             .unwrap()
             .expect("construction curve");
-        let controls = curve.vertices.clone();
-        assert_eq!(super::fit_points(&ctx, curve).unwrap(), controls);
+        let ConstructionCurve::Vertices(controls) = &curve else {
+            panic!("the stream states no valid knots");
+        };
+        let controls = controls.clone();
+        assert_eq!(
+            curve.sample(&ctx, super::SAMPLES_PER_SPAN).unwrap(),
+            controls
+        );
     }
 }

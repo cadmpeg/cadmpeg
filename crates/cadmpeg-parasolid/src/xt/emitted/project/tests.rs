@@ -81,6 +81,7 @@ mod edge_free;
 mod numerical_range;
 mod offset_support;
 mod pruned_inverse;
+mod sphere_poles;
 mod spherical_meridian;
 mod supports;
 
