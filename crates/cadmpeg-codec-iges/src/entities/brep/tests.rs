@@ -872,9 +872,7 @@ fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_f
     // OF=1 (forward edge-use) with backward pcurve remains refused
     let forward_bad = decode(build(1, "110,0,0,0,2,0,0;"));
     assert!(forward_bad.ir().geometry.faces.is_empty());
-    assert!(forward_bad
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("loop edge-use pcurves disagree")));
+    assert!(forward_bad.report().losses.iter().any(|loss| {
+        crate::test_support::reports(loss, crate::loss::IgesLossCode::GeometryNotProjected)
+    }));
 }
