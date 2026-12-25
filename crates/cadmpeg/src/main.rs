@@ -73,12 +73,14 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
                   Exit codes: 0 success, 1 negative verdict (failed check, refused write, models differ) or a semantic refusal of the input, 2 operational error."
 )]
 struct Cli {
+    /// Operation to perform.
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Clone, Args)]
 struct InputArgs {
+    /// Treat the input as this format.
     #[arg(
         long,
         visible_alias = "from",
@@ -87,33 +89,49 @@ struct InputArgs {
     input_format: Option<ForcedInput>,
 }
 
+/// How much of a report the terminal lists.
 #[derive(Debug, Clone, Copy, Args)]
 struct ListingArgs {
+    /// List each kind of loss, note, and entity count on the terminal.
+    /// Without it, one summary line stands for each listing.
     #[arg(short, long)]
     verbose: bool,
 }
 
 #[derive(Debug, Clone, Args)]
 struct DecodeArgs {
+    /// Read the container only; do not decode geometry.
     #[arg(long)]
     container_only: bool,
     #[command(flatten)]
     policy: DecodePolicyArgs,
 }
 
+/// The decode policy half of [`DecodeArgs`], without the container-only
+/// depth switch.
 #[derive(Debug, Clone, Args)]
 struct DecodePolicyArgs {
+    /// Fail if required content cannot be decoded. Salvage is off.
     #[arg(long)]
     no_salvage: bool,
+    /// Resource-limit profile: `desktop` (generous, the default) or `service`
+    /// (tight ceilings for unattended use).
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
+    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     max_input_bytes: Option<u64>,
 }
 
+/// The `--missing-states` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum MissingStates {
+    /// The current geometry is written exactly.
     GeometryTrue,
+    /// The stated run is written with its states; later features follow the
+    /// timeline marker rolled back. Where the writer cannot write the state
+    /// of the first feature that changes one, the marker stands before that
+    /// feature and the file holds no body.
     HistoryTrue,
 }
 
@@ -126,9 +144,12 @@ impl From<MissingStates> for cadmpeg_ir::codec::write::MissingStateForm {
     }
 }
 
+/// Which caller-owned resource-limit profile a decode runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum LimitProfile {
+    /// Generous ceilings for interactive desktop use.
     Desktop,
+    /// Tight ceilings for unattended service use.
     Service,
 }
 
@@ -182,18 +203,33 @@ impl LimitProfile {
     }
 }
 
+/// The target, destination, and write-policy flags of `convert` and `edit`.
 #[derive(Debug, Args)]
 struct WriteArgs {
+    /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
+    /// dialect of the format the output path implies. Inferred from the
+    /// output extension when omitted.
     #[arg(short, long, visible_alias = "to", value_name = "FORMAT[:DIALECT]")]
     format: Option<String>,
     #[command(flatten)]
     destinations: ConversionDestinations,
+    /// Run every admission, the check, and the export plan, and write the
+    /// report. Write no CAD file, temporary file, or decode sidecar.
     #[arg(long)]
     dry_run: bool,
     #[command(flatten)]
     refusals: WriteRefusals,
+    /// Also report the geometry findings of `cadmpeg check` (ring and
+    /// pcurve order, orientation, closure). They are warnings or
+    /// information and change neither the output nor the exit status, so
+    /// the write skips them unless asked.
     #[arg(long)]
     geometry_findings: bool,
+    /// Do not write if a loss at or above `--reject-lossy-floor` was
+    /// reported. `--reject-lossy=decode` judges this decode's report or
+    /// the CADIR read's, `=export` the write's, and the bare flag both. Every scope decodes
+    /// the whole source, as `--full-decode` does, so a loss in its design
+    /// intent counts.
     #[arg(
         long,
         value_enum,
@@ -203,6 +239,8 @@ struct WriteArgs {
         value_name = "SCOPE"
     )]
     reject_lossy: Option<LossyScope>,
+    /// The least severity `--reject-lossy` refuses. At `info` a replay
+    /// that carries undecoded records (`export:source.carried`) refuses.
     #[arg(
         long,
         value_enum,
@@ -211,14 +249,22 @@ struct WriteArgs {
         value_name = "SEVERITY"
     )]
     reject_lossy_floor: LossyFloor,
+    /// The form a writer to a target that holds no feature without its
+    /// state gives features whose states the document lacks. Every other
+    /// target ignores it.
     #[arg(long, value_enum, default_value_t = MissingStates::GeometryTrue)]
     missing_states: MissingStates,
 }
 
+/// The check results that refuse a write.
 #[derive(Debug, Args)]
 struct WriteRefusals {
+    /// Do not write if the check finds an error in what the output writes
+    /// (`export:record.invalid`), or cannot run to its end.
     #[arg(long)]
     reject_errors: bool,
+    /// Do not write if the output holds no geometry
+    /// (`export:output.empty`).
     #[arg(long)]
     reject_empty: bool,
 }
@@ -252,8 +298,22 @@ impl WriteArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Write a copy with supported `SolidWorks` metadata values removed.
     #[cfg(feature = "sldprt")]
     Scrub(scrub::ScrubArgs),
+    /// Convert a CAD file to another format.
+    ///
+    /// Reads a CAD file, checks it, and writes another format.
+    /// The output path's extension selects the format. Pass `--to` when writing to stdout.
+    ///
+    /// `--to FORMAT:DIALECT` names the output dialect as well as the format.
+    /// With no `--to`, a same-format conversion keeps the dialect the input
+    /// already is, and a cross-format conversion writes the format's default.
+    ///
+    /// Convert writes the file and reports its losses. Each `--reject-*` flag
+    /// and `--no-salvage` names report entries that refuse the conversion.
+    /// `--dry-run` runs the same plan and the same refusals, and writes no
+    /// CAD file, temporary file, or decode sidecar.
     #[command(
         display_order = 1,
         mut_arg("container_only", |arg| arg.help(
@@ -268,6 +328,8 @@ enum Command {
         _reject_json: crate::reject_json::RejectJson,
         #[command(flatten)]
         write: WriteArgs,
+        /// Decode the whole source, design intent included, even when the
+        /// output format needs only its geometry.
         #[arg(long, conflicts_with = "container_only")]
         full_decode: bool,
         #[command(flatten)]
@@ -277,6 +339,18 @@ enum Command {
         #[command(flatten)]
         listing: ListingArgs,
     },
+    /// Edit a parameter or the active configuration, then write the target.
+    ///
+    /// `--set` and `--config` are mutually exclusive. The output path's
+    /// extension selects the format. Pass `--to` when the path has no
+    /// recognized extension or when writing to standard output.
+    /// Edit decodes the whole source, then checks and writes as `convert`
+    /// does: the `--reject-*` flags, `--missing-states`,
+    /// `--geometry-findings`, and `--dry-run` act as they do there.
+    /// Check `EDIT` in `cadmpeg formats` before selecting a target.
+    /// `--set` requires `verified_history`. An `evaluated_only` target
+    /// accepts `--config` only if the exported states stay current.
+    /// An `unverified_history` target refuses both.
     #[command(
         display_order = 1,
         group(clap::ArgGroup::new("change").args(["set", "config"]).required(true)),
@@ -289,6 +363,11 @@ enum Command {
         _reject_json: crate::reject_json::RejectJson,
         #[command(flatten)]
         write: WriteArgs,
+        /// Set a parameter to a value. Repeat the flag for each parameter.
+        /// `PARAM` is an ID, unique ID suffix, unique parameter name,
+        /// or unique `owner.name` from `query params`.
+        /// `VALUE` is `true`, `false`, a JSON string, or a number with
+        /// an optional unit (`30mm`, `30 mm`, `-3.5 deg`).
         #[arg(
             long,
             value_name = "PARAM=VALUE",
@@ -296,8 +375,13 @@ enum Command {
             conflicts_with = "config"
         )]
         set: Vec<String>,
+        /// Make this configuration active. The value is an id, one unique id
+        /// suffix, or one unique configuration name.
         #[arg(long, value_name = "ID", conflicts_with = "set")]
         config: Option<String>,
+        /// The product definition of `--config`. The value is an id, one
+        /// unique id suffix, the source name, or the label. One design scope
+        /// selects that scope.
         #[arg(long, value_name = "ID", conflicts_with = "set")]
         scope: Option<String>,
         #[command(flatten)]
@@ -307,23 +391,43 @@ enum Command {
         #[command(flatten)]
         listing: ListingArgs,
     },
+    /// List read, write, and edit support by format.
     #[command(
         display_order = 8,
         after_help = "Examples:\n  cadmpeg formats\n  cadmpeg formats --json"
     )]
     Formats {
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
     },
+    /// List the dialects of each format, and what this build does with them.
+    ///
+    /// The identity registry crossed with the capability registry: which
+    /// dialects exist, how well each is read, and which are write targets of
+    /// this build's encoders.
     #[command(
         display_order = 9,
         after_help = "Examples:\n  cadmpeg dialects\n  cadmpeg dialects rhino\n  cadmpeg dialects --json\n  cadmpeg dialects step --json"
     )]
     Dialects {
+        /// Show only this format's rows.
         format: Option<String>,
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
     },
+    /// Show what is inside a CAD file.
+    ///
+    /// Prints the format, container layout, and stored streams.
+    /// `inspect features` lists native feature kinds when the reader
+    /// provides a bounded scan. Use `query features` for the decoded
+    /// timeline, suppression, and state status.
+    ///
+    /// Byte tools (hex, find, extract, ...) dump raw bytes. They work on any file.
+    ///
+    /// `query` prints tables from a CAD file or from the JSON that `convert`
+    /// and `dump` write. `inspect` reads the CAD file without a decode.
     #[command(
         display_order = 2,
         args_conflicts_with_subcommands = true,
@@ -334,6 +438,11 @@ enum Command {
                       cadmpeg query features corpus/freecad_fcstd/fixtures/design_history.FCStd"
     )]
     Inspect(inspect::InspectArgs),
+    /// Write a CAD file as CADIR JSON.
+    ///
+    /// CADIR is cadmpeg's JSON form of a model. dump does not check.
+    ///
+    /// `convert` checks and writes another CAD format. Use dump when you want the JSON.
     #[command(
         display_order = 6,
         after_help = "Examples:\n  cadmpeg dump part.sldprt -o part.cadir.json"
@@ -352,30 +461,55 @@ enum Command {
         #[command(flatten)]
         listing: ListingArgs,
     },
+    /// Print a table from a report, CADIR JSON, or a native CAD file.
+    ///
+    /// `summary`, `counts`, `item`, `group`, `graph`, `join`, `schema file`,
+    /// `params`, `features`, `history`, `assembly`, and `dependents` decode a
+    /// native CAD file at design depth. `coverage`, `findings`, `losses`, and
+    /// `fidelity` read a command report or a decode sidecar. `lowering`
+    /// reads the optional `export.lowering` field of a `convert` or `edit`
+    /// report. An export without this field gives a header and a note.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",
         after_help = "Examples:\n  cadmpeg query losses report.json\n  cadmpeg query lowering report.json\n  cadmpeg query counts corpus/alibre/box.stp\n  cadmpeg query summary corpus/alibre/box.stp"
     )]
     Query {
+        /// Table to print.
         #[command(subcommand)]
         view: query::QueryView,
     },
+    /// Cut a private-text-stripped fragment for a report finding.
+    ///
+    /// `--shrink` reduces that fragment while its check still reproduces the
+    /// finding signature. It stops when the time budget ends. The result is
+    /// not guaranteed to be minimal. Shrinking does not make the fragment
+    /// anonymous.
     #[command(after_help = "Examples:\n  \
             cadmpeg check model.cadir.json --report report.json\n  \
             cadmpeg repro --report report.json --finding 0 -o bundle.json\n  \
             cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink\n  \
             cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink --shrink-budget 30")]
     Repro(repro::ReproArgs),
+    /// Check a CAD file for errors.
+    ///
+    /// Accepts a native CAD file or CADIR JSON. The check also measures the
+    /// model and warns about face rings listed out of traversal order, faces
+    /// whose sense disagrees with their loop winding, and closed bodies whose
+    /// volume readings conflict. When its allowance runs out, an info
+    /// finding states how many faces and bodies it did not check. These
+    /// findings do not change the exit status.
     #[command(
         display_order = 4,
         after_help = "Examples:\n  cadmpeg check part.sldprt"
     )]
     Check {
+        /// Read a reproduction bundle and check its fragment document.
         #[arg(long)]
         fragment: bool,
         #[command(flatten)]
         file: inspect::FileArg,
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
         #[command(flatten)]
@@ -387,6 +521,14 @@ enum Command {
         #[command(flatten)]
         listing: ListingArgs,
     },
+    /// Measure a CAD file: carrier parameters, areas, lengths and boxes.
+    ///
+    /// Accepts a native CAD file or CADIR JSON. Without a face, edge or
+    /// surface selector, prints one row per body. Every quantity is measured
+    /// with its method and error terms, or unavailable with a reason.
+    /// `--evaluation` measures a stored evaluation. `--config` measures a
+    /// configuration. Both load at design depth, as does `--reject-stale`.
+    /// `--mesh` adds one tessellation row per face.
     #[command(
         display_order = 5,
         after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure corpus/f3d/timeline_suppressed_rolled.f3d --evaluation after-260\n  cadmpeg measure corpus/f3d/timeline_suppressed_rolled.f3d --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
@@ -402,10 +544,15 @@ enum Command {
         selection: measure::SelectionArgs,
         #[command(flatten, next_help_heading = "Design state")]
         history: measure::HistoryArgs,
+        /// Write the JSON command report to standard output.
         #[arg(long, conflicts_with = "tsv", help_heading = "Output")]
         json: bool,
+        /// Write one tab-separated table to standard output.
         #[arg(long, help_heading = "Output")]
         tsv: bool,
+        /// Material density in kg/m³, finite and positive. Body rows then
+        /// report mass in kg and the inertia tensor about the centroid in
+        /// kg·mm².
         #[arg(
             long,
             value_name = "VALUE",
@@ -413,8 +560,12 @@ enum Command {
             help_heading = "Measurement"
         )]
         density: Option<cadmpeg_measure::Density>,
+        /// Tessellate every body in scope and report each face's mesh. With
+        /// `--tsv`, the table holds one row per face mesh.
         #[arg(long, help_heading = "Mesh")]
         mesh: bool,
+        /// Chord-deviation tolerance of --mesh, in model length units.
+        /// Finite and greater than 0. The default is 0.01.
         #[arg(
             long,
             requires = "mesh",
@@ -423,6 +574,8 @@ enum Command {
             help_heading = "Mesh"
         )]
         chord: Option<f64>,
+        /// Angular tolerance of --mesh, in radians.
+        /// Finite and greater than 0. The default is 0.25.
         #[arg(
             long,
             requires = "mesh",
@@ -433,6 +586,8 @@ enum Command {
         angle: Option<f64>,
         #[command(flatten, next_help_heading = "Output")]
         report: ReportFile,
+        /// Refuse when the document's scope holds no model class
+        /// (`measure:output.empty`).
         #[arg(long, help_heading = "Measurement")]
         reject_empty: bool,
         #[command(flatten, next_help_heading = "Input")]
@@ -442,6 +597,10 @@ enum Command {
         #[command(flatten, next_help_heading = "Output")]
         listing: ListingArgs,
     },
+    /// Compare two CAD files.
+    ///
+    /// Compares decoded geometry and topology of two files.
+    /// Accepts native CAD files or CADIR JSON.
     #[command(
         display_order = 3,
         after_help = "Examples:\n  cadmpeg diff a.sldprt b.step\n  cadmpeg diff before.f3d after.f3d\n  cadmpeg diff part.step part_rt.step --geometry\n\n\
@@ -452,28 +611,41 @@ enum Command {
                       `inspect cmp` compares raw bytes, not decoded models."
     )]
     Diff {
+        /// First CAD file.
         a: PathBuf,
+        /// Second CAD file.
         b: PathBuf,
+        /// Treat the first file as this format.
         #[arg(
             long,
             value_name = "FORMAT",
             value_parser = crate::input_format::input_format_parser()
         )]
         from_a: Option<ForcedInput>,
+        /// Treat the second file as this format.
         #[arg(
             long,
             value_name = "FORMAT",
             value_parser = crate::input_format::input_format_parser()
         )]
         from_b: Option<ForcedInput>,
+        /// Write the JSON command report to standard output.
         #[arg(long)]
         json: bool,
+        /// Measure every body of both models in model space and compare
+        /// them without entity IDs. Exit status follows the geometry verdict.
         #[arg(long, conflicts_with = "container_only")]
         geometry: bool,
+        /// Relative floor of the geometry comparison tolerance: finite, at
+        /// least 0 and less than 1.
         #[arg(long, requires = "geometry", value_name = "REL", value_parser = parse_relative_floor)]
         geometry_tolerance: Option<f64>,
+        /// Compare resolved parameters and features without entity IDs.
+        /// Agree means the projections match. It does not prove that an edit
+        /// rebuilds both files the same way. The decode reads design depth.
         #[arg(long, conflicts_with = "container_only")]
         design: bool,
+        /// Write the geometry comparison table to standard output.
         #[arg(long, requires = "geometry", conflicts_with_all = ["json", "design"])]
         tsv: bool,
         #[command(flatten)]
