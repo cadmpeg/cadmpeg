@@ -13,6 +13,8 @@ fn operand(record: u32, suffix: u32) -> DesignSketchProfileOperand {
     });
     DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
+        text_record_index: None,
+        selection_unread: false,
         scope_reference_ordinal: record - 101,
         record_index: record,
         byte_offset: 300,
