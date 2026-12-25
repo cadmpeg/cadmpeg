@@ -24,9 +24,8 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
-use cadmpeg_parasolid::deltas::pmark_state::PmarkState;
 use cadmpeg_parasolid::deltas::replay::MainLine;
-use cadmpeg_parasolid::records::deltas::{DeltasEnd, EventContent, Metadata};
+use cadmpeg_parasolid::records::deltas::DeltasEnd;
 use cadmpeg_parasolid::records::node_type::{ATTRIB_DEF, ATT_DEF_ID};
 use cadmpeg_parasolid::records::{DeltasRecords, PrimaryRecords};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
@@ -658,77 +657,8 @@ fn delta_state_assumption(delta_bytes: &[u8]) -> Result<Option<String>, CodecErr
 fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     let line =
         MainLine::read(records).map_err(|error| format!("delta main line is invalid: {error}"))?;
-    let Some(&current) = line.marks().first() else {
+    if line.marks().is_empty() {
         return Err("delta stream has no current mark".to_owned());
-    };
-    let xmt = current.xmt();
-    if current.delta_is_forward() {
-        return Err(format!("current mark {xmt} carries a forward delta"));
-    }
-    if let Some(following) = current.first_following() {
-        return Err(format!(
-            "current mark {xmt} has a following mark ({following})"
-        ));
-    }
-    if let Some(sibling) = current.next_sibling().or(current.prev_sibling()) {
-        return Err(format!("current mark {xmt} has a sibling mark ({sibling})"));
-    }
-    let stored = records
-        .events()
-        .iter()
-        .filter_map(|event| match event.content() {
-            EventContent::Metadata(Metadata::Pmark(mark)) => Some(*mark),
-            _ => None,
-        });
-    check_pmark_tree(
-        &std::iter::once(current)
-            .chain(stored)
-            .map(|mark| (mark.xmt(), mark))
-            .collect(),
-    )
-}
-
-fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
-    let mut root: Option<u32> = None;
-    for (&xmt, &mark) in marks {
-        if mark.preceding().is_none() {
-            if root.replace(xmt).is_some() {
-                return Err("delta stream has more than one initial mark".to_owned());
-            }
-            if mark.prev_sibling().is_some() || mark.next_sibling().is_some() {
-                return Err(format!("initial mark {xmt} carries a sibling link"));
-            }
-        }
-    }
-    let Some(root) = root else {
-        return Err("delta stream has 0 initial marks".to_owned());
-    };
-    let mut visited = BTreeSet::new();
-    let mut stack = vec![(root, None, None)];
-    while let Some((xmt, expected_parent, expected_prev)) = stack.pop() {
-        if !visited.insert(xmt) {
-            return Err(format!("delta stream has a cyclic link at mark {xmt}"));
-        }
-        let Some(mark) = marks.get(&xmt) else {
-            return Err(format!("delta stream names absent mark {xmt}"));
-        };
-        if mark.preceding() != expected_parent {
-            return Err(format!("mark {xmt} has an inconsistent preceding link"));
-        }
-        if mark.prev_sibling() != expected_prev {
-            return Err(format!(
-                "mark {xmt} has an inconsistent previous sibling link"
-            ));
-        }
-        if let Some(next) = mark.next_sibling() {
-            stack.push((next, expected_parent, Some(xmt)));
-        }
-        if let Some(child) = mark.first_following() {
-            stack.push((child, Some(xmt), None));
-        }
-    }
-    if visited.len() != marks.len() {
-        return Err("delta stream contains unreachable or inconsistently linked marks".to_owned());
     }
     Ok(())
 }

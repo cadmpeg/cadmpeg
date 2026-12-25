@@ -809,3 +809,114 @@ fn decodes_body_and_sketch_under_one_root_product_definition() {
         "unexpected validation errors: {errors:?}"
     );
 }
+
+#[test]
+fn verifies_backward_main_line_deltas_and_allows_offline_branch_links() {
+    use cadmpeg_parasolid::test_support::replay::{DeltasStream, Mark};
+    use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
+
+    fn build_delta(
+        current: (u32, u32, u32, u32, u32, bool, u32),
+        stored: &[(u32, u32, u32, u32, u32, bool, u32)],
+    ) -> Vec<u8> {
+        let mut out = transmit_header_of(
+            b": TRANSMIT FILE (deltas) created by test",
+            b"SCH_1_13006",
+            None,
+        );
+        let write_ref = |buf: &mut Vec<u8>, value: u32| {
+            buf.extend_from_slice(&u16::try_from(value).unwrap().to_be_bytes());
+        };
+        let write_pmark = |buf: &mut Vec<u8>, spec: (u32, u32, u32, u32, u32, bool, u32)| {
+            let (xmt, prec, foll, nsib, psib, fwd, ident) = spec;
+            for v in [xmt, prec, foll, nsib, psib] {
+                write_ref(buf, v);
+            }
+            buf.extend_from_slice(&[0; 16]);
+            buf.push(u8::from(fwd));
+            buf.extend_from_slice(&ident.to_be_bytes());
+        };
+        out.extend_from_slice(&3_u16.to_be_bytes());
+        write_ref(&mut out, 2);
+        write_ref(&mut out, current.0);
+        out.extend_from_slice(&current.6.to_be_bytes());
+        out.extend_from_slice(&4_u16.to_be_bytes());
+        write_pmark(&mut out, current);
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        out.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        for &spec in stored {
+            out.extend_from_slice(&4_u16.to_be_bytes());
+            write_pmark(&mut out, spec);
+        }
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        out
+    }
+
+    let cube = cube_stream();
+    let decode_with_delta = |delta: &[u8]| {
+        let db = sqlite_db_with_tables(&[TableData {
+            name: "BodyRevisionPartitions",
+            sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Blob(&cube), Field::Blob(delta)])],
+        }]);
+        let archive = zip_archive(&[("workspace", &db)], true);
+        Shapr3dCodec
+            .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+            .unwrap()
+    };
+
+    // Offline following, sibling, and ancestor links do not make the partition stale.
+    let with_following = build_delta((10, 11, 99, 1, 1, false, 3), &[(11, 1, 1, 1, 1, false, 2)]);
+    let decoded = decode_with_delta(&with_following);
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    let with_sibling = build_delta((10, 11, 1, 98, 1, false, 3), &[(11, 1, 1, 1, 1, false, 2)]);
+    let decoded = decode_with_delta(&with_sibling);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    let with_ancestor_offline =
+        build_delta((10, 11, 1, 1, 1, false, 3), &[(11, 1, 97, 96, 1, false, 2)]);
+    let decoded = decode_with_delta(&with_ancestor_offline);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    // Forward delta or broken backward main line still charges body.delta-unverified.
+    let forward = build_delta((10, 11, 1, 1, 1, true, 3), &[(11, 1, 1, 1, 1, false, 2)]);
+    let decoded = decode_with_delta(&forward);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    let broken_main_line = DeltasStream::new(Mark {
+        xmt: 10,
+        preceding: 55,
+        identifier: 3,
+    })
+    .terminator()
+    .map(&[])
+    .terminator()
+    .terminator()
+    .finish();
+    let decoded = decode_with_delta(&broken_main_line);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+}

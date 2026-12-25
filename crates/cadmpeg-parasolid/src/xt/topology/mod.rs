@@ -2304,6 +2304,34 @@ impl Graph {
             })
     }
 
+    pub(crate) fn closed_wire_ring_edge(&self, fin_xmt: u32) -> bool {
+        let standalone = |fields: &FinFields| {
+            fields.vertex.is_none()
+                && fields.loop_xmt.is_none()
+                && fields.forward.is_none()
+                && fields.backward.is_none()
+        };
+        let Some(fields) = self.fin_fields_of(fin_xmt) else {
+            return false;
+        };
+        if !standalone(&fields) {
+            return false;
+        }
+        let Some(other_xmt) = fields
+            .other
+            .map(u32::from)
+            .filter(|other| *other != fin_xmt)
+        else {
+            return false;
+        };
+        self.fin_fields_of(other_xmt).is_some_and(|partner| {
+            standalone(&partner)
+                && partner.other.map(u32::from) == Some(fin_xmt)
+                && partner.edge == fields.edge
+                && partner.sense != fields.sense
+        })
+    }
+
     pub(crate) fn fin_ring_vertices(&self) -> BTreeMap<u32, Option<u32>> {
         let mut owners = BTreeMap::new();
         for vertex in self.of_kind(NodeKind::Vertex) {
