@@ -57,22 +57,22 @@ fn placed_on(
     (offset.clone(), limits.clone(), losses)
 }
 
-fn angle(value: f64) -> Option<Dimension<Angle>> {
-    Some(Dimension::Literal(Angle::new(value).unwrap()))
+fn angle(value: f64) -> Dimension<Angle> {
+    Dimension::Literal(Angle::new(value).unwrap())
 }
 
-fn length(value: f64) -> Option<Dimension<Length>> {
-    Some(Dimension::Literal(Length::new(value).unwrap()))
+fn length(value: f64) -> Dimension<Length> {
+    Dimension::Literal(Length::new(value).unwrap())
 }
 
 fn turn(axis: FrameAxis, [min, max, rest]: [f64; 3]) -> AxisLimits {
     AxisLimits::Rotation {
         axis,
         limits: Some(Bounds {
-            min: angle(min),
-            max: angle(max),
+            min: Some(angle(min)),
+            max: Some(angle(max)),
         }),
-        rest: angle(rest),
+        rest: Some(angle(rest)),
     }
 }
 
@@ -80,10 +80,10 @@ fn slide(axis: FrameAxis, [min, max, rest]: [f64; 3]) -> AxisLimits {
     AxisLimits::Translation {
         axis,
         limits: Some(Bounds {
-            min: length(min),
-            max: length(max),
+            min: Some(length(min)),
+            max: Some(length(max)),
         }),
-        rest: length(rest),
+        rest: Some(length(rest)),
     }
 }
 
@@ -185,7 +185,7 @@ fn a_rest_without_a_range_counts_from_the_offset_position() {
         AxisLimits::Rotation {
             axis: FrameAxis::Z,
             limits: None,
-            rest: angle(-0.75),
+            rest: Some(angle(-0.75)),
         }
     );
 }
@@ -193,13 +193,13 @@ fn a_rest_without_a_range_counts_from_the_offset_position() {
 #[test]
 fn a_one_sided_range_changes_side_with_the_sign() {
     for (sense, min, max) in [
-        (DesignJointFrameSense::Aligned, None, angle(-1.5)),
-        (DesignJointFrameSense::Opposed, angle(1.5), None),
+        (DesignJointFrameSense::Aligned, None, Some(angle(-1.5))),
+        (DesignJointFrameSense::Opposed, Some(angle(1.5)), None),
     ] {
         let mut limits = [AxisLimits::Rotation {
             axis: FrameAxis::Z,
             limits: Some(Bounds {
-                min: angle(1.0),
+                min: Some(angle(1.0)),
                 max: None,
             }),
             rest: None,
