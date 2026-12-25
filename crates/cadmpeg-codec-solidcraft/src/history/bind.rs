@@ -356,7 +356,9 @@ mod tests {
     /// The body names after `features`.
     fn body_names(features: &[Value]) -> BodyNames {
         let mut names = BodyNames::default();
-        features.iter().for_each(|record| names.read(record));
+        for record in features {
+            names.read(record);
+        }
         names
     }
 
@@ -483,7 +485,7 @@ mod tests {
         };
         let made = json!({"id": 1, "type": "box"});
         assert_eq!(target(&[]), None, "the maker stands after the cut");
-        assert_eq!(target(&[made.clone()]).as_deref(), base);
+        assert_eq!(target(std::slice::from_ref(&made)).as_deref(), base);
         assert_eq!(target(&[made.clone(), split(true)]).as_deref(), base);
         assert_eq!(target(&[made, split(false)]), None);
     }
