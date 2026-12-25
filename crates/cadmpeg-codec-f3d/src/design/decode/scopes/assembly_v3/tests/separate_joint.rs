@@ -56,6 +56,9 @@ struct Stored {
     lists: [Vec<u32>; 2],
     joint_version: u32,
     parents: Vec<u32>,
+    /// Whether the joint record has one parent instead, whose reference carries
+    /// a context token.
+    context_parent: bool,
     /// The count of the property block, or no block.
     properties: Option<u32>,
     /// The code in the last freedom slot.
@@ -78,6 +81,7 @@ fn stored() -> Stored {
         lists: [vec![300, 301], vec![302]],
         joint_version: 5,
         parents: vec![300, 302],
+        context_parent: false,
         properties: Some(0),
         freedom: Some(TRANSLATE_Z),
         motion_record: true,
@@ -160,6 +164,22 @@ fn append_path(
     }
 }
 
+/// The parent run of a joint record with one parent, whose reference carries a
+/// context token.
+fn append_context_parent(bytes: &mut Vec<u8>) {
+    bytes.extend([0; 8]);
+    bytes.push(1);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(300_u64.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(9_u64.to_le_bytes());
+    bytes.push(0);
+    crate::test_support::lp_ascii(bytes, MOTION_TYPE_GUID);
+    bytes.push(0);
+    bytes.extend(4_u32.to_le_bytes());
+}
+
 /// The parent run of a joint or motion record.
 fn append_parents(bytes: &mut Vec<u8>, parents: &[u32]) {
     bytes.extend([0; 8]);
@@ -175,7 +195,11 @@ fn append_parents(bytes: &mut Vec<u8>, parents: &[u32]) {
 
 fn append_joint(bytes: &mut Vec<u8>, joint: u32, stored: &Stored) {
     indexed_header(bytes, *b"331", joint);
-    append_parents(bytes, &stored.parents);
+    if stored.context_parent {
+        append_context_parent(bytes);
+    } else {
+        append_parents(bytes, &stored.parents);
+    }
     bytes.push(u8::from(stored.properties.is_some()));
     if let Some(count) = stored.properties {
         bytes.extend(count.to_le_bytes());
@@ -601,6 +625,10 @@ fn the_optional_members_of_the_joint_record_do_not_change_the_binding() {
     for stored in [
         Stored {
             parents: Vec::new(),
+            ..base.clone()
+        },
+        Stored {
+            context_parent: true,
             ..base.clone()
         },
         Stored {
