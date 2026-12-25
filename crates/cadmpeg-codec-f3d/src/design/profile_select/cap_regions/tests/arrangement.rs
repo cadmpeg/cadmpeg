@@ -171,13 +171,16 @@ fn sampled_cap_matches_a_short_arc_with_an_uncertain_carrier() {
     let cap = cap::Cap::new(
         vec![vec![lower, Point2::new(10.0, 0.0), upper]],
         vec![
-            cap::Piece::Arc {
+            cap::PlanarSegment::Arc {
                 center: Point2::new(0.01, 0.0),
-                radius: 9.99,
-                start: -guessed_angle,
-                sweep: 2.0 * guessed_angle,
+                radius: cadmpeg_ir::scalar::PositiveLength::try_from(9.99).unwrap(),
+                start_angle: -guessed_angle,
+                end_angle: guessed_angle,
             },
-            cap::Piece::Line(upper, lower),
+            cap::PlanarSegment::Line {
+                start: upper,
+                end: lower,
+            },
         ],
         vec![lower, upper],
         50.0 * (2.0 * angle - (2.0 * angle).sin()),

@@ -4,7 +4,7 @@ use crate::test_support::{decode, iges_arena};
 
 use super::code_count;
 use crate::loss::IgesLossCode;
-use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::test_support::test_owned::{owned_spec, owned_test_file, OwnedTestEntity};
 
 #[test]
 fn decode_bounds_declared_attribute_counts_by_record_tokens() {
@@ -265,18 +265,12 @@ fn decode_label_display_defaulted_final_placement_rejects_trailing_property_grou
 
 #[test]
 fn decode_view_list_uses_form6_class_entry_and_visible_count() {
-    let bytes = owned_test_file(&[
-        OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
-        OwnedTestEntity::new(402, 6, "VIEWLST", "00000200", "402,1,1,1,5,1,7,0;"),
-        OwnedTestEntity::new(116, 0, "VISIBLE", "00010100", "116,1,2,3,0,1,3,0;"),
-        OwnedTestEntity::new(
-            212,
-            0,
-            "ASSOC",
-            "00010100",
-            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
-        ),
-    ]);
+    let bytes = owned_spec(
+        "VIEW@00000100 410,1,1,0,0,0,0,0,0,1,3,0;
+VIEWLST/6@00000200 402,1,1,1,5,1,7,0;
+VISIBLE@00010100 116,1,2,3,0,1,3,0;
+ASSOC@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+    );
     let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let associativity = native.arenas()["associativities"]
@@ -300,17 +294,11 @@ fn decode_view_list_uses_form6_class_entry_and_visible_count() {
 
 #[test]
 fn decode_external_reference_index_uses_counted_name_pointer_pairs() {
-    let bytes = owned_test_file(&[
-        OwnedTestEntity::new(116, 0, "TARGET", "00010100", "116,1,2,3,0;"),
-        OwnedTestEntity::new(402, 12, "XREF", "00000200", "402,1,6HREF001,1,1,5,0;"),
-        OwnedTestEntity::new(
-            212,
-            0,
-            "ASSOC",
-            "00010100",
-            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
-        ),
-    ]);
+    let bytes = owned_spec(
+        "TARGET@00010100 116,1,2,3,0;
+XREF/12@00000200 402,1,6HREF001,1,1,5,0;
+ASSOC@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+    );
     let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let index = native.arenas()["associativities"]
@@ -333,27 +321,15 @@ fn decode_external_reference_index_uses_counted_name_pointer_pairs() {
 
 #[test]
 fn decode_dimensioned_geometry_uses_counted_geometry_pointers() {
-    let bytes = owned_test_file(&[
-        OwnedTestEntity::new(
-            212,
-            0,
-            "NOTE",
-            "00010100",
-            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
-        ),
-        OwnedTestEntity::new(214, 1, "LEAD1", "00010100", "214,1,2,1,0,0,0,2,0;"),
-        OwnedTestEntity::new(214, 1, "LEAD2", "00010100", "214,1,2,1,0,0,0,2,0;"),
-        OwnedTestEntity::new(216, 0, "DIM", "00000100", "216,1,3,5,0,0,1,11,0;"),
-        OwnedTestEntity::new(116, 0, "GEOM", "00010100", "116,4,5,6,0;"),
-        OwnedTestEntity::new(402, 13, "DIMGEOM", "00000200", "402,1,1,7,9,1,13,0;"),
-        OwnedTestEntity::new(
-            212,
-            0,
-            "ASSOC",
-            "00010100",
-            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
-        ),
-    ]);
+    let bytes = owned_spec(
+        "NOTE@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;
+LEAD1/1@00010100 214,1,2,1,0,0,0,2,0;
+LEAD2/1@00010100 214,1,2,1,0,0,0,2,0;
+DIM@00000100 216,1,3,5,0,0,1,11,0;
+GEOM@00010100 116,4,5,6,0;
+DIMGEOM/13@00000200 402,1,1,7,9,1,13,0;
+ASSOC@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+    );
     let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let dimensioned = native.arenas()["associativities"]
@@ -518,135 +494,78 @@ fn decode_native_type_106_does_not_invent_tuples_for_invalid_interpretation() {
 }
 
 #[test]
-fn decode_bounds_declared_brep_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        502,
-        1,
-        "BADCOUNT",
-        "00010000",
-        "502,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("vertex-list count")));
-    assert!(result.ir().geometry.vertices.is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_trimming_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[
-        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(
-            141,
-            0,
-            "BADCOUNT",
-            "00010000",
-            "141,0,1,1,9223372036854775807;",
+fn decode_bounds_declared_counts_by_record_tokens() {
+    type BoundsCase<'a> = (&'a str, &'a str, &'a str, Option<(&'a str, &'a str)>, bool);
+    let cases: &[BoundsCase<'_>] = &[
+        (
+            "decode_bounds_declared_brep_counts_by_record_tokens",
+            "BADCOUNT/1@00010000 502,9223372036854775807;",
+            "vertex-list count",
+            None,
+            true,
         ),
-    ]);
-    let result = decode(bytes);
+        (
+            "decode_bounds_declared_trimming_counts_by_record_tokens",
+            "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;\nBADCOUNT@00010000 141,0,1,1,9223372036854775807;",
+            "boundary segment count",
+            None,
+            false,
+        ),
+        (
+            "decode_bounds_declared_presentation_counts_by_record_tokens",
+            "BADCOUNT@00000200 310,1,1HA,,1,9223372036854775807;",
+            "font header",
+            Some(("text_fonts", "characters")),
+            false,
+        ),
+        (
+            "decode_bounds_declared_annotation_counts_by_record_tokens",
+            "BADCOUNT@00010100 212,9223372036854775807;",
+            "text count",
+            Some(("annotations", "strings")),
+            false,
+        ),
+        (
+            "decode_bounds_declared_drawing_counts_by_record_tokens",
+            "BADCOUNT 404,9223372036854775807;",
+            "drawing view placements",
+            Some(("drawings", "views")),
+            false,
+        ),
+        (
+            "decode_bounds_declared_solid_counts_by_record_tokens",
+            "BADCOUNT 180,9223372036854775807;",
+            "Boolean postfix length",
+            Some(("boolean_trees", "terms")),
+            false,
+        ),
+    ];
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("boundary segment count")));
-}
-
-#[test]
-fn decode_bounds_declared_presentation_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        310,
-        0,
-        "BADCOUNT",
-        "00000200",
-        "310,1,1HA,,1,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("font header")));
-    let fonts = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_fonts"];
-    assert!(fonts[0].fields().unwrap()["characters"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_annotation_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        212,
-        0,
-        "BADCOUNT",
-        "00010100",
-        "212,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("text count")));
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
-    assert!(annotations[0].fields().unwrap()["strings"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_drawing_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        404,
-        0,
-        "BADCOUNT",
-        "00000000",
-        "404,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("drawing view placements")));
-    let drawings = &result.ir().native.namespace_any("iges").unwrap().arenas()["drawings"];
-    assert!(drawings[0].fields().unwrap()["views"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_solid_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        180,
-        0,
-        "BADCOUNT",
-        "00000000",
-        "180,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("Boolean postfix length")));
-    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
-    assert!(trees[0].fields().unwrap()["terms"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    for &(name, spec, loss_fragment, native_empty_field, check_vertices_empty) in cases {
+        let result = decode(owned_spec(spec));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(loss_fragment)),
+            "{name}: missing loss containing {loss_fragment:?}: {:#?}",
+            result.report().losses
+        );
+        if check_vertices_empty {
+            assert!(result.ir().geometry.vertices.is_empty(), "{name}");
+        }
+        if let Some((arena, field)) = native_empty_field {
+            let records = &result.ir().native.namespace_any("iges").unwrap().arenas()[arena];
+            assert!(
+                records[0].fields().unwrap()[field]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "{name}: {arena}.{field} not empty"
+            );
+        }
+    }
 }
 
 #[test]
