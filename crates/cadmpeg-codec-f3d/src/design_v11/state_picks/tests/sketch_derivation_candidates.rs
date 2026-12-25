@@ -21,6 +21,7 @@ fn candidate(brep: &str, slot: i64) -> SketchDerivationResolvedSource {
         entity_kind: SketchDerivationEntityKind::Face,
         slot,
         history_assumed: false,
+        every_name: false,
     }
 }
 
@@ -395,7 +396,11 @@ fn assumed_sources_past_the_limit_share_one_note() {
         .map(|index| format!("derivation-{index:02}"))
         .collect::<Vec<_>>();
     let losses = |count: usize| {
-        assumed_source_losses(&names.iter().take(count).map(String::as_str).collect())
+        assumed_source_losses(
+            &names.iter().take(count).map(String::as_str).collect(),
+            "rule",
+            "evidence",
+        )
     };
     assert!(losses(0).is_empty());
     assert_eq!(losses(2).len(), 2);
@@ -435,5 +440,23 @@ fn an_assumed_history_keeps_the_source_and_reports_it() {
         assert!(losses
             .iter()
             .all(|loss| loss.code != F3dLossCode::DesignSketchDerivationHistoryAssumed.kind()));
+    }
+}
+
+#[test]
+fn a_source_that_every_name_selects_keeps_its_face_and_reports_it() {
+    let live = "f3d:brep/live.smbh/brep:entity#448";
+    for every_name in [false, true] {
+        let source = SketchDerivationResolvedSource {
+            every_name,
+            ..candidate("live.smbh", 448)
+        };
+        let (resolved, losses) =
+            resolve_with_losses(&[live], (Some(source), Vec::new()), Vec::new(), None);
+        assert_eq!(
+            resolved,
+            Some(vec![EntityRef::Face(FaceId::mint(live).unwrap())])
+        );
+        assert_eq!(assumed_notes(&losses), usize::from(every_name));
     }
 }
