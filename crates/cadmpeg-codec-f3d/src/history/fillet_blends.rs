@@ -6,6 +6,7 @@ use super::blend_spine::{
     blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, CylinderAxis,
     EdgeGeometry, EdgeRows,
 };
+use super::tied_members::ReplacedEdges;
 use super::topology_cache::BoundaryEdges;
 use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
@@ -22,8 +23,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
-const FILLET_BLEND_EXTENT_TOLERANCE: f64 = 1.0e-6;
+pub(super) const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
+pub(super) const FILLET_BLEND_EXTENT_TOLERANCE: f64 = 1.0e-6;
 const FILLET_BLEND_COVER_TOLERANCE: f64 = 1.0e-6;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -699,6 +700,9 @@ pub(crate) struct TreatmentBlendBindings {
     pub(crate) notes: Vec<LossNote>,
     pub(crate) equal_radius_blend_groups: HashSet<String>,
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
+    /// What the transition of each scope with an open set shows of its deleted
+    /// edges, by scope id.
+    pub(crate) replaced_edges: HashMap<String, ReplacedEdges>,
 }
 
 pub(crate) fn bind_treatment_edges(
@@ -768,7 +772,7 @@ pub(crate) fn bind_treatment_edges(
          previous_index,
          input,
          group,
-         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, GroupBinding)>| {
+         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, _)>| {
             let Some(history) = all.get(history_index) else {
                 return;
             };
@@ -815,17 +819,28 @@ pub(crate) fn bind_treatment_edges(
                     (transition, input, output),
                     &mut local_notes,
                 );
-                out.push((position, candidate, bound.sets, local_notes, binding));
+                let open =
+                    candidate.is_none() && bound.sets.iter().any(|set| replaceable(set).is_some());
+                let replaced = open
+                    .then(|| super::tied_members::replaced_edges(transition, input, output))
+                    .flatten();
+                out.push((
+                    position,
+                    candidate,
+                    bound.sets,
+                    local_notes,
+                    (binding, replaced),
+                ));
             }
         },
     );
     let mut primary_results: FastMap<usize, _> = FastMap::default();
     let mut candidate_results = FastMap::default();
     for batch in batches {
-        for (position, candidate, sets, local_notes, binding) in batch {
+        for (position, candidate, sets, local_notes, (binding, replaced)) in batch {
             match candidate {
                 None => {
-                    primary_results.insert(position, (sets, local_notes));
+                    primary_results.insert(position, (sets, local_notes, replaced));
                 }
                 Some(idx) => {
                     candidate_results
@@ -838,6 +853,7 @@ pub(crate) fn bind_treatment_edges(
     }
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
+    let mut replaced_edges = HashMap::new();
     for (position, ((treatment, state), candidates)) in treatments
         .iter_mut()
         .zip(states)
@@ -845,9 +861,11 @@ pub(crate) fn bind_treatment_edges(
         .enumerate()
     {
         if state.is_some() {
-            if let Some((sets, mut primary_notes)) = primary_results.remove(&position) {
+            if let Some((sets, mut primary_notes, replaced)) = primary_results.remove(&position) {
                 treatment.sets = sets;
                 notes.append(&mut primary_notes);
+                replaced_edges
+                    .extend(replaced.map(|replaced| (treatment.scope.id.clone(), replaced)));
             }
             continue;
         }
@@ -919,6 +937,7 @@ pub(crate) fn bind_treatment_edges(
         notes,
         equal_radius_blend_groups,
         inferred_scope_histories,
+        replaced_edges,
     }
 }
 

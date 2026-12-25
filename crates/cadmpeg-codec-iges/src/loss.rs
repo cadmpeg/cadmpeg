@@ -112,6 +112,7 @@ cadmpeg_ir::loss_codes! {
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
     WriterShellSplit => "writer.shell-split",
+    WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
     WriterPcurveOmitted => "writer.pcurve-omitted",
@@ -225,6 +226,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
@@ -241,6 +243,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
@@ -463,6 +466,7 @@ mod tests {
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",
+                "writer.wire-body-unjoined",
                 "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",

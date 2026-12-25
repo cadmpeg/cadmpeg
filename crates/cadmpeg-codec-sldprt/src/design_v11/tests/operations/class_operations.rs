@@ -125,6 +125,53 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     }
 }
 
+/// The face that names a body can have no `FACE_ID_2001` list. The feature that
+/// made the face names the body then.
+#[test]
+fn a_body_that_a_face_without_a_list_names_is_that_of_its_feature() {
+    use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Delete1" id="45"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moDeleteBody_c", "Delete1", 45)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Delete1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let hop = |class: &str, fid| WalkedFaceHop {
+        class: class.to_owned(),
+        fid,
+        ts: 7,
+        own: vec![0; 4],
+        wraps: None,
+    };
+    // A face derived from an edge.
+    let edge = hop("moStartEdgeIdRep_c", 42);
+    let face = |fid| WalkedFaceHop {
+        wraps: Some((Box::new(edge.clone()), vec![0])),
+        ..hop("moDerivedSurfIdRep_c", fid)
+    };
+    for (producer, known) in [(42, true), (99, false)] {
+        let mut exact = ExactProfiles::default();
+        let body = WalkedEntity::BodyBy(Box::new(face(producer)));
+        exact.insert_entities(&lane.id, vec![(at, Some(body))]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let delete = timeline_feature(&timeline, "Delete1");
+        let Operation::DeleteBodies(delete) = &delete.definition.operation else {
+            panic!("expected body deletion")
+        };
+        let named = matches!(&delete.bodies.picks, Picks::Named(picks)
+        if matches!(picks.as_slice(), [pick] if matches!(
+            pick.target,
+            cadmpeg_ir::design::selection::PickTarget::Entity(_)
+        )));
+        assert_eq!(named, known);
+    }
+}
+
 #[test]
 fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     use crate::carchive::reader::WalkedEntity;
@@ -482,7 +529,8 @@ fn a_hole_cuts_the_bodies_that_its_scope_names() {
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.hole_bodies.insert(record.clone(), vec![102, 101]);
         if named {
-            let bodies = vec![vec![74, 42, 7, 0, 1]];
+            let body = crate::carchive::reader::WalkedEntity::Body(Some(vec![74, 42, 7, 0, 1]));
+            let bodies = vec![body];
             objects.hole_targets.insert(record.clone(), bodies);
         }
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
