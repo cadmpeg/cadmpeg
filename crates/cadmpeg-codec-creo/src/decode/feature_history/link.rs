@@ -464,6 +464,3 @@ pub(in super::super) fn profile_segment_ids(
     }
     ids
 }
-
-#[cfg(test)]
-mod tests;

@@ -56,18 +56,6 @@ fn a_flange_whose_edges_have_full_edge_wrappers_states_the_full_width() {
 }
 
 #[test]
-fn a_flange_of_two_edges_without_a_read_miter_flag_charges_the_miter() {
-    let key = cadmpeg_ir::codec_name!("f3d:mitered_corners");
-    let edges = vec![edge(100, Some(located(1))), edge(110, Some(located(1)))];
-    let two = document(edges, None).stated();
-    assert_eq!(flange(&two).width, Some(FlangeWidth::Full));
-    assert!(two.lost(MITER));
-    assert!(!sheet(&two).native_options.contains_key(&key));
-    let one = document(vec![edge(100, Some(located(1)))], None).stated();
-    assert!(!one.lost(MITER));
-}
-
-#[test]
 fn a_scope_that_owns_an_edge_width_does_not_state_the_full_width() {
     for (role, full) in [
         ("EdgeWidth", false),

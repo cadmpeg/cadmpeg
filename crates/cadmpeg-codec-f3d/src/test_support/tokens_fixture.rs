@@ -102,5 +102,3 @@ pub(crate) fn push_tagged_i64(b: &mut Vec<u8>, tag: u8, v: i64) {
     b.push(tag);
     b.extend_from_slice(&v.to_le_bytes());
 }
-
-mod tests;

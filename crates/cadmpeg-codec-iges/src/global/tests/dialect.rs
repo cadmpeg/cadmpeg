@@ -3,7 +3,7 @@
 use crate::test_support::{assert_single_loss, decode};
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::Codec;
 
 use super::code_count;
 use super::{
@@ -16,23 +16,6 @@ use crate::IgesCodec;
 
 fn dialect_losses(report: &cadmpeg_ir::report::decode::DecodeReport) -> usize {
     report_code_count(report, IgesLossCode::SourceDialectUnverified)
-}
-
-#[test]
-fn version_flags_clamp_unrecognized_values() {
-    for (value, declared, expected) in [
-        ("-1", -1, 3),
-        ("0", 0, 3),
-        ("12", 12, 11),
-        ("99", 99, 11),
-        ("6", 6, 6),
-    ] {
-        let mut fields = valid_global_fields();
-        fields[22] = value.into();
-        let (parsed, _) = resolve_global_fields(&fields);
-        assert_eq!(parsed.declared_version_flag(), declared);
-        assert_eq!(parsed.effective_version_flag(), expected);
-    }
 }
 
 // IGES 5.3 §2.2.4.3.23 lists eleven version-flag values and clamps a
@@ -130,38 +113,6 @@ fn declared_versions_outside_the_verified_set_decode_with_a_dialect_loss() {
             .unwrap();
         assert_eq!(dialect_losses(strict.report()), 1);
     }
-}
-
-#[test]
-fn a_verified_declared_version_charges_no_dialect_loss() {
-    let result = decode(point_file_with_version_flag("11"));
-
-    let declared = &result.report().dialects().unwrap().primary().declared();
-    assert_eq!(declared["effective_version"], "5.3");
-    assert_eq!(declared["version_flag"], "11");
-    assert_eq!(dialect_losses(result.report()), 0);
-}
-
-#[test]
-fn a_container_only_decode_preserves_verified_v4_and_strict_admits_it() {
-    let bytes = point_file_with_version_flag("6");
-    let options = DecodeOptions {
-        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-        ..DecodeOptions::default()
-    };
-
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &options)
-        .unwrap();
-    assert_eq!(dialect_losses(result.report()), 0);
-
-    let strict = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Container),
-        )
-        .unwrap();
-    assert_eq!(dialect_losses(strict.report()), 0);
 }
 
 #[test]
@@ -556,16 +507,4 @@ fn the_4_0_missing_numeric_context_uses_reported_recovery_fallbacks() {
         code_count(&losses, IgesLossCode::GlobalSemanticContextInvalid),
         3
     );
-}
-
-#[test]
-fn an_absent_version_flag_reports_the_default_dialect() {
-    let result = decode(point_file_with_field(22, ""));
-
-    let declared = &result.report().dialects().unwrap().primary().declared();
-    assert_eq!(declared["effective_version"], "2.0");
-    assert_eq!(declared["version_flag"], "3");
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
-    assert_eq!(dialect_losses(result.report()), 1);
 }

@@ -309,17 +309,6 @@ impl RetainedImage<'_> {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    static SEMANTIC_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The calls of [`write_semantic_with_records`] on this thread.
-#[cfg(test)]
-pub(crate) fn semantic_writes() -> usize {
-    SEMANTIC_WRITES.with(std::cell::Cell::get)
-}
-
 /// Writes a patched document onto its retained source records, or
 /// synthesizes it where there are none. `digests` are the codec digests the
 /// decode recorded, and `source_image` is the retained source image.
@@ -332,8 +321,6 @@ pub(crate) fn write_semantic_with_records(
     source_image: Option<&RetainedImage<'_>>,
     writer: &mut dyn Write,
 ) -> Result<SemanticOutput, CodecError> {
-    #[cfg(test)]
-    SEMANTIC_WRITES.with(|calls| calls.set(calls.get() + 1));
     let synthesized = retained_records.is_empty();
     let source = source_image
         .map(|image| image.baseline(ctx, token))

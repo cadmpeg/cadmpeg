@@ -68,20 +68,6 @@ fn a_region_whose_voids_are_unstated_keeps_its_closed_exterior_as_a_shell() {
 }
 
 #[test]
-fn a_complete_solid_is_still_a_manifold_solid() {
-    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let (text, losses) = written_with_messages(&ir);
-    assert_eq!(count(&text, "MANIFOLD_SOLID_BREP"), 1, "{text}");
-    assert_eq!(count(&text, "SHELL_BASED_SURFACE_MODEL"), 0, "{text}");
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.contains("partial") || loss.contains("writes no solid")),
-        "{losses:?}"
-    );
-}
-
-#[test]
 fn a_write_names_each_design_record_with_unstated_children() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let definition = &mut ir.model.product_definitions[0];

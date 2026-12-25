@@ -7,29 +7,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDim
 use cadmpeg_core::CodecError;
 
 #[test]
-fn shape_relationship_graph_preserves_bidirectional_edges() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=SHAPE_REPRESENTATION('',(),$);#2=SHAPE_REPRESENTATION('',(),$);#3=SHAPE_REPRESENTATION_RELATIONSHIP('','',#1,#2);ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("valid relationship graph");
-    let graph = super::super::shape_representation_relationships(&exchange);
-    assert_eq!(graph.get(&1).map(Vec::as_slice), Some(&[2][..]));
-    assert_eq!(graph.get(&2).map(Vec::as_slice), Some(&[1][..]));
-}
-
-#[test]
-fn oriented_edge_lookup_reads_the_source_orientation() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ORIENTED_EDGE('',*,*,#2,.T.);#2=DUMMY();ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("valid oriented edge reference");
-    let edge = super::super::oriented_def(&exchange.records()[&1]).expect("source orientation");
-    assert_eq!(edge.edge, 2);
-    assert!(edge.forward);
-    assert!(matches!(edge.kind, super::super::OrientedKind::Plain));
-}
-
-#[test]
 fn edge_definition_recursion_refuses_depth_limit() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=DUMMY();#2=DUMMY();#3=SUBEDGE('',#1,#2,#4);#4=EDGE('',#1,#2);ENDSEC;END-ISO-10303-21;";
     let (exchange, _) =

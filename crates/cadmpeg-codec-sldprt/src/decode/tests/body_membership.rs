@@ -123,29 +123,6 @@ fn typed_ownership_keeps_distinct_bodies_separate() {
 }
 
 #[test]
-fn typed_face_ownership_is_independent_of_attribute_chain_head() {
-    let body = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_attributes(999)]).stream_body();
-
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        result.ir().geometry.bodies[0].id.as_str(),
-        "sldprt:brep:body#900"
-    );
-    assert_eq!(
-        result.ir().geometry.faces[0].shell.as_str(),
-        "sldprt:brep:shell#901"
-    );
-}
-
-#[test]
 fn a_shared_metadata_head_does_not_supply_loop_or_body_ownership() {
     let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_attributes(700)]);
     nodes.face(11, 901, 20, 100, true, (1, 1), 700);

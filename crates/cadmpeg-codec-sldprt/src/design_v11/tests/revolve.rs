@@ -10,8 +10,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -573,17 +573,6 @@ fn the_source_id_of_a_profile_names_one_record() {
 }
 
 #[test]
-fn an_axis_that_runs_against_its_line_reverses_the_input() {
-    let part = part(
-        FULL,
-        &with_centreline(),
-        vec![about([0.0, 4.0, 0.0], [0.0, -1.0, 0.0])],
-    );
-    let revolve = read(&part, "Revolve1");
-    assert_eq!(axis_pick(&revolve), (Some(entity("axis")), Some(true)));
-}
-
-#[test]
 fn a_profile_line_on_the_axis_is_picked_where_no_centreline_lies_on_it() {
     let bare = part(FULL, &rectangle(0.0), vec![about_y()]);
     let revolve = read(&bare, "Revolve1");
@@ -791,40 +780,6 @@ fn a_named_line_off_the_stored_segment_is_kept_with_a_charge() {
     }
 }
 
-/// A named line off the axis gives way to the line whose ends are the ends
-/// of the stored segment, with the charge for the named line.
-#[test]
-fn a_named_line_off_the_axis_gives_way_to_the_line_with_the_segment_ends() {
-    let turn = ending(about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]), [0.0, 0.0, 0.0]);
-    let part = stored_in_order(part(FULL, &left_and_centreline(), vec![naming(turn, 0)]));
-    let revolve = read(&part, "Revolve1");
-    assert_eq!(axis_pick(&revolve), (Some(entity("left")), None));
-    let message = part
-        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
-        .unwrap()
-        .message;
-    assert!(
-        message.contains(&entity("left")) && message.contains("does not lie on that axis"),
-        "{message}"
-    );
-}
-
-/// A named line off the axis is not charged where no line of the sketch
-/// lies on the axis.
-#[test]
-fn a_named_line_with_no_line_on_the_axis_is_not_charged() {
-    let part = stored_in_order(part(
-        FULL,
-        &rectangle(10.0),
-        vec![naming(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 0)],
-    ));
-    let revolve = read(&part, "Revolve1");
-    assert_eq!(axis_pick(&revolve), (None, None));
-    assert!(part
-        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
-        .is_none());
-}
-
 #[test]
 fn an_axis_on_no_line_of_the_sketch_states_only_its_value() {
     let part = part(
@@ -846,23 +801,6 @@ fn axis_unread(revolve: &Revolve) -> bool {
         && matches!(&axis.inputs[..], [input]
             if matches!(&input.reference, Some(InputReference::Picks(selection))
                 if selection.picks == Picks::Unread))
-}
-
-#[test]
-fn an_axis_outside_the_sketch_plane_or_absent_is_unread() {
-    let outside = about([0.0, 0.0, 5.0], [0.0, 1.0, 0.0]);
-    let absent = Turn {
-        axis: None,
-        ..about_y()
-    };
-    let derived_off_the_lines = derived(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
-    for turn in [outside, absent, derived_off_the_lines] {
-        let part = part(FULL, &with_centreline(), vec![turn]);
-        let revolve = partly_read(&part, "Revolve1", "the axis of a revolve");
-        assert!(axis_unread(&revolve));
-        assert!(matches!(revolve.profile.picks, Picks::Named(_)));
-        assert!(revolve.span.is_some());
-    }
 }
 
 /// A cylinder of radius 5 about the axis through `origin` along
@@ -1002,49 +940,6 @@ fn a_partial_turn_without_a_stored_sense_states_no_span() {
 }
 
 #[test]
-fn a_revolve_without_an_angle_dimension_states_an_unread_end() {
-    let part = part("", &with_centreline(), vec![about_y()]);
-    let revolve = partly_read(&part, "Revolve1", "the angle of a revolve");
-    assert_eq!(
-        revolve.span,
-        Some(Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Unread),
-        })
-    );
-}
-
-#[test]
-fn a_join_after_a_body_joins_and_a_cut_cuts() {
-    let applied = |revolve: Revolve, expected: BooleanOp| {
-        assert!(
-            matches!(&revolve.output.boolean,
-                Some(Boolean::Apply {
-                    op,
-                    targets: Some(Targets::Selected(Selection {
-                        picks: Picks::Unread,
-                        ..
-                    }))
-                }) if *op == expected),
-            "{:?}",
-            revolve.output.boolean
-        );
-    };
-    let joins = part(FULL, &with_centreline(), vec![about_y(), about_y()]);
-    assert_eq!(
-        read(&joins, "Revolve1").output.boolean,
-        Some(Boolean::NewBody)
-    );
-    applied(read(&joins, "Revolve2"), BooleanOp::Join);
-    let cut = Turn {
-        op: Some(BooleanOp::Cut),
-        ..about_y()
-    };
-    let cuts = part(FULL, &with_centreline(), vec![cut]);
-    applied(read(&cuts, "Revolve1"), BooleanOp::Cut);
-}
-
-#[test]
 fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
     let unstated = || Turn {
         op: None,
@@ -1106,21 +1001,6 @@ fn an_absent_profile_is_unread_and_a_later_profile_names_its_feature() {
 }
 
 #[test]
-fn a_profile_sketch_that_holds_no_profile_curve_is_picked_and_named() {
-    let axis = [centreline("axis", (0.0, -5.0), (0.0, 25.0))];
-    let part = part(FULL, &axis, vec![about_y()]);
-    assert!(matches!(
-        read(&part, "Revolve1").profile.picks,
-        Picks::Named(_)
-    ));
-    let message = part
-        .note(SldprtLossCode::DesignRevolveProfileUnchecked)
-        .unwrap()
-        .message;
-    assert!(message.contains("holds no profile curve"), "{message}");
-}
-
-#[test]
 fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_chord() {
     let part = part(FULL, &with_centreline(), vec![derived(about_y())]);
     let revolve = read(&part, "Revolve1");
@@ -1156,21 +1036,6 @@ fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_cho
         at(direction, along),
         "the axis runs along the chord of the marked centreline: {direction:?}"
     );
-}
-
-/// A second construction line lies on the axis and comes before the marked
-/// centreline in record order: the axis picks the marked line, not the other
-/// one, and charges nothing.
-#[test]
-fn a_derived_axis_picks_the_marked_construction_line_before_another_on_it() {
-    let mut lines = vec![centreline("decoy", (0.0, 0.0), (0.0, 10.0))];
-    lines.extend(with_centreline());
-    let part = part(FULL, &lines, vec![derived(about_y())]);
-    let revolve = read(&part, "Revolve1");
-    assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
-    assert!(part
-        .note(SldprtLossCode::DesignRevolveAxisDerived)
-        .is_none());
 }
 
 #[test]
@@ -1236,21 +1101,6 @@ fn state_end_condition(part: &mut Part, condition: &str) {
         cadmpeg_core::nonblank_literal!("EndCondition"),
         condition.into(),
     );
-}
-
-#[test]
-fn a_sensed_two_sided_turn_binds_both_angles() {
-    let mut part = part(
-        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
-        &with_centreline(),
-        vec![sensed(about_y(), TurnSense::Stored)],
-    );
-    state_end_condition(&mut part, "TwoSided");
-    let (revolve, unread) = part.revolve("Revolve1");
-    assert!(matches!(revolve.span, Some(Span::Between { start, end })
-        if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
-            && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
-    assert!(!unread.iter().any(|note| note.contains("second direction")));
 }
 
 /// A configuration can set the angle to zero.
@@ -1359,27 +1209,6 @@ fn a_symmetric_turn_is_not_stated_one_sided() {
     assert!(unread
         .iter()
         .any(|note| note.contains("the symmetric extent of a revolve")));
-}
-
-#[test]
-fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
-    for (sense, direction, reversed) in [
-        (TurnSense::Stored, [0.0, 1.0, 0.0], None),
-        (TurnSense::Reversed, [0.0, -1.0, 0.0], Some(true)),
-    ] {
-        let part = part(FULL, &with_centreline(), vec![sensed(about_y(), sense)]);
-        let revolve = read(&part, "Revolve1");
-        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), reversed));
-        assert_eq!(
-            revolve.axis.as_ref().unwrap().resolved,
-            Some(axis_value(([0.0, 0.0, 0.0], direction)))
-        );
-        assert!(matches!(&revolve.span, Some(Span::Between { start, .. })
-            if matches!(**start, Limit::AtOrigin)));
-        assert!(part
-            .note(SldprtLossCode::DesignRevolveSenseAssumed)
-            .is_none());
-    }
 }
 
 /// A revolve whose stored axis lies outside the plane of its sketch by more

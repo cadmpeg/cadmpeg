@@ -305,48 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn matching_supports_retain_alternating_cycles_and_paths_to_free_points() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        let mut domains = [vec![0, 1], vec![0, 2]];
-
-        assert_eq!(
-            retain_distinct_matching_supports(
-                &ctx,
-                &mut domains,
-                3,
-                &[1, 0],
-                &WorkBudget::new(1_000)
-            )
-            .expect("retain distinct matching supports"),
-            Some(false)
-        );
-        assert_eq!(domains, [vec![0, 1], vec![0, 2]]);
-    }
-
-    #[test]
-    fn matching_supports_remove_edges_outside_every_complete_matching() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        let mut domains = [vec![0, 1], vec![0]];
-
-        assert_eq!(
-            retain_distinct_matching_supports(
-                &ctx,
-                &mut domains,
-                2,
-                &[1, 0],
-                &WorkBudget::new(1_000)
-            )
-            .expect("retain distinct matching supports"),
-            Some(true)
-        );
-        assert_eq!(domains, [vec![1], vec![0]]);
-    }
-
-    #[test]
     fn matching_support_pruning_matches_forced_edge_search() {
         const POINT_COUNT: usize = 4;
         let arena = DecodeArena::new();

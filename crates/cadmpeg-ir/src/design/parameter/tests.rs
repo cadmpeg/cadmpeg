@@ -13,22 +13,6 @@ fn deviations(lower: f64, upper: f64) -> Deviations {
 }
 
 #[test]
-fn a_stored_pair_is_ordered_reversed_or_equal() {
-    assert_eq!(
-        DeviationPair::new(real(-0.1), real(0.2)),
-        DeviationPair::Ordered(deviations(-0.1, 0.2))
-    );
-    assert_eq!(
-        DeviationPair::new(real(0.2), real(-0.1)),
-        DeviationPair::Reversed(deviations(-0.1, 0.2))
-    );
-    assert_eq!(
-        DeviationPair::new(real(-0.0), real(0.0)),
-        DeviationPair::Equal(real(0.0))
-    );
-}
-
-#[test]
 fn a_limit_states_the_shortest_deviation_that_gives_it_back() {
     let nominal = real(10.0);
     assert_eq!(

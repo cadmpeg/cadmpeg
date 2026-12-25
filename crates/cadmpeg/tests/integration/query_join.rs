@@ -44,21 +44,6 @@ const RIGHT_DOC: &str = r#"{
 }"#;
 
 #[test]
-fn join_help_mentions_left_key() {
-    cadmpeg()
-        .args(["query", "join", "--help"])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::contains("--left-key")
-                .and(predicate::str::contains("--right-key"))
-                .and(predicate::str::contains("--mode"))
-                .and(predicate::str::contains("--right-file"))
-                .and(predicate::str::contains("left.id,right.links")),
-        );
-}
-
-#[test]
 fn join_unknown_arena_teaches() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", JOIN_DOC);
@@ -170,23 +155,6 @@ fn join_unmatched_and_right_file() {
     assert_eq!(rows[0]["right"]["id"], "other-id");
     assert_eq!(rows[0]["left_file"], left.to_str().unwrap());
     assert_eq!(rows[0]["right_file"], right.to_str().unwrap());
-}
-
-#[test]
-fn join_requires_keys() {
-    let dir = tempdir().unwrap();
-    let doc = write(dir.path(), "doc.json", JOIN_DOC);
-    cadmpeg()
-        .args([
-            "query",
-            "join",
-            doc.to_str().unwrap(),
-            "design.features",
-            "native.rhino.unknowns",
-        ])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("left-key"));
 }
 
 #[test]

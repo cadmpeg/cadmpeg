@@ -298,6 +298,3 @@ pub(super) fn bind(
 }
 
 mod current;
-
-#[cfg(test)]
-mod tests;

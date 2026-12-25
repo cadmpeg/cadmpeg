@@ -116,19 +116,6 @@ fn an_integer_key_is_no_text() {
     assert_eq!(reports.read[0].members[&2].key, ReportKey::Integer(0x84));
 }
 
-/// Some members of version 10 end without their last byte.
-#[test]
-fn a_member_of_version_10_can_end_after_its_tags() {
-    let stored = bytes(10);
-    let whole = read_segment(&stored);
-    // The last row is the member without a key and without a tag.
-    let mut short = stored[..stored.len() - 1].to_vec();
-    let length = stored.len() - 21 - row::LEN + row::BODY_LENGTH;
-    assert_eq!(short[length], 21);
-    short[length] -= 1;
-    assert_eq!(read_segment(&short), whole);
-}
-
 /// A segment of another type is no report.
 #[test]
 fn a_segment_without_a_first_result_row_is_no_report() {

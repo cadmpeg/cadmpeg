@@ -2,16 +2,6 @@ use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_fields, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
 };
 
-pub(crate) fn asymmetric_parameter_domain_surface_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity::new(
-        128,
-        0,
-        "SURFACE",
-        "00010000",
-        "128,1,1,1,1,0,0,1,0,0,0,0,1,1,-2,-2,2,2,1,1,1,1,0,0,0,0,1,0,0,1,0,1,0,1,0,1,-2,2;",
-    )])
-}
-
 pub(crate) fn alternate_asymmetric_parameter_domain_surface_file() -> Vec<u8> {
     owned_test_file(&[OwnedTestEntity::new(
         128,

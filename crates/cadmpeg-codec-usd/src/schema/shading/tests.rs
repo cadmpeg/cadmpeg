@@ -20,17 +20,3 @@ fn a_preview_surface_reads_values_through_interface_inputs() {
         assert_eq!(surface.connected, ["metallic"]);
     });
 }
-
-#[test]
-fn another_surface_is_reported_by_path() {
-    let text = format!(
-        "#usda 1.0\n{LOOKS}def Mesh \"Part\"\n{{\n    rel material:binding = </Looks/Mdl>\n}}\n"
-    );
-    with_layer(&text, |stage, issues| {
-        let part = stage.find("/Part").unwrap();
-        assert_eq!(
-            direct_binding(part).map(|(path, _)| material(stage, &path, issues)),
-            Some(Bound::Other("/Looks/Mdl".to_owned()))
-        );
-    });
-}

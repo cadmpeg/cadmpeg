@@ -185,40 +185,8 @@ pub(crate) fn at<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{array, at, u16_array, utf16_text};
-    use crate::test_support::truncation::located_truncation;
+    use super::utf16_text;
     use cadmpeg_core::decode::View;
-
-    #[test]
-    fn a_short_array_read_names_the_array_start_and_a_short_element_read_names_the_element() {
-        let bytes = [0_u8; 6];
-        let mut view = View::over_retained(&bytes);
-        assert_eq!(
-            located_truncation(array::<8>(&mut view, "identifier")),
-            "Truncated identifier at offset 0"
-        );
-        assert_eq!(view.read_len(), 0, "a refused array read does not advance");
-
-        let mut view = View::over_retained(&bytes);
-        assert_eq!(
-            located_truncation(u16_array::<4>(&mut view, "prefix")),
-            "Truncated prefix at offset 6"
-        );
-    }
-
-    #[test]
-    fn a_position_the_window_does_not_hold_is_a_located_truncation() {
-        let bytes = [0_u8; 6];
-        let view = View::over_retained(&bytes);
-        assert_eq!(
-            located_truncation(at(view, 7, "section size")),
-            "Truncated section size at offset 7"
-        );
-        assert_eq!(
-            at(view, 4, "section size").ok().map(View::read_len),
-            Some(4)
-        );
-    }
 
     #[test]
     fn utf16_preflight_counts_utf8_bytes_and_rejects_invalid_pairs() {

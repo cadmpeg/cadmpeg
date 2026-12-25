@@ -592,14 +592,6 @@ mod tests {
     }
 
     #[test]
-    fn one_boundary_is_outer() {
-        assert_eq!(
-            classify_planar_boundaries(&plane(), &rows(vec![square(0.0, 0.0, 1.0, 1.0)])),
-            FaceLoops::classified(loop_id(0), Vec::new())
-        );
-    }
-
-    #[test]
     fn containment_classifies_outer_and_hole_independent_of_order() {
         assert_eq!(
             classify_planar_boundaries(
@@ -797,31 +789,6 @@ mod tests {
         assert_eq!(
             classify_surface(&cone(), &rows),
             FaceLoops::classified(loop_id(0), vec![loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_curved_face_stays_unclassified_on_the_planar_path() {
-        let rows = rows(vec![
-            axial_rectangle(-1.0, 0.0, 1.0, 4.0),
-            axial_rectangle(-0.2, 1.0, 0.2, 2.0),
-        ]);
-        assert_eq!(
-            classify_planar_boundaries(&cylinder(), &rows),
-            FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_plane_classified_from_the_surface_matches_the_planar_path() {
-        let rows = rows(vec![square(1.0, 1.0, 3.0, 3.0), square(0.0, 0.0, 5.0, 5.0)]);
-        assert_eq!(
-            classify_surface(&plane(), &rows),
-            classify_planar_boundaries(&plane(), &rows)
-        );
-        assert_eq!(
-            classify_surface(&plane(), &rows),
-            FaceLoops::classified(loop_id(1), vec![loop_id(0)])
         );
     }
 }

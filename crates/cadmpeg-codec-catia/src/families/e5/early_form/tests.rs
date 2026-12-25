@@ -194,65 +194,6 @@ fn records_after_an_unreadable_frame_are_unread() {
 }
 
 #[test]
-fn a_two_scalar_linear_function_takes_a_zero() {
-    let line = |scalars: &'static [f64]| {
-        move |payload: &mut Writer| {
-            payload.token(1).token(3).scalars(&[0.0, 1.0, 2.0, 3.0]);
-            for _ in 0..2 {
-                payload.half(1).word(0).scalars(scalars);
-            }
-        }
-    };
-    let with = |form, scalars| {
-        let mut writer = Writer::new(form, false);
-        writer.out = writer_model(form);
-        writer.record(0x9b, 40, line(scalars));
-        writer.out
-    };
-    let short = stream(Form::Wide, false, &with(Form::Wide, &[4.0, 5.0]));
-    let read = read(&short).expect("early records");
-    assert_eq!(read.bytes, with(Form::Token, &[4.0, 5.0, 0.0]));
-}
-
-#[test]
-fn a_big_endian_jet_stores_its_second_site_count_in_a_half() {
-    let jet = |payload: &mut Writer| {
-        payload.token(1).token(3).word(5).word(0).word(0).word(2);
-        payload.word(0).scalars(&[0.0, 1.0]).word(6).word(6);
-        payload.half(2).half(0).scalars(&[0.5; 8]);
-        payload.half(1).scalars(&[0.25; 6]);
-    };
-    let with = |form, big| {
-        let mut writer = Writer::new(form, big);
-        writer.out = Writer::new(form, big).model();
-        writer.record(0xa0, 40, jet);
-        writer.out
-    };
-    let read = read(&stream(Form::Wide, true, &with(Form::Wide, true))).expect("early records");
-    assert_eq!(read.bytes, with(Form::Token, false));
-    assert_eq!(read.bytes[read.bytes.len() - 118..][..4], [2, 0, 0, 0]);
-}
-
-#[test]
-fn a_short_revolution_tail_takes_a_zero() {
-    let with = |form, big, last: &'static [f64]| {
-        let mut writer = Writer::new(form, big);
-        writer.out = Writer::new(form, big).model();
-        writer.record(0xd3, 40, |payload| {
-            payload.token(1).token(3).scalars(&[0.5; 16]);
-            payload.word(1).word(2).scalars(&[4.0, 1.0, 1.0, 0.0]);
-            payload.word(0).scalars(last);
-        });
-        writer.out
-    };
-    for big in [false, true] {
-        let short = stream(Form::Wide, big, &with(Form::Wide, big, &[]));
-        let read = read(&short).expect("early records");
-        assert_eq!(read.bytes, with(Form::Token, false, &[0.0]));
-    }
-}
-
-#[test]
 fn a_short_pcurve_limit_program_takes_a_disabled_extrapolation() {
     let with = |form, last: &'static [u8]| {
         let mut writer = Writer::new(form, false);

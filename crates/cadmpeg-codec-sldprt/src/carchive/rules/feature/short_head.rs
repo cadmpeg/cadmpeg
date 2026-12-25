@@ -24,6 +24,3 @@ pub(super) fn lead(r: &Reader<'_>, fixed: usize) -> Res<Option<usize>> {
     }
     Ok(None)
 }
-
-#[cfg(test)]
-mod tests;

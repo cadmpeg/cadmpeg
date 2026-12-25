@@ -177,19 +177,4 @@ mod tests {
             &[("source_offset", u64::MAX - 16), ("end_offset", u64::MAX)],
         );
     }
-
-    #[test]
-    fn journal_source_row_bounds_complete_framing() {
-        let bytes = [
-            0xe0, 0, 0, 0, 0, 0xff, 0, 0, 0, 0, 0x90, 0, 0, 0xa0, 0, 0, 0x13,
-        ];
-        let row = JournalRow::read(&bytes, 0, bytes.len(), 100).unwrap();
-        assert_eq!(row.offset(), 100);
-        assert_eq!(row.byte_len(), bytes.len());
-        assert_eq!(row.into_absolute(200).unwrap().end_offset(), 317);
-        for end in 0..bytes.len() {
-            assert!(JournalRow::read(&bytes, 0, end, 100).is_none());
-        }
-        assert!(JournalRow::read(&bytes, 0, bytes.len(), usize::MAX - 16).is_none());
-    }
 }

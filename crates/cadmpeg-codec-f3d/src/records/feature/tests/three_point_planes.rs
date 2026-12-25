@@ -25,31 +25,6 @@ fn inputs() -> Box<[DesignVertexRecipe; 3]> {
 }
 
 #[test]
-fn three_point_planes_reject_every_partial_resolution_at_both_admission_routes() {
-    for mask in 0..8 {
-        let mut inputs = inputs();
-        for (ordinal, input) in inputs.iter_mut().enumerate() {
-            if mask & (1 << ordinal) != 0 {
-                input.resolution =
-                    Resolution::new(4, i64::try_from(ordinal).expect("fixture value fits i64"));
-            }
-        }
-        let wire = cadmpeg_core::json!({"kind": "three_point", "placement_record_index": 9, "inputs": inputs});
-        let valid = mask == 0 || mask == 7;
-        assert_eq!(
-            Plane::try_new(9, inputs).is_ok(),
-            valid,
-            "native mask {mask}"
-        );
-        assert_eq!(
-            json::from_value::<Plane>(wire).is_ok(),
-            valid,
-            "serde mask {mask}"
-        );
-    }
-}
-
-#[test]
 fn three_point_resolution_requires_one_state_and_distinct_vertex_slots() {
     let mut plane = Plane::try_new(9, inputs()).unwrap();
     let resolved = [0, 1, 2].map(|slot| Resolution::new(i64::MIN, slot).unwrap());

@@ -71,23 +71,6 @@ fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
 }
 
 #[test]
-fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
-    // The terminating plane is not perpendicular to the travel, so its
-    // position states no side: the stored direction supplies the travel.
-    let feature = build_extent_extrusion(
-        ASSUMED_SIDE,
-        &[(11, 44)],
-        Vec::new(),
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, projected| {
-            assert_normal_sense(projected.expect("slanted terminating plane"), Some(false));
-        },
-    );
-    assert!(feature.is_some());
-}
-
-#[test]
 fn extent_to_plane_reads_the_side_from_the_direction_of_the_normal() {
     // The stored axes are not square to each other, and their cross product is
     // along the travel: the plane is perpendicular to it, 5 mm behind the

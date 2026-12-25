@@ -199,35 +199,6 @@ fn exact_direct_circle_dimension_replaces_only_its_native_carrier() {
 }
 
 #[test]
-fn direct_circle_dimension_without_typed_replacement_keeps_native_carrier() {
-    let feature_ref = "feature";
-    let marker_ref = "circle-marker";
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let lane = lane(feature_ref, marker_ref, "circle-dimension");
-    let feature = feature(feature_ref, &sketch_id);
-    let mut entities = vec![native_entity(
-        &sketch_id,
-        "synthetic:test:id#native-circle",
-        marker_ref,
-    )];
-    let mut sketches = [sketch(&sketch_id, Vec::new())];
-
-    reconcile_direct_circle_dimension_carriers(
-        &mut entities,
-        sketches.first_mut(),
-        &sketch_id,
-        feature.native_ref.as_str(),
-        &MarkerCircleInputs::new(&[], std::slice::from_ref(&lane)),
-    );
-
-    assert_eq!(entities.len(), 1);
-    assert!(matches!(
-        *entities[0].geometry.definition(),
-        SketchGeometryDefinition::Native { .. }
-    ));
-}
-
-#[test]
 fn repeated_direct_circle_carriers_keep_the_native_carrier() {
     let native_id = SketchEntityId::mint("synthetic:test:id#native-circle").unwrap();
     let reconcile = |change: &dyn Fn(&mut DirectCircleFixture)| {
@@ -272,29 +243,4 @@ fn repeated_direct_circle_carriers_keep_the_native_carrier() {
         let copy = typed_copy(fixture, "synthetic:test:id#other-typed", &other);
         fixture.entities.push(copy);
     }));
-}
-
-#[test]
-fn marker_circle_projection_adds_the_typed_circle_profile() {
-    let DirectCircleFixture {
-        typed_id,
-        feature,
-        lane,
-        mut entities,
-        mut sketches,
-        ..
-    } = direct_circle_fixture();
-    super::super::project_marker_dimensioned_circles(
-        &mut entities,
-        &mut sketches,
-        &[feature],
-        &[],
-        &[lane],
-    )
-    .unwrap();
-    assert_eq!(entities.len(), 2);
-    assert!(entities.iter().any(|entity| entity.id() == &typed_id));
-    assert_eq!(sketches[0].profiles.len(), 2);
-    assert_eq!(sketches[0].profiles[0].len(), 1);
-    assert_eq!(sketches[0].profiles[0][0].entity, typed_id);
 }

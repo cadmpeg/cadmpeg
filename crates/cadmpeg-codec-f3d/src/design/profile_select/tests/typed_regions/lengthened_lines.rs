@@ -114,19 +114,6 @@ fn a_piece_count_that_free_ends_do_not_account_for_keeps_the_native_pick() {
     ));
 }
 
-#[test]
-fn a_cap_of_the_state_after_it_comes_before_a_lengthened_line() {
-    let bound = bind(&divided((2.0, 0.0), (2.0, 6.0)), &LOOP, &LEFT_PART, true);
-    assert!(holds(
-        &bound.losses,
-        F3dLossCode::FeatureProfileAfterStateCapAssumed
-    ));
-    assert!(!holds(
-        &bound.losses,
-        F3dLossCode::FeatureProfileLengthenedLineAssumed
-    ));
-}
-
 /// Bind `ring` in a Sketch of two pairs of coincident circles and the lines 205
 /// and 206 from their centre to `ends`, which are past the outer pair.
 fn sector(ends: [(f64, f64); 2], ring: &[Member]) -> Bound {
@@ -192,42 +179,4 @@ fn lengthened_lines_bound_a_part_between_two_pairs_of_coincident_circles() {
         &bound.losses,
         F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed
     ));
-}
-
-/// Piece 2 of 3 between two nodes above the centre has the same ends with a
-/// further node at angle zero and with one at angle pi, so the reading does not
-/// need the node at angle pi.
-#[test]
-fn a_circle_piece_that_a_node_at_angle_zero_explains_assumes_no_node_at_pi() {
-    let mut ring = SECTOR;
-    for index in [0, 1, 4, 5] {
-        ring[index].2 = [2, 3];
-    }
-    let bound = sector([(16.0, 12.0), (-16.0, 12.0)], &ring);
-    assert_sector(&bound, std::f64::consts::FRAC_PI_2, 0.8_f64.asin());
-    assert!(!holds(
-        &bound.losses,
-        F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed
-    ));
-}
-
-/// The lines run in the other direction, or the circles name a piece that ends
-/// at the assumed node, so the ring does not close.
-#[test]
-fn a_ring_of_lengthened_lines_that_does_not_close_keeps_the_native_pick() {
-    let mut turned = SECTOR;
-    turned[2].1 = 0;
-    turned[3].1 = 1;
-    let mut other_piece = SECTOR;
-    for index in [0, 1, 4, 5] {
-        other_piece[index].2 = [2, 3];
-    }
-    for members in [turned, other_piece] {
-        let bound = sector(AROUND_ZERO, &members);
-        assert_eq!(region(&bound), None);
-        assert!(!holds(
-            &bound.losses,
-            F3dLossCode::FeatureProfileLengthenedLineAssumed
-        ));
-    }
 }

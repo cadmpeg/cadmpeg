@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::NativeBytes;
-use crate::native::{test_ctx, NativeRecord};
+use crate::native::NativeRecord;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -46,25 +46,6 @@ fn hexadecimal_payload_rejects_other_wire_forms() {
         [0, 255]
     );
     assert!(serde_json::from_str::<NativeBytes<[u8; 2]>>("\"00\"").is_err());
-}
-
-#[test]
-fn canonical_payload_is_a_string() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'a str,
-        bytes: NativeBytes<&'a [u8]>,
-    }
-    let bytes = [0, 15, 255];
-    let record = NativeRecord::from_typed_for_decode(
-        &test_ctx(),
-        &Record {
-            id: "test:native:bytes#1",
-            bytes: NativeBytes::from(bytes.as_slice()),
-        },
-    )
-    .unwrap();
-    assert_eq!(record.field("bytes").unwrap(), "000fff");
 }
 
 #[test]

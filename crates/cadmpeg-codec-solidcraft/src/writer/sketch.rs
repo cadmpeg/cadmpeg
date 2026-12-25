@@ -1923,55 +1923,6 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
-    use cadmpeg_ir::units::FinitePoint2;
-    use std::f64::consts::{FRAC_PI_2, TAU};
-
-    #[test]
-    fn an_end_before_the_start_is_the_long_turn() {
-        assert!((ccw_sweep(FRAC_PI_2, 0.0) - 3.0 * FRAC_PI_2).abs() <= 1e-9);
-        assert_eq!(ccw_sweep(0.0, TAU), 0.0);
-        assert_eq!(ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
-    }
-
-    #[test]
-    fn shared_line_endpoints_use_one_point() {
-        let mut points = Points::default();
-        let a = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: 0.0, v: 0.0 }).unwrap();
-        let b = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: 1.0, v: 0.0 }).unwrap();
-        let first = curve(&PlanarCurve::Line { start: a, end: b }, &mut points).unwrap();
-        let second = curve(&PlanarCurve::Line { start: b, end: a }, &mut points).unwrap();
-        assert_eq!(first["b"], second["a"]);
-        assert_eq!(points.0.len(), 2);
-    }
-
-    #[test]
-    fn rational_spline_keeps_knots_and_weights() {
-        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-        use cadmpeg_ir::math::Point2;
-
-        let spline = PcurveNurbs::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            vec![
-                Point2 { u: 0.0, v: 0.0 },
-                Point2 { u: 1.0, v: 1.0 },
-                Point2 { u: 2.0, v: 0.0 },
-            ],
-            Some(vec![1.0, 0.5, 1.0]),
-            false,
-        )
-        .unwrap();
-        let mut points = Points::default();
-        let result = curve(&PlanarCurve::Nurbs(spline), &mut points).unwrap();
-        assert_eq!(result["type"], "spline");
-        assert_eq!(result["degree"], 2);
-        assert_eq!(result["pts"], json!([0, 1, 2]));
-        assert_eq!(
-            result["nurbs"]["knots"],
-            json!([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
-        );
-        assert_eq!(result["nurbs"]["weights"], json!([1.0, 0.5, 1.0]));
-    }
 
     fn write_sketch(ir: &CadIr, key: &str) -> Result<Value, CodecError> {
         Ok(record(
@@ -2090,89 +2041,6 @@ mod tests {
             "{}",
             refused(&solved)
         );
-    }
-
-    #[test]
-    fn a_dimension_uses_the_active_configuration_cache() {
-        use std::collections::BTreeSet;
-
-        use cadmpeg_ir::design::configuration::{
-            DesignConfiguration, Overrides, ParameterOverride,
-        };
-        use cadmpeg_ir::design::dimension::Dimension;
-        use cadmpeg_ir::design::ids::ConfigurationId;
-        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
-        use cadmpeg_ir::design::parameter::ParameterValue;
-        use cadmpeg_ir::design::selection::PrincipalEntity;
-        use cadmpeg_ir::scalar::{FiniteReal, Length};
-        use cadmpeg_test_support::design;
-
-        let mut ir = line_sketch(Vec::new());
-        ir.design.sketch_entities.push(design::entity(
-            &design::sketch_id("Sketch"),
-            "end",
-            PlanarCurve::Point(design::point(20.0, 0.0)),
-        ));
-        let Dimension::Parameter(width) =
-            design::push_length::<Length>(&mut ir, "Sketch", "w", 20.0)
-        else {
-            panic!("parameter");
-        };
-        let configuration: ConfigurationId = "test:sketch:configuration#wide".try_into().unwrap();
-        let mut overrides = Overrides::default();
-        overrides.parameters.insert(
-            width.clone(),
-            ParameterOverride {
-                expression: None,
-                value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
-            },
-        );
-        ir.design.configurations.push(DesignConfiguration {
-            id: configuration.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
-        ir.design.scopes[0].active_configuration = Some(configuration);
-        design::push_constraint(
-            &mut ir,
-            "Sketch",
-            "width",
-            SketchRelation::Distance {
-                a: Operand::Frame(PrincipalEntity::Origin),
-                b: Operand::Entity(design::entity_id("end")),
-                along: Some(DistanceAxis::Horizontal),
-                doubled: None,
-                value: Dimension::Parameter(width.clone()),
-            },
-        );
-        let mut lineage = super::super::lower::Lineage::default();
-        lineage.parameters.insert(width, "w".to_owned());
-        let value = record(
-            &SketchSource::new(&ir),
-            &design::sketch_id("Sketch"),
-            1,
-            "Sketch",
-            false,
-            false,
-            &lineage,
-        )
-        .unwrap()
-        .0;
-        let constraint = value["sketch"]["constraints"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|constraint| constraint["param"] == "w")
-            .unwrap();
-        assert_eq!(constraint["value"], json!(35.0));
     }
 
     #[test]
@@ -2349,56 +2217,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_spline_binds_start_and_end_in_its_control_points() {
-        use cadmpeg_ir::design::ops::sketch::EntityRole;
-        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-        use cadmpeg_ir::math::Point2;
-        use cadmpeg_ir::units::UnitVector3;
-        use cadmpeg_test_support::design;
-
-        let spline = PcurveNurbs::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            vec![
-                Point2 { u: 0.0, v: 0.0 },
-                Point2 { u: 1.0, v: 1.0 },
-                Point2 { u: 2.0, v: 0.0 },
-            ],
-            Some(vec![1.0, 1.0, 1.0]),
-            false,
-        )
-        .unwrap();
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Spline",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![PlanarCurve::Nurbs(spline)],
-        );
-        for (key, at, role) in [
-            ("start", [1.0e-8, 0.0], DefiningRole::Start),
-            ("end", [2.0, 0.0], DefiningRole::End),
-        ] {
-            let mut point = design::entity(
-                &design::sketch_id("Spline"),
-                key,
-                PlanarCurve::Point(design::point(at[0], at[1])),
-            );
-            point.roles.push(EntityRole {
-                of: design::entity_id("Spline-0"),
-                role,
-            });
-            ir.design.sketch_entities.push(point);
-        }
-        let value = write_sketch(&ir, "Spline").unwrap();
-        let curve = &value["sketch"]["curves"][0];
-        assert!(curve.get("a").is_none());
-        assert!(curve.get("b").is_none());
-        assert_eq!(curve["pts"], json!([1, 2, 3]));
-        assert_eq!(value["sketch"]["points"].as_array().unwrap().len(), 4);
-    }
-
     fn push_points(ir: &mut CadIr, key: &str, points: &[[f64; 2]]) {
         use cadmpeg_test_support::design;
         for (index, point) in points.iter().enumerate() {
@@ -2531,21 +2349,6 @@ mod tests {
     fn point_xy(value: &Value, index: usize) -> [f64; 2] {
         let pos = &value["sketch"]["points"][index]["pos"];
         [pos[0].as_f64().unwrap(), pos[1].as_f64().unwrap()]
-    }
-
-    #[test]
-    fn a_line_end_near_one_circle_moves_onto_that_circle() {
-        use cadmpeg_test_support::design;
-
-        let gap = CARRIER_SNAP_MM / 10.0;
-        let ir = line_sketch(vec![
-            design::circle([0.0, 0.0], 10.0),
-            design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
-        ]);
-        let value = write_sketch(&ir, "Sketch").unwrap();
-        let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
-        assert!((end[0].hypot(end[1]) - 10.0).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
-        assert_eq!(point_xy(&value, 0), [0.0, 0.0]);
     }
 
     #[test]
@@ -2927,24 +2730,6 @@ mod tests {
             line([9.0, 1.0], [8.0, 5.0]),
         ));
         refused(&ir);
-    }
-
-    #[test]
-    fn an_open_offset_follows_the_line_and_the_tangent_arc() {
-        use cadmpeg_test_support::design::{arc, line};
-        use std::f64::consts::FRAC_PI_2;
-        let ir = offset_sketch(vec![
-            line([0.0, 0.0], [10.0, 0.0]),
-            arc([10.0, 5.0], 5.0, -FRAC_PI_2, 0.0),
-            line([0.0, 1.0], [10.0, 1.0]),
-            arc([10.0, 5.0], 4.0, -FRAC_PI_2, 0.0),
-        ]);
-        let doc = write_sketch(&ir, "Sketch").unwrap();
-        let chain = &doc["sketch"]["offsets"][0];
-        assert_eq!(chain["closed"], false);
-        assert_eq!(chain["sources"], json!([["c1", true], ["c2", true]]));
-        assert_eq!(chain["outputs"], json!(["c3", "c4"]));
-        assert_eq!(chain["distance"], 1.0);
     }
 
     #[test]

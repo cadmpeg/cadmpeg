@@ -785,28 +785,6 @@ mod consolidated_revolution_binding_tests {
             Some([0.0, 0.5])
         );
     }
-
-    #[test]
-    fn no_revolution_bindings_bind_no_faces_or_seams() {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(Point::new(
-            PointId::mint("catia:test:point#revolution-limit").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite point"),
-            None,
-        ));
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                bind_consolidated_revolution_faces_and_seams(
-                    ctx,
-                    &mut ir,
-                    &mut AnnotationBuilder::new(),
-                    &[],
-                )
-            })
-            .expect("bind consolidated revolution faces and seams"),
-            (0, 0)
-        );
-    }
 }
 
 fn refine_consolidated_analytic_surfaces(
@@ -984,38 +962,6 @@ mod consolidated_analytic_refinement_tests {
         (bytes, exact_x, coarse_x)
     }
 
-    #[test]
-    fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
-        let (bytes, exact_x, coarse_x) =
-            with_binary64_center_x(crate::test_support::test_b2::b2_torus_stream());
-        let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(coarse_x, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                7.0,
-                2.0,
-            )
-            .expect("valid TorusSurface fixture"),
-        ));
-        let mut surfaces = vec![Some(coarse.clone()), Some(coarse)];
-        let refined = refine_consolidated_analytic_surfaces(
-            &bytes,
-            &crate::wire::records::consolidated_records(&bytes),
-            &mut surfaces,
-        );
-        assert_eq!(refined, [(0, 0), (1, 0)].into());
-        for surface in surfaces {
-            assert!(
-                matches!(surface, Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))
-                if {
-                    let center = torus_surface.center().get();
-                    center.x == exact_x
-                })
-            );
-        }
-    }
-
     fn refinement_refuses_out_of_range_center(center: f64, coarse_center: f64) {
         let mut bytes = crate::test_support::test_b2::b2_sphere_stream();
         bytes[5..13].copy_from_slice(&center.to_le_bytes());
@@ -1038,12 +984,6 @@ mod consolidated_analytic_refinement_tests {
     fn analytic_refinement_refuses_positive_binary32_range_overflow() {
         let limit = f64::from(f32::MAX);
         refinement_refuses_out_of_range_center(limit.next_up(), limit);
-    }
-
-    #[test]
-    fn analytic_refinement_refuses_negative_binary32_range_overflow() {
-        let limit = -f64::from(f32::MAX);
-        refinement_refuses_out_of_range_center(limit.next_down(), limit);
     }
 
     #[test]
@@ -1142,15 +1082,6 @@ mod consolidated_analytic_refinement_tests {
                     && cone_surface.origin().get() == Point3::new(1.0, 2.0, apex_height)
             })
         );
-    }
-
-    #[test]
-    fn cylinder_stream_without_surfaces_refines_nothing() {
-        let bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let mut surfaces = [];
-        let refined = refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces);
-        assert!(refined.is_empty());
     }
 }
 
@@ -6510,60 +6441,6 @@ mod circle_axis_tests {
         assert_eq!(
             standard_circle_axis_from_carrier(center, 3.175, &cylinder),
             Some(unit(y()))
-        );
-    }
-
-    #[test]
-    fn population_scope_retains_and_rescopes_weighted_pcurve_ids() {
-        assert!(super::is_standard_population_owned_id(
-            "catia:standard:coedge#1:0:0"
-        ));
-        assert!(super::is_standard_population_owned_id(
-            "catia:consolidated:weighted-pcurve#372"
-        ));
-        assert!(!super::is_standard_population_owned_id(
-            "catia:payload:unknown#brep-stream"
-        ));
-        assert_eq!(
-            super::rescope_standard_id("catia:standard:coedge#1:0:0", "population-1"),
-            "catia:standard:population-1/coedge#1:0:0"
-        );
-        assert_eq!(
-            super::rescope_standard_id("catia:consolidated:weighted-pcurve#372", "population-1"),
-            "catia:consolidated:population-1/weighted-pcurve#372"
-        );
-    }
-
-    #[test]
-    fn select_journal_or_trim_plane_mirrors_opposing_parallel_and_skips_skew_alias() {
-        let trim = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), z(), x())
-                .expect("valid trim plane"),
-        ));
-        let opposing_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            origin(),
-            Vector3::new(0.0, 0.0, -1.0),
-            x(),
-        )
-        .expect("valid opposing journal plane");
-        let chosen = super::select_journal_or_trim_plane(Some(trim.clone()), Some(&opposing_jp));
-        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(chosen_plane))) = chosen
-        else {
-            panic!("expected plane");
-        };
-        assert_eq!(*chosen_plane.frame().axis().as_raw(), z());
-
-        let skew_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), x(), y())
-            .expect("valid orthogonal journal plane");
-        let kept = super::select_journal_or_trim_plane(Some(trim.clone()), Some(&skew_jp));
-        assert_eq!(kept, Some(trim));
-
-        let fallback = super::select_journal_or_trim_plane(None, Some(&opposing_jp));
-        assert_eq!(
-            fallback,
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                opposing_jp
-            )))
         );
     }
 

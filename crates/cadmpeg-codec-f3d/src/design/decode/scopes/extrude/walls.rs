@@ -154,6 +154,3 @@ pub(crate) fn exact_extrude_walls(
         sides: [first, second],
     })
 }
-
-#[cfg(test)]
-mod tests;

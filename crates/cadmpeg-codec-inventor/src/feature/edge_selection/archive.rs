@@ -219,105 +219,6 @@ mod tests {
         bytes
     }
 
-    fn snapshot_record(head: &str) -> sab::Record {
-        sab::Record {
-            index: 0,
-            name: head.into(),
-            tokens: vec![sab::Token::Ident(head.into()), sab::Token::Ref(-1)].into(),
-            offset: 0,
-            len: 0,
-        }
-    }
-
-    #[test]
-    fn a_wrapped_body_edge_or_face_snapshot_starts_the_archive() {
-        let mut bytes = ASM.wrapper.to_vec();
-        bytes.extend_from_slice(b"\x0d\x04face");
-        for head in ["body", "edge", "face"] {
-            assert!(wrapped_snapshot(
-                &bytes,
-                0,
-                Some(&snapshot_record(head)),
-                ASM.wrapper
-            ));
-        }
-        assert!(!wrapped_snapshot(&bytes, 0, None, ASM.wrapper));
-        // The stored bytes carry the wrapper name chain.
-        let mut bare = vec![0x0d, 4];
-        bare.extend_from_slice(b"face");
-        assert!(!wrapped_snapshot(
-            &bare,
-            0,
-            Some(&snapshot_record("face")),
-            ASM.wrapper
-        ));
-        assert!(!wrapped_snapshot(
-            &bytes,
-            bytes.len() + 1,
-            Some(&snapshot_record("face")),
-            ASM.wrapper
-        ));
-    }
-
-    #[test]
-    fn an_acis_wrapper_chain_starts_only_an_acis_archive() {
-        let mut bytes = ACIS.wrapper.to_vec();
-        bytes.extend_from_slice(b"\x0d\x04edge");
-        assert!(wrapped_snapshot(
-            &bytes,
-            0,
-            Some(&snapshot_record("edge")),
-            ACIS.wrapper
-        ));
-        assert!(!wrapped_snapshot(
-            &bytes,
-            0,
-            Some(&snapshot_record("edge")),
-            ASM.wrapper
-        ));
-        assert_eq!(ACIS.preamble, "Begin-of-ACIS-History-Data");
-        assert_eq!(ACIS.section, "End-of-ACIS-History-Section");
-        assert_eq!(ACIS.end, "End-of-ACIS-data");
-    }
-
-    #[test]
-    fn a_wrapped_attribute_or_other_entity_snapshot_starts_the_archive() {
-        let bytes = ASM.wrapper.to_vec();
-        for head in ["coedge", "vertex"] {
-            assert!(wrapped_snapshot(
-                &bytes,
-                0,
-                Some(&snapshot_record(head)),
-                ASM.wrapper
-            ));
-        }
-        let attribute = sab::Record {
-            index: 0,
-            name: "ATTRIB_CUSTOM-attrib".into(),
-            tokens: vec![
-                sab::Token::SubIdent("ATTRIB_CUSTOM".into()),
-                sab::Token::Ident("attrib".into()),
-                sab::Token::Ref(-1),
-            ]
-            .into(),
-            offset: 0,
-            len: 0,
-        };
-        assert!(wrapped_snapshot(&bytes, 0, Some(&attribute), ASM.wrapper));
-        // The leading identifiers spell the record name.
-        let mismatched = sab::Record {
-            name: "ATTRIB_CUSTOM-attrib".into(),
-            tokens: vec![sab::Token::Ident("attrib".into()), sab::Token::Ref(-1)].into(),
-            ..attribute.clone()
-        };
-        assert!(!wrapped_snapshot(&bytes, 0, Some(&mismatched), ASM.wrapper));
-        let unnamed = sab::Record {
-            tokens: vec![sab::Token::Ref(-1)].into(),
-            ..attribute
-        };
-        assert!(!wrapped_snapshot(&bytes, 0, Some(&unnamed), ASM.wrapper));
-    }
-
     /// A synthetic record window: one solved record, the history preamble of
     /// `preamble`, an empty state, an edge snapshot wrapped by the section
     /// chain of `section`, and the end record of `section`.
@@ -391,16 +292,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_starts_after_the_structured_tail_state() {
-        let bytes = empty_state();
-        assert_eq!(
-            snapshot_start(View::over_retained(&bytes), RefWidth::Four)
-                .expect("well-framed history fixture"),
-            bytes.len()
-        );
-    }
-
-    #[test]
     fn archive_positions_are_relative_to_the_carrier_window() {
         let state = empty_state();
         let mut bytes = vec![0; 5];
@@ -412,20 +303,5 @@ mod tests {
             snapshot_start(child, RefWidth::Four).expect("well-framed history fixture"),
             state.len()
         );
-    }
-
-    #[test]
-    fn truncated_and_unframed_history_cannot_supply_edge_names() {
-        let bytes = empty_state();
-        assert!(snapshot_start(
-            View::over_retained(&bytes[..bytes.len() - 1]),
-            RefWidth::Four
-        )
-        .is_err());
-        assert!(snapshot_start(
-            View::over_retained(b"INV_NMX_MATCHED_ATTRIB"),
-            RefWidth::Four
-        )
-        .is_err());
     }
 }

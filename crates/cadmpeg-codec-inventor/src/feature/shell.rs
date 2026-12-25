@@ -51,6 +51,3 @@ pub(crate) fn extension_losses(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

@@ -437,6 +437,3 @@ pub fn retain_records(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

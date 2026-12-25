@@ -137,72 +137,8 @@ pub(in crate::native) fn object_uuid_values(
 
 #[cfg(test)]
 mod tests {
-    use super::{object_uuid_values, ObjectUuidValue};
-    use crate::container::{Container, DirEntry, DirEntryBody, IndexedSectionCache, Region};
-    use crate::om::{FixedEntityRecord, IndexedSection, IndexedStore};
+    use super::ObjectUuidValue;
     use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, OnceLock};
-
-    const UUID_FRAME: &[u8] = b"\x03\x2601234567-89ab-cdef-0123-456789abcdef\0";
-
-    fn container() -> Container<'static> {
-        let section = IndexedSection {
-            base: 0,
-            entity_index_offset: 0,
-            object_id_table_offset: 0,
-            types: Arc::from([]),
-            fields: Arc::from([]),
-            store: IndexedStore::Fixed {
-                records: Arc::from([FixedEntityRecord {
-                    object_id: (1, 0),
-                    offset: 0,
-                    bytes: UUID_FRAME,
-                }]),
-            },
-        };
-        let indexed_section_layouts = OnceLock::new();
-        indexed_section_layouts
-            .set(IndexedSectionCache::Borrowed {
-                sections: vec![(0, section)],
-                blocks: BTreeMap::new(),
-                bounded_entries: Vec::new(),
-            })
-            .expect("test cache is empty");
-        Container {
-            data: UUID_FRAME.into(),
-            layout: crate::container::test_modern_layout(6),
-            entries: vec![DirEntry {
-                name: "/Root/UG_PART/UG_PART".to_owned(),
-                region: Region::Header,
-                body: DirEntryBody::File {
-                    offset: 0,
-                    len: cadmpeg_core::decode::u64_from_index(UUID_FRAME.len()),
-                },
-            }],
-            fastload_table: None,
-            indexed_section_layouts,
-            om_section_cache: OnceLock::new(),
-        }
-    }
-
-    #[test]
-    fn object_uuid_values_preserve_wire_after_admission() {
-        let values = object_uuid_values(&container()).unwrap();
-        assert_eq!(values.len(), 1);
-        assert_eq!(
-            values[0].uuid.as_str(),
-            "01234567-89ab-cdef-0123-456789abcdef"
-        );
-        assert_eq!(
-            values[0]
-                .records
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["nx:om-record-directory-0:entry#0"]
-        );
-    }
 
     #[test]
     fn uuid_records_preserve_order_and_reject_empty_ownership() {

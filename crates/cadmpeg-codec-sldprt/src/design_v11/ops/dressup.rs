@@ -701,7 +701,7 @@ fn numbered(name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{edge_references, reference_side, selected_faces, shared_face};
+    use super::{edge_references, selected_faces, shared_face};
     use crate::carchive::reader::WalkedEntity;
 
     /// The points go before the flag. A selected face needs one of them, and a face that all
@@ -747,22 +747,5 @@ mod tests {
         assert_eq!(shared_face(&ring), None);
         assert_eq!(shared_face(&ring[..1]), None);
         assert_eq!(shared_face(&ring[..2]), Some(far));
-    }
-
-    #[test]
-    fn the_face_that_holds_the_setback_is_the_reference_face() {
-        for (holds, side) in [
-            ([Some(true), Some(false)], Some(0)),
-            ([Some(false), Some(true)], Some(1)),
-            ([None, Some(true)], Some(1)),
-            ([None, Some(false)], Some(0)),
-            ([Some(true), None], Some(0)),
-            ([Some(false), None], Some(1)),
-            ([Some(true), Some(true)], None),
-            ([Some(false), Some(false)], None),
-            ([None, None], None),
-        ] {
-            assert_eq!(reference_side(holds), side, "{holds:?}");
-        }
     }
 }

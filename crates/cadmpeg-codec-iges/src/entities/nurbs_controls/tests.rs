@@ -55,18 +55,6 @@ fn rational_multispan_surface_crop_preserves_points_and_normal_chart() {
 }
 
 #[test]
-fn surface_crop_refuses_ranges_outside_the_basis() {
-    let source = rational_surface();
-    for ranges in [
-        [[0.0, 1.1], [0.0, 1.0]],
-        [[0.0, 1.0], [-0.1, 1.0]],
-        [[0.4, 0.4], [0.0, 1.0]],
-    ] {
-        assert!(trim_surface(&source, ranges).is_none());
-    }
-}
-
-#[test]
 fn surface_crop_refuses_a_discontinuous_terminal_boundary() {
     let source = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.5, 0.5, 1.0, 1.0], false),

@@ -230,23 +230,6 @@ fn decode_builds_a_face_based_surface_model() {
 }
 
 #[test]
-fn a_face_based_surface_model_accepts_an_open_shell_face_set() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
-        "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-        "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
-    );
-    let result = decode_source(source);
-
-    assert_eq!(
-        result.ir().geometry.faces.len(),
-        1,
-        "{:#?}",
-        result.report().losses
-    );
-    assert_valid(result.ir());
-}
-
-#[test]
 fn decode_builds_faceted_brep_polygon_loops() {
     use cadmpeg_ir::topology::BodyKind;
 

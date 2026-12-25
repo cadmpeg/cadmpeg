@@ -7,14 +7,12 @@ mod consolidated;
 mod cylinder_headers;
 mod design;
 mod entity;
-mod entity_suffix_framing;
 mod formula_relation;
 mod four_reference_edges;
 mod inventory;
 mod load;
 mod relation_expression;
 mod wire_projection;
-mod zero_entity_records;
 
 mod rolling_ball_continuations;
 

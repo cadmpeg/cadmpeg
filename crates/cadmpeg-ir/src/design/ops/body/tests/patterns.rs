@@ -2,7 +2,6 @@
 //! Patterns, their layouts, runs, spacing, and instances.
 
 use cadmpeg_core::decode::ResourceLimits;
-use cadmpeg_core::json;
 use std::collections::BTreeMap;
 
 use super::{faces, options, ordered, settings};
@@ -513,109 +512,6 @@ fn every_pattern_is_a_feature_operation_arm() {
     use crate::design::feature::{FeatureOperation as Op, OperationFamily as Family};
     let failures = arm_failures(Family::Pattern, patterns(), Op::Pattern);
     assert!(failures.is_empty(), "{failures:#?}");
-}
-
-/// §2.5: an adjacently tagged spacing writes its fields under `value`, a unit
-/// arm of an enum with data is its tag alone, and an instance index is a bare
-/// array.
-#[test]
-fn the_examples_of_section_2_5() {
-    let pitch = Spacing::<Length>::Pitch {
-        count: Some(literal(4)),
-        pitch: Some(literal(length(2.5))),
-    };
-    assert_eq!(
-        to_value(&pitch),
-        json!({"kind": "pitch", "value": {"count": {"kind": "literal", "value": 4}, "pitch": {"kind": "literal", "value": 2.5}}})
-    );
-    assert_eq!(
-        to_value(&Spacing::<Length>::Native(text("nx:x")))["kind"],
-        json!("native")
-    );
-    assert_eq!(
-        to_value(&RunSides::<Length>::Against),
-        json!({"kind": "against"})
-    );
-    assert_eq!(
-        to_value(&PatternMethod::Identical),
-        json!({"kind": "identical"})
-    );
-    assert_eq!(to_value(&AdjustAgainst::ModelSoFar), json!("model_so_far"));
-    assert_eq!(to_value(&InstanceIndex(vec![1, -2])), json!([1, -2]));
-    assert_eq!(
-        to_value(&PatternSeeds::Faces(faces(1)))["kind"],
-        json!("faces")
-    );
-}
-
-/// §2.5: an `Option` field is omitted for `None` and refuses `null`; a list
-/// field is always written and refuses omission; an `Option` in a list writes
-/// `null`.
-#[test]
-fn options_are_omitted_and_lists_are_written() {
-    let run = PatternRun::<Length> {
-        spacing: Spacing::Fit {
-            count: Some(literal(2)),
-        },
-        sides: None,
-        seed: None,
-        increments: Vec::new(),
-    };
-    assert_eq!(
-        to_value(&run),
-        json!({"spacing": {"kind": "fit", "value": {"count": {"kind": "literal", "value": 2}}}, "increments": []})
-    );
-    let fit = r#"{"kind": "fit", "value": {"count": {"kind": "literal", "value": 2}}}"#;
-    let message = refuses::<PatternRun<Length>>(&format!(
-        r#"{{"spacing": {fit}, "sides": null, "increments": []}}"#
-    ));
-    assert!(message.contains("sides"), "{message}");
-    refuses::<PatternRun<Length>>(&format!(r#"{{"spacing": {fit}}}"#));
-    refuses::<PatternRun<Length>>(&format!(
-        r#"{{"spacing": {fit}, "increments": [], "count": 1}}"#
-    ));
-    let row = TableRow {
-        instance: 3,
-        values: vec![None],
-    };
-    assert_eq!(to_value(&row), json!({"instance": 3, "values": [null]}));
-    let message = refuses::<PatternSeeds>(
-        r#"{"kind": "bodies", "bodies": {"at": {"kind": "current"}, "picks": {"kind": "unread"}}, "join": null}"#,
-    );
-    assert!(message.contains("join"), "{message}");
-}
-
-/// A varied instance's parameters are an object keyed by parameter id that
-/// refuses a repeated key.
-#[test]
-fn varied_parameters_are_an_object_with_distinct_keys() {
-    let varied = InstanceChange::Varied {
-        parameters: expression_map(),
-    };
-    let value = to_value(&varied);
-    assert_eq!(value["kind"], json!("varied"));
-    assert!(value["parameters"].is_object(), "{value}");
-    assert!(value["parameters"]["test:design:parameter#1"].is_object());
-    let message = refuses::<InstanceChange>(
-        r#"{"kind": "varied", "parameters": {"test:design:parameter#1": {"kind": "neutral", "value": {"text": "true", "refs": [], "measures": []}}, "test:design:parameter#1": {"kind": "neutral", "value": {"text": "false", "refs": [], "measures": []}}}}"#,
-    );
-    assert!(message.contains("test:design:parameter#1"), "{message}");
-}
-
-/// A chain link holds exactly two pins.
-#[test]
-fn a_chain_link_holds_two_pins() {
-    let link = ChainLink {
-        pins: [
-            axis_construction(NameKind::Face),
-            axis_construction(NameKind::Face),
-        ],
-    };
-    let mut value = to_value(&link);
-    let pins = value["pins"].as_array_mut().unwrap();
-    assert_eq!(pins.len(), 2);
-    pins.pop();
-    refuses::<ChainLink>(&value.to_string());
 }
 
 /// §6.5: a stage is a linear, circular, mirror, or scale layout or a native

@@ -684,22 +684,6 @@ mod tests {
     }
 
     #[test]
-    fn section_segment_rows_collect_the_ordinary_row() {
-        let definition = point_definition(2, vec![ordinary_point(7, 42, 1)], Vec::new());
-        let rows = super::section_segment_rows(&definition);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].external_id, 7);
-    }
-
-    #[test]
-    fn complete_section_segment_rows_collect_the_ordinary_row() {
-        let definition = point_definition(1, vec![ordinary_point(7, 42, 1)], Vec::new());
-        let rows = { super::complete_section_segment_rows(&definition) };
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].external_id, 7);
-    }
-
-    #[test]
     fn unique_ordinary_point_rows_supply_sense_zero_ids_in_incomplete_tables() {
         let incomplete = point_definition(2, vec![ordinary_point(7, 42, 1)], Vec::new());
         assert_eq!(

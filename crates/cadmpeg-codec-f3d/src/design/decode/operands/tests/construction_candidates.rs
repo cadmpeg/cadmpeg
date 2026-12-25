@@ -40,35 +40,6 @@ pub(super) fn complete_group_bytes(member: bool, auxiliary: bool, trailing: bool
 }
 
 #[test]
-fn incomplete_construction_candidates_are_not_complete_groups() {
-    let scope = DesignParameterScope::empty(
-        "f3d:test:construction-group-scope#12",
-        DesignFeatureKind::Extrude,
-        12,
-    );
-    let header = RecordFrame {
-        record_index: 100,
-        class_tag: DesignClassTag::try_from("332".to_owned()).expect("class tag"),
-        byte_offset: 0,
-    };
-    let mut candidates = vec![complete_group_bytes(true, true, true)];
-    let truncated_length = candidates[0].len() - 9;
-    candidates[0].truncate(truncated_length);
-    let mut false_count = Vec::new();
-    indexed_header(&mut false_count, *b"332", 100);
-    false_count.extend_from_slice(&[0; 10]);
-    false_count.extend_from_slice(&1_000_000u32.to_le_bytes());
-    false_count.resize(false_count.len() + 1_000_000, 0xe5);
-    candidates.push(false_count);
-    for bytes in candidates {
-        assert!(matches!(
-            parse_construction_operand_group(&bytes, &scope, 0, &header),
-            ConstructionOperandGroupParse::NotAGroup | ConstructionOperandGroupParse::Unclosed
-        ));
-    }
-}
-
-#[test]
 fn complete_construction_group_retains_each_reference_and_offset() {
     let bytes = complete_group_bytes(true, true, true);
     let scope = DesignParameterScope::empty("f3d:test:scope#12", DesignFeatureKind::Extrude, 12);

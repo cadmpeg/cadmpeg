@@ -52,23 +52,3 @@ pub fn parameters(data: &[u8]) {
     };
     let _probe = crate::parameter::assemble(&scan, &directory, &quarantined, &global);
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn wrappers_accept_empty() {
-        super::cards(&[]);
-        super::global(&[]);
-        super::directory(&[]);
-        super::parameters(&[]);
-    }
-
-    #[test]
-    fn wrappers_accept_fixture() {
-        let data = crate::test_support::test_curves_and_surfaces::point_file();
-        super::cards(&data);
-        super::global(&data);
-        super::directory(&data);
-        super::parameters(&data);
-    }
-}

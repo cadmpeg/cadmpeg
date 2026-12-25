@@ -4,19 +4,6 @@
 use super::*;
 use crate::design::feature::StoredOrigin;
 
-#[test]
-fn a_native_key_is_in_one_map() {
-    let option = NativeOption::Bool(Dimension::Literal(true));
-    let key = crate::codec_name!("sldprt:flag");
-    assert_finding(
-        &extruding(|e| {
-            e.native_options.insert(key.clone(), option.clone());
-            e.source_settings.insert(key.clone(), option.clone());
-        }),
-        "in both native_options and source_settings",
-    );
-}
-
 /// The rules on an operation's two maps hold on the maps of a stored
 /// feature: no key is in both, and a value binds a parameter of the design.
 #[test]

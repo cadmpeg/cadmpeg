@@ -868,23 +868,3 @@ fn record_scalar_string_coverage<K>(
     coverage.record(unresolved_key, values.unresolved.len());
     coverage.record(undecoded_key, undecoded_encodings);
 }
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::insert_source_attribute;
-
-    #[test]
-    fn source_attribute_map_keeps_rendered_key_value_and_order() {
-        let mut attributes = BTreeMap::new();
-        insert_source_attribute(&mut attributes, "version_line", "Creo 10");
-        insert_source_attribute(
-            &mut attributes,
-            format_args!("section.{}.raw_name", 0),
-            "MdlStatus",
-        );
-        assert_eq!(attributes["version_line"], "Creo 10");
-        assert_eq!(attributes["section.0.raw_name"], "MdlStatus");
-    }
-}

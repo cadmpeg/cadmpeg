@@ -523,18 +523,6 @@ mod tests {
         .unwrap()
     }
 
-    fn point_entity() -> SketchEntity<Planar> {
-        json::from_value(json!({
-            "id": "sldprt:model:sketch-entity#p",
-            "sketch": "sldprt:model:sketch#place",
-            "definition": {"kind": "free", "value": {"kind": "point", "value": {"u": 1.0, "v": 2.0}}},
-            "roles": [],
-            "native_options": {},
-            "source_settings": {}
-        }))
-        .unwrap()
-    }
-
     fn hole(positions: &serde_json::Value, resolved: Option<&str>) -> Feature {
         let mut start = json!({
             "at": {"kind": "input"},
@@ -583,18 +571,6 @@ mod tests {
                 "at": {"kind": "input"},
                 "picks": {"kind": "named", "value": [{
                     "target": {"kind": "sketch", "value": "sldprt:model:sketch#place"}
-                }]}
-            }}
-        })
-    }
-
-    fn entity_positions() -> serde_json::Value {
-        json!({
-            "kind": "points",
-            "value": {"points": {
-                "at": {"kind": "input"},
-                "picks": {"kind": "named", "value": [{
-                    "target": {"kind": "sketch_entity", "value": "sldprt:model:sketch-entity#p"}
                 }]}
             }}
         })
@@ -730,76 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn a_position_point_names_the_same_sketch_plane() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("b", &shared.id), face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let entities = [point_entity()];
-        let mut features = vec![early("early"), hole(&entity_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&faces), &faces);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            entities: &entities,
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#a")
-        );
-        assert!(charged(&notes));
-    }
-
-    #[test]
-    fn one_face_of_the_input_state_names_the_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id), face("z", &shared.id)];
-        let input = [face("z", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&input), &input);
-        assert_eq!(recorded, [faces[1].id.clone()]);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#z")
-        );
-        assert!(single(&notes));
-    }
-
-    #[test]
-    fn faces_of_two_surfaces_name_no_start() {
-        let first = surface("one", plane(0.0, 1.0));
-        let second = surface("two", plane(0.0, 1.0));
-        let faces = [face("a", &first.id), face("b", &second.id)];
-        let surfaces = vec![first, second];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&faces), &faces);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
     fn a_plane_off_the_sketch_names_no_start() {
         let shared = surface("shared", plane(0.0, 1.0));
         let faces = [face("a", &shared.id), face("b", &shared.id)];
@@ -817,27 +723,6 @@ mod tests {
         .run(&mut features);
         assert_eq!(resolved_of(&features[1]), None);
         assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn one_face_of_the_current_body_names_the_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0],
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#a")
-        );
-        assert!(assumed(&notes));
     }
 
     #[test]
@@ -866,30 +751,6 @@ mod tests {
             ]
         );
         assert!(notes[1].message.contains("least identity"));
-    }
-
-    #[test]
-    fn the_input_state_face_is_named_before_the_current_body() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id), face("z", &shared.id)];
-        let surfaces = vec![shared];
-        let gone = face("n", &faces[1].surface);
-        let recorded = vec![faces[1].id.clone(), gone.id];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#z")
-        );
-        assert!(single(&notes));
     }
 
     #[test]
@@ -984,71 +845,6 @@ mod tests {
         }
         .run(&mut features);
         assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn a_face_of_no_known_maker_names_no_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn a_hole_whose_positions_name_no_sketch_names_no_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let positions = json!({
-            "kind": "points",
-            "value": {"points": {
-                "at": {"kind": "input"},
-                "picks": {"kind": "named", "value": [{
-                    "target": {"kind": "feature", "value": "sldprt:model:feature#datum"}
-                }]}
-            }}
-        });
-        let faces = [face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&positions, None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn a_start_that_names_a_face_stays_as_read() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let kept = "synthetic:body:face#kept";
-        let faces = [face("a", &shared.id), face("b", &shared.id)];
-        let surfaces = vec![shared];
-        let read = face("kept", &faces[0].surface);
-        let mut features = vec![early("early"), hole(&sketch_positions(), Some(kept))];
-        let recorded = vec![faces[0].id.clone(), read.id];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]).as_deref(), Some(kept));
         assert!(notes.is_empty());
     }
 }

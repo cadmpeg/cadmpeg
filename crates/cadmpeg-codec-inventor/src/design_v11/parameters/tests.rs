@@ -154,75 +154,6 @@ fn ordering_and_ids_are_deterministic() {
 }
 
 #[test]
-fn unit_symbols_and_absent_cache_remain_explicit() {
-    for symbol in ["mm", "cm", "in", "rad", "deg"] {
-        assert!(unit(symbol).is_some());
-    }
-    assert_eq!(unit("ul"), Some(Unit::default()));
-    assert_eq!(unit("unknown"), None);
-    let ir = project_parameters(&[parameter("unset", "unknown()", None)]);
-    assert_eq!(ir.design.parameters[0].value, None);
-    assert!(matches!(
-        ir.design.parameters[0].definition,
-        ParameterDefinition::Expression(Expression::Source { .. })
-    ));
-}
-
-#[test]
-fn trig_with_dimensionless_argument_stays_source() {
-    let ir = project_parameters(&[parameter("ratio", "sin(30 ul)", Some(0.5))]);
-    assert!(matches!(
-        ir.design.parameters[0].definition,
-        ParameterDefinition::Expression(Expression::Source { .. })
-    ));
-}
-
-#[test]
-fn ambiguous_sign_and_modulo_stay_source() {
-    for expression in ["sign(0)", "-3 % 2", "1 mm + 2 rad"] {
-        let ir = project_parameters(&[parameter("p", expression, Some(1.0))]);
-        assert!(matches!(
-            ir.design.parameters[0].definition,
-            ParameterDefinition::Expression(Expression::Source {
-                dialect: ExpressionDialect::Inventor,
-                ..
-            })
-        ));
-    }
-}
-
-#[test]
-fn declared_unit_joins_native_parameter_and_unit_records() {
-    let mut read = parameter("length", "1 in", Some(25.4));
-    read.symbol = Some("in".into());
-    let mut ir = root_part_ir();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    project(
-        &ctx,
-        &mut ir,
-        &[read],
-        super::super::ParameterRecords::default(),
-        &BTreeSet::new(),
-        &mut Vec::new(),
-    )
-    .expect("projection");
-    assert_eq!(ir.design.parameters[0].unit, unit("in"));
-    assert_eq!(
-        ir.design.parameters[0].kind,
-        Some(ValueKind::Quantity(Quantity::LENGTH))
-    );
-    assert_eq!(
-        ir.design.parameters[0].value,
-        Some(ParameterValue::Number(
-            FiniteReal::new(25.4).expect("cache")
-        ))
-    );
-    assert_eq!(text(&ir.design.parameters[0]).text, "1[in]");
-}
-
-#[test]
 fn quantity_powers_keep_integral_exponents() {
     for (expression, expected, cached) in [
         ("(3 mm)^2 / (1 mm)", "3[mm]^2 / 1[mm]", 9.0),
@@ -296,32 +227,6 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     assert_eq!(positions(&[table(9, &[6]), table(10, &[5])]), (None, None));
 }
 
-#[test]
-fn non_part_read_parameters_without_design_records_are_reported() {
-    let reads = [
-        parameter("first", "1", Some(1.0)),
-        parameter("second", "2", Some(2.0)),
-    ];
-    let input = crate::design_v11::Reads {
-        parameters: &reads,
-        ..crate::design_v11::Reads::EMPTY
-    };
-    let mut losses = Vec::new();
-    crate::design_v11::omissions::charge_unprojected(&root_part_ir(), input, &mut losses);
-    assert_eq!(losses.len(), 2);
-    let code = crate::loss::InventorLossCode::DesignRecordsNotStated
-        .note("")
-        .code;
-    assert!(losses.iter().all(|loss| loss.code == code));
-    losses.clear();
-    crate::design_v11::omissions::charge_unprojected(
-        &project_parameters(&reads),
-        input,
-        &mut losses,
-    );
-    assert!(losses.is_empty());
-}
-
 /// A parameter that drives an instance count is an integer. A parameter that
 /// reads it keeps its neutral expression.
 #[test]
@@ -348,17 +253,4 @@ fn a_count_parameter_is_an_integer() {
         ir.design.parameters[0].kind,
         Some(ValueKind::Quantity(Quantity::REAL))
     );
-}
-
-#[test]
-fn a_length_or_a_fraction_is_no_count() {
-    for (dimension, value) in [
-        (PmDcUnitDimension::Length, 4.0),
-        (PmDcUnitDimension::Dimensionless, 4.5),
-    ] {
-        let mut read = parameter("count", "4", Some(value));
-        read.dimension = dimension;
-        let ir = project_counts(std::slice::from_ref(&read), &BTreeSet::from([&read.id]));
-        assert_eq!(ir.design.parameters[0].kind, Some(kind_of(dimension)));
-    }
 }

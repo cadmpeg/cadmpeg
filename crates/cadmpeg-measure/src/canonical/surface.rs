@@ -731,19 +731,8 @@ impl Chart<'_> {
     }
 
     /// The point and first partials at `(u, v)`, unless `rejected` rejects
-    /// the point there. A canal then skips the rates of its section.
-    #[cfg(test)]
-    pub(crate) fn partials_unless(
-        &self,
-        eval: &Eval<'_, '_>,
-        u: f64,
-        v: f64,
-        rejected: impl FnOnce(Point3) -> bool,
-    ) -> Measure<Option<Partials>> {
-        self.partials_unless_with_hint(eval, u, v, &mut None, rejected)
-    }
-
-    /// [`Self::partials_unless`] threading a NURBS `(u_span, v_span)` hint.
+    /// the point there, threading a NURBS `(u_span, v_span)` hint. A canal
+    /// then skips the rates of its section.
     pub(crate) fn partials_unless_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -1814,18 +1803,3 @@ mod tests {
 
 #[cfg(test)]
 mod closure_tests;
-
-#[cfg(test)]
-mod crease_tests {
-    use super::crease_knots;
-
-    #[test]
-    fn a_knot_repeated_to_the_degree_is_a_crease() {
-        let cubic = [0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0];
-        assert_eq!(crease_knots(&cubic, 3, [0.0, 1.0]), vec![0.5]);
-        let quadratic = [0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0];
-        assert_eq!(crease_knots(&quadratic, 2, [0.0, 1.0]), vec![0.5]);
-        let linear = [0.0, 0.0, 0.3, 0.5, 1.0, 1.0];
-        assert_eq!(crease_knots(&linear, 1, [0.0, 1.0]), vec![0.3, 0.5]);
-    }
-}

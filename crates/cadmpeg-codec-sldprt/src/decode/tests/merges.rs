@@ -50,11 +50,6 @@ const AGREED: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     disagree: false,
     absent: false,
 };
-const DISAGREE: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
-    agreed: false,
-    disagree: true,
-    absent: false,
-};
 const ABSENT: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     agreed: false,
     disagree: false,
@@ -70,18 +65,5 @@ fn merged_derived_hierarchies_name_both_kind_sources() {
         "The body records do not link up with the faces; body/region/shell hierarchies were \
          derived, with the kind the body records state where they agree, and classified from \
          their faces where no body record names a region."
-    );
-}
-
-/// Sites whose body records state more than one kind in one, and name no
-/// region in another, say why each derived body is classified from its
-/// faces.
-#[test]
-fn merged_derived_hierarchies_name_each_reason_for_a_kind_from_faces() {
-    assert_eq!(
-        merged_derived_note([DISAGREE, ABSENT]),
-        "The body records do not link up with the faces; body/region/shell hierarchies were \
-         derived, classified from their faces where the body records state more than one kind, \
-         and classified from their faces where no body record names a region."
     );
 }

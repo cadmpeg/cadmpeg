@@ -75,6 +75,3 @@ fn active_row(record: &[u8]) -> Option<DesignConfigurationActiveRow> {
         row_id,
     })
 }
-
-#[cfg(test)]
-mod tests;

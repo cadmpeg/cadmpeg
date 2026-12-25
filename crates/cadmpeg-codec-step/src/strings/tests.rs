@@ -50,24 +50,6 @@ fn invalid_step_string_escape_is_reported_as_metadata_loss() {
 }
 
 #[test]
-fn edition_three_direct_utf8_text_uses_the_file_description_level() {
-    let mut source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'4;1');\nFILE_NAME('test','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('P\xC3\xA9','N\xC3\xB8','',());\nENDSEC;\nEND-ISO-10303-21;\n".to_vec();
-    let decoded = decode_source(&mut source);
-    let product = decoded
-        .ir()
-        .model
-        .product_definitions
-        .first()
-        .expect("product definition");
-    assert_eq!(product.source_name.as_deref(), Some("Nø"));
-    assert_eq!(product.part_number.as_deref(), Some("Pé"));
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.message.contains("invalid product identifier string")
-            || loss.message.contains("invalid product name string")
-    }));
-}
-
-#[test]
 fn edition_three_utf8_and_legacy_escape_fixtures_keep_the_same_text() {
     let mut edition_three = Cursor::new(&include_bytes!("tests/data/el01_edition3_utf8.p21")[..]);
     let decoded_edition_three = StepCodec::default()

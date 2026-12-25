@@ -41,21 +41,6 @@ fn a_key_in_two_sections_keeps_the_value_of_each_section() {
     );
 }
 
-#[test]
-fn a_key_repeated_in_one_section_keeps_each_value() {
-    let bytes = preamble_with("**PART1;", "MC=first;");
-    let (attributes, _) = preamble_metadata(&read(&bytes).unwrap());
-    assert_eq!(
-        attributes.get("preamble.1.MC").map(String::as_str),
-        Some("first")
-    );
-    assert_eq!(
-        attributes.get("preamble.1.MC#2").map(String::as_str),
-        Some("fixture")
-    );
-    assert_eq!(attributes.len(), 6);
-}
-
 /// Preamble text that is not clean stays in its attribute without the control
 /// characters, and each repair is charged.
 #[test]

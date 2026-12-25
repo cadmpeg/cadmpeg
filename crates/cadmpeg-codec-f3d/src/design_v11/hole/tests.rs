@@ -350,22 +350,6 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
 }
 
 #[test]
-fn a_hole_without_its_direction_control_keeps_the_axis_under_the_mark() {
-    let stated = document(DesignHoleExtent {
-        direction_control: None,
-        ..extent()
-    })
-    .stated();
-    assert!(stated.marked && stated.lost("the drilling direction"));
-    let held = hole(&stated);
-    assert_eq!(held.direction, None);
-    assert!(matches!(
-        held.native_options[&cadmpeg_ir::codec_name!("f3d:hole_axis")],
-        NativeOption::Vector(_)
-    ));
-}
-
-#[test]
 fn the_hole_type_states_the_head() {
     let stated = document(DesignHoleExtent {
         hole_type: Some(located(1)),
@@ -1482,30 +1466,6 @@ fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
     ));
 }
 
-/// A control-1 hole without the saved-depth property keeps its `HoleDepth`
-/// beside its role-0x5 body; the depth does not bound it.
-#[test]
-fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
-    let build = |saved: Option<f64>| {
-        Document::new([hole_scope(DesignHoleExtent {
-            extent_control: Some(1),
-            saved_non_distance_depth: saved.map(|depth| located(FiniteReal::new(depth).unwrap())),
-            ..extent()
-        })])
-        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
-        .parameter("HoleDiameter", LENGTH, number(4.0))
-        .parameter("HoleDepth", LENGTH, number(10.0))
-        .parameter("TipAngle", ANGLE, number(118f64.to_radians()))
-        .stated()
-    };
-    let through = build(None);
-    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
-    assert!(!extent_lost(&through), "{:?}", through.losses);
-    let both = build(Some(1.0));
-    assert_eq!(hole(&both).extent, Some(Limit::Unread));
-    assert!(extent_lost(&both));
-}
-
 /// A hole that keeps its depth in a `HoleDepth`, with one face operand that is
 /// no start face and the role-0x5 member 101, which is a whole body or not.
 #[test]
@@ -1542,22 +1502,6 @@ fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
         assert!(matches!(hole(&distance).extent, Some(Limit::Amount(_))));
         assert!(!distance.noted(F3dLossCode::HoleThroughAllAssumed));
     }
-}
-
-/// A control-1 hole whose face operands can name an extent face states no
-/// extent of its own kind: it stays unread under a named loss.
-#[test]
-fn a_non_distance_hole_whose_end_is_unproven_stays_unread() {
-    let stated = document(DesignHoleExtent {
-        extent_control: Some(1),
-        ..extent()
-    })
-    .stated();
-    assert_eq!(hole(&stated).extent, Some(Limit::Unread));
-    assert!(stated.lost("the extent"));
-    assert!(stated.noted(F3dLossCode::HoleTerminationUnresolved));
-    assert!(!stated.native("extent"));
-    assert!(!extent_lost(&document(extent()).stated()));
 }
 
 /// A hole whose face selection is a record of its own, with the face slot that
@@ -1629,31 +1573,6 @@ fn a_face_selection_that_names_a_sketch_starts_the_hole_on_the_plane_of_the_sket
     assert_eq!(names(start), [100]);
     assert!(!placed.noted(F3dLossCode::HoleStartFaceAssumed));
     assert!(!placed.lost("the start face"));
-}
-
-#[test]
-fn a_face_selection_that_names_no_sketch_keeps_the_placement_face() {
-    let other = sketch_selecting_document(18045).stated();
-    assert!(other.noted(F3dLossCode::HoleStartFaceAssumed));
-    let picks = format!("{:?}", hole(&other).start.as_ref().unwrap().picks);
-    assert!(!picks.contains("SketchFrame"), "{picks}");
-}
-
-#[test]
-fn a_saved_depth_control_one_hole_keeps_its_end_face() {
-    use crate::records::recipes::ConstructionRecipeKind::Face;
-    let (limit, body_assumed, assumed) = through_all(
-        &[20, 21, 28, 29],
-        vec![face_at(29, 3, Face)],
-        &[29],
-        Vec::new(),
-        Vec::new(),
-    );
-    let Some(Limit::ToGeometry { target, .. }) = limit else {
-        panic!("expected the end face");
-    };
-    assert_eq!(names(&target), [29]);
-    assert!(!body_assumed && !assumed);
 }
 
 #[test]

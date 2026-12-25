@@ -133,18 +133,6 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
     norm3(*direction) * explicit
 }
 
-/// Whether a record name heads an analytic surface carrier.
-#[cfg(test)]
-pub(super) fn is_analytic_surface(head: &str) -> bool {
-    matches!(head, "plane" | "cone" | "sphere" | "torus")
-}
-
-/// Whether a record name heads an analytic curve carrier.
-#[cfg(test)]
-pub(super) fn is_analytic_curve(head: &str) -> bool {
-    matches!(head, "straight" | "ellipse" | "degenerate_curve")
-}
-
 /// Decode an analytic surface carrier.
 ///
 /// The second value states that the native normal opposes the normal `Su × Sv`
@@ -346,33 +334,6 @@ pub(super) fn tolerant_coedge_extension(
         }
         _ => None,
     }
-}
-
-/// Whether a record head belongs to the topology or geometry vocabulary.
-///
-/// Carrier heads remain known even when no active topology references that
-/// particular record. Reachability determines transfer; it does not turn an
-/// unreferenced carrier into an application/refinement record.
-#[cfg(test)]
-pub(super) fn is_known_record_head(head: &str) -> bool {
-    matches!(
-        head,
-        "body"
-            | "region"
-            | "lump"
-            | "shell"
-            | "subshell"
-            | "wire"
-            | "face"
-            | "loop"
-            | "point"
-            | "asmheader"
-    ) || matches!(
-        head,
-        "coedge" | "tcoedge" | "edge" | "tedge" | "vertex" | "tvertex"
-    ) || is_analytic_surface(head)
-        || is_analytic_curve(head)
-        || matches!(head, "spline" | "intcurve" | "pcurve")
 }
 
 /// Whether a record of `name` marks the end of the solved records, so that it

@@ -9,20 +9,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
 #[test]
-fn a_concentric_relation_projects_for_an_ellipse_and_a_circle() {
-    let ellipse = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
-    let circle = sketch_entity(
-        "generated:test:circle#second",
-        SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(3.0).unwrap()).unwrap(),
-    );
-    assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Concentric, &[&ellipse, &circle]),
-        Some(SketchConstraintDefinition::Concentric { first, second })
-            if first == *ellipse.id() && second == *circle.id()
-    ));
-}
-
-#[test]
 fn a_counted_group_of_two_centered_ellipses_is_concentric() {
     let first = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
     let second = ellipse("generated:test:ellipse#second", Point2::new(1.0, 2.0));

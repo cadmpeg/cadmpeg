@@ -5,7 +5,7 @@ use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectF
 use crate::math::distance;
 use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array, u32_le_24};
 #[cfg(test)]
-use crate::wire::records::{consolidated_records, ConsolidatedPcurve};
+use crate::wire::records::consolidated_records;
 use crate::wire::records::{
     family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
     ConsolidatedRecord, SourceExtent,
@@ -347,9 +347,6 @@ pub(in crate::families) struct A8Pcurve {
     pub(in crate::families) object_id: u32,
     /// Referenced support-surface object identifier.
     pub(in crate::families) support_id: u32,
-    /// Stored UV-jet channel-mode byte.
-    #[cfg(test)]
-    pub(super) mode: u8,
     /// Knot-aligned UV jet sites.
     pub(in crate::families) sites: Vec<A8PcurveSite>,
     /// Native parameter range.
@@ -374,11 +371,6 @@ impl A8Pcurve {
         self.sites.iter().map(|site| site.knot).collect()
     }
 
-    #[cfg(test)]
-    fn points(&self) -> Vec<[f64; 2]> {
-        self.sites.iter().map(|site| site.point.get()).collect()
-    }
-
     pub(in crate::families) fn bspline(&self) -> Option<(Vec<f64>, Vec<FiniteVector<2>>)> {
         let mut knots = Vec::new();
         let mut points = Vec::new();
@@ -395,14 +387,6 @@ impl A8Pcurve {
     }
 }
 
-/// Decode framed `a5 03 20` consolidated UV jets.
-#[must_use]
-#[cfg(test)]
-fn a5_pcurves(data: &[u8]) -> Vec<ConsolidatedPcurve> {
-    let records = consolidated_records(data);
-    crate::wire::records::family_pcurves_from_records(data, &records, ConsolidatedFamily::A)
-}
-
 /// One knot-site value in an `a5 03 32` rolling-ball program.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct RollingBallSite {
@@ -414,14 +398,6 @@ pub(in crate::families) struct RollingBallSite {
     pub(in crate::families) center: FinitePoint3,
     /// Stored opening angle.
     pub(in crate::families) theta: FiniteReal,
-}
-
-#[cfg(test)]
-impl RollingBallSite {
-    /// Radius from the centre to the first limit.
-    fn radius(&self) -> f64 {
-        distance(self.center.get(), self.limit1.get())
-    }
 }
 
 /// One knot of a degree-5 rolling-ball jet.
@@ -1904,8 +1880,6 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
             origin,
         ))
     })()?;
-    #[cfg(test)]
-    let mode = parsed.1;
     let (support_id, _, count, knot_start, array_starts, range, origin) = parsed;
     let mut sites = Vec::new();
 
@@ -1927,8 +1901,6 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     Some(A8Pcurve {
         object_id: frame.object_id,
         support_id,
-        #[cfg(test)]
-        mode,
         sites,
         range,
         origin: usize::try_from(origin).ok()?,

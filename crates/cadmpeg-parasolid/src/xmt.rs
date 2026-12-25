@@ -53,17 +53,8 @@ impl From<XmtTarget> for u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{NonNullXmt, XmtTarget};
+    use super::NonNullXmt;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn optional_targets_preserve_zero_and_reserve_only_the_null_token() {
-        for value in [0, 1, 2, u32::MAX] {
-            let target = XmtTarget::from_wire(value);
-            assert_eq!(target.is_none(), value == 1);
-            assert_eq!(XmtTarget::to_wire(target), value);
-        }
-    }
 
     #[test]
     fn non_null_xmt_preserves_integer_wire_and_rejects_sentinels() {

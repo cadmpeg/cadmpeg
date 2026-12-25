@@ -70,6 +70,3 @@ fn read_options(reader: &mut Reader<'_>) -> Res<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

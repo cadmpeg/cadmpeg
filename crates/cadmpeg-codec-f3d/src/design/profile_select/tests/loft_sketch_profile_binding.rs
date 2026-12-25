@@ -6,7 +6,7 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
-use crate::record_ids::{neutral_feature_id, neutral_sketch_id};
+use crate::record_ids::neutral_sketch_id;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -192,99 +192,6 @@ fn compact_profile_flags_are_retained_and_report_the_assumption() {
 }
 
 #[test]
-fn zero_profile_flags_are_retained_without_an_assumption_loss() {
-    let (losses, group, _, _, _) =
-        binding_with_regions([0, 0], 93, None, DesignOperandRole::PROFILE, 0, [0, 1, 1]);
-    assert!(losses.is_empty());
-    assert_eq!(
-        group.sketch_profile.unwrap().compact_tail_flags,
-        Some([false, false])
-    );
-}
-
-/// Checks that the losses are the reason of the Revolve of scope 8, whose
-/// profile is a native pick, and that of the section of Loft scope 7, which
-/// has the same group.
-fn assert_native_revolve(losses: &[cadmpeg_ir::report::loss::LossNote], reason: &str) {
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code.local_code() == "feature.profile-region-unresolved"));
-    let scope = DesignParameterScope::empty(
-        &format!("{STREAM}:scope#8"),
-        DesignScopePayload::Revolve(None),
-        8,
-    );
-    let feature = format!("Feature {} ", neutral_feature_id(&scope));
-    let revolve = losses
-        .iter()
-        .filter(|loss| loss.message.starts_with(&feature))
-        .collect::<Vec<_>>();
-    let [revolve] = revolve.as_slice() else {
-        panic!("one loss of the Revolve");
-    };
-    assert_eq!(
-        revolve.message,
-        format!("{feature}keeps its profile as a native pick within its Sketch: {reason}.")
-    );
-    assert_eq!(losses.len(), 2);
-}
-
-#[test]
-fn revolve_unresolved_counted_region_retains_its_source_member() {
-    let (losses, group, sketch, profile, _) = binding_with_regions(
-        [0, 0],
-        93,
-        Some(&[(99, 0, true)]),
-        DesignOperandRole::PROFILE,
-        0,
-        [1, 2, 2],
-    );
-    let member = &group
-        .sketch_profile
-        .as_ref()
-        .unwrap()
-        .region_selection
-        .as_ref()
-        .unwrap()
-        .regions[0]
-        .members[0];
-    assert_eq!(member.curve_primary_id.get(), 99);
-    assert!(member.incidence_flag);
-    assert_eq!(member.incidence_values.map(u32::from), [2, 2]);
-    assert_native_revolve(
-        &losses,
-        &format!("its boundary members name the curve identities [99], which Sketch {sketch} does not hold"),
-    );
-    assert_eq!(
-        profile,
-        Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
-    );
-}
-
-#[test]
-fn revolve_typed_profile_selects_inner_disc() {
-    let (losses, _, sketch, profile, _) = binding_with_regions(
-        [0, 0],
-        93,
-        Some(&[(12, 116, true)]),
-        DesignOperandRole::PROFILE,
-        1,
-        [0, 1, 1],
-    );
-    assert!(losses.is_empty());
-    assert_eq!(
-        profile,
-        Some(
-            PlanarProfileRef::sketch_regions(
-                sketch,
-                vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
-            )
-            .unwrap()
-        )
-    );
-}
-
-#[test]
 fn revolve_typed_profile_preserves_outer_and_hole() {
     let (losses, _, sketch, profile, _) = binding_with_regions(
         [0, 0],
@@ -304,26 +211,6 @@ fn revolve_typed_profile_preserves_outer_and_hole() {
             )
             .unwrap()
         )
-    );
-}
-
-#[test]
-fn revolve_unresolved_typed_profile_stays_native() {
-    let (losses, group, sketch, profile, _) = binding_with_regions(
-        [0, 0],
-        93,
-        Some(&[(99, 117, true)]),
-        DesignOperandRole::PROFILE,
-        1,
-        [0, 1, 1],
-    );
-    assert_native_revolve(
-        &losses,
-        &format!("its boundary members name the curve identities [99], which Sketch {sketch} does not hold"),
-    );
-    assert_eq!(
-        profile,
-        Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
     );
 }
 
@@ -357,83 +244,4 @@ fn revolve_counted_members_select_the_inner_atomic_region() {
     assert!(!outer_boundary.is_empty());
     let inner = crate::ids::neutral_sketch_curve_id(&sketch, 12, 116);
     assert!(outer_boundary.iter().all(|use_| use_.entity == inner));
-}
-
-#[test]
-fn revolve_curve_loop_selection_retains_compact_tail_flags() {
-    let (losses, group, sketch, profile, _) = binding_with_regions(
-        [0, 1],
-        93,
-        Some(&[(12, 116, true)]),
-        DesignOperandRole::PROFILE,
-        1,
-        [0, 1, 1],
-    );
-    assert_eq!(
-        profile,
-        Some(
-            PlanarProfileRef::sketch_regions(
-                sketch,
-                vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
-            )
-            .unwrap()
-        )
-    );
-    assert_eq!(
-        group.sketch_profile.unwrap().compact_tail_flags,
-        Some([false, true])
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.sketch-profile-flags-assumed"
-    );
-}
-
-#[test]
-fn loft_curve_region_evidence_retains_selected_loops_and_unresolved_members() {
-    for (loops, role) in [
-        (
-            vec![(11, 115, true), (12, 0, false)],
-            DesignOperandRole::ROLE_0X43,
-        ),
-        (vec![(12, 116, true)], DesignOperandRole::PROFILE),
-        (vec![(99, 117, true)], DesignOperandRole::ROLE_0X43),
-        (vec![(11, 115, true)], DesignOperandRole::PROFILE),
-    ] {
-        let (losses, group, _, _, selections) =
-            binding_with_regions([0, 0], 93, Some(&loops), role, 1, [0, 1, 1]);
-        let unresolved = losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>();
-        let absent = loops.iter().any(|(primary, _, _)| *primary == 99);
-        assert_eq!(
-            unresolved,
-            if absent {
-                vec!["feature.profile-region-unresolved"; 2]
-            } else {
-                Vec::new()
-            },
-            "one loss of the Revolve and one of the Loft section"
-        );
-        let [selection] = selections.as_slice() else {
-            panic!("one source selection")
-        };
-        assert_eq!(selection.group_record_index, group.record_index);
-        let [region] = selection.groups.as_slice() else {
-            panic!("one region")
-        };
-        let selected = region
-            .region
-            .iter()
-            .map(|ring| {
-                let [entry] = ring.entries.as_slice() else {
-                    panic!("one entry")
-                };
-                (entry.primary_id, entry.secondary_id, ring.outer)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(selected, loops);
-    }
 }

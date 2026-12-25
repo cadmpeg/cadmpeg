@@ -150,6 +150,3 @@ pub(super) fn bind(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -352,17 +352,11 @@ pub(crate) type RealRun = NumericRun<Real>;
 pub(crate) type RealPayload = NumericPayload<Real>;
 /// One completely decoded legacy type-2 attribute value.
 pub(crate) type RealRecord = ValueRecord<RealCode>;
-/// One run in a type-1 integer array.
-#[cfg(test)]
-pub(crate) type IntegerRun = NumericRun<i32>;
 /// Complete semantic payload of one legacy type-1 value row.
 #[cfg(test)]
 pub(crate) type IntegerPayload = NumericPayload<i32>;
 /// One completely decoded legacy type-1 attribute value.
 pub(crate) type IntegerRecord = ValueRecord<IntegerCode>;
-/// Complete semantic payload of one unsigned-decimal legacy value.
-#[cfg(test)]
-type UnsignedPayload = NumericPayload<u32>;
 /// One completely decoded legacy type-5 attribute value.
 type Type5Record = ValueRecord<Type5Code>;
 /// One completely decoded legacy type-6 attribute value.

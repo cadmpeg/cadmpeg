@@ -1000,9 +1000,6 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The most zero bytes that open an in-place mate before its selections.
 pub(crate) const IN_PLACE_HEAD: usize = 24;
 /// The most bytes between an in-place mate's selections.

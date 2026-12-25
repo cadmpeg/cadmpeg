@@ -33,10 +33,6 @@ fn reference(bytes: &mut Vec<u8>, index: u32, typed: bool) {
     bytes.extend_from_slice(&[0; 2]);
 }
 
-pub(crate) fn scope(identity: bool, shift: usize) -> DesignParameterScope {
-    scope_with_references(identity, shift, false)
-}
-
 pub(crate) fn scope_with_references(
     identity: bool,
     shift: usize,

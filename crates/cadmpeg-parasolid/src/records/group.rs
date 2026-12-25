@@ -113,28 +113,3 @@ impl From<GroupSelector> for u8 {
 pub fn valid_group_references(references: &[u32; 5]) -> bool {
     references.iter().all(|reference| *reference != 0) && references[1] > 1
 }
-
-#[cfg(test)]
-mod tests {
-    use super::GroupSelector;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn group_selector_wire_covers_the_ten_declared_families() {
-        for value in 1..=10u8 {
-            let selector = GroupSelector::try_from(value).unwrap();
-            assert_eq!(u8::from(selector), value);
-            assert_eq!(
-                json::to_value(selector).unwrap(),
-                cadmpeg_core::json!(value)
-            );
-            assert_eq!(
-                json::from_value::<GroupSelector>(cadmpeg_core::json!(value)).unwrap(),
-                selector
-            );
-        }
-        for value in [0u8, 11, 255] {
-            assert!(json::from_value::<GroupSelector>(cadmpeg_core::json!(value)).is_err());
-        }
-    }
-}

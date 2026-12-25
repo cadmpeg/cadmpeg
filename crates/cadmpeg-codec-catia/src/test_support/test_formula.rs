@@ -172,19 +172,6 @@ impl FormulaStream {
         table
     }
 
-    /// A `String` value with an empty suffix class slot and an unread value.
-    pub(crate) fn unread_string(&mut self, name: &str) {
-        let class = self.field("String");
-        let second = self.field(name);
-        self.push(
-            2,
-            (class, second),
-            &[0xfe],
-            &[0x85, 0x93, 0x82, 0xfe],
-            &[0xfe],
-        );
-    }
-
     /// A `String` value with `properties`.
     pub(crate) fn string(&mut self, name: &str, text: &str, properties: &[(&str, Stored<'_>)]) {
         self.typed_text(("String", name), text, properties);
@@ -329,17 +316,6 @@ fn catpart_with_stream(stream: Vec<u8>) -> Vec<u8> {
 pub(crate) fn standard_catpart_with_relation_expression(source: &str, signature: &str) -> Vec<u8> {
     let mut stream = FormulaStream::new();
     stream.expression(source, signature);
-    stream.finish()
-}
-
-/// One named value of `value_type`.
-pub(crate) fn standard_catpart_with_named_value(
-    value_type: &str,
-    name: &str,
-    value: Option<f64>,
-) -> Vec<u8> {
-    let mut stream = FormulaStream::new();
-    stream.parameter(value_type, name, value, &[0xfe]);
     stream.finish()
 }
 

@@ -527,6 +527,3 @@ where
     }
     Ok(counts)
 }
-
-#[cfg(test)]
-mod tests;

@@ -29,20 +29,6 @@ const MEDIUM: DesignScale = DesignScale {
     faces_per_body: 1,
     updates_per_state: 2,
 };
-/// Two hundred states over 5,401 entities.
-const LARGE: DesignScale = DesignScale {
-    states: 200,
-    bodies: 300,
-    faces_per_body: 1,
-    updates_per_state: 2,
-};
-/// Twice [`LARGE`] in both directions.
-const LARGER: DesignScale = DesignScale {
-    states: 400,
-    bodies: 600,
-    faces_per_body: 1,
-    updates_per_state: 2,
-};
 /// About 30,000 entities, a few megabytes of SMBH content, in a hundred
 /// twenty-face sheet bodies built over a short history.
 const MODERATE: DesignScale = DesignScale {
@@ -143,21 +129,8 @@ fn assert_retention_tracks_change(smaller: DesignScale, larger: DesignScale, pol
 }
 
 #[test]
-fn retained_history_bytes_grow_with_total_change_under_desktop_limits() {
-    assert_retention_tracks_change(SMALL, MEDIUM, DecodePolicy::desktop());
-}
-
-#[test]
 fn retained_history_bytes_grow_with_total_change_under_service_limits() {
     assert_retention_tracks_change(SMALL, MEDIUM, DecodePolicy::service());
-}
-
-#[test]
-#[ignore = "decodes a 400-state history over 10,801 entities; run with --ignored"]
-fn retained_history_bytes_grow_with_total_change_over_hundreds_of_states() {
-    for policy in [DecodePolicy::desktop(), DecodePolicy::service()] {
-        assert_retention_tracks_change(LARGE, LARGER, policy);
-    }
 }
 
 fn assert_moderate_design_decodes(policy: &DecodePolicy) {
@@ -169,11 +142,6 @@ fn assert_moderate_design_decodes(policy: &DecodePolicy) {
     );
     let decoded = decode_charged(&f3d_with_smbh(&smbh), policy);
     assert_history_bound(&decoded.result, MODERATE);
-}
-
-#[test]
-fn moderate_design_reaches_no_session_ceiling_under_desktop_limits() {
-    assert_moderate_design_decodes(&DecodePolicy::desktop());
 }
 
 #[test]

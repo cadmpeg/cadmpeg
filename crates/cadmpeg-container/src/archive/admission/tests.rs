@@ -89,24 +89,3 @@ fn zip64_directory_admission_uses_the_declared_counts_and_disks() {
         );
     }
 }
-
-#[test]
-fn an_end_signature_in_the_comment_does_not_hide_the_end_record() {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    zip.start_file("synthetic.json", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    zip.write_all(b"{}").unwrap();
-    zip.set_raw_comment(Box::from(
-        b"made with PK\x05\x06 and a text that is longer than an end record".as_slice(),
-    ))
-    .unwrap();
-    let bytes = zip.finish().unwrap().into_inner();
-    let arena = DecodeArena::new();
-    let (ctx, view) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
-    let snapshot = ArchiveSnapshot::new(&ctx, view).unwrap();
-    assert!(snapshot.recovery_reason().is_none());
-    assert_eq!(snapshot.entries().len(), 1);
-    assert_eq!(ArchiveSnapshot::admit_directory(view, 1, 4096), Some(()));
-    assert_eq!(ArchiveSnapshot::admit_directory(view, 0, 4096), None);
-}

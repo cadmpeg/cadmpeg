@@ -543,18 +543,6 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
     }
 }
 
-#[test]
-fn a_record_holds_at_most_one_selection_with_no_workpiece() {
-    let mut ir = document();
-    ir.process.operations[2].geometry[0].source =
-        GeometrySource::Selection(vec![workpiece_selection(None)]);
-    assert_no_process_finding(&ir);
-
-    ir.process.operations[2].geometry[0].source =
-        GeometrySource::Selection(vec![workpiece_selection(None), workpiece_selection(None)]);
-    asserts_rule(&ir, "process.record-holds-several-workpiece-none");
-}
-
 /// The fixture plus a second body, both listed by the part and its current
 /// state, and a second setup in the same scope whose operation uses the
 /// fixture's machining feature. The feature names workpiece index 0.

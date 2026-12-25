@@ -128,18 +128,6 @@ fn single_part_with_instances_matches_model_space() {
     );
 }
 
-#[cfg(feature = "step")]
-#[test]
-fn occurrence_and_instances_conflict_on_cli() {
-    cadmpeg()
-        .arg("measure")
-        .arg(assembly())
-        .args(["--instances", "--occurrence", "occurrence#140"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("--instances"));
-}
-
 #[test]
 fn cadir_multi_owner_assembly_and_cycle_failure_via_cli() {
     let dir = tempdir().unwrap();

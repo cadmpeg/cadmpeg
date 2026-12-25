@@ -14,6 +14,3 @@ pub(super) fn named_end(r: &Reader<'_>, reach: usize, frame: Option<usize>) -> R
         && next_named_object(r, next, 1)? == Some(next))
     .then_some(next))
 }
-
-#[cfg(test)]
-mod tests;

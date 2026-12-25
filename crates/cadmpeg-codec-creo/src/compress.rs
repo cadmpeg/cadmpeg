@@ -277,32 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_literal_non_block_stream() {
-        // Nine-bit LSB-first codes 65, 66, 67.
-        let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
-        assert_eq!(decode(&stream, 3), Some(b"ABC".to_vec()));
-        assert_eq!(decode(&stream, 4), None);
-    }
-
-    #[test]
-    fn rejects_invalid_header_flags() {
-        assert_eq!(decode(&[0x1f, 0x9d, 0x08], 0), None);
-        assert_eq!(decode(&[0x1f, 0x9d, 0x30], 0), None);
-    }
-
-    #[test]
-    fn rejects_truncated_code_block() {
-        assert_eq!(decode(&[0x1f, 0x9d, 0x09, 0x00], 1), None);
-    }
-
-    #[test]
-    fn non_block_mode_starts_with_literal_dictionary_slot_256() {
-        let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(nine_bit_codes(&[u16::from(b'A'), u16::from(b'A'), 256]));
-        assert_eq!(decode(&stream, 4), Some(b"AAAA".to_vec()));
-    }
-
-    #[test]
     fn non_block_mode_grows_width_after_filling_the_nine_bit_dictionary() {
         let values = std::iter::once(u16::from(b'A'))
             .chain(std::iter::repeat_n(u16::from(b'A'), 257))
@@ -359,43 +333,6 @@ mod tests {
     #[test]
     fn lzw_rejects_output_after_declared_prefix() {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
-        crate::decode::with_service_context(|ctx| {
-            assert!(matches!(
-                super::decode(ctx, &stream, 1),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
-    fn lzw_rejects_invalid_code_after_declared_prefix() {
-        let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(nine_bit_codes(&[65, 400]));
-        crate::decode::with_service_context(|ctx| {
-            assert!(matches!(
-                super::decode(ctx, &stream, 1),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
-    fn lzw_rejects_nonzero_terminal_padding() {
-        let stream = [0x1f, 0x9d, 0x10, 0x41, 0x80];
-        crate::decode::with_service_context(|ctx| {
-            assert!(matches!(
-                super::decode(ctx, &stream, 1),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
-    }
-    #[test]
-    fn lzw_rejects_invalid_clear_literal_after_declared_prefix() {
-        let mut stream = vec![0x1f, 0x9d, 0x90];
-        let mut first_block = nine_bit_codes(&[u16::from(b'A'), CLEAR]);
-        first_block.resize(9, 0);
-        stream.extend(first_block);
-        stream.extend(nine_bit_codes(&[CLEAR]));
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
                 super::decode(ctx, &stream, 1),

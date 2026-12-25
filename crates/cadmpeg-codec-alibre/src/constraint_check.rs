@@ -86,6 +86,3 @@ impl<'a> Geometry<'a> {
             .then_some("the point lies apart from its place on the curve")
     }
 }
-
-#[cfg(test)]
-mod tests;

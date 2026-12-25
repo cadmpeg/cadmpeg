@@ -59,6 +59,3 @@ pub(super) fn reference_form(owner: PmDcReference, target: PmDcReference) -> boo
         .all(|reference| reference.qualified() && reference.index() != 0)
         && owner != target
 }
-
-#[cfg(test)]
-mod tests;

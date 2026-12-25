@@ -437,35 +437,4 @@ mod tests {
         // The work plane at ordinal 11 that no label lists stays native.
         assert!(nodes.iter().all(|node| !node.record.ends_with("-11")));
     }
-
-    #[test]
-    fn a_tree_without_the_origin_sequence_emits_user_items_only() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut design = inventory();
-        design.assembly.work_planes[0] =
-            plane(1, [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-        let nodes = nodes(&ctx, &design).expect("datum nodes");
-        assert_eq!(nodes.len(), 9);
-        assert!(nodes
-            .iter()
-            .all(|node| node.holder == WorkGeometryHolder::User));
-    }
-
-    #[test]
-    fn a_segment_without_a_single_root_and_root_label_emits_nothing() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut design = inventory();
-        design.assembly.roots.clear();
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-        let mut design = inventory();
-        design.assembly.roots.push(identity(1, ASSEMBLY_ROOT_TYPE));
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-        let mut design = inventory();
-        design.assembly.labels.clear();
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-    }
 }

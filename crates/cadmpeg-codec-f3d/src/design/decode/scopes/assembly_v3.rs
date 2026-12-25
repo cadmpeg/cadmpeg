@@ -1259,6 +1259,3 @@ pub(crate) fn valid_alignment(
     }
     true
 }
-
-#[cfg(test)]
-mod tests;

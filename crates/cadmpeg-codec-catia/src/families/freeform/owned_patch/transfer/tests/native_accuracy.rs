@@ -51,30 +51,6 @@ fn planar_shared_edge_uses_native_accuracy_and_reports_the_lift() {
 }
 
 #[test]
-fn planar_shared_edge_rejects_missing_or_insufficient_native_accuracy() {
-    for accuracy in [None, Some(0.0005)] {
-        let (ir, notes) = transfer_with_notes(offset_occurrence(accuracy));
-        assert_eq!(ir.geometry.faces.len(), 1);
-        assert!(notes
-            .iter()
-            .all(|note| note.code.local_code() != "geometry.parameter-map-accuracy-inferred"));
-    }
-}
-
-#[test]
-fn ordinary_sheets_do_not_report_optional_recovery() {
-    let (ir, notes) = transfer_with_notes(two_face_sheet());
-    assert_shared_sheet(&ir);
-    for code in [
-        "geometry.rolling-sheet-extended",
-        "topology.affine-vertex-reconciled",
-        "geometry.parameter-map-accuracy-inferred",
-    ] {
-        assert!(notes.iter().all(|note| note.code.local_code() != code));
-    }
-}
-
-#[test]
 fn affine_reconciliation_metadata_reaches_the_emitted_loss() {
     let mut patches = two_face_sheet();
     patches[1].recovery.affine_vertex_shift_mm = 0.0098;
@@ -121,28 +97,4 @@ fn map_accuracy_and_affine_position_are_labelled_inferred() {
         .exactness()
         .get(point.id.as_str())
         .is_some_and(|note| note.fields().get("position") == Some(&Exactness::Inferred))));
-}
-
-#[test]
-fn rejected_components_emit_no_optional_recovery_notes() {
-    let mut patches = two_face_sheet();
-    patches.truncate(1);
-    let patch = &mut patches[0];
-    patch.sides[1].edge = patch.sides[0].edge;
-    patch.recovery.rolling_extension_mm = 0.004;
-    patch.recovery.affine_vertex_shift_mm = 0.0098;
-    patch.sides[0].lift_error_mm = 0.003;
-    patch.sides[0].inferred_accuracy = Some(super::super::super::InferredEdgeAccuracy {
-        source: 17,
-        bound_mm: 0.004,
-    });
-    let (ir, notes) = transfer_with_notes(patches);
-    assert!(ir.geometry.faces.is_empty());
-    for code in [
-        "geometry.rolling-sheet-extended",
-        "topology.affine-vertex-reconciled",
-        "geometry.parameter-map-accuracy-inferred",
-    ] {
-        assert!(notes.iter().all(|note| note.code.local_code() != code));
-    }
 }

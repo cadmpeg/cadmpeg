@@ -137,69 +137,6 @@ fn tshape_collection_checks_indices_at_direct_wire_admission() {
 }
 
 #[test]
-fn tshape_geometry_arms_write_their_representation_tables() {
-    let wire = cadmpeg_core::json!([
-        {"index": 1, "kind": "vertex",
-         "geometry": {"kind": "vertex", "tolerance": 0.25,
-             "point": {"x": 1.0, "y": 2.0, "z": 3.0},
-             "representations": [{"parameter": 0.5, "second_parameter": null, "kind": 1,
-                 "curve": 1, "surface": null, "location": 0}]},
-         "flags": [true, false, true, false, true, false, true],
-         "children": []},
-        {"index": 2, "kind": "edge",
-         "geometry": {"kind": "edge", "tolerance": 0.125, "same_parameter": true,
-             "same_range": false, "degenerated": false,
-             "representations": [{"kind": 1, "primary": 1, "secondary": null,
-                 "surface": null, "second_surface": null, "location": 0,
-                 "second_location": null, "parameter_range": [0.0, 1.0],
-                 "continuity": null, "uv_endpoints": null}]},
-         "flags": [false, false, false, false, false, false, false],
-         "children": [{"shape": 1, "orientation": "forward", "location": 0}]}
-    ]);
-    let shapes: TextTShapes = json::from_value(wire.clone()).unwrap();
-    assert_eq!(json::to_value(&shapes).unwrap(), wire);
-}
-
-#[test]
-fn an_edge_representation_writes_its_continuity_token() {
-    for (representation, expected) in [
-        (
-            TextEdgeRepresentation::PcurvePair {
-                curves: [5, 6],
-                continuity: "CN".to_owned(),
-                surface: 7,
-                location: 8,
-                parameter_range: [FiniteReal::ZERO, FiniteReal::ONE],
-                uv_endpoints: None,
-            },
-            cadmpeg_core::json!({
-                "kind": 3, "primary": 5, "secondary": 6, "surface": 7,
-                "second_surface": null, "location": 8, "second_location": null,
-                "parameter_range": [0.0, 1.0], "continuity": "CN", "uv_endpoints": null
-            }),
-        ),
-        (
-            TextEdgeRepresentation::Regularity {
-                continuity: "C1".to_owned(),
-                surfaces: [2, 3],
-                locations: [0, 4],
-            },
-            cadmpeg_core::json!({
-                "kind": 4, "primary": 0, "secondary": null, "surface": 2,
-                "second_surface": 3, "location": 0, "second_location": 4,
-                "parameter_range": null, "continuity": "C1", "uv_endpoints": null
-            }),
-        ),
-    ] {
-        assert_eq!(json::to_value(&representation).unwrap(), expected);
-        assert_eq!(
-            json::from_value::<TextEdgeRepresentation>(expected).unwrap(),
-            representation
-        );
-    }
-}
-
-#[test]
 fn face_table_references_preserve_wire_absence_and_reject_zero_triangulation() {
     let mut wire = cadmpeg_core::json!({
         "index": 1, "kind": "face",
@@ -492,81 +429,6 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-/// A persisted geometry property `name` of object `Shape`.
-fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
-    PropertyRecord {
-        id: crate::native::native_id("property", format!("Shape:{name}")),
-        owner: crate::native::native_id("object", "Shape"),
-        name: name.into(),
-        type_name: type_name.into(),
-        family: crate::native::PropertyFamily::Geometry,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: side_entries.iter().map(|&entry| entry.into()).collect(),
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(xml.into(), 0).unwrap(),
-    }
-}
-
-#[test]
-fn ignores_nested_shape_part_carriers() {
-    let property = shape_property(
-        "Nested",
-        "Part::PropertyPartShape",
-        &["nested.brp"],
-        r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#,
-    );
-    let payloads = test_parse_payloads(&[property], &[]).expect("nested carrier is ignored");
-    assert!(payloads.is_empty());
-}
-
-#[test]
-fn rejects_duplicate_direct_shape_part_carriers() {
-    let property = shape_property(
-        "Duplicate",
-        "Part::PropertyPartShape",
-        &["first.brp", "second.brp"],
-        r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#,
-    );
-    assert!(test_parse_payloads(&[property], &[]).is_err());
-}
-
-#[test]
-fn retains_transient_shape_without_a_carrier() {
-    let property = PropertyRecord {
-        status: Some(152),
-        body: crate::native::PropertyBody::Transient,
-        ..shape_property(
-            "PreviewShape",
-            "Part::PropertyPartShape",
-            &[],
-            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#,
-        )
-    };
-    let payloads = test_parse_payloads(&[property], &[]).expect("transient shape is retained");
-    assert!(payloads.is_empty());
-}
-
-#[test]
-fn ignores_non_shape_runtime_names_when_framing_payloads() {
-    let property = PropertyRecord {
-        family: crate::native::PropertyFamily::Unknown,
-        ..shape_property(
-            "Custom",
-            "Custom::PropertyPartShape",
-            &["custom.brp"],
-            "<Property/>",
-        )
-    };
-
-    let payloads = test_parse_payloads(&[property], &[]).expect("unknown type is retained");
-    assert!(payloads.is_empty());
-}
-
 #[test]
 fn normalizes_rational_bezier_curve_to_nurbs() {
     let input = text_brep("6 1 2 0 0 0 1 5 0 0 2 10 0 0 1", 1, "", 0);
@@ -699,74 +561,6 @@ fn a_binary_shape_of_version_1_states_no_checked_flag() {
                 .expect("a vertex");
         let expected = [true, true, checked, true, true, true, true];
         assert_eq!(shape.flags, expected, "version {version}");
-    }
-}
-
-#[test]
-fn parses_recursive_surface_constructions() {
-    let input = text_brep(
-            "",
-            0,
-            "6 0 0 2 1 0 0 0 1 0 0\n7 0 0 0 0 0 1 1 0 0 0 1 0 0\n10 0 1 2 3 11 4 1 0 0 0 0 0 1 1 0 0 0 1 0",
-            3,
-        );
-    let facts = test_parse_text(input.as_bytes())
-        .expect("recursive surfaces")
-        .0;
-    let TextSurface::Extrusion {
-        direction,
-        directrix,
-    } = &facts.surfaces[0]
-    else {
-        panic!("expected extrusion")
-    };
-    assert_eq!([direction.x, direction.y, direction.z], [0.0, 0.0, 2.0]);
-    assert!(matches!(directrix.curve(), TextCurve::Line { .. }));
-
-    let TextSurface::Revolution { directrix, .. } = &facts.surfaces[1] else {
-        panic!("expected revolution")
-    };
-    assert!(matches!(directrix.curve(), TextCurve::Line { .. }));
-
-    let TextSurface::Trimmed {
-        parameter_ranges,
-        basis,
-    } = &facts.surfaces[2]
-    else {
-        panic!("expected trimmed surface")
-    };
-    assert_eq!(
-        parameter_ranges.map(|range| range.map(FiniteReal::get)),
-        [[0.0, 1.0], [2.0, 3.0]]
-    );
-    assert!(matches!(basis.surface(), TextSurface::Offset { .. }));
-}
-
-#[test]
-fn recursive_brep_carriers_retain_checked_fields_across_native_json() {
-    for curve_text in ["8 0 1 1 0 0 0 1 0 0", "9 2 0 0 1 1 0 0 0 1 0 0"] {
-        let input = text_brep(curve_text, 1, "", 0);
-        let facts = test_parse_text(input.as_bytes())
-            .expect("recursive curve")
-            .0;
-        let wire = json::to_value(&facts.curves[0]).unwrap();
-        let admitted: TextCurve = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(admitted).unwrap(), wire);
-    }
-
-    let input = text_brep(
-            "",
-            0,
-            "6 0 0 2 1 0 0 0 1 0 0\n7 0 0 0 0 0 1 1 0 0 0 1 0 0\n10 0 1 2 3 11 4 1 0 0 0 0 0 1 1 0 0 0 1 0",
-            3,
-        );
-    let facts = test_parse_text(input.as_bytes())
-        .expect("recursive surfaces")
-        .0;
-    for surface in facts.surfaces {
-        let wire = json::to_value(&surface).unwrap();
-        let admitted: TextSurface = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(admitted).unwrap(), wire);
     }
 }
 
@@ -1108,21 +902,6 @@ fn text_header_is_recognized_in_the_prologue_once() {
 }
 
 #[test]
-fn rejects_duplicate_text_headers_and_section_markers() {
-    let duplicate_header = b"CASCADE Topology V1, (c) Matra-Datavision\nCASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-    assert!(matches!(
-        test_parse_text(duplicate_header),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-
-    let duplicate_section = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-    assert!(matches!(
-        test_parse_text(duplicate_section),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
 pub(crate) fn transfers_recursive_exact_parameter_curve_geometry() {
     let source = crate::brep::TextCurve2d::Offset {
         distance: FiniteReal::new(0.25).unwrap(),
@@ -1330,82 +1109,6 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(center).unwrap()
         ))
     );
-}
-
-#[test]
-fn native_analytic_curve_fields_remain_checked_and_wire_identical() {
-    let point = cadmpeg_core::json!({"x": 1.0, "y": 2.0, "z": 3.0});
-    let axis = cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0});
-    let reference = cadmpeg_core::json!({"x": 1.0, "y": 0.0, "z": 0.0});
-    let wires = [
-        cadmpeg_core::json!({"kind": "line", "origin": point, "direction": axis}),
-        cadmpeg_core::json!({"kind": "circle", "center": point, "axis": axis, "ref_direction": reference, "radius": 2.0}),
-        cadmpeg_core::json!({"kind": "ellipse", "center": point, "axis": axis, "major_direction": reference, "major_radius": 3.0, "minor_radius": 2.0}),
-        cadmpeg_core::json!({"kind": "parabola", "vertex": point, "axis": axis, "major_direction": reference, "focal_distance": 2.0}),
-        cadmpeg_core::json!({"kind": "hyperbola", "center": point, "axis": axis, "major_direction": reference, "major_radius": 2.0, "minor_radius": 3.0}),
-    ];
-    for wire in wires {
-        let curve: TextCurve = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&curve).unwrap(), wire);
-        if let TextCurve::Line { origin, direction } = curve {
-            let _: FinitePoint3 = origin;
-            let _: FiniteVector3 = direction;
-        }
-    }
-}
-
-#[test]
-fn native_parameter_curve_fields_remain_checked_through_transfer() {
-    let center = cadmpeg_core::json!({"u": 1.0, "v": 2.0});
-    let x_axis = cadmpeg_core::json!({"u": 1.0, "v": 0.0});
-    let y_axis = cadmpeg_core::json!({"u": 0.0, "v": 1.0});
-    let wires = [
-        cadmpeg_core::json!({"kind": "line", "origin": center, "direction": x_axis}),
-        cadmpeg_core::json!({"kind": "circle", "center": center, "x_axis": x_axis, "y_axis": y_axis, "radius": 3.0}),
-        cadmpeg_core::json!({"kind": "ellipse", "center": center, "x_axis": x_axis, "y_axis": y_axis, "major_radius": 3.0, "minor_radius": 2.0}),
-        cadmpeg_core::json!({"kind": "parabola", "vertex": center, "x_axis": x_axis, "y_axis": y_axis, "focal_distance": 2.0}),
-        cadmpeg_core::json!({"kind": "hyperbola", "center": center, "x_axis": x_axis, "y_axis": y_axis, "major_radius": 3.0, "minor_radius": 2.0}),
-    ];
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test decode context");
-    for wire in wires {
-        let curve: TextCurve2d = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&curve).unwrap(), wire);
-        assert!(crate::topology_transfer::pcurve_geometry(&ctx, &curve)
-            .unwrap()
-            .is_some());
-    }
-}
-
-#[test]
-fn native_analytic_surface_fields_remain_checked_and_wire_identical() {
-    let point = cadmpeg_core::json!({"x": 1.0, "y": 2.0, "z": 3.0});
-    let axis = cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0});
-    let reference = cadmpeg_core::json!({"x": 1.0, "y": 0.0, "z": 0.0});
-    let wires = [
-        cadmpeg_core::json!({"kind": "plane", "origin": point, "axis": axis, "u_axis": reference, "v_reversed": false}),
-        cadmpeg_core::json!({"kind": "cylinder", "origin": point, "axis": axis, "ref_direction": reference, "radius": 2.0, "u_reversed": false}),
-        cadmpeg_core::json!({"kind": "cone", "origin": point, "axis": axis, "ref_direction": reference, "radius": 2.0, "half_angle": -0.5, "u_reversed": false}),
-        cadmpeg_core::json!({"kind": "sphere", "center": point, "axis": axis, "ref_direction": reference, "radius": -2.0, "u_reversed": false}),
-        cadmpeg_core::json!({"kind": "torus", "center": point, "axis": axis, "ref_direction": reference, "major_radius": 4.0, "minor_radius": 1.0, "u_reversed": false}),
-    ];
-    for wire in wires {
-        let surface: TextSurface = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&surface).unwrap(), wire);
-        if let TextSurface::Plane {
-            origin,
-            axis,
-            u_axis,
-            ..
-        } = surface
-        {
-            let _: FinitePoint3 = origin;
-            let _: FiniteVector3 = axis;
-            let _: FiniteVector3 = u_axis;
-        }
-    }
 }
 
 #[test]

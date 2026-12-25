@@ -3,7 +3,6 @@
 //! crate tests.
 
 pub(crate) mod base_envelope;
-pub(crate) mod coil;
 pub(crate) mod combine;
 pub(crate) mod history_carrier;
 pub(crate) mod records;
@@ -11,14 +10,11 @@ pub(crate) mod reference_list;
 pub(crate) mod rse_compression;
 pub(crate) mod selector;
 pub(crate) mod test_fixtures;
-pub(crate) mod truncation;
 
 pub(crate) mod sheet_metal;
 
 pub(crate) mod mirror;
 pub(crate) mod rectangular_pattern;
-
-pub(crate) mod surface_extrusion;
 
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_relations;

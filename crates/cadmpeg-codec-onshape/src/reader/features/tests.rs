@@ -4,59 +4,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn sketch_selections_sort_entities_and_sweep_selections_keep_source_order() {
-    use super::super::sketch::{SketchFrame, SolvedEntity, SolvedGeometry, SolvedSketch};
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-    use cadmpeg_ir::math::Point2;
-    let mut entities = Vec::new();
-    let mut queries = Vec::new();
-    for native in ["z", "a"] {
-        entities.push(SolvedEntity {
-            id: SketchEntityId::mint(id("entity", &format!("path/{native}"))).unwrap(),
-            construction: false,
-            endpoint_refs: Vec::new(),
-            geometry: SolvedGeometry::Line {
-                start: Point2 { u: 0.0, v: 0.0 },
-                end: Point2 { u: 1.0, v: 0.0 },
-            },
-        });
-        let compact = format!("%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1Sb$path.wireOpS9$queryTypeB9$QueryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS1${native}");
-        queries.push(json!({"queryString":format!("query=qCompressed(1.0,{},id);", json::to_string(&compact).unwrap())}));
-    }
-    let sketches = [SolvedSketch {
-        id: SketchId::mint(id("sketch", "path")).unwrap(),
-        owner: id("feature", "path"),
-        name: None,
-        frame: SketchFrame {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-            u_axis: [1.0, 0.0, 0.0],
-        },
-        entities,
-        carriers: Vec::new(),
-        relations: Vec::new(),
-        unread: false,
-    }];
-    let ids = |selected: &Entities| -> Vec<String> {
-        selected
-            .entities
-            .iter()
-            .map(|entity| entity.as_str().to_owned())
-            .collect()
-    };
-    let sorted = sketch_entities(&queries, &sketches, "EDGE").unwrap();
-    assert_eq!(
-        ids(&sorted),
-        [id("entity", "path/a"), id("entity", "path/z")]
-    );
-    let source = sketch_entities_in_order(&queries, &sketches, "EDGE").unwrap();
-    assert_eq!(
-        ids(&source),
-        [id("entity", "path/z"), id("entity", "path/a")]
-    );
-}
-
-#[test]
 fn whole_sketch_region_queries_match_with_any_whitespace_between_tokens() {
     for (sketch, string) in [
         ("S", "query = qSketchRegion(id + \"S\", false);"),

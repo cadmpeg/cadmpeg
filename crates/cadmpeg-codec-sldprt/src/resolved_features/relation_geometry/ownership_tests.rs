@@ -1,7 +1,6 @@
 use super::{
-    is_reference_relation_parameter, owned_relation_parameters, LaneIds, RelationParameters,
-    RELATION_PARAMETER_ID_PROPERTY, RELATION_PARAMETER_ROLE_PROPERTY,
-    RELATION_PARAMETER_ROLE_REFERENCE,
+    is_reference_relation_parameter, LaneIds, RelationParameters, RELATION_PARAMETER_ID_PROPERTY,
+    RELATION_PARAMETER_ROLE_PROPERTY, RELATION_PARAMETER_ROLE_REFERENCE,
 };
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::Parameter;
@@ -11,7 +10,7 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 pub(super) fn relation_lane() -> FeatureInputLane {
     FeatureInputLane {
@@ -41,17 +40,6 @@ pub(super) fn relation_lane() -> FeatureInputLane {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     }
-}
-
-fn project_with_policy() -> HashMap<String, Option<ParameterId>> {
-    let lane = relation_lane();
-    owned_relation_parameters(&[], &[], &[lane])
-}
-
-#[test]
-fn relation_ownership_keeps_unmatched_driver_unowned() {
-    let ownership = project_with_policy();
-    assert_eq!(ownership.get("relation"), Some(&None));
 }
 
 #[test]

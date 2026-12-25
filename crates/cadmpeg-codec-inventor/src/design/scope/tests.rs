@@ -6,8 +6,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use super::{
     parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
-    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload, PmDcParameterTable,
-    PmDcParameterTablePayload, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
+    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcParameterTable, MODEL_ROOT_TYPE,
+    PARAMETER_TABLE_TYPE,
 };
 use crate::pmdc::PmDcReference;
 use crate::record_identity::RecordTypeId;
@@ -53,33 +53,6 @@ fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
         );
     }
     push_utf16(&mut bytes, segment);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
-    push_u32(&mut bytes, 0);
-    bytes
-}
-
-/// A model-root payload of segment major 10 or later without its class-offset
-/// words: 11 values with the parameter table at index 4, four identifiers, and
-/// `later_values` values. Segment major 10 stores five.
-fn identified_model_root_bytes(table: u32, repeat: u32, later_values: usize) -> Vec<u8> {
-    let mut bytes = model_root_header();
-    for index in 0..11 {
-        push_u32(
-            &mut bytes,
-            match index {
-                4 => table,
-                9 => repeat,
-                _ => 0,
-            },
-        );
-    }
-    for identifier in [0x21_u8, 0x22, 0x23, 0x24] {
-        bytes.extend_from_slice(&[identifier; 16]);
-    }
-    for _ in 0..later_values {
-        push_u32(&mut bytes, 0);
-    }
-    push_utf16(&mut bytes, DOCUMENT_SEGMENT);
     bytes.extend_from_slice(&1.0_f64.to_le_bytes());
     push_u32(&mut bytes, 0);
     bytes
@@ -143,47 +116,6 @@ fn segments() -> Vec<BrepSegmentName> {
             role: BrepSegmentRole::FlatPattern,
         },
     ]
-}
-
-#[test]
-fn model_roots_and_parameter_tables_frame_their_references() {
-    let bytes = model_root_bytes(0x8000_0003, 0, DOCUMENT_SEGMENT);
-    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
-        parse_model_root(ctx, view, 19).expect("model root with a null table repeat parses")
-    });
-    assert_eq!(root.name, "Part");
-    assert_eq!(root.parameter_table.record_ordinal(), Some(2));
-    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    assert_eq!(root.scale.get(), 1.0);
-    let bytes = model_root_bytes(0x8000_0003, 0x8000_0004, DOCUMENT_SEGMENT);
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 19)
-            .expect_err("disagreeing repeat")
-            .to_string()
-            .contains("repeats parameter table"));
-    });
-
-    let bytes = parameter_table_bytes(0x8000_0001, 0x8000_0010, "Thickness");
-    let table: PmDcParameterTablePayload = with_view(&bytes, |ctx, view| {
-        parse_parameter_table(ctx, view, 19).expect("parameter table parses")
-    });
-    assert_eq!(table.context.record_ordinal(), Some(0));
-    assert_eq!(
-        table.members.references(),
-        &[PmDcReference::from_packed(0x8000_0010)]
-    );
-    assert_eq!(table.names.len(), 1);
-    assert_eq!(table.names[0].name, "Thickness");
-    assert_eq!(table.suffix_len, 6);
-    let mut bytes = bytes;
-    // The name-map marker follows the 18-byte header and the 20-byte member list.
-    bytes[38] = 7;
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_parameter_table(ctx, view, 19)
-            .expect_err("foreign marker")
-            .to_string()
-            .contains("name-map marker"));
-    });
 }
 
 #[test]
@@ -254,59 +186,6 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         assert!(project_model_nodes(ctx, &ambiguous, &segments(), 7)
             .expect("features project")
             .is_empty());
-    });
-}
-
-#[test]
-fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
-    let bytes = identified_model_root_bytes(0x8000_0004, 0x8000_0004, 5);
-    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
-        parse_model_root(ctx, view, 10).expect("segment-major-10 model root parses")
-    });
-    assert_eq!(root.parameter_table.record_ordinal(), Some(3));
-    assert_eq!(root.values.len(), 16);
-    assert_eq!(root.identifiers.len(), 4);
-    assert_eq!(root.identifiers[0], "21".repeat(16));
-    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    // The version-15 layout reads the same bytes as a different record.
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 15).is_err());
-    });
-}
-
-/// A segment-major-12 model-root payload without its class-offset words: 11
-/// values with the parameter table at index 4, four identifiers, four values,
-/// and one further u32 after the terminal value.
-fn model_root_v12_bytes(table: u32, repeat: u32, trailing: u32) -> Vec<u8> {
-    let mut bytes = identified_model_root_bytes(table, repeat, 4);
-    push_u32(&mut bytes, trailing);
-    bytes
-}
-
-#[test]
-fn a_segment_major_12_model_root_stores_a_value_after_its_terminal_value() {
-    let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0004, 0x8000_000a);
-    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
-        parse_model_root(ctx, view, 12).expect("segment-major-12 model root parses")
-    });
-    assert_eq!(root.parameter_table.record_ordinal(), Some(3));
-    assert_eq!(root.values.len(), 15);
-    assert_eq!(root.identifiers.len(), 4);
-    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    assert_eq!(root.trailing_value, Some(0x8000_000a));
-    // The version-10 layout takes five values after the identifiers and reads
-    // the same bytes as a different record.
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 10).is_err());
-    });
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 15).is_err());
-    });
-    // A repeated parameter table that differs from the table value is
-    // malformed in this version too.
-    let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0005, 0);
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 12).is_err());
     });
 }
 

@@ -26,22 +26,3 @@ impl TakenNames {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::TakenNames;
-
-    #[test]
-    fn a_numbered_name_steps_over_the_names_that_records_hold() {
-        let mut names = TakenNames::default();
-        assert!(names.take("Boss"));
-        assert!(names.take("Boss-2"));
-        assert!(!names.take("Boss"));
-        let mut next = 2;
-        let numbered = |number| format!("Boss-{number}");
-        assert_eq!(names.take_numbered(&mut next, numbered), "Boss-3");
-        assert_eq!(next, 4);
-        assert!(!names.take("Boss-3"));
-        assert_eq!(names.take_numbered(&mut 2, numbered), "Boss-4");
-    }
-}

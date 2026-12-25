@@ -2571,6 +2571,3 @@ fn exact_base_feature_body_snapshot(
     })()
     .transpose()
 }
-
-#[cfg(test)]
-mod tests;

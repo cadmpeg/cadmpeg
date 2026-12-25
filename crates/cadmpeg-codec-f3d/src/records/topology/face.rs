@@ -1022,8 +1022,6 @@ pub(crate) struct DesignFaceRecipeStructure {
 /// The zero-based prefix-operand ordinal of each recipe reference, or `None`
 /// when a packed-token reference has no preceding operand to extend.
 pub(crate) fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> Option<Vec<usize>> {
-    #[cfg(test)]
-    PREFIX_NUMBERING_COUNT.set(PREFIX_NUMBERING_COUNT.get() + 1);
     field_ordinals(references.iter().map(|reference| {
         // The names of one counted operand share its ordinal.
         let field = reference.operand_offset.map_or(
@@ -1058,19 +1056,6 @@ fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Opti
 /// The number of prefix operands that `ordinals` numbers.
 pub(crate) fn prefix_operand_count(ordinals: &[usize]) -> usize {
     ordinals.iter().max().map_or(0, |ordinal| ordinal + 1)
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static PREFIX_NUMBERING_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How often `work` numbers the prefix operands of a recipe on this thread.
-#[cfg(test)]
-pub(crate) fn count_prefix_numberings(work: impl FnOnce()) -> usize {
-    let before = PREFIX_NUMBERING_COUNT.get();
-    work();
-    PREFIX_NUMBERING_COUNT.get() - before
 }
 
 impl DesignFaceRecipeNode {

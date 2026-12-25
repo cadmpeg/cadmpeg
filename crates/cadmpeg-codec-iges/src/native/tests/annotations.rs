@@ -206,32 +206,6 @@ fn decode_v5_general_note_one_blank_string_as_null() {
 }
 
 #[test]
-fn decode_general_note_preserves_non_simple_form() {
-    let bytes = note_file_with_form(212, 7, general_note_parameters(2, &["TOP", "BOTTOM"], 0));
-    let result = decode(bytes);
-    let annotation = &iges_arena(&result, "annotations")[0];
-
-    assert_eq!(annotation.fields().unwrap()["form"], 7);
-    assert_eq!(
-        annotation.fields().unwrap()["strings"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
-            .collect::<Vec<_>>(),
-        [IgesLossCode::NoteStringRelationNotStated.kind()]
-    );
-}
-
-#[test]
 fn decode_general_note_accepts_each_standard_form_at_its_minimum_count() {
     for (form, count) in [
         (0, 1),

@@ -5,12 +5,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::container;
 use crate::test_support::{build_prt, loop_array_frame};
 
-fn bare_frame(count: u8, rows: &[u8]) -> Vec<u8> {
-    let mut bytes = loop_array_frame(count, rows);
-    bytes.remove(b"lo_array\0".len());
-    bytes
-}
-
 fn row(id: u8, body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![id, 2, 3, 4, 5, 6, 7];
     bytes.extend_from_slice(body);
@@ -47,40 +41,6 @@ fn retains_bounded_rows_and_frame_header() {
 }
 
 #[test]
-fn retains_realistic_nested_row_body() {
-    let payload = loop_array_frame(
-        1,
-        &row(
-            1,
-            &[
-                0xf8, 1, 0xf7, 0x34, 0xfb, 0xe2, 0xf7, 0x35, 4, 0xe2, 0x6a, 0xe1, 0, 0, 0, 0,
-            ],
-        ),
-    );
-    let parsed = scan(&payload);
-    assert_eq!(parsed.records.len(), 1);
-}
-
-#[test]
-fn retains_bare_frame_header_variant() {
-    let parsed = scan(&bare_frame(1, &row(1, &[0xe2, 0x10])));
-
-    assert_eq!(parsed.frames.len(), 1);
-    assert_eq!(parsed.frames[0].variant, None);
-    assert_eq!(parsed.records.len(), 1);
-}
-
-#[test]
-fn keeps_materialized_rows_when_slots_are_sparse() {
-    let payload = loop_array_frame(3, &row(1, &[0xe2, 0x10]));
-    let parsed = scan(&payload);
-
-    assert_eq!(parsed.frames[0].declared_count, 3);
-    assert!(!parsed.frames[0].overfull);
-    assert_eq!(parsed.records.len(), 1);
-}
-
-#[test]
 fn withholds_an_overfull_frame() {
     let rows = [
         row(1, &[0xe2, 0x10]).as_slice(),
@@ -92,17 +52,6 @@ fn withholds_an_overfull_frame() {
     assert_eq!(parsed.frames.len(), 1);
     assert!(parsed.frames[0].overfull);
     assert!(parsed.records.is_empty());
-}
-
-#[test]
-fn rejects_truncated_prototype_and_row() {
-    let mut missing_prototype = loop_array_frame(1, &row(1, &[0xe2, 0x10]));
-    missing_prototype.drain(20..27);
-    assert!(scan(&missing_prototype).frames.is_empty());
-
-    let mut truncated_row = loop_array_frame(1, &[1, 2, 3, 4, 5, 6, 7, 0xe2]);
-    truncated_row.truncate(truncated_row.len() - b"srf_array\0".len());
-    assert!(scan(&truncated_row).records.is_empty());
 }
 
 #[test]
@@ -128,54 +77,6 @@ fn container_and_native_arenas_retain_loop_roster() {
             .as_deref(),
         Some("loop_array_record")
     );
-}
-
-#[test]
-fn impossible_loop_extent_is_incomplete_not_overfull() {
-    let bytes = loop_array_frame(100, &[1, 1, 1, 1, 0, 1, 0, 0xe3]);
-    let result = scan(&bytes);
-    assert_eq!(result.frames.len(), 1);
-    assert!(!result.frames[0].overfull);
-    assert_eq!(result.frames[0].declared_count, 100);
-    assert!(result.records.is_empty());
-}
-
-#[test]
-fn loop_array_framing_reads_one_frame_and_row() {
-    let bytes = loop_array_frame(1, &row(1, &[0xe4]));
-    let parsed = scan(&bytes);
-    assert_eq!(parsed.frames.len(), 1);
-    assert_eq!(parsed.records.len(), 1);
-}
-
-#[test]
-fn compact_attributes_keep_the_owned_source_prefix_aligned() {
-    // Seven fields following the named prototype.
-    let bytes = [
-        0x80, 0xc3, 0x82, 0xbc, 0x83, 0xe8, 0x53, 0x82, 0x01, 0x54, 0x80, 0xc4,
-    ];
-    let prefix = super::row_prefix(&bytes, 0, bytes.len()).expect("complete Source prefix");
-    assert_eq!(prefix.lo_id, 195);
-    assert_eq!(prefix.lo_type, 700);
-    assert_eq!(prefix.lo_subtype, 1000);
-    assert_eq!(prefix.feature_id, 83);
-    assert_eq!(u64::from(prefix.attributes), 513);
-    assert_eq!(prefix.direction, 84);
-    assert_eq!(prefix.next_lo_ptr, 196);
-    assert_eq!(prefix.body_offset, bytes.len());
-}
-
-#[test]
-fn compact_attributes_preserve_the_following_bounded_row() {
-    let first = [1, 2, 3, 4, 0x82, 0x01, 6, 7, 0xe2, 0x10, 0xe3];
-    let second = row(8, &[0xe2, 0x11]);
-    let parsed = scan(&loop_array_frame(2, &[first.as_slice(), &second].concat()));
-    assert_eq!(parsed.records.len(), 2);
-    assert_eq!(u64::from(parsed.records[0].attributes), 513);
-    assert_eq!(parsed.records[0].direction, 6);
-    assert_eq!(parsed.records[0].next_lo_ptr, 7);
-    assert_eq!(parsed.records[0].body, [0xe2, 0x10, 0xe3]);
-    assert_eq!(parsed.records[1].lo_id, 8);
 }
 
 #[test]

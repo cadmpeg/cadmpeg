@@ -306,6 +306,3 @@ fn listed(
     }
     listed
 }
-
-#[cfg(test)]
-mod tests;

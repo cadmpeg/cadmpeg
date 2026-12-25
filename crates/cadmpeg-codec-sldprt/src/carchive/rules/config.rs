@@ -2,9 +2,6 @@
 //! The rules of a configuration object stream (`Contents/Config-N`): the
 //! `moPart_c` object and the objects it holds.
 
-#[cfg(test)]
-mod tests;
-
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat};
 

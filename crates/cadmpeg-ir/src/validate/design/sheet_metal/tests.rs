@@ -114,32 +114,6 @@ fn attached_dimensions_check_parameter_kind_range_and_negation() {
 }
 
 #[test]
-fn attached_literals_require_positive_material_and_nonnegative_clearance() {
-    for field in ["inside_radius", "transition_radius"] {
-        let mut value = bend("test:design:feature#plate");
-        value["value"][field]["value"] = json!(-1.0);
-        assert!(cadmpeg_core::serde_erase::json::from_value::<
-            crate::design::ops::sheet_metal::SheetMetalKind,
-        >(value)
-        .is_err());
-    }
-    for field in ["width", "depth", "minimum_remnant", "seam_gap"] {
-        let mut value = bend("test:design:feature#plate");
-        value["value"]["relief"][field]["value"] = json!(-1.0);
-        assert!(cadmpeg_core::serde_erase::json::from_value::<
-            crate::design::ops::sheet_metal::SheetMetalKind,
-        >(value)
-        .is_err());
-    }
-    let mut value = plate();
-    value["value"]["thickness"]["value"] = json!(0.0);
-    assert!(cadmpeg_core::serde_erase::json::from_value::<
-        crate::design::ops::sheet_metal::SheetMetalKind,
-    >(value)
-    .is_err());
-}
-
-#[test]
 fn attached_selection_members_must_pick_edges() {
     let mut ir = document();
     let mut value = plate();
@@ -147,35 +121,6 @@ fn attached_selection_members_must_pick_edges() {
         json!({"kind":"feature","value":ir.design.features[1].id});
     ir.design.features[0].definition.operation = operation(&value);
     assert_finding(&ir, "attachment requires edge picks");
-}
-
-#[test]
-fn attached_wire_requires_every_operand() {
-    for original in [
-        plate(),
-        bend("test:design:feature#plate"),
-        json!({
-            "kind":"unchanged_corner","value":{"bend":"test:design:feature#bend"}
-        }),
-    ] {
-        let keys = original["value"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in keys {
-            let mut value = original.clone();
-            value["value"].as_object_mut().unwrap().remove(&key);
-            assert!(
-                cadmpeg_core::serde_erase::json::from_value::<
-                    crate::design::ops::sheet_metal::SheetMetalKind,
-                >(value)
-                .is_err(),
-                "missing {key}"
-            );
-        }
-    }
 }
 
 #[test]

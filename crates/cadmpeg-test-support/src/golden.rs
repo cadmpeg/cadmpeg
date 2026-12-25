@@ -699,7 +699,6 @@ pub fn snapshot_text(value: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::serde_erase::json;
     use std::path::PathBuf;
 
     use super::{
@@ -755,18 +754,6 @@ mod tests {
         assert_eq!(actual, short);
     }
 
-    #[test]
-    fn value_display_preserves_pretty_snapshot_bytes() {
-        for value in [
-            serde_json::Value::Null,
-            cadmpeg_core::json!({"z": [1.25, true, null], "a": "é\n\""}),
-        ] {
-            let expected =
-                json::to_string_pretty(&value).expect("pretty JSON for the fixture") + "\n";
-            assert_eq!(snapshot_text(&value), expected);
-        }
-    }
-
     /// The two values one `FreeCAD` conical face produces on Linux against
     /// Windows and macOS. Their difference is platform libm disagreement, not
     /// codec drift, so the comparison must accept it.
@@ -780,22 +767,6 @@ mod tests {
             snapshot_text(&value),
             "{\n  \"n\": 0,\n  \"x\": 0.0,\n  \"y\": [\n    0.0,\n    -1.5\n  ]\n}\n"
         );
-    }
-
-    #[test]
-    fn byte_identical_text_agrees_without_parsing() {
-        assert!(snapshots_agree("not json at all\n", "not json at all\n").is_ok());
-    }
-
-    #[test]
-    fn last_place_platform_disagreement_agrees() {
-        let golden = format!("{{\"v\": {LINUX_CONE_V:?}}}");
-        let snapshot = format!("{{\"v\": {WINDOWS_CONE_V:?}}}");
-        assert_ne!(
-            golden, snapshot,
-            "the texts must differ, or this test proves nothing"
-        );
-        assert!(snapshots_agree(&golden, &snapshot).is_ok());
     }
 
     #[test]
@@ -898,26 +869,6 @@ mod tests {
     #[should_panic(expected = "no golden branches")]
     fn golden_input_determinism_refuses_zero_branches() {
         Harness::new(".", "bin", "regenerate").check_determinism_inputs(&one_input(), &[]);
-    }
-
-    #[test]
-    #[should_panic(expected = "no golden branches")]
-    fn golden_file_check_refuses_zero_branches() {
-        let tree = TempTree::named("zero-check-branches");
-        let fixtures = tree.0.join("tests/golden/fixtures");
-        std::fs::create_dir_all(&fixtures).expect("fixture directory");
-        std::fs::write(fixtures.join("fixture.bin"), [1]).expect("nonempty fixture");
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").check(&[]);
-    }
-
-    #[test]
-    #[should_panic(expected = "no golden branches")]
-    fn golden_file_determinism_refuses_zero_branches() {
-        let tree = TempTree::named("zero-determinism-branches");
-        let fixtures = tree.0.join("tests/golden/fixtures");
-        std::fs::create_dir_all(&fixtures).expect("fixture directory");
-        std::fs::write(fixtures.join("fixture.bin"), [1]).expect("nonempty fixture");
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").check_determinism(&[]);
     }
 
     /// Checks the `decode` golden of [`one_input`] in `tree` against

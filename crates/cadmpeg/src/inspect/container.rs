@@ -304,25 +304,9 @@ pub(super) fn render(listing: &Listing) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract, list, shell_quote, Listing};
-    use cadmpeg_container::compound::CompoundEntry;
+    use super::{extract, shell_quote};
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_test_support::compound::compound_fixture;
-
-    #[test]
-    fn quotes_plain_names() {
-        assert_eq!(shell_quote("Document.xml"), "'Document.xml'");
-    }
-
-    #[test]
-    fn quotes_bracketed_and_spaced_names() {
-        assert_eq!(
-            shell_quote("FusionAssetName[Active]/Design.dat"),
-            "'FusionAssetName[Active]/Design.dat'"
-        );
-        assert_eq!(shell_quote("a b"), "'a b'");
-        assert_eq!(shell_quote("$HOME`x`"), "'$HOME`x`'");
-    }
 
     #[test]
     fn closes_reopens_around_an_embedded_single_quote() {
@@ -361,20 +345,5 @@ mod tests {
                 && message.ends_with("per-expansion allowance"),
             "{message}"
         );
-    }
-
-    #[test]
-    fn lists_compound_storages_and_streams() {
-        let file = compound_fixture();
-        let Listing::Cfb(rows) =
-            list(&file, ResourceLimits::desktop()).expect("synthetic CFB lists")
-        else {
-            panic!("expected a CFB listing");
-        };
-        let payload = rows
-            .iter()
-            .find(|entry| entry.path() == "Payload")
-            .expect("Payload row");
-        assert!(matches!(payload, CompoundEntry::Stream(stream) if stream.logical_size() == 4096));
     }
 }

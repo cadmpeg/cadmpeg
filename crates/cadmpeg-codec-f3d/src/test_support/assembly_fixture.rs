@@ -256,19 +256,6 @@ pub(crate) fn f3d_with_reference_entries(
     ])
 }
 
-/// A BREP-less `.f3d` whose `Properties.dat` is the empty slot (u32 `0`) and
-/// whose redirections table references `targets`.
-pub(crate) fn f3d_with_empty_properties_slot(own_name: &str, targets: &[(&str, &str)]) -> Vec<u8> {
-    manifest_archive(&[
-        ("Properties.dat", &0_u32.to_le_bytes()),
-        ("ComponentReferenceData.json", b"{}"),
-        (
-            "RedirectionsStream.dat",
-            redirections_json(own_name, targets).as_bytes(),
-        ),
-    ])
-}
-
 /// A minimal ASM text stream: the three header lines, an `asmheader`, one `body`
 /// record, and the terminator. Written from the encoding's own structure so the
 /// fixture exercises classification without carrying a decodable payload.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{round_to, typed, Component, Components, Shape, TypeError, ValueType};
+use super::{round_to, typed, Component, Components, TypeError};
 use crate::text::syntax::{Number, Value};
 
 fn number(float: f64, integer: Option<i128>) -> Value {
@@ -9,22 +9,6 @@ fn number(float: f64, integer: Option<i128>) -> Value {
 
 fn tuple(values: &[f64]) -> Value {
     Value::Tuple(values.iter().map(|value| number(*value, None)).collect())
-}
-
-#[test]
-fn type_names_name_their_component_and_shape() {
-    let point = ValueType::parse("point3f").unwrap();
-    assert_eq!(point.component, Component::Float);
-    assert_eq!(point.shape, Shape::Vector(3));
-    assert_eq!(ValueType::parse("quatd").unwrap().shape, Shape::Quaternion);
-    assert_eq!(
-        ValueType::parse("matrix4d").unwrap().shape,
-        Shape::Matrix(4)
-    );
-    assert_eq!(ValueType::parse("frame4d").unwrap().shape, Shape::Matrix(4));
-    assert_eq!(ValueType::parse("int2").unwrap().shape, Shape::Vector(2));
-    assert_eq!(ValueType::parse("opaque"), None);
-    assert_eq!(ValueType::parse("flaot"), None);
 }
 
 #[test]

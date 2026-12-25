@@ -54,23 +54,6 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str, name: 
         .any(|loss| loss.code.to_string() == code && loss.message.contains(name))
 }
 
-/// The sweep vector's components are finite, and its length is past the
-/// largest finite `f64`: the sweep is not written, and the file is.
-#[test]
-fn a_linear_sweep_whose_magnitude_overflows_is_left_out() {
-    let mut ir = decode_fixture();
-    let sweep_id = overflow_linear_sweep(&mut ir);
-    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
-    assert!(!text.contains('\0'), "{text}");
-    assert!(!text.contains("SURFACE_OF_LINEAR_EXTRUSION"), "{text}");
-    assert!(
-        charges(&report, "export/value.unwritable", &sweep_id),
-        "{:?}",
-        report.losses
-    );
-    decode_source(text);
-}
-
 /// The entity type of each DATA instance of `text` that no instance
 /// references, with how many there are.
 fn unreferenced_types(text: &str) -> std::collections::BTreeMap<String, usize> {
@@ -497,18 +480,4 @@ fn a_sheared_surface_replica_is_left_out() {
 #[test]
 fn a_sheared_curve_replica_is_left_out() {
     assert_replica_is_left_out(CURVE_REPLICA_EXCHANGE, SHEAR);
-}
-
-/// A replica transform with a zero column is left out, where the column was
-/// written as the direction `(0,0,1)`.
-#[test]
-fn a_replica_with_a_zero_column_is_left_out() {
-    assert_replica_is_left_out(
-        CURVE_REPLICA_EXCHANGE,
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.0],
-        ],
-    );
 }

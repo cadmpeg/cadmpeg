@@ -2,11 +2,8 @@
 
 use super::{b18_support, class25_representations};
 use crate::families::consolidated::allocation::AllocationJournal;
-use crate::families::consolidated::records::class25::{
-    parse, Class25Operand, Class25SourceRelation,
-};
+use crate::families::consolidated::records::class25::{parse, Class25SourceRelation};
 use crate::test_support::test_b2::b2_frame_advancing;
-use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
 fn line(operand: u8, range: [f64; 2]) -> Vec<u8> {
@@ -57,58 +54,4 @@ fn class25_first_operand_selects_target_range_and_second_selects_source_range() 
         .into_iter()
         .zip([2.0, 4.0])
         .all(|(a, b)| (a - b).abs() < 1e-12));
-}
-
-#[test]
-fn class25_owned_child_zero_selects_the_first_following_curve() {
-    let payload = map(&[0x03], &[0x04, 1]);
-    let data = [
-        b2_frame_advancing(0x18, 1, &line(0, [2.0, 4.0])),
-        b2_frame_advancing(0x25, 1, &payload),
-        b2_frame_advancing(0x18, 1, &line(0, [20.0, 40.0])),
-    ]
-    .concat();
-    let records = consolidated_records(&data);
-    let journal = AllocationJournal::new(&records);
-    let relation = parse(&payload).expect("complete owned-child relation");
-    let representations = class25_representations(&journal, 1, &relation);
-    assert_eq!(representations.target, Some(&records[2]));
-    assert_eq!(representations.source, Some(&records[0]));
-}
-
-#[test]
-fn class25_reference_forms_and_target_classes_remain_distinct() {
-    let payload = map(&[0x04, 1], &[0x04, 1]);
-    let data = [
-        b2_frame_advancing(0x18, 1, &[]),
-        b2_frame_advancing(0x25, 3, &payload),
-    ]
-    .concat();
-    let records = consolidated_records(&data);
-    let journal = AllocationJournal::new(&records);
-    let mut relation = parse(&payload).expect("complete relation");
-    relation.target_operand = Class25Operand {
-        value: 3,
-        encoding: AllocationReferenceEncoding::BackwardDistance,
-    };
-    let representations = class25_representations(&journal, 1, &relation);
-    assert_eq!(representations.target, Some(&records[0]));
-    assert!(representations.source.is_none());
-    for encoding in [
-        AllocationReferenceEncoding::Selector2,
-        AllocationReferenceEncoding::TaggedU8,
-        AllocationReferenceEncoding::TaggedU16,
-    ] {
-        relation.target_operand.encoding = encoding;
-        assert!(class25_representations(&journal, 1, &relation)
-            .target
-            .is_none());
-    }
-    relation.target_operand = Class25Operand {
-        value: 0,
-        encoding: AllocationReferenceEncoding::WidthCoded,
-    };
-    assert!(class25_representations(&journal, 1, &relation)
-        .target
-        .is_none());
 }

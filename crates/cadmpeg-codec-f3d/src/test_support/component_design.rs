@@ -34,12 +34,6 @@ pub(crate) fn nested_local_component_design_with(
     component_design(body_owners, true, body_payload, extra)
 }
 
-/// The nested local module design with its occurrence placement records
-/// removed: three component definitions, one body-map binding, no occurrence.
-pub(crate) fn flat_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, false, &[], &[])
-}
-
 fn component_design(
     body_owners: &[u64],
     placements: bool,

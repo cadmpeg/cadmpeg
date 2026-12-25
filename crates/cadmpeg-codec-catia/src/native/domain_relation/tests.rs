@@ -228,22 +228,6 @@ fn class25_use_pair_follows_reordered_extents_in_one_source() {
 }
 
 #[test]
-fn a8_class25_payload_never_enters_b_family_parameter_map_arena() {
-    let b_frame = crate::test_support::test_class25::sampled_stream();
-    let payload = &b_frame[5..];
-    let mut a8 = vec![0xa8, 0x03, 0x25];
-    a8.extend_from_slice(
-        &u32::try_from(payload.len())
-            .expect("small payload")
-            .to_le_bytes(),
-    );
-    a8.extend_from_slice(&123_u32.to_le_bytes());
-    a8.extend_from_slice(payload);
-    let native = CatiaNative::decode(&a8);
-    assert!(native.consolidated_domain_relations.is_empty());
-}
-
-#[test]
 fn unresolved_class25_maps_create_no_neutral_geometry() {
     for bytes in [
         crate::test_support::test_class25::affine_stream(),

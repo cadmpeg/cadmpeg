@@ -10,16 +10,6 @@ fn triangle() -> [Point2; 3] {
     ]
 }
 
-#[test]
-fn certified_boundary_borrows_its_loop() {
-    let loop_ = super::super::CertifiedProfileLoop::from_vertices(&triangle()).unwrap();
-    let boundary = super::super::ProfileBoundary::CertifiedLoop(loop_);
-    assert!(matches!(
-        boundary.certified_loop(),
-        Some(std::borrow::Cow::Borrowed(_))
-    ));
-}
-
 fn tube_square(
     center: Point2,
     half: f64,

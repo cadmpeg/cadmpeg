@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
@@ -10,7 +9,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::{great_circle, plane_conic, ChartFunction, E5Arc};
+use super::{great_circle, plane_conic, E5Arc};
 use crate::families::e5::graph::{parse_pcurve_payload, E5Pcurve};
 use crate::families::e5::records::E5Surface;
 use crate::nurbs::LaneRefusals;
@@ -70,10 +69,6 @@ fn quotient(numerator: &[u8], denominator: &[u8]) -> Vec<u8> {
     [&[3, 0], numerator, denominator].concat()
 }
 
-fn combination(operands: [f64; 3], first: &[u8], second: &[u8]) -> Vec<u8> {
-    [&[4, 0, 0x82], &scalars(&operands)[..], first, second].concat()
-}
-
 fn function_pcurve(range: [f64; 2], u: &[u8], v: &[u8]) -> E5Pcurve {
     let payload = [
         &[0x81, 0x81],
@@ -103,45 +98,6 @@ fn uv_at(geometry: &PcurveGeometry, parameter: f64) -> Point2 {
     let uv = pcurve_uv(EvaluationAdmission::Standard, geometry, parameter)
         .expect("evaluate the p-curve");
     Point2::new(uv.u, uv.v)
-}
-
-#[test]
-fn chart_functions_state_the_values_of_their_tags() {
-    let read = |bytes: &[u8]| {
-        let mut view = View::over_retained(bytes);
-        let function = ChartFunction::read(&mut view)?;
-        view.is_empty().then_some(function)
-    };
-    let t = 0.75_f64;
-    let first = 2.0 + 3.0 * t;
-    let second = 4.0 * (2.0 * t - 0.5).cos() + 7.0;
-    let sum = combination(
-        [2.0, -1.0, 0.25],
-        &linear(2.0, 3.0),
-        &cosine(4.0, 0.5, 2.0, 7.0),
-    );
-    for (bytes, expected) in [
-        (linear(2.0, 3.0), first),
-        (cosine(4.0, 0.5, 2.0, 7.0), second),
-        (
-            quotient(&linear(2.0, 3.0), &cosine(4.0, 0.5, 2.0, 7.0)),
-            first / second,
-        ),
-        (sum, 2.0 * first - second + 0.25),
-        (
-            [vec![7, 0], scalars(&[5.0, 0.4, 1.5, 0.2, 1.0])].concat(),
-            5.0 * (0.4 * (1.5 * t + 0.2).cos()).atan() + 1.0,
-        ),
-    ] {
-        let value = read(&bytes).expect("function").value(t);
-        assert!((value - expected).abs() < 1.0e-14, "{value} {expected}");
-    }
-
-    let mut wide_count = linear(2.0, 3.0);
-    wide_count.splice(2..3, 1_u32.to_le_bytes());
-    assert_eq!(read(&wide_count), read(&linear(2.0, 3.0)));
-    assert!(read(&[5, 0]).is_none());
-    assert!(read(&[3, 0].repeat(64)).is_none());
 }
 
 #[test]

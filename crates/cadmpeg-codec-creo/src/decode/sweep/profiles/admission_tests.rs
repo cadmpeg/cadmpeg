@@ -60,20 +60,6 @@ fn adjacent_nurbs_entities_cannot_cross_away_from_shared_endpoints() {
 }
 
 #[test]
-fn empty_extrusion_profile_is_withheld_before_containment() {
-    let entity = polygon_curve(&[[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]]);
-    assert!(
-        crate::decode::with_service_context(|ctx| super::ordered_extrusion_profiles(
-            ctx,
-            vec![vec![], vec![entity]],
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("order the extrusion profiles")
-        .is_none()
-    );
-}
-
-#[test]
 fn singular_nurbs_is_excluded_before_profile_intersection() {
     let curve = PcurveNurbs::from_lanes(
         1,

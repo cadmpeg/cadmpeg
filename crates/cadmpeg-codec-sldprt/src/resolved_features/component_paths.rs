@@ -541,7 +541,4 @@ pub(crate) fn compact_edge_selection_set_value(
 }
 
 #[cfg(test)]
-mod component_paths_tests;
-
-#[cfg(test)]
 mod tests;

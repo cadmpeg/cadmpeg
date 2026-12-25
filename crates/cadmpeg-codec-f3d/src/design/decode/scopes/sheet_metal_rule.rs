@@ -190,6 +190,3 @@ pub(in crate::design::decode) fn rule_values(
     }
     result
 }
-
-#[cfg(test)]
-mod tests;

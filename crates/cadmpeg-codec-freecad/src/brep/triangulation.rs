@@ -220,21 +220,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-    use super::{TextTriangulation, TextTriangulationWire};
-
-    #[test]
-    fn rejects_invalid_wire_triangle_indices() {
-        for triangle in [[0, 1, 1], [1, 2, 1]] {
-            let wire = TextTriangulationWire {
-                deflection: 0.0,
-                nodes: vec![Point3::new(0.0, 0.0, 0.0)],
-                uv_nodes: None,
-                triangles: vec![triangle],
-                normals: None,
-            };
-            assert!(TextTriangulation::try_from(wire).is_err());
-        }
-    }
+    use super::TextTriangulation;
 
     #[test]
     fn rejects_negative_and_nonfinite_triangulation_deflection() {

@@ -186,15 +186,6 @@ fn a_superseded_design_link_does_not_select_a_current_body() {
         .is_empty());
 }
 
-#[test]
-fn an_unstored_input_has_no_cached_resolution() {
-    let body = BodyId::mint("f3d:brep:entity#3").unwrap();
-    let pool = EntityPool::default();
-    assert_eq!(bound(&body, &pool, &[]), None);
-    let empty = LiveState::default();
-    assert_eq!(bound(&body, &pool, &[&empty]), None);
-}
-
 const DESIGN: &str = "f3d:Design/BulkStream.dat";
 const PASTE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 

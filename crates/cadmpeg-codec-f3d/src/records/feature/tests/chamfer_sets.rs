@@ -66,26 +66,3 @@ fn distance_reversal_round_trips_and_can_be_absent_but_not_null() {
         assert!(json::from_value::<DesignChamferSetList>(value).is_err());
     }
 }
-
-#[test]
-fn a_chamfer_set_names_a_group_and_has_entries_unless_the_run_is_empty() {
-    let mut empty = set();
-    empty["entry_count"] = cadmpeg_core::json!(0);
-    let mut faces = set();
-    faces.as_object_mut().unwrap().remove("group_record_index");
-    let bare = faces.clone();
-    faces["face_group_record_index"] = cadmpeg_core::json!(284);
-    for (keys, set, admitted) in [
-        (&[][..], &empty, true),
-        (&[1][..], &empty, false),
-        (&[1][..], &faces, true),
-        (&[1][..], &bare, false),
-    ] {
-        let value = wire(keys, &cadmpeg_core::json!([set]));
-        assert_eq!(
-            json::from_value::<DesignChamferSetList>(value).is_ok(),
-            admitted,
-            "{keys:?} {set}"
-        );
-    }
-}

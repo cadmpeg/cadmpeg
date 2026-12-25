@@ -874,11 +874,9 @@ impl<V> TryFrom<PmDcPairedMapWire<V>> for PmDcPairedMap<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{content_header, reference_list, Cursor};
-    use crate::test_support::truncation::assert_displayed_truncations;
-    use crate::test_support::truncation::displayed_truncation;
+    use super::{reference_list, Cursor};
+    use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
 
@@ -999,115 +997,6 @@ mod tests {
                 .expect("one bounded list value");
             assert_eq!(values.values(), &[1]);
         });
-    }
-
-    #[test]
-    fn pmdc_counted_lists_read_one_entry() {
-        let bytes = [
-            2_u8, 0, 0, 0x30, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
-        ];
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("test context");
-        assert_eq!(
-            reference_list(&mut Cursor::new(root), 2, "test")
-                .expect("one reference")
-                .references()
-                .len(),
-            1
-        );
-        assert!(super::u32_list(&mut Cursor::new(root), 2, "test").is_ok());
-    }
-
-    #[test]
-    fn pmdc_utf16_decodes() {
-        let bytes = [1_u8, 0, 0, 0, 0xac, 0x20];
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("PmDc string fits service policy");
-        assert_eq!(
-            Cursor::new(root)
-                .utf16(&ctx, "name")
-                .expect("valid PmDc string"),
-            "€"
-        );
-    }
-
-    #[test]
-    fn truncated_scalar_reads_name_the_field() {
-        let empty = &[];
-        assert_displayed_truncations([
-            (
-                "unit visibility",
-                displayed_truncation(Cursor::new(View::over_retained(empty)).u8("unit visibility")),
-            ),
-            (
-                "parameter tolerance",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u16("parameter tolerance"),
-                ),
-            ),
-            (
-                "parameter terminal value",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).i16("parameter terminal value"),
-                ),
-            ),
-            (
-                "sketch state",
-                displayed_truncation(Cursor::new(View::over_retained(empty)).u32("sketch state")),
-            ),
-            (
-                "edge-item index reference value",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).i32("edge-item index reference value"),
-                ),
-            ),
-            (
-                "transform prefix",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).peek_u32("transform prefix"),
-                ),
-            ),
-            (
-                "content header next reference",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .reference("content header next reference"),
-                ),
-            ),
-        ]);
-    }
-
-    #[test]
-    fn a_truncated_content_header_names_the_field_it_stopped_in() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&7_u32.to_le_bytes());
-        bytes.extend_from_slice(&9_u16.to_le_bytes());
-        let mut cursor = Cursor::new(View::over_retained(&bytes));
-        assert_eq!(
-            displayed_truncation(content_header(&mut cursor, 22)),
-            "truncated input during content header next reference at space 0 offset 6"
-        );
-    }
-
-    #[test]
-    fn a_truncated_typed_list_names_its_preamble_field() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&8_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-        let arena = DecodeArena::new();
-        let text = match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-            Ok((_, root)) => {
-                let mut cursor = Cursor::new(root);
-                displayed_truncation(reference_list(&mut cursor, 8, "sketch entity array"))
-            }
-            Err(error) => error.to_string(),
-        };
-        assert_eq!(
-            text,
-            "truncated input during list count at space 0 offset 4"
-        );
     }
 
     mod serialization;

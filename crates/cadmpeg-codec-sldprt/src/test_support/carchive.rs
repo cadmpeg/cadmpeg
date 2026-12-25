@@ -2,8 +2,7 @@
 //! Synthetic MFC `CArchive` streams and a part that carries them.
 
 use super::container::{make_block, outer_header};
-use crate::carchive::reader::{Reader, Stop, V};
-use crate::carchive::rules::favhandle::favhandle;
+use crate::carchive::reader::Reader;
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -25,31 +24,6 @@ pub(crate) fn declaration_with(name: &str, schema: u16, body: &[u8]) -> Vec<u8> 
     let mut bytes = Vec::new();
     super::put_class_declaration(&mut bytes, schema, name);
     bytes.extend(body);
-    bytes
-}
-
-/// Writes the declaration of `name` over `bytes` at `offset`.
-pub(crate) fn declare_at(bytes: &mut [u8], offset: usize, name: &str) {
-    let declaration = declaration(name);
-    bytes[offset..offset + declaration.len()].copy_from_slice(&declaration);
-}
-
-/// The in-context support of a face reference in a file of `swVersion` 9000: the u16 gap, the
-/// two-sentinel face form of the handle block, twelve zero bytes, the face's box and a count of no
-/// bodies.
-pub(crate) fn face_support_9000() -> Vec<u8> {
-    let mut bytes = vec![0, 0];
-    bytes.extend([0; 4]);
-    bytes.extend(0x65_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    bytes.extend([0; 4]);
-    bytes.extend(9000_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    for value in [-1.0_f64, 1.0, 1.0, -1.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend(0_u32.to_le_bytes());
     bytes
 }
 
@@ -93,63 +67,6 @@ pub(crate) fn integer_parameter_body(value: u32) -> Vec<u8> {
     body.extend_from_slice(&value.to_le_bytes());
     body.extend_from_slice(&parameter_trailer());
     body
-}
-
-/// A `moDimTolerance_c` body (§2.3) with empty strings.
-fn tolerance_body() -> Vec<u8> {
-    let mut body = 1_u32.to_le_bytes().to_vec();
-    body.extend_from_slice(&[0; 4]);
-    for limit in [-0.000_1_f64, 0.000_1] {
-        body.extend_from_slice(&limit.to_le_bytes());
-    }
-    body.push(1);
-    body.extend_from_slice(&[0; 24]);
-    body.extend(cstring(""));
-    body.extend(cstring(""));
-    body.push(0);
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.push(1);
-    body.extend_from_slice(&[0; 24 + 6]);
-    for _ in 0..3 {
-        body.extend(cstring(""));
-    }
-    body.extend_from_slice(&[0; 4]);
-    body
-}
-
-/// The bytes after a parameter's value (§2.3): a zero byte, the tolerance
-/// pointer (a `moDimTolerance_c` declared in place, or null), the object
-/// identifier `id`, then the operand count `0` at identifier +24 and the role
-/// `0` at identifier +26, 32 bytes from the identifier.
-fn parameter_tail(id: u32, toleranced: bool) -> Vec<u8> {
-    let mut tail = vec![0];
-    if toleranced {
-        tail.extend(declaration("moDimTolerance_c"));
-        tail.extend(tolerance_body());
-    } else {
-        tail.extend_from_slice(&[0, 0]);
-    }
-    tail.extend_from_slice(&id.to_le_bytes());
-    tail.extend_from_slice(&[0; 28]);
-    tail
-}
-
-/// A `Config-0-ResolvedFeatures` payload for [`config_object_stream`]: a
-/// `moIntegerParameter_c`, declared in place, whose identifier is `integer`,
-/// and a `moLengthParameter_c` with a tolerance, whose identifier is
-/// `toleranced`.
-pub(crate) fn toleranced_and_integer_parameters_stream(integer: u32, toleranced: u32) -> Vec<u8> {
-    let mut stream = CONFIGURATION_MAP_COUNT.to_le_bytes().to_vec();
-    stream.extend_from_slice(&[0, 0]);
-    stream.extend(declaration("moIntegerParameter_c"));
-    stream.extend(parameter_prefix());
-    stream.extend_from_slice(&7_u32.to_le_bytes());
-    stream.extend(parameter_tail(integer, false));
-    stream.extend_from_slice(&tag(7));
-    stream.extend(parameter_prefix());
-    stream.extend_from_slice(&PARAMETER_VALUE.to_le_bytes());
-    stream.extend(parameter_tail(toleranced, true));
-    stream
 }
 
 /// `moPart_c` and `moNodeName_c` declared, then one more name object whose
@@ -297,22 +214,6 @@ pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<
     file
 }
 
-/// A part whose `Config-0` stream also declares a sketch and a sketch
-/// entity class, so it holds a config-objects lane beside the
-/// `Config-0-ResolvedFeatures` lane.
-pub(crate) fn sldprt_with_sketch_config_objects() -> Vec<u8> {
-    let mut config = config_object_stream_declaring("sgSketch");
-    config.extend(declaration("sgPointHandle"));
-    let mut file = outer_header();
-    file.extend_from_slice(&make_block(0x20, "Contents/Config-0", &config));
-    file.extend_from_slice(&make_block(
-        0x21,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_features_stream(),
-    ));
-    file
-}
-
 /// A part whose `Config-0` class map types its lane scalar's archive class.
 pub(crate) fn sldprt_with_archive_parameter() -> Vec<u8> {
     sldprt_with_resolved_features(&resolved_features_stream())
@@ -374,15 +275,6 @@ pub(crate) fn read_with<T>(
     read_with_classes(bytes, HashMap::new(), 0, version, read)
 }
 
-/// What `read` returns for `body`, which it reads to its end. The file states no
-/// version.
-#[track_caller]
-pub(crate) fn read_whole<T>(body: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let (value, end) = read_with(body, None, |reader| (read(reader), reader.p));
-    assert_eq!(end, body.len());
-    value
-}
-
 /// [`read_with`] with the class map `known` and the map counter at `counter`.
 pub(crate) fn read_with_classes<T>(
     bytes: &[u8],
@@ -406,48 +298,9 @@ pub(crate) fn reader_over<'a>(
     crate::carchive::reader::Reader::new(ctx, bytes, 0, std::collections::HashMap::new(), 0, None)
 }
 
-/// A compressed body (spec §2.3) of `payload`, packed at `level`: a zero byte, u32 `a` = `b` + 5,
-/// a zero byte, u32 `b`, `tag`, the length of `payload`, the length of the stream, the stream and
-/// `trailing` zero bytes. `b` counts the bytes from `tag` to the end.
-pub(crate) fn compressed_body(
-    payload: &[u8],
-    level: flate2::Compression,
-    tag: [u8; 16],
-    trailing: usize,
-) -> Vec<u8> {
-    use std::io::Write;
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
-    encoder.write_all(payload).expect("encode");
-    let compressed = encoder.finish().expect("finish");
-    let b = 24 + compressed.len() + trailing;
-    let mut body = vec![0];
-    put_u32(&mut body, u32::try_from(b + 5).expect("a fits u32"));
-    body.push(0);
-    put_u32(&mut body, u32::try_from(b).expect("b fits u32"));
-    body.extend_from_slice(&tag);
-    put_u32(
-        &mut body,
-        u32::try_from(payload.len()).expect("payload fits u32"),
-    );
-    put_u32(
-        &mut body,
-        u32::try_from(compressed.len()).expect("cl fits u32"),
-    );
-    body.extend_from_slice(&compressed);
-    body.resize(body.len() + trailing, 0);
-    body
-}
-
 /// Appends a little-endian u32.
 pub(crate) fn put_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-/// Appends little-endian f64 values.
-pub(crate) fn put_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
-    for value in values {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
 }
 
 /// Appends an empty `CString`.
@@ -491,200 +344,6 @@ pub(crate) fn named_feature_object(header_string: bool, tail_u32_60: bool) -> Ve
     }
     bytes.extend_from_slice(&AFTER_NAMED_OBJECT);
     bytes
-}
-
-pub(crate) fn compact_mirror_plane_tail() -> Vec<u8> {
-    let mut bytes = 0_u16.to_le_bytes().to_vec();
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(71_u32.to_le_bytes());
-    bytes.extend([0; 16]);
-    for _ in 0..2 {
-        bytes.extend((-12345_i32).to_le_bytes());
-    }
-    bytes.extend([0; 16]);
-    for value in [-2.0_f64, 2.0, -3.0, 3.0, 0.25, 0.5, 0.75, 0.0, 0.0, 1.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.push(1);
-    for value in [
-        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.5, 0.75, 1.0,
-    ] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend([0; 21]);
-    bytes
-}
-
-pub(crate) fn compact_mirror_plane_component() -> Vec<u8> {
-    let mut bytes = declaration("moUnitComponent_c");
-    bytes.extend(2_u16.to_le_bytes());
-    bytes.extend([0; 41]);
-    bytes.extend(101_u32.to_le_bytes());
-    bytes.extend(303_u32.to_le_bytes());
-    bytes.extend(compact_mirror_plane_tail());
-    bytes
-}
-
-pub(crate) fn chooser_with_unheld_reference() -> Vec<u8> {
-    use crate::layout::identity_reference_header as header;
-    let mut body = vec![0; header::LEN];
-    body[header::FORM..header::FORM + 4].copy_from_slice(&header::FORM_VALUE.to_le_bytes());
-    body[header::MARKER..header::MARKER + header::MARKER_VALUE.len()]
-        .copy_from_slice(&header::MARKER_VALUE);
-    let mut bytes = 1_u16.to_le_bytes().to_vec();
-    bytes.extend((0x8000_u16 | 0x012c).to_le_bytes());
-    bytes.extend(body);
-    bytes.extend([0; 8]);
-    bytes.extend([0, 0, 1, 0]);
-    bytes
-}
-
-/// `zeros` zero bytes, the turn block with `reverse` at +2 and `word` at +5,
-/// and a declared `suObList`.
-pub(crate) fn revolve_mark(zeros: usize, reverse: u8, word: u32) -> Vec<u8> {
-    let mut bytes = vec![0; zeros];
-    bytes.extend([0, 0, reverse, 0, 0]);
-    bytes.extend(word.to_le_bytes());
-    bytes.extend(declaration("suObList"));
-    bytes.extend([0, 0]);
-    bytes
-}
-
-/// A handle block's version `version`, twenty zero bytes, the seven f64 of an
-/// axis tail (a value, a point and a direction) and its zero byte, with the
-/// offset of the first f64.
-pub(crate) fn axis_tail(version: u32) -> (Vec<u8>, usize) {
-    let mut bytes = version.to_le_bytes().to_vec();
-    bytes.extend([0; 20]);
-    let start = bytes.len();
-    for value in [0.005, 0.0375, 0.0025, 0.0, 0.0, -1.0, 0.0] {
-        bytes.extend(f64::to_le_bytes(value));
-    }
-    bytes.push(0);
-    bytes.extend([0xaa; 4]);
-    (bytes, start)
-}
-
-pub(crate) fn counted_profile_chains(count: u32, actual: usize) -> Vec<u8> {
-    let mut bytes = count.to_le_bytes().to_vec();
-    bytes.extend(count.to_le_bytes());
-    for index in 0..actual {
-        if index == 0 {
-            bytes.extend(declaration("moSketchChain_c"));
-        } else {
-            bytes.extend(0x8000_u16.to_le_bytes());
-        }
-        bytes.extend([0; 2 + 2 + 6 * 4]);
-        bytes.extend([0xff, 0xfe, 0xff, 0]);
-        bytes.extend([0; 2 + 4 + 20]);
-    }
-    bytes.extend(3_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend([0; 4 + 2 + 4]);
-    bytes.extend(100_000_u32.to_le_bytes());
-    bytes.extend([0; 2 + 2 + 2]);
-    bytes
-}
-
-/// A `moContextChainComponent_c` body of a file below `swVersion` 11000 that holds its referenced
-/// entity in place: u16 `2`, null pointers, u16 `0`, the word `word`, u32 `1`, a zero flag word, the
-/// identifier twice, a version, the 25-byte lead with `flag` after its u32 `1` and four zero bytes,
-/// and the bytes of `entity`.
-pub(crate) fn old_context_component(word: u16, flag: u32, entity: &[u8]) -> Vec<u8> {
-    let mut bytes = 2_u16.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&word.to_le_bytes());
-    for value in [1, 0, 101, 101, 10_000, 0, 1, 0, flag] {
-        put_u32(&mut bytes, value);
-    }
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(entity);
-    bytes
-}
-
-/// Reads the object at the start of `bytes` with `read` as a file of
-/// `version`, with `moNodeName_c` at class index 1; returns the result and
-/// the offset the read ended at.
-pub(crate) fn read_object(
-    bytes: &[u8],
-    version: Option<u32>,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<V, Stop>,
-) -> (Result<V, Stop>, usize) {
-    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    read_with_classes(bytes, known, 2, version, |reader| {
-        let result = read(reader);
-        (result, reader.p)
-    })
-}
-
-/// The class map with `moNodeName_c` at index 4 and a display class at index 6.
-fn display_known() -> HashMap<u32, Arc<str>> {
-    HashMap::from([
-        (4, Arc::from("moNodeName_c")),
-        (6, Arc::from("moDisplayRadialDim_c")),
-    ])
-}
-
-/// Runs `read` on a reader over `bytes` that holds a display class, at the depth of a display object inside a bend.
-pub(crate) fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, None);
-    reader.depth = 2;
-    read(&mut reader)
-}
-
-/// A display object of the flange: its class tag, the lead (sixteen zero bytes and the marks), the rest of the 151
-/// bytes before the identifier count, a count of `0`, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
-pub(crate) fn flange_display() -> Vec<u8> {
-    let mut bytes = vec![0x06, 0x80];
-    let mut head = vec![0_u8; 151];
-    head[16..25].copy_from_slice(&[0xff, 0xff, 0, 0, 3, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend(head);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 261]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 132]);
-    bytes.extend([0; 4]);
-    bytes
-}
-
-/// The body of a favourite handle up to the block that precedes its flag word, `block` bytes long: 206 bytes, four
-/// empty `CString` values, 92 bytes, two empty values, 12 bytes and an empty value.
-pub(crate) fn favourite_handle_head(block: usize) -> Vec<u8> {
-    let empty = [0xff, 0xfe, 0xff, 0x00];
-    let mut bytes = vec![0_u8; 206];
-    for _ in 0..4 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 92]);
-    bytes.extend(empty);
-    bytes.extend(empty);
-    bytes.extend([0; 12]);
-    bytes.extend(empty);
-    bytes.extend(vec![0_u8; block]);
-    bytes
-}
-
-/// The position after the favourite handle `bytes` of a file of `version`, read with a sketch open when `in_sketch`.
-pub(crate) fn favourite_handle_end_in(
-    bytes: &[u8],
-    version: u32,
-    in_sketch: bool,
-) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, Some(version));
-    reader.depth = 3;
-    if in_sketch {
-        reader.open.push((Arc::from("sgSketch"), 0));
-    }
-    favhandle(&mut reader).map(|_| reader.p)
 }
 
 pub(crate) fn macro_feature_depth_stream() -> Vec<u8> {

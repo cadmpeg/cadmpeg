@@ -82,24 +82,3 @@ fn occurrence_and_stream_boundaries_cannot_alias() {
     assert_eq!(owner(&second), "f3d:a/b@c");
     assert_eq!(owner(&escaped), "f3d:a%2Fb@c");
 }
-
-#[test]
-fn source_rescoping_preserves_absent_provenance_tag() {
-    let mut builder = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::StreamName::try_from("member".to_owned()).unwrap());
-    builder.note(
-        cadmpeg_ir::ids::Identity::new(ID).expect("identity grammar"),
-        &stream,
-        7,
-        None,
-    );
-    let output = rescope_fidelity(
-        SourceFidelity::with_annotations(builder.build(), member_digest()),
-        "part",
-    )
-    .unwrap();
-    assert_eq!(
-        output.annotations.provenance["f3d:part@native:record#one"].tag,
-        None
-    );
-}

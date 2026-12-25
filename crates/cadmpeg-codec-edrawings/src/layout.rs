@@ -34,21 +34,6 @@ pub(crate) mod archive_prefix {
 /// Comment line, `I` record, `B` record, and the `Z` tag. The zlib stream starts at offset 47.
 /// ```
 pub(crate) mod wrapper {
-    /// Record length in bytes. Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 47;
-    /// Offset of `comment` (`bytes[15]`). Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const COMMENT: usize = 0;
-    /// Offset of `info` (`bytes[5]`). Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const INFO: usize = 15;
-    /// Offset of `bounds` (`bytes[26]`). Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const BOUNDS: usize = 20;
-    /// Offset of `body_tag` (`u8`). Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const BODY_TAG: usize = 46;
     /// Stated value of `body_tag` (`u8`). Spec §2.1.
     pub(crate) const BODY_TAG_VALUE: u8 = 90;
 }
@@ -57,9 +42,6 @@ pub(crate) mod wrapper {
 ///
 /// Spec §2.1. Record length 15 B.
 pub(crate) mod wrapper_comment {
-    /// Record length in bytes. Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 15;
     /// Stated value of `prefix` (`bytes[8]`). Spec §2.1.
     pub(crate) const PREFIX_VALUE: [u8; 8] = *b";; HSF V";
 }
@@ -80,9 +62,6 @@ pub(crate) mod wrapper_info {
 ///
 /// Spec §2.1. Record length 26 B.
 pub(crate) mod wrapper_bounds {
-    /// Record length in bytes. Spec §2.1.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 26;
     /// Stated value of `tag` (`u8`). Spec §2.1.
     pub(crate) const TAG_VALUE: u8 = 66;
 }

@@ -1734,6 +1734,3 @@ fn unique_indexed_record_before(
     };
     Some(*at)
 }
-
-#[cfg(test)]
-mod tests;

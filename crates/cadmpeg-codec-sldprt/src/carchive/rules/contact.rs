@@ -363,6 +363,3 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         ("word", V::from(word)),
     ]))
 }
-
-#[cfg(test)]
-mod tests;

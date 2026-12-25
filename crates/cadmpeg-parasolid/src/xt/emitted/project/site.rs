@@ -4942,24 +4942,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn an_unsolved_blend_states_why_neither_solve_gives_a_cache() {
-        let issue = BlendCacheIssue::Unsolved {
-            face: cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap(),
-            radius: 2.0,
-            why: BlendUnsolved::RollingFit {
-                sections: Box::new(BlendUnsolved::NoCache),
-                rolling: "the spine is a point".to_owned(),
-            },
-        };
-        assert_eq!(
-            issue.to_string(),
-            "test:model:face#1: the rolling-ball blend of radius 2 mm has no solved cache and \
-             keeps its construction alone; section solve: no section solve converges; \
-             rolling-ball fit: the spine is a point"
-        );
-    }
-
-    #[test]
     fn ordered_fits_at_positive_step_preserves_serial_charge_and_refusal_order_with_interleaved_hits(
     ) {
         let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));

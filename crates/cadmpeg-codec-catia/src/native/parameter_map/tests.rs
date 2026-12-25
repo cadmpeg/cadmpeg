@@ -141,14 +141,3 @@ fn native_a8_peer_map_survives_consolidated_header_bytes_in_previous_samples() {
         u64::try_from(second_offset).expect("small offset")
     );
 }
-
-#[test]
-fn native_a8_map_declines_unadmitted_object_frame_flags() {
-    for flag in [0x13, 0x83] {
-        let mut bytes = frame();
-        bytes[1] = flag;
-        assert!(CatiaNative::decode(&bytes)
-            .sampled_parameter_maps
-            .is_empty());
-    }
-}

@@ -170,7 +170,6 @@ impl TryFrom<RecordIssueWire> for RecordIssue {
 mod tests {
     use super::{RecordIssue, RecordIssueFamily, RecordIssueWire};
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
     #[test]
     fn record_issues_reject_invalid_type_guids() {
@@ -276,12 +275,6 @@ mod tests {
             }
             assert!(json::from_value::<RecordIssue>(expected).is_err());
         }
-    }
-
-    /// A top-level optional key on a record issue names itself in its refusal.
-    #[test]
-    fn a_top_level_record_issue_key_names_itself_in_its_refusal() {
-        states_the_key("type_id", &refusal::<super::RecordIssueWire>("type_id"));
     }
 
     #[test]

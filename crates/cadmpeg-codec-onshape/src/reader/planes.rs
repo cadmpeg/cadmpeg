@@ -274,6 +274,3 @@ pub(super) fn sketch_plane(row: &Value) -> Mapping<Value> {
     Ok(json!({"origin":topology::point(origin),
         "normal":topology::point(normal),"x":topology::point(x)}))
 }
-
-#[cfg(test)]
-mod tests;

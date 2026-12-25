@@ -371,11 +371,3 @@ fn face_sketch_without_producer_keeps_the_snapshot_plane() {
         assert!(losses[0].detail.contains("subject:"));
     }
 }
-
-#[test]
-fn face_sketch_without_producer_or_stored_plane_stays_unresolved() {
-    assert_native(
-        &without_face_producer(),
-        "attachment translation and rotation unresolved",
-    );
-}

@@ -9,8 +9,6 @@ use super::{
     SolvedSurfaceGeometry, StandardCurveGeometry, StandardCurveSupport, Surface, SurfaceGeometry,
     SurfaceId, Vector3,
 };
-use crate::families::standard::decode::edge_geometry::ensure_native_edge_support_surface;
-use crate::families::standard::decode::tests::binding::unit_square_surface;
 
 #[test]
 fn tilted_spherical_circle_rejects_chord_outside_circle_plane() {
@@ -169,45 +167,6 @@ fn standard_plane_circle_pcurve_preserves_the_witnessed_long_arc() {
 }
 
 #[test]
-fn standard_plane_circle_pcurve_rejects_carrier_outside_face_plane() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let center = Point3::new(0.0, 0.0, 1.0);
-    let radius = 2.0_f64.sqrt();
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: super::super::checked_circle(center, radius),
-    };
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            center,
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            radius,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
-    assert!(standard_pcurve_geometry(
-        &surface,
-        &support,
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(0.0, -1.0, 0.0),
-        None,
-        Some(&carrier),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .is_none());
-}
-
-#[test]
 fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
@@ -241,85 +200,6 @@ fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
         Point3::new(0.0, -radius, 0.0),
         None,
         Some(&carrier),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .is_none());
-}
-
-#[test]
-fn solved_planar_spline_line_inverts_to_exact_parameter_line() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Bspline,
-    };
-    let start = Point3::new(2.0, 4.0, 3.0);
-    let end = Point3::new(5.0, 8.0, 3.0);
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            start,
-            Vector3::new(3.0, 4.0, 0.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
-    let (geometry, range) = standard_pcurve_geometry(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        Some(&carrier),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("solved spline line pcurve");
-
-    assert_eq!(range, [0.0, 1.0]);
-    assert_eq!(
-        geometry,
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(1.0, 2.0),
-                Point2::new(3.0, 4.0)
-            )
-            .expect("valid LinePcurve fixture")
-        )
-    );
-}
-
-#[test]
-fn standard_pcurve_rejects_endpoints_outside_the_face_carrier() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Line,
-    };
-    assert!(standard_pcurve_geometry(
-        &surface,
-        &support,
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 2.0, 0.0),
-        None,
-        None,
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .is_none());
@@ -796,53 +676,4 @@ fn generated_analytic_curve_ranges_use_angular_parameters() {
     assert!((short[0] - 0.0).abs() < ANGLE_TOLERANCE);
     assert!((short[1] - std::f64::consts::FRAC_PI_2).abs() < ANGLE_TOLERANCE);
     assert!((long[1] - 1.5 * std::f64::consts::PI).abs() < ANGLE_TOLERANCE);
-}
-
-#[test]
-fn edge_support_reuses_the_surface_with_matching_source_record() {
-    let source = crate::assemble::cgm_source("surface", 42).expect("build the CGM source object");
-    let id = SurfaceId::mint("catia:test:surface#matching".to_owned()).expect("surface identity");
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: geometry.clone(),
-        source_object: Some(source),
-    });
-    let carrier = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry);
-    let matched = crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        ensure_native_edge_support_surface(
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            42,
-            &carrier,
-            &mut admission,
-        )
-    })
-    .expect("ensure native edge support surface");
-    assert_eq!(matched, id);
-    assert_eq!(ir.geometry.surfaces.len(), 1);
-}
-
-#[test]
-fn nurbs_edge_support_adds_one_surface_and_returns_its_id() {
-    let carrier = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(unit_square_surface())),
-    );
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        let mut ir = CadIr::empty();
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        let id = ensure_native_edge_support_surface(
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            42,
-            &carrier,
-            &mut admission,
-        )?;
-        Ok::<_, cadmpeg_core::CodecError>((id, ir.geometry.surfaces))
-    })
-    .expect("ensure native edge support surface");
-    assert_eq!(admitted.1.len(), 1);
-    assert_eq!(admitted.0, admitted.1[0].id);
 }

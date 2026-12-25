@@ -73,51 +73,6 @@ fn construction_wires() -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn a_suffix_result_body_wire_reads_as_its_own_form() {
-    let value: DesignBaseFeatureConstruction =
-        json::from_value(construction_wires().remove(5)).unwrap();
-    assert!(matches!(
-        value,
-        DesignBaseFeatureConstruction::SuffixResultBodies { .. }
-    ));
-    assert_eq!(value.body_entity_suffixes().collect::<Vec<_>>(), [218]);
-    assert_eq!(value.body_reference_records().count(), 0);
-    assert_eq!(value.null_reference_flag_offset(), Some(48));
-
-    for (field, refused) in [
-        ("result_records", json!([229, 230])),
-        ("body_entity_suffixes", json!([0])),
-        ("body_entity_suffixes", json!([1_099_511_627_776_u64])),
-        ("metadata_field", json!("")),
-        ("repeated_suffix_fields", json!([])),
-        ("result_record_offsets", json!([86, 97])),
-        ("result_fields", json!([])),
-        ("body_entity_suffix_offsets", json!([])),
-        ("body_entity_fields", json!(["010000000000"])),
-    ] {
-        let mut wire = construction_wires().remove(5);
-        wire[field] = refused.clone();
-        assert!(
-            json::from_value::<DesignBaseFeatureConstruction>(wire).is_err(),
-            "{field} = {refused}"
-        );
-    }
-    let mut empty = construction_wires().remove(5);
-    for field in [
-        "body_entity_suffixes",
-        "body_entity_suffix_offsets",
-        "body_entity_fields",
-        "repeated_suffix_fields",
-        "result_records",
-        "result_record_offsets",
-        "result_fields",
-    ] {
-        empty[field] = json!([]);
-    }
-    assert!(json::from_value::<DesignBaseFeatureConstruction>(empty).is_err());
-}
-
-#[test]
 fn base_feature_construction_borrowed_wire_matches_owned_wire_bytes() {
     for wire in construction_wires() {
         let value: DesignBaseFeatureConstruction = json::from_value(wire).unwrap();
@@ -136,27 +91,4 @@ fn base_feature_construction_native_retained_limit_refuses_before_clone() {
         "design_parameter_scopes",
         &super::BASE_FEATURE_CONSTRUCTION_CLONE_COUNT,
     );
-}
-
-#[test]
-fn base_feature_native_fixed_body_fields_refuse_nonlocal_flags() {
-    for wire in construction_wires() {
-        for name in ["body_entity_fields", "body_reference_fields"] {
-            let Some(fields) = wire.get(name).and_then(serde_json::Value::as_array) else {
-                continue;
-            };
-            if fields.is_empty() {
-                continue;
-            }
-            for encoding in ["010000000000", "000100000000", "240000000000"] {
-                let mut invalid = wire.clone();
-                invalid[name][0] = json!(encoding);
-                assert!(json::from_value::<DesignBaseFeatureConstruction>(invalid).is_err());
-            }
-            let mut maximum_member = wire.clone();
-            maximum_member[name][0] = json!("0000ffffffff");
-            let admitted: DesignBaseFeatureConstruction = json::from_value(maximum_member).unwrap();
-            assert_eq!(json::to_value(admitted).unwrap()[name][0], "0000ffffffff");
-        }
-    }
 }

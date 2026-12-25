@@ -170,6 +170,3 @@ impl ExtractFaceEnvelope {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

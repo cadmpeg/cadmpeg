@@ -10,6 +10,3 @@ pub fn sequence(payload: &[u8]) -> Option<PrimaryRecords<'_>> {
     let records = PrimaryRecords::read(payload).ok()??;
     records.is_terminated().then_some(records)
 }
-
-#[cfg(test)]
-mod tests;

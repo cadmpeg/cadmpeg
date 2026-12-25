@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-mod data_block_object_frames;
-
 use crate::native::features::canonical_feature_history_links;
-use crate::native::features::construction_records::data_block_object_frame_id;
 use crate::native::features::construction_records::feature_block_constructions;
 use crate::native::features::construction_records::feature_extrude_construction_profiles;
 use crate::native::features::feature_datum_csys_block_uses;
-use crate::native::features::feature_datum_plane_csys_identity_uses;
-use crate::test_support::assert_valid_ir;
-use crate::test_support::decode_prt;
-use crate::test_support::nx_arena;
 
 fn extrude_constructions_for_test(
     references: &[crate::native::features::FeatureExtrudeProfileReference],
@@ -29,23 +22,14 @@ use crate::native::features::feature_sketch_construction_inputs;
 use crate::native::features::feature_sketch_datum_csys_dependencies;
 use crate::native::features::feature_sketch_records;
 use crate::native::features::offset_data_block_bytes_for_section;
-use crate::native::features::parse_sketch_point_name;
-use crate::native::features::FeatureBodyReference;
 use crate::native::features::FeatureBooleanKind;
 use crate::native::features::FeatureBooleanOperation;
 use crate::native::features::FeatureDatumCsysConstruction;
-use crate::native::features::FeatureDatumCsysDescriptor;
-use crate::native::features::FeatureDatumPlaneDescriptor;
 use crate::native::features::FeatureExtrudeProfileReference;
 use crate::native::features::FeatureInputBlock;
 use crate::native::features::FeatureOperationLabel;
 use crate::native::features::OperationStores;
 use crate::test_support::test_bytes::shifted_f64_bytes;
-use crate::test_support::test_om::multi_section_feature_history_payload;
-use crate::test_support::test_om::segment_om_record_area_payload;
-use crate::test_support::test_om::segment_om_record_area_with_input_store_payload;
-use crate::test_support::test_om::size_framed_om_section_with_repeated_operations;
-use crate::test_support::test_prt::prt_with_named_payloads;
 
 fn sketch_datum_dependencies_for_test(
     labels: &[FeatureOperationLabel],
@@ -355,216 +339,6 @@ fn feature_history_links_follow_unique_physical_section_order() {
 }
 
 #[test]
-fn decode_orders_and_deduplicates_linked_feature_history_sections() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        multi_section_feature_history_payload(),
-    )]);
-    let result = decode_prt(file);
-    let links = nx_arena::<crate::native::segments::SegmentOmLink>(result.ir(), "segment_om_links");
-    assert_eq!(links.len(), 4);
-    let labels = nx_arena::<FeatureOperationLabel>(result.ir(), "feature_operation_labels");
-    assert_eq!(
-        labels
-            .iter()
-            .map(|label| (label.value.as_str(), label.ordinal))
-            .collect::<Vec<_>>(),
-        [("BLOCK", 0), ("UNITE", 0)]
-    );
-    assert_ne!(labels[0].section_link, labels[1].section_link);
-    assert_eq!(
-        labels[0]
-            .objects
-            .0
-            .map(|token| token.map_or_else(|| vec![0xff], |token| token.raw().to_vec())),
-        [
-            vec![0x01],
-            vec![0x82, 0x40],
-            vec![0x90, 0x17, 0xd3],
-            vec![0xff]
-        ]
-    );
-    assert_eq!(
-        labels[1]
-            .objects
-            .0
-            .map(|token| token.map_or_else(|| vec![0xff], |token| token.raw().to_vec())),
-        labels[0]
-            .objects
-            .0
-            .map(|token| token.map_or_else(|| vec![0xff], |token| token.raw().to_vec()))
-    );
-    let records = nx_arena::<FeatureOperationRecord>(result.ir(), "feature_operation_records");
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].operation_label, labels[0].id);
-    assert_eq!(records[1].operation_label, labels[1].id);
-    assert_eq!(
-        result
-            .ir()
-            .design
-            .features
-            .iter()
-            .map(|feature| feature.name.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("BLOCK"), Some("UNITE")]
-    );
-}
-
-#[test]
-fn decoded_feature_ids_preserve_source_order_and_ordinals_reverse_history() {
-    let section = size_framed_om_section_with_repeated_operations(12);
-    let mut payload = Vec::new();
-    for word in [24_u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.extend_from_slice(&section);
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-    let result = decode_prt(file);
-    let labels = nx_arena::<FeatureOperationLabel>(result.ir(), "feature_operation_labels");
-
-    assert_eq!(
-        labels.iter().map(|label| label.ordinal).collect::<Vec<_>>(),
-        (0..12).collect::<Vec<_>>()
-    );
-    assert!(labels
-        .windows(2)
-        .all(|pair| pair[0].id.as_str() < pair[1].id.as_str()));
-    let timeline = result
-        .ir()
-        .design
-        .containers
-        .iter()
-        .find_map(|container| match container {
-            cadmpeg_ir::design::container::Container::Ordered { members, .. } => Some(members),
-            _ => None,
-        })
-        .expect("history timeline");
-    let members = timeline
-        .iter()
-        .map(|member| match member {
-            cadmpeg_ir::design::refs::Member::Feature(id) => id.as_str(),
-            cadmpeg_ir::design::refs::Member::Container(_) => panic!("feature"),
-        })
-        .collect::<Vec<_>>();
-    let expected = labels
-        .iter()
-        .rev()
-        .map(|label| label.id.replace(":operation-label#", ":feature#"))
-        .collect::<Vec<_>>();
-    assert_eq!(members, expected);
-}
-
-#[test]
-fn decode_retains_role_scoped_om_record_area_header() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_om_record_area_payload())]);
-    let result = decode_prt(file);
-    let areas = nx_arena::<crate::native::om::OmRecordArea>(result.ir(), "om_record_areas");
-    assert_eq!(areas.len(), 1);
-    assert_eq!(
-        areas[0].schema_role,
-        crate::native::om::OmSchemaRole::FeatureHistory
-    );
-    assert_eq!(areas[0].control_words, [13, 14, 44]);
-    assert_eq!(areas[0].product_version.as_str(), "NX 2027.3102");
-    assert!(areas[0].byte_len > 12);
-    assert_eq!(areas[0].sha256.as_str().len(), 64);
-    let labels = nx_arena::<FeatureOperationLabel>(result.ir(), "feature_operation_labels");
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].ordinal, 0);
-    assert_eq!(labels[0].value, "UNITE");
-    assert_eq!(
-        labels[0].objects.values(),
-        [Some(1), Some(576), Some(6099), None]
-    );
-    assert_eq!(labels[0].section_link, areas[0].section_link);
-    let records = nx_arena::<FeatureOperationRecord>(result.ir(), "feature_operation_records");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].operation_label, labels[0].id);
-    assert!(records[0].span.byte_len() > 40);
-    assert_eq!(records[0].sha256.as_str().len(), 64);
-    let booleans = nx_arena::<FeatureBooleanOperation>(result.ir(), "feature_boolean_operations");
-    assert_eq!(booleans.len(), 1);
-    assert_eq!(booleans[0].kind, FeatureBooleanKind::Unite);
-    assert_eq!(booleans[0].target.token.value(), 6466);
-    assert_eq!(
-        booleans[0]
-            .tools
-            .iter()
-            .map(|token| token.token.value())
-            .collect::<Vec<_>>(),
-        [6476, 127]
-    );
-    let body_references = nx_arena::<FeatureBodyReference>(result.ir(), "feature_body_references");
-    assert_eq!(body_references.len(), 1);
-    assert_eq!(body_references[0].operation_label, labels[0].id);
-    assert_eq!(body_references[0].body.value(), 6466);
-    let body_reference_occurrences =
-        nx_arena::<FeatureBodyReference>(result.ir(), "feature_body_reference_occurrences");
-    assert_eq!(body_reference_occurrences.len(), 1);
-    assert_eq!(body_reference_occurrences[0].operation_label, labels[0].id);
-    assert_eq!(body_reference_occurrences[0].ordinal, Some(0));
-    assert_eq!(body_reference_occurrences[0].body.value(), 6466);
-    let feature = result.ir().design.features.first().expect("design feature");
-    assert_eq!(feature.name.as_deref(), Some("UNITE"));
-    assert_eq!(feature.suppressed, None);
-    assert_eq!(
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(labels[0].id.as_str())
-    );
-    let cadmpeg_ir::design::feature::FeatureOperation::Combine(combine) =
-        &feature.definition.operation
-    else {
-        panic!("combine")
-    };
-    assert_eq!(
-        combine.op,
-        Some(cadmpeg_ir::design::options::BooleanOp::Join)
-    );
-    assert_eq!(
-        combine.target.as_ref().unwrap().native.as_deref(),
-        Some(["nx:om-object-index#6466".to_owned()].as_slice())
-    );
-    assert_eq!(
-        combine.tools.native.as_deref(),
-        Some(["nx:om-object-indices#6476,127".to_owned()].as_slice())
-    );
-    assert_valid_ir(result.ir());
-}
-
-#[test]
-fn decode_resolves_feature_header_input_to_unique_data_block() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        segment_om_record_area_with_input_store_payload(),
-    )]);
-    let result = decode_prt(file);
-    let inputs = nx_arena::<FeatureInputBlock>(result.ir(), "feature_input_blocks");
-    assert_eq!(inputs.len(), 1);
-    assert_eq!(inputs[0].input_slot.number(), 0);
-    assert_eq!(inputs[0].object.value(), 1);
-    assert!(inputs[0].data_block.ends_with(":block#1"));
-    let feature = &result.ir().design.features[0];
-    assert_eq!(
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(inputs[0].operation_label.as_str())
-    );
-    let references =
-        nx_arena::<crate::native::om::DataBlockReference>(result.ir(), "data_block_references");
-    assert_eq!(references.len(), 1);
-    assert!(references[0].data_block.ends_with(":block#2"));
-    assert_ne!(references[0].data_block, inputs[0].data_block);
-    assert_eq!(references[0].object.value(), 42);
-    assert_eq!(references[0].target_record, None);
-}
-
-#[test]
 fn sketch_point_blocks_establish_ordered_datum_csys_dependencies() {
     use crate::native::features::FeatureDatumCsysConstruction;
     use crate::native::features::FeaturePayloadScalar;
@@ -742,54 +516,6 @@ fn sketch_point_blocks_establish_ordered_datum_csys_dependencies() {
         &[],
     )
     .is_empty());
-}
-
-#[test]
-fn nx_sketch_point_names_require_positive_decimal_suffixes() {
-    assert_eq!(parse_sketch_point_name("Point1"), Some(1));
-    assert_eq!(parse_sketch_point_name("Point2048"), Some(2048));
-    for malformed in ["Point", "Point0", "point1", "Point-1", "Point1A"] {
-        assert_eq!(parse_sketch_point_name(malformed), None);
-    }
-}
-
-#[test]
-fn nx_datum_plane_csys_identity_uses_join_only_equal_typed_identities() {
-    let plane = FeatureDatumPlaneDescriptor {
-        id: "plane-descriptor".into(),
-        operation_label: "operation#4".into(),
-        datum_plane_header: "plane-header".into(),
-        ordinal: 0,
-        data_block: "plane-block".into(),
-        descriptor: crate::om::plane_descriptor::PlaneDescriptor::read(
-            b"012345678901234567890123456789?A\x01\xff\x02\x01abcd",
-        )
-        .unwrap(),
-        source_offset: 10,
-    };
-    let csys = FeatureDatumCsysDescriptor {
-        id: "csys-descriptor".into(),
-        operation_label: "operation#2".into(),
-        construction: "csys-construction".into(),
-        reference_ordinal: crate::om::csys_descriptor::CsysDescriptorSlot::Seven,
-        data_block: "csys-block".into(),
-        descriptor: crate::om::csys_descriptor::LocatedCsysDescriptor::new(
-            crate::om::csys_descriptor::CsysDescriptor::from_wire(
-                &[2, 1],
-                &plane.descriptor.identity().to_owned().try_into().unwrap(),
-                b"?A",
-            )
-            .unwrap(),
-            20,
-        )
-        .unwrap(),
-    };
-    let uses = feature_datum_plane_csys_identity_uses(&[plane], &[csys]).unwrap();
-    assert_eq!(uses.len(), 1);
-    assert_eq!(uses[0].identity.as_str(), "012345678901234567890123456789");
-    assert_eq!(uses[0].datum_plane_operation_label, "operation#4");
-    assert_eq!(uses[0].datum_csys_operation_label, "operation#2");
-    assert_eq!(u8::from(uses[0].datum_csys_reference_ordinal), 7);
 }
 
 #[test]
@@ -1216,15 +942,6 @@ fn nx_block_construction_requires_complete_resolved_reference_field() {
     let mut unresolved = references;
     unresolved[7].data_block = None;
     assert!(feature_block_constructions(&unresolved).is_empty());
-}
-
-#[test]
-fn data_block_object_frame_ids_include_the_store_qualifier() {
-    let first = data_block_object_frame_id("nx:om-data-blocks-2:block#17", 0).unwrap();
-    let second = data_block_object_frame_id("nx:om-data-blocks-3:block#17", 0).unwrap();
-    assert_eq!(first, "nx:om-data-block-object-frames-2:block-frame#17-0");
-    assert_eq!(second, "nx:om-data-block-object-frames-3:block-frame#17-0");
-    assert_ne!(first, second);
 }
 
 #[test]

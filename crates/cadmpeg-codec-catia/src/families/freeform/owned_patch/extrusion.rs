@@ -4,8 +4,6 @@
 use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-#[cfg(test)]
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
@@ -333,31 +331,6 @@ impl DirectExtrusion {
             }
             _ => None,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn planar_nurbs_surface(
-        &self,
-        nurbs: &PcurveNurbs,
-        evaluate_plane: impl Fn([f64; 2]) -> Option<Point3>,
-    ) -> Option<NurbsSurface> {
-        let axis = *self.direction.as_raw();
-        let [v0, v1] = self.v_range;
-        let rows = nurbs
-            .control_points()
-            .iter()
-            .map(|p| {
-                let pt = evaluate_plane([p.get().u, p.get().v])?;
-                Some(vec![pt.translated(axis, v0), pt.translated(axis, v1)])
-            })
-            .collect::<Option<Vec<_>>>()?;
-        NurbsSurface::new(
-            NurbsSurfaceAxis::new(nurbs.degree(), nurbs.knots().clone(), false),
-            NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
-            NurbsPoleGrid::Polynomial { rows },
-            false,
-        )
-        .ok()
     }
 }
 

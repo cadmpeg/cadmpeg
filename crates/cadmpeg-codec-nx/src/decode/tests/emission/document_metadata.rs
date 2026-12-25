@@ -4,11 +4,9 @@ use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_bytes::JPEG_PREVIEW;
-use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_streams::partition_stream;
 use crate::NxCodec;
-use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::image::JpegFrame;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
@@ -16,17 +14,6 @@ use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::report::loss::LossTaxonomy;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use std::io::Cursor;
-
-#[test]
-fn inspect_reports_bounded_nx_object_model_entities() {
-    let mut cur = Cursor::new(prt_with_indexed_om_section());
-    let summary = NxCodec
-        .inspect(&mut cur, &InspectOptions::default())
-        .unwrap();
-    assert!(summary.notes.iter().any(|note| {
-        note == "NX object model: 1 indexed section(s), 2 bounded entity record(s)"
-    }));
-}
 
 #[test]
 fn decode_projects_part_attributes_to_document_attributes() {

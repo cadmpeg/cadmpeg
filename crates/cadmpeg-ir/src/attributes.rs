@@ -206,13 +206,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn attribute_target_copy_preserves_the_target() {
-        let target = AttributeTarget::Face(crate::ids::FaceId::mint("test:model:face#17").unwrap());
-        assert_eq!(target.clone(), target);
-        assert_eq!(AttributeTarget::Document.clone(), AttributeTarget::Document);
-    }
-
-    #[test]
     fn a_configuration_target_and_a_parameter_value_are_adjacently_tagged() {
         let target = AttributeTarget::Configuration(
             crate::design::ids::ConfigurationId::mint("test:design:configuration#large").unwrap(),

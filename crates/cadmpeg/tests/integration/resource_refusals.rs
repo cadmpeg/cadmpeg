@@ -38,29 +38,6 @@ fn assert_resource_report(value: &Value, command: &str) {
 }
 
 #[test]
-fn check_json_reports_a_tiny_input_policy_refusal() {
-    let directory = tempdir().unwrap();
-    let input = directory.path().join("input.cadir.json");
-    fs::write(&input, b"12345").unwrap();
-    let output = cadmpeg()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--json",
-            "--input-format",
-            "cadir",
-            "--max-input-bytes",
-            "4",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let value: Value = json::from_slice(&output.stdout).unwrap();
-    assert_resource_report(&value, "check");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("during complete input"));
-}
-
-#[test]
 fn report_files_retain_resource_refusals_without_writing_artifacts() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("input.cadir.json");

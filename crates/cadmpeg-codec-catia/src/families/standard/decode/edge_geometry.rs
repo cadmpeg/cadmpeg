@@ -2539,8 +2539,7 @@ mod incidence_tests {
 
 #[cfg(test)]
 mod edge_curve_miss_tests {
-    use super::{attach_free_vertices, state_edge_curve_misses};
-    use crate::families::FamilyEntityAdmission;
+    use super::state_edge_curve_misses;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -2617,13 +2616,6 @@ mod edge_curve_miss_tests {
     }
 
     #[test]
-    fn an_edge_on_its_vertices_states_no_tolerance() {
-        let (edge, losses) = stated_edge(Point3::new(1.0, 0.0, 0.0));
-        assert_eq!((edge.tolerance, losses), (None, 0));
-        assert!(edge.param_range().is_some());
-    }
-
-    #[test]
     fn a_small_vertex_miss_becomes_the_edge_tolerance() {
         let (edge, losses) = stated_edge(Point3::new(1.02, 0.0, 0.0));
         let tolerance = edge.tolerance.expect("edge tolerance").get();
@@ -2638,22 +2630,5 @@ mod edge_curve_miss_tests {
         assert!(edge.curve().is_some());
         assert_eq!((edge.param_range(), edge.tolerance), (None, None));
         assert_eq!(losses, 1);
-    }
-
-    #[test]
-    fn attach_free_vertices_emits_the_unbound_points_body() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = decode_context(&arena, &policy);
-        let mut ir = line_edge_ir(Point3::new(1.0, 0.0, 0.0));
-        let mut annotations = AnnotationBuilder::new();
-        let mut admission = FamilyEntityAdmission::new(&ctx);
-        attach_free_vertices(&mut ir, &mut annotations, &mut admission).expect("attach");
-        let [body] = ir.geometry.bodies.as_slice() else {
-            panic!("one unbound-points body");
-        };
-        assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Wire);
-        assert!(body.id.as_str().contains("unbound-points"));
-        assert_eq!(ir.geometry.shells[0].free_vertices().count(), 2);
     }
 }

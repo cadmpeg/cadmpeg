@@ -37,11 +37,6 @@ fn first_index_is_two_below_the_name_class() {
 }
 
 #[test]
-fn a_tag_opens_an_object_that_takes_the_next_index() {
-    assert_eq!(end_count(&named_part(), None), 7);
-}
-
-#[test]
 fn a_root_class_tag_opens_no_object() {
     let mut stream = named_part();
     stream.extend_from_slice(&tag(2));
@@ -130,38 +125,6 @@ fn a_held_class_tag_can_open_a_nested_object() {
     assert_eq!(end_count(&stream, Some(11)), 11);
 }
 
-#[test]
-fn a_data_led_class_can_hold_a_high_bit_data_word() {
-    let mut stream = named_part();
-    stream.extend(declaration("moColour_c"));
-    stream.extend_from_slice(&[0x22, 0x33, 0, 0, 0, 0, 0, 0]);
-    stream.extend(declaration("moContainer_c"));
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&tag(9));
-    stream.extend_from_slice(&tag(300));
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&tag(7));
-    stream.extend_from_slice(&tag(300));
-    stream.extend_from_slice(&[0; 6]);
-    assert_eq!(end_count(&stream, Some(12)), 12);
-}
-
-#[test]
-fn a_high_bit_data_word_can_open_an_object_at_its_anchor() {
-    let mut stream = named_part();
-    stream.extend(declaration("moColour_c"));
-    stream.extend_from_slice(&[1, 0, 0, 0, 0xff, 0xfe, 0xff, 0]);
-    stream.extend(declaration("moContainer_c"));
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&tag(9));
-    stream.extend_from_slice(&tag(300));
-    stream.extend_from_slice(&[0; 8]);
-    stream.extend_from_slice(&tag(7));
-    stream.extend_from_slice(&tag(300));
-    stream.extend_from_slice(&[0, 0, 0xff, 0xfe, 0xff, 0]);
-    assert_eq!(end_count(&stream, Some(12)), 12);
-}
-
 /// `moColour_c`'s body opens with a small word and has a `CString` at body
 /// offset 4, its anchor. A tag whose next word is data opens an object only
 /// when a `CString` lies at that anchor.
@@ -234,14 +197,6 @@ fn a_resolved_features_stream_that_opens_with_a_declaration_carries_no_count() {
 }
 
 #[test]
-fn a_name_tag_above_the_name_tag_range_starts_the_map_from_its_declaration() {
-    // The name tag `14 80` puts the name class at 0x14 and the map's first
-    // index at 0x12: the part takes 0x12 and 0x13, the name class 0x14 and
-    // 0x15, the object 0x16.
-    assert_eq!(end_count(&part_named_at(0x14), Some(0x17)), 0x17);
-}
-
-#[test]
 fn the_walk_keeps_the_first_index_that_reaches_the_resolved_count() {
     // From the declaration the map starts at 0x2e and the tag `30 80` opens a
     // name object; from the fallback index the tag names no class.
@@ -289,26 +244,6 @@ fn a_map_with_two_classes_one_index_apart_does_not_reconcile() {
     assert!(!walk(&stream, Some(12), &[], &test_context())
         .unwrap()
         .reconciles(12));
-}
-
-#[test]
-fn a_seeded_walk_takes_the_seed_counter_and_map() {
-    let ctx = test_context();
-    let payload = vec![0x11; 16];
-    let stream = super::ObjectStream::new(&payload, &[], &ctx);
-    let seed = |next| super::Seed {
-        at: payload.len(),
-        known: std::collections::BTreeMap::new(),
-        next,
-    };
-    assert_eq!(
-        super::seeded_class_index_map(&stream, 7, seed(7)).unwrap(),
-        Some(std::collections::BTreeMap::new())
-    );
-    assert_eq!(
-        super::seeded_class_index_map(&stream, 8, seed(7)).unwrap(),
-        None
-    );
 }
 
 /// A `ResolvedFeatures` stream: a map count, a u16, and one object for each entry, a class

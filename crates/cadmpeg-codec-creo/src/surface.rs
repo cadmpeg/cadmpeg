@@ -3459,13 +3459,6 @@ fn complete_surface_array_bounds_for_rows(
     bounds
 }
 
-/// Discover rows from a DEPDB `Sld_Xsections` surface namespace.
-/// Named prototype rows use boundary type `00`; positional replays use `06`.
-#[cfg(test)]
-pub(crate) fn cross_section_rows(payload: &[u8]) -> Vec<SurfaceRow> {
-    cross_section_rows_with_packed_readings(payload).0
-}
-
 /// Rows of the reading a payload passes over, in one counted `srf_array`
 /// frame or outside every counted frame, that its kept reading lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4939,17 +4932,6 @@ pub(crate) fn parameter_records(
     payload: &[u8],
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
     parameter_records_with_losses(ctx, payload, &mut Vec::new())
-}
-
-/// Decode bounded positional parameter bodies from a DEPDB cross-section
-/// surface namespace.
-#[cfg(test)]
-pub(crate) fn cross_section_parameter_records(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    parameter_records_for_rows(ctx, payload, &cross_section_rows(payload), losses)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -6540,42 +6522,6 @@ pub(crate) fn parameter_records_for_rows_cached(
         records.push(record);
     }
     Ok(records)
-}
-
-/// Decode complete positional surface contour chains from the visible
-/// `srf_array` namespace. Framing a plane body can stop a local-system search
-/// at a work cap; its loss goes to `losses`.
-#[cfg(test)]
-pub(crate) fn contour_records_with_losses(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    contour_records_for_rows(ctx, payload, &rows(payload), losses)
-}
-
-#[cfg(test)]
-pub(crate) fn contour_records(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    contour_records_with_losses(ctx, payload, &mut Vec::new())
-}
-
-#[cfg(test)]
-pub(crate) fn contour_records_for_rows(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    rows: &[SurfaceRow],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    contour_records_for_rows_cached(
-        ctx,
-        &scalar::ScalarCache::from_section_checked(payload),
-        payload,
-        rows,
-        losses,
-    )
 }
 
 pub(crate) fn contour_records_for_rows_cached(
@@ -8737,18 +8683,6 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
     )
 }
 
-#[cfg(test)]
-fn complete_plane_local_system_slots(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<[f64; 12]> {
-    crate::decode::with_service_context(|ctx| {
-        complete_plane_local_system(ctx, body, cache, &mut Vec::new())
-    })
-    .expect("plane local system fits service limits")
-    .map(|(slots, _)| slots.get())
-}
-
 /// What one bounded plane local-system body states.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
@@ -9198,24 +9132,6 @@ pub(crate) fn plane_envelopes_with_losses(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     plane_envelopes_for_rows(ctx, payload, &rows(payload), losses, |_| true)
-}
-
-#[cfg(test)]
-pub(crate) fn plane_envelopes(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_with_losses(ctx, payload, &mut Vec::new())
-}
-
-/// Decode plane envelopes from a DEPDB cross-section namespace.
-#[cfg(test)]
-pub(crate) fn cross_section_plane_envelopes(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_for_rows(ctx, payload, &cross_section_rows(payload), losses, |_| true)
 }
 
 fn copied_plane_envelope_tokens(slots: &ScalarTokenTable<'_>) -> Vec<Vec<u8>> {

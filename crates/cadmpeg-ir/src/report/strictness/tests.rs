@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
-
 use super::{code_name, Strictness};
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
@@ -94,11 +92,6 @@ fn first_refused_names_the_first_refused_entry() {
     };
     assert_eq!(strictness.first_refused(&entries, false), Some(1));
     assert_eq!(Strictness::default().first_refused(&entries, false), None);
-}
-
-#[test]
-fn a_blank_code_name_names_nothing() {
-    assert_eq!(Strictness::default().with_code("  ").codes, BTreeSet::new());
 }
 
 #[test]

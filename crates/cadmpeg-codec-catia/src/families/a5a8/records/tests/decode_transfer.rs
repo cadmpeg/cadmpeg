@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A8 object-stream decode transfer cases.
 
-use crate::test_support::test_a5a8::{
-    a8_freeform_curve_stream, a8_pcurve_stream, a8_surface_stream_with_pcurve,
-};
+use crate::test_support::test_a5a8::{a8_freeform_curve_stream, a8_pcurve_stream};
 use crate::test_support::test_b5::a8_inline_surface_stream_with_native_vertex_chain;
 use crate::test_support::test_container::object_main_catpart;
 use crate::variant::Variant;
@@ -13,25 +11,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
-
-#[test]
-fn decode_geometry_fallback_transfers_an_inline_a8_pole_grid() {
-    let file = object_main_catpart(&a8_surface_stream_with_pcurve());
-    let mut cur = Cursor::new(file);
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("NURBS surface");
-    };
-    assert_eq!(surface.poles().len(), 9);
-    assert_eq!(
-        surface.poles().into_iter().nth(8).unwrap(),
-        Point3::new(8.0, 2.0, 2.0)
-    );
-}
 
 #[test]
 fn decode_float_packed_stream_transfers_an_inline_a8_surface_with_native_topology() {

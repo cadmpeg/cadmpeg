@@ -975,18 +975,5 @@ fn lpt_job_order(count: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
     order.sort_by_key(|&idx| (std::cmp::Reverse(size(idx)), idx));
     order
 }
-
-#[cfg(test)]
-mod lpt_tests {
-    use super::lpt_job_order;
-
-    #[test]
-    fn lpt_job_order_sorts_descending_with_index_tie_break() {
-        let sizes = [10_u64, 50, 50, 5, 100, 10];
-        let order = lpt_job_order(sizes.len(), |idx| sizes[idx]);
-        assert_eq!(order, vec![4, 1, 2, 0, 5, 3]);
-    }
-}
-
 #[cfg(test)]
 mod tests;

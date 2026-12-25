@@ -17,15 +17,6 @@ impl B5FramingControl {
             _ => None,
         }
     }
-
-    #[cfg(test)]
-    /// Native control byte.
-    pub(in crate::families::b5) const fn as_byte(self) -> u8 {
-        match self {
-            Self::Control03 => 0x03,
-            Self::Control05 => 0x05,
-        }
-    }
 }
 
 /// Physical-edge terminal controls.
@@ -65,21 +56,6 @@ impl B5EdgeTerminalControl {
             _ => None,
         }
     }
-
-    #[cfg(test)]
-    /// Native control byte.
-    pub(super) const fn as_byte(self) -> u8 {
-        match self {
-            Self::Control01 => 0x01,
-            Self::Control02 => 0x02,
-            Self::Control21 => 0x21,
-            Self::Control22 => 0x22,
-            Self::Control25 => 0x25,
-            Self::Control26 => 0x26,
-            Self::Control29 => 0x29,
-            Self::Control2A => 0x2a,
-        }
-    }
 }
 
 /// Vertex-incidence terminal controls.
@@ -99,15 +75,6 @@ impl B5VertexIncidenceControl {
             0x00 => Some(Self::Control00),
             0x04 => Some(Self::Control04),
             _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    /// Native control byte.
-    pub(super) const fn as_byte(self) -> u8 {
-        match self {
-            Self::Control00 => 0x00,
-            Self::Control04 => 0x04,
         }
     }
 }

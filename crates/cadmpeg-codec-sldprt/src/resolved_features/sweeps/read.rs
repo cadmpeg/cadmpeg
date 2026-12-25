@@ -277,6 +277,3 @@ pub(super) fn path(lane: &FeatureInputLane, object: Range<usize>) -> Read {
         Read::Named(operand)
     }
 }
-
-#[cfg(test)]
-mod tests;

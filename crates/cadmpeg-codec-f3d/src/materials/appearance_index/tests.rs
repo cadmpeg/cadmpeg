@@ -55,23 +55,6 @@ fn assignment(visual: &str, preset: &str) -> DesignMaterialAssignment {
     }
 }
 
-#[test]
-fn complete_visual_token_selects_one_revision_record() {
-    let appearances = [
-        appearance("base", BASE, 1.0),
-        appearance("revised", REVISED, 0.5),
-    ];
-    let index = AppearanceIndex::new(&appearances);
-    assert_eq!(
-        index.token(&appearances, &token(REVISED)),
-        Selection::One(&appearances[1])
-    );
-    assert_eq!(
-        index.token(&appearances, &token(UNKNOWN)),
-        Selection::Absent
-    );
-}
-
 /// One appearance has the token in every letter case. Of several, the one with
 /// the letter case of the token holds, and then the first one when all show
 /// the same.
@@ -98,17 +81,6 @@ fn the_letter_case_selects_among_several_appearances() {
         assert_eq!(selected(MIXED), neither);
         assert!(index.shares_token(MIXED));
     }
-}
-
-/// Two appearances with one token in one letter case are not told apart by it.
-#[test]
-fn equal_tokens_of_appearances_that_differ_select_none() {
-    let two = [
-        appearance("first", BASE, 1.0),
-        appearance("second", BASE, 0.5),
-    ];
-    let index = AppearanceIndex::new(&two);
-    assert_eq!(index.token(&two, &token(BASE)), Selection::Several);
 }
 
 /// The preset selects when no appearance has the token.

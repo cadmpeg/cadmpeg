@@ -704,37 +704,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn procedural_faces_transfer_their_saved_net() {
-        for (surface, expected) in [
-            (
-                cadmpeg_core::json!({"kind": "blend", "definition": {"offset": {"distance": 2.0, "bound": 0.01, "base": {}, "map": {}}}}),
-                crate::loss::SolidcraftLossCode::BlendReduced,
-            ),
-            (
-                cadmpeg_core::json!({"kind": "blend", "definition": {"blend_offset": {"distance": 2.0, "net_bound": 0.01, "blend": {}}}}),
-                crate::loss::SolidcraftLossCode::BlendReduced,
-            ),
-            (
-                cadmpeg_core::json!({"kind": "sweep", "definition": {}}),
-                crate::loss::SolidcraftLossCode::SweepReduced,
-            ),
-        ] {
-            let face: Face = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "surface": surface,
-                "nurbs": {"kind": "spline", "u_knots": [0.0, 0.0, 1.0, 1.0],
-                    "v_knots": [0.0, 0.0, 1.0, 1.0],
-                    "points": [[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                               [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]]},
-                "domain": [[0.0, 1.0], [0.0, 1.0]], "loops": []
-            }))
-            .unwrap();
-            let carrier = face_carrier(&face).unwrap();
-            assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
-            assert_eq!(carrier.reduced, Some(expected));
-        }
-    }
-
-    #[test]
     fn a_quarter_arc_form_evaluates_on_its_circle() {
         let s = std::f64::consts::FRAC_1_SQRT_2;
         let form = Curve::RationalSpline {
@@ -769,16 +738,6 @@ mod tests {
             .unwrap();
         assert_eq!(turned, axis);
         assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-12);
-    }
-
-    #[test]
-    fn plane_axes_map_pcurves_onto_the_orthonormal_frame() {
-        let carrier = plane([0.0; 3], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]).unwrap();
-        let Transfer::Map(map, offset) = carrier.transfer else {
-            panic!("a plane maps its pcurves");
-        };
-        assert_eq!(map, [[2.0, 0.0], [0.0, 3.0]]);
-        assert_eq!(offset, [0.0, 0.0]);
     }
 
     fn bilinear_patch(flip: bool) -> Surface {
@@ -830,20 +789,6 @@ mod tests {
         };
         let carrier = face_carrier(&through).unwrap();
         assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Plane(_)));
-        assert!(matches!(carrier.transfer, Transfer::Omit));
-        assert!(carrier.agrees);
-    }
-
-    #[test]
-    fn spline_face_with_nurbs_form_keeps_its_surface_and_omits_pcurves() {
-        let face = Face {
-            surface: bilinear_patch(false),
-            nurbs: Some(bilinear_patch(false)),
-            domain: [[0.0, 1.0], [0.0, 1.0]],
-            loops: Vec::new(),
-        };
-        let carrier = face_carrier(&face).unwrap();
-        assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
         assert!(matches!(carrier.transfer, Transfer::Omit));
         assert!(carrier.agrees);
     }

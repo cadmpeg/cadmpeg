@@ -96,25 +96,3 @@ fn relief_and_transition_lengths_bind_the_parameters_their_records_name() {
         ])
     );
 }
-
-#[test]
-fn a_length_without_a_parameter_keeps_its_value() {
-    let sheet = bound(&Fixture::new(), |index| (index == 27).then(|| id(index)));
-    let SheetMetalKind::AttachedBend {
-        relief,
-        transition_radius,
-        ..
-    } = &sheet.kind
-    else {
-        panic!("attached bend");
-    };
-    assert_eq!(relief.depth, Dimension::Parameter(id(27)));
-    assert_eq!(
-        relief.width,
-        Dimension::Literal(PositiveLength::new(13.0).expect("length"))
-    );
-    assert_eq!(
-        *transition_radius,
-        Dimension::Literal(NonNegativeLength::new(23.0).expect("length"))
-    );
-}

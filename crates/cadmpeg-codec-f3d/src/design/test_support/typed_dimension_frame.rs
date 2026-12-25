@@ -15,7 +15,7 @@ use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
 use crate::test_support::zip_fixture::manifest_archive;
-use crate::test_support::{indexed_header, lp_ascii, lp_utf16, typed_local_reference};
+use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
 use cadmpeg_ir::math::Point2;
 
 pub(crate) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -52,7 +52,6 @@ pub(crate) const SECOND: u32 = 194;
 pub(crate) const UNDECODED_POINT: u32 = 196;
 /// The payload offset of a companion whose timestamp is at offset 0.
 pub(crate) const PAYLOAD: usize = 16;
-pub(crate) const GENESIS: u64 = 0x0123_4567;
 
 /// The dimension kind of the frame and of its parameter.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,10 +78,6 @@ impl Kind {
 pub(crate) enum Properties {
     /// The byte `0` alone.
     Absent,
-    /// `u8 1` and the count `0`.
-    Empty,
-    /// `u8 1`, the count `1`, and the `EntityGenesis` entry.
-    Genesis,
 }
 
 /// One typed-reference Linear Dimension frame between the two points, and the
@@ -215,17 +210,6 @@ impl Frame {
         }
         match self.properties {
             Properties::Absent => bytes.push(0),
-            Properties::Empty => {
-                bytes.push(1);
-                bytes.extend_from_slice(&0u32.to_le_bytes());
-            }
-            Properties::Genesis => {
-                bytes.push(1);
-                bytes.extend_from_slice(&1u32.to_le_bytes());
-                lp_ascii(&mut bytes, "EntityGenesis");
-                lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-                bytes.extend_from_slice(&GENESIS.to_le_bytes());
-            }
         }
         bytes.extend_from_slice(&annotation(self.kind));
         self.reference(&mut bytes, self.owner, self.owner_type);
@@ -414,10 +398,6 @@ impl Frame {
             design_dimension_annotation_frames: self.decode(),
             ..Default::default()
         }
-    }
-
-    pub(crate) fn is_refused(&self) -> bool {
-        self.decode().is_empty()
     }
 }
 

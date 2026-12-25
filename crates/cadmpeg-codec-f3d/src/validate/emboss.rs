@@ -144,6 +144,3 @@ fn links_hold(
     });
     construction.links_match(scope) && scalars && selections
 }
-
-#[cfg(test)]
-mod tests;

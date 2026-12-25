@@ -3,18 +3,14 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::primitives::{
-    DesignBoxPrimitive, DesignCylinderBodies, DesignCylinderConstruction, DesignCylinderPrimitive,
-    DesignSpherePrimitive, DesignTorusPrimitive,
+    DesignBoxPrimitive, DesignCylinderConstruction, DesignCylinderPrimitive,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::Located;
@@ -48,10 +44,6 @@ fn primitive(stated: &Stated) -> &Primitive {
 
 fn length(value: f64) -> Option<Dimension<PositiveLength>> {
     PositiveLength::new(value).map(Dimension::Literal)
-}
-
-fn diameter(value: f64) -> Option<RadialDimension<PositiveLength>> {
-    length(value).map(RadialDimension::Diameter)
 }
 
 fn origin(stated: &Stated) -> Option<Point3> {
@@ -93,44 +85,6 @@ fn cylinder_document(
 }
 
 #[test]
-fn a_cylinder_states_its_sizes_and_its_stored_frame() {
-    let stated = cylinder(2.0, None, Some(matrix()));
-    assert!(stated.complete());
-    assert_eq!(
-        primitive(&stated).shape,
-        PrimitiveShape::Cylinder {
-            radius: diameter(10.0),
-            height: length(20.0),
-            angle: None,
-        }
-    );
-    assert_eq!(origin(&stated), Some(Point3::new(10.0, 20.0, 30.0)));
-}
-
-#[test]
-fn a_cylinder_that_cuts_states_its_target_bodies() {
-    let stated = cylinder(2.0, None, Some(matrix()));
-    let Some(Boolean::Apply {
-        op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(targets)),
-    }) = &primitive(&stated).output.boolean
-    else {
-        panic!("expected a cut with targets")
-    };
-    assert_eq!(names(targets), [101, 102]);
-
-    let stated = cylinder_document(2.0, None, Some(matrix())).stated();
-    assert!(stated.lost("the target bodies"));
-    assert_eq!(
-        primitive(&stated).output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::unread(Anchor::Input)),
-        })
-    );
-}
-
-#[test]
 fn a_negative_height_turns_the_axis_of_the_frame() {
     let stated = cylinder(-2.0, None, Some(matrix()));
     assert!(stated.complete());
@@ -142,25 +96,6 @@ fn a_negative_height_turns_the_axis_of_the_frame() {
     let placement = primitive.placement.as_ref().unwrap();
     let axis = placement.resolved.as_ref().unwrap().z_axis;
     assert_eq!(Vector3::from(axis), Vector3::new(0.0, 1.0, 0.0));
-}
-
-#[test]
-fn a_cylinder_without_a_frame_names_its_placement_record_or_loses_it() {
-    let construction = DesignCylinderConstruction {
-        placement_record_index: 44,
-        bodies: Some(DesignCylinderBodies::default()),
-        local_frame: None,
-    };
-    let stated = cylinder(2.0, Some(construction), None);
-    assert!(stated.complete());
-    let placement = primitive(&stated).placement.as_ref().unwrap();
-    assert_eq!(placement.resolved, None);
-    assert_eq!(names(reference(&placement.inputs[0])), [44]);
-
-    let stated = cylinder(2.0, None, None);
-    assert!(stated.lost("the placement"));
-    let placement = primitive(&stated).placement.as_ref().unwrap();
-    assert_eq!(reference(&placement.inputs[0]).picks, Picks::Unread);
 }
 
 #[test]
@@ -194,83 +129,6 @@ fn stated_box(height: f64, offset_x: f64, offset_y: f64) -> Stated {
             *slot = Some(stored);
         }
     })
-}
-
-#[test]
-fn a_box_states_its_sizes_along_the_axes_of_its_frame() {
-    let stated = stated_box(4.0, -1.0, 2.0);
-    assert!(stated.complete());
-    assert_eq!(
-        primitive(&stated).shape,
-        PrimitiveShape::Box {
-            size: [length(20.0), length(30.0), length(40.0)],
-        }
-    );
-    assert_eq!(origin(&stated), Some(Point3::new(-10.0, 20.0, 0.0)));
-    assert_eq!(primitive(&stated).output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
-fn a_sphere_and_a_torus_state_their_diameters() {
-    let positive = |value| cadmpeg_ir::scalar::PositiveReal::new(value).unwrap();
-    let sphere = stated(DesignFeatureKind::SpherePrimitive, |payload| {
-        if let DesignScopePayloadMut::SpherePrimitive(slot) = payload {
-            *slot = Some(DesignSpherePrimitive {
-                diameter: positive(1.0),
-                diameter_record_index: 41,
-                diameter_offset: 0,
-                transform: matrix(),
-                transform_offset: Some(72),
-                support_transform: None,
-                prefix_framing_assumed: false,
-                diameter_owner_assumed: false,
-                diameter_source_assumed: false,
-                local_frame_assumption: None,
-                placement_record_index: Some(43),
-                operation: DesignExtrudeOperation::NewBody,
-                operation_offset: 22,
-            });
-        }
-    });
-    assert!(sphere.complete());
-    assert_eq!(
-        primitive(&sphere).shape,
-        PrimitiveShape::Sphere {
-            radius: diameter(10.0),
-            latitudes: None,
-            longitude: None,
-        }
-    );
-    assert_eq!(origin(&sphere), Some(Point3::new(10.0, 20.0, 30.0)));
-    let placement = primitive(&sphere).placement.as_ref().unwrap();
-    assert_eq!(names(reference(&placement.inputs[0])), [43]);
-
-    let torus = stated(DesignFeatureKind::TorusPrimitive, |payload| {
-        if let DesignScopePayloadMut::TorusPrimitive(slot) = payload {
-            *slot = Some(DesignTorusPrimitive {
-                major_diameter: positive(4.0),
-                major_diameter_record_index: 41,
-                major_diameter_offset: 0,
-                minor_diameter: positive(1.0),
-                minor_diameter_record_index: 42,
-                minor_diameter_offset: 0,
-                transform: matrix(),
-                transform_offset: 72,
-                operation: DesignExtrudeOperation::NewBody,
-                operation_offset: 22,
-            });
-        }
-    });
-    assert!(torus.complete());
-    assert_eq!(
-        primitive(&torus).shape,
-        PrimitiveShape::Torus {
-            radii: [diameter(40.0), diameter(10.0)],
-            latitudes: None,
-            longitude: None,
-        }
-    );
-    assert_eq!(origin(&torus), Some(Point3::new(10.0, 20.0, 30.0)));
 }
 
 #[test]

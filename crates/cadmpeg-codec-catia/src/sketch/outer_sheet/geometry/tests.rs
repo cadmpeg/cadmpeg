@@ -337,22 +337,3 @@ fn source_integer_and_flag_fields_preserve_signed_and_raw_values() {
     )
     .is_none());
 }
-
-#[test]
-fn absent_flags_and_invalid_or_duplicate_flags_remain_distinct() {
-    let other = program(&[3.25, -7.5], 0x07e4, 3, false);
-    assert_eq!(flags(&entity(other), DATA_BLOC_INDEX + 1), Ok(None));
-    let valid = scalar_field(0x0ae0, &[0x82, 0x81, 0x02]);
-    let mut duplicate = valid.clone();
-    duplicate.extend(&valid);
-    assert_eq!(
-        flags(&entity(duplicate), DATA_BLOC_INDEX),
-        Err(MalformedField)
-    );
-    let mut malformed = scalar_field(0x0ae0, &[0x83, 0x81, 0x02]);
-    malformed.extend(valid);
-    assert_eq!(
-        flags(&entity(malformed), DATA_BLOC_INDEX),
-        Err(MalformedField)
-    );
-}

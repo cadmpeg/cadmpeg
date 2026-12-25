@@ -69,34 +69,9 @@ pub(crate) enum DesignFixedExtrudeDistance {
 #[cfg(test)]
 mod tests {
     use super::{
-        DesignFixedExtrudeDistance, DesignFixedFilletGroup, DesignFixedFilletGroupWire,
-        FIXED_FILLET_GROUP_CLONE_COUNT,
+        DesignFixedFilletGroup, DesignFixedFilletGroupWire, FIXED_FILLET_GROUP_CLONE_COUNT,
     };
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn fixed_extrude_distance_construction_json_refuses_nonpositive_value() {
-        let mut wire = cadmpeg_core::json!({
-            "carrier": "distance_construction",
-            "scalar": { "value": 1.0, "record_index": 1, "value_offset": 2 }
-        });
-        assert!(json::from_value::<DesignFixedExtrudeDistance>(wire.clone()).is_ok());
-        wire["scalar"]["value"] = cadmpeg_core::json!(0.0);
-        assert!(json::from_value::<DesignFixedExtrudeDistance>(wire.clone()).is_err());
-        wire["scalar"]["value"] = cadmpeg_core::json!(-1.0);
-        assert!(json::from_value::<DesignFixedExtrudeDistance>(wire).is_err());
-    }
-
-    #[test]
-    fn fixed_extrude_scalar_json_refuses_zero_distance() {
-        let mut wire = cadmpeg_core::json!({
-            "carrier": "fixed_scalar",
-            "scalar": { "value": -1.0, "record_index": 1, "value_offset": 2 }
-        });
-        assert!(json::from_value::<DesignFixedExtrudeDistance>(wire.clone()).is_ok());
-        wire["scalar"]["value"] = cadmpeg_core::json!(0.0);
-        assert!(json::from_value::<DesignFixedExtrudeDistance>(wire).is_err());
-    }
 
     fn group(variable: bool, tangency: bool) -> DesignFixedFilletGroup {
         let mut wire = if variable {

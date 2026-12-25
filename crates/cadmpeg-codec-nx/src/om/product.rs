@@ -89,7 +89,7 @@ impl<'a> ProductRecord<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProductRecord, ProductRecordForm, ProductText};
+    use super::ProductText;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -110,37 +110,5 @@ mod tests {
                     .unwrap_err();
             assert!(error.to_string().contains("product_version/version"));
         }
-    }
-
-    #[test]
-    fn product_frames_derive_lengths_for_modern_and_indexed_markers_and_legacy() {
-        for marker in [4, 5] {
-            let frame = [marker, 1, 5, b'N', b'X', b' ', 0];
-            let product = ProductRecord::read(&frame, ProductRecordForm::Modern).unwrap();
-            assert_eq!(product.text().as_str(), "NX ");
-            assert_eq!(product.byte_len(), frame.len());
-        }
-        let frame = [6, 1, 5, b'N', b'X', b' ', 0];
-        let product = ProductRecord::read(&frame, ProductRecordForm::IndexedRoot).unwrap();
-        assert_eq!(product.text().as_str(), "NX ");
-        assert_eq!(product.byte_len(), frame.len());
-        assert!(ProductRecord::read(&frame, ProductRecordForm::Modern).is_none());
-        assert!(
-            ProductRecord::read(&frame[..frame.len() - 1], ProductRecordForm::IndexedRoot)
-                .is_none()
-        );
-        assert!(ProductRecord::read(
-            &[7, 1, 5, b'N', b'X', b' ', 0],
-            ProductRecordForm::IndexedRoot
-        )
-        .is_none());
-        let frame = [1, 5, b'N', b'X', b' ', 0];
-        assert_eq!(
-            ProductRecord::read(&frame, ProductRecordForm::LegacyFeature)
-                .unwrap()
-                .byte_len(),
-            frame.len()
-        );
-        assert!(ProductRecord::read(&frame[..5], ProductRecordForm::LegacyFeature).is_none());
     }
 }

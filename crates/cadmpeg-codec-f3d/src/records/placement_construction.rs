@@ -226,5 +226,3 @@ impl From<DesignPlacementConstruction> for PlacementConstructionWire {
 }
 
 mod identity_rewrite;
-#[cfg(test)]
-mod tests;

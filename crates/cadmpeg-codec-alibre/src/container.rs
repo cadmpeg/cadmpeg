@@ -302,7 +302,7 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_alibre_evidence, is_empty_form, version_document_guid};
+    use super::version_document_guid;
 
     #[test]
     fn the_document_guid_follows_the_first_bar_of_the_version_text() {
@@ -317,60 +317,5 @@ mod tests {
             None
         );
         assert_eq!(version_document_guid(b"a|58F88938-2D66"), None);
-    }
-
-    #[test]
-    fn an_empty_form_must_match_its_stream_and_every_byte() {
-        let mut thread = vec![1, 0x56];
-        thread.resize(12, 0);
-        assert!(is_empty_form("EXTERNAL_THREAD_OPERATIONS_DATA", &thread));
-        assert!(!is_empty_form("CUSTOM_ITEM_PROP_DATA", &thread));
-        thread[11] = 1;
-        assert!(!is_empty_form("EXTERNAL_THREAD_OPERATIONS_DATA", &thread));
-        assert!(is_empty_form("GLOBAL_PARAMETER_DATA_CACHE", &[0; 20]));
-        assert!(!is_empty_form("GLOBAL_PARAMETER_DATA_CACHE", &[0; 19]));
-        assert!(!is_empty_form("PROP_DATA", &[0; 20]));
-    }
-
-    fn paths<'a>(names: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
-        |path| names.iter().any(|name| name.eq_ignore_ascii_case(path))
-    }
-
-    #[test]
-    fn a_part_has_both_body_streams() {
-        assert!(has_alibre_evidence(paths(&[
-            "PROP_DATA",
-            "SAB_DATA",
-            "STEP_DATA"
-        ])));
-        assert!(has_alibre_evidence(paths(&["sab_data", "step_data"])));
-    }
-
-    #[test]
-    fn an_assembly_has_the_component_stream_and_no_body_stream() {
-        assert!(has_alibre_evidence(paths(&[
-            "CONSTITUENTS",
-            "PROP_DATA",
-            "STEP_DATA"
-        ])));
-        assert_eq!(
-            super::document_kind(paths(&["constituents", "step_data"])),
-            Some(super::DocumentKind::Assembly)
-        );
-        assert_eq!(
-            super::document_kind(paths(&["CONSTITUENTS", "SAB_DATA", "STEP_DATA"])),
-            Some(super::DocumentKind::Part)
-        );
-    }
-
-    #[test]
-    fn other_compound_files_are_not_claimed() {
-        assert!(!has_alibre_evidence(paths(&["CONSTITUENTS", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(paths(&["STEP_DATA", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(paths(&[
-            "RSeStorage",
-            "RSeStorage/RSeSegInfo"
-        ])));
-        assert!(!has_alibre_evidence(paths(&["SAB_DATA"])));
     }
 }

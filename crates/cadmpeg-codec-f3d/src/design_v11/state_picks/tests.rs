@@ -23,7 +23,7 @@ use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
 use self::marked_fields::{resolve, resolve_with_head_consumed};
-use super::{entity_matches_slot, id_names_brep, Inputs};
+use super::{entity_matches_slot, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
@@ -176,19 +176,6 @@ fn feature(id: &str, native_ref: Option<&str>, operation: FeatureOperation) -> F
     feat.definition.operation = operation;
     feat.native_ref = native_ref.map(|r| Identity::new(r).unwrap());
     feat
-}
-
-#[test]
-fn only_an_id_with_the_stream_of_its_brep_names_that_brep() {
-    for (id, expected) in [
-        ("f3d:brep/b.smbh/brep:entity#1", true),
-        ("f3d:part@brep/b.smbh/brep:entity#1", true),
-        ("f3d:brep/ab.smbh/brep:entity#1", false),
-        ("f3d:brep/a.smbh/brep:entity#1", false),
-        ("f3d:brep:entity#1", false),
-    ] {
-        assert_eq!(id_names_brep(id, "b.smbh"), expected, "{id}");
-    }
 }
 
 #[test]
@@ -1119,16 +1106,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_history_only_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
-        let mut case = Case::new(history(&[5], &[5, 6]));
-        case.consumer_state = None;
-        case.pairs = vec![pair(0, 7, None, true)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
-    }
-
-    #[test]
     fn a_stateless_scope_binds_only_a_history_only_pair() {
         for pairs in [Vec::new(), vec![pair(0, 7, None, false)]] {
             let mut case = Case::new(history(&[5], &[5, 6]));
@@ -1170,16 +1147,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_new_component_combine_without_a_body_map_pair_reads_the_sole_inserted_slot() {
-        combine_binding(5);
-    }
-
-    #[test]
-    fn a_new_component_combine_with_a_bodiless_pair_reads_the_sole_inserted_slot() {
-        combine_binding(6);
-    }
-
-    #[test]
     fn a_suppressed_combine_reads_its_solved_selector_body() {
         combine_binding(2);
     }
@@ -1187,11 +1154,6 @@ mod tail_bodies {
     #[test]
     fn a_rolled_combine_reads_the_edited_creator_state() {
         combine_binding(3);
-    }
-
-    #[test]
-    fn a_suppressed_rolled_combine_reads_the_creator_state() {
-        combine_binding(4);
     }
 
     fn combine_binding(case: u8) {

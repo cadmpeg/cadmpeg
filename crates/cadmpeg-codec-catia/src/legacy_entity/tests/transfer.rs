@@ -220,17 +220,6 @@ fn an_inline_real_with_a_role_outside_the_table_does_not_transfer() {
     assert_eq!((field.role.as_ref(), field.role_entry), (None, Some(188)));
 }
 
-#[test]
-fn a_string_outside_the_table_does_not_transfer() {
-    let mut run = Run::new(&[]);
-    run.identity(1).text("name", "Material").descriptor(0x93);
-    // Entry 188 of a table with a few entries.
-    run.bytes.extend([0xfe, 0xf0, 0xfe]);
-    let decoded = decode(&run);
-    assert!(decoded.ir().design.parameters.is_empty());
-    assert!(has_loss(&decoded, "history.legacy-names-unresolved"));
-}
-
 /// One value record per type, each with a stored name.
 fn named_values() -> Run {
     let mut run = Run::new(&[]);

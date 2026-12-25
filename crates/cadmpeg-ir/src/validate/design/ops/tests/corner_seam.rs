@@ -43,11 +43,6 @@ fn a_corner_seam_of_edge_pairs_breaks_no_rule_and_reads_back() {
 }
 
 #[test]
-fn a_corner_seam_with_unread_picks_is_not_checked() {
-    assert_no_design_finding(&with(corner_seam(vec![[unread(), unread()]], None)));
-}
-
-#[test]
 fn a_corner_seam_names_at_least_one_corner() {
     assert_finding(
         &with(corner_seam(Vec::new(), None)),

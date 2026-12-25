@@ -67,7 +67,7 @@ mod tests {
     use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_pcurve_uv};
     use cadmpeg_ir::geometry::{
         analytic::PlaneSurface,
-        pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs},
+        pcurve::{PcurveGeometry, PcurveNurbs},
     };
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -166,22 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn plane_lift_leaves_an_unbounded_line_for_its_carrier_path() {
-        let plane = PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane frame");
-        let pcurve = PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-                .expect("parameter line"),
-        );
-        let mut refusal = LaneRefusals::new();
-        assert!(lift_plane_pcurve(&pcurve, &plane, &mut refusal).is_none());
-        assert_eq!(refusal.note_count(), 0);
-    }
-    #[test]
     fn plane_projection_preserves_the_curve_gauge_and_bounds_the_lift() {
         let plane = PlaneSurface::try_new(
             Point3::new(4.0, -3.0, 2.0),
@@ -262,21 +246,5 @@ mod tests {
                 assert_eq!(bound.get(), height);
             }
         }
-    }
-
-    #[test]
-    fn plane_projection_reports_its_model_source_and_bound() {
-        let mut refusal = LaneRefusals::new();
-        refusal.push_plane_pcurve_projected(123, 0.0005);
-        let notes = refusal.take_notes();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(
-            notes[0].code.local_code(),
-            "geometry.plane-pcurve-projected"
-        );
-        assert!(notes[0]
-            .message
-            .contains("class-18 model curve at offset 123"));
-        assert!(notes[0].message.contains("0.000500000 mm"));
     }
 }

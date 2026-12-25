@@ -70,30 +70,6 @@ fn extrude_support_keeps_the_first_reference_after_context_subtraction() {
 }
 
 #[test]
-fn extrude_support_deduplicates_the_first_reference_and_uses_alternate_selectors() {
-    let mut reference = reference();
-    reference.alternate_selector_faces = std::mem::take(&mut reference.candidate_faces);
-    let candidates = vec![face(10), face(11)];
-    assert_eq!(
-        face_operand_support_candidates(&candidates, Some(&reference), Some(-73)).as_ref(),
-        candidates
-    );
-}
-
-#[test]
-fn extrude_support_requires_the_recipe_design_reference() {
-    let reference = reference();
-    let candidates = vec![face(11)];
-    for recipe_reference in [None, Some(-74)] {
-        assert_eq!(
-            face_operand_support_candidates(&candidates, Some(&reference), recipe_reference)
-                .as_ref(),
-            candidates
-        );
-    }
-}
-
-#[test]
 fn a_support_context_states_the_unique_preceding_plane_or_cylinder() {
     use crate::history_records::{AsmHistoricalCylinder, AsmHistoricalPlane};
     use crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry;

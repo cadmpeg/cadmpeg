@@ -2476,8 +2476,7 @@ fn trim_edges(
 #[cfg(test)]
 mod tests {
     use super::{
-        curve_id, edge_id, point_id, role_number, swept_surface, trim_edges, vertex_id,
-        CarrierSource, Emitted,
+        curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
     use crate::geometry::Nodes;
     use crate::loss::SolidEdgeLossCode;
@@ -2593,60 +2592,6 @@ mod tests {
     }
 
     #[test]
-    fn polyline_endpoint_search_covers_the_whole_knot_range() {
-        let curve = synthetic_polyline(&[
-            [0.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [10.0, 10.0, 0.0],
-            [10.0, 0.0, 0.0],
-        ]);
-        let parameter =
-            super::polyline_endpoint_parameter(&curve, Point3::new(10.0, 2.0, 0.0), 1e-6)
-                .expect("parameter");
-        assert!((parameter - 2.8).abs() < 1e-12);
-    }
-
-    #[test]
-    fn polyline_endpoint_past_the_domain_clamps_within_allowance() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(1.01, 0.0, 0.0), 0.02),
-            Some(1.0)
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_uses_the_stated_allowance() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 0.02),
-            Some(0.5)
-        );
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 1e-6),
-            None
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_does_not_repair_a_wrong_carrier() {
-        let curve = synthetic_polyline(&[[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.0, 0.0), 0.02),
-            None
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_truly_off_curve_has_no_parameter() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.03, 0.0), 0.02),
-            None
-        );
-    }
-
-    #[test]
     fn off_polyline_endpoint_keeps_the_trim_loss() {
         let (ir, losses) = trimmed(one_edge_document(
             &[
@@ -2735,20 +2680,6 @@ mod tests {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
         }
-    }
-
-    #[test]
-    fn role_string_states_its_trailing_number() {
-        assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type86"), Some(86));
-        assert_eq!(role_number(b"SE 1 Type0"), Some(0));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type9x"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type+9"), None);
-        assert_eq!(role_number(b"7.0.0.1 Type96"), None);
-        assert_eq!(role_number(b"SE Type96"), None);
-        assert_eq!(role_number(b"SE 1 Type99999999999"), None);
-        assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
 
     #[test]

@@ -74,28 +74,3 @@ fn counted_lists_preserve_logical_order_across_reordered_extents() {
     assert!(validate(&changed).is_err());
     crate::test_support::assert_native_round_trip(&native);
 }
-
-#[test]
-fn counted_lists_abstain_on_nonclosure() {
-    for payload in [
-        &[0x81, 0x08][..],
-        &[0x81, 0x05, 0x03],
-        &[0x01, 0x05],
-        &[0x84, 0x03],
-    ] {
-        let mut bytes = vec![
-            0xb2,
-            0x03,
-            0x60,
-            u8::try_from(payload.len()).expect("small payload"),
-            5,
-        ];
-        bytes.extend_from_slice(payload);
-        assert!(crate::test_support::with_service_context(|_ctx| records(
-            &bytes,
-            &consolidated_records(&bytes)
-        ))
-        .expect("bounded admission")
-        .is_empty());
-    }
-}

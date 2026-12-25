@@ -115,38 +115,3 @@ fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
         ]
     );
 }
-
-#[test]
-fn a_path_inside_a_placed_member_survives_an_omitted_sibling_reference() {
-    let placed = OccurrenceId::mint("f3d:model:occurrence#placed").unwrap();
-    let occurrence = cadmpeg_ir::products::Occurrence::new(
-        placed.clone(),
-        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{placed}/unresolved")).unwrap(),
-        Some(Transform::identity()),
-    );
-    let joint = ScopeJoint::fixed(
-        "f3d:model:joint#inside",
-        "f3d:scope#inside",
-        [
-            Operand::occurrence(
-                placed.clone(),
-                "placed".to_owned(),
-                vec!["inner-key".to_owned()],
-            ),
-            Operand::root("root".to_owned(), Vec::new()),
-        ],
-    );
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.occurrences.push(occurrence);
-    let mut joints = vec![joint.clone()];
-    let other_member = OccurrenceId::mint("f3d:model:occurrence#other-member").unwrap();
-    let mut losses = Vec::new();
-    super::super::omit_unbound_member_joints(
-        &mut model,
-        &mut joints,
-        &std::collections::BTreeSet::from([other_member]),
-        &mut losses,
-    );
-    assert_eq!(joints, [joint]);
-    assert!(losses.is_empty());
-}

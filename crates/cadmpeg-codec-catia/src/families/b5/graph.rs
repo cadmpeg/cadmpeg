@@ -1961,22 +1961,6 @@ fn surface_alias_carrier_id(
     })
 }
 
-#[cfg(test)]
-fn surface_alias_carrier(
-    object_id: u32,
-    by_id: &HashMap<u32, &B5Record>,
-    surfaces: &BTreeMap<u32, B5Surface>,
-) -> Result<Option<B5Surface>, CodecError> {
-    let Some(target) = surface_alias_carrier_id(object_id, by_id, &mut HashMap::new()) else {
-        return Ok(None);
-    };
-    surfaces
-        .get(&target)
-        .filter(|surface| !unresolved_surface_candidate(surface))
-        .map(copy_surface)
-        .transpose()
-}
-
 fn object_stream_pcurve_candidate(
     ctx: &DecodeContext<'_>,
     jet: &crate::families::a5a8::records::A8Pcurve,
@@ -2001,18 +1985,6 @@ fn object_stream_pcurve_candidate(
         class_21_suffix_scalar: None,
         lifted_endpoints: None,
     }))
-}
-
-/// Return the ordered pcurve pair owned by each requested native edge's
-/// class-`23` curve-support wrapper.
-#[must_use]
-#[cfg(test)]
-fn edge_support_pcurve_references(
-    bytes: &[u8],
-    edge_ids: &HashSet<u32>,
-) -> BTreeMap<u32, [u32; 2]> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    edge_support_pcurve_references_from_frames(bytes, edge_ids, &frames)
 }
 
 pub(in crate::families) fn edge_support_pcurve_references_from_frames(
@@ -2170,17 +2142,6 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         ));
     }
     Ok(surfaces)
-}
-
-/// Resolve the unique length-closed geometry construction frames independently
-/// of the dominant topology run.
-#[cfg(test)]
-fn targeted_geometry_graph(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-) -> Result<Option<B5Graph>, CodecError> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    targeted_geometry_graph_from_frames(ctx, bytes, &frames, &mut crate::nurbs::LaneRefusals::new())
 }
 
 pub(in crate::families) fn targeted_geometry_graph_from_frames(
@@ -2531,23 +2492,6 @@ enum IncidenceLift {
     Point(FinitePoint3),
     NoCarrier,
     Failed,
-}
-
-/// Evaluate one class-`06` curve/parameter pair at its native parameter
-/// domain. `None` means that the pair names a curve without a reader, a curve
-/// on a surface without a carrier, or a parameter outside the curve.
-#[cfg(test)]
-fn lift_parameter_incidence(
-    ctx: &DecodeContext<'_>,
-    lane: &B5IncidenceLane,
-    geometry: &B5PcurveContext<'_>,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    Ok(
-        match lift_parameter_incidence_status(ctx, lane, geometry)? {
-            IncidenceLift::Point(point) => Some(point),
-            IncidenceLift::NoCarrier | IncidenceLift::Failed => None,
-        },
-    )
 }
 
 fn lift_parameter_incidence_status(
@@ -5925,12 +5869,6 @@ fn parse_line_pcurve_fields(record: &B5Record) -> Option<LinePcurve> {
     })
 }
 
-#[cfg(test)]
-fn records(bytes: &[u8]) -> Vec<B5Record> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    records_from_frames(bytes, &frames, None)
-}
-
 /// Dependency-admission fixpoint with an optional local work budget.
 ///
 /// The dependency candidates are indexed once by object identity. Earlier
@@ -6162,47 +6100,6 @@ fn record_from_frame(bytes: &[u8], frame: &ObjectFrame) -> Option<B5Record> {
         object_id: frame.object_id,
         payload: payload.to_vec(),
     })
-}
-
-#[cfg(test)]
-fn framed_records(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Record> {
-    let mut records = Vec::new();
-    let mut seen = HashMap::<u32, (u8, Vec<u8>)>::new();
-    for frame in frames {
-        if !((frame.family == 0xb5 && is_topology_class(frame.class))
-            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
-        {
-            continue;
-        }
-        let Some(record) = record_from_frame(bytes, frame) else {
-            continue;
-        };
-        if seen
-            .get(&frame.object_id)
-            .is_some_and(|(seen_class, seen_payload)| {
-                *seen_class == record.class && *seen_payload == record.payload
-            })
-        {
-            continue;
-        }
-        seen.insert(frame.object_id, (record.class, record.payload.clone()));
-        records.push((frame.end, record));
-    }
-    // Preserve the historical child-before-wrapper order for records nested in
-    // an A8 frame while retaining the walker's bounded admission rules.
-    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
-        left_end
-            .cmp(right_end)
-            .then_with(|| right.offset.cmp(&left.offset))
-    });
-    records.into_iter().map(|(_, record)| record).collect()
-}
-
-/// Return runs that declare at least one face or loop topology root.
-#[cfg(test)]
-fn topology_root_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
-    let runs = object_stream_run_ranges(bytes);
-    topology_root_run_ranges_from_runs(bytes, &runs)
 }
 
 fn topology_root_run_ranges_from_runs(bytes: &[u8], runs: &[Range<usize>]) -> Vec<Range<usize>> {
@@ -6479,15 +6376,6 @@ impl ObjectStreamSelection {
         match self {
             Self::Selected { records, .. } => records,
             Self::Exhausted { .. } | Self::Unselected { .. } => &[],
-        }
-    }
-
-    fn census_records(&self) -> &[B5Record] {
-        match self {
-            Self::Selected { census_records, .. } | Self::Unselected { census_records, .. } => {
-                census_records
-            }
-            Self::Exhausted { .. } => &[],
         }
     }
 }
@@ -7032,15 +6920,6 @@ fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
     }
 }
 
-/// Read every structurally complete face record independently of target
-/// resolution.
-#[cfg(test)]
-fn typed_face_records(bytes: &[u8]) -> BTreeMap<u32, B5FaceRecord> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_face_records_from_records(&records)
-}
-
 pub(in crate::families) fn typed_face_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5FaceRecord> {
@@ -7051,15 +6930,6 @@ pub(in crate::families) fn typed_face_records_from_records(
         }
     }
     faces
-}
-
-/// Read every structurally complete loop record independently of target
-/// resolution.
-#[cfg(test)]
-fn typed_loop_records(bytes: &[u8]) -> BTreeMap<u32, B5Loop> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_loop_records_from_records(&records)
 }
 
 pub(in crate::families) fn typed_loop_records_from_records(
@@ -7074,15 +6944,6 @@ pub(in crate::families) fn typed_loop_records_from_records(
     loops
 }
 
-/// Read every structurally complete physical-edge record independently of
-/// topology resolution.
-#[cfg(test)]
-fn typed_edge_records(bytes: &[u8]) -> BTreeMap<u32, B5Edge> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_edge_records_from_records(&records)
-}
-
 pub(in crate::families) fn typed_edge_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Edge> {
@@ -7093,15 +6954,6 @@ pub(in crate::families) fn typed_edge_records_from_records(
         }
     }
     edges
-}
-
-/// Read every structurally complete vertex-incidence link independently of
-/// topology resolution.
-#[cfg(test)]
-fn typed_vertex_incidence_links(bytes: &[u8]) -> BTreeMap<u32, B5VertexIncidenceLink> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_vertex_incidence_links_from_records(&records)
 }
 
 pub(in crate::families) fn typed_vertex_incidence_links_from_records(
@@ -7116,15 +6968,6 @@ pub(in crate::families) fn typed_vertex_incidence_links_from_records(
     links
 }
 
-/// Read every structurally complete class-`21` pcurve independently of
-/// support and topology resolution.
-#[cfg(test)]
-fn typed_class_21_pcurves(bytes: &[u8]) -> BTreeMap<u32, B5Pcurve> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_class_21_pcurves_from_records(&records)
-}
-
 pub(in crate::families) fn typed_class_21_pcurves_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Pcurve> {
@@ -7135,15 +6978,6 @@ pub(in crate::families) fn typed_class_21_pcurves_from_records(
         }
     }
     pcurves
-}
-
-/// Read every structurally complete parameter incidence independently of
-/// curve, edge, and topology resolution.
-#[cfg(test)]
-fn typed_parameter_incidences(bytes: &[u8]) -> BTreeMap<u32, B5ParameterIncidence> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_parameter_incidences_from_records(&records)
 }
 
 pub(in crate::families) fn typed_parameter_incidences_from_records(
@@ -7158,15 +6992,6 @@ pub(in crate::families) fn typed_parameter_incidences_from_records(
     incidences
 }
 
-/// Read every structurally complete vertex-incidence roster independently of
-/// member and topology resolution.
-#[cfg(test)]
-fn typed_vertex_incidence_rosters(bytes: &[u8]) -> BTreeMap<u32, Vec<u32>> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    let records = records_from_frames(bytes, &frames, None);
-    typed_vertex_incidence_rosters_from_records(&records)
-}
-
 pub(in crate::families) fn typed_vertex_incidence_rosters_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, Vec<u32>> {
@@ -7177,13 +7002,6 @@ pub(in crate::families) fn typed_vertex_incidence_rosters_from_records(
         }
     }
     rosters
-}
-
-/// Read each face's leading surface reference independently of its loop grammar.
-#[cfg(test)]
-fn face_surface_references(bytes: &[u8]) -> Vec<(u32, u32)> {
-    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
-    face_surface_references_from_frames(bytes, &frames)
 }
 
 pub(in crate::families) fn face_surface_references_from_frames(
@@ -7263,11 +7081,6 @@ fn parse_loop_record(record: &B5Record) -> Option<B5Loop> {
         metadata,
         surface,
     })
-}
-
-#[cfg(test)]
-fn loop_references(record: &B5Record) -> Option<Vec<u32>> {
-    loop_references_and_metadata(record).map(|(references, _, _)| references)
 }
 
 fn loop_references_and_metadata(record: &B5Record) -> LoopReferencesOutput {

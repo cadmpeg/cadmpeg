@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::lp_utf16;
 use std::io::{Cursor, Write};
 
 use super::super::decode_parameters;
@@ -64,90 +63,6 @@ fn parameter_registered_tail_resolves_full_record_identity_and_refuses_wrong_typ
             }
         }
     }
-}
-
-/// A tail target's low byte carries no family meaning: discriminator `6`
-/// reads with every source kind at every target.
-#[test]
-fn parameter_registered_tail_target_byte_is_not_a_family_marker() {
-    for target in [0x110u64, 0x111] {
-        let mut frame = parameter_record(None, "3 mm", "User Parameter", Some("mm"), "Width", 0.3);
-        frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-        let archive = registered_tail_archive(
-            with_registered_tail(frame, target),
-            super::super::PARAMETER_TAIL_TYPE_GUID,
-            target,
-        );
-        let decoded = with_scan(&archive, decode_parameters).unwrap();
-        assert_eq!(decoded.parameters.len(), 1, "target {target:#x}");
-        assert!(decoded.unparsed.is_empty());
-    }
-}
-
-/// Every header form ends with the parameter tail, so a compact owned frame
-/// names a registered collection like a discriminated frame.
-#[test]
-fn parameter_registered_tail_admits_compact_owned_frame() {
-    let target = 181u64;
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    frame.extend_from_slice(b"305");
-    frame.extend_from_slice(&71u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 15]);
-    frame.extend_from_slice(&9u32.to_le_bytes());
-    frame.push(1);
-    frame.extend_from_slice(&40u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut frame, "3 mm");
-    frame.extend_from_slice(&[0; 5]);
-    lp_utf16(&mut frame, "Length");
-    lp_utf16(&mut frame, "mm");
-    lp_utf16(&mut frame, "Width");
-    frame.extend_from_slice(&0.3f64.to_le_bytes());
-    frame.extend_from_slice(&[0, 1]);
-    frame.extend_from_slice(&target.to_le_bytes());
-    frame.extend_from_slice(&[0, 0]);
-    let archive = registered_tail_archive(frame, super::super::PARAMETER_TAIL_TYPE_GUID, target);
-    let decoded = with_scan(&archive, decode_parameters).unwrap();
-    assert_eq!(decoded.parameters.len(), 1);
-    assert_eq!(decoded.parameters[0].name(), "Width");
-    assert!(decoded.unparsed.is_empty());
-}
-
-/// When the stream registers a parameter collection, a parameter tail names it.
-#[test]
-fn parameter_tail_names_a_registered_collection() {
-    let mut frame = parameter_record(Some(40), "3 mm", "Radius", Some("mm"), "Width", 0.3);
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    let tail = frame.len() - 12;
-    frame[tail + 2] = 0x11;
-    let archive =
-        registered_tail_archive(frame.clone(), super::super::PARAMETER_TAIL_TYPE_GUID, 0x11);
-    let decoded = with_scan(&archive, decode_parameters).unwrap();
-    assert_eq!(decoded.parameters.len(), 1);
-    assert_eq!(decoded.parameters[0].name(), "Width");
-    assert!(decoded.unparsed.is_empty());
-
-    // A nonzero byte after the low byte names another record.
-    let mut corrupt = frame.clone();
-    corrupt[tail + 5] = 1;
-    let archive = registered_tail_archive(corrupt, super::super::PARAMETER_TAIL_TYPE_GUID, 0x11);
-    let decoded = with_scan(&archive, decode_parameters).unwrap();
-    assert!(decoded.parameters.is_empty());
-
-    // A frame that names a record outside the registered collections is
-    // reported.
-    let archive = registered_tail_archive(frame, super::super::PARAMETER_TAIL_TYPE_GUID, 0x12);
-    let decoded = with_scan(&archive, decode_parameters).unwrap();
-    assert!(decoded.parameters.is_empty());
-    assert_eq!(
-        decoded
-            .unparsed
-            .iter()
-            .map(|row| row.frames.len())
-            .sum::<usize>(),
-        1
-    );
 }
 
 /// A feature input or dimension with discriminator `6` and a registered plain

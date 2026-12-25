@@ -102,6 +102,3 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

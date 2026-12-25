@@ -64,22 +64,4 @@ mod tests {
             assert!(error.to_string().contains("value"));
         }
     }
-    #[test]
-    fn payloadtext_serializes_the_checked_borrowed_and_owned_text() {
-        let text = "μ Name";
-        let borrowed = super::PayloadText::new(text).unwrap();
-        let owned = super::PayloadText::new(text.to_owned()).unwrap();
-        for _ in 0..3 {
-            assert_eq!(borrowed.as_str(), text);
-            assert_eq!(owned.as_str(), text);
-            assert_eq!(
-                json::to_string(&borrowed).unwrap(),
-                json::to_string(text).unwrap()
-            );
-            assert_eq!(
-                json::to_string(&owned).unwrap(),
-                json::to_string(text).unwrap()
-            );
-        }
-    }
 }

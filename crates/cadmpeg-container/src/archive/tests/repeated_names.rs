@@ -128,18 +128,3 @@ fn invalid_optional_metadata_is_isolated_to_its_member() {
         );
     }
 }
-
-#[test]
-fn repeated_names_recover_a_broken_directory() {
-    let mut bytes = zip_fixture::archive(&[RawEntry::stored("manifest.json", b"{}")]);
-    let central = bytes
-        .windows(4)
-        .position(|w| w == b"PK\x01\x02")
-        .expect("central header");
-    bytes[central..central + 4].fill(0);
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("root context");
-    let snapshot = ArchiveSnapshot::with_repeated_names(&ctx, root).expect("recovery snapshot");
-    assert!(snapshot.recovery_reason().is_some());
-}

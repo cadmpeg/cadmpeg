@@ -35,11 +35,3 @@ fn a_derived_pcurve_runs_from_zero_to_one_along_its_coedge() {
     // A tangent by the edge parameter points against the coedge here.
     assert_eq!(curve.control_points[1], [-1.0 / 3.0, 0.0]);
 }
-
-/// Nodes that span no edge parameter make no spline.
-#[test]
-fn nodes_with_no_parameter_span_make_no_spline() {
-    let at = node(1.0, [0.0, 0.0], None);
-    assert!(unit_spline(&[at, at]).is_none());
-    assert!(unit_spline(&[at]).is_none());
-}

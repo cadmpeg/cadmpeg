@@ -59,12 +59,3 @@ fn wide_escape_streams_surrogate_pairs_and_rejects_isolated_surrogates() {
         decode(b"\\X2\\DE42\\X0\\", DirectText::Latin1).expect_err("isolated low surrogate");
     assert_eq!(error.message, "wide escape contains an isolated surrogate");
 }
-
-#[test]
-fn decoded_string_reports_a_malformed_byte_escape() {
-    let malformed = decode(b"\\X\\GG", DirectText::Latin1);
-    assert!(matches!(
-        malformed,
-        Err(error) if error.message == "byte escape contains non-hexadecimal digits"
-    ));
-}

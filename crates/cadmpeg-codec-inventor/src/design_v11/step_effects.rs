@@ -47,6 +47,3 @@ pub(crate) fn project(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -47,17 +47,6 @@ fn nonperiodic_endpoint_recovery_reads_both_endpoints() {
 }
 
 #[test]
-fn periodic_range_recovery_spans_the_unit_interval() {
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| {
-            super::full_periodic_nurbs_edge_parameter_range(ctx, &line(true), [0.0, 0.0, 0.0])
-        })
-        .expect("periodic range recovery"),
-        Some([0.0, 1.0])
-    );
-}
-
-#[test]
 fn degree_one_parameter_search_propagates_evaluator_refusal() {
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(

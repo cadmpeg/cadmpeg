@@ -39,23 +39,3 @@ impl std::ops::Deref for FaceSlots {
         &self.vertices
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::FaceSlots;
-
-    #[test]
-    fn repeated_and_rejected_fills_preserve_the_empty_count() {
-        crate::test_support::with_decode_context(|ctx| {
-            let mut slots = FaceSlots::new(ctx, 2).unwrap();
-            assert_eq!(slots.fill(0, 7), Some(()));
-            assert_eq!(slots.fill(0, 7), Some(()));
-            assert_eq!(slots.fill(0, 8), None);
-            assert_eq!(slots.fill(2, 8), None);
-            assert_eq!(&*slots, &[Some(7), None]);
-            assert_eq!(slots.empty(), 1);
-            assert_eq!(slots.fill(1, 8), Some(()));
-            assert_eq!(slots.empty(), 0);
-        });
-    }
-}

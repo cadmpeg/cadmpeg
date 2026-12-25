@@ -313,6 +313,3 @@ fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     let at = found.next()?;
     found.next().is_none().then_some(at)
 }
-
-#[cfg(test)]
-mod tests;

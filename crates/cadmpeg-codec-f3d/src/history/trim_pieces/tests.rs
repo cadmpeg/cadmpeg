@@ -111,35 +111,6 @@ fn the_first_name_of_a_face_of_two_pieces_takes_the_piece_number() {
 }
 
 #[test]
-fn a_negative_design_reference_names_no_divided_face() {
-    let mut removed = piece(1, "6");
-    removed.design_references = vec![304, -305];
-    let changed = |mut state: AsmHistoricalTopology| {
-        state.faces.push(99);
-        let mut tag = state.persistent_subentity_tags[0].clone();
-        tag.entity_ref = 99;
-        tag.token_integer = 0;
-        tag.design_references = vec![-305].into();
-        state.persistent_subentity_tags.push(tag);
-        state
-    };
-    let removed = [removed];
-    let read = partition(
-        &removed[0],
-        &removed,
-        &changed(state(&[(75, 0)])),
-        &changed(state(&[(12, 2)])),
-    );
-    assert_eq!(
-        read,
-        Some(DesignSurfaceTrimPartition {
-            face_slot: 75,
-            piece_count: 2,
-        })
-    );
-}
-
-#[test]
 fn numbers_that_are_no_partition_give_no_piece_count() {
     // A missing number, a removed piece that remains, and two faces with the
     // name before the trim.

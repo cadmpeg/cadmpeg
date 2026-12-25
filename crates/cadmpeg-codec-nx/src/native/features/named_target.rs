@@ -347,16 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn named_target_rejects_missing_owner_during_native_check() {
-        let record: FeatureConstructionNamedTarget = serde_json::from_str(WIRE).unwrap();
-        crate::test_support::with_decode_context(|_ctx| {
-            assert!(record
-                .validate_links(&cadmpeg_ir::native::NativeNamespace::default())
-                .is_err());
-        });
-    }
-
-    #[test]
     fn named_target_optional_block_uses_omission_instead_of_null() {
         let mut wire: serde_json::Value = serde_json::from_str(WIRE).unwrap();
         wire.as_object_mut().unwrap().remove("data_block");

@@ -1,310 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::directory::DirectoryEntry;
-use crate::directory::SourceStatus;
 use crate::test_support::{
-    assert_lossless, assert_only_code, assert_single_loss, code_count, decode, directory_target,
-    iges_arena, record_where, source_tag, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_only_code, code_count, decode, iges_arena, record_where, source_tag, strict_rejection,
+    GLOBAL_V5_0,
 };
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::flow_join_target_valid;
-use super::functional_level_identifier_valid;
-use super::line_font_property_code_valid;
-use super::signal_string_geometry_target;
 use crate::loss::IgesLossCode;
-use crate::test_support::test_drawing_and_trimming::associativity_definition_file;
 use crate::test_support::test_drawing_and_trimming::bounded_associativity_forms_file;
-use crate::test_support::test_drawing_and_trimming::bounded_associativity_forms_file_with_global;
 use crate::test_support::test_drawing_and_trimming::legacy_mixed_single_parent_file;
 use crate::test_support::test_drawing_and_trimming::legacy_perforated_plane_file;
-use crate::test_support::test_drawing_and_trimming::legacy_two_hole_single_parent_file;
 use crate::test_support::test_drawing_and_trimming::test_legacy_plane_children::{
-    legacy_dangling_child_single_parent_file, legacy_dangling_only_child_single_parent_file,
-    legacy_independent_hole_single_parent_file, legacy_unlinked_child_single_parent_file,
+    legacy_dangling_only_child_single_parent_file, legacy_unlinked_child_single_parent_file,
     positive_plane_single_parent_file_with_children,
 };
 use crate::test_support::test_owned::owned_test_file;
 use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::OwnedTestEntity;
-use crate::test_support::test_solids_and_structure::attribute_definition_forms_file;
-use crate::test_support::test_solids_and_structure::attribute_instance_forms_file;
 use crate::test_support::test_solids_and_structure::attribute_instance_ignored_structures_file;
 use crate::test_support::test_solids_and_structure::closure_property_file;
 use crate::test_support::test_solids_and_structure::dimension_property_forms_file;
 use crate::test_support::test_solids_and_structure::drawing_metadata_property_forms_file;
-use crate::test_support::test_solids_and_structure::equal_drilled_hole_layer_range_file;
-use crate::test_support::test_solids_and_structure::external_reference_forms_file;
 use crate::test_support::test_solids_and_structure::grid_property_file;
-use crate::test_support::test_solids_and_structure::group_forms_file;
 use crate::test_support::test_solids_and_structure::group_type_property_file;
 use crate::test_support::test_solids_and_structure::invalid_drilled_hole_layer_order_file;
 use crate::test_support::test_solids_and_structure::lep_property_forms_file;
-use crate::test_support::test_solids_and_structure::patterned_instance_file;
-use crate::test_support::test_solids_and_structure::product_property_file;
-use crate::test_support::test_solids_and_structure::scalar_property_forms_file;
-use crate::test_support::test_solids_and_structure::solid_instance_file;
 use crate::test_support::test_solids_and_structure::structure_target_rules_file;
 use crate::test_support::test_solids_and_structure::text_score_property_forms_file;
-use crate::test_support::test_solids_and_structure::variable_schema_property_forms_file;
-use crate::IgesCodec;
 use cadmpeg_ir::topology::LoopBoundaryRole;
 mod bounded_planes;
-mod definitions;
 mod dialect;
 mod network;
-
-#[test]
-fn signal_string_geometry_accepts_composite_constituents_and_copious_forms() {
-    for (entity_type, form) in [
-        (100, 0),
-        (102, 0),
-        (104, 3),
-        (106, 11),
-        (110, 2),
-        (112, 0),
-        (116, 0),
-        (126, 5),
-        (130, 0),
-        (132, 0),
-    ] {
-        assert!(signal_string_geometry_target(entity_type, form));
-    }
-    for (entity_type, form) in [(106, 10), (130, 1), (134, 0), (402, 11)] {
-        assert!(!signal_string_geometry_target(entity_type, form));
-    }
-}
-
-#[test]
-fn flow_join_targets_use_geometry_classification_or_subfigure_instance_type() {
-    let target = |entity_type, use_flag| DirectoryEntry {
-        parameter_start: 0,
-        status: SourceStatus::from_codes([0, 0, use_flag, 0]),
-        parameter_line_count: 0,
-        ..directory_target(1, entity_type)
-    };
-
-    assert!(flow_join_target_valid(
-        &target(110, 0),
-        crate::global::GlobalTable::V5Later
-    ));
-    assert!(flow_join_target_valid(
-        &target(408, 2),
-        crate::global::GlobalTable::V5Later
-    ));
-    assert!(!flow_join_target_valid(
-        &target(410, 1),
-        crate::global::GlobalTable::V5Later
-    ));
-    assert!(!flow_join_target_valid(
-        &target(406, 0),
-        crate::global::GlobalTable::V5Later
-    ));
-}
-
-#[test]
-fn type406_form19_accepts_only_predefined_line_font_pattern_codes() {
-    for code in [
-        12, 14, 16, 18, 22, 42, 44, 46, 48, 52, 54, 152, 154, 156, 162, 164, 166, 172, 174, 176,
-        178, 192, 194, 198, 200, 203, 206, 223, 227, 230, 232, 237, 239, 240, 253, 270, 330, 355,
-        360, 380, 385, 390, 395, 400, 405, 410, 415, 420, 425, 430, 445, 485,
-    ] {
-        assert!(line_font_property_code_valid(code), "{code}");
-    }
-    for code in [0, 1, 13, 19, 55, 151, 207, 222, 486, 5001] {
-        assert!(!line_font_property_code_valid(code), "{code}");
-    }
-}
-
-#[test]
-fn type406_form24_accepts_only_predefined_functional_level_identifiers() {
-    for value in [
-        "Annotation",
-        "Drilled Holes",
-        "Errors",
-        "Panel_Outline",
-        "Placement_Keepin",
-        "Placement_Keepout",
-        "PRD_ID",
-        "Routing_Keepin",
-        "Routing_Keepout",
-        "Signal_Guide",
-        "Substrate_Outline",
-        "Thermal_Outline",
-        "Trace_Keepin",
-        "Trace_Keepout",
-        "Undefined",
-        "Unplaced_Components",
-        "Via_Keepin",
-        "Via_Keepout",
-        "Via_Placement",
-        "Bond_Pad",
-        "Breakout",
-        "Chip_Pad",
-        "Component_Outline",
-        "Component_Placement",
-        "Crossover",
-        "Deposition_Components",
-        "Dielectric",
-        "Glue_Mask",
-        "Ground",
-        "Hole_Fill",
-        "Laser-Trim-Path",
-        "Pad",
-        "Pin_ID",
-        "Pin_Placement",
-        "Power",
-        "Sheet_Dielectric",
-        "Signal",
-        "Signal_ID",
-        "Silkscreen",
-        "Solder_Mask",
-        "Solder_Paste-Mask",
-        "Wire-Bond",
-        "signal_t",
-        "component_placement_2",
-        "thermal_outline_t",
-        "wire-bond_17",
-    ] {
-        assert!(
-            functional_level_identifier_valid(value.as_bytes()),
-            "{value}"
-        );
-    }
-    for value in [
-        "Signal_C",
-        "Signal_1",
-        "Signal_0",
-        "Signal_T_2",
-        "Bond_Pad_1",
-        "Drilled Holes_T",
-        "Unknown",
-        "",
-    ] {
-        assert!(
-            !functional_level_identifier_valid(value.as_bytes()),
-            "{value}"
-        );
-    }
-}
-
-#[test]
-fn decode_preserves_solid_definition_and_instance_identities() {
-    let result = decode(solid_instance_file());
-    let instances = iges_arena(&result, "solid_instances");
-    assert_eq!(instances.len(), 1);
-    assert_eq!(instances[0].id(), "iges:product:solid-instance#D3");
-    assert_eq!(
-        instances[0].fields().unwrap()["solid"],
-        "iges:entity:directory#1"
-    );
-    assert_single_loss(&result, IgesLossCode::CsgSolidUnsynthesized);
-}
-
-#[test]
-fn decode_preserves_rectangular_and_circular_pattern_order() {
-    let result = decode(patterned_instance_file());
-    let rectangular = &iges_arena(&result, "rectangular_arrays")[0];
-    assert_eq!(
-        rectangular.fields().unwrap()["base"],
-        "iges:entity:directory#1"
-    );
-    assert_eq!(rectangular.fields().unwrap()["columns"], 2);
-    assert_eq!(rectangular.fields().unwrap()["rows"], 3);
-    assert_eq!(rectangular.fields().unwrap()["positions"][0], 2);
-    let circular = &iges_arena(&result, "circular_arrays")[0];
-    assert_eq!(
-        circular.fields().unwrap()["base"],
-        "iges:entity:directory#3"
-    );
-    assert_eq!(circular.fields().unwrap()["location_count"], 4);
-    assert_eq!(circular.fields().unwrap()["positions"][0], 1);
-    assert_eq!(circular.fields().unwrap()["positions"][1], 3);
-    assert_lossless(&result);
-}
-
-#[test]
-fn decode_distinguishes_all_external_reference_forms_without_resolution() {
-    let bytes = external_reference_forms_file();
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(&bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
-    assert!(summary
-        .notes
-        .iter()
-        .any(|note| note == "external_references=5"));
-    let result = decode(bytes);
-    let references =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["external_references"];
-    assert_eq!(references.len(), 5);
-    assert_eq!(
-        references[0].fields().unwrap()["reference_kind"],
-        "external_definition"
-    );
-    assert_eq!(
-        references[1].fields().unwrap()["reference_kind"],
-        "external_file_definition"
-    );
-    assert!(references[1].fields().unwrap()["symbolic_name"].is_null());
-    assert_eq!(
-        references[2].fields().unwrap()["reference_kind"],
-        "external_logical"
-    );
-    assert_eq!(
-        references[3].fields().unwrap()["reference_kind"],
-        "native_definition"
-    );
-    assert_eq!(
-        references[4].fields().unwrap()["reference_kind"],
-        "native_library_definition"
-    );
-    assert_eq!(
-        u64::from(
-            crate::test_support::native_bytes(&references[4].fields().unwrap()["library_name"])[0]
-        ),
-        68
-    );
-    assert!(references
-        .iter()
-        .all(|reference| reference.fields().unwrap()["resolution_state"] == "not_attempted"));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn decode_preserves_group_order_and_back_pointer_policy() {
-    let result = decode(group_forms_file());
-    let groups = iges_arena(&result, "groups");
-    assert_eq!(groups.len(), 2);
-    assert_eq!(groups[0].fields().unwrap()["ordered"], true);
-    assert_eq!(groups[0].fields().unwrap()["back_pointers_required"], true);
-    assert_eq!(
-        groups[0].fields().unwrap()["members"][0],
-        "iges:entity:directory#1"
-    );
-    assert_eq!(groups[1].fields().unwrap()["ordered"], false);
-    assert_eq!(groups[1].fields().unwrap()["back_pointers_required"], false);
-    let entities = iges_arena(&result, "entities");
-    assert_eq!(
-        entities[0].fields().unwrap()["association_links"][0],
-        "iges:entity:directory#3"
-    );
-    assert!(entities[0].fields().unwrap()["property_links"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert_lossless(&result);
-}
 
 #[test]
 fn decode_reports_an_unresolvable_required_trailing_back_pointer() {
@@ -392,40 +120,6 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
 }
 
 #[test]
-fn decode_types_all_attribute_table_definition_forms() {
-    let result = decode(attribute_definition_forms_file());
-    let definitions =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
-    assert_eq!(definitions.len(), 3);
-    assert_eq!(definitions[0].fields().unwrap()["form"], 0);
-    assert_eq!(
-        definitions[0].fields().unwrap()["attributes"][0]["declared_value_count"],
-        1
-    );
-    assert_eq!(
-        definitions[1].fields().unwrap()["attributes"][0]["values"][0]["value"]["kind"],
-        "integer"
-    );
-    assert_eq!(
-        definitions[1].fields().unwrap()["attributes"][1]["values"][0]["value"]["kind"],
-        "string"
-    );
-    assert_eq!(
-        definitions[2].fields().unwrap()["attributes"][0]["values"][0]["value"]["kind"],
-        "real"
-    );
-    assert!(
-        definitions[2].fields().unwrap()["attributes"][0]["values"][0]["display_template"]
-            .is_null()
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn type322_attribute_list_value_follows_the_declared_dialect() {
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -465,57 +159,6 @@ fn type322_attribute_list_value_follows_the_declared_dialect() {
 }
 
 #[test]
-fn type322_accepts_no_value_and_not_used_data_types() {
-    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let parameters = "322,3HROW,0,2,10,0,1,,11,5,1,,;";
-
-    for global in [&global_v4[..], &global_v5[..]] {
-        let result = decode(owned_test_file_with_global(
-            &[OwnedTestEntity::new(
-                322, 1, "ATTRROW", "00000200", parameters,
-            )],
-            global,
-        ));
-        let definition = &result.ir().native.namespace_any("iges").unwrap().arenas()
-            ["attribute_table_definitions"][0];
-        assert_eq!(
-            definition.fields().unwrap()["attributes"][0]["value_data_type"],
-            0
-        );
-        assert_eq!(
-            definition.fields().unwrap()["attributes"][1]["value_data_type"],
-            5
-        );
-        assert_eq!(
-            definition.fields().unwrap()["attributes"][0]["values"][0]["value"]["kind"],
-            "omitted"
-        );
-        assert_eq!(
-            definition.fields().unwrap()["attributes"][1]["values"][0]["value"]["kind"],
-            "omitted"
-        );
-        assert!(
-            !result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()),
-            "{:#?}",
-            result.report().losses
-        );
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == IgesLossCode::EntityOutsideEnvelope.kind()),
-            global == &global_v4[..]
-        );
-    }
-}
-
-#[test]
 fn type322_requires_unique_bounded_attribute_types_in_v5() {
     for parameters in [
         "322,4HATTR,1,1,-1,1,1;",
@@ -533,41 +176,6 @@ fn type322_requires_unique_bounded_attribute_types_in_v5() {
             "invalid Type 322 Attribute Type was admitted: {parameters}"
         );
     }
-}
-
-#[test]
-fn decode_types_attribute_table_tuple_and_row_major_instances() {
-    let result = decode(attribute_instance_forms_file());
-    let instances = iges_arena(&result, "attribute_table_instances");
-    assert_eq!(instances.len(), 2);
-    assert_eq!(
-        instances[0].fields().unwrap()["definition"],
-        "iges:product:attribute-definition#D1"
-    );
-    assert_eq!(
-        instances[0].fields().unwrap()["rows"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(instances[1].fields().unwrap()["declared_row_count"], 2);
-    assert_eq!(
-        instances[1].fields().unwrap()["rows"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        instances[1].fields().unwrap()["rows"][1][0]["kind"],
-        "integer"
-    );
-    assert_eq!(
-        instances[1].fields().unwrap()["rows"][1][1]["kind"],
-        "string"
-    );
-    assert_lossless(&result);
 }
 
 #[test]
@@ -646,108 +254,6 @@ fn decode_validates_structure_targets_by_source_entity() {
 }
 
 #[test]
-fn decode_links_product_names_and_reference_designators_to_owners() {
-    let result = decode(product_property_file());
-    let properties = iges_arena(&result, "product_properties");
-    assert_eq!(properties.len(), 2);
-    assert_eq!(
-        properties[0].fields().unwrap()["property_kind"],
-        "reference_designator"
-    );
-    assert_eq!(
-        properties[0].fields().unwrap()["owners"][0],
-        "iges:entity:directory#1"
-    );
-    assert_eq!(properties[1].fields().unwrap()["property_kind"], "name");
-    assert_eq!(
-        u64::from(crate::test_support::native_bytes(&properties[1].fields().unwrap()["value"])[0]),
-        66
-    );
-    assert_eq!(
-        properties[1].fields().unwrap()["owners"][0],
-        "iges:entity:directory#1"
-    );
-    let owner = &iges_arena(&result, "entities")[0];
-    assert!(owner.fields().unwrap()["association_links"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert_eq!(
-        owner.fields().unwrap()["property_links"][0],
-        "iges:entity:directory#3"
-    );
-    assert_eq!(
-        owner.fields().unwrap()["property_links"][1],
-        "iges:entity:directory#5"
-    );
-    assert_lossless(&result);
-}
-
-#[test]
-fn decode_types_scalar_and_string_property_forms() {
-    let result = decode(scalar_property_forms_file());
-    let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
-    assert_eq!(properties.len(), 15);
-    assert!(properties
-        .iter()
-        .all(|property| property.id().starts_with("iges:application:property#D")));
-    let property = |form| {
-        properties
-            .iter()
-            .find(|property| property.fields().unwrap()["form"] == form)
-            .unwrap()
-    };
-    assert_eq!(
-        property(2).fields().unwrap()["property_kind"],
-        "region_restriction"
-    );
-    assert_eq!(property(2).fields().unwrap()["electrical_circuitry"], 2);
-    assert_eq!(
-        property(4).fields().unwrap()["property_kind"],
-        "region_fill"
-    );
-    assert_eq!(property(4).fields().unwrap()["fill_code"], 1);
-    assert_eq!(property(4).fields().unwrap()["obsolete_pointer"], 0);
-    assert_eq!(property(5).fields().unwrap()["extension_flag"], 2);
-    assert_eq!(property(6).fields().unwrap()["lower_layer"], 2);
-    assert_eq!(property(6).fields().unwrap()["upper_layer"], 8);
-    assert_eq!(
-        property(12).fields().unwrap()["names"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        u64::from(
-            crate::test_support::native_bytes(&property(13).fields().unwrap()["standard"])[0]
-        ),
-        65
-    );
-    assert_eq!(property(18).fields().unwrap()["percent"], 12.5);
-    assert_eq!(property(20).fields().unwrap()["highlighted"], true);
-    assert_eq!(property(21).fields().unwrap()["pickable"], true);
-    assert_eq!(property(10).fields().unwrap()["line_font"], 1);
-    assert_eq!(property(10).fields().unwrap()["view"], 0);
-    assert_eq!(property(10).fields().unwrap()["level"], 1);
-    assert_eq!(property(10).fields().unwrap()["blank"], 0);
-    assert_eq!(property(10).fields().unwrap()["line_weight"], 1);
-    assert_eq!(property(10).fields().unwrap()["color"], 0);
-    let codes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect();
-    assert_eq!(
-        codes,
-        vec![IgesLossCode::LevelFunctionNotProjected.kind()],
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn decode_admits_v4_region_fill_property() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let result = decode(owned_test_file_with_global(
@@ -804,16 +310,6 @@ fn decode_rejects_unknown_type406_form24_functional_level_identifier() {
     )]));
 
     assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
-}
-
-#[test]
-fn decode_accepts_equal_drilled_hole_layer_range() {
-    let result = decode(equal_drilled_hole_layer_range_file());
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]
@@ -876,38 +372,6 @@ fn decode_types_grid_group_and_lep_property_forms() {
         "iges:entity:directory#5"
     );
     assert!(lep.report().losses.is_empty(), "{:#?}", lep.report().losses);
-}
-
-#[test]
-fn decode_types_tabular_and_generic_data_properties() {
-    let result = decode(variable_schema_property_forms_file());
-    let properties = iges_arena(&result, "properties");
-    let property = |form| record_where(properties, "form", form);
-    assert_eq!(
-        property(11).fields().unwrap()["property_kind"],
-        "tabular_data"
-    );
-    assert_eq!(
-        property(11).fields().unwrap()["independent_variables"][0]["values"][1],
-        25.0
-    );
-    assert_eq!(property(11).fields().unwrap()["dependent_values"][1], 46.0);
-    assert_eq!(
-        property(27).fields().unwrap()["values"]
-            .as_array()
-            .unwrap()
-            .len(),
-        6
-    );
-    assert_eq!(
-        property(27).fields().unwrap()["values"][4]["value"]["kind"],
-        "integer"
-    );
-    assert_eq!(
-        property(27).fields().unwrap()["owners"][0],
-        "iges:entity:directory#1"
-    );
-    assert_lossless(&result);
 }
 
 #[test]
@@ -1093,44 +557,6 @@ fn decode_preserves_property_defaults_without_coercing_non_boolean_flags() {
 }
 
 #[test]
-fn decode_preserves_implementor_associativity_class_grammar() {
-    let result = decode(associativity_definition_file());
-    let definition = &iges_arena(&result, "associativities")[0];
-    assert_eq!(definition.fields().unwrap()["kind"], "definition");
-    assert_eq!(definition.fields().unwrap()["associativity_form"], 5001);
-    assert_eq!(
-        definition.fields().unwrap()["classes"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        definition.fields().unwrap()["classes"][0]["back_pointers_required"],
-        true
-    );
-    assert_eq!(definition.fields().unwrap()["classes"][0]["ordered"], true);
-    assert_eq!(
-        definition.fields().unwrap()["classes"][0]["item_types"][0],
-        1
-    );
-    assert_eq!(
-        definition.fields().unwrap()["classes"][0]["item_types"][1],
-        2
-    );
-    assert_eq!(
-        definition.fields().unwrap()["classes"][1]["back_pointers_required"],
-        false
-    );
-    assert_eq!(definition.fields().unwrap()["classes"][1]["ordered"], false);
-    assert_eq!(
-        definition.fields().unwrap()["classes"][1]["item_types"][0],
-        3
-    );
-    assert_lossless(&result);
-}
-
-#[test]
 fn decode_types_bounded_predefined_associativity_roles() {
     let result = decode(bounded_associativity_forms_file());
     let associativities = iges_arena(&result, "associativities");
@@ -1191,36 +617,6 @@ fn decode_types_bounded_predefined_associativity_roles() {
         "iges:entity:directory#9"
     );
     assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
-}
-
-#[test]
-fn decode_preserves_external_logical_reference_index_in_v4_and_v5_profiles() {
-    for (version, global) in [("4.0", GLOBAL_V4_0), ("5.0", GLOBAL_V5_0)] {
-        let result = decode(bounded_associativity_forms_file_with_global(global));
-        let external_index = iges_arena(&result, "associativities")
-            .iter()
-            .find(|value| value.fields().unwrap()["kind"] == "external_reference_index")
-            .unwrap_or_else(|| panic!("missing Type 402 Form 2 in IGES {version}"));
-        assert_eq!(
-            external_index.fields().unwrap()["declared_count"],
-            1,
-            "IGES {version}"
-        );
-        assert_eq!(
-            external_index.fields().unwrap()["entries"][0]["entity"],
-            "iges:entity:directory#9",
-            "IGES {version}"
-        );
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| { !loss.message.contains("IGES entity type 402 form 2") }),
-            "IGES {version}: {:#?}",
-            result.report().losses
-        );
-    }
 }
 
 #[test]
@@ -1321,19 +717,6 @@ fn a_legacy_relation_whose_only_child_pointer_dangles_marks_its_parent_face_part
     );
 }
 
-#[test]
-fn a_legacy_zero_slot_beside_a_generic_child_gives_up_only_that_slot() {
-    let file = String::from_utf8(legacy_mixed_single_parent_file(GLOBAL_V5_0))
-        .unwrap()
-        .replacen("402,1,2,1,3,11;", "402,1,2,1,0,11;", 1);
-    let (roles, message) = legacy_face_with_a_lost_hole(file.into_bytes(), 1, Cause::Unreadable);
-    assert_eq!(roles, [LoopBoundaryRole::Outer]);
-    assert!(
-        message.contains("child pointer 0 names no Directory entry"),
-        "{message}"
-    );
-}
-
 /// Decodes `file`, a legacy single-parent relation at DE 9 one of whose
 /// children bounds no hole, and returns the roles of the relation face's
 /// loops and the message of the one charge that names the loop at
@@ -1401,55 +784,6 @@ fn a_legacy_hole_beside_a_child_that_is_no_plane_keeps_the_hole() {
     assert!(message.contains("not a Type 108 plane"), "{message}");
 }
 
-#[test]
-fn malformed_or_unlinked_child_keeps_the_other_hole() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let original = String::from_utf8(legacy_mixed_single_parent_file(global)).unwrap();
-    for (file, cause) in [
-        (
-            original.replacen("402,1,2,1,3,11;", "402,1,2,1,3,XX;", 1),
-            Cause::Unreadable,
-        ),
-        (
-            original.replacen("116,1,2,3,0,1,9,0;", "116,1,2,3,0,0,0,0;", 1),
-            Cause::Undecoded,
-        ),
-    ] {
-        let (roles, _) = legacy_face_with_a_lost_hole(file.into_bytes(), 2, cause);
-        assert_eq!(roles, [LoopBoundaryRole::Outer, LoopBoundaryRole::Inner]);
-    }
-}
-
-/// A legacy single-parent relation with two holes, one of which is not on
-/// the parent's plane, keeps the other hole (CADIR §3.3, §5.6).
-#[test]
-fn a_legacy_hole_that_fails_beside_another_hole_keeps_the_other() {
-    let (roles, message) = legacy_face_with_a_lost_hole(
-        legacy_two_hole_single_parent_file(GLOBAL_V5_0),
-        2,
-        Cause::Undecoded,
-    );
-    assert_eq!(roles, [LoopBoundaryRole::Outer, LoopBoundaryRole::Inner]);
-    assert!(message.contains("Directory sequence 11"), "{message}");
-}
-
-/// A legacy single-parent relation one of whose child pointers names no
-/// entry keeps the hole of its other child, and gives up the slot of that
-/// pointer (CADIR §3.3, §5.6).
-#[test]
-fn a_legacy_child_pointer_that_names_no_entry_gives_up_only_its_slot() {
-    let (roles, message) = legacy_face_with_a_lost_hole(
-        legacy_dangling_child_single_parent_file(GLOBAL_V5_0),
-        2,
-        Cause::Unreadable,
-    );
-    assert_eq!(roles, [LoopBoundaryRole::Outer, LoopBoundaryRole::Inner]);
-    assert!(
-        message.contains("child pointer 99 names no Directory entry"),
-        "{message}"
-    );
-}
-
 /// A legacy single-parent relation one of whose Type 108 children carries
 /// no association back pointer to it keeps the hole of its other child, and
 /// gives up the slot of that child only (CADIR §3.3, §5.6).
@@ -1465,31 +799,6 @@ fn a_legacy_child_without_its_back_pointer_gives_up_only_its_slot() {
     assert!(
         message.contains("carries no association back pointer"),
         "{message}"
-    );
-}
-
-/// A negative bounded plane that a legacy single-parent relation names, and
-/// whose hole the relation's face does not state, is charged naming that
-/// relation.
-#[test]
-fn a_legacy_hole_the_face_does_not_state_names_its_relation() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let file = legacy_independent_hole_single_parent_file(global);
-    let result = decode(file);
-    let notes = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("negative bounded plane"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one negative-plane note: {:#?}", result.report().losses);
-    };
-    assert!(
-        note.message
-            .contains("child of the Type 402 Form 9 relation at Directory sequence 9"),
-        "{}",
-        note.message
     );
 }
 

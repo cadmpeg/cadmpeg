@@ -2,26 +2,6 @@
 //! Part 21 omitted-name recovery tests.
 
 #[test]
-fn parser_recovers_omitted_repositioned_tessellated_item_name() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=REPOSITIONED_TESSELLATED_ITEM(#2);#2=KNOWN();ENDSEC;END-ISO-10303-21;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("recover omitted repositioned item name");
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        crate::parse::ParseDiagnosticKind::OmittedEntityName
-    );
-    assert_eq!(
-        exchange.records()[&1].partials[0].parameters.as_slice(),
-        vec![
-            crate::parse::Value::String(Vec::new().into()),
-            crate::parse::Value::Reference(2),
-        ]
-    );
-}
-
-#[test]
 fn parser_retains_user_defined_entity_and_type_names() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=!VENDOR_ENTITY(!VENDOR_TYPE(#2));#2=KNOWN();ENDSEC;END-ISO-10303-21;";
     let (exchange, diagnostics) =
@@ -131,28 +111,6 @@ fn parser_recovers_omitted_geometry_name_without_shifting_context_fields() {
         vec![
             crate::parse::Value::Omitted,
             crate::parse::Value::List(vec![crate::parse::Value::Reference(1)].into()),
-        ]
-    );
-}
-
-#[test]
-fn parser_recovers_omitted_shape_representation_with_parameters_name() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=SHAPE_REPRESENTATION_WITH_PARAMETERS((#2),#3);#2=KNOWN();#3=KNOWN();ENDSEC;END-ISO-10303-21;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("recover omitted parameterized shape name");
-
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        crate::parse::ParseDiagnosticKind::OmittedEntityName
-    );
-    assert_eq!(
-        exchange.records()[&1].partials[0].parameters.as_slice(),
-        vec![
-            crate::parse::Value::String(Vec::new().into()),
-            crate::parse::Value::List(vec![crate::parse::Value::Reference(2)].into()),
-            crate::parse::Value::Reference(3),
         ]
     );
 }

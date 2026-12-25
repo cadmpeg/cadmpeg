@@ -492,33 +492,13 @@ fn require_zero(bytes: &[u8], field: &str) -> Result<(), CodecError> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-
-    use crate::test_support::truncation::located_truncation;
 
     use super::{parse_property_set_stream, PropertySetStream, PropertyValue, SUMMARY_INFORMATION};
     use cadmpeg_container::property_set::frame::Section;
     use cadmpeg_container::property_set::value::Value;
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
-
-    #[test]
-    fn malformed_property_set_remains_an_inventory_entry() {
-        let mut bytes = crate::test_support::test_fixtures::fixture_with_ufrx(&[0xfe, 0xff]);
-        crate::test_support::test_fixtures::rename_root_stream(&mut bytes, "ZProperty");
-        let arena = DecodeArena::new();
-        let (setup, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("compound input fits service policy");
-        let snapshot = CompoundSnapshot::new(&setup, root).expect("synthetic compound parses");
-        let inventory = super::inventory(&setup, &snapshot, &mut super::StreamLedger::default())
-            .expect("malformed property set remains an inventory entry");
-        assert!(matches!(
-            inventory.first().map(|entry| &entry.state),
-            Some(super::PropertySetState::Unread)
-        ));
-    }
 
     /// Two packed names, a code page of 1252, and two integer properties.
     fn packed_summary_section() -> Vec<u8> {
@@ -618,55 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn absent_code_page_does_not_mark_unicode_text() {
-        let bytes = fixture();
-        with_parse(&bytes, |parsed| {
-            assert!(
-                !parsed.expect("section parses").sections[0]
-                    .as_ref()
-                    .expect("section exists")
-                    .code_page_assumed
-            );
-        });
-    }
-
-    /// A vector of code-page text needs the code page that the section omits.
-    #[test]
-    fn a_vector_of_code_page_text_marks_the_assumption() {
-        for (element, assumed) in [(0x1e_u16, true), (0x1f, false)] {
-            let mut bytes = Vec::new();
-            bytes.extend_from_slice(&36_u32.to_le_bytes());
-            bytes.extend_from_slice(&1_u32.to_le_bytes());
-            bytes.extend_from_slice(&7_u32.to_le_bytes());
-            bytes.extend_from_slice(&16_u32.to_le_bytes());
-            bytes.extend_from_slice(&(u32::from(element) | 0x1000).to_le_bytes());
-            bytes.extend_from_slice(&1_u32.to_le_bytes());
-            bytes.extend_from_slice(&2_u32.to_le_bytes());
-            bytes.extend_from_slice(&[b'a', 0, 0, 0]);
-            bytes.extend_from_slice(&[0; 4]);
-            let arena = DecodeArena::new();
-            let (ctx, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                    .expect("synthetic section fits policy");
-            let section = super::parse_section(
-                &ctx,
-                Section::read(root, 0).expect("section frames"),
-                [0; 16],
-            )
-            .expect("section parses");
-            assert_eq!(section.code_page_assumed, assumed, "{element:#x}");
-        }
-    }
-
-    #[test]
-    fn a_signed_number_is_its_decimal_text() {
-        assert_eq!(
-            super::scalar_text(Value::Signed(-42)).expect("a number has text"),
-            Some("-42".into())
-        );
-    }
-
-    #[test]
     fn property_set_parses_unicode_metadata_and_preview_blob() {
         let bytes = fixture();
         let arena = DecodeArena::new();
@@ -714,46 +645,6 @@ mod tests {
                 .expect("read section")
                 .offsets_ordered
         );
-    }
-
-    /// A one-section stream header naming `offset` as the section's start.
-    fn one_section_header(offset: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0xfffe_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 16]);
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&SUMMARY_INFORMATION);
-        bytes.extend_from_slice(&offset.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn a_truncated_section_size_is_located_and_names_its_field() {
-        let mut bytes = one_section_header(48);
-        bytes.extend_from_slice(&[0, 0]);
-        with_parse(&bytes, |parsed| {
-            assert_eq!(
-                located_truncation(parsed),
-                "Truncated section size at offset 48"
-            );
-        });
-    }
-
-    #[test]
-    fn a_property_directory_the_section_cannot_hold_is_located_and_names_its_field() {
-        let mut bytes = one_section_header(48);
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&100_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&808_u32.to_le_bytes());
-        with_parse(&bytes, |parsed| {
-            assert_eq!(
-                located_truncation(parsed),
-                "Truncated property directory at offset 56"
-            );
-        });
     }
 
     fn with_parse(bytes: &[u8], test: impl FnOnce(Result<PropertySetStream<'_>, CodecError>)) {

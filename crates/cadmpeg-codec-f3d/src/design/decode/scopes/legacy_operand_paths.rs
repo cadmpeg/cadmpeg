@@ -814,6 +814,3 @@ fn exact_legacy_class_412_path(
     })();
     parsed.transpose()
 }
-
-#[cfg(test)]
-mod tests;

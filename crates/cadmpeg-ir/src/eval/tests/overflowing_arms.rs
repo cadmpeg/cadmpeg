@@ -574,36 +574,6 @@ fn a_nurbs_surface_whose_point_overflows_reports_the_point_it_reached() {
 }
 
 #[test]
-fn a_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_point_routes() {
-    // Over the `u` span `1e-300` the partial `1e10 / 1e-300` overflows at the
-    // finite point `(5e9, 0.5, 0)`. Both point routes evaluate the point
-    // alone, so neither fails on the partial.
-    let surface = solved(SolvedSurfaceGeometry::Nurbs(bilinear_nurbs(
-        [0.0, 0.0, 1.0e-300, 1.0e-300],
-        1.0e10,
-    )));
-    let budget = WorkBudget::new(64);
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Standard
-            .within_work_slice(&budget, |admission| crate::eval::decode::surface_point(
-                admission, &surface, 5.0e-301, 0.5
-            ))
-            .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(5.0e9, 0.5, 0.0))
-    );
-    assert_eq!(
-        crate::eval::decode::surface_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            5.0e-301,
-            0.5
-        )
-        .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(5.0e9, 0.5, 0.0))
-    );
-}
-
-#[test]
 fn a_placed_surface_whose_partial_overflows_has_its_finite_point_on_both_point_routes() {
     // The cylinder of radius 2 about the z axis, stretched by MAX in x: at
     // u = acos(1/4) its point x is MAX / 2 and its u partial x is

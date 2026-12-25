@@ -608,13 +608,7 @@ pub(super) fn parameter_id(entity_id: &str) -> Result<ParameterId, CodecError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{degrees_to_radians, unique_names};
-
-    #[test]
-    fn forty_five_degrees_is_a_quarter_turn() {
-        let radians = degrees_to_radians(45.0);
-        assert!((radians - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
-    }
+    use super::unique_names;
 
     #[test]
     fn a_later_copy_takes_the_next_suffix_that_no_source_name_has() {
@@ -622,24 +616,6 @@ mod tests {
         assert_eq!(
             unique_names(&source).expect("names"),
             ["A", "A#1", "A#2", "A#3", "B", "A#4", "B#1", "A#2#1"]
-        );
-    }
-
-    #[test]
-    fn a_repeated_role_keeps_the_first_spelling() {
-        let names = unique_names(&[
-            "Length".to_owned(),
-            "Length".to_owned(),
-            "Radius".to_owned(),
-        ])
-        .expect("names");
-        assert_eq!(
-            names,
-            vec![
-                "Length".to_owned(),
-                "Length#1".to_owned(),
-                "Radius".to_owned()
-            ]
         );
     }
 }

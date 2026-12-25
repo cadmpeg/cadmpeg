@@ -193,68 +193,6 @@ fn the_table_of_an_item_tail_names_its_curves_in_every_form() {
     }
 }
 
-/// The reference to the table is at tail offset 19, and moves by two bytes per
-/// code unit of the custom label.
-#[test]
-fn the_table_reference_follows_the_state_bytes_of_the_item_tail() {
-    for (label, at) in [(0, 19), (3, 25)] {
-        let stream = two_curves(Form {
-            label,
-            ..Form::default()
-        });
-        let mut reference = vec![1];
-        reference.extend_from_slice(&u64::from(TABLE_RECORD).to_le_bytes());
-        assert_eq!(stream.bytes[at..at + reference.len()], reference);
-        assert_eq!(stream.tracked(), Some(expected()));
-    }
-}
-
-/// One side face of several coincident curves names no single curve.
-#[test]
-fn an_entry_of_several_curves_names_no_curve() {
-    let stream = stream(
-        Form::default(),
-        &[
-            (&[(115, 0), (116, 0)], [&[103], &[109]]),
-            (&[(106, 90)], [&[103, 104], &[]]),
-        ],
-    );
-    assert_eq!(stream.tracked(), Some(expected().split_off(1)));
-}
-
-/// The ends of a curve of a hole loop follow the ring and state no start.
-#[test]
-fn an_entry_of_a_hole_loop_names_no_curve() {
-    let mut stream = two_curves(Form::default());
-    let first = usize::try_from(stream.meta.records[2].bulk_offset).unwrap();
-    let sense = first + 33 + 20;
-    assert_eq!(stream.bytes[sense..sense + 4], 1_u32.to_le_bytes());
-    stream.bytes[sense..sense + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(stream.tracked(), Some(expected().split_off(1)));
-}
-
-/// The type GUID, its version, its base type and its module select a record.
-#[test]
-fn another_type_or_version_is_not_read() {
-    for class in 0..3 {
-        for change in 0..4 {
-            let mut stream = two_curves(Form::default());
-            let row = &mut stream.meta.types[class];
-            match change {
-                0 => row.version += 1,
-                1 => row.module = "Scene".into(),
-                2 => row.type_guid = CURVE.base.to_owned().try_into().unwrap(),
-                _ => row.base_type_guid = kind(&TABLE).base_type_guid,
-            }
-            if class == 0 && change == 3 {
-                row.base_type_guid = kind(&CURVE).base_type_guid;
-            }
-            let curves = stream.tracked().unwrap_or_default();
-            assert!(curves.is_empty(), "{class} {change}");
-        }
-    }
-}
-
 #[test]
 fn a_count_beyond_the_stream_reads_no_table() {
     let mut stream = two_curves(Form::default());

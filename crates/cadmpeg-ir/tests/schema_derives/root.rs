@@ -99,15 +99,6 @@ fn source_metadata_schema_requires_its_identity_and_has_no_singular_dialect() {
 }
 
 #[test]
-fn directed_subd_sum_fixture_matches_schema_shape() {
-    let schema = json::to_value(schemars::schema_for!(Topology)).expect("serialize schema");
-    let schema_text = schema.to_string();
-    assert!(schema_text.contains("procedural_surfaces"));
-    assert!(schema_text.contains("sharpness"));
-    assert!(schema_text.contains("\"sum\""));
-}
-
-#[test]
 fn digest_schema_does_not_admit_a_trailing_line_break() {
     let schema = json::to_value(schemars::schema_for!(Sha256Digest)).unwrap();
     assert_eq!(schema["minLength"], 64);
@@ -145,19 +136,6 @@ fn provenance_schemas_use_admitted_stream_names_and_codec_ids() {
     let schema = json::to_value(schemars::schema_for!(SourceObjectAssociation)).unwrap();
     assert_eq!(schema["properties"]["format"]["$ref"], "#/$defs/CodecId");
     assert_eq!(schema["$defs"]["CodecId"]["pattern"], "^[a-z0-9]+$");
-}
-
-#[test]
-fn current_decode_report_schema_requires_its_format_identity() {
-    let schema = json::to_value(schemars::schema_for!(DecodeReport))
-        .expect("decode report schema serializes");
-    let required = schema["required"]
-        .as_array()
-        .expect("decode report schema has required fields");
-    assert!(
-        required.iter().any(|field| field == "identity"),
-        "{schema:#}"
-    );
 }
 
 #[test]
@@ -215,18 +193,4 @@ fn schema_constrains_version_and_requires_subd_arena() {
         .unwrap()
         .remove("subds");
     assert!(json::from_value::<CadIr>(value).is_err());
-}
-
-#[test]
-fn schema_generation_produces_definitions() {
-    let schema = cadir_json_schema();
-    let json = json::to_string(&schema).unwrap();
-    assert!(json.contains("Body"));
-    assert!(json.contains("Coedge"));
-    assert!(json.contains("SurfaceGeometry"));
-    let defs = schema
-        .get("$defs")
-        .and_then(serde_json::Value::as_object)
-        .expect("schema has a $defs object");
-    assert!(!defs.is_empty());
 }

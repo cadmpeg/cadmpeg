@@ -12,12 +12,6 @@ use std::io::Write;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
-/// A construction lane holding one pair of fixed-point atoms.
-pub(crate) const FIXED_LANE_BYTES: [u8; 36] = [
-    0xff, 0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86, 0x02,
-    0x00, 0x01, 0x00, 0x30, 0x40, 0, 0, 0, 0, 0, 0, 0xb0, 0xc0, 0, 0, 0, 0, 0, 0, 0,
-];
-
 /// A minimal JPEG stream: start of image, one APP0 and a frame header for a
 /// 247 by 185 pixel image, end of image.
 pub(crate) const JPEG_PREVIEW: [u8; 29] = [

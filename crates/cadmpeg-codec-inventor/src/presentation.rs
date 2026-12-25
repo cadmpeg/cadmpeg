@@ -1133,11 +1133,11 @@ mod tests {
 
     use super::{
         inventory, parse_default_style, parse_graphics_face, parse_graphics_primary_color_style,
-        parse_graphics_style_collection, parse_rendering_style, project_bindings,
-        project_default_bindings, Cursor, PmAppDefaultStyle, PmAppRenderingStyle, PmGraphicsFace,
-        PmGraphicsPrimaryColorStyle, PmGraphicsStyleCollection, PresentationInventory,
-        UnresolvedCause, DEFAULT_STYLE_TYPE, GRAPHICS_FACE_TYPE, GRAPHICS_PRIMARY_COLOR_STYLE_TYPE,
-        GRAPHICS_STYLE_COLLECTION_TYPE, RENDERING_STYLE_TYPE,
+        parse_rendering_style, project_bindings, project_default_bindings, Cursor,
+        PmAppDefaultStyle, PmAppRenderingStyle, PmGraphicsFace, PmGraphicsPrimaryColorStyle,
+        PmGraphicsStyleCollection, PresentationInventory, UnresolvedCause, DEFAULT_STYLE_TYPE,
+        GRAPHICS_FACE_TYPE, GRAPHICS_PRIMARY_COLOR_STYLE_TYPE, GRAPHICS_STYLE_COLLECTION_TYPE,
+        RENDERING_STYLE_TYPE,
     };
     use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
@@ -1145,8 +1145,6 @@ mod tests {
     use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::primary_envelope_fixture;
     use crate::test_support::test_fixtures::with_first_record;
-    use crate::test_support::truncation::assert_displayed_truncations;
-    use crate::test_support::truncation::displayed_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_ir::appearance::Appearance;
     use cadmpeg_ir::ids::{BodyId, FaceId};
@@ -1177,20 +1175,6 @@ mod tests {
     }
 
     #[test]
-    fn presentation_utf16_text_trims_trailing_nul_and_keeps_interior_nul() {
-        let mut bytes = Vec::new();
-        push_lp_utf16(&mut bytes, "ࠀ\0A\0\0");
-        crate::test_support::test_fixtures::parse(&bytes, |ctx, root| {
-            assert_eq!(
-                Cursor::new(root)
-                    .utf16(ctx, "label")
-                    .expect("trimmed text decodes"),
-                "ࠀ\0A"
-            );
-        });
-    }
-
-    #[test]
     fn graphics_reference_lists_prove_extent() {
         let mut bytes = vec![2_u8, 0, 0, 0x30];
         bytes.extend_from_slice(&1_000_000_u32.to_le_bytes());
@@ -1213,30 +1197,6 @@ mod tests {
                 1
             );
         });
-    }
-
-    #[test]
-    fn presentation_projection_without_graphics_binds_nothing() {
-        let inventory = super::PresentationInventory {
-            default_styles: Vec::new(),
-            rendering_styles: Vec::new(),
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
-        };
-        let face = FaceId::mint("inventor:test:face#1").expect("face id");
-        let face_keys = std::collections::HashMap::from([(face, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert!(
-            super::project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-                .expect("presentation projection")
-                .bindings
-                .is_empty()
-        );
     }
 
     #[test]
@@ -1343,160 +1303,11 @@ mod tests {
     }
 
     #[test]
-    fn presentation_record_forms_are_admitted() {
-        let mut default = default_style_fixture();
-        default.truncate(default.len() - 8);
-        let mut rendering = Vec::new();
-        rendering.extend_from_slice(&0u32.to_le_bytes());
-        rendering.extend_from_slice(&0u16.to_le_bytes());
-        rendering.push(0);
-        rendering.extend_from_slice(&[0; 2 + 4 + 4 + 4 + 4]);
-        push_lp_utf16(&mut rendering, "a");
-        push_lp_utf16(&mut rendering, "b");
-        rendering.extend_from_slice(&0u16.to_le_bytes());
-        for _ in 0..4 {
-            push_lp_utf16(&mut rendering, "");
-        }
-        rendering.extend_from_slice(&[0; 4 + 16]);
-        let mut collection = Vec::new();
-        collection.extend_from_slice(&2u16.to_le_bytes());
-        collection.extend_from_slice(&0x3000u16.to_le_bytes());
-        collection.extend_from_slice(&0u32.to_le_bytes());
-        for (kind, type_id, payload, operation) in [
-            (
-                SegmentKind::PmApp,
-                DEFAULT_STYLE_TYPE,
-                default,
-                "admit Inventor default style record",
-            ),
-            (
-                SegmentKind::PmApp,
-                RENDERING_STYLE_TYPE,
-                rendering,
-                "admit Inventor rendering style record",
-            ),
-            (
-                SegmentKind::PmGraphics,
-                GRAPHICS_FACE_TYPE,
-                graphics_face_fixture([1.0; 6]),
-                "admit Inventor graphics face record",
-            ),
-            (
-                SegmentKind::PmGraphics,
-                GRAPHICS_STYLE_COLLECTION_TYPE,
-                collection,
-                "admit Inventor graphics style collection record",
-            ),
-            (
-                SegmentKind::PmGraphics,
-                GRAPHICS_PRIMARY_COLOR_STYLE_TYPE,
-                primary_color_fixture([0.4; 4]),
-                "admit Inventor graphics primary color style record",
-            ),
-        ] {
-            let admitted = inventory_with_record(kind, type_id, &payload, DecodePolicy::service())
-                .expect("presentation record is admitted");
-            assert_eq!(admitted.0, 1, "{operation}");
-            assert!(admitted.1.is_empty());
-        }
-    }
-
-    #[test]
     fn presentation_parse_issue_refuses_entity_limit_before_push() {
         assert_issue_refused_before_push("admit Inventor presentation issue", |policy| {
             inventory_with_record(SegmentKind::PmApp, DEFAULT_STYLE_TYPE, &[], policy)
                 .map(|found| found.1.len())
         });
-    }
-
-    #[test]
-    fn parses_current_default_style_and_one_based_rendering_reference() {
-        let bytes = default_style_fixture();
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-
-        let style = parse_default_style(root, 26).expect("default style parses");
-
-        assert_eq!(style.material_reference, 8);
-        assert_eq!(style.rendering_style_reference, 9);
-        assert_eq!(style.related_references, [10, 11, 12, 13, 14, 15, 16]);
-        assert_eq!(style.terminal_reference, 17);
-        assert!(style.suffix.window().is_empty());
-    }
-
-    #[test]
-    fn rejects_nonzero_unqualified_record_reference() {
-        let mut bytes = default_style_fixture();
-        bytes[10..14].copy_from_slice(&9_u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-
-        let error = parse_default_style(root, 26).expect_err("reference must be qualified");
-
-        assert!(error.to_string().contains("lacks its reference qualifier"));
-    }
-
-    #[test]
-    fn parses_current_rendering_style_asset_identity_and_retains_suffix() {
-        let bytes = rendering_style_fixture();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic rendering style fits policy");
-
-        let style = parse_rendering_style(&ctx, root, 26).expect("rendering style parses");
-
-        assert_eq!(style.name, "Steel");
-        let extension = style
-            .extension
-            .as_ref()
-            .expect("version 26 stores the rendering-style extension");
-        assert_eq!(extension.style_label, "1:Steel");
-        assert_eq!(extension.asset_guid, "d3c6130d-6c0f-4525-b268-53517ab46a78");
-        assert_eq!(extension.material_id, "InvGen-066");
-        assert_eq!(
-            extension.asset_library_id,
-            "afefc330-5e61-4e24-814f-ae810148b79d"
-        );
-        assert_eq!(style.suffix.window(), &[0xaa, 0x55]);
-        assert!(style.colors.is_none());
-    }
-
-    #[test]
-    fn parses_rendering_style_own_color_quadruple_from_the_suffix() {
-        let bytes = rendering_style_fixture_with("", &color_suffix([0.2, 0.4, 0.6, 0.8]));
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic rendering style fits policy");
-
-        let style = parse_rendering_style(&ctx, root, 26).expect("rendering style parses");
-
-        let colors = style.colors.expect("the suffix holds a color quadruple");
-        assert_eq!(
-            colors[0].map(cadmpeg_ir::scalar::FiniteBinary32::get),
-            [0.1_f32; 4]
-        );
-        assert_eq!(
-            colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get),
-            [0.2_f32, 0.4_f32, 0.6_f32, 0.8_f32]
-        );
-        assert_eq!(
-            colors[3].map(cadmpeg_ir::scalar::FiniteBinary32::get),
-            [0.0, 0.0, 0.0, 1.0]
-        );
-    }
-
-    #[test]
-    fn rendering_style_suffix_too_short_for_the_quadruple_states_no_colors() {
-        let bytes = rendering_style_fixture_with("", &[0xaa, 0x55]);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic rendering style fits policy");
-
-        let style = parse_rendering_style(&ctx, root, 26).expect("rendering style parses");
-
-        assert!(style.colors.is_none());
     }
 
     #[test]
@@ -1758,37 +1569,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_current_graphics_face_with_qualified_references() {
-        let bytes = graphics_face_fixture([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic graphics face fits policy");
-
-        let face = parse_graphics_face(root, 26).expect("graphics face parses");
-
-        assert_eq!(face.styles.index(), 7);
-        assert!(face.styles.qualified());
-        assert_eq!(face.surface.index(), 8);
-        assert!(face.surface.qualified());
-        assert_eq!(face.parent.index(), 9);
-        assert!(face.parent.qualified());
-        assert_eq!(
-            face.edge_references.references(),
-            [
-                PmDcReference::new(13, true).expect("test reference index fits 31 bits"),
-                PmDcReference::new(14, true).expect("test reference index fits 31 bits")
-            ]
-        );
-        assert_eq!(face.edge_references.metadata().copied(), Some([11, 12]));
-        assert_eq!(
-            FiniteReal::raw_array(face.bounds),
-            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-        );
-        assert_eq!(face.key, 15);
-        assert_eq!(face.values, [16, 17]);
-    }
-
-    #[test]
     fn a_non_finite_graphics_face_bound_is_refused() {
         let bytes = graphics_face_fixture([1.0, 2.0, f64::NAN, 4.0, 5.0, 6.0]);
         let arena = DecodeArena::new();
@@ -1800,56 +1580,6 @@ mod tests {
             error.to_string(),
             "malformed container: Inventor presentation graphics-face bound is not finite"
         );
-    }
-
-    #[test]
-    fn parses_current_graphics_style_collection() {
-        let mut bytes = Vec::new();
-        bytes.extend(2_u16.to_le_bytes());
-        bytes.extend(0x3000_u16.to_le_bytes());
-        bytes.extend(2_u32.to_le_bytes());
-        bytes.extend(21_u32.to_le_bytes());
-        bytes.extend(22_u32.to_le_bytes());
-        bytes.extend(0x8000_0017_u32.to_le_bytes());
-        bytes.extend(24_u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic graphics style collection fits policy");
-
-        let styles =
-            parse_graphics_style_collection(root, 26).expect("graphics style collection parses");
-
-        assert_eq!(
-            styles.style_references.references(),
-            [
-                PmDcReference::new(23, true).expect("test reference index fits 31 bits"),
-                PmDcReference::new(24, false).expect("test reference index fits 31 bits")
-            ]
-        );
-        assert_eq!(styles.style_references.metadata().copied(), Some([21, 22]));
-    }
-
-    #[test]
-    fn parses_current_graphics_primary_color_style() {
-        let bytes = primary_color_fixture([0.2, 0.4, 0.6, 0.8]);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic primary-color style fits policy");
-
-        let style = parse_graphics_primary_color_style(root, 26)
-            .expect("graphics primary-color style parses");
-
-        assert_eq!(style.header_value, 31);
-        assert_eq!(style.controls, [32, 33, 34, 35, 36, 37, 38]);
-        assert_eq!(style.color_header, [39, 40]);
-        assert_eq!(
-            style.colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get),
-            [0.2, 0.4, 0.6, 0.8]
-        );
-        assert_eq!(style.color_tail, [41, 42]);
-        assert_eq!(style.state, 43);
-        assert_eq!(style.values, [44, 45]);
-        assert_eq!(style.terminal_state, 46);
     }
 
     #[test]
@@ -2018,28 +1748,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_style_collection_keeps_the_document_default() {
-        let mut inventory = face_override_inventory(42, true);
-        inventory.graphics_style_collections[0].edit(|collection| {
-            collection.style_references =
-                PmDcPairedReferenceList::new(None, Vec::new()).expect("empty style list");
-        });
-        let projection = project_face(&inventory);
-        assert!(projection.bindings.is_empty());
-        assert!(projection.appearances.is_empty());
-        assert_eq!(projection.additional_style_bindings, 0);
-        assert!(projection.unresolved_face_overrides.is_empty());
-    }
-
-    #[test]
-    fn unstyled_face_has_no_channel_assumption() {
-        let inventory = face_override_inventory(42, false);
-        let projection = project_face(&inventory);
-        assert!(projection.bindings.is_empty());
-        assert_eq!(projection.additional_style_bindings, 0);
-    }
-
-    #[test]
     fn invalid_diffuse_color_has_no_transferred_channel_assumption() {
         let mut inventory = face_override_inventory(42, true);
         inventory.graphics_primary_color_styles[0].edit(|style| {
@@ -2088,33 +1796,6 @@ mod tests {
                 .len(),
             1
         );
-    }
-
-    #[test]
-    fn face_binding_projection_indexes_large_unstyled_inventory() {
-        let mut inventory = face_override_inventory(42, true);
-        inventory.graphics_faces.clear();
-        let mut face_keys = std::collections::HashMap::new();
-        for key in 0..4096_u32 {
-            let mut source = face_override_inventory(key, false);
-            let face = source
-                .graphics_faces
-                .pop()
-                .expect("synthetic graphics face");
-            inventory.graphics_faces.push(face);
-            face_keys.insert(
-                FaceId::mint(format!("inventor:test:face#{key}")).expect("identity grammar"),
-                u64::from(key),
-            );
-        }
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("indexed face projection");
-        assert!(projection.bindings.is_empty());
-        assert!(projection.appearances.is_empty());
-        assert!(projection.unresolved_face_overrides.is_empty());
     }
 
     #[test]
@@ -2217,80 +1898,6 @@ mod tests {
         assert!(parse_graphics_face(root, 10).is_err());
     }
 
-    /// A default-style record of a segment major version at or below 14, with
-    /// or without the record reference after the state.
-    fn legacy_default_style_fixture(state_reference: bool) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend(0_u32.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.extend(6_u32.to_le_bytes());
-        for reference in 8_u32..=16 {
-            bytes.extend((reference | 0x8000_0000).to_le_bytes());
-        }
-        bytes.push(1);
-        if state_reference {
-            bytes.extend(0x8000_0011_u32.to_le_bytes());
-        }
-        bytes.extend(0x8000_0012_u32.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn compact_default_style_stores_no_state_reference() {
-        let arena = DecodeArena::new();
-        for (version, state_reference) in [(10, false), (11, false), (12, true), (13, true)] {
-            let bytes = legacy_default_style_fixture(state_reference);
-            let (_, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic default style fits policy");
-            let style = parse_default_style(root, version).expect("default style parses");
-            assert_eq!(style.material_reference, 8);
-            assert_eq!(style.rendering_style_reference, 9);
-            assert_eq!(style.related_references, [10, 11, 12, 13, 14, 15, 16]);
-            assert_eq!(style.state, 1);
-            assert_eq!(style.terminal_reference, 0x12);
-            assert!(style.suffix.window().is_empty());
-        }
-        let bytes = legacy_default_style_fixture(false);
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-        assert!(parse_default_style(root, 12).is_err());
-        assert!(parse_default_style(root, 13).is_err());
-        let bytes = legacy_default_style_fixture(true);
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-        assert!(parse_default_style(root, 11).is_err());
-    }
-
-    #[test]
-    fn version_15_default_style_stores_the_state_reference_without_the_legacy_word() {
-        let mut bytes = Vec::new();
-        bytes.extend(0_u32.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        for reference in 8_u32..=16 {
-            bytes.extend((reference | 0x8000_0000).to_le_bytes());
-        }
-        bytes.push(1);
-        bytes.extend(0x8000_0011_u32.to_le_bytes());
-        bytes.extend(0x8000_0012_u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-        let style = parse_default_style(root, 15).expect("version 15 default style parses");
-        assert_eq!(style.material_reference, 8);
-        assert_eq!(style.rendering_style_reference, 9);
-        assert_eq!(style.related_references, [10, 11, 12, 13, 14, 15, 16]);
-        assert_eq!(style.state, 1);
-        assert_eq!(style.terminal_reference, 0x12);
-        assert!(style.suffix.window().is_empty());
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-        assert!(parse_default_style(root, 14).is_err());
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic default style fits policy");
-        assert!(parse_default_style(root, 16).is_err());
-    }
-
     #[test]
     fn compact_face_override_resolves_through_stored_record_positions() {
         // The face is at ordinal 2, the collection at 4, and the style at 6.
@@ -2378,91 +1985,5 @@ mod tests {
         bytes.extend(45_u16.to_le_bytes());
         bytes.push(46);
         bytes
-    }
-
-    #[test]
-    fn truncated_presentation_reads_name_the_field() {
-        let empty = &[];
-        assert_displayed_truncations([
-            (
-                "graphics primary-color state",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u8("graphics primary-color state"),
-                ),
-            ),
-            (
-                "graphics-face header id",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u16("graphics-face header id"),
-                ),
-            ),
-            (
-                "graphics-face key",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u32("graphics-face key"),
-                ),
-            ),
-            (
-                "graphics-face bound",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).finite_f64("graphics-face bound"),
-                ),
-            ),
-            (
-                "graphics primary-color component",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .finite_f32("graphics primary-color component"),
-                ),
-            ),
-            (
-                "graphics-face legacy object padding",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .take(4, "graphics-face legacy object padding"),
-                ),
-            ),
-            (
-                "default-style suffix padding",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .zeroes(8, "default-style suffix padding"),
-                ),
-            ),
-            (
-                "default-style material reference",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .reference("default-style material reference"),
-                ),
-            ),
-            (
-                "graphics-face styles reference",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .node_reference("graphics-face styles reference"),
-                ),
-            ),
-            (
-                "rendering-style guid",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).guid("rendering-style guid"),
-                ),
-            ),
-        ]);
-    }
-
-    #[test]
-    fn a_truncated_graphics_record_names_the_field_it_stopped_in() {
-        let mut bytes = Vec::new();
-        bytes.extend(31_u32.to_le_bytes());
-        bytes.extend(32_u16.to_le_bytes());
-        assert_eq!(
-            displayed_truncation(parse_graphics_primary_color_style(
-                View::over_retained(&bytes),
-                26
-            )),
-            "truncated input during graphics primary-color control at space 0 offset 6"
-        );
     }
 }

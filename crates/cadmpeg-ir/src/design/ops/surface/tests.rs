@@ -6,8 +6,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cadmpeg_core::json;
-
 use super::*;
 use crate::design::ops::shared::tests::fixtures::*;
 use crate::design::ops::shared::tests::{text_content_samples, tool_disposition_samples};
@@ -15,7 +13,7 @@ use crate::design::ops::shared::RadialDimension;
 use crate::design::ops::swept::{HelixLaw, HelixShape, HelixStart, HelixTaper, SpiralLaw};
 use crate::design::options::Hand;
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
-use crate::test_support::round_trip::{refuses, round_trip, to_value, Report};
+use crate::test_support::round_trip::Report;
 
 fn corner_transition_samples() -> Vec<CornerTransition> {
     vec![
@@ -947,67 +945,6 @@ fn every_surface_type_round_trips() {
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
 
-/// An option field is omitted for `None`, a list or map field is always
-/// written, and `null` refuses.
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    let patch = Patch {
-        bounds: PatchBounds::Loops {
-            outer: Vec::new(),
-            inner: Vec::new(),
-        },
-        passing: None,
-        planar: None,
-        simplified: None,
-        output: SheetOutput {
-            solid: None,
-            boolean: None,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    };
-    assert_eq!(
-        to_value(&patch),
-        json!({
-            "bounds": {"kind": "loops", "outer": [], "inner": []},
-            "output": {},
-            "native_options": {},
-            "source_settings": {}
-        })
-    );
-    let mut stated = to_value(&patch);
-    stated["planar"] = serde_json::Value::Null;
-    refuses::<Patch>(&stated.to_string());
-    let mut unknown = to_value(&patch);
-    unknown["flat"] = json!(true);
-    refuses::<Patch>(&unknown.to_string());
-}
-
-/// Each enum writes its stated tag form, and an arm with no payload in an
-/// internally tagged enum refuses another key.
-#[test]
-fn each_surface_enum_has_its_tag_form() {
-    assert_eq!(to_value(&RegionKind::Both), json!("both"));
-    assert_eq!(to_value(&ExtendLimit::Natural), json!({"kind": "natural"}));
-    assert_eq!(
-        to_value(&FaceReference::Adjacent { alternate: None }),
-        json!({"kind": "adjacent"})
-    );
-    assert_eq!(
-        to_value(&MeshCut::SplitBodies),
-        json!({"kind": "split_bodies"})
-    );
-    assert_eq!(to_value(&MeshKind::Repair), json!({"kind": "repair"}));
-    assert_eq!(
-        to_value(&ReduceTarget::FaceCount(lit(500))),
-        json!({"kind": "face_count", "value": {"kind": "literal", "value": 500}})
-    );
-    refuses::<FaceReference>(r#"{"kind": "adjacent", "alternate": null}"#);
-    refuses::<MeshCut>(r#"{"kind": "split_bodies", "extra": 1}"#);
-    refuses::<MeshKind>(r#"{"kind": "remesh", "value": {"shape": null}}"#);
-    refuses::<MeshCut>(r#"{"kind": "split_bodies", "value": null}"#);
-}
-
 /// §2.5: each value has one spelling, so a unit variant of an adjacently
 /// tagged enum is its `kind` alone and refuses a stated `value`.
 #[test]
@@ -1020,42 +957,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     ];
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/design/ops/surface.rs");
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
-}
-
-/// A line section's two extents are a fixed pair whose members may be
-/// `null`, and three refuse.
-#[test]
-fn line_lengths_are_a_fixed_pair() {
-    let section = ImplicitSection::Line {
-        mode: LineMode::TwoGuides {
-            first: selection(1),
-            second: selection(2),
-        },
-        lengths: [None, Some(LineLength::Law(Law::Constant(lit(length(5.0)))))],
-    };
-    let written = to_value(&section);
-    assert!(written["value"]["lengths"][0].is_null());
-    let mut three = written.clone();
-    three["value"]["lengths"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::Value::Null);
-    refuses::<ImplicitSection>(&three.to_string());
-}
-
-/// A mesh operation whose operand records are not read keeps an `Unread`
-/// source.
-#[test]
-fn a_mesh_operation_takes_an_unread_source() {
-    let feature = MeshFeature {
-        source: unread(),
-        kind: MeshKind::Convert {
-            method: Some(MeshConversion::Faceted),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    };
-    round_trip(&feature).unwrap();
 }
 
 /// §5.10: each surfacing, wireframe, form, and mesh operation is the

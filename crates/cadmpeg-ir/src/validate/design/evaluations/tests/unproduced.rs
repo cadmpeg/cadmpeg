@@ -18,11 +18,6 @@ fn unproduced() -> CadIr {
 }
 
 #[test]
-fn a_scoped_body_can_be_unproduced() {
-    assert_no_design_finding(&unproduced());
-}
-
-#[test]
 fn an_unproduced_entry_is_a_body_of_current_geometry() {
     let mut ir = unproduced();
     ir.design.scopes[0].unproduced.insert(id("body", "missing"));

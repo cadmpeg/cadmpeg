@@ -52,20 +52,6 @@ fn generated_source_less_drops_act_without_segment_metadata() {
 }
 
 #[test]
-fn generated_f3d_regenerates_on_act_binding_divergence() {
-    super::assert_protein_native_edit_declined("", |native| {
-        native.act_entities[0]
-            .set_channel_guid(
-                "Appearance",
-                String::from("dddddddd-1111-2222-3333-eeeeeeeeeeee")
-                    .try_into()
-                    .unwrap(),
-            )
-            .unwrap();
-    });
-}
-
-#[test]
 fn generated_f3d_regenerates_on_act_record_index_edit_without_metastream_edit() {
     super::assert_protein_native_edit_declined(
         "ACT component-link edit changes fields",

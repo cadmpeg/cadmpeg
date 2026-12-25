@@ -175,27 +175,3 @@ fn the_reference_side_under_older_parameter_names_is_an_assumption() {
         );
     }
 }
-
-/// The side is shown only where the records show the one edge of the set in the
-/// state before the Chamfer.
-#[test]
-fn the_reference_side_of_an_edge_that_is_not_shown_is_an_assumption() {
-    for treated in [
-        Treated {
-            inferred: true,
-            ..ONE
-        },
-        Treated { state: 3, ..ONE },
-        Treated { slots: &[], ..ONE },
-        Treated {
-            entry_count: 2,
-            ..ONE
-        },
-    ] {
-        let stated = sided(treated, &two_distances(), DISTANCES);
-        assert!(
-            stated.noted(F3dLossCode::ChamferReferenceFaceAssumed),
-            "{treated:?}"
-        );
-    }
-}

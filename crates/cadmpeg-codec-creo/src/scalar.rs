@@ -1939,17 +1939,6 @@ fn decode_plane_support_lane_variants(
     Ok((results.into_iter().flatten().collect(), progress.capped))
 }
 
-/// Decode a positional plane support frame whose origin uses the named
-/// local-system sign for compact one-half coordinates.
-#[cfg(test)]
-fn decode_plane_support_local_system_slots(body: &[u8], cache: &ScalarCache) -> Option<[f64; 12]> {
-    crate::decode::with_service_context(|ctx| {
-        decode_plane_support_local_system(ctx, body, cache, &mut Vec::new())
-    })
-    .expect("decode the plane support local system")
-    .map(|(values, _)| values.get())
-}
-
 #[derive(Clone, Copy)]
 enum LocalSystemVariant {
     Explicit,

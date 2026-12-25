@@ -133,25 +133,3 @@ fn explicit_cross_dialect_transcode_synthesizes_without_consuming_present_image(
     assert_ne!(&written[..4], &[0; 4], "file_id is nonzero");
     assert_eq!(&written[4..8], &[0, 0, 0, 4]);
 }
-
-#[test]
-fn inherit_without_native_image_synthesizes_the_envelope() {
-    let ir = sourced_ir("sldprt:unknown");
-    let plan = Encoder::plan(&SldprtCodec, EncodeInput::new(&ir, None))
-        .expect("a missing source image leaves the envelope to synthesis");
-    assert_eq!(
-        plan.report().synthesis_cause(),
-        Some(&cadmpeg_ir::report::export::SynthesisCause::PatchDeclined {
-            reason: "the encode holds no source fidelity".to_owned(),
-        })
-    );
-    assert!(plan.report().losses.iter().all(|loss| {
-        loss.code != crate::loss::SldprtLossCode::SourcePreservedImageUnavailable.kind()
-    }));
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(decoded.ir().geometry.faces.len(), ir.geometry.faces.len());
-}

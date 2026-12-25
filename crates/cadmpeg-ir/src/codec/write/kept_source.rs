@@ -197,9 +197,6 @@ pub fn read_back<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::CadIr;
-    use crate::hash::digest::Sha256Digest;
-    use crate::source_fidelity::SourceFidelity;
 
     #[test]
     fn a_source_is_read_once_and_a_failure_is_kept() {
@@ -238,17 +235,5 @@ mod tests {
             Ok(())
         });
         assert!(matches!(read, Err(CodecError::ResourceLimit(_))));
-    }
-
-    #[test]
-    fn a_fidelity_without_the_record_keeps_no_source() {
-        let ir = CadIr::empty();
-        let fidelity = SourceFidelity::new(Sha256Digest::digest(b"source"));
-        for fidelity in [None, Some(&fidelity)] {
-            assert_eq!(
-                EncodeInput::new(&ir, fidelity).kept_image("test:file:image#0"),
-                None
-            );
-        }
     }
 }

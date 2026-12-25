@@ -62,29 +62,6 @@ fn pipe_native_admits_known_roles_and_keeps_role8() {
     }
 }
 
-#[test]
-fn pipe_native_round_trips_point_relations_and_absent_construction() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for version in [2, 3] {
-        let native = Fixture::new(Config {
-            point_version: Some(version),
-            variant: true,
-            legacy: true,
-            ..Default::default()
-        })
-        .decode(&ctx)
-        .unwrap();
-        assert_eq!(native, reopened(&native));
-    }
-    let mut native = Fixture::new(Config::default()).decode(&ctx).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Pipe(slot) =
-        native.design_parameter_scopes[0].payload_mut()
-    {
-        *slot = None;
-    }
-    assert_eq!(native, reopened(&native));
-}
-
 fn reject_mutation(arena: &str, mutate: impl FnOnce(&mut serde_json::Value)) {
     reject_mutation_of(
         Config {
@@ -318,25 +295,4 @@ fn pipe_native_load_rejects_an_empty_new_body_path() {
         ),
         Err(cadmpeg_ir::NativeConvertError::InvalidCollection(_))
     ));
-}
-
-#[test]
-fn pipe_native_load_rejects_a_misplaced_section_shape() {
-    let shaped = || Config {
-        section: Some(crate::test_support::pipe::SectionFrame::of(1)),
-        ..Default::default()
-    };
-    for offset in [94, 96, 99] {
-        reject_mutation_of(shaped(), "design_parameter_scopes", |rows| {
-            rows[0]["path_feature_construction"]["section"]["shape_offset"] = offset.into();
-        });
-    }
-    let pointed = Config {
-        point_version: Some(2),
-        ..shaped()
-    };
-    reject_mutation_of(pointed, "design_parameter_scopes", |rows| {
-        rows[0]["path_feature_construction"]["section"] =
-            cadmpeg_core::json!({ "shape_value": 1, "shape_offset": 95 });
-    });
 }

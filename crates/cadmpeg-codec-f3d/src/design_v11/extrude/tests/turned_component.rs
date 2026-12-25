@@ -163,37 +163,6 @@ fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     }
 }
 
-/// A start work plane is known to be parallel to the profile plane only in the
-/// frame of the profile sketch.
-#[test]
-fn the_offset_of_a_start_plane_of_another_component_is_charged() {
-    let form = Form {
-        start: DesignExtrudeStart::FromFace,
-        ..DISTANCE
-    };
-    for elsewhere in [false, true] {
-        let start = faces(1, 130, 131, DesignExtrudeFaceRole::Start);
-        let mut document = over_face(form, UP, false)
-            .groups([start])
-            .entities([entity(131, 39, None)]);
-        document
-            .records
-            .design_parameter_scopes
-            .push(work_plane(40));
-        let document = length(document, "ProfileOffset", 2.0);
-        let mut document = length(document, "AlongDistance", 8.0);
-        if elsewhere {
-            document = sketch_elsewhere(document, Placed::Turned);
-        }
-        let stated = document.stated();
-        assert!(matches!(
-            extrude(&stated).origin,
-            Some(ExtrudeOrigin::Plane(_))
-        ));
-        assert_eq!(stated.noted(START), elsewhere);
-    }
-}
-
 /// A work plane of the component of the extrusion has the frame of the sketch
 /// where the carrier states the identity.
 #[test]

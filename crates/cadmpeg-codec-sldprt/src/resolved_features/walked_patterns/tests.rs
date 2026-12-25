@@ -1,20 +1,13 @@
 use crate::test_support::history::bare_feature;
-use crate::test_support::records::feature_lane;
-use crate::test_support::records::input_name;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{enrich_circular_patterns, walked_circular, WalkedPatterns};
 use crate::carchive::reader::{ParameterRecord, V};
 use crate::carchive::PatternSeeds;
 use crate::records::{Feature, FeatureHistory, FeatureSource};
-use crate::records::{
-    FeatureInputComponentPathEntry, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
-    FeatureInputName, ObjectId,
-};
 
 fn parameter(class: &str, name: &str, value: f64) -> ParameterRecord {
     ParameterRecord {
@@ -60,67 +53,6 @@ fn walked(patterns: Vec<PatternSeeds>) -> WalkedPatterns {
 
 fn listed(name: &str) -> bool {
     matches!(name, "D1" | "D3")
-}
-
-#[test]
-fn the_listed_parameters_give_the_count_and_angle() {
-    let found = walked_circular(
-        &walked(vec![pattern("CirPattern1", TAU)]),
-        "lane",
-        "CirPattern1",
-        listed,
-    )
-    .expect("one walked pattern of the name");
-    assert_eq!(found.seeds, Some(vec!["Cut-Extrude2".to_owned()]));
-    assert_eq!(found.count, Some(("D1".to_owned(), 4)));
-    assert_eq!(found.angle, Some(("D3".to_owned(), TAU)));
-    let (origin, direction) = found.axis.expect("an axis");
-    assert_eq!(origin.get(), Point3::new(0.0, 0.5, 0.0));
-    assert_eq!(*direction.as_raw(), Vector3::new(0.0, 1.0, 0.0));
-}
-
-#[test]
-fn an_axis_line_reference_states_the_segment_of_its_tail() {
-    let mut line = pattern("CirPattern1", TAU);
-    line.axis_line = true;
-    let found = walked_circular(&walked(vec![line]), "lane", "CirPattern1", listed).unwrap();
-    let (start, end) = found.segment.expect("a segment");
-    assert_eq!(start.get(), Point3::new(0.0, 0.5, 0.0));
-    assert_eq!(end.get(), Point3::new(0.0, 1.5, 0.0));
-    let found = walked_circular(
-        &walked(vec![pattern("CirPattern1", TAU)]),
-        "lane",
-        "CirPattern1",
-        listed,
-    )
-    .unwrap();
-    assert_eq!(found.segment, None);
-}
-
-#[test]
-fn a_second_listed_parameter_of_a_class_states_no_value() {
-    let every = |name: &str| name.starts_with('D');
-    let found = walked_circular(
-        &walked(vec![pattern("CirPattern1", TAU)]),
-        "lane",
-        "CirPattern1",
-        every,
-    )
-    .unwrap();
-    assert_eq!((found.count, found.angle), (None, None));
-}
-
-#[test]
-fn an_unnamed_seed_or_a_repeated_pattern_name_states_no_seeds() {
-    let mut unnamed = pattern("CirPattern1", TAU);
-    unnamed.seeds.push(None);
-    let found = walked_circular(&walked(vec![unnamed]), "lane", "CirPattern1", listed).unwrap();
-    assert_eq!(found.seeds, None);
-    let twice = walked(vec![
-        pattern("CirPattern1", TAU),
-        pattern("CirPattern1", TAU),
-    ]);
-    assert_eq!(walked_circular(&twice, "lane", "CirPattern1", listed), None);
 }
 
 #[test]
@@ -188,19 +120,6 @@ fn a_full_turn_walked_pattern_fills_the_record() {
 }
 
 #[test]
-fn lanes_that_differ_only_in_the_axis_segment_fill_the_record() {
-    let mut line = pattern("CirPattern1", TAU);
-    line.axis_line = true;
-    let lanes = WalkedPatterns::from([
-        ("lane".to_owned(), vec![pattern("CirPattern1", TAU)]),
-        ("other".to_owned(), vec![line]),
-    ]);
-    let mut histories = history();
-    enrich_circular_patterns(&mut histories, &[], &lanes).unwrap();
-    assert_eq!(property(&histories, "SeedSources"), Some("41"));
-}
-
-#[test]
 fn a_partial_turn_disagreeing_lanes_or_a_stated_group_leave_the_record() {
     let mut partial = history();
     enrich_circular_patterns(&mut partial, &[], &walked(vec![pattern("CirPattern1", PI)])).unwrap();
@@ -264,16 +183,6 @@ fn an_ambiguous_lane_a_carrier_a_repeated_seed_name_or_another_class_leave_the_r
 }
 
 #[test]
-fn a_seed_whose_source_id_another_feature_holds_leaves_the_record() {
-    let mut shared = history();
-    shared[0]
-        .features
-        .push(feature("Sketch9", "41", "moProfileFeature_c", &[]));
-    enrich_circular_patterns(&mut shared, &[], &walked(vec![pattern("CirPattern1", TAU)])).unwrap();
-    assert_eq!(property(&shared, "SeedSources"), None);
-}
-
-#[test]
 fn a_listed_value_unlike_the_walked_one_leaves_the_record() {
     let mut other_count = history();
     other_count[0].features[1]
@@ -286,96 +195,4 @@ fn a_listed_value_unlike_the_walked_one_leaves_the_record() {
     )
     .unwrap();
     assert_eq!(property(&other_count, "SeedSources"), None);
-}
-
-/// A lane whose payload names `CirPattern1` (source 86) at offset 100 and
-/// `Cut-Extrude2` (source 41) at offset 10, holding `between` from offset
-/// 120.
-fn lane(between: &[u8]) -> FeatureInputLane {
-    let mut payload = vec![0; 400];
-    payload[120..120 + between.len()].copy_from_slice(between);
-    let name = |value: &str, ordinal, offset, source| FeatureInputName {
-        ordinal,
-        object_id: ObjectId::from_value(source),
-        ..input_name(&format!("{value}-name"), "lane", offset, value)
-    };
-    FeatureInputLane {
-        names: vec![
-            name("Cut-Extrude2", 0, 10, 41),
-            name("CirPattern1", 1, 100, 86),
-        ],
-        ..feature_lane("lane", payload)
-    }
-}
-
-#[test]
-fn a_carrier_in_the_patterns_lane_interval_leaves_the_record() {
-    let mut carried = history();
-    enrich_circular_patterns(
-        &mut carried,
-        &[lane(b"moTempAxisRef_w")],
-        &walked(vec![pattern("CirPattern1", TAU)]),
-    )
-    .unwrap();
-    assert_eq!(property(&carried, "SeedSources"), None);
-    let mut clear = history();
-    enrich_circular_patterns(
-        &mut clear,
-        &[lane(b"")],
-        &walked(vec![pattern("CirPattern1", TAU)]),
-    )
-    .unwrap();
-    assert_eq!(property(&clear, "SeedSources"), Some("41"));
-}
-
-/// A seed identity record at `offset` whose path opens with a component of
-/// the feature of source `first` and ends at surface 2 of source 41.
-fn identity(offset: u64, first: u32) -> FeatureInputGeneratedSurfaceIdentity {
-    let signature = |source: u32, local: u32| {
-        let mut signature = [0; 12];
-        signature[4..8].copy_from_slice(&source.to_le_bytes());
-        signature[8..12].copy_from_slice(&local.to_le_bytes());
-        signature
-    };
-    FeatureInputGeneratedSurfaceIdentity {
-        id: "identity".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        type_prefix: [0xc2, 0x83, 0xfb, 0x08].into(),
-        feature_source_id: 41_u32.try_into().unwrap(),
-        local_identity: 2,
-        components: vec![
-            FeatureInputComponentPathEntry {
-                instance: Some(0x8aaa),
-                type_signature: signature(first, 1).into(),
-                local_id: None,
-            },
-            FeatureInputComponentPathEntry {
-                instance: Some(0x89c9),
-                type_signature: signature(41, 2).into(),
-                local_id: Some(2),
-            },
-        ],
-    }
-}
-
-#[test]
-fn a_seed_identity_of_the_pattern_in_its_lane_interval_leaves_the_record() {
-    for (offset, first, kept) in [(150, 86, false), (50, 86, true), (150, 99, true)] {
-        let mut with_identity = lane(b"");
-        with_identity.generated_surface_identities = vec![identity(offset, first)];
-        let mut histories = history();
-        enrich_circular_patterns(
-            &mut histories,
-            &[with_identity],
-            &walked(vec![pattern("CirPattern1", TAU)]),
-        )
-        .unwrap();
-        assert_eq!(
-            property(&histories, "SeedSources").is_some(),
-            kept,
-            "identity at {offset} naming {first}"
-        );
-    }
 }

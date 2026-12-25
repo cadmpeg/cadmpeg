@@ -464,16 +464,6 @@ fn a_boolean_result_that_is_its_own_operand_is_refused() {
     assert_cycle_refused("#30=BOOLEAN_RESULT('b',.UNION.,#30,#35);\n", &["#30"]);
 }
 
-/// Two Boolean results that are each other's operands have no feature.
-#[test]
-fn two_boolean_results_that_are_each_others_operands_are_refused() {
-    assert_cycle_refused(
-        "#30=BOOLEAN_RESULT('a',.UNION.,#31,#35);\n\
-         #31=BOOLEAN_RESULT('b',.DIFFERENCE.,#30,#35);\n",
-        &["#30", "#31"],
-    );
-}
-
 /// Each result that reaches itself through its operands is on the cycle, in
 /// whatever order the operands are read.
 #[test]

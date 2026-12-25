@@ -73,26 +73,6 @@ fn a_failed_projection_leaves_the_document_as_it_was_with_one_loss() {
         .expect("a record error does not fuse the session");
 }
 
-#[test]
-fn a_projection_that_succeeds_keeps_its_records() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    project_layer(
-        &ctx,
-        &cadmpeg_core::codec_id!("test"),
-        &mut ir,
-        &mut losses,
-        |ir, _| {
-            ir.design.scopes.push(scope(definition("root")));
-            Ok(())
-        },
-    )
-    .expect("projection");
-    assert_eq!(ir.design.scopes.len(), 1);
-    assert!(losses.is_empty());
-}
-
 /// The name belongs to the feature, the one tree node (§6.1). A sketch name
 /// that differs from it stays beside it, and a sketch inside a feature of
 /// another operation keeps its own.

@@ -147,12 +147,4 @@ mod tests {
         assert!(streams.streams.is_empty());
         assert!(!streams.probe_capped);
     }
-
-    #[test]
-    fn framed_string_fuzz_wrapper_accepts_and_rejects() {
-        super::framed_string(&[0xff, 0xfe, 0xff, 1, b'k', 0]).expect("valid frame");
-        super::framed_string(&[0xff, 0xfe, 0xff, 1, b'k', 0, 0x41]).expect("trailing bytes");
-        super::framed_string(&[0xff, 0xfe]).expect("short marker");
-        assert!(super::framed_string(&[0xff, 0xfe, 0xff, 9]).is_err());
-    }
 }

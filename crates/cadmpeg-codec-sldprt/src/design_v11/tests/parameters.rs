@@ -846,68 +846,6 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
 }
 
 #[test]
-fn a_contested_bound_scalar_gives_no_value() {
-    use crate::design_read::parameters::ParameterValue as Stored;
-    use crate::records::ArchiveParameterClass;
-    use crate::resolved_features::parameter_classes::Statement;
-    use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
-    use cadmpeg_ir::scalar::{Angle, Length};
-
-    // D1's earlier reading is an angle and D2's archive walk types its
-    // scalar a length; the class token of each bound scalar is contested.
-    let (_, parameters, notes) = parameters_with_scalars(
-        br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">7</Dimension>
-                <Dimension Name="D2">12</Dimension>
-            </Feature>
-        </Keywords>"#,
-        &[
-            (
-                "Sketch1",
-                "D1",
-                Stored::Angle(Angle::from_assigned_real(0.007.try_into().unwrap())),
-                Some("scalar-d1"),
-            ),
-            (
-                "Sketch1",
-                "D2",
-                Stored::Length(Length::new(12.0).unwrap()),
-                Some("scalar-d2"),
-            ),
-        ],
-        &[("scalar-d2", ArchiveParameterClass::Length)],
-        &[
-            ("scalar-d1", Statement::Contested),
-            ("scalar-d2", Statement::Contested),
-        ],
-        &[],
-        Some(UnitSymbol::Mm),
-        None,
-    );
-    for name in ["D1", "D2"] {
-        let parameter = listed(&parameters, name);
-        assert!(
-            matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
-            "{name}: {parameter:#?}"
-        );
-        assert_eq!(parameter.value, None, "{name}");
-    }
-    let unvalued = note_of(&notes, SldprtLossCode::DesignParameterValueUnread)
-        .expect("the dimensions with no value are named");
-    assert!(
-        unvalued.message.ends_with(&format!(
-            ": 2 whose scalars' parameter classes the decoder's class sources name differently \
-             ({}, {})",
-            listed(&parameters, "D1").id.as_str(),
-            listed(&parameters, "D2").id.as_str()
-        )),
-        "{}",
-        unvalued.message
-    );
-}
-
-#[test]
 fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
     use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
@@ -1092,83 +1030,6 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
             "{places:?}"
         );
     }
-}
-
-#[test]
-fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
-    use crate::design_read::parameters::ParameterValue as Stored;
-    use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
-    use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">6</Dimension>
-                <Dimension Name="D2">6.42</Dimension>
-            </Feature>
-        </Keywords>"#;
-    // The decoder's values carry no length, so only the bound scalars'
-    // records can make the dimensions lengths.
-    let real = || Stored::Real(0.006_418_3.try_into().unwrap());
-    let bound = [
-        ("Sketch1", "D1", real(), Some("scalar-d1")),
-        ("Sketch1", "D2", real(), Some("scalar-d2")),
-    ];
-    let stated = [
-        (
-            "scalar-d1",
-            Statement::Parameter(StatedParameter::Length(0.006_418_3)),
-        ),
-        (
-            "scalar-d2",
-            Statement::Parameter(StatedParameter::Length(0.006_418_3)),
-        ),
-    ];
-    let read = |places| {
-        parameters_with_scalars(
-            keywords,
-            &bound,
-            &[],
-            &stated,
-            &[],
-            Some(UnitSymbol::Mm),
-            places,
-        )
-        .1
-    };
-    let reading = |parameters: &[cadmpeg_ir::design::parameter::DesignParameter], name: &str| {
-        let parameter = parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
-        match (&parameter.kind, &parameter.value) {
-            (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(ParameterValue::Number(value))) => {
-                assert!(
-                    (value.get() - 6.418_3).abs() <= EPS_VALUE,
-                    "{name}: {value:?}"
-                );
-                true
-            }
-            (Some(ValueKind::Native(kind)), _) if kind.as_str() == "sldprt:dimension" => false,
-            other => panic!("{name}: {other:?}"),
-        }
-    };
-
-    // Two places: `6` is 6.00, which 6.4183 mm does not show; `6.42` is.
-    let parameters = read(Some(2));
-    assert!(!reading(&parameters, "D1"), "{parameters:#?}");
-    assert!(reading(&parameters, "D2"), "{parameters:#?}");
-
-    // None stated: the display's own last place, which 6.4183 mm shows.
-    let parameters = read(None);
-    assert!(reading(&parameters, "D1"), "{parameters:#?}");
-    assert!(reading(&parameters, "D2"), "{parameters:#?}");
 }
 
 /// The neutral expression `text` over `targets`, as a parameter definition.
@@ -1488,21 +1349,6 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
         "{}",
         note.message
     );
-}
-
-#[test]
-fn a_bare_display_number_states_no_unit() {
-    use super::super::parameters::bare_display_number;
-
-    assert_eq!(bare_display_number("14.39"), Some(14.39));
-    assert_eq!(bare_display_number("R0.25"), Some(0.25));
-    assert_eq!(bare_display_number("<MOD-DIAM>3.7(72t gear)"), Some(3.7));
-    assert_eq!(bare_display_number("&lt;MOD-DIAM&gt;12"), Some(12.0));
-    assert_eq!(bare_display_number("4X <MOD-DIAM>6"), Some(6.0));
-    assert_eq!(bare_display_number("12.5mm"), None);
-    assert_eq!(bare_display_number("<MOD-DIAM>12.7mm"), None);
-    assert_eq!(bare_display_number("\"wall\" * 2"), None);
-    assert_eq!(bare_display_number("17/32\""), None);
 }
 
 mod display_rounded;

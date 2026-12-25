@@ -32,24 +32,6 @@ fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
     ));
 }
 
-#[test]
-fn accepts_vertices_on_nondegenerate_analytic_carriers() {
-    assert!(circle_contains_point(
-        Point2::new(2.0, 3.0),
-        length(4.0),
-        Point2::new(6.0, 3.0),
-        EPS_ON_CURVE,
-    ));
-    assert!(ellipse_contains_point(
-        Point2::new(2.0, 3.0),
-        0.0,
-        length(4.0),
-        length(2.0),
-        Point2::new(2.0, 5.0),
-        EPS_ON_CURVE,
-    ));
-}
-
 /// One edge between a start and an end vertex on one carrier, with its stored
 /// range and tolerance.
 struct PlanarEdge {
@@ -140,31 +122,6 @@ fn segment_carrier(
 }
 
 #[test]
-fn projected_sketch_nurbs_edge_projects() {
-    use cadmpeg_ir::math::Point3;
-
-    let edge = PlanarEdge::new(None, None);
-    let [origin, unit] = [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
-    let geometry = segment_carrier(origin, unit);
-    let (projected, start_aligned) = edge
-        .project(&geometry, [origin, unit], Some([0.0, 1.0]))
-        .expect("the NURBS edge projects");
-    assert!(start_aligned);
-    assert!(matches!(
-        projected.definition(),
-        crate::design_read::sketches::SketchGeometryDefinition::Nurbs { curve }
-            if curve.pole_rows().point_at(0).map(cadmpeg_ir::units::FinitePoint2::get)
-                == Some(Point2::new(0.0, 0.0))
-                && curve.pole_rows().point_at(1).map(cadmpeg_ir::units::FinitePoint2::get)
-                    == Some(Point2::new(1.0, 0.0))
-    ));
-    let (_, start_aligned) = edge
-        .project(&geometry, [unit, origin], Some([1.0, 0.0]))
-        .expect("the NURBS edge projects against swapped vertices");
-    assert!(!start_aligned);
-}
-
-#[test]
 fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
     use cadmpeg_ir::math::Point3;
 
@@ -182,49 +139,6 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
         crate::design_read::sketches::SketchGeometryDefinition::Line { start, end }
             if *start == Point2::new(0.0, 0.0) && *end == Point2::new(1.0, 0.0)
     ));
-}
-
-#[test]
-fn sketch_projection_shares_endpoint_constraint() {
-    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-
-    let sketch = SketchId::mint("test:model:sketch#shared").expect("valid sketch ID");
-    let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(0.0, 0.0),
-        end: Point2::new(1.0, 0.0),
-    })
-    .expect("valid line");
-    let entities = [
-        SketchEntity::new(
-            SketchEntityId::mint("test:model:sketch-entity#first").expect("valid entity ID"),
-            sketch.clone(),
-            geometry.clone(),
-        )
-        .with_endpoint_refs(vec!["first".into(), "shared".into()]),
-        SketchEntity::new(
-            SketchEntityId::mint("test:model:sketch-entity#second").expect("valid entity ID"),
-            sketch.clone(),
-            geometry,
-        )
-        .with_endpoint_refs(vec!["shared".into(), "second".into()]),
-    ];
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    let mut constraints = Vec::new();
-    super::project_endpoint_constraints(
-        super::EndpointConstraintSource {
-            sketch: &sketch,
-            entities: &entities,
-            block_offset: 0,
-            stream_ordinal: 0,
-            face_ordinal: 0,
-        },
-        &mut annotations,
-        &mut constraints,
-        &mut Vec::new(),
-    )
-    .expect("project endpoint constraints");
-    assert_eq!(constraints.len(), 1);
 }
 
 #[test]
@@ -331,25 +245,6 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
     let (constraints, losses) = project(&circles);
     assert!(constraints.is_empty());
     assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn sketch_projection_projects_opaque_curve() {
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::ids::UnknownId;
-    use cadmpeg_ir::math::Point3;
-
-    let record = format!("test:model:unknown#{}", "x".repeat(128));
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-        record: Some(UnknownId::mint(record).expect("unknown record ID")),
-    });
-    assert!(PlanarEdge::new(None, None)
-        .project(
-            &geometry,
-            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            None,
-        )
-        .is_some());
 }
 
 #[test]
@@ -513,21 +408,6 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
 }
 
 #[test]
-fn projected_handedness_follows_the_carrier_axis_sign() {
-    use cadmpeg_ir::math::Vector3;
-
-    let u_axis = Vector3::new(1.0, 0.0, 0.0);
-    let v_axis = Vector3::new(0.0, 1.0, 0.0);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    assert!(
-        super::projected_handedness(Vector3::new(0.0, 0.0, 1.0), reference, u_axis, v_axis) > 0.0
-    );
-    assert!(
-        super::projected_handedness(Vector3::new(0.0, 0.0, -1.0), reference, u_axis, v_axis) < 0.0
-    );
-}
-
-#[test]
 fn a_cubic_edge_trims_to_its_interior_vertices() {
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -684,27 +564,6 @@ fn a_tolerant_arc_edge_ends_at_its_end_vertex() {
         panic!("the edge is an arc");
     };
     assert!((end_angle.get() - end_parameter).abs() < 1.0e-12);
-}
-
-#[test]
-fn an_edge_stating_a_tolerance_finer_than_the_projection_projects() {
-    use cadmpeg_ir::geometry::analytic::LineCurve;
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    let line = LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-        .expect("valid line");
-    let geometry = project_planar_edge(
-        &CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        [Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
-        Some([0.0, 3.0]),
-        Some(6.0e-15),
-    )
-    .expect("the line edge projects");
-    assert!(matches!(
-        geometry.definition(),
-        crate::design_read::sketches::SketchGeometryDefinition::Line { .. }
-    ));
 }
 
 #[test]

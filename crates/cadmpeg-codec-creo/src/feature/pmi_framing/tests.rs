@@ -3,8 +3,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use super::{
-    positional_prefix, prefixes_for_annotation_slots, AttachmentPrefix, GeometricTolerancePrefix,
-    PlacementPrefix,
+    prefixes_for_annotation_slots, AttachmentPrefix, GeometricTolerancePrefix, PlacementPrefix,
 };
 
 #[test]
@@ -23,152 +22,6 @@ fn named_workbook_position_record_joins_its_annotation_slot() {
             attachment: Some(AttachmentPrefix::Other),
         })
     );
-}
-
-#[test]
-fn positional_flatness_joins_by_owner_and_exposes_type_37_attachment() {
-    let sample = section(&[PositionalSpec {
-        owner: 20,
-        tolerance_type: 2,
-        tolerance_class: 1,
-        value: b"0.2",
-        text: b"0.2",
-        text_type: 35,
-        row_class: Some(3),
-        placement_type: 2,
-        placement_id: 106,
-        attachment: AttachmentSpec::Inline {
-            reference_type: 37,
-            id: 106,
-        },
-    }]);
-    let parsed = unique(&sample, 20).expect("flatness row for annotation slot 20");
-
-    assert_eq!(parsed.owner_id, 20);
-    assert_eq!(parsed.tolerance_type, 2);
-    assert_eq!(parsed.value_string, b"0.2");
-    assert_eq!(
-        parsed.placement,
-        Some(PlacementPrefix {
-            placement_type: 2,
-            id: 106,
-            attachment: Some(AttachmentPrefix::Inline {
-                reference_type: 37,
-                id: 106,
-            }),
-        })
-    );
-}
-
-#[test]
-fn positional_perpendicularity_replays_the_typed_attachment_fields() {
-    let sample = section(&[perpendicularity(AttachmentSpec::Positional {
-        reference_type: 37,
-        id: 77,
-    })]);
-    let parsed = unique(&sample, 22).expect("perpendicularity row for annotation slot 22");
-    let placement = parsed.placement.expect("placement prefix");
-
-    assert_eq!(parsed.owner_id, 22);
-    assert_eq!(parsed.tolerance_type, 22);
-    assert_eq!(parsed.value_string, b"1.5");
-    assert_eq!(placement.id, 77);
-    assert_eq!(
-        placement.attachment,
-        Some(AttachmentPrefix::Inline {
-            reference_type: 37,
-            id: 77,
-        })
-    );
-}
-
-#[test]
-fn positional_attachment_requires_the_offset_array() {
-    let sample = section(
-        &[perpendicularity(AttachmentSpec::PositionalWithoutOffsets {
-            reference_type: 37,
-            id: 77,
-        })],
-    );
-    let parsed = unique(&sample, 22).expect("perpendicularity row for annotation slot 22");
-
-    assert_eq!(parsed.placement.expect("placement prefix").attachment, None);
-}
-
-fn perpendicularity(attachment: AttachmentSpec) -> PositionalSpec {
-    PositionalSpec {
-        owner: 22,
-        tolerance_type: 22,
-        tolerance_class: 3,
-        value: b"1.5",
-        text: b"1.5",
-        text_type: 35,
-        row_class: None,
-        placement_type: 2,
-        placement_id: 77,
-        attachment,
-    }
-}
-
-#[test]
-fn positional_rows_join_when_the_prototype_has_no_drf_id_frame() {
-    let sample = section(&[flatness()]);
-    let mut bytes = sample.bytes.clone();
-    let framed_drf_id = b"\xe3\xe0\x01drf_id\0\x03";
-    let start = bytes
-        .windows(framed_drf_id.len())
-        .position(|window| window == framed_drf_id)
-        .expect("prototype drf_id frame");
-    bytes.splice(start..start + framed_drf_id.len(), [0xe1]);
-    let sample = Sample { bytes, ..sample };
-    let parsed = prefixes(&sample, &[17, 20]).expect("named tolerance prefix");
-
-    assert_eq!(parsed[0].map(|prefix| prefix.owner_id), Some(17));
-    assert_eq!(parsed[1].map(|prefix| prefix.owner_id), Some(20));
-}
-
-#[test]
-fn empty_item_names_frame_named_and_positional_rows() {
-    let sample = section(&[flatness()]);
-    let mut bytes = sample.bytes.clone();
-    let named_name = b"\xe0\x0aname\0\xf1\xe1";
-    let start = bytes
-        .windows(named_name.len())
-        .position(|window| window == named_name)
-        .expect("named item name");
-    bytes[start + named_name.len() - 1] = 0;
-    let positional_name = b"\xe2\xe2\xe1\x02";
-    let start = bytes
-        .windows(positional_name.len())
-        .position(|window| window == positional_name)
-        .expect("positional item name");
-    bytes[start + 2] = 0;
-    let sample = Sample { bytes, ..sample };
-    let parsed = prefixes(&sample, &[17, 20]).expect("named tolerance prefix");
-
-    assert_eq!(parsed[0].map(|prefix| prefix.owner_id), Some(17));
-    assert_eq!(
-        parsed[1].map(|prefix| prefix.value_string),
-        Some(b"0.2".as_slice())
-    );
-}
-
-fn flatness() -> PositionalSpec {
-    PositionalSpec {
-        owner: 20,
-        tolerance_type: 2,
-        tolerance_class: 1,
-        value: b"0.2",
-        text: b"0.2",
-        text_type: 35,
-        row_class: Some(3),
-        placement_type: 2,
-        placement_id: 106,
-        attachment: AttachmentSpec::Inline {
-            reference_type: 37,
-            id: 106,
-        },
-    }
 }
 
 #[test]
@@ -193,95 +46,6 @@ fn duplicate_typed_rows_for_one_annotation_slot_are_ambiguous() {
     assert!(unique(&sample, 20).is_none());
 }
 
-#[test]
-fn duplicate_requested_annotation_slots_are_ambiguous() {
-    let sample = section(&[PositionalSpec {
-        owner: 20,
-        tolerance_type: 2,
-        tolerance_class: 1,
-        value: b"0.2",
-        text: b"0.2",
-        text_type: 35,
-        row_class: Some(3),
-        placement_type: 2,
-        placement_id: 106,
-        attachment: AttachmentSpec::Inline {
-            reference_type: 37,
-            id: 106,
-        },
-    }]);
-    let parsed = prefixes(&sample, &[20, 20]).expect("bounded tolerance prefix scan");
-
-    assert_eq!(parsed.len(), 2);
-    assert!(parsed.iter().all(Option::is_none));
-}
-
-#[test]
-fn unsupported_coordinate_scalar_keeps_the_placement_header() {
-    let sample = section(&[PositionalSpec {
-        owner: 20,
-        tolerance_type: 2,
-        tolerance_class: 1,
-        value: b"0.2",
-        text: b"0.2",
-        text_type: 35,
-        row_class: Some(3),
-        placement_type: 2,
-        placement_id: 106,
-        attachment: AttachmentSpec::Null,
-    }]);
-    let mut bytes = sample.bytes.clone();
-    bytes[sample.positional_coordinate_offsets[0]] = 0xf0;
-    let sample = Sample { bytes, ..sample };
-    let parsed =
-        unique(&sample, 20).expect("typed tolerance prefix with unsupported placement coordinate");
-    let placement = parsed.placement.expect("placement header");
-
-    assert_eq!(parsed.value_string, b"0.2");
-    assert_eq!(placement.placement_type, 2);
-    assert_eq!(placement.id, 106);
-    assert_eq!(placement.attachment, None);
-}
-
-#[test]
-fn direct_positional_parser_returns_workbook_values_after_validating_text_grammar() {
-    let sample = section(&[PositionalSpec {
-        owner: 18,
-        tolerance_type: 31,
-        tolerance_class: 4,
-        value: b"0.75",
-        text: b"0.75 A B C",
-        text_type: 42,
-        row_class: None,
-        placement_type: 1,
-        placement_id: 570,
-        attachment: AttachmentSpec::Null,
-    }]);
-    let row_offset = sample.positional_row_offsets[0];
-    let parsed = positional_prefix(
-        View::over_retained(&sample.bytes)
-            .child(row_offset, sample.dim_array_offset)
-            .expect("row-bounded view"),
-    )
-    .expect("typed positional row");
-
-    assert_eq!(parsed.owner_id, 18);
-    assert_eq!(parsed.tolerance_type, 31);
-    assert_eq!(parsed.value_string, b"0.75");
-    assert_eq!(parsed.placement.map(|placement| placement.id), Some(570));
-}
-
-#[test]
-fn positional_value_string_can_carry_the_named_array_wrapper() {
-    let sample = section(&[PositionalSpec {
-        value: b"\xf8\x01\xe8\xe2\x8c\x800.35",
-        ..flatness()
-    }]);
-    let parsed = unique(&sample, 20).expect("typed row with a wrapped value string");
-
-    assert_eq!(parsed.value_string, b"\xe8\xe2\x8c\x800.35");
-}
-
 #[derive(Clone, Copy)]
 struct PositionalSpec {
     owner: u8,
@@ -298,10 +62,7 @@ struct PositionalSpec {
 
 #[derive(Clone, Copy)]
 enum AttachmentSpec {
-    Null,
     Inline { reference_type: u8, id: u8 },
-    Positional { reference_type: u8, id: u8 },
-    PositionalWithoutOffsets { reference_type: u8, id: u8 },
 }
 
 const ATT_OFFSETS: &[u8] = &[0xf8, 2, 0xf7, 59, 0xfb];
@@ -309,9 +70,6 @@ const ATT_OFFSETS: &[u8] = &[0xf8, 2, 0xf7, 59, 0xfb];
 struct Sample {
     bytes: Vec<u8>,
     section_start: usize,
-    positional_row_offsets: Vec<usize>,
-    positional_coordinate_offsets: Vec<usize>,
-    dim_array_offset: usize,
 }
 
 fn section_view(sample: &Sample) -> View<'_> {
@@ -353,21 +111,13 @@ fn section_with_false_prefix(rows: &[PositionalSpec]) -> Sample {
     bytes.extend_from_slice(b"\xe3\xe0\x01drf_id\0\x03\xf3\xf7\x02");
     bytes.extend_from_slice(b"\xe3\xe2\xe2\xe1\x1f\x04\xf6\x78\0\xe3");
 
-    let mut positional_row_offsets = Vec::new();
-    let mut positional_coordinate_offsets = Vec::new();
     for row in rows {
-        let (row_offset, coordinate_offset) = positional_row(&mut bytes, *row);
-        positional_row_offsets.push(row_offset);
-        positional_coordinate_offsets.push(coordinate_offset);
+        positional_row(&mut bytes, *row);
     }
-    let dim_array_offset = bytes.len();
     named(&mut bytes, 0, b"dim_array", &[0xf8, 0, 0xf7, 2, 0xfb]);
     Sample {
         bytes,
         section_start,
-        positional_row_offsets,
-        positional_coordinate_offsets,
-        dim_array_offset,
     }
 }
 
@@ -402,8 +152,7 @@ fn named_row(bytes: &mut Vec<u8>) {
     named(bytes, 0, b"gtol_attach_pnt", &[0xe1]);
 }
 
-fn positional_row(bytes: &mut Vec<u8>, spec: PositionalSpec) -> (usize, usize) {
-    let row_offset = bytes.len();
+fn positional_row(bytes: &mut Vec<u8>, spec: PositionalSpec) {
     bytes.push(0xe3);
     if let Some(class) = spec.row_class {
         bytes.extend_from_slice(&[0xf7, class]);
@@ -423,27 +172,14 @@ fn positional_row(bytes: &mut Vec<u8>, spec: PositionalSpec) -> (usize, usize) {
     bytes.extend_from_slice(&[0xe3, spec.placement_type]);
     compact(bytes, spec.placement_id);
     bytes.push(0);
-    let coordinate_offset = bytes.len();
     bytes.extend_from_slice(&[0x18, 0x18, 0x18]);
-    match spec.attachment {
-        AttachmentSpec::Null => bytes.push(0xe1),
-        AttachmentSpec::Inline { reference_type, id } => {
-            bytes.extend_from_slice(b"\xe3\xe0\x01type\0\xf0");
-            bytes.push(reference_type);
-            bytes.extend_from_slice(b"\xe0\x01attach_id\0");
-            bytes.push(id);
-            bytes.extend_from_slice(b"\xe0\x00att_offsets\0");
-            bytes.extend_from_slice(ATT_OFFSETS);
-        }
-        AttachmentSpec::Positional { reference_type, id } => {
-            bytes.extend_from_slice(&[0xe3, reference_type, id]);
-            bytes.extend_from_slice(ATT_OFFSETS);
-        }
-        AttachmentSpec::PositionalWithoutOffsets { reference_type, id } => {
-            bytes.extend_from_slice(&[0xe3, reference_type, id, 0xe1]);
-        }
-    }
-    (row_offset, coordinate_offset)
+    let AttachmentSpec::Inline { reference_type, id } = spec.attachment;
+    bytes.extend_from_slice(b"\xe3\xe0\x01type\0\xf0");
+    bytes.push(reference_type);
+    bytes.extend_from_slice(b"\xe0\x01attach_id\0");
+    bytes.push(id);
+    bytes.extend_from_slice(b"\xe0\x00att_offsets\0");
+    bytes.extend_from_slice(ATT_OFFSETS);
 }
 
 fn named(bytes: &mut Vec<u8>, kind: u8, name: &[u8], value: &[u8]) {

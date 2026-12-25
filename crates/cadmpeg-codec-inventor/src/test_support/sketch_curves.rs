@@ -68,10 +68,6 @@ fn cubic(bytes: &mut Vec<u8>, pole_count: u32, t0: f64) {
     word(bytes, 8);
 }
 
-pub(crate) fn open_cubic_bytes() -> Vec<u8> {
-    cubic_bytes(4, 0.0)
-}
-
 /// A spline record outside the two settled forms: save version 29, no entity
 /// flags, curve state 6, a gate `1, 0` curve tail whose second list holds one
 /// reference, and an order list that selects the two end points.

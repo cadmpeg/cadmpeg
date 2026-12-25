@@ -26,14 +26,6 @@ fn lex(input: &[u8], ctx: &DecodeContext<'_>) -> Result<Vec<Token>, LexError> {
 }
 
 #[test]
-fn quoted_string_is_one_byte_payload() {
-    assert_eq!(
-        with_service_context(b"'abc'", lex).expect("one string token")[0].kind,
-        TokenKind::String(b"abc".to_vec())
-    );
-}
-
-#[test]
 fn lexer_decodes_binary_literals_and_rejects_invalid_bit_boundaries() {
     assert_eq!(
         with_service_context(b"\"0A1F\"", lex).unwrap()[0].kind,

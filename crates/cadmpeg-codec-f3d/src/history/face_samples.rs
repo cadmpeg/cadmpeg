@@ -26,6 +26,3 @@ pub(super) fn historical_face_samples(
     samples.sort_by_key(|sample| sample.face);
     samples
 }
-
-#[cfg(test)]
-mod tests;

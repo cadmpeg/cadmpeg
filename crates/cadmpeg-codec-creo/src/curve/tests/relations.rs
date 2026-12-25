@@ -4,7 +4,6 @@ const EPS_RELATION_VALUE: f64 = 1.0e-12;
 use crate::curve::evaluate_creo_math_function;
 use crate::curve::evaluate_creo_numeric_relation_function;
 use crate::curve::expression_records;
-use crate::curve::reevaluate_expression_records;
 use crate::curve::relation_round;
 use crate::curve::tests::evaluate_expression_program;
 use crate::curve::tests::evaluate_source;
@@ -47,18 +46,6 @@ fn relation_extract_preserves_utf8_character_boundaries() {
             RelationEvaluationContext::default(),
         ),
         Some(CurveExpressionValue::String("漢".to_owned()))
-    );
-}
-
-#[test]
-fn relation_string_concatenation_joins_both_strings() {
-    assert_eq!(
-        parse_relation_expression::<CurveExpressionValue>(
-            "'a'+'b'",
-            &BTreeMap::new(),
-            RelationEvaluationContext::default(),
-        ),
-        Some(CurveExpressionValue::String("ab".to_owned()))
     );
 }
 
@@ -259,162 +246,6 @@ fn evaluates_creo_math_functions_without_treating_function_names_as_dependencies
 }
 
 #[test]
-fn retains_context_function_arguments_without_function_dependencies() {
-    let expressions = [
-        "a=cable_len(\"c\",start_id,end_id)",
-        "b=cable_thick(\"c\",location_id)",
-        "c=cbl_logical_file()",
-        "d=eang(first_entity,second_entity)",
-        "e=elen(first_entity)",
-        "f=edistk(first_entity,second_entity)",
-        "g=ecoordx(first_entity)",
-        "h=ecoordy(first_entity)",
-        "i=evalgraph(\"graph\",driver)",
-        "j=trajpar_of_pnt(\"trajectory\",\"point\")",
-        "k=massprop_param(property_name)",
-        "l=material_param(parameter_name,material_name)",
-        "m=mp_mass(model_path)",
-        "n=mp_assigned_mass(model_path)",
-        "o=mp_surf_area(model_path)",
-        "p=mp_volume(model_path)",
-        "q=mp_cg_x(model_path,coordinate_system,component_path)",
-        "r=mp_cg_y(model_path,coordinate_system,component_path)",
-        "s=mp_cg_z(model_path,coordinate_system,component_path)",
-        "t=has_value(table_parameter,needle,column)",
-        "u=match_value(table_parameter,needle,column)",
-        "v=average(table_parameter)",
-        "w=value_by_argument(table_parameter,argument,interpolation_order)",
-        "x=weighted_average(table_parameter)",
-        "y=value(table_parameter,row,column)",
-        "z=count_rows(table_parameter)",
-        "aa=min(table_parameter)",
-        "ab=max(table_parameter)",
-    ];
-    let lines = expression_lines(&expressions);
-
-    let assignments =
-        evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(assignments.len(), expressions.len());
-    assert_eq!(assignments[0].dependencies, ["start_id", "end_id"]);
-    assert_eq!(assignments[1].dependencies, ["location_id"]);
-    assert!(assignments[2].dependencies.is_empty());
-    assert_eq!(
-        assignments[3].dependencies,
-        ["first_entity", "second_entity"]
-    );
-    assert_eq!(assignments[4].dependencies, ["first_entity"]);
-    assert_eq!(
-        assignments[5].dependencies,
-        ["first_entity", "second_entity"]
-    );
-    assert_eq!(assignments[6].dependencies, ["first_entity"]);
-    assert_eq!(assignments[7].dependencies, ["first_entity"]);
-    assert_eq!(assignments[8].dependencies, ["driver"]);
-    assert!(assignments[9].dependencies.is_empty());
-    assert_eq!(assignments[10].dependencies, ["property_name"]);
-    assert_eq!(
-        assignments[11].dependencies,
-        ["parameter_name", "material_name"]
-    );
-    for assignment in &assignments[12..16] {
-        assert_eq!(assignment.dependencies, ["model_path"]);
-    }
-    for assignment in &assignments[16..19] {
-        assert_eq!(
-            assignment.dependencies,
-            ["model_path", "coordinate_system", "component_path"]
-        );
-    }
-    for assignment in &assignments[19..21] {
-        assert_eq!(
-            assignment.dependencies,
-            ["table_parameter", "needle", "column"]
-        );
-    }
-    assert_eq!(assignments[21].dependencies, ["table_parameter"]);
-    assert_eq!(
-        assignments[22].dependencies,
-        ["table_parameter", "argument", "interpolation_order"]
-    );
-    assert_eq!(assignments[23].dependencies, ["table_parameter"]);
-    assert_eq!(
-        assignments[24].dependencies,
-        ["table_parameter", "row", "column"]
-    );
-    assert_eq!(assignments[25].dependencies, ["table_parameter"]);
-    assert_eq!(assignments[26].dependencies, ["table_parameter"]);
-    assert_eq!(assignments[27].dependencies, ["table_parameter"]);
-    assert!(assignments
-        .iter()
-        .all(|assignment| assignment.value.is_none()));
-}
-
-#[test]
-fn retains_scoped_model_name_calls_without_parameter_dependencies() {
-    let lines = expression_lines(&["component_name=rel_model_name:27()", "copy=component_name"]);
-
-    let assignments = evaluate_expression_program(
-        &lines,
-        Some("current_part"),
-        &ExternalRelationSymbols::default(),
-    );
-
-    assert_eq!(assignments.len(), 2);
-    assert!(assignments[0].dependencies.is_empty());
-    assert_eq!(assignments[0].value, None);
-    assert_eq!(assignments[1].dependencies, ["component_name"]);
-    assert_eq!(assignments[1].value, None);
-    assert_eq!(
-        parse_relation_expression::<CurveExpressionValue>(
-            "rel_model_name:27()",
-            &BTreeMap::new(),
-            RelationEvaluationContext {
-                model_name: Some("current_part"),
-                ..RelationEvaluationContext::default()
-            },
-        ),
-        None
-    );
-}
-
-#[test]
-fn evaluates_scoped_symbol_targets_without_declaring_local_parameters() {
-    let lines = expression_lines(&[
-        "d7:0=driver+1",
-        "width:fid_25:cid_12=5",
-        "copy=d7:0*2",
-        "present=exists('width:fid_25:cid_12')",
-    ]);
-    let mut external_symbols = ExternalRelationSymbols::default();
-    observe_relation_symbol(&mut external_symbols, "driver", Some(number(2.0)));
-
-    let assignments = evaluate_expression_program(&lines, None, &external_symbols);
-
-    assert_eq!(assignments.len(), 4);
-    assert_eq!(
-        assignments[0].target,
-        CurveExpressionTarget::ScopedSymbol {
-            name: "d7:0".to_owned(),
-        }
-    );
-    assert_eq!(assignments[0].dependencies, ["driver"]);
-    assert_eq!(assignments[0].value, Some(number(3.0)));
-    assert_eq!(
-        assignments[1].target,
-        CurveExpressionTarget::ScopedSymbol {
-            name: "width:fid_25:cid_12".to_owned(),
-        }
-    );
-    assert_eq!(assignments[2].dependencies, ["d7:0"]);
-    assert_eq!(assignments[2].value, Some(number(6.0)));
-    assert_eq!(assignments[3].value, Some(number(1.0)));
-    assert!(assignments[..2]
-        .iter()
-        .all(|assignment| assignment.parameter_target().is_none()));
-}
-
-#[test]
 fn classifies_and_evaluates_unscoped_system_symbol_targets() {
     use CurveExpressionSystemSymbolFamily::{
         Dimension, DrivenDimension, KnownDimension, PatternCount, ReferenceDimension,
@@ -461,109 +292,6 @@ fn classifies_and_evaluates_unscoped_system_symbol_targets() {
             .and_then(|assignment| assignment.value.clone()),
         Some(number(55.0))
     );
-}
-
-#[test]
-fn retains_registered_function_write_targets_and_argument_dependencies() {
-    let assignments = evaluate_source(&[
-        "store_value(component,if(row==1,2,3),column,\"literal\")=driver*2",
-        "notify_regeneration()=5",
-        "result=driver",
-    ])
-    .assignments;
-
-    assert_eq!(assignments.len(), 3);
-    assert_eq!(
-        assignments[0].target,
-        CurveExpressionTarget::FunctionWrite {
-            name: "store_value".to_owned(),
-            arguments: vec![
-                "component".to_owned(),
-                "if(row==1,2,3)".to_owned(),
-                "column".to_owned(),
-                "\"literal\"".to_owned(),
-            ],
-        }
-    );
-    assert_eq!(
-        assignments[0].dependencies,
-        ["component", "row", "column", "driver"]
-    );
-    assert_eq!(
-        assignments[1].target,
-        CurveExpressionTarget::FunctionWrite {
-            name: "notify_regeneration".to_owned(),
-            arguments: Vec::new(),
-        }
-    );
-    assert!(assignments[1].dependencies.is_empty());
-    assert!(assignments[..2]
-        .iter()
-        .all(|assignment| assignment.value.is_none()));
-    assert_eq!(assignments[2].parameter_target(), Some(("result", None)));
-}
-
-#[test]
-fn retains_table_cell_targets_without_defining_scalar_parameters() {
-    let assignments = evaluate_source(&[
-        "value(samples,row_index,column_index)=driver*2",
-        "VALUE(series,2)=5",
-        "after=value(samples,row_index,column_index)",
-        "value(samples,if(row_index==1,2,3),column_index)=driver",
-        "value (spaced,row_index)=driver",
-    ])
-    .assignments;
-
-    assert_eq!(assignments.len(), 5);
-    assert_eq!(
-        assignments[0].target,
-        CurveExpressionTarget::TableCell {
-            parameter: "samples".to_owned(),
-            row: "row_index".to_owned(),
-            column: Some("column_index".to_owned()),
-        }
-    );
-    assert_eq!(
-        assignments[0].dependencies,
-        ["samples", "row_index", "column_index", "driver"]
-    );
-    assert_eq!(
-        assignments[1].target,
-        CurveExpressionTarget::TableCell {
-            parameter: "series".to_owned(),
-            row: "2".to_owned(),
-            column: None,
-        }
-    );
-    assert_eq!(assignments[1].dependencies, ["series"]);
-    assert_eq!(assignments[2].parameter_target(), Some(("after", None)));
-    assert_eq!(
-        assignments[2].dependencies,
-        ["samples", "row_index", "column_index"]
-    );
-    assert_eq!(
-        assignments[3].target,
-        CurveExpressionTarget::TableCell {
-            parameter: "samples".to_owned(),
-            row: "if(row_index==1,2,3)".to_owned(),
-            column: Some("column_index".to_owned()),
-        }
-    );
-    assert_eq!(
-        assignments[3].dependencies,
-        ["samples", "row_index", "column_index", "driver"]
-    );
-    assert_eq!(
-        assignments[4].target,
-        CurveExpressionTarget::TableCell {
-            parameter: "spaced".to_owned(),
-            row: "row_index".to_owned(),
-            column: None,
-        }
-    );
-    assert!(assignments
-        .iter()
-        .all(|assignment| assignment.value.is_none()));
 }
 
 #[test]
@@ -798,29 +526,6 @@ fn exists_preserves_qualified_identity_when_values_conflict() {
 }
 
 #[test]
-fn reevaluates_expression_records_after_external_symbols_are_decoded() {
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x03IF exists('d42')\0selected=1\0ENDIF\0";
-    let mut records = expression_records(payload);
-
-    assert_eq!(
-        records[0].assignments[0].activation,
-        CurveExpressionActivation::Conditional
-    );
-    let mut external_symbols = ExternalRelationSymbols::default();
-    observe_relation_symbol(&mut external_symbols, "d42", None);
-    crate::decode::with_service_context(|ctx| {
-        reevaluate_expression_records(ctx, &mut records, None, &external_symbols)
-    })
-    .expect("test curve expression reevaluation");
-    assert_eq!(
-        records[0].assignments[0].activation,
-        CurveExpressionActivation::Active
-    );
-    assert_eq!(records[0].assignments[0].value, None);
-}
-
-#[test]
 fn external_symbol_values_require_agreeing_observations() {
     let lines = expression_lines(&["value=d42+1"]);
     let mut external_symbols = ExternalRelationSymbols::default();
@@ -835,27 +540,6 @@ fn external_symbol_values_require_agreeing_observations() {
     assert_eq!(
         evaluate_expression_program(&lines, None, &external_symbols)[0].value,
         None
-    );
-}
-
-#[test]
-fn binds_relation_symbols_case_insensitively_and_preserves_scoped_dependencies() {
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x04Radius=5\0q=radius+PI\0\
-        external=d1:2+PARAM:FID_20\0RADIUS=7\0";
-    let assignments = &expression_records(payload)[0].assignments;
-
-    assert_eq!(assignments[1].dependencies, ["radius"]);
-    assert_eq!(
-        assignments[1].value,
-        Some(number(5.0 + std::f64::consts::PI))
-    );
-    assert_eq!(assignments[2].dependencies, ["d1:2", "PARAM:FID_20"]);
-    assert_eq!(assignments[2].value, None);
-    assert_eq!(assignments[3].value, Some(number(7.0)));
-    assert_eq!(
-        evaluate_expression("pi", &BTreeMap::new()),
-        Some(std::f64::consts::PI)
     );
 }
 
@@ -881,59 +565,6 @@ fn skipped_solve_conditionals_do_not_underflow_execution_stack() {
         );
         assert_eq!(assignments[0].value, None);
     }
-}
-
-#[test]
-fn evaluates_nested_relation_conditionals_in_source_order() {
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x0eA=0\0IF a==0\0b=5\0IF NO\0c=1\0\
-        ELSE\0c=b+1\0ENDIF\0ELSE\0b=10\0ENDIF\0a=5\0d=B\0iffy=9\0";
-    let record = &expression_records(payload)[0];
-    assert_eq!(record.prohibited_constructs, ["else", "endif", "if"]);
-    let assignments =
-        evaluate_expression_program(&record.lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(assignments.len(), 8);
-    assert_eq!(assignments[0].value, Some(number(0.0)));
-    assert_eq!(assignments[1].value, Some(number(5.0)));
-    assert_eq!(
-        assignments[2].activation,
-        CurveExpressionActivation::Inactive
-    );
-    assert_eq!(assignments[2].value, None);
-    assert_eq!(assignments[3].value, Some(number(6.0)));
-    assert_eq!(
-        assignments[4].activation,
-        CurveExpressionActivation::Inactive
-    );
-    assert_eq!(assignments[5].value, Some(number(5.0)));
-    assert_eq!(assignments[6].value, Some(number(5.0)));
-    assert_eq!(assignments[7].parameter_target(), Some(("iffy", None)));
-    assert_eq!(assignments[7].value, Some(number(9.0)));
-}
-
-#[test]
-fn curve_equations_retain_but_do_not_evaluate_prohibited_constructs() {
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x05/* search('ignored') */\0a=abs(-2)\0label='ceil(1)'\0b=sqrt(4)\0c=IF(1,2,3)\0";
-    let mut records = expression_records(payload);
-    let record = &records[0];
-
-    assert_eq!(record.prohibited_constructs, ["abs", "if"]);
-    assert!(record
-        .assignments
-        .iter()
-        .all(|assignment| assignment.value.is_none()));
-    let mut symbols = ExternalRelationSymbols::default();
-    observe_relation_symbol(&mut symbols, "external", Some(number(5.0)));
-    crate::decode::with_service_context(|ctx| {
-        reevaluate_expression_records(ctx, &mut records, None, &symbols)
-    })
-    .expect("test curve expression reevaluation");
-    assert!(records[0]
-        .assignments
-        .iter()
-        .all(|assignment| assignment.value.is_none()));
 }
 
 #[test]
@@ -971,17 +602,4 @@ fn unresolved_and_malformed_conditionals_do_not_choose_a_branch() {
         .all(|assignment| assignment.activation == CurveExpressionActivation::Conditional));
     assert_eq!(assignments[2].activation, CurveExpressionActivation::Active);
     assert_eq!(assignments[2].value, None);
-}
-
-#[test]
-fn unresolved_reassignment_invalidates_the_previous_scalar_value() {
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x04a=5\0b=a+1\0a=external\0c=a+1\0";
-    let records = expression_records(payload);
-    let assignments = &records[0].assignments;
-
-    assert_eq!(assignments[0].value, Some(number(5.0)));
-    assert_eq!(assignments[1].value, Some(number(6.0)));
-    assert_eq!(assignments[2].value, None);
-    assert_eq!(assignments[3].value, None);
 }

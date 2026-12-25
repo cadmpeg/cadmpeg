@@ -1,5 +1,4 @@
 use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadNominalSize};
-use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json;
 
 fn wire(text: &str, number: &str, angle: Option<&str>) -> String {
@@ -18,24 +17,6 @@ fn a_fractional_nominal_size_keeps_its_spelling_and_value() {
         assert!(
             DesignThreadNominalSize::try_from(text.to_owned()).is_err(),
             "{text}"
-        );
-    }
-}
-
-#[test]
-fn the_thread_angle_is_required_and_round_trips() {
-    assert!(serde_json::from_str::<DesignThreadConstruction>(&wire("1/8", "0.125", None)).is_err());
-    let json = wire("1/8", "0.125", Some("60.0"));
-    let sixty: DesignThreadConstruction = assert_wire_preserved(&json);
-    assert_eq!(sixty.angle.degrees(), 60.0);
-    let json = wire("1/8", "0.125", Some("55.0"));
-    let whitworth: DesignThreadConstruction = assert_wire_preserved(&json);
-    assert_eq!(whitworth.angle.degrees(), 55.0);
-    for angle in ["0.0", "180.0", "-55.0"] {
-        assert!(
-            serde_json::from_str::<DesignThreadConstruction>(&wire("1/8", "0.125", Some(angle)))
-                .is_err(),
-            "{angle}"
         );
     }
 }

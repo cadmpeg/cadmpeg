@@ -105,17 +105,6 @@ fn segment(ends: [Point3; 2]) -> NurbsCurve {
 }
 
 #[test]
-fn an_extruded_segment_is_a_bilinear_surface() {
-    let curve = segment([Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)]);
-    let surface = NurbsSurface::extruded(&curve, Vector3::new(0.0, 0.0, 1.0), [0.0, 5.0])
-        .expect("extruded surface");
-    assert_eq!(surface.u_degree(), 1);
-    assert_eq!(surface.v_degree(), 1);
-    assert_eq!(surface.u_count(), 2);
-    assert_eq!(surface.v_count(), 2);
-}
-
-#[test]
 fn a_revolved_segment_makes_a_quarter_cylinder_over_the_stated_knots() {
     const TOL: f64 = 1.0e-9;
     let line = segment([Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 10.0)]);

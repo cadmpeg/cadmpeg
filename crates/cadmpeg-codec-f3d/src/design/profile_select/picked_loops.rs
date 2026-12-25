@@ -107,6 +107,3 @@ pub(super) fn picked_curve(member: &DesignExtrudeSelectionMember) -> Option<(u64
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

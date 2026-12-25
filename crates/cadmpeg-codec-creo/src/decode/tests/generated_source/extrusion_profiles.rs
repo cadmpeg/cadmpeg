@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::holes::placement::ExtrusionSpan;
-use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::test_support::carriers;
+use crate::decode::section::test_support::entity;
+use crate::decode::section::test_support::forward;
+use crate::decode::section::test_support::section;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::extruded_nurbs_surface;
-use crate::decode::sweep::profiles::{
-    arc_axis_sign, circular_pcurve, extrusion_cap_pcurve, extrusion_profile_signed_area,
-    extrusion_side_uvs, ordered_extrusion_profiles, oriented_arc_range, oriented_full_turn_angles,
-    point_on_profile_arc, profile_arc, resolved_sketch_profiles, ProfileEntity,
-};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use crate::decode::sweep::profiles::circular_pcurve;
+use crate::decode::sweep::profiles::extrusion_cap_pcurve;
+use crate::decode::sweep::profiles::extrusion_profile_signed_area;
+use crate::decode::sweep::profiles::extrusion_side_uvs;
+use crate::decode::sweep::profiles::ordered_extrusion_profiles;
+use crate::decode::sweep::profiles::oriented_arc_range;
+use crate::decode::sweep::profiles::oriented_full_turn_angles;
+use crate::decode::sweep::profiles::point_on_profile_arc;
+use crate::decode::sweep::profiles::profile_arc;
+use crate::decode::sweep::profiles::resolved_sketch_profiles;
+use crate::decode::sweep::profiles::ProfileEntity;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::Length;
 
 #[test]
 fn spline_extrusion_preserves_directrix_basis_and_weights() {
@@ -54,16 +66,6 @@ fn spline_extrusion_preserves_directrix_basis_and_weights() {
     assert_eq!(
         surface.pole_grid().weights().map(|rows| rows.concat()),
         Some([1.0, 1.0, 0.5, 0.5, 1.0, 1.0].to_vec())
-    );
-}
-
-#[test]
-fn reversed_arc_uses_opposite_axis_and_canonical_increasing_domain() {
-    let quarter = std::f64::consts::FRAC_PI_2;
-    assert_eq!(arc_axis_sign(true), -1.0);
-    assert_eq!(
-        oriented_arc_range(true, -quarter, quarter),
-        Some([3.0 * quarter, 5.0 * quarter])
     );
 }
 

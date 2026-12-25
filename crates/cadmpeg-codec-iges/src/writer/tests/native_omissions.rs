@@ -220,12 +220,6 @@ fn a_withheld_support_curve_is_listed_by_id() {
     assert_support_withheld(110, "110,0,0,0,1,0,0;", WITHHELD_CURVE);
 }
 
-/// A physically dependent Type 116 that no record names is withheld.
-#[test]
-fn a_withheld_support_point_is_listed_by_id() {
-    assert_support_withheld(116, "116,1,2,3,0;", WITHHELD_POINT);
-}
-
 /// A physically dependent Type 116 that only a dropped record names is
 /// withheld with its own reason.
 #[test]

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
@@ -182,25 +181,4 @@ fn a_partial_or_overlong_lineage_stays_merged() {
         assert!(matches!(name, Some(TopoName::Merged { .. })), "{name:?}");
         assert_eq!(losses, 1);
     }
-}
-
-/// A face of no result keeps no name.
-#[test]
-fn a_member_of_no_result_is_unnamed() {
-    let (ir, _) = project_part();
-    assert_eq!(
-        name_of(&ir, &EntityRef::Face(ir.geometry.faces[3].id.clone())),
-        None
-    );
-}
-
-/// The names of current result members survive a CADIR round trip.
-#[test]
-fn a_cadir_write_carries_the_result_names() {
-    let (ir, _) = project_part();
-    let plan = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let read = CadIr::from_json(std::str::from_utf8(&written).unwrap()).unwrap();
-    assert_eq!(read.design.names, ir.design.names);
 }

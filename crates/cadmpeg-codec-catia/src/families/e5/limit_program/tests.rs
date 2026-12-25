@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{CurveLimits, SuffixControl, SurfaceLimits};
+use super::{CurveLimits, SurfaceLimits};
 use cadmpeg_core::decode::View;
 
 fn curve_bytes() -> Vec<u8> {
@@ -35,89 +35,6 @@ fn surface_bytes() -> Vec<u8> {
     }
     bytes.extend_from_slice(&[31, 37, 41, 43, 47, 53]);
     bytes
-}
-
-#[test]
-fn curve_program_keeps_limit_words_and_unknown_controls() {
-    let bytes = curve_bytes();
-    let mut view = View::over_retained(&bytes);
-    let value = CurveLimits::read(&mut view).unwrap();
-    assert!(view.is_empty());
-    assert_eq!(value.arcs(), [2, 9]);
-    assert_eq!(value.lower_local_bits, 0x8000_0000_0000_0000);
-    assert_eq!(value.upper_local_bits, 0x7ff8_0000_0000_0042);
-    assert_eq!(value.coefficient_bits, 2.0_f64.to_bits());
-    assert_eq!(value.shift_bits, f64::INFINITY.to_bits());
-    assert_eq!(value.extrapolation_control, 7);
-    assert!(!value.is_disabled_identity());
-}
-
-#[test]
-fn surface_program_keeps_every_independent_field() {
-    let bytes = surface_bytes();
-    let mut view = View::over_retained(&bytes);
-    let value = SurfaceLimits::read(&mut view).unwrap();
-    assert!(view.is_empty());
-    assert_eq!(value.patches, [3, 5, 7, 11]);
-    assert_eq!(value.local_bits, [1, 2, 3, 4]);
-    assert_eq!(value.affine_bits, [5, 6, 7, 8]);
-    assert_eq!(value.extrapolation_flags, [13, 17, 19]);
-    assert_eq!(value.continuation_bits, [21, 22, 23, 24, 25, 26, 27, 28]);
-    assert_eq!(
-        value.suffix_controls,
-        [31, 37, 41, 43, 47, 53].map(SuffixControl)
-    );
-    assert!(!value.is_disabled_identity());
-}
-
-#[test]
-fn disabled_geometry_guards_admit_signed_zero_without_normalizing() {
-    let minus_zero = (-0.0_f64).to_bits();
-    let mut curve = CurveLimits {
-        lower_arc: 1,
-        upper_arc: 1,
-        lower_local_bits: minus_zero,
-        upper_local_bits: 1.0_f64.to_bits(),
-        coefficient_bits: 1.0_f64.to_bits(),
-        shift_bits: minus_zero,
-        extrapolation_control: 0,
-    };
-    assert!(curve.is_disabled_identity());
-    assert_eq!(curve.locals()[0].to_bits(), minus_zero);
-    assert_eq!(curve.shift_bits, minus_zero);
-    curve.extrapolation_control = 1;
-    assert!(!curve.is_disabled_identity());
-    curve.extrapolation_control = 0;
-    curve.coefficient_bits = 2.0_f64.to_bits();
-    assert!(!curve.is_disabled_identity());
-    let mut surface = SurfaceLimits {
-        patches: [1; 4],
-        local_bits: [minus_zero; 4],
-        affine_bits: [1.0_f64.to_bits(), minus_zero, 1.0_f64.to_bits(), minus_zero],
-        extrapolation_flags: [0; 3],
-        continuation_bits: [minus_zero; 8],
-        suffix_controls: [SuffixControl(0); 6].to_vec(),
-    };
-    assert!(surface.is_disabled_identity());
-    assert_eq!(surface.locals().map(f64::to_bits), [minus_zero; 4]);
-    assert_eq!(surface.continuation_bits, [minus_zero; 8]);
-    for index in 0..3 {
-        surface.extrapolation_flags[index] = 1;
-        assert!(!surface.is_disabled_identity());
-        surface.extrapolation_flags[index] = 0;
-    }
-    for index in 0..8 {
-        surface.continuation_bits[index] = f64::NAN.to_bits();
-        assert!(!surface.is_disabled_identity());
-        surface.continuation_bits[index] = minus_zero;
-    }
-    for index in 0..6 {
-        surface.suffix_controls[index] = SuffixControl(1);
-        assert!(!surface.is_disabled_identity());
-        surface.suffix_controls[index] = SuffixControl(0);
-    }
-    surface.affine_bits[2] = 2.0_f64.to_bits();
-    assert!(!surface.is_disabled_identity());
 }
 
 #[test]

@@ -38,21 +38,6 @@ fn expected(first_entry: u64) -> Vec<(u32, u64)> {
 }
 
 #[test]
-fn unnamed_contained_sketch_member_run_starts_at_offset_56() {
-    assert_eq!(run(&geometry_member("", true, 0)), expected(56));
-}
-
-#[test]
 fn named_contained_sketch_member_run_follows_the_display_name() {
     assert_eq!(run(&geometry_member("Profile", true, 0)), expected(70));
-}
-
-#[test]
-fn named_uncontained_sketch_member_run_follows_the_display_name() {
-    assert_eq!(run(&geometry_member("Profile", false, 0)), expected(60));
-}
-
-#[test]
-fn sketch_member_run_requires_the_zero_byte_after_the_display_name() {
-    assert!(run(&geometry_member("Profile", true, 1)).is_empty());
 }

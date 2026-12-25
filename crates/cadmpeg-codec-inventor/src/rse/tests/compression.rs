@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::rse::expand_rse_body;
+use cadmpeg_core::CodecError;
 
 use crate::test_support::rse_compression::encoded;
 

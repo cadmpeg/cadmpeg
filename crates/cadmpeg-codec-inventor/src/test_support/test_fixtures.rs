@@ -225,15 +225,6 @@ pub(crate) fn assert_issue_refused_before_push(
     );
 }
 
-/// Replaces the major version of the registry entry that `segment` joins.
-pub(crate) fn set_segment_version(segment: &mut SegmentDescriptor<'_>, version: u8) {
-    segment
-        .registry
-        .as_mut()
-        .expect("registry join fixture")
-        .version_major = version;
-}
-
 pub(crate) fn primary_envelope_fixture() -> Vec<u8> {
     primary_envelope_fixture_with(EnvelopeDeclarations::default())
 }
@@ -250,18 +241,6 @@ pub(crate) fn primary_envelope_fixture_with(declarations: EnvelopeDeclarations) 
 pub(crate) fn primary_envelope_fixture_with_broken_database() -> Vec<u8> {
     primary_envelope_fixture_with_kernel_and_failures(
         EnvelopeDeclarations::default(),
-        &asm_kernel_stream(),
-        true,
-        false,
-    )
-}
-
-pub(crate) fn primary_envelope_fixture_with_unframed_foreign_database() -> Vec<u8> {
-    primary_envelope_fixture_with_kernel_and_failures(
-        EnvelopeDeclarations {
-            schema: 12,
-            ..EnvelopeDeclarations::default()
-        },
         &asm_kernel_stream(),
         true,
         false,
@@ -1380,17 +1359,4 @@ pub(crate) fn parse<T>(bytes: &[u8], parser: impl FnOnce(&DecodeContext<'_>, Vie
     let policy = DecodePolicy::default();
     let (ctx, source) = DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("view");
     parser(&ctx, source)
-}
-
-/// Asserts that `rejects` holds for `bytes` with one byte more and with one
-/// byte less.
-#[track_caller]
-pub(crate) fn assert_rejects_other_lengths(
-    mut bytes: Vec<u8>,
-    rejects: impl Fn(&DecodeContext<'_>, View<'_>) -> bool,
-) {
-    bytes.push(0);
-    assert!(parse(&bytes, &rejects), "one byte more");
-    bytes.truncate(bytes.len() - 2);
-    assert!(parse(&bytes, &rejects), "one byte less");
 }

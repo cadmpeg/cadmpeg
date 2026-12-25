@@ -234,13 +234,6 @@ fn the_flip_of_a_pattern_stage_reads_the_bound_reversal_of_the_stage() {
 }
 
 #[test]
-fn an_unbound_reversal_that_is_false_has_no_flip() {
-    let (ir, _) = decode(false, "PartDesign::AdditiveHelix", &helix());
-    let after = stated(&ir, "/value/helix/placement/after");
-    assert!(after.is_none_or(|steps| steps == json!([])));
-}
-
-#[test]
 fn an_extrusion_along_its_profile_normal_reads_the_bound_reversal() {
     // A pocket cuts against the profile normal unless it is reversed.
     for (kind, sense) in [

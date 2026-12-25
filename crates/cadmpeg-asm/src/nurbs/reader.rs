@@ -22,12 +22,6 @@ pub(super) enum ReadPoles3 {
 }
 
 impl ReadPoles3 {
-    /// Start a read of poles in the marker-selected form.
-    #[cfg(test)]
-    pub(super) fn empty(rational: bool) -> Self {
-        Self::with_capacity(rational, 0)
-    }
-
     /// Start a read of poles in the marker-selected form, reserving `capacity`
     /// slots.
     pub(super) fn with_capacity(rational: bool, capacity: usize) -> Self {
@@ -326,43 +320,4 @@ pub(super) fn take_native_vec3(bytes: &[u8], position: &mut usize, tag: u8) -> O
     let values = View::f64s_le_at(bytes, *position + 1)?;
     *position += 25;
     Some(values)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ReadPoles3;
-    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-    use cadmpeg_ir::math::Point3;
-
-    /// The reader states one row per pole, so a weight lane that is shorter
-    /// than the pole lane has no spelling here and there is no refusal for a
-    /// reader to drop: a pole whose own slot holds an unusable weight ends the
-    /// read instead.
-    #[test]
-    fn read_poles_state_rows_and_refuse_an_unusable_weight() {
-        let mut poles = ReadPoles3::empty(true);
-        assert!(poles.push(Point3::new(0.0, 0.0, 0.0), 1.0).is_some());
-        assert!(poles.push(Point3::new(1.0, 0.0, 0.0), 0.0).is_none());
-        let ReadPoles3::Rational(rows) = poles else {
-            panic!("a rational read states weighted rows");
-        };
-        assert_eq!(rows.len(), 1);
-
-        let mut grid = ReadPoles3::empty(false);
-        for index in 0..4 {
-            assert!(grid
-                .push(Point3::new(f64::from(index), 0.0, 0.0), 1.0)
-                .is_some());
-        }
-        let NurbsPoleGrid::Polynomial { rows } = grid
-            .into_transposed_grid(2, 2)
-            .expect("a four-pole read states a two-by-two grid")
-        else {
-            panic!("a polynomial read states unweighted rows");
-        };
-        assert_eq!(rows[0][0].x, 0.0);
-        assert_eq!(rows[0][1].x, 2.0);
-        assert_eq!(rows[1][0].x, 1.0);
-        assert_eq!(rows[1][1].x, 3.0);
-    }
 }

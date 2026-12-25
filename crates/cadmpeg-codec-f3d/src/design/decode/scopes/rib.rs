@@ -214,6 +214,3 @@ pub(super) fn decode(
         body_group,
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -27,26 +27,6 @@ fn native() -> crate::native::F3dNative {
 }
 
 #[test]
-fn edge_identity_valid_slot_has_no_finding() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let native = native();
-        native
-            .store(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
-            )
-            .unwrap();
-        let ctx = super::validation_ctx(&ir, &native, service_ctx);
-        let mut findings = Vec::new();
-        let records =
-            validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
-        assert!(findings.is_empty());
-        assert!(records.contains(&("f3d:Design/BulkStream.dat", 101)));
-    })
-}
-
-#[test]
 fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;

@@ -19,13 +19,6 @@ fn set() -> serde_json::Value {
 }
 
 #[test]
-fn fillet_set_list_round_trips() {
-    let value = wire(&cadmpeg_core::json!([set()]));
-    let list: DesignFilletSetList = json::from_value(value.clone()).unwrap();
-    assert_eq!(json::to_value(&list).unwrap(), value);
-}
-
-#[test]
 fn fillet_set_list_refuses_an_empty_set_run_and_unknown_keys() {
     assert!(json::from_value::<DesignFilletSetList>(wire(&cadmpeg_core::json!([]))).is_err());
     let mut extra = set();

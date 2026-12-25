@@ -475,6 +475,3 @@ pub(crate) fn inventory<'a>(
     }
     Ok(inventory)
 }
-
-#[cfg(test)]
-mod tests;

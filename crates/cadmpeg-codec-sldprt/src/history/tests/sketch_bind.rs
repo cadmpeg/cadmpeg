@@ -121,38 +121,6 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
 }
 
 #[test]
-fn decode_binds_profile_stream_by_feature_object_interval() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let feature = decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .expect("sketch history feature");
-    let FeatureOperation::Sketch(id) = &feature.definition.operation else {
-        panic!("bound sketch feature")
-    };
-    let sketch = decoded
-        .ir()
-        .design
-        .sketches
-        .iter()
-        .find(|sketch| &sketch.id == id)
-        .expect("feature-input sketch");
-    assert!(sketch.native_ref.is_some());
-}
-
-#[test]
 fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(

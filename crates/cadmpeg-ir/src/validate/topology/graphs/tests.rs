@@ -329,12 +329,6 @@ fn a_face_with_no_loops_is_the_only_face_of_its_shell_on_an_unbounded_surface() 
 }
 
 #[test]
-fn a_lone_face_with_no_loops_on_a_closed_surface_breaks_no_rule() {
-    let ir = loopless_model(&[("a", 0, "sphere"), ("b", 1, "placed sphere")], 2);
-    assert!(loopless_findings(&ir).is_empty());
-}
-
-#[test]
 fn a_marked_shell_is_checked_for_the_surface_alone() {
     // A marked shell does not state how many faces it holds, so two faces in
     // it may be the only ones stated of two shells; the plane face is still

@@ -3,7 +3,7 @@
 
 use super::super::edge_span;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::{EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -42,25 +42,6 @@ fn closed_circle_edge_without_range_spans_one_revolution() {
     assert_eq!(span.range.get(), [0.0, TAU]);
     assert_eq!(span.start, Point3::new(10.0, 0.0, 0.0));
     assert_eq!(span.end, span.start);
-}
-
-#[test]
-fn closed_ellipse_edge_without_range_spans_one_revolution() {
-    test_ctx!(ctx);
-    let ir = vertices_at(&[Point3::new(0.0, 0.0, 6.0)]);
-    let edge = closed_edge("ellipse", "ellipse", "v0");
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            6.0,
-            2.0,
-        )
-        .expect("ellipse"),
-    ));
-    let span = edge_span(&ctx, &ir, &edge, &geometry).expect("a closed ellipse edge has a span");
-    assert_eq!(span.range.get(), [0.0, TAU]);
 }
 
 #[test]

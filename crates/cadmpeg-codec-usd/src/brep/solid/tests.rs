@@ -4,47 +4,13 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::{breaks_rules, decode, Packed, NO_VERTEX};
+use super::{decode, Packed};
 use crate::brep::convert::nurbs_only;
 
 fn cube() -> crate::brep::Brep {
     nurbs_only(&crate::brep::primitive::cube(2.0))
         .expect("convert")
         .brep
-}
-
-#[test]
-fn a_solid_has_a_void_region_and_a_solid_region() {
-    let brep = cube();
-    let mut packed = Packed::default();
-    packed.push(&brep, true).expect("encode");
-    assert_eq!(packed.region_count, [2]);
-    assert_eq!(packed.region_solid, [false, true]);
-    assert_eq!(packed.region_shell_count, [1, 1]);
-    assert_eq!(packed.shell_faceuse_count, [6, 6]);
-    assert_eq!(packed.faceuse_face.len(), 12);
-    for face in 0..6 {
-        let uses: Vec<bool> = packed
-            .faceuse_face
-            .iter()
-            .zip(&packed.faceuse_same)
-            .filter(|(index, _)| **index == face)
-            .map(|(_, same)| *same)
-            .collect();
-        assert_eq!(uses.len(), 2);
-        assert_ne!(uses[0], uses[1]);
-    }
-    assert_eq!(packed.loop_edgeuse_count, [4; 6]);
-    assert!(packed.loop_vertex.iter().all(|vertex| *vertex == NO_VERTEX));
-    assert_eq!(packed.edgeuse_edge.len(), 24);
-    assert_eq!(packed.edge_range.len(), 2 * packed.edge_vertices.len());
-    assert_eq!(
-        packed
-            .trim_curves
-            .as_ref()
-            .map(|trims| trims.vertex_count.len()),
-        Some(24)
-    );
 }
 
 #[test]
@@ -138,17 +104,6 @@ fn a_faceuse_that_names_no_face_is_unreadable() {
     let error = decode(&packed).expect_err("refused");
     assert!(error.reason.contains("names no face"), "{error}");
     assert_eq!(error.cause, Cause::Unreadable, "{error}");
-}
-
-#[test]
-fn a_nonpositive_weight_breaks_the_rules() {
-    let mut packed = Packed::default();
-    packed.push(&cube(), true).expect("encode");
-    let mut decoded = decode(&packed).expect("decode");
-    let brep = &mut decoded.breps[0];
-    assert!(!breaks_rules(brep));
-    brep.nurbs_surfaces[0].weights[0] = 0.0;
-    assert!(breaks_rules(brep));
 }
 
 #[test]

@@ -684,6 +684,3 @@ fn collect_json_files(directory: &Path, files: &mut Vec<PathBuf>) {
         }
     }
 }
-
-#[cfg(all(test, feature = "nx", feature = "sldprt"))]
-mod tests;

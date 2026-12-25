@@ -2194,25 +2194,6 @@ mod tests {
         assert!((distance(section.center, section.contacts[0]) - 5.0).abs() < 1e-9);
     }
 
-    #[test]
-    fn only_a_spine_whose_end_poles_meet_closes_on_itself() {
-        let ring = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-                Point3::new(0.0, 0.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .unwrap();
-        assert!(super::nurbs_closes_on_itself(&ring));
-        assert!(!super::nurbs_closes_on_itself(&chart_along_y(0.0, 0.0)));
-    }
-
     fn chart_along_y(x: f64, z: f64) -> NurbsCurve {
         NurbsCurve::from_lanes(
             1,

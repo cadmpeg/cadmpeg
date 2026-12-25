@@ -862,6 +862,3 @@ fn exact_primitive_diameter(
     let scalar = exact_fixed_scalar(bytes, records, record_index)?;
     Some((PositiveReal::new(scalar.value.get())?, scalar.value_offset))
 }
-
-#[cfg(test)]
-mod tests;

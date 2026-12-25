@@ -155,34 +155,6 @@ pub(crate) fn set_slot(source: &mut PmDcFeature, slot: usize, value: crate::pmdc
     );
 }
 
-pub(crate) fn set_marker(properties: &mut [PmDcFeatureProperty], position: usize) {
-    let kind = match &properties[position].kind {
-        PmDcFeaturePropertyKind::References { family, items } => {
-            PmDcFeaturePropertyKind::References {
-                family: *family,
-                items: PmDcReferenceList::new(
-                    3,
-                    items.metadata().cloned(),
-                    items.references().to_vec(),
-                )
-                .expect("alternate marker"),
-            }
-        }
-        PmDcFeaturePropertyKind::FaceItem { index_references } => {
-            PmDcFeaturePropertyKind::FaceItem {
-                index_references: PmDcU32List::new(
-                    3,
-                    Some(PmDcListMetadata::U32([1, 0])),
-                    index_references.values().to_vec(),
-                )
-                .expect("alternate marker"),
-            }
-        }
-        _ => panic!("list property"),
-    };
-    set_kind(properties, position, kind);
-}
-
 pub(crate) fn set_version(source: &mut PmDcFeature, version: u8) {
     let mut value = json::to_value(&*source).expect("serialized feature");
     value["save_version_major"] = serde_json::Value::from(version);

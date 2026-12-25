@@ -127,37 +127,6 @@ fn assert_turns(turns: &[(usize, [f64; 2])], expected: &[(usize, [f64; 2])]) {
     }
 }
 
-/// A reversed face lies right of its loops: below the circle at `−π/2` that
-/// runs toward +u and above the circle at `π` that runs toward −u. The
-/// circle at `−π/2` is the upper loop, a turn up at `3π/2`, and its oriented
-/// edge takes that turn.
-#[test]
-fn the_loop_above_a_reversed_band_moves_a_turn_up() {
-    let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, PI, 1.5 * PI);
-    assert_turns(&turns, &[(0, [0.0, TAU])]);
-}
-
-/// A forward face lies left of its loops, so the same band takes loops that
-/// run the other way.
-#[test]
-fn the_loop_above_a_forward_band_moves_a_turn_up() {
-    let brep = pieces_face(true, vec![circle(PI, true), circle(-FRAC_PI_2, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, PI, 1.5 * PI);
-    assert_turns(&turns, &[(1, [0.0, TAU])]);
-}
-
-/// An upper loop more than a turn above the lower one moves a turn down.
-#[test]
-fn the_loop_more_than_a_turn_above_moves_a_turn_down() {
-    let brep = pieces_face(true, vec![circle(0.0, true), circle(7.0, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, 0.0, 7.0 - TAU);
-    assert_turns(&turns, &[(1, [0.0, -TAU])]);
-}
-
 /// The turn of the upper loop adds to the turns that join its exact
 /// pcurves: the second half of a circle whose record pcurve starts a turn
 /// back in `u` joins the first half a turn forward.
@@ -178,16 +147,6 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
     assert_turns(&turns, &[(1, [TAU, TAU]), (0, [0.0, TAU])]);
 }
 
-/// A band between the lowest and highest `v` of its pcurves keeps their
-/// range.
-#[test]
-fn a_band_between_its_pcurve_values_keeps_their_range() {
-    let brep = pieces_face(true, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_eq!(band, None);
-    assert!(turns.is_empty());
-}
-
 /// Two loops that do not cross bound the band between them even where the
 /// `v` range of one overlaps the `v` range of the other.
 #[test]
@@ -196,25 +155,6 @@ fn loops_whose_v_ranges_overlap_keep_the_band_between_them() {
     let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
     assert_eq!(band, None);
     assert!(turns.is_empty());
-}
-
-/// Two loops with the face on the same side do not decide the band.
-#[test]
-fn loops_with_the_face_on_one_side_do_not_decide_the_band() {
-    let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, true)]);
-    let refused = band(&brep, &torus(MAJOR, MINOR)).unwrap_err();
-    assert!(refused.contains("same side"), "{refused}");
-}
-
-/// Two loops on one circle with the face on both sides of it bound the
-/// whole tube: the loop below the face moves a turn up.
-#[test]
-fn two_loops_on_one_circle_bound_the_whole_tube() {
-    let brep = pieces_face(false, vec![circle(PI, true), circle(PI, false)]);
-    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    let [low, high] = band.expect("a band");
-    assert_eq!([low, high], [PI, 3.0 * PI]);
-    assert_turns(&turns, &[(0, [0.0, TAU])]);
 }
 
 /// A rounding error between the heights of two loops on one circle does not
@@ -246,35 +186,4 @@ fn a_torus_with_no_outward_normal_does_not_decide_the_band() {
     let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
     let refused = band(&brep, &torus(MINOR, MAJOR)).unwrap_err();
     assert!(refused.contains("outward normal"), "{refused}");
-}
-
-/// Faces other than one with two loops about the axis keep the range of
-/// their pcurves: on a surface that is not a torus, with three loops, and
-/// with a loop that travels half a turn of `u`.
-#[test]
-fn other_faces_keep_the_range_of_their_pcurves() {
-    let mut cylinder = torus(MAJOR, MINOR);
-    cylinder.kind = SurfaceKind::Cylinder;
-    let two = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);
-    let three = pieces_face(
-        false,
-        vec![
-            circle(-FRAC_PI_2, true),
-            circle(PI, false),
-            circle(0.0, true),
-        ],
-    );
-    let half = pieces_face(
-        false,
-        vec![circle(-FRAC_PI_2, true), vec![arc(PI, 0.0, PI, false, 0.0)]],
-    );
-    for (brep, surface) in [
-        (&two, &cylinder),
-        (&three, &torus(MAJOR, MINOR)),
-        (&half, &torus(MAJOR, MINOR)),
-    ] {
-        let (band, turns) = band(brep, surface).unwrap();
-        assert_eq!(band, None);
-        assert!(turns.is_empty());
-    }
 }

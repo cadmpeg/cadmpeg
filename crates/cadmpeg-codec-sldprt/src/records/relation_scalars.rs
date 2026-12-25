@@ -117,11 +117,6 @@ impl RelationScalars {
     pub(crate) fn clear_parameter(&mut self) {
         self.parameter = None;
     }
-
-    #[cfg(test)]
-    pub(crate) fn clear_display(&mut self) {
-        self.display = None;
-    }
 }
 
 /// Admits `id` into `seen`, refusing a blank or repeated identity.

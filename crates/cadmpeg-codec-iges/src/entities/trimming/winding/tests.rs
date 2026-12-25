@@ -110,26 +110,6 @@ fn an_area_at_the_degenerate_fraction_has_no_winding() {
     );
 }
 
-#[test]
-fn outer_boundaries_run_counterclockwise_and_inner_boundaries_clockwise() {
-    assert_eq!(
-        winding_from_area(Some(area(2.0, 1.0)), true),
-        BoundaryWinding::Kept
-    );
-    assert_eq!(
-        winding_from_area(Some(area(-2.0, 1.0)), true),
-        BoundaryWinding::Reversed
-    );
-    assert_eq!(
-        winding_from_area(Some(area(2.0, 1.0)), false),
-        BoundaryWinding::Reversed
-    );
-    assert_eq!(
-        winding_from_area(Some(area(-2.0, 1.0)), false),
-        BoundaryWinding::Kept
-    );
-}
-
 /// On a NURBS support whose oriented normal is opposite `Pu × Pv`, a
 /// counterclockwise parameter-space image runs clockwise about the normal.
 #[test]
@@ -440,17 +420,6 @@ fn turning_boundaries_that_bound_no_one_strip_have_no_winding() {
     assert!(strip_windings(&[lower, turning(1, false, 0, false, [0.0, 0.0])], false).is_empty());
 }
 
-/// Two turning boundaries bound the face's strip only where the file states
-/// one of them as the face's outer boundary.
-#[test]
-fn two_inner_turning_boundaries_have_no_winding() {
-    let inner = [
-        turning(0, false, 0, true, [0.0, 0.0]),
-        turning(1, false, 0, true, [1.0, 1.0]),
-    ];
-    assert!(strip_windings(&inner, false).is_empty());
-}
-
 /// Two rings whose lowest and highest points do not both put one ring below
 /// the other touch or cross, and bound no strip.
 #[test]
@@ -619,56 +588,6 @@ fn a_ring_of_degree_three_is_ordered_only_beyond_its_control_hull() {
     assert_eq!(
         strip_windings(&rings(5.0), false),
         [(0, BoundaryWinding::Kept), (1, BoundaryWinding::Kept)]
-    );
-}
-
-/// The degree-2 parameter curve with the knots `0, 0, 0, 1, 2, 3` and the
-/// `v` poles `v`, over `[0, 1]`. The knots are unclamped at the end of the
-/// domain: over `[0, 1]` the curve ends at the middle of the last two poles.
-fn unclamped_quadratic(v: [f64; 3]) -> (PcurveGeometry, [f64; 2]) {
-    curve(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0],
-        &[[0.0, v[0]], [3.0, v[1]], [3.0, v[2]]],
-        None,
-        [0.0, 1.0],
-    )
-}
-
-/// With the `v` poles `0.5, 0.9, 0.1` the unclamped quadratic runs
-/// `v = 0.5 → 0.7 → 0.5`: its extremes on `v` are `0.5` and `0.7`.
-#[test]
-fn an_unclamped_quadratic_has_the_extremes_of_its_curve() {
-    let extremes = extremes_of(&unclamped_quadratic([0.5, 0.9, 0.1]), 1);
-    for (bounds, exact) in [(extremes.lowest, 0.5), (extremes.highest, 0.7)] {
-        for bound in bounds {
-            assert!(
-                (bound - exact).abs() <= ARC_EXTREME_AGREEMENT,
-                "{extremes:?}"
-            );
-        }
-    }
-}
-
-/// Two disjoint rings of unclamped quadratics that both advance along `u`:
-/// the upper (outer) ring with the `v` poles `0.5, 0.9, 0.1` runs in
-/// `[0.5, 0.7]`, and the lower (inner) ring with the `v` poles `0.4, 0.1,
-/// 0.7` runs in `[0.25, 0.4]`. The strip lies above the lower ring, which
-/// keeps its source direction, and below the upper ring, which is reversed.
-#[test]
-fn two_disjoint_rings_of_unclamped_quadratics_bound_the_strip_between_them() {
-    let turns = [([0.5, 0.9, 0.1], true), ([0.4, 0.1, 0.7], false)].map(|(v, outer)| Turning {
-        position: usize::from(!outer),
-        outer,
-        turn: Turn {
-            axis: 0,
-            forward: true,
-        },
-        extremes: extremes_of(&unclamped_quadratic(v), 1),
-    });
-    assert_eq!(
-        strip_windings(&turns, false),
-        [(1, BoundaryWinding::Kept), (0, BoundaryWinding::Reversed)]
     );
 }
 

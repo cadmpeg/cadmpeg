@@ -552,22 +552,6 @@ pub(crate) struct CurveParameterRecord {
     pub(crate) count_framed: bool,
 }
 
-#[cfg(test)]
-impl CurveParameterRecord {
-    /// Decoded scalar values in byte order.
-    pub(crate) fn scalar_values(&self) -> Vec<f64> {
-        self.scalar_tokens.iter().map(|token| token.value).collect()
-    }
-
-    /// Canonical entity references skipped while walking the scalar lane.
-    pub(crate) fn skipped_references(&self) -> Vec<u32> {
-        self.references
-            .iter()
-            .map(|reference| reference.entity_id)
-            .collect()
-    }
-}
-
 /// One decoded scalar token in a positional curve body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveParameterScalar {
@@ -6712,13 +6696,6 @@ pub(crate) fn expression_helix(
     })())
 }
 
-/// [`topology_rows_from_section`] of a payload whose `srf_array` identifiers
-/// are not known.
-#[cfg(test)]
-fn topology_rows(payload: &[u8]) -> Vec<CurveTopologyRow> {
-    topology_rows_with_face_ids(payload, None)
-}
-
 /// [`topology_rows_from_section`] of a payload, with the identifiers of the
 /// enclosing `srf_array`.
 #[cfg(test)]
@@ -7717,14 +7694,6 @@ fn curve_opaque_spans(body: &[u8], claimed: &[bool]) -> Vec<CurveParameterOpaque
         opaque_spans.push(CurveParameterOpaqueSpan { raw, offset: start });
     }
     opaque_spans
-}
-
-/// [`parameter_records_from_section`] of a payload whose `srf_array`
-/// identifiers are not known.
-#[cfg(test)]
-fn parameter_records(payload: &[u8]) -> Vec<CurveParameterRecord> {
-    crate::decode::with_service_context(|ctx| parameter_records_with_face_ids(ctx, payload, None))
-        .expect("test curve parameter records")
 }
 
 /// [`parameter_records_from_section`] of a payload, with the identifiers of

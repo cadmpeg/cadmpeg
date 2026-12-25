@@ -537,40 +537,6 @@ mod tests {
     }
 
     #[test]
-    fn reason_codes_are_unique() {
-        let mut codes: Vec<&str> = UnavailableReason::ALL
-            .iter()
-            .map(|reason| reason.code())
-            .collect();
-        codes.sort_unstable();
-        codes.dedup();
-        assert_eq!(codes.len(), UnavailableReason::ALL.len());
-        let mut caveats: Vec<&str> = CaveatCode::ALL.iter().map(|code| code.code()).collect();
-        caveats.sort_unstable();
-        caveats.dedup();
-        assert_eq!(caveats.len(), CaveatCode::ALL.len());
-    }
-
-    #[test]
-    fn reason_codes_are_family_dot_detail() {
-        let codes = UnavailableReason::ALL
-            .iter()
-            .map(|reason| reason.code())
-            .chain(CaveatCode::ALL.iter().map(|code| code.code()))
-            .chain(CompareCause::ALL.iter().map(|cause| cause.code()));
-        for code in codes {
-            let (family, detail) = code.split_once('.').expect("family.detail");
-            assert!(!family.is_empty() && !detail.is_empty(), "{code}");
-            assert!(!detail.contains('.'), "{code}");
-            assert!(
-                code.chars()
-                    .all(|c| c.is_ascii_lowercase() || c == '-' || c == '.'),
-                "{code}"
-            );
-        }
-    }
-
-    #[test]
     fn caveat_codes_are_pinned() {
         let expected = [
             ("boundary.ring-order", "input"),

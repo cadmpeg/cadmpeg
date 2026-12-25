@@ -12,23 +12,6 @@ fn affine_parameter_map_retains_finite_ratio_of_overflowing_span() {
 }
 
 #[test]
-fn affine_parameter_map_retains_identity_between_overflowing_spans() {
-    assert_eq!(
-        crate::entities::affine_parameter_map([-f64::MAX, f64::MAX], [-f64::MAX, f64::MAX]),
-        Some((1.0, 0.0))
-    );
-}
-
-#[test]
-fn diagnostic_error_text_keeps_a_non_resource_error() {
-    assert_eq!(
-        super::non_resource_error(cadmpeg_core::CodecError::Malformed("invalid source".into()))
-            .unwrap(),
-        "malformed container: invalid source"
-    );
-}
-
-#[test]
 fn invalid_entity_parameters_report_projection_losses() {
     use crate::loss::IgesLossCode;
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};

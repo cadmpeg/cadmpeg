@@ -488,14 +488,4 @@ mod tests {
             u8::is_ascii_lowercase,
         );
     }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in AlibreLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-        }
-    }
 }

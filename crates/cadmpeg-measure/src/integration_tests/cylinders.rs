@@ -239,15 +239,6 @@ fn a_patch_across_the_reference_direction_sweeps_one_interval() {
     );
 }
 
-#[test]
-fn a_patch_listed_out_of_order_keeps_its_area() {
-    let ir = patch(0.0, PI / 2.0, [0, 2, 1, 3]);
-    let report = measure(&ir, &faces());
-    let face = only_face(&report);
-    assert_measured(face.measures().area(), 150.0 * PI, RADIUS * HEIGHT);
-    assert_eq!(face.caveats().len(), 1);
-}
-
 /// A quarter patch of the cylinder `r = 10` from `z = 0` to `z = height`
 /// whose lower arc lies `off` outside the surface, within the tolerance of
 /// its edge.

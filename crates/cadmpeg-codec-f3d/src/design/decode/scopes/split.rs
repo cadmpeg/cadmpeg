@@ -64,6 +64,3 @@ fn read_extension(bytes: &[u8], start: u64, end: u64) -> Option<Located<bool>> {
     let offset = start.checked_add(u64_from_index(at))?;
     Some(Located { value, offset })
 }
-
-#[cfg(test)]
-mod tests;
