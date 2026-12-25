@@ -2,7 +2,7 @@
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
 use super::{
-    collect_coincident_cuts, collect_crossing_cuts, collect_touching_ends, full_segment,
+    collect_coincident_cuts, collect_crossing_cuts, collect_near_cuts, full_segment,
     CountedMembers, CurvePieces, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::geometry::{
@@ -179,12 +179,16 @@ fn ring_edges<'a>(
             Some((partition, named))
         };
         let counted = read(&cuts).or_else(|| {
+            cuts.clear();
             for (_, (_, other)) in curves
                 .iter()
                 .enumerate()
                 .filter(|(other, _)| *other != index)
             {
-                collect_touching_ends(&segment, other, tolerance, &mut cuts);
+                if !collect_coincident_cuts(&segment, other, tolerance, &mut cuts, &mut Vec::new())
+                {
+                    collect_near_cuts(&segment, other, tolerance, &mut cuts);
+                }
             }
             read(&cuts)
         });
