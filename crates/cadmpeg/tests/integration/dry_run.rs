@@ -208,7 +208,7 @@ fn report_dash_and_dry_run_path_refusals() {
     let cases = [
         ("report_dash_without_an_output_path_or_dry_run_is_refused", "convert input.cadir.json --to cadir --report -", "refusing --report -", true),
         ("dump_report_dash_without_an_output_is_refused", "dump input.cadir.json --report -", "refusing --report -", true),
-        ("dry_run_refuses_one_path_for_the_output_and_the_report", "convert input.cadir.json -o same.cadir.json --report same.cadir.json --dry-run", "resolve to the same path", false),
+        ("dry_run_refuses_one_path_for_the_output_and_the_report", "convert input.cadir.json -o same.cadir.json --report same.cadir.json --force --dry-run", "resolve to the same path", false),
     ];
     for (name, args, needle, empty_stdout) in cases {
         let dir = cube_dir();

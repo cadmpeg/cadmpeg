@@ -138,8 +138,8 @@ fn decode_preserves_unresolved_active_configuration() {
         .iter()
         .all(|scope| scope.active_configuration.is_none()));
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "active configuration identity is unresolved; 0 of 3 configuration records are active."
+        loss.code == crate::loss::SldprtLossCode::ConfigActiveIdentityUnresolved.kind()
+            && loss.message.contains("0 of 3")
     }));
     assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")

@@ -1400,7 +1400,17 @@ pub(crate) mod tests {
     #[test]
     fn nil_profile_is_rejected_before_extrusion_transfer() {
         let bytes = payload_with_profile(2, [false, false], None, null_object_wrapper());
-        assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_err());
+        let error = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+            .expect_err("nil profile wrapper");
+        assert!(
+            matches!(
+                error,
+                crate::curves::GeometryError::Malformed(
+                    crate::chunks::FramingError::Structural { ref message, .. }
+                ) if message.contains("not a supported curve")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1431,7 +1441,17 @@ pub(crate) mod tests {
         assert_eq!(decoded.caps, [false, false]);
         assert_eq!(decoded.boundaries.len(), 1);
         let capped = payload_with_profile(2, [true, false], None, open);
-        assert!(decode_v5_whole(&capped, &mut crate::mesh::MeshBudget::new()).is_err());
+        let error = decode_v5_whole(&capped, &mut crate::mesh::MeshBudget::new())
+            .expect_err("capped open profile");
+        assert!(
+            matches!(
+                error,
+                crate::curves::GeometryError::Malformed(
+                    crate::chunks::FramingError::Structural { ref message, .. }
+                ) if message.contains("requires closed profile")
+            ),
+            "{error:?}"
+        );
     }
 
     fn decoded_orientation(
@@ -1494,7 +1514,16 @@ pub(crate) mod tests {
                 })
             })
             .expect("valid test curve edit");
-        assert!(decoded_orientation(&ctx, &off_plane, 0).is_err());
+        let error = decoded_orientation(&ctx, &off_plane, 0).expect_err("off-plane profile");
+        assert!(
+            matches!(
+                error,
+                crate::curves::GeometryError::Malformed(
+                    crate::chunks::FramingError::Structural { ref message, .. }
+                ) if message.contains("not in the XY plane")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1546,12 +1575,22 @@ pub(crate) mod tests {
         assert!(decode_v5_whole(&noncanonical_bool, &mut crate::mesh::MeshBudget::new()).is_ok());
         let mut bad_trim = valid.clone();
         bad_trim[trim_start..trim_start + 8].copy_from_slice(&(-0.1_f64).to_le_bytes());
-        cases.push(bad_trim);
+        cases.push((bad_trim, "path trim"));
         let mut bad_domain = valid.clone();
         bad_domain[path_domain + 8..path_domain + 16].copy_from_slice(&4.0_f64.to_le_bytes());
-        cases.push(bad_domain);
-        for bytes in cases {
-            assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_err());
+        cases.push((bad_domain, "path domain"));
+        for (bytes, cause) in cases {
+            let error =
+                decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).expect_err(cause);
+            assert!(
+                matches!(
+                    error,
+                    crate::curves::GeometryError::Malformed(
+                        crate::chunks::FramingError::Structural { ref message, .. }
+                    ) if message.contains(cause)
+                ),
+                "{cause}: {error:?}"
+            );
         }
         let mut future = payload(3, [false, false], Some(one_mesh_cache()));
         future[body_start + anon_ver::MINOR..body_start + anon_ver::LEN]

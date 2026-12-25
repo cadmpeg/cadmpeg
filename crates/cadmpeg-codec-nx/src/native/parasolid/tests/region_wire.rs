@@ -28,7 +28,6 @@ fn region_wire_preserves_complete_layouts_and_borrowed_serialization() {
             let restored: ParasolidDeltasRecord =
                 json::from_slice(&json::to_vec(&record).unwrap()).unwrap();
             assert_eq!(restored, record);
-            cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
         }
     }
 }

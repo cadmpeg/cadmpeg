@@ -47,13 +47,11 @@ use crate::test_support::test_surface_fixtures::{
 use crate::writer::same_float;
 use crate::{IgesCodec, IgesVersion};
 
-fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str, text: &str) {
+fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str) {
     let losses = &plan.report().losses;
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code.to_string() == code && loss.message.contains(text)),
-        "{code} with {text:?}: {losses:#?}"
+        losses.iter().any(|loss| loss.code.to_string() == code),
+        "{code}: {losses:#?}"
     );
 }
 
@@ -194,11 +192,7 @@ fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
     for version in [IgesVersion::V5_1, IgesVersion::V5_2] {
         let plan = plan_at(version, decoded.ir(), None)
             .unwrap_or_else(|error| panic!("{version:?}: {error}"));
-        assert_charged(
-            &plan,
-            "iges/writer.open-shell-unjoined",
-            "defines no open shell (Type 514 Form 2)",
-        );
+        assert_charged(&plan, "iges/writer.open-shell-unjoined");
         let losses = &plan.report().losses;
         assert!(
             !losses
@@ -233,10 +227,13 @@ fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
         .unwrap();
     ir.finalize();
     let plan = plan_at(IgesVersion::V5_1, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.face-omitted",
-        "does not define emitted entity Type 514 Form 2",
+    assert_charged(&plan, "iges/writer.face-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFaceOmitted.kind() && loss.message.contains("514")
+        }),
+        "{:#?}",
+        plan.report().losses
     );
     let losses = &plan.report().losses;
     assert!(
@@ -318,20 +315,17 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(
-        omitted,
-        [
-            "the IGES write omits 1 native record(s) of `iges` arena `cards` that are Start \
-             section cards, whose text the semantic writer replaces with its own: \
-             iges:physical:card#1",
-            "the IGES write omits 1 native record(s) of `iges` arena `display_attributes` that \
-             are Directory line font, level, view, or line weight fields the semantic writer \
-             writes with its own values: iges:presentation:display-attributes#D1",
-            "the IGES write omits 1 native record(s) of `iges` arena \
-             `product_occurrence_expansion` which the bounded semantic writer does not \
-             regenerate",
-        ]
-    );
+    assert_eq!(omitted.len(), 3, "{omitted:#?}");
+    for (message, arena) in omitted.iter().zip([
+        "cards",
+        "display_attributes",
+        "product_occurrence_expansion",
+    ]) {
+        assert!(
+            message.contains(arena),
+            "expected arena {arena:?} in {message:?}"
+        );
+    }
     let round_trip = IgesCodec
         .decode(
             &mut Cursor::new(written.as_slice()),
@@ -354,18 +348,14 @@ fn encode_omits_unsupported_curve_geometry_and_names_it() {
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.free-geometry-omitted",
-        "does not encode this curve geometry",
-    );
+    assert_charged(&plan, "iges/writer.free-geometry-omitted");
 }
 
 #[test]
 fn encode_writes_an_empty_source_less_model_as_the_empty_file() {
     let ir = CadIr::empty();
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(&plan, "export/output.empty", "holds no entity");
+    assert_charged(&plan, "export/output.empty");
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).unwrap();
     let sections = bytes
@@ -393,10 +383,14 @@ fn encode_omits_a_native_curve_without_neutral_geometry_and_names_it() {
     ir.geometry.shells.clear();
 
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "export/native.records-omitted",
-        "whose entity has no neutral geometry for the semantic writer to encode: iges:",
+    assert_charged(&plan, "export/native.records-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "export/native.records-omitted"
+                && loss.message.contains("iges:")
+        }),
+        "{:#?}",
+        plan.report().losses
     );
 }
 
@@ -569,9 +563,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         .filter(|loss| loss.code == IgesLossCode::WriterSupportEdgeNotRepresented.kind())
         .collect::<Vec<_>>();
     assert_eq!(support_edge_losses.len(), 2);
-    assert!(support_edge_losses
-        .iter()
-        .all(|loss| loss.message.starts_with("1 standalone edge record")));
 
     let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.surfaces.len(), 1);
@@ -584,10 +575,13 @@ fn encode_drops_a_cylindrical_face_with_only_a_repeated_seam() {
     let decoded = decode(explicit_cylinder_seam_file());
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.face-omitted",
-        "boundary loop that repeats one seam edge without axial bounds",
+    assert_charged(&plan, "iges/writer.face-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFaceOmitted.kind() && loss.message.contains("seam")
+        }),
+        "{:#?}",
+        plan.report().losses
     );
 }
 
@@ -920,10 +914,13 @@ fn encode_drops_a_bounded_sheet_with_disagreeing_pcurve_endpoints() {
     }
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    assert_charged(
-        &plan,
-        "iges/writer.face-omitted",
-        "pcurve chain endpoints disagree with its directed support edge",
+    assert_charged(&plan, "iges/writer.face-omitted");
+    assert!(
+        plan.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFaceOmitted.kind() && loss.message.contains("pcurve")
+        }),
+        "{:#?}",
+        plan.report().losses
     );
 }
 

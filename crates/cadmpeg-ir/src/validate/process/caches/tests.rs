@@ -33,12 +33,10 @@ fn content(ir: &mut CadIr) -> (&mut Transform, &mut Vec<Motion>) {
     }
 }
 
-fn warnings(ir: &CadIr, fragment: &str) -> usize {
+fn warnings(ir: &CadIr, rule: &str) -> usize {
     process_findings(ir)
         .iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning && finding.message.contains(fragment)
-        })
+        .filter(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule)
         .count()
 }
 
@@ -66,8 +64,8 @@ fn drill(kind: CycleKind, stock: f64, bottom: f64, depth: f64) -> Motion {
     }))
 }
 
-const FRAME: &str = "is not its operation's resolved frame";
-const DEPTH: &str = "minus the z of its point";
+const FRAME: &str = "process.toolpath-frame-not-operation-resolved-frame";
+const DEPTH: &str = "process.cycle-depth-not-stock-level-minus";
 
 #[test]
 fn a_toolpath_frame_is_its_operation_resolved_frame() {

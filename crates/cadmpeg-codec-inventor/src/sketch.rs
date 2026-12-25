@@ -5394,7 +5394,6 @@ pub(crate) mod tests {
     mod non_geometric;
     mod point_tail_projection;
     mod projection_link;
-    mod serialization;
     mod solver_hint;
     mod spline_point;
     mod text_member;

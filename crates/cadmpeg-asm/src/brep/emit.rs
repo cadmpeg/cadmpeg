@@ -3737,7 +3737,7 @@ fn emit_support_slot(
     let geometry = match slot {
         SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
         SupportSlot::Surface(geometry) => geometry,
-        SupportSlot::HelixLine(construction) => {
+        SupportSlot::Helix(construction) => {
             let construction_id = brep_id!(
                 format,
                 ProceduralSurfaceId,

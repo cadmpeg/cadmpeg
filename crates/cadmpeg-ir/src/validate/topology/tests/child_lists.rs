@@ -10,11 +10,11 @@ fn findings(ir: &crate::CadIr) -> Vec<Finding> {
         .findings
 }
 
-fn has(findings: &[Finding], check: Check, entity: &str, message: &str) -> bool {
+fn has(findings: &[Finding], check: Check, entity: &str, rule: &str) -> bool {
     findings.iter().any(|finding| {
         finding.check == check
             && finding.entity.as_deref() == Some(entity)
-            && finding.message.contains(message)
+            && finding.rule.as_str() == rule
     })
 }
 
@@ -33,8 +33,9 @@ fn a_stored_child_list_must_name_the_children_whose_parent_is_its_owner() {
         &report,
         Check::ReferentialIntegrity,
         shell.as_str(),
-        &format!("is not listed by its region `{region}`")
+        "topology.not-listed"
     ));
+    let _ = region;
 
     let mut ir = unit_cube().unwrap();
     let stolen = ir.geometry.faces[1]
@@ -56,10 +57,7 @@ fn a_stored_child_list_must_name_the_children_whose_parent_is_its_owner() {
         &report,
         Check::ReferentialIntegrity,
         &face,
-        &format!(
-            "lists loop `{}`, whose parent is another record",
-            stolen.as_str()
-        )
+        "topology.lists-parent-another-record"
     ));
 }
 
@@ -74,7 +72,7 @@ fn an_edge_with_no_vertex_needs_an_unbounded_closed_carrier_and_a_loop_of_its_ow
             &report,
             Check::GeometricConsistency,
             &edge,
-            "edge with no vertex must have a carrier curve and no parameter range"
+            "topology.edge-no-vertex-must-carrier-curve"
         ),
         ir.geometry.edges[0].param_range().is_some()
     );
@@ -88,7 +86,7 @@ fn an_edge_with_no_vertex_needs_an_unbounded_closed_carrier_and_a_loop_of_its_ow
         &report,
         Check::RingOrder,
         coedge.id.as_str(),
-        "coedge of an edge with no vertex must be the only coedge of its loop"
+        "topology.coedge-edge-no-vertex-must-only"
     ));
 
     ir.geometry.edges[0].set_param_range(None);
@@ -97,7 +95,7 @@ fn an_edge_with_no_vertex_needs_an_unbounded_closed_carrier_and_a_loop_of_its_ow
         &report,
         Check::GeometricConsistency,
         &edge,
-        "edge with no vertex lies on an open carrier curve"
+        "geometry_consistency.edge-no-vertex-lies-open-carrier"
     ));
 }
 
@@ -125,18 +123,18 @@ fn a_catmull_clark_cage_states_one_knot_interval() {
             Ok(())
         })
         .unwrap();
-    let message = "Catmull-Clark cage edges state different knot intervals";
+    let rule = "topology.catmull-clark-cage-edges-state-different";
     assert!(has(
         &findings(&ir),
         Check::GeometricConsistency,
         &subd,
-        message
+        rule
     ));
     ir.geometry.subds[0].scheme = crate::subd::SubdScheme::TSpline;
     assert!(!has(
         &findings(&ir),
         Check::GeometricConsistency,
         &subd,
-        message
+        rule
     ));
 }

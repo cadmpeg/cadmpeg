@@ -609,33 +609,58 @@ fn preserves_directed_reversed_face_edge_use() {
 
 #[test]
 fn rejects_open_or_repeated_face_rings() {
-    assert!(decode_fixture(
+    let error = decode_fixture(
         Fixture {
             open_ring: true,
             ..Fixture::default()
         },
-        crate::settings::MillimeterScale::IDENTITY
+        crate::settings::MillimeterScale::IDENTITY,
     )
-    .is_err());
+    .expect_err("open face ring");
+    assert!(
+        matches!(
+            error,
+            SubdError::Malformed { ref message, .. }
+                if message.contains("not endpoint-continuous")
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]
 fn rejects_pointer_type_null_and_reciprocity_errors() {
-    for fixture in [
-        Fixture {
-            bad_pointer_type: true,
-            ..Fixture::default()
-        },
-        Fixture {
-            null_endpoint: true,
-            ..Fixture::default()
-        },
-        Fixture {
-            omit_vertex_edge: true,
-            ..Fixture::default()
-        },
+    for (fixture, cause) in [
+        (
+            Fixture {
+                bad_pointer_type: true,
+                ..Fixture::default()
+            },
+            "unknown flag bits",
+        ),
+        (
+            Fixture {
+                null_endpoint: true,
+                ..Fixture::default()
+            },
+            "null SubD component pointer",
+        ),
+        (
+            Fixture {
+                omit_vertex_edge: true,
+                ..Fixture::default()
+            },
+            "not reciprocal",
+        ),
     ] {
-        assert!(decode_fixture(fixture, crate::settings::MillimeterScale::IDENTITY).is_err());
+        let error =
+            decode_fixture(fixture, crate::settings::MillimeterScale::IDENTITY).expect_err(cause);
+        assert!(
+            matches!(
+                error,
+                SubdError::Malformed { ref message, .. } if message.contains(cause)
+            ),
+            "{cause}: {error:?}"
+        );
     }
 }
 
@@ -710,14 +735,22 @@ fn rejects_noncontiguous_partitions_and_future_versions() {
     let level_partition_offset =
         subd_chunk_header + subd_version_and_header + level_chunk_header + 8 + 2 + 3 + 48;
     bytes[level_partition_offset..level_partition_offset + 4].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(decode(
+    let error = decode(
         &bytes,
         0..bytes.len(),
         ArchiveVersion::V5,
         MillimeterScale::IDENTITY,
-        "rhino:test:subd#0".try_into().expect("valid identity")
+        "rhino:test:subd#0".try_into().expect("valid identity"),
     )
-    .is_err());
+    .expect_err("noncontiguous partitions");
+    assert!(
+        matches!(
+            error,
+            SubdError::Malformed { ref message, .. }
+                if message.contains("partitions are not contiguous")
+        ),
+        "{error:?}"
+    );
 
     let mut future = payload(Fixture::default());
     future[(1 + 12)..=16].copy_from_slice(&2_i32.to_le_bytes());

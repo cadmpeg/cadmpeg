@@ -968,7 +968,11 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
         assert_eq!(charged, 1, "{}", schema.file_schema());
         assert!(report.losses.iter().any(|loss| {
             loss.code == StepLossCode::PmiAnnotationNotWritten.kind()
-                && loss.message.contains(&format!("{annotations} PMI"))
+                && ir
+                    .model
+                    .pmi
+                    .iter()
+                    .all(|annotation| loss.message.contains(annotation.id.as_str()))
         }));
     }
 }

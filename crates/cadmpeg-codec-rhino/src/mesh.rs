@@ -1606,9 +1606,9 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        decode, parse_f32_points, parse_mesh_correspondence_userdata, quad_face_count, read_buffer,
-        read_faces, read_mapping_tag, read_ngons, synchronization_ok, triangulate_faces,
-        MeshBudget, MeshBufferSpec, MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4,
+        decode, parse_mesh_correspondence_userdata, quad_face_count, read_buffer, read_faces,
+        read_mapping_tag, read_ngons, synchronization_ok, triangulate_faces, MeshBudget,
+        MeshBufferSpec, MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4,
         V4V5_MESH_NGON_USERDATA, V5_MESH_DOUBLE_VERTICES,
     };
     use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
@@ -1668,22 +1668,6 @@ mod tests {
             budget,
             ArchiveVersion::V8,
         )
-    }
-
-    /// A vertex channel's length is a fact of the detached payload, not of any
-    /// byte of the file, so its refusal names no offset instead of byte 0.
-    #[test]
-    fn a_point_channel_refusal_names_no_byte() {
-        let error = parse_f32_points(&[0_u8; 5]).expect_err("channel length");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(FramingError::Unpositioned { ref message })
-                if message == "invalid f32 point channel length"
-        ));
-        assert_eq!(
-            error.to_string(),
-            "framing error: invalid f32 point channel length"
-        );
     }
 
     fn with_expand_policy<R>(
@@ -2116,8 +2100,12 @@ mod tests {
                 &mut document_budget,
             );
             assert!(
-                refused.is_err(),
-                "a dropped-but-retained buffer must still occupy the document cap"
+                matches!(
+                    refused,
+                    Err(GeometryError::Malformed(FramingError::Structural { ref message, .. }))
+                        if message.contains("document mesh buffer budget exceeded")
+                ),
+                "a dropped-but-retained buffer must still occupy the document cap: {refused:?}"
             );
         });
     }
@@ -2129,29 +2117,44 @@ mod tests {
         bad.push(9);
         with_expand_bytes(&bad, |expand| {
             let mut reader = BoundedReader::new(&bad, 0, bad.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 1,
                 "bad",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("unknown compressed-buffer method");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                        if message.contains("compressed-buffer method")
+                ),
+                "{error:?}"
+            );
         });
         let mut truncated = buffer(&[1, 2, 3], 1);
         truncated.truncate(truncated.len() - 2);
         with_expand_bytes(&truncated, |expand| {
             let mut reader = BoundedReader::new(&truncated, 0, truncated.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 3,
                 "short",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("truncated compressed buffer chunk");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::OutOfBounds { .. })
+                ),
+                "{error:?}"
+            );
         });
     }
 
@@ -2163,15 +2166,23 @@ mod tests {
         bytes.extend([0; 5]);
         with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 1,
                 "bomb",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("declared buffer output exceeds cap");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                        if message.contains("invalid bomb size")
+                ),
+                "{error:?}"
+            );
         });
     }
 
@@ -2369,7 +2380,14 @@ mod tests {
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
             );
-            assert!(refused.is_err(), "cumulative expansion must be refused");
+            assert!(
+                matches!(
+                    refused,
+                    Err(GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit)))
+                        if limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes
+                ),
+                "cumulative expansion must be refused: {refused:?}"
+            );
         });
     }
 
