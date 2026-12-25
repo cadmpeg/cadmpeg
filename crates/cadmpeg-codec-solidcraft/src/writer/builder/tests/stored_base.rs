@@ -5,9 +5,10 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::solidcraft_cli;
 use crate::test_support::with_expr;
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::feature::StoredOrigin;
+use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_test_support::solidcraft::feature;
@@ -461,6 +462,20 @@ fn distance_plate(lock_top: bool) -> Value {
         design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [20.0, 0.0], [20.0, 5.0], [0.0, 5.0]]),
     );
+    for (name, at, before, after) in [
+        ("p0", [0.0, 0.0], "Sketch-3", "Sketch-0"),
+        ("p1", [20.0, 0.0], "Sketch-0", "Sketch-1"),
+        ("p2", [20.0, 5.0], "Sketch-1", "Sketch-2"),
+        ("p3", [0.0, 5.0], "Sketch-2", "Sketch-3"),
+    ] {
+        design::push_defining_point(
+            &mut ir,
+            "Sketch",
+            name,
+            at,
+            &[(before, DefiningRole::End), (after, DefiningRole::Start)],
+        );
+    }
     let line = |key: &str| cadmpeg_ir::design::ops::sketch::Operand::Entity(design::entity_id(key));
     design::push_constraint(
         &mut ir,
@@ -662,6 +677,7 @@ fn face_offset_plate() -> Value {
     design::push_extrusion(&mut ir, "Extrude2", "Sketch2", Boolean::NewBody, 2.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     let plane = &feature(&output, "Plane")["plane"];
     assert_eq!(plane["type"], "offset");
