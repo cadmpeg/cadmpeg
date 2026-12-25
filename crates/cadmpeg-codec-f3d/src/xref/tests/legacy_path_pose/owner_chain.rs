@@ -89,8 +89,6 @@ fn the_closing_chain_of_a_two_element_path_gives_the_owners_of_its_pose() {
                         assert!(super::super::super::component_path_pose(&owned, magic).is_none());
                         assert!(super::super::super::owned_path_states_chain(&owned));
 
-                        // The placement alone, a chain that does not end with the
-                        // placement, and no chain name no owner.
                         for chain in [&[PLACEMENT][..], &[7], &[20, PLACEMENT, 21], &[]] {
                             let body = record(chain);
                             assert!(
@@ -103,7 +101,6 @@ fn the_closing_chain_of_a_two_element_path_gives_the_owners_of_its_pose() {
                             assert_eq!(pose.placement_record_index, PLACEMENT);
                             assert_eq!(pose.transform, transform);
                         }
-                        // Both kinds state a pose of the placement.
                         for chain in [&[20, PLACEMENT][..], &[PLACEMENT]] {
                             assert_eq!(
                                 super::super::super::posed_placement(&record(chain), magic),
@@ -133,7 +130,6 @@ fn a_path_to_another_target_type_does_not_take_owners_from_its_chain() {
     assert!(super::super::super::component_path_pose(&body, None).is_some());
 }
 
-/// The stored `Properties.dat` payload of an assembly document.
 fn assembly_properties() -> Vec<u8> {
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
@@ -191,7 +187,6 @@ fn a_legacy_chain_record_names_the_target_entity_and_the_identity_of_its_placeme
     }
 }
 
-/// A placement at 7 cm that states no owner.
 fn placement() -> Vec<u8> {
     super::super::occurrence_record_with_serializer_magic(
         ROLE,
@@ -202,8 +197,6 @@ fn placement() -> Vec<u8> {
     )
 }
 
-/// A document that merges no member, with one placement and own paths at
-/// 12 cm, 13 cm and so on with these chains.
 fn document(mut placement: Vec<u8>, chains: &[&[u64]]) -> Vec<u8> {
     placement[4..7].copy_from_slice(b"256");
     let mut bulk = placement;
@@ -274,8 +267,6 @@ fn a_document_without_members_places_a_placement_without_owner_by_its_own_path()
         assert!(reference.placement_source.as_ref().unwrap().owner.is_none());
         assert_eq!(reference.owned_poses.len(), usize::from(chained));
         assert_eq!(reference.current_pose.is_none(), chained);
-        // The placement states no owner, so the occurrence is at the root and
-        // the pose is a world pose for either chain.
         let [occurrence] = decoded.ir().model.occurrences.as_slice() else {
             panic!("one occurrence");
         };
@@ -290,7 +281,6 @@ fn a_document_without_members_places_a_placement_without_owner_by_its_own_path()
 
 #[test]
 fn a_compact_placement_that_no_own_path_places_reports_its_insertion_frame() {
-    // Of two owner chains without a known owner none is selected.
     for (chains, unstated) in [
         (&[&[20, PLACEMENT][..]][..], 0),
         (&[&[20, PLACEMENT], &[21, PLACEMENT]], 1),
@@ -324,9 +314,6 @@ fn a_compact_placement_that_no_own_path_places_reports_its_insertion_frame() {
     }
 }
 
-/// The nested component design with one placement in the component `owner`
-/// and one own path of it. Occurrences 401 and 404 place component 201 in the
-/// root component 101, and occurrences 402 and 403 place component 301 in 201.
 fn nested_document(owner: u64, chain: &[u64]) -> Vec<u8> {
     let mut placement =
         super::super::repeated_target_occurrence_record(ROLE, PLACEMENT, 1, Some(translation(7.0)));
@@ -377,11 +364,9 @@ fn a_document_marks_the_own_path_that_no_present_chain_equals() {
         (MODULE, &[402, PLACEMENT], true, true),
         (MODULE, &[404, 401, PLACEMENT], true, true),
         (MODULE, &[PLACEMENT], false, true),
-        // The record closes in another form, so its chain is not known.
         (MODULE, &[401, PLACEMENT, 21], false, false),
         (ROOT, &[401, PLACEMENT], true, true),
         (ROOT, &[PLACEMENT], false, false),
-        // No component has the owner entity.
         (999, &[401, PLACEMENT], true, false),
         (999, &[PLACEMENT], false, false),
     ] {

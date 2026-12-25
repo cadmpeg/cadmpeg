@@ -173,12 +173,8 @@ fn saved_property_projection(
     Ok(projection)
 }
 
-/// The part a saved-property carrier is when none of its properties is read.
 const PROPERTY_CARRIER_PART: &str = "property-carrier";
 
-/// Gives up the saved-property carrier `owner`, whose stored content is
-/// malformed: none of its properties is read. The source record holds the
-/// carrier's bytes, so the part keeps only their digest.
 fn give_up_carrier(
     ctx: &DecodeContext<'_>,
     owner: Section<'_>,
@@ -201,8 +197,6 @@ fn give_up_carrier(
     Ok(())
 }
 
-/// The value of `text`, when it is a decimal number with no sign and no
-/// leading zero.
 fn canonical_decimal(text: &str) -> Option<u32> {
     if !is_decimal_digits(text) || (text.len() > 1 && text.starts_with('0')) {
         return None;
@@ -312,7 +306,6 @@ fn scan_units_xml(
     Ok(())
 }
 
-/// One fixed-width float vector located by its record token.
 struct VectorScan<'a> {
     token: &'a [u8],
     name: &'a cadmpeg_ir::ids::IdentityComponent,
@@ -347,8 +340,6 @@ fn scan_vectors(
         else {
             continue;
         };
-        // A source number that is not finite, or a length that is not finite
-        // in millimetres, admits no attribute.
         let values = if all_lengths {
             millimetres(&values).map(|lengths| vec![lengths])
         } else {
@@ -403,8 +394,6 @@ fn scan_part(
     Ok(())
 }
 
-/// Source lengths in metres as a millimetre vector, or `None` when a value
-/// is not finite in millimetres.
 fn millimetres(values: &[f64]) -> Option<AttributeValue> {
     AttributeValue::vector(values.iter().map(|value| value * 1000.0))
 }

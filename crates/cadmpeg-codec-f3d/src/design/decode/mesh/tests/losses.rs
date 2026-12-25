@@ -131,12 +131,8 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
         guid: "d46db2ae-2a8b-4624-b83c-bcb6cbce247f".into(),
         unused,
     };
-    for (declared_count, unused, charged) in [
-        // Registry field 9 does not count the groups.
-        (1, false, false),
-        (2, false, true),
-        (1, true, true),
-    ] {
+    for (declared_count, unused, charged) in [(1, false, false), (2, false, true), (1, true, true)]
+    {
         let body = features[0].body_at_mut(0).unwrap();
         body.face_group_metadata = Some(crate::records::mesh::DesignMeshFaceGroups {
             declared_count,

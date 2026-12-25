@@ -511,7 +511,6 @@ pub(super) struct FeatureInputBlock {
     pub(super) source_offset: u64,
 }
 
-/// The offset store that the input blocks of each operation name.
 pub(super) struct OperationStores<'a>(BTreeMap<&'a str, OperationStore<'a>>);
 
 #[derive(Clone, Copy)]
@@ -547,7 +546,6 @@ impl<'a> OperationStores<'a> {
         self.0.contains_key(operation)
     }
 
-    /// The one store that the input blocks of `operation` name.
     fn unique(&self, operation: &str) -> Option<&'a str> {
         match self.0.get(operation)? {
             OperationStore::Unique(store) => Some(store),
@@ -702,7 +700,6 @@ pub(super) struct FeatureInputColumnRowUse {
     source_offset: u64,
 }
 
-/// Linked or target-index row whose slot zero is a feature input block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FeatureInputColumnTargetRow {
     /// Linked-index row grammar.
@@ -1275,7 +1272,6 @@ enum FeatureScalarPairPayloadWire {
     },
 }
 
-/// Payload identity and the exact scalar-pair frame for that owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FeatureScalarPairPayload {
     DatumCsys {
@@ -1915,7 +1911,6 @@ pub(super) struct FeatureDatumCsysBlockUse {
     input_slot: HeaderSlot,
 }
 
-/// A construction reference paired with its uniquely resolved source block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FeatureConstructionMember {
     reference: String,
@@ -3029,7 +3024,6 @@ enum FeatureOperationBodyReferenceLaneEncoding {
     PayloadObjectIndex,
 }
 
-/// A homogeneous operation body lane with checked grammar-specific tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FeatureOperationBodyReferences {
     CompactIndex(Vec<ConstructionReference<Option<String>, CompactIndexAtom>>),
@@ -3692,8 +3686,6 @@ fn visit_feature_history_operation_records(
     })
 }
 
-/// Run `visit` on each operation record until it first fails. The walk continues,
-/// so a later record that cannot be bounded still refuses first.
 fn try_visit_feature_history_operation_records(
     container: &Container,
     mut visit: impl FnMut(
@@ -3753,13 +3745,6 @@ pub(super) fn canonical_feature_history_links(mut links: Vec<SegmentOmLink>) -> 
     links
 }
 
-/// Return unique content-backed identities for the offset-store ordinals used
-/// by operation-header slots.
-///
-/// A slot ordinal is local to one offset store and can drift when a record is
-/// inserted. The map is usable only when the ordinal resolves to exactly one
-/// column block across all offset stores and that block has a unique
-/// content-backed identity. An ambiguous or duplicate block remains absent.
 fn operation_header_block_identities(
     container: &Container,
 ) -> Result<BTreeMap<u32, Option<String>>, CodecError> {
@@ -3779,12 +3764,6 @@ fn operation_header_block_identities(
     Ok(identities)
 }
 
-/// Return the record-order-independent identity encoded by one operation
-/// header.
-///
-/// Every non-null slot must resolve through the complete offset-store map.
-/// An all-null tuple, an unresolved slot, or a duplicated content identity has
-/// no operation identity witness.
 fn operation_header_identity_key(
     object_indices: [Option<u32>; 4],
     block_identities: &BTreeMap<u32, Option<String>>,
@@ -3846,7 +3825,6 @@ fn format_feature_history_id(
     }
 }
 
-/// Rebuild a binary64 scalar lane from its wire columns.
 fn binary64_lane_from_wire(
     values: Vec<f64>,
     raw_values: Vec<NativeBytes<[u8; 8]>>,
@@ -3892,7 +3870,6 @@ fn format_feature_child_id(parent: &str, suffix: &'static str, ordinal: usize) -
     format!("{parent}{suffix}{ordinal:010}")
 }
 
-/// Decode ordered operation labels from feature-history record areas.
 pub(super) fn feature_operation_labels(
     container: &Container,
 ) -> Result<Vec<FeatureOperationLabel>, cadmpeg_core::CodecError> {
@@ -3932,7 +3909,6 @@ pub(super) fn feature_operation_labels(
     Ok(labels)
 }
 
-/// Decode ordered Boolean target/tool bindings from feature-history sections.
 pub(super) fn feature_boolean_operations(
     container: &Container,
 ) -> Result<Vec<FeatureBooleanOperation>, cadmpeg_core::CodecError> {
@@ -3987,7 +3963,6 @@ pub(super) fn feature_boolean_operations(
     Ok(operations)
 }
 
-/// Decode exact feature-operation record boundaries and byte identities.
 pub(super) fn feature_operation_records(
     container: &Container,
 ) -> Result<Vec<FeatureOperationRecord>, cadmpeg_core::CodecError> {
@@ -4067,7 +4042,6 @@ pub(super) fn feature_operation_records(
     Ok(records)
 }
 
-/// Retain operation records whose validated headers have no complete label.
 pub(super) fn feature_unlabeled_operation_records(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -4097,7 +4071,6 @@ pub(super) fn feature_unlabeled_operation_records(
     Ok(records)
 }
 
-/// Decode body-write frames owned by independently bounded unlabeled records.
 pub(super) fn feature_unlabeled_operation_body_writes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -4160,7 +4133,6 @@ pub(super) fn feature_unlabeled_operation_body_writes(
     Ok(writes)
 }
 
-/// Decode exact body-write frames from bounded feature operations.
 pub(super) fn feature_operation_body_writes(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyWrite>, cadmpeg_core::CodecError> {
@@ -4220,8 +4192,6 @@ pub(super) fn feature_operation_body_writes(
     Ok(writes)
 }
 
-/// The plain cached-body binding of each body alias, or `None` when the alias
-/// repeats.
 fn sole_plain_bindings_by_alias(
     bindings: &[SegmentBodyBinding],
 ) -> BTreeMap<u32, Option<&SegmentBodyBinding>> {
@@ -4233,11 +4203,6 @@ fn sole_plain_bindings_by_alias(
     )
 }
 
-/// Join body-write identities to unique plain cached-body aliases.
-///
-/// Partition aliases use a separate identity namespace and do not participate.
-/// A missing image block, no plain alias, or duplicate plain alias leaves the
-/// write unresolved.
 pub(super) fn feature_operation_body_image_segment_uses(
     writes: &[FeatureOperationBodyWrite],
     bindings: &[SegmentBodyBinding],
@@ -4270,10 +4235,6 @@ pub(super) fn feature_operation_body_image_segment_uses(
     output
 }
 
-/// Join persistent body identities to unique plain cached-body aliases.
-///
-/// This cross-store relation is independent of body-image block resolution.
-/// Partition-stream aliases use another identity namespace and do not match.
 pub(super) fn feature_operation_body_identity_segment_uses(
     writes: &[FeatureOperationBodyWrite],
     bindings: &[SegmentBodyBinding],
@@ -4305,12 +4266,6 @@ pub(super) fn feature_operation_body_identity_segment_uses(
 
 const BODY_HISTORY_TERMINAL_STREAM_ROLE: u32 = 16;
 
-/// The partition stream closing each plain stream's body-history unit, keyed
-/// by stream ordinal.
-///
-/// A unit is a maximal run of plain streams followed directly by a partition
-/// stream. Each stream of the run has exactly one plain binding, and only the
-/// last binding has the terminal role.
 fn body_history_partition_streams(
     bindings: &[SegmentBodyBinding],
     streams: &[crate::parasolid::Stream],
@@ -4444,11 +4399,6 @@ pub(super) fn feature_operation_body_partition_uses(
     output
 }
 
-/// Resolve body-write GROUP nodes directly through their partition ownership.
-///
-/// The relation requires at least one retained GROUP record and exactly one
-/// partition namespace for that node. Labeled and independently bounded
-/// unlabeled writes participate in the same persistent body-identity domain.
 pub(super) fn feature_body_write_group_partition_uses(
     writes: &[FeatureOperationBodyWrite],
     unlabeled_writes: &[FeatureOperationBodyWrite],
@@ -4524,7 +4474,6 @@ pub(super) fn feature_body_write_group_partition_uses(
     output
 }
 
-/// Decode one direct-reference field family from bounded feature operations.
 pub(super) fn feature_operation_object_references(
     container: &Container,
     kind: crate::om::direct_reference::ReferenceFieldKind,
@@ -4591,7 +4540,6 @@ pub(super) fn feature_operation_object_references(
     Ok(references)
 }
 
-/// Decode every exact common frame from bounded feature operations.
 pub(super) fn feature_operation_common_frames(
     container: &Container,
 ) -> Result<Vec<FeatureOperationCommonFrame>, cadmpeg_core::CodecError> {
@@ -4647,7 +4595,6 @@ pub(super) fn feature_operation_common_frames(
     Ok(frames)
 }
 
-/// Decode canonical terminal common-frame suffixes from bounded operations.
 pub(super) fn feature_operation_terminal_frames(
     container: &Container,
     common_frames: &[FeatureOperationCommonFrame],
@@ -4710,7 +4657,6 @@ pub(super) fn feature_operation_terminal_frames(
     Ok(frames)
 }
 
-/// Join operation terminal ordinals to exact rows in the owning state journal.
 pub(super) fn feature_operation_state_journal_uses(
     labels: &[FeatureOperationLabel],
     records: &[FeatureOperationRecord],
@@ -4789,7 +4735,6 @@ pub(super) fn feature_operation_state_journal_uses(
     uses
 }
 
-/// Decode ordered self-framed strings from feature-operation payloads.
 pub(super) fn feature_payload_strings(
     container: &Container,
 ) -> Result<Vec<FeaturePayloadString>, cadmpeg_core::CodecError> {
@@ -4835,7 +4780,6 @@ pub(super) fn feature_payload_strings(
     Ok(strings)
 }
 
-/// Decode complete body-reference fields from feature-history operations.
 pub(super) fn feature_body_references(
     container: &Container,
 ) -> Result<Vec<FeatureBodyReference>, cadmpeg_core::CodecError> {
@@ -4874,8 +4818,6 @@ pub(super) fn feature_body_references(
     Ok(references)
 }
 
-/// Return the one body-reference field owned by each operation that has
-/// exactly one such field.
 pub(super) fn unique_feature_body_references(
     references: &[FeatureBodyReference],
 ) -> BTreeMap<&str, &FeatureBodyReference> {
@@ -4896,7 +4838,6 @@ pub(super) fn unique_feature_body_references(
     unique
 }
 
-/// Decode every ordered body-reference field from bounded feature operations.
 pub(super) fn feature_body_reference_occurrences(
     container: &Container,
 ) -> Result<Vec<FeatureBodyReference>, cadmpeg_core::CodecError> {
@@ -4939,14 +4880,6 @@ pub(super) fn feature_body_reference_occurrences(
     Ok(references)
 }
 
-/// Join primary body fields to exactly one segment body alias pair.
-///
-/// A field resolved in an offset store enters the segment namespace only when
-/// its operation has one resolved offset store, the field has one retained
-/// data-block use, and that block contains one object frame carrying the
-/// field's persistent identity. A primary-index match, a missing or duplicate
-/// data-block use, a missing or ambiguous store, a missing or duplicate object
-/// frame, or a duplicate segment alias remains unresolved.
 fn unique_offset_store_body_frame<'a>(
     reference: &FeatureBodyReference,
     data_block_use: &FeatureBodyDataBlockUse,
@@ -5040,11 +4973,6 @@ pub(super) fn feature_body_segment_uses(
     output
 }
 
-/// Return operations with at least one resolved input field in an offset store.
-///
-/// This set identifies operations whose body fields must be resolved in the
-/// offset-store namespace. The one-store requirement for a segment bridge is
-/// checked separately from this broader namespace classification.
 pub(super) fn feature_input_store_operations(
     inputs: &[FeatureInputBlock],
     blocks: &[crate::native::om::DataBlock],
@@ -5056,7 +4984,6 @@ pub(super) fn feature_input_store_operations(
         .collect()
 }
 
-/// Group resolved operation-header inputs by their indexed offset-store section.
 fn feature_input_store_sections(
     inputs: &[FeatureInputBlock],
     blocks: &[crate::native::om::DataBlock],
@@ -5078,7 +5005,6 @@ fn feature_input_store_sections(
     sections_by_operation
 }
 
-/// Resolve primary feature body fields in an unambiguous operation input store.
 pub(super) fn feature_body_data_block_uses(
     references: &[FeatureBodyReference],
     inputs: &[FeatureInputBlock],
@@ -5132,7 +5058,6 @@ pub(super) fn feature_body_data_block_uses(
     uses
 }
 
-/// Resolve operation-header object indices to unique offset-only data blocks.
 pub(super) fn feature_input_blocks(
     container: &Container,
 ) -> Result<Vec<FeatureInputBlock>, cadmpeg_core::CodecError> {
@@ -5181,7 +5106,6 @@ pub(super) fn feature_input_blocks(
     Ok(inputs)
 }
 
-/// Group bindings from distinct operations by exact resolved data-block identity.
 pub(super) fn feature_input_block_identity_groups(
     inputs: &[FeatureInputBlock],
 ) -> Vec<FeatureInputBlockIdentityGroup> {
@@ -5227,7 +5151,6 @@ pub(super) fn feature_input_block_identity_groups(
     output
 }
 
-/// One column-row slot and the sole column table that lists its row.
 struct ColumnSlot<'a> {
     row: &'a str,
     row_kind: ColumnIndexRowKind,
@@ -5236,15 +5159,12 @@ struct ColumnSlot<'a> {
     table: Option<&'a str>,
 }
 
-/// Column-row slots grouped by the block they address, in index, linked and
-/// target row order.
 fn column_slots_by_block<'a>(
     index_rows: &'a [DataBlockIndexRow],
     linked_rows: &'a [DataBlockLinkedIndexRow],
     target_rows: &'a [DataBlockTargetIndexRow],
     tables: &'a [DataBlockColumnIndexTable],
 ) -> BTreeMap<&'a str, Vec<ColumnSlot<'a>>> {
-    // A row listed twice, in one table or in two, has no sole table.
     let mut row_tables = BTreeMap::new();
     for table in tables {
         for row in std::iter::once(table.opening_linked_row.as_str())
@@ -5323,7 +5243,6 @@ fn format_column_relation_id(
     }
 }
 
-/// Join feature inputs to every column-row slot addressing the same block.
 pub(super) fn feature_input_column_row_uses(
     inputs: &[FeatureInputBlock],
     index_rows: &[DataBlockIndexRow],
@@ -5363,8 +5282,6 @@ pub(super) fn feature_input_column_row_uses(
     output
 }
 
-/// Join every datum-CSYS construction lane to column-row slots addressing the
-/// same block. The relation assigns no geometric role to either lane.
 pub(super) fn feature_datum_csys_column_row_uses(
     constructions: &[FeatureDatumCsysConstruction],
     index_rows: &[DataBlockIndexRow],
@@ -5410,7 +5327,6 @@ pub(super) fn feature_datum_csys_column_row_uses(
     output
 }
 
-/// The record of each key, or `None` when the key repeats.
 fn sole_by_key<'a, T, K: Ord>(
     records: impl IntoIterator<Item = &'a T>,
     key: impl Fn(&'a T) -> K,
@@ -5424,7 +5340,6 @@ fn sole_by_key<'a, T, K: Ord>(
     sole
 }
 
-/// Retain inputs having exactly one slot-zero use in one complete column table.
 pub(super) fn feature_input_column_targets(
     inputs: &[FeatureInputBlock],
     uses: &[FeatureInputColumnRowUse],
@@ -5509,8 +5424,6 @@ pub(super) fn feature_input_column_targets(
     output
 }
 
-/// Decode and atomically resolve datum coordinate-system construction lanes
-/// through the offset store selected by each operation header.
 pub(super) fn feature_datum_csys_constructions(
     container: &Container,
     stores: &OperationStores<'_>,
@@ -5558,7 +5471,6 @@ pub(super) fn feature_datum_csys_constructions(
     Ok(constructions)
 }
 
-/// Reconstruct datum-plane object payloads across ordered store blocks.
 pub(super) fn feature_datum_plane_payloads(
     container: &Container,
     headers: &[FeatureDatumPlaneHeader],
@@ -5601,7 +5513,6 @@ pub(super) fn feature_datum_plane_payloads(
     Ok(output)
 }
 
-/// Reconstruct the two leading object blocks of each datum coordinate system.
 pub(super) fn feature_datum_csys_payloads(
     container: &Container,
     constructions: &[FeatureDatumCsysConstruction],
@@ -5803,7 +5714,6 @@ pub(super) fn feature_datum_csys_payload_scalar_pairs(
     )
 }
 
-/// Decode complete signed Q1.55 pair frames from reconstructed datum-CSYS payloads.
 pub(super) fn feature_datum_csys_payload_fixed_pairs(
     container: &Container,
     payloads: &[FeatureDatumCsysPayload],
@@ -5838,7 +5748,6 @@ pub(super) fn feature_datum_csys_payload_fixed_pairs(
     )
 }
 
-/// Decode complete shifted-binary64 fields from reconstructed datum-CSYS payloads.
 pub(super) fn feature_datum_csys_payload_scalars(
     container: &Container,
     payloads: &[FeatureDatumCsysPayload],
@@ -5871,7 +5780,6 @@ pub(super) fn feature_datum_csys_payload_scalars(
     )
 }
 
-/// Decode the final three descriptor lanes of datum coordinate systems.
 pub(super) fn feature_datum_csys_descriptors(
     container: &Container,
     constructions: &[FeatureDatumCsysConstruction],
@@ -5914,7 +5822,6 @@ pub(super) fn feature_datum_csys_descriptors(
     Ok(descriptors)
 }
 
-/// Join equal typed descriptor identities across datum-plane and datum-CSYS history.
 pub(super) fn feature_datum_plane_csys_identity_uses(
     plane_descriptors: &[FeatureDatumPlaneDescriptor],
     csys_descriptors: &[FeatureDatumCsysDescriptor],
@@ -5951,7 +5858,6 @@ pub(super) fn feature_datum_plane_csys_identity_uses(
     Ok(uses)
 }
 
-/// Decode exact scalar-pair frames from reconstructed datum-plane payloads.
 pub(super) fn feature_datum_plane_payload_scalar_pairs(
     container: &Container,
     payloads: &[FeatureDatumPlanePayload],
@@ -5987,7 +5893,6 @@ pub(super) fn feature_datum_plane_payload_scalar_pairs(
     )
 }
 
-/// Decode atomically resolved datum-plane descriptor blocks.
 pub(super) fn feature_datum_plane_descriptors(
     container: &Container,
     headers: &[FeatureDatumPlaneHeader],
@@ -6027,7 +5932,6 @@ pub(super) fn feature_datum_plane_descriptors(
     Ok(descriptors)
 }
 
-/// Join resolved datum-plane blocks to operation inputs addressing the same block.
 pub(super) fn feature_datum_plane_block_uses(
     headers: &[FeatureDatumPlaneHeader],
     inputs: &[FeatureInputBlock],
@@ -6081,8 +5985,6 @@ pub(super) fn feature_datum_plane_block_uses(
     Ok(uses)
 }
 
-/// Join resolved datum-coordinate-system blocks to every exact operation input
-/// addressing the same native block.
 pub(super) fn feature_datum_csys_block_uses(
     constructions: &[FeatureDatumCsysConstruction],
     inputs: &[FeatureInputBlock],
@@ -6131,7 +6033,6 @@ pub(super) fn feature_datum_csys_block_uses(
     uses
 }
 
-/// Join each sketch operation to its bounded record and ordered input blocks.
 pub(super) fn feature_sketch_records(
     labels: &[FeatureOperationLabel],
     records: &[FeatureOperationRecord],
@@ -6187,7 +6088,6 @@ pub(super) fn feature_sketch_records(
     sketches
 }
 
-/// Join complete, uniquely resolved sketch construction-reference fields.
 pub(super) fn feature_sketch_construction_inputs(
     sketches: &[FeatureSketchRecord],
     references: &[FeatureSketchReference],
@@ -6261,7 +6161,6 @@ pub(super) fn feature_sketch_construction_inputs(
     Ok(inputs)
 }
 
-/// Reconstruct exact sketch payloads across offset-store block boundaries.
 pub(super) fn feature_sketch_construction_payloads(
     container: &Container,
     constructions: &[FeatureSketchConstructionInputs],
@@ -6299,7 +6198,6 @@ pub(super) fn feature_sketch_construction_payloads(
     Ok(output)
 }
 
-/// Decode exact coordinate-pair frames from reconstructed sketch payloads.
 pub(super) fn feature_sketch_payload_coordinate_pairs(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -6335,7 +6233,6 @@ pub(super) fn feature_sketch_payload_coordinate_pairs(
     )
 }
 
-/// Decode exact scaled shifted-binary64 pair frames from reconstructed sketch payloads.
 pub(super) fn feature_sketch_payload_fixed_pairs(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -6369,7 +6266,6 @@ pub(super) fn feature_sketch_payload_fixed_pairs(
     )
 }
 
-/// Decode exact mixed scaled shifted-binary64/binary32 pair frames from reconstructed sketch payloads.
 pub(super) fn feature_sketch_payload_mixed_pairs(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -6454,7 +6350,6 @@ fn offset_data_block_bytes<'a>(
     Ok(Cow::Owned(blocks))
 }
 
-/// Decode exact framed scalar fields across reconstructed sketch payloads.
 pub(super) fn feature_sketch_payload_scalars(
     container: &Container,
     constructions: &[FeatureSketchConstructionInputs],
@@ -6493,7 +6388,6 @@ pub(super) fn feature_sketch_payload_scalars(
     )
 }
 
-/// Decode exact scalar-vector frames across reconstructed sketch payloads.
 pub(super) fn feature_sketch_payload_scalar_lanes(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -6529,7 +6423,6 @@ pub(super) fn feature_sketch_payload_scalar_lanes(
     )
 }
 
-/// Decode exact compact-code name fields across reconstructed sketch payloads.
 pub(super) fn feature_sketch_payload_names(
     container: &Container,
     constructions: &[FeatureSketchConstructionInputs],
@@ -6610,7 +6503,6 @@ pub(super) fn feature_sketch_payload_named_records(
     records
 }
 
-/// Decode complete `Point<decimal>` records with exactly two scalar fields.
 pub(super) fn feature_sketch_points(
     records: &[FeatureSketchPayloadNamedRecord],
     names: &[FeaturePayloadName],
@@ -6654,7 +6546,6 @@ pub(super) fn feature_sketch_points(
     points
 }
 
-/// Decode `Point<positive decimal>` records containing exactly one fixed pair.
 pub(super) fn feature_sketch_fixed_points(
     records: &[FeatureSketchPayloadNamedRecord],
     names: &[FeaturePayloadName],
@@ -6730,7 +6621,6 @@ pub(super) fn feature_sketch_fixed_points(
     points
 }
 
-/// Group every bit-identical same-name sketch-point witness.
 pub(super) fn feature_sketch_point_groups(
     points: &[FeatureSketchPoint],
 ) -> Vec<FeatureSketchPointGroup> {
@@ -6753,7 +6643,6 @@ pub(super) fn feature_sketch_point_groups(
     .collect()
 }
 
-/// Decode exact named point objects across consecutive offset-store blocks.
 pub(super) fn offset_store_named_points(
     container: &Container,
 ) -> Result<Vec<OffsetStoreNamedPoint>, cadmpeg_core::CodecError> {
@@ -6825,7 +6714,6 @@ pub(super) fn offset_store_named_points(
     Ok(points)
 }
 
-/// Join sketch references to named points through exact shared block identity.
 pub(super) fn feature_sketch_named_point_block_uses(
     references: &[FeatureSketchReference],
     points: &[OffsetStoreNamedPoint],
@@ -6876,13 +6764,11 @@ pub(super) fn feature_sketch_named_point_block_uses(
     Ok(uses)
 }
 
-/// Split a data-block id into its offset-store id and block ordinal.
 fn block_key(block: &str) -> Option<(&str, u32)> {
     let (store, ordinal) = block.rsplit_once(":block#")?;
     Some((store, ordinal.parse().ok()?))
 }
 
-/// Join one named point to a complete sketch lane through unique consecutive block adjacency.
 pub(super) fn feature_sketch_preceding_named_point_uses(
     references: &[FeatureSketchReference],
     points: &[OffsetStoreNamedPoint],
@@ -6973,7 +6859,6 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
     Ok(uses)
 }
 
-/// Join the two exact encodings of a solved sketch point.
 pub(super) fn feature_sketch_point_uses(
     point_groups: &[FeatureSketchPointGroup],
     named_points: &[OffsetStoreNamedPoint],
@@ -7059,7 +6944,6 @@ pub(super) fn feature_sketch_point_uses(
     uses
 }
 
-/// Join one uniquely sketch-owned named-point block to a later datum-CSYS construction.
 pub(super) fn feature_sketch_datum_csys_dependencies(
     labels: &[FeatureOperationLabel],
     named_points: &[OffsetStoreNamedPoint],
@@ -7223,7 +7107,6 @@ fn parse_sketch_point_name(value: &str) -> Option<u32> {
     parse_positive_decimal_suffix(value, "Point")
 }
 
-/// Decode and resolve the ordered counted-reference field in sketch payloads.
 pub(super) fn feature_sketch_references(
     container: &Container,
 ) -> Result<Vec<FeatureSketchReference>, cadmpeg_core::CodecError> {
@@ -7270,7 +7153,6 @@ pub(super) fn feature_sketch_references(
         .collect())
 }
 
-/// Join operation input lanes to uniquely resolved parameter declarations.
 pub(super) fn feature_parameter_bindings(
     inputs: &[FeatureInputBlock],
     references: &[DataBlockReference],
@@ -7321,7 +7203,6 @@ pub(super) fn feature_parameter_bindings(
     bindings
 }
 
-/// Group exact expression bindings by consuming operation and expression.
 pub(super) fn feature_parameter_uses(
     bindings: &[FeatureParameterBinding],
 ) -> Vec<FeatureParameterUse> {
@@ -7411,7 +7292,6 @@ fn deserialize_reference_lane_count<'de, D: serde::Deserializer<'de>>(
 #[cfg(test)]
 mod test_support;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
 cadmpeg_core::named_optional_field!(deserialize_tag, u8, "tag");
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

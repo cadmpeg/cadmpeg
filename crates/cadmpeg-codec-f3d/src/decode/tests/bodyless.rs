@@ -14,8 +14,6 @@ use cadmpeg_ir::report::Severity;
 
 use crate::loss::F3dLossCode;
 
-/// A report carrying the BREP-less geometry losses that `build_container_report`
-/// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
     {
         let mut body =
@@ -32,8 +30,6 @@ fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
     }
 }
 
-/// A design whose content is sketch curves declares no body, so it has no
-/// B-rep to lose: the sketch entities are its complete geometry.
 #[test]
 fn sketch_only_design_is_not_a_geometry_loss() {
     let mut report = brep_less_geometry_report();
@@ -57,8 +53,6 @@ fn sketch_only_design_is_not_a_geometry_loss() {
         .any(|loss| loss.message.contains("13 sketch entity(s)")));
 }
 
-/// A reference-image timeline object is presentation content. A bodyless
-/// document that contains one does not require a BREP geometry carrier.
 #[test]
 fn presentation_only_design_is_not_a_geometry_loss() {
     let mut report = brep_less_geometry_report();
@@ -81,8 +75,6 @@ fn presentation_only_design_is_not_a_geometry_loss() {
         .contains("1 reference-image timeline object(s)")));
 }
 
-/// Assert that `carriers` leave the three geometry losses of the BREP-less
-/// report in place.
 #[track_caller]
 fn assert_keeps_geometry_losses(carriers: &crate::decode::DesignCarriers) {
     let mut report = brep_less_geometry_report();
@@ -91,29 +83,21 @@ fn assert_keeps_geometry_losses(carriers: &crate::decode::DesignCarriers) {
     assert_eq!(report.losses.len(), 3);
 }
 
-/// A declared body whose BREP stream is absent is a real missing carrier. Its
-/// sketches do not stand in for the solid the document says it has.
 #[test]
 fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
     assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 1, 13, 0));
 }
 
-/// A document with no sketch entities transferred nothing, so nothing settles
-/// the loss. An imported drawing whose only entity the importer did not author
-/// produces exactly this: a document with no body and no sketch.
 #[test]
 fn a_document_without_sketch_entities_keeps_its_geometry_losses() {
     assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 0, 0, 0));
 }
 
-/// A present BREP stream that produced no geometry is a decode failure, not a
-/// sketch-only design, however many sketches the document also carries.
 #[test]
 fn a_present_brep_stream_is_never_reclassified_as_sketch_only() {
     assert_keeps_geometry_losses(&bodyless_carriers(1, 0, 0, 13, 0));
 }
 
-/// A text-encoded B-rep carrier is not sketch-only, regardless of sketch count.
 #[test]
 fn a_text_brep_carrier_is_never_reclassified_as_sketch_only() {
     assert_keeps_geometry_losses(&bodyless_carriers(0, 2, 0, 13, 0));
@@ -227,7 +211,6 @@ fn bodyless_carriers(
     }
 }
 
-/// Carriers of a Design asset with one `.paramesh` entry and nothing else.
 fn mesh_only_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         decoded_meshes: 0,
@@ -269,8 +252,6 @@ fn classify(
     report
 }
 
-/// A mesh-only design whose mesh does not decode keeps its geometry losses and
-/// names its mesh containers, whatever sketches it also carries.
 #[test]
 fn an_undecoded_mesh_only_design_with_a_sketch_names_its_mesh_containers() {
     let mut report = brep_less_geometry_report();
@@ -310,8 +291,6 @@ fn an_undecoded_mesh_only_design_reports_every_mesh_container() {
     ));
 }
 
-/// A decoded container that no Design mesh body joins holds no current mesh
-/// body, so it does not count toward a mesh-only design.
 #[test]
 fn unjoined_mesh_containers_keep_the_sketch_only_classification() {
     let report = classify(
@@ -385,7 +364,6 @@ fn a_mesh_container_beside_a_text_brep_stream_keeps_the_brep_classification() {
     assert_eq!(report.losses.len(), 3);
 }
 
-/// A BREP entry whose payload did not open is still a stored BREP entry.
 #[test]
 fn a_mesh_container_beside_an_unopened_brep_entry_keeps_the_bodyless_classification() {
     let report = classify(
@@ -400,8 +378,6 @@ fn a_mesh_container_beside_an_unopened_brep_entry_keeps_the_bodyless_classificat
     assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
 }
 
-/// An assembly's geometry is its external references; its classification
-/// owns the report.
 #[test]
 fn an_assembly_with_a_mesh_container_keeps_its_report() {
     let report = classify(&mesh_only_carriers(), true);
@@ -409,8 +385,6 @@ fn an_assembly_with_a_mesh_container_keeps_its_report() {
     assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
 }
 
-/// A mesh-only design whose mesh decodes transfers its geometry as
-/// tessellation.
 #[test]
 fn a_decoded_mesh_only_design_transfers_its_geometry() {
     let report = classify(
@@ -425,8 +399,6 @@ fn a_decoded_mesh_only_design_transfers_its_geometry() {
     assert!(has_code(&report, F3dLossCode::MeshVertexPrecisionReduced));
 }
 
-/// Carriers of a part whose modern model-body maps are explicitly empty and
-/// whose snapshot BREP stream holds no model body.
 fn empty_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,
@@ -505,8 +477,6 @@ fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses(
     assert!(!has_code(&report, F3dLossCode::EmptyDesign));
 }
 
-/// A bodyless design reports the body history tails collected for it: a
-/// feature output body that no decoded history holds gets the unread loss.
 #[test]
 fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
@@ -540,8 +510,6 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     });
 }
 
-/// The bodyless finalization arm reports the body history tails collected for
-/// the design.
 #[test]
 fn bodyless_finalization_reports_the_body_history_tails() {
     use crate::decode::{
@@ -603,8 +571,6 @@ fn bodyless_finalization_reports_the_body_history_tails() {
     });
 }
 
-/// Carriers of a decoded Design whose model-body maps are explicitly empty and
-/// that stores no BREP, mesh, body, sketch, reference image, or Design record.
 fn blank_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,
@@ -707,8 +673,6 @@ fn an_unparsed_xref_table_does_not_make_an_empty_design() {
     }
 }
 
-/// A decoded mesh body is classified before any Design record counts: the mesh
-/// is the geometry carrier and the records loss does not apply.
 #[test]
 fn a_decoded_mesh_body_precedes_the_records_loss() {
     let report = classify(
@@ -725,8 +689,6 @@ fn a_decoded_mesh_body_precedes_the_records_loss() {
     assert!(!has_code(&report, F3dLossCode::EmptyDesign));
 }
 
-/// The mesh-only rule needs a Design asset with no BREP entry; an unselected
-/// BREP entry sends the untransferred mesh container to the records rule.
 #[test]
 fn an_unselected_brep_entry_leaves_the_mesh_only_rule_for_the_records_rule() {
     let report = classify(
@@ -744,8 +706,6 @@ fn an_unselected_brep_entry_leaves_the_mesh_only_rule_for_the_records_rule() {
     assert!(has_code(&report, F3dLossCode::DesignRecordsUntransferred));
 }
 
-/// The bodies of a design are settled where history-only pairs name every
-/// `BodiesRoot` member, so its components can be placed.
 #[test]
 fn a_member_that_only_a_history_only_pair_names_is_no_current_body() {
     let pair = |entity: u64, history_only: bool| {
@@ -797,8 +757,6 @@ fn bodyless_message(carriers: &crate::decode::DesignCarriers) -> String {
     note.message.clone()
 }
 
-/// The results of the rolled-back scopes are outside the current model, so the
-/// note counts those scopes.
 #[test]
 fn a_bodyless_note_counts_the_rolled_back_scopes() {
     let sketch = crate::decode::DesignCarriers {

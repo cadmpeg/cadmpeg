@@ -28,15 +28,11 @@ pub(crate) struct WrapperLink {
     pub(crate) reference: crate::pmdc::PmDcReference,
 }
 
-/// The current-carrier segment and the document-scoped segments that hold
-/// resolvable external body references.
 pub(crate) struct Scoped<'a, 'b> {
     pub(crate) target: &'b SegmentDescriptor<'a>,
     pub(crate) sources: Vec<(&'b SegmentDescriptor<'a>, Vec<u32>)>,
 }
 
-/// The one B-rep segment of the current carrier, when no other segment has its
-/// segment identifier.
 pub(super) fn target_segment<'a, 'b>(
     document: &'b RseInventory<'a>,
     carrier: &cadmpeg_ir::ids::IdentityKey,
@@ -55,7 +51,6 @@ pub(super) fn target_segment<'a, 'b>(
     (holders.count() == 1).then_some((target, meta.as_ref()))
 }
 
-/// Whether the one document model root of the segment `token` names `target`.
 pub(super) fn names_target(
     design: &DesignInventory,
     token: &str,
@@ -295,7 +290,6 @@ impl<'a> ProducerRecords<'a> {
     }
 }
 
-/// The wrappers that the active nodes before `node` produce.
 #[cfg(test)]
 pub(crate) fn produced_before(
     nodes: Nodes<'_>,
@@ -422,8 +416,6 @@ pub(crate) fn tools_group(
     matches.next().is_none().then(|| property.id())
 }
 
-/// Resolves the body operands of the operations, and names the bodies of
-/// `geometry`.
 pub(crate) fn project(
     geometry: &mut Topology,
     nodes: &[Node],
@@ -476,8 +468,6 @@ pub(crate) fn project(
     name_bodies(geometry, bodies, inventory);
 }
 
-/// Names the bodies of each decoded history state as [`name_bodies`] names the
-/// current bodies.
 pub(crate) fn name_states(
     states: &mut std::collections::BTreeMap<u32, super::history_bodies::StateRecords>,
     bodies: &HashMap<String, BodyId>,
@@ -488,11 +478,6 @@ pub(crate) fn name_states(
     }
 }
 
-/// Names each current body from the feature label that the body's wrapper
-/// owns. A body keeps no name unless exactly one uniquely identified
-/// surface-body wrapper joins it, exactly one label in the wrapper's
-/// segment names the wrapper as its owner, and the stored name is faithful and
-/// non-blank.
 pub(crate) fn name_bodies(
     geometry: &mut Topology,
     bodies: &HashMap<String, BodyId>,
@@ -505,8 +490,6 @@ pub(crate) fn name_bodies(
             .map(|property| (property.id(), property)),
     );
     let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
-    // Only uniquely identified surface-body wrappers count; other join keys,
-    // such as composite member links, name no wrapper.
     let mut wrappers_of: HashMap<&BodyId, Vec<&super::PmDcFeatureProperty>> = HashMap::new();
     for (key, body) in bodies {
         if let Some(Some(property)) = properties.get(key.as_str()) {
@@ -545,21 +528,12 @@ pub(crate) fn name_bodies(
     }
 }
 
-/// The bodies of the carrier that their descriptors place outside the part's
-/// final solid, as one loss naming the count.
-///
-/// A kernel-entity link of the carrier segment names one stored body by its
-/// ASM body key, and its state byte is the body's kind: 0 marks a body of the
-/// final solid and 3 a stored body that is not part of it. Neutral geometry
-/// states no role for a body, so a body that its own faces already state as
-/// open needs no note; a body the geometry holds as a solid does.
 pub(crate) fn bodies_outside_final_solid(
     geometry: &Topology,
     links: &[PmDcKernelEntityLink],
     keys: &[BodyNativeKey],
     carrier: &ActiveCarrierRecord,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    /// The kind of a stored body that is not part of the final solid.
     const OUTSIDE_FINAL_SOLID: u8 = 3;
     let ActiveCarrierRecord::Selected {
         segment_token,

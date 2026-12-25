@@ -17,8 +17,6 @@ fn refusal(bytes: &[u8]) -> CodecError {
     }
 }
 
-/// The message of an unsupported-dialect refusal and its primary dialect.
-/// The refusal identifies the dialect it refused, not an admitted one.
 fn unsupported(error: CodecError) -> (String, String) {
     let CodecError::UnsupportedDialect { dialects, message } = error else {
         panic!("a refusal that is not damage is an unsupported dialect: {error}")

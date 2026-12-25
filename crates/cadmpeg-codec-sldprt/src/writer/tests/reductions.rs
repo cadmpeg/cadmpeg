@@ -10,8 +10,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::SldprtCodec;
 
-/// The unit cube as another format states it: explicit edge ranges and face
-/// names.
 fn foreign_cube() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     ir.geometry.bodies[0].name = None;
@@ -206,8 +204,6 @@ fn a_body_on_an_elliptical_cone_is_not_written_and_is_named() {
     );
 }
 
-/// A plan of `ir` with its validation, and the number of Errors of that
-/// validation.
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
     let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
     let plan = SldprtCodec
@@ -232,7 +228,6 @@ fn invalid_records(losses: &[LossNote]) -> Vec<&str> {
 #[test]
 fn each_error_of_the_given_document_is_charged_once() {
     let mut ir = written_cube();
-    // A vertex 1 mm off the lines of its edges.
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
@@ -291,8 +286,6 @@ fn the_colour_of_a_face_that_is_not_written_is_no_invalid_record() {
     assert_eq!(invalid_records(&losses), Vec::<&str>::new());
 }
 
-/// An Error of a part 10 rule of the design layer, an `Unset` parameter
-/// that states a value, is a `record.invalid` loss, and the part is written.
 #[test]
 fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};

@@ -85,7 +85,6 @@ impl TryFrom<PositionWire> for BlockReferencePosition {
 
 #[cfg(test)]
 mod tests {
-    // Wire fixtures use checked positions; failure assertions exercise deserialization.
     use super::{BlockReferencePosition, FeatureBlockConstructionReference};
     use cadmpeg_core::serde_erase::json;
 
@@ -136,5 +135,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

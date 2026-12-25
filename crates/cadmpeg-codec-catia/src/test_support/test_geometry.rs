@@ -116,8 +116,6 @@ pub(crate) fn xy_plane(origin: Point3) -> SurfaceGeometry {
     )
 }
 
-/// Asserts that each pcurve use states an interval that runs on the surface
-/// from the start of its coedge to the end, and returns the number of uses.
 #[track_caller]
 pub(crate) fn assert_pcurve_uses_follow_their_coedges(
     geometry: &Topology,

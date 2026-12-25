@@ -57,7 +57,6 @@ fn plane() -> PlaneSurface {
     .unwrap()
 }
 
-/// A state with the edges 7 and 8, of which 7 has ends, and the plane face 3.
 fn topology() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: vec![3].into(),
@@ -202,7 +201,6 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
     );
 }
 
-/// The feature that makes the first solid reads an empty state.
 #[test]
 fn only_a_feature_that_makes_a_solid_reads_the_empty_state() {
     let bind = |kind, topology| {
@@ -229,8 +227,6 @@ fn only_a_feature_that_makes_a_solid_reads_the_empty_state() {
     );
 }
 
-/// Two histories can hold one state number. The bound history of the scope
-/// holds its states.
 #[test]
 fn the_bound_history_of_the_scope_holds_its_states() {
     let histories = || {
@@ -348,7 +344,6 @@ fn hole_bound(scope: DesignParameterScope) -> DesignParameterScope {
     hole_bound_to(scope, topology())
 }
 
-/// Bind `scope`, a Hole whose transition ends in the state `result`.
 fn hole_bound_to(
     scope: DesignParameterScope,
     result: AsmHistoricalTopology,
@@ -400,7 +395,6 @@ fn placement(scope: &DesignParameterScope) -> Option<i64> {
         .map(|placed| placed.slot)
 }
 
-/// The plane face of the fixture is at 8 mm and faces down; points are in centimetres.
 #[test]
 fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() {
     let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[]));
@@ -439,8 +433,6 @@ fn a_face_proof_replaces_the_placement_face() {
     assert_eq!(hole_start_face(&conflicting, &HashMap::new()), None);
 }
 
-/// The state after a hole of radius 0.5 mm at (`bore`, 1) mm into the face 3,
-/// whose bore face 4 bounds the edge `rim`. Face 3 has the edge 60.
 fn bored(bore: f64, rim: i64) -> AsmHistoricalTopology {
     use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
@@ -498,7 +490,6 @@ fn the_transition_of_a_hole_states_the_face_that_it_bores() {
     assert_eq!(start(bored(1.0, 61)), Some((3, true)), "another rim");
 }
 
-/// The transition that drills a Hole updates the face that the Hole starts on.
 #[test]
 fn a_placement_face_must_be_updated_by_the_drilling_transition() {
     use crate::history_records::AsmHistoricalTransition;
@@ -559,7 +550,6 @@ fn a_placement_face_must_be_updated_by_the_drilling_transition() {
     assert_eq!(drilled(false), None);
 }
 
-/// The placement face of a Hole whose transition states no support face.
 const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
     drilled: false,
@@ -723,10 +713,6 @@ fn a_face_proof_in_another_state_allows_a_unique_placement_face() {
     assert_eq!(hole_start_face(&scope, &HashMap::new()), Some((3, true)));
 }
 
-/// The start face of a direct face recipe of a Hole whose transition deletes
-/// the plane face 3 on the surface slot 40 and inserts the face 6 with `surface`
-/// on the slot `carrier`. It also updates the coplanar face 9 where `updated`.
-/// The state before the Hole lies in another history where `apart`.
 fn start_of_a_replaced_face(
     surface: HistoricalFaceSurface,
     carrier: i64,
@@ -808,9 +794,7 @@ fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
     let top = || HistoricalFaceSurface::Plane(plane());
     let start = |carrier, updated| start_of_a_replaced_face(top(), carrier, updated, false);
     assert_eq!(start(40, false), Some((110, PLACED)));
-    // The inserted face lies on another surface slot.
     assert_eq!(start(42, false), None);
-    // An updated face keeps precedence.
     let updated = DesignPlacementFace { slot: 9, ..PLACED };
     assert_eq!(start(40, true), Some((110, updated)));
 }

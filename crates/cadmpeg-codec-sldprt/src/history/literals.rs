@@ -79,7 +79,6 @@ pub(crate) fn format_length_mm(value: Length) -> String {
     LengthLiteral(value).to_string()
 }
 
-/// The literal of a length's millimetre number, without a unit.
 pub(crate) fn format_length_number(value: Length) -> String {
     finite_literal(value.get())
 }
@@ -119,13 +118,10 @@ pub(crate) fn format_f64_literal(value: FiniteReal) -> String {
     finite_literal(value.get())
 }
 
-/// The literal of a finite value. Every caller passes the value of a checked
-/// scalar.
 fn finite_literal(value: f64) -> String {
     FiniteLiteral(value).to_string()
 }
 
-/// A millimetre literal written directly into the caller's text sink.
 pub(crate) struct LengthLiteral(pub(crate) Length);
 
 impl std::fmt::Display for LengthLiteral {
@@ -344,10 +340,6 @@ pub(crate) fn strip_radius_modifier(expression: &str) -> Option<&str> {
         .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
 }
 
-/// The number greater than 0 and less than 1 after a `<MOD-RHO>` or
-/// `&lt;MOD-RHO&gt;` prefix. A fillet binds that number as its conic ratio
-/// only on a dimension other than the radius. On the radius, and on any
-/// other feature, the prefix is the radius display.
 pub(crate) fn conic_rho_number(expression: &str) -> Option<f64> {
     let rest = strip_radius_modifier(expression)?.trim();
     let number = rest.parse::<f64>().ok()?;

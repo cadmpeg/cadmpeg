@@ -13,12 +13,8 @@ use crate::design_v11::body::Source;
 use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// Smallest distance in millimetres between a start plane and a target plane
-/// that has a direction.
 const EPS_TRAVEL_MM: f64 = 1e-6;
 
-/// Settle the direction and the order of the ends of `stored` by the places of
-/// its targets. Gives the reading of the direction where it is an assumption.
 pub(super) fn settle(
     stored: &mut StoredSides<'_, ParameterId>,
     prologue: DesignExtrudePrologue,
@@ -94,7 +90,6 @@ pub(super) fn settle(
     }
 }
 
-/// The direction from the start plane to a target plane.
 struct Toward {
     /// Whether it runs against the profile normal.
     reversed: bool,
@@ -102,7 +97,6 @@ struct Toward {
     by_offset: bool,
 }
 
-/// How the span between two target planes lies along the profile normal.
 #[derive(Clone, Copy, PartialEq)]
 struct Order {
     /// Whether the span runs against the profile normal.
@@ -115,7 +109,6 @@ struct Order {
 }
 
 impl Order {
-    /// The order of the targets at two heights above the start.
     fn of([first, second]: [f64; 2]) -> Option<Self> {
         if (first - second).abs() <= EPS_TRAVEL_MM {
             return None;
@@ -129,7 +122,6 @@ impl Order {
     }
 }
 
-/// The heights of the limits of an extrusion along its profile normal.
 struct Heights<'a, 'b> {
     origin: Point3,
     normal: Vector3,
@@ -171,9 +163,6 @@ impl<'a, 'b> Heights<'a, 'b> {
         Some(heights)
     }
 
-    /// The direction from the start plane to the target of `side`. `None` where
-    /// the target is not read as a plane that the whole profile meets on one
-    /// side of the start.
     fn toward(&self, group: Option<&Group>, side: usize) -> Option<Toward> {
         let [bare, moved] = match self.target(group, side) {
             Some(places) => {
@@ -187,36 +176,26 @@ impl<'a, 'b> Heights<'a, 'b> {
         })
     }
 
-    /// The order of the targets of the first and the second side, and whether
-    /// their planes without the offsets have another. `None` where the targets
-    /// are not read as planes parallel to the profile plane, or coincide.
     fn between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
         let (first, second) = (self.target(first, 0)?, self.target(second, 1)?);
         let order = Order::of([first[1], second[1]])?;
         Some((order, Order::of([first[0], second[0]]) != Some(order)))
     }
 
-    /// Whether the target of `side` lies on its own side of the start, with and
-    /// without its offset: the first side runs in the direction that `reversed`
-    /// states, and the second side against it.
     fn on_side(&self, reversed: bool, group: Option<&Group>, side: usize) -> bool {
         let sign = if reversed == (side == 0) { -1.0 } else { 1.0 };
         self.target(group, side)
             .is_some_and(|places| places.iter().all(|place| place * sign > EPS_TRAVEL_MM))
     }
 
-    /// The heights above the start of the target of `side` without and with its
-    /// offset.
     fn target(&self, group: Option<&Group>, side: usize) -> Option<[f64; 2]> {
         self.above_start(self.present(group)?, self.offset(side)?)
     }
 
-    /// `group`, where the reading does not take its face as absent.
     fn present<'g>(&self, group: Option<&'g Group>) -> Option<&'g Group> {
         group.filter(|group| !self.source.lacks_limit(group))
     }
 
-    /// The target offset of `side`.
     fn offset(&self, side: usize) -> Option<f64> {
         const ROLES: [&str; 2] = ["Side1Offset", "Side2Offset"];
         stored(
@@ -246,8 +225,6 @@ impl<'a, 'b> Heights<'a, 'b> {
         }))
     }
 
-    /// The heights above the start of the plane that `group` selects and of
-    /// that plane moved by `offset` along its own normal.
     fn above_start(&self, group: &Group, offset: f64) -> Option<[f64; 2]> {
         let (at, facing) = limit_plane(group, self.source)?;
         let along = facing.dot(self.normal);
@@ -256,9 +233,6 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 }
 
-/// A point and the profile normal of the profile plane: the plane of the
-/// profile sketch, or of the one plane face that is the profile where the
-/// prologue states that the profile normal is its outward normal.
 pub(super) fn profile_plane(
     prologue: DesignExtrudePrologue,
     source: &Source<'_>,
@@ -273,8 +247,6 @@ pub(super) fn profile_plane(
     })
 }
 
-/// The cosine between the normal of the plane that `group` selects and the
-/// profile normal, where both are read in one frame and are not perpendicular.
 pub(super) fn facing(
     group: &Group,
     prologue: DesignExtrudePrologue,
@@ -285,17 +257,12 @@ pub(super) fn facing(
     Some(normal.dot(profile)).filter(|cosine| cosine.abs() > EPS_PARALLEL)
 }
 
-/// The number of `role`: 0 where the extrusion does not hold it, and `None`
-/// where it holds one that does not read.
 fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {
     measure
         .map(|measure| measure.value)
         .or_else(|| source.held(role).is_empty().then_some(0.0))
 }
 
-/// A point and the normal of the construction plane that `group` selects, or a
-/// point and the outward normal of the plane face that it selects, where it has
-/// the frame of the profile sketch.
 fn limit_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> {
     let [member] = group.members() else {
         return None;

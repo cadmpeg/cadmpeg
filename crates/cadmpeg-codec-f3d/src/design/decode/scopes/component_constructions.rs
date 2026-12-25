@@ -95,9 +95,6 @@ pub(super) fn component_insert_construction(
     Ok(Some(construction))
 }
 
-/// The construction of a scope that matches an entry of
-/// [`assembly_features::INSERT_TAIL_FORMS`] by its stored lengths and by its
-/// prologue bytes, read as the frame of the map of that entry.
 pub(crate) fn tail_form_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -122,27 +119,18 @@ pub(crate) fn tail_form_component_insert_construction(
 
 /// Nine zero bytes and `01 00 00 00 00` before the occurrence identity.
 const MARKED_HEAD: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
-/// The marked head followed by four zero bytes.
 const MARKED_SHIFTED_HEAD: [u8; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-/// The occurrence identity, a u64.
 const IDENTITY_LEN: usize =
     identity_insert::ZERO_AFTER_IDENTITY - identity_insert::OCCURRENCE_IDENTITY;
-/// The six zero bytes of a plain marked reference, after its marker and u32.
 const RELATION_ZERO_TAIL_AT: usize =
     identity_insert::ZERO_AFTER_RELATION - identity_insert::RELATION_REFERENCE;
-/// The u32 target of a plain marked reference, after its marker.
 const RELATION_TARGET_AT: usize =
     component_identity_shifted::RELATION_RECORD_INDEX - component_identity_shifted::RELATION_MARKER;
-/// The two placement bytes, `01 01` or `01 00`.
 const PLACEMENT_MARKERS_LEN: usize = identity_insert::NULL_GUID - identity_insert::IDENTITY_MARKERS;
-/// The row-major rigid transform.
 const TRANSFORM_LEN: usize = matrix_insert::NULL_GUID - matrix_insert::TRANSFORM;
-/// The zero bytes between the null GUID and the reference table.
 const ZEROS_BEFORE_TABLE: usize =
     component_scope_283_385::REFERENCE_COUNT - component_scope_283_385::ZERO_AFTER_NULL_GUID;
 
-/// The prologue of a `Component Insert` scope, read from its bytes within
-/// its record.
 fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<InsertPrologueForm> {
     let bytes = bytes.get(..usize::try_from(scope.paired_byte_offset()).ok()?)?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
@@ -231,9 +219,6 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
         })
 }
 
-/// The construction of `scope` read as the `frame_length`-byte form of the
-/// generation map. `typed_prologues` also admits the marked head and the
-/// identity placement in the typed form.
 fn component_insert_construction_as(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -427,9 +412,6 @@ fn component_insert_construction_as(
             if transform_at.is_none() && carrier_placement.is_some() {
                 return None;
             }
-            // The carrier states the current placement of the occurrence and
-            // the scope its insertion frame. A carrier that stores another
-            // matrix keeps it; only an equal matrix is the repeated location.
             let carrier_transform_offset = carrier_placement
                 .filter(|(_, matrix)| *matrix == <[[f64; 4]; 4]>::from(transform))
                 .map(|(offset, _)| offset);
@@ -476,9 +458,6 @@ fn component_insert_construction_as(
                     } else if frame_length == 400
                         && carrier_transform.is_some()
                         && transform_at.is_some_and(|at| {
-                            // The carrier also stores the insertion matrix ahead of
-                            // its own: the scope's matrix is where the occurrence was
-                            // inserted, the carrier's is where it stands now.
                             bytes.get(at..at + 128).is_some_and(|insertion| {
                                 carrier.transform_offset.is_some_and(|tail| {
                                     bytes.get(carrier_at..tail).is_some_and(|leading| {
@@ -488,9 +467,6 @@ fn component_insert_construction_as(
                             })
                         })
                     {
-                        // The relation names this carrier and the scope both ways; the
-                        // carrier keeps a different matrix: the occurrence moved after
-                        // its insertion, and the carrier's matrix is the current one.
                         placements.push((carrier.role, carrier.role_offset, None));
                     } else {
                         return None;
@@ -719,8 +695,6 @@ fn component_insert_construction_as(
     })()
 }
 
-/// The carrier grammar that a Component Insert scope form names through its
-/// relation record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InsertCarrierForm {
     /// The carrier is selected by the scope form and class pair.
@@ -1203,9 +1177,6 @@ pub(super) fn unresolved_component_insert_placement(
     })
 }
 
-/// The carrier record that the relation of an unbound `Component Insert`
-/// scope names, when that relation is the exact standard relation of the
-/// scope's frame.
 pub(super) fn unresolved_component_insert_carrier(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

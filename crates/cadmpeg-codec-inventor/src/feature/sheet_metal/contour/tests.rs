@@ -151,7 +151,6 @@ fn edit_attachment(fixture: &mut ContourFixture, edit: impl FnOnce(&mut SheetMet
     });
 }
 
-/// The operands of `fixture` with replaced length and direction readers.
 fn operands_with(
     fixture: &ContourFixture,
     length: impl Fn(PmDcReference) -> Option<Length>,

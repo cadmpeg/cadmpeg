@@ -99,7 +99,6 @@ fn input_anchor() -> Value {
     json!({"kind": "input"})
 }
 
-/// The definition whose design the scope is.
 fn part() -> crate::products::ProductDefinition {
     crate::products::ProductDefinition::new(
         id("product_definition", "part"),
@@ -107,7 +106,6 @@ fn part() -> crate::products::ProductDefinition {
     )
 }
 
-/// A timeline of features in one scope.
 fn timeline(features: Vec<Feature>) -> CadIr {
     let mut ir = CadIr::empty();
     let members = features
@@ -155,7 +153,6 @@ fn offset_plane(anchor: Value, picks: Vec<Value>) -> Feature {
     )
 }
 
-/// A datum plane on the XY plane, and a datum plane offset from it.
 fn planes() -> Vec<Feature> {
     vec![
         feature(
@@ -549,8 +546,6 @@ fn a_principal_entity_a_datum_restates_is_picked_through_the_datum() {
     );
 }
 
-/// The planes in a Fusion scope `part` that places component `bracket`,
-/// with plane `b` a feature of `bracket` picking the timeline's origin.
 fn bracket_plane_on_the_timeline_origin() -> CadIr {
     use crate::products::{Occurrence, ProductDefinition, Storage};
     let mut features = planes();
@@ -643,8 +638,6 @@ fn a_pinned_position_that_does_not_resolve_is_an_error() {
     );
 }
 
-/// Datum `a` on the XY plane and datum `b` offset from it, members of one
-/// unordered group, `b`'s input anchored at `anchor`.
 fn grouped(anchor: Value) -> CadIr {
     let features = vec![
         feature(
@@ -695,9 +688,6 @@ fn a_group_member_is_pinned_only_after_a_member_with_a_result_of_its_own() {
     assert_clean(&ir);
 }
 
-/// `grouped(Current)` with a third member, an extrude with a current
-/// state, so that the scope's current geometry is stated and holds neither
-/// datum.
 fn grouped_beside_a_current_state() -> CadIr {
     let mut ir = grouped(json!({"kind": "current"}));
     ir.design.features.push(feature(
@@ -721,7 +711,6 @@ fn grouped_beside_a_current_state() -> CadIr {
 
 #[test]
 fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
-    // Datum b is attached to datum a; no current state depends on either.
     assert_clean(&grouped_beside_a_current_state());
 
     let mut cycle = grouped_beside_a_current_state();
@@ -747,8 +736,6 @@ fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
     }));
 }
 
-/// `grouped_beside_a_current_state` with datum `a` moved into an ordered
-/// Body, a member of the group, whose rollback is before `a`.
 fn grouped_beside_an_unbuilt_body() -> CadIr {
     let mut ir = grouped_beside_a_current_state();
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
@@ -867,8 +854,6 @@ fn generated(kind: &str, feature: &str) -> TopoName {
     from(json!({"kind": "generated", "value": {"kind": kind, "feature": key("feature", feature)}}))
 }
 
-/// The unit cube as the current state after the plane `b`, its first face
-/// named by `a`.
 fn named_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.design = timeline(planes()).design;
@@ -980,7 +965,6 @@ fn current_pick(target: PickTarget) -> Picked {
     Picked::new(target)
 }
 
-/// Adds one current-state pick to the second datum's source options.
 fn attach_current_pick(ir: &mut CadIr, target: Picked) {
     let FeatureOperation::Datum(datum) = &mut ir.design.features[1].definition.operation else {
         panic!("expected a datum");
@@ -995,7 +979,6 @@ fn attach_current_pick(ir: &mut CadIr, target: Picked) {
     );
 }
 
-/// The named cube with a publication of `target`.
 fn publishing(target: Option<Picked>) -> CadIr {
     let mut ir = named_cube();
     let scope = ir.design.scopes[0].definition.clone();
@@ -1217,8 +1200,6 @@ fn a_witness_body_meets_the_rules_of_one_topology() {
     );
 }
 
-/// A construction nested `depth` levels, its innermost
-/// reference a pick.
 fn nested_plane(depth: usize) -> Value {
     let mut inner = construction(vec![input(
         "coincident",
@@ -1237,9 +1218,6 @@ fn nested_plane(depth: usize) -> Value {
 
 #[test]
 fn the_walk_of_the_deepest_construction_runs_on_the_smallest_default_stack() {
-    // A nested construction is four levels of JSON: inputs, input, reference
-    // and construction. The deepest nesting a document holds is the last
-    // whose document is within the document bound.
     let (depth, ir) = (1..)
         .map(|depth| timeline(vec![feature("a", plane_datum(nested_plane(depth)))]))
         .map_while(|ir| {
@@ -1303,7 +1281,6 @@ fn spanning_component(ir: &mut CadIr) -> crate::ids::ProductDefinitionId {
     component
 }
 
-/// A datum frame whose one pick resolves `edge`.
 fn resolved_edge_frame(edge: &str) -> Value {
     json!({
         "kind": "datum",
@@ -1329,8 +1306,6 @@ fn resolved_edge_frame(edge: &str) -> Value {
     })
 }
 
-/// The fixture with its first feature a component member that resolves `edge`
-/// at `Current`.
 fn component_member(edge: &str) -> CadIr {
     let mut ir = super::fixture::document();
     let component = spanning_component(&mut ir);

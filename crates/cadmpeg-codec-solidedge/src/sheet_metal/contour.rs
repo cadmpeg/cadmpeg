@@ -31,14 +31,10 @@ use crate::psm::{Cluster, TypeTable};
 
 mod side;
 
-/// The function of a base contour flange.
 const FUNCTION: &str = "JMBaseContourFlangeFunction";
 
-/// The extent kind of a finite extent.
 const KIND_FINITE: f64 = 13.0;
-/// The side values of the thickness side slot.
 const THICKNESS_SIDES: [(f64, i64); 2] = [(1.0, 1), (2.0, 2)];
-/// The thickness side value that is the left of the profile walk.
 const LEFT_OF_WALK: i64 = 1;
 /// The side values of the projection side slot (§6.2).
 const PROJECTION_SIDES: [(f64, i64); 3] = [(1.0, 1), (2.0, 2), (3.0, 3)];
@@ -51,7 +47,6 @@ fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
     );
 }
 
-/// The thickness that the sheet-metal rule of the document states.
 fn rule_thickness(ir: &CadIr) -> Option<Dimension<PositiveLength>> {
     ir.design
         .sheet_metal_rules
@@ -59,8 +54,6 @@ fn rule_thickness(ir: &CadIr) -> Option<Dimension<PositiveLength>> {
         .and_then(|rule| rule.thickness.clone())
 }
 
-/// State each base contour flange. A slot that does not read adds
-/// `sheet-metal.contour-flange-unread` and leaves its field unstated.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

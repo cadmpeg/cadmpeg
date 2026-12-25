@@ -44,8 +44,6 @@ fn a_chain_into_a_cycle_of_aliases_names_no_carrier() {
     assert!(super::super::e5_carrier_aliases(&bytes).is_empty());
 }
 
-/// A topology whose support 1000 reaches the p-curve 20 after `supports`
-/// supports.
 fn nested_supports(supports: u32) -> E5Topology {
     E5Topology {
         bodies: Vec::new(),

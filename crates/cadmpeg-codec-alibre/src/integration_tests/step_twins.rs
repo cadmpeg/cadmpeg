@@ -6,12 +6,8 @@ use cadmpeg_measure::value::{BoxKind, Reading};
 
 use super::*;
 
-// STEP exports round coordinates and approximate spline carriers independently.
 const VOLUME_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const BOX_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-5;
-/// The surface histogram with each procedural carrier counted as the fitted
-/// spline that it caches. A loft face keeps its skinning construction in the
-/// Alibre decode, and STEP states only the spline.
 fn solved_surface_kinds(body: &BodyMeasures) -> BTreeMap<SurfaceKind, usize> {
     let mut kinds = body.surface_kinds().clone();
     if let Some(procedural) = kinds.remove(&SurfaceKind::Procedural) {
@@ -20,9 +16,6 @@ fn solved_surface_kinds(body: &BodyMeasures) -> BTreeMap<SurfaceKind, usize> {
     kinds
 }
 
-/// The volume of a body and its numeric error. A face whose orientation is
-/// unconfirmed leaves the volume unavailable. Its value is still used when the
-/// face-sense and loop-winding readings, which are independent, agree.
 fn stated_volume(body: &BodyMeasures) -> (f64, f64) {
     let volume = body.volume().as_ref().expect("volume must be stated");
     let unavailable = match volume {

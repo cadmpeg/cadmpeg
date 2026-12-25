@@ -8,11 +8,8 @@ use cadmpeg_ir::design::units::{Unit, UnitSymbol, UnitSystem};
 use crate::history::ParameterKind;
 use crate::part21::{Part21, Value};
 
-/// How far a stored scale may differ from the factor of a unit, relative to
-/// the factor: the stream writes 15 significant digits.
 const SCALE_TOLERANCE: f64 = 1e-12;
 
-/// The units in which the document displays a length and an angle.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct DisplayUnits {
     pub(crate) length: Option<UnitSymbol>,
@@ -20,8 +17,6 @@ pub(crate) struct DisplayUnits {
 }
 
 impl DisplayUnits {
-    /// The authoring units of the definition. `None` where the stream states
-    /// no length unit.
     pub(crate) fn system(self) -> Option<UnitSystem> {
         Some(UnitSystem {
             length: self.length?,
@@ -32,8 +27,6 @@ impl DisplayUnits {
     }
 }
 
-/// The unit whose suffix and scale the single segment of the format `role`
-/// states. The scale is the unit in millimetres or radians.
 fn format_unit(part: &Part21, role: &str, suffixes: &[(&str, UnitSymbol)]) -> Option<UnitSymbol> {
     let mut formats = part.instances.values().filter(|record| {
         record.name == "MEASUREMENTFORMATPAIR"
@@ -72,10 +65,6 @@ pub(crate) fn display_units(part: &Part21) -> DisplayUnits {
     }
 }
 
-/// The literal of a value that the record stores without a text: a length or
-/// an angle in the display unit, else in the stored centimetre or radian, and
-/// a unitless value with no unit. The number is the shortest decimal that
-/// gives the 15 significant digits of the value.
 pub(crate) fn literal(
     kind: ParameterKind,
     stored: f64,

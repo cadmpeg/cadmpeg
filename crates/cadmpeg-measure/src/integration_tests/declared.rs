@@ -155,8 +155,6 @@ fn a_part_target_counts_each_owned_body_once() {
     assert!(run(&cube).is_empty());
 }
 
-/// The findings and the pass work of `ir`'s declared measures, from the
-/// declared pass and from a full pass over the same bodies.
 fn declared_and_full(ir: &CadIr) -> ([Vec<Finding>; 2], [usize; 2]) {
     let resolved = crate::declared::resolve_declared(ir);
     let selection = crate::select::Selection {
@@ -202,8 +200,6 @@ fn declared_and_full(ir: &CadIr) -> ([Vec<Finding>; 2], [usize; 2]) {
     )
 }
 
-/// `ir` with the face of rank `rank` in ID order on a surface the document
-/// does not hold, and a declared solid area of its first body.
 fn with_unresolved_face(mut ir: CadIr, rank: usize) -> CadIr {
     let mut ids: Vec<String> = ir
         .geometry
@@ -289,9 +285,6 @@ fn a_declared_volume_stops_at_a_face_that_opens_its_shell() {
 fn a_declared_area_reads_the_witnesses_of_the_faces_before_its_decision() {
     use super::nurbs::{square_patch, square_ring, INNER};
     use cadmpeg_ir::topology::{BodyKind, Sense};
-    // In ID order: a face whose region rests on its declared orientation and
-    // awaits a witness, a face on a surface the document does not hold, and
-    // two whole patches the area's decision does not read.
     let mut builder = crate::test_support::builders::Builder::new();
     let surface = square_patch(&mut builder);
     let ring = square_ring(&mut builder, INNER);
@@ -338,9 +331,6 @@ fn a_declared_area_reads_the_witnesses_of_the_faces_before_its_decision() {
 
 #[test]
 fn a_declared_area_after_a_dome_awaiting_its_witness_on_a_closed_shell_reads_every_face() {
-    // The capsule's flipped top dome awaits a tangent-edge witness and its
-    // shell is closed, so a shell sign could settle it; the bottom dome, on
-    // a surface the document does not hold, comes after it in ID order.
     let capsule = with_unresolved_face(
         super::witnesses::capsule(cadmpeg_ir::topology::Sense::Reversed),
         2,
@@ -408,8 +398,6 @@ fn a_natural_edge_after_a_missing_flux_still_decides_the_volume() {
     assert_eq!(open, full);
     assert_ne!(open, missing);
 
-    // Face ID order now reaches the inner shell first. Volume sums the
-    // outer shell first, so its missing carrier must win.
     let inner = cadmpeg_ir::ids::ShellId::mint("test:model:shell#inner").unwrap();
     let region = &mut ir.geometry.regions[0];
     region.push_shell(inner.clone());

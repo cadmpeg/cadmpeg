@@ -14,7 +14,6 @@ use super::state::State;
 use crate::design::evaluation::{Evaluation, StateBase, StateDelta};
 use crate::process::state::{ProcessBase, ProcessState};
 
-/// A record whose content is a delta on a base.
 #[derive(Clone, Copy)]
 pub(super) enum Stored<'a> {
     Evaluation(&'a Evaluation),
@@ -39,7 +38,6 @@ impl<'a> Stored<'a> {
     }
 }
 
-/// The state a chain of bases ends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Bottom<'a> {
     /// Nothing.
@@ -48,15 +46,12 @@ pub(super) enum Bottom<'a> {
     Current(&'a str, PositionKey<'a>),
 }
 
-/// What a record rests on.
 #[derive(Clone, Copy)]
 enum Parent<'a> {
     Bottom(Bottom<'a>),
     Record(usize),
 }
 
-/// The first record of each id of one arena, and whether the chain of bases
-/// from a record reaches an id.
 struct Firsts<'a> {
     by_id: BTreeMap<&'a str, usize>,
     bases: Vec<Option<&'a str>>,
@@ -73,12 +68,10 @@ impl<'a> Firsts<'a> {
         Self { by_id, bases }
     }
 
-    /// The first record of `id` where it has content.
     fn first(&self, id: &str, content: impl Fn(usize) -> bool) -> Option<usize> {
         self.by_id.get(id).copied().filter(|&at| content(at))
     }
 
-    /// Whether the chain of bases from the record `from` reaches `id`.
     fn reaches(&self, from: &str, id: &str) -> bool {
         let mut at = from;
         for _ in 0..=self.by_id.len() {
@@ -97,9 +90,6 @@ impl<'a> Firsts<'a> {
         false
     }
 
-    /// The parent of the record `at`, whose id is `id`, where its base names
-    /// the record `base` of this arena: none for a record after the first of
-    /// its id whose chain of bases reaches its own id.
     fn parent(
         &self,
         at: usize,
@@ -115,8 +105,6 @@ impl<'a> Firsts<'a> {
     }
 }
 
-/// The records of a walk and what each rests on. Records `0..evaluations`
-/// are the evaluations, the rest the process states.
 pub(super) struct Forest<'a> {
     records: Vec<Stored<'a>>,
     checked: Vec<bool>,
@@ -124,7 +112,6 @@ pub(super) struct Forest<'a> {
 }
 
 impl<'a> Forest<'a> {
-    /// The evaluations, each checked.
     pub(super) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
         let parents = evaluation_parents(evaluations);
         Self {
@@ -137,8 +124,6 @@ impl<'a> Forest<'a> {
         }
     }
 
-    /// The process states, each checked, on the evaluations. `scope` gives
-    /// the design scope of a state's setup, which a `Current` base reads.
     pub(super) fn of_process_states(
         evaluations: &'a [Evaluation],
         states: &'a [ProcessState],
@@ -193,8 +178,6 @@ impl<'a> Forest<'a> {
         }
     }
 
-    /// The records that the chain of bases below the record `at` passes,
-    /// nearest first.
     pub(super) fn bases(&self, at: usize) -> impl Iterator<Item = Stored<'a>> + '_ {
         let parent = |at: usize| match self.parents.get(at).copied().flatten() {
             Some(Parent::Record(base)) => Some(base),
@@ -209,13 +192,6 @@ impl<'a> Forest<'a> {
         matches!(self.checked.as_slice().get(at), Some(true))
     }
 
-    /// Visits every checked record whose chain of bases resolves, and every
-    /// record on such a chain, each after its base. `bottom` gives the state
-    /// a chain ends on, `None` where it does not resolve. `visit` applies the
-    /// record's delta to the state and checks it; the walk undoes the delta
-    /// once every record resting on it is visited, where a record on the
-    /// same bottom is still to be visited. The state of a bottom is dropped
-    /// with the deltas of its last chain applied.
     pub(super) fn walk(
         &self,
         mut bottom: impl FnMut(Bottom<'a>) -> Result<Option<State<'a>>, CodecError>,
@@ -288,8 +264,6 @@ impl<'a> Forest<'a> {
                     entering += children[at].len();
                     steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
                 }
-                // Restore a shared bottom at a batch boundary just as a single
-                // walk would, including the cost of visiting its references.
                 Step::Leave(_) if entering == 0 && (last_batch || independent) => break,
                 Step::Leave(0) if independent => state = state.emptied(),
                 Step::Leave(mark) => state.undo(mark),

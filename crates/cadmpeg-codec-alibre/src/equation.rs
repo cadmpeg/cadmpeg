@@ -47,7 +47,6 @@ enum Token<'a> {
     Mark(char),
 }
 
-/// A token and the bytes of the text it takes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Lexeme<'a> {
     token: Token<'a>,
@@ -94,9 +93,6 @@ fn lexemes(text: &str) -> Vec<Lexeme<'_>> {
     found
 }
 
-/// The name at `at` where it stands as an operand. The name of a function
-/// call, and a name joined to a number or to a mark that is no operator,
-/// parenthesis, or comma, name no parameter: `2mm`, `Part.A`, `"A"`.
 fn operand_name<'a>(lexemes: &[Lexeme<'a>], at: usize) -> Option<&'a str> {
     let lexeme = lexemes.get(at)?;
     let Token::Name(name) = lexeme.token else {
@@ -114,7 +110,6 @@ fn operand_name<'a>(lexemes: &[Lexeme<'a>], at: usize) -> Option<&'a str> {
     (!called && !joined).then_some(name)
 }
 
-/// The parameters by name. A name that two parameters hold is `None`.
 type Names<'a> = BTreeMap<&'a str, Option<usize>>;
 
 fn reference(id: &ParameterId) -> ParameterRef {
@@ -168,7 +163,6 @@ fn arithmetic(
     })
 }
 
-/// The value kind that a parameter record states.
 pub(crate) const fn value_kind(kind: ParameterKind) -> ValueKind {
     match kind {
         ParameterKind::Length => ValueKind::Quantity(Quantity::LENGTH),
@@ -178,7 +172,6 @@ pub(crate) const fn value_kind(kind: ParameterKind) -> ValueKind {
     }
 }
 
-/// The stored value of a parameter.
 pub(crate) fn stored_value(parameter: &Parameter) -> Option<ParameterValue> {
     match parameter.kind {
         ParameterKind::Integer(number) => Some(ParameterValue::Integer(number)),
@@ -186,7 +179,6 @@ pub(crate) fn stored_value(parameter: &Parameter) -> Option<ParameterValue> {
     }
 }
 
-/// The reason that the tree does not give the stored value of `parameter`.
 fn disagreement(
     tree: &Tree,
     parameter: &Parameter,
@@ -224,7 +216,6 @@ fn disagreement(
     })
 }
 
-/// Whether the text is a name, or a name divided by a number.
 fn is_plain(lexemes: &[Lexeme<'_>]) -> bool {
     let mut tokens = lexemes.iter().map(|lexeme| lexeme.token);
     matches!(
@@ -239,8 +230,6 @@ fn is_plain(lexemes: &[Lexeme<'_>]) -> bool {
     )
 }
 
-/// The text as source tokens. The operands of `lexemes` that name one
-/// parameter are references.
 fn kept(
     text: &str,
     lexemes: &[Lexeme<'_>],
@@ -265,7 +254,6 @@ fn kept(
     if from < text.len() {
         tokens.push(ExpressionToken::Text(text[from..].to_owned()));
     }
-    // A source expression holds a text token, so a lone name stays text.
     let mut unplaced = Vec::new();
     if let [ExpressionToken::Reference(only)] = tokens.as_slice() {
         unplaced.push(only.clone());
@@ -353,9 +341,6 @@ pub(crate) fn read(
         .collect()
 }
 
-/// The expression that `equation` gives `parameter`, with the loss that names
-/// what is assumed or not translated. `None` where the record states no
-/// equation.
 pub(crate) fn expression(
     parameter: &Parameter,
     equation: Option<Equation>,

@@ -36,42 +36,33 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function of a flange.
 const FUNCTION: &str = "JMMultiFlangeFunction";
-/// The class of the object that binds a flange value to a document variable.
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 
 /// Rounding tolerance of the setback from the end an offset and a width leave
 /// free, in millimetres.
 const EPS_SETBACK: f64 = 1e-9;
 
-/// The extent kinds.
 const EXTENT_FULL: f64 = 134.0;
 const EXTENT_CENTRED: f64 = 135.0;
 const EXTENT_OFFSET_FROM_START: f64 = 138.0;
 const EXTENT_OFFSET_FROM_END: f64 = 139.0;
 const EXTENT_FROM_ENDS: f64 = 140.0;
-/// The side value that turns the flange towards the base face normal.
 const SIDE_TOWARDS_NORMAL: f64 = 2.0;
-/// The side value that turns the flange against the base face normal.
 const SIDE_AGAINST_NORMAL: f64 = 1.0;
-/// The material side values.
 const MATERIAL_INSIDE: f64 = 1.0;
 const MATERIAL_OUTSIDE: f64 = 2.0;
 const MATERIAL_BEND_OUTSIDE: f64 = 9.0;
-/// The relief types.
 const RELIEF_NONE: f64 = 53.0;
 const RELIEF_SQUARE: f64 = 51.0;
 const RELIEF_ROUND: f64 = 52.0;
 
-/// The losses of one flange.
 struct Losses<'a> {
     notes: &'a mut Vec<LossNote>,
     /// Whether the flange states a field that the feature does not.
     dropped: bool,
 }
 
-/// The value of `result`, or `None` and a loss for its reason.
 fn take<T>(losses: &mut Losses<'_>, object: u32, result: Result<T, String>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
@@ -82,13 +73,11 @@ fn take<T>(losses: &mut Losses<'_>, object: u32, result: Result<T, String>) -> O
     }
 }
 
-/// Report a stated field that the feature does not hold.
 fn unread(losses: &mut Losses<'_>, object: u32, reason: &str) {
     losses.dropped = true;
     reported(losses, object, reason);
 }
 
-/// Report a stated field that the feature holds in another form.
 fn reported(losses: &mut Losses<'_>, object: u32, reason: &str) {
     losses
         .notes
@@ -97,8 +86,6 @@ fn reported(losses: &mut Losses<'_>, object: u32, reason: &str) {
         )));
 }
 
-/// The flange object identifiers that a relation binds to a document
-/// variable.
 fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     cluster
         .objects()
@@ -130,8 +117,6 @@ fn setback(metres: f64, what: &str) -> Result<Dimension<NonNegativeLength>, Stri
         .ok_or_else(|| format!("the {what} {metres} is negative"))
 }
 
-/// The angle the flange turns through from the plane of the face that bounds
-/// its edge: the half turn less the entered angle.
 fn turn(entered: f64) -> Result<Dimension<Angle>, String> {
     if entered <= 0.0 || entered >= std::f64::consts::PI {
         return Err(format!("the entered angle {entered} is not in (0, pi)"));
@@ -157,7 +142,6 @@ impl Slots<'_, '_> {
         dimension_slot(self.cluster, self.types, self.object, self.end, after, what)
     }
 
-    /// Whether a relation binds the object in the slot to a document variable.
     fn bound(&self, after: usize, bound: &BTreeSet<u32>) -> Result<bool, String> {
         Ok(bound.contains(&slot(self.object, self.end, after)?))
     }
@@ -168,7 +152,6 @@ impl Slots<'_, '_> {
         sheet_edges(&proxy)
     }
 
-    /// The length of the stored edge, in millimetres.
     fn edge_length(&self) -> Result<f64, String> {
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
         let (proxy, _) = named(self.cluster, self.types, id, "edge")?;
@@ -178,8 +161,6 @@ impl Slots<'_, '_> {
     }
 }
 
-/// The unread-edge selection: a flange states its edge as unread where the
-/// proxy does not read.
 fn unread_edges() -> OrderedSelection {
     cadmpeg_ir::design::selection::Selection {
         at: cadmpeg_ir::design::selection::Anchor::Input,
@@ -188,9 +169,6 @@ fn unread_edges() -> OrderedSelection {
     }
 }
 
-/// The relief of a flange, and the names of its dimensions that store zero.
-/// The IR holds only positive dimensions, so a zero stays a native option and
-/// adds `sheet-metal.flange-field-unread`.
 fn relief(
     slots: &Slots<'_, '_>,
     shift: usize,
@@ -365,7 +343,6 @@ fn offset_width(
     )?;
     let length = take(losses, object, slots.edge_length())?;
     let mut rest = length - (offset + width) * MM_PER_M;
-    // A width that ends at the edge end leaves no setback, within rounding.
     if (-EPS_SETBACK..0.0).contains(&rest) {
         rest = 0.0;
     }
@@ -648,9 +625,6 @@ fn flange(
     }
 }
 
-/// State each flange feature. A slot that does not read adds
-/// `sheet-metal.flange-field-unread`. The feature is marked as incomplete
-/// where it does not hold a stated field in any form.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

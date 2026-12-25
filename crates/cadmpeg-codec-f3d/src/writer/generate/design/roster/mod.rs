@@ -40,89 +40,51 @@ use sketches::SketchRoster;
 use swept::{ItemState, Place, RolledBody, Standing};
 use values::Values;
 
-/// The `AssetSettings` record.
 pub(super) const ASSET_SETTINGS: u32 = 0;
-/// The Protein asset manager.
 pub(super) const ASSET_MANAGER: u32 = 1;
-/// The header-and-zero-bytes record `AssetSettings` names last.
 const ZERO_RECORD: u32 = 2;
-/// The component aggregate.
 pub(super) const AGGREGATE: u32 = 3;
-/// The component naming space.
 pub(super) const NAMING_SPACE: u32 = 6;
 /// The family discriminator of every parameter record the roster writes: the
 /// value of every parameter record in a Design stream whose component naming
 /// space is record [`NAMING_SPACE`] (f3d-open-items.md DR-911, DR-917).
 pub(super) const PARAMETER_DISCRIMINATOR: DesignParameterDiscriminator =
     DesignParameterDiscriminator::Code6;
-/// The design `Body` owner.
 const DESIGN_OWNER: u32 = 7;
-/// The sketch collection.
 const SKETCHES: u32 = 10;
-/// The parameter collection.
 pub(super) const PARAMETER_COLLECTION: u32 = 17;
-/// The alternate `Body` owner list.
 const ALTERNATE_OWNERS: u32 = 19;
 /// The record of type `F670456D-872C-4818-95E9-DE115B264ACA`.
 pub(super) const RECORD_23: u32 = 23;
-/// The origin container.
 pub(super) const ORIGIN: u32 = 24;
-/// The root instance.
 pub(super) const ROOT_INSTANCE: u32 = 43;
-/// The unit-system root.
 const UNIT_ROOT: u32 = 46;
-/// The named-view list.
 const NAMED_VIEWS: u32 = 163;
-/// The lighting environment.
 const LIGHTING: u32 = 172;
-/// The bodies root.
 const BODIES_ROOT: u32 = 191;
-/// The snapshot body-map companion of the design `Body` owner.
 const DESIGN_COMPANION: u32 = 192;
-/// The parameter `Body` owner.
 const PARAMETER_OWNER: u32 = 193;
-/// The snapshot body map.
 const SNAPSHOT_MAP: u32 = 195;
-/// The companion of the snapshot body map.
 const SNAPSHOT_MAP_COMPANION: u32 = 196;
-/// The body map.
 const BODY_MAP: u32 = 197;
-/// The timeline context.
 pub(super) const CONTEXT: u32 = 198;
-/// The `Base Feature` scope.
 pub(super) const SCOPE: u32 = 209;
-/// The ACT component record.
 pub(super) const ACT_COMPONENT: u32 = 2;
-/// The snapshot body-map companion of the parameter `Body` owner.
 const PARAMETER_COMPANION: u32 = 219;
-/// The first record index after the one-body roster: the records of further
-/// bodies, then the user parameters.
 const EXTENSION: u32 = 225;
-/// The records of each body after the first.
 const BODY_RECORDS: u32 = 10;
-/// The roster records of the `Base Feature` item a design that writes an
-/// `Extrude` in its place leaves out: the scope, its record-timestamp
-/// tables, item-tail companion, tracked results and result owner, and the
-/// body tracking entry.
 const BASE_FEATURE_ITEM: [u32; 7] = [209, 210, 211, 212, 213, 214, 223];
 
-/// The records of one result body.
 #[derive(Clone, Copy)]
 pub(super) struct BodyIndices {
     pub(super) design: u32,
     pub(super) parameter: u32,
-    /// The Scene node, box and auxiliary record of the design
-    /// body-reference record.
     pub(super) design_scene: [u32; 3],
-    /// The same records of the parameter body-reference record.
     pub(super) parameter_scene: [u32; 3],
     pub(super) tracking: u32,
     pub(super) node: u32,
 }
 
-/// A geometry item the design writes: an item in place of its `Base
-/// Feature`, or an item after the timeline marker. Its plan, its records
-/// and its place in the timeline.
 pub(in crate::writer::generate::design) struct ItemRecords<'a> {
     kind: ItemKind<'a>,
     pub(in crate::writer::generate::design) place: Place,
@@ -140,12 +102,6 @@ enum ItemKind<'a> {
 }
 
 impl<'a> ItemRecords<'a> {
-    /// The records of `item` from record `next` in creation order, with
-    /// their type rows pushed to `rows`, its first persistent identity
-    /// `identity` and its family ordinal `ordinal`. An item before the
-    /// timeline marker commits `state`; an item after it adds the records of
-    /// its rolled-back body, of the types `body_rows`. Returns the records
-    /// and the next free index.
     fn allocate(
         item: &'a super::item::Item<'a>,
         next: u32,
@@ -189,7 +145,6 @@ impl<'a> ItemRecords<'a> {
         ))
     }
 
-    /// The item's scope.
     pub(in crate::writer::generate::design) fn scope(&self) -> u32 {
         match &self.kind {
             ItemKind::Extrude { records, .. } => records.scope.record,
@@ -197,7 +152,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The number of `Sketch` items before the item in the timeline.
     pub(in crate::writer::generate::design) fn after(&self) -> usize {
         match &self.kind {
             ItemKind::Extrude { plan, .. } => plan.after,
@@ -205,7 +159,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The position of the profile's sketch in [`Context::sketches`].
     pub(in crate::writer::generate::design) fn sketch(&self) -> usize {
         match &self.kind {
             ItemKind::Extrude { plan, .. } => plan.sketch,
@@ -213,7 +166,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The feature-family name of the item.
     pub(in crate::writer::generate::design) fn family(&self) -> &'static str {
         match &self.kind {
             ItemKind::Extrude { .. } => extrude::FAMILY,
@@ -221,7 +173,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The timeline-context counter of the item's family.
     pub(in crate::writer::generate::design) fn counter(&self) -> &'static str {
         match &self.kind {
             ItemKind::Extrude { .. } => extrude::COUNTER,
@@ -229,7 +180,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The members the owner collection lists for the item, in its order.
     pub(in crate::writer::generate::design) fn owners(&self) -> Vec<u32> {
         match &self.kind {
             ItemKind::Extrude { records, .. } => records.owners(),
@@ -245,7 +195,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The parameter records the item owns.
     fn parameters(&self) -> Vec<u32> {
         match &self.kind {
             ItemKind::Extrude { records, .. } => records.parameters(),
@@ -253,8 +202,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The input and dependent entries of the dependency table for the
-    /// item, whose profile lies on the `Sketch` scope `profile`.
     pub(in crate::writer::generate::design) fn dependencies(
         &self,
         component: u32,
@@ -269,8 +216,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The base types of the item's records that the other ancestor lists
-    /// leave out.
     fn ancestors(&self) -> &'static [TypeRow] {
         match &self.kind {
             ItemKind::Extrude { .. } => &super::types::EXTRUDE_ANCESTORS,
@@ -278,7 +223,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// The feature the item writes.
     fn feature(&self) -> &'a FeatureId {
         match &self.kind {
             ItemKind::Extrude { plan, .. } => plan.feature,
@@ -286,7 +230,6 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    /// Every record of the item. A failure names the item.
     fn write(&self, ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), RecordFailure> {
         let mut written = || {
             #[cfg(test)]
@@ -319,8 +262,6 @@ impl<'a> ItemRecords<'a> {
         })
     }
 
-    /// The values the writer chooses where the specification leaves the
-    /// rule open.
     fn losses(&self, ctx: &Context<'_>) -> Vec<LossNote> {
         match &self.kind {
             ItemKind::Extrude { plan, records } => {
@@ -333,28 +274,18 @@ impl<'a> ItemRecords<'a> {
     }
 }
 
-/// The record indices of one design and the type row of each record.
 pub(super) struct Roster<'a> {
     pub(super) bodies: Vec<BodyIndices>,
     pub(super) parameters: Vec<u32>,
-    /// The records of the `Sketch` items, after the user parameters.
     pub(super) sketches: SketchRoster,
-    /// The records of the `WorkPlane` items, in timeline order.
     pub(super) planes: Vec<PlaneRecords>,
-    /// The geometry items before the timeline marker, each with its state,
-    /// in timeline order.
     pub(super) items: Vec<ItemRecords<'a>>,
-    /// The geometry items after the timeline marker, in timeline order.
     pub(super) rolled: Vec<ItemRecords<'a>>,
-    /// The value of the persistent-identity counter after every item.
     pub(super) next_identity: u64,
-    /// Whether the timeline holds a `Base Feature` item: the design has a
-    /// result body and no geometry item in its place.
     pub(super) base_feature: bool,
     rows: Vec<(u32, TypeRow)>,
 }
 
-/// The one-body roster row of record `index`.
 fn row_of(index: u32) -> Result<TypeRow, CodecError> {
     rows::ONE_BODY
         .iter()
@@ -363,8 +294,6 @@ fn row_of(index: u32) -> Result<TypeRow, CodecError> {
         .ok_or_else(|| CodecError::malformed(format_args!("roster row {index}")))
 }
 
-/// The records being allocated in timeline order, with the persistent
-/// identity of the next item.
 struct Allocation<'a, 'r> {
     next: u32,
     identity: u64,
@@ -373,12 +302,9 @@ struct Allocation<'a, 'r> {
     rolled: Vec<ItemRecords<'a>>,
 }
 
-/// A geometry item in timeline order: before the timeline marker with its
-/// state, or after it.
 type Geometry<'a> = (&'a super::item::Item<'a>, Option<ItemState>);
 
 impl<'a> Allocation<'a, '_> {
-    /// The geometry items of `geometry` after `position` `Sketch` items.
     fn items(&mut self, geometry: &[Geometry<'a>], position: usize) -> Result<(), CodecError> {
         let body_rows = [
             row_of(187)?,
@@ -420,7 +346,6 @@ impl<'a> Allocation<'a, '_> {
         Ok(())
     }
 
-    /// One `Sketch` or `WorkPlane` item's identity.
     fn one_identity(&mut self) -> Result<(), CodecError> {
         self.identity = self.identity.checked_add(1).ok_or_else(identity_overflow)?;
         Ok(())
@@ -594,7 +519,6 @@ impl<'a> Roster<'a> {
                 rolled.len()
             )));
         }
-        // The `Base Feature` takes one identity.
         let next_identity = if base_feature {
             identity.checked_add(1).ok_or_else(identity_overflow)?
         } else {
@@ -613,8 +537,6 @@ impl<'a> Roster<'a> {
         })
     }
 
-    /// The geometry items in timeline order: the items in place of the
-    /// `Base Feature`, then the items after the timeline marker.
     pub(super) fn geometry(&self) -> impl Iterator<Item = &ItemRecords<'a>> {
         self.items.iter().chain(&self.rolled)
     }
@@ -623,41 +545,31 @@ impl<'a> Roster<'a> {
         &self.rows
     }
 
-    /// Whether the roster writes record `index`.
     fn writes(&self, index: u32) -> bool {
         self.rows.iter().any(|&(at, _)| at == index)
     }
 }
 
-/// One result body as the roster writes it.
 pub(super) struct RosterBody<'a> {
     pub(super) id: &'a BodyId,
-    /// The sum of the body's face and edge counts.
     pub(super) entities: usize,
     pub(super) sheet: bool,
     pub(super) node_guid: String,
     pub(super) parameter_guid: String,
 }
 
-/// What every record writer of one design reads.
 pub(super) struct Context<'a> {
     pub(super) table: TypeTable,
     pub(super) roster: Roster<'a>,
     pub(super) values: Values,
     pub(super) bodies: Vec<RosterBody<'a>>,
-    /// The `Sketch` items, in the order of [`Roster::sketches`].
     pub(super) sketches: &'a [super::sketch::PlannedSketch<'a>],
-    /// The construction planes, in the order of [`Roster::planes`].
     pub(super) planes: &'a [super::sketch::PlannedPlane<'a>],
     pub(super) timeline_value: ContextValue,
-    /// The position in [`Self::sketches`] of the first `Sketch` item after
-    /// the timeline marker; a `WorkPlane` item before it is after the marker
-    /// too. `sketches.len()` where the marker stands after the last item.
     pub(super) marker: usize,
     pub(super) configuration_names: Option<[String; 2]>,
 }
 
-/// The timeline context value.
 pub(super) enum ContextValue {
     /// The value f3d.md §3.1 states for the design ("Records the timeline
     /// context names", "Design records of Sketch items").
@@ -668,10 +580,6 @@ pub(super) enum ContextValue {
 }
 
 impl ContextValue {
-    /// The value of a design whose parameters are named `names` and whose
-    /// timeline holds `planes`, `sketches` and the geometry `items`, or a
-    /// `Base Feature` without them, and the `rolled` items after the
-    /// timeline marker.
     pub(super) fn of<'n>(
         names: impl IntoIterator<Item = &'n str>,
         sketches: &[super::sketch::PlannedSketch<'_>],
@@ -755,7 +663,6 @@ impl ContextValue {
     }
 }
 
-/// `n` of a parameter name `d<n>`.
 fn owned_number(name: &str) -> Option<u64> {
     let number = name.strip_prefix('d')?.parse::<u64>().ok()?;
     (format!("d{number}") == name).then_some(number)
@@ -863,7 +770,6 @@ impl Context<'_> {
         self.table.class(guid)
     }
 
-    /// The class tag of the type of record `index`.
     pub(super) fn class_of(&self, index: u32) -> Result<DesignClassTag, CodecError> {
         let row = self
             .roster
@@ -875,7 +781,6 @@ impl Context<'_> {
         self.table.class(row.guid)
     }
 
-    /// Record `index` from its layout template with `binds`.
     pub(super) fn templated(
         &self,
         out: &mut DesignRecords,
@@ -888,9 +793,6 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// The parameter records whose tails name the parameter collection, in
-    /// ascending record index: the user parameters and the parameters the
-    /// timeline items own.
     pub(super) fn collected_parameters(&self) -> Vec<u32> {
         let mut parameters = self.roster.parameters.clone();
         for sketch in &self.roster.sketches.items {
@@ -906,30 +808,21 @@ impl Context<'_> {
         parameters
     }
 
-    /// The timeline item whose scope the browser node of the result body
-    /// at `body` in [`Self::bodies`] names: the scope of the geometry item
-    /// whose state makes it, else the `Base Feature` scope.
     pub(super) fn item_scope(&self, body: usize) -> u32 {
         self.built(body).map_or(SCOPE, ItemRecords::scope)
     }
 
-    /// The geometry item whose state makes the result body at `body` in
-    /// [`Self::bodies`].
     fn built(&self, body: usize) -> Option<&ItemRecords<'_>> {
         self.roster.items.iter().find(
             |item| matches!(item.place.standing, Standing::Built(state) if state.body == body),
         )
     }
 
-    /// The number of result bodies as a u32.
     pub(super) fn body_count(&self) -> Result<u32, CodecError> {
         count(self.bodies.len())
     }
 }
 
-/// The Design type table of `roster`: its records' rows and the rows with an
-/// empty entity-ID run, with the sheet row where a result body is a sheet
-/// and the ancestors of the `Sketch` records where the design writes one.
 pub(super) fn type_table(roster: &Roster, sheet: bool) -> Result<TypeTable, CodecError> {
     let mut known = rows::EMPTY_ROWS.to_vec();
     if sheet {
@@ -950,23 +843,14 @@ pub(super) fn type_table(roster: &Roster, sheet: bool) -> Result<TypeTable, Code
     TypeTable::new(roster.rows(), &known)
 }
 
-/// The records of the Design segment that store an LP-ASCII name after four
-/// zero bytes.
 pub(super) const NAMED: [u32; 13] = [0, 1, 4, 43, 44, 45, 46, 161, 177, 184, 185, 186, 191];
 
 pub(super) fn count(length: usize) -> Result<u32, CodecError> {
     u32::try_from(length).map_err(|_| CodecError::NotImplemented("Design run exceeds u32".into()))
 }
 
-/// The members of the design folder: `(path, bytes)` with the path relative
-/// to the folder.
 pub(super) type Members = Vec<(String, Vec<u8>)>;
 
-/// The Design records of `ctx` with `records`, the records the timeline
-/// writer wrote, as the design folder's members: the segments, and the
-/// history stream `smbh` and the snapshot stream `smb` of `streams` of a
-/// design with a result body; and the losses of the values the
-/// specification leaves open.
 pub(super) fn archive(
     ctx: &Context<'_>,
     mut records: DesignRecords,
@@ -1027,22 +911,13 @@ pub(super) fn archive(
     Ok((members, losses(ctx)))
 }
 
-/// The flags word of the history stream: a history partition, save-format
-/// revision 1.
 const HISTORY_FLAGS: u64 = 3;
-/// The `scale` word of the history stream of a Base Feature design.
 const HISTORY_SCALE: f64 = 40.0;
-/// The bytes of the configuration table and of the configuration rule set
-/// of a design with no configuration.
 const EMPTY_CONFIGURATION: &[u8] = b"{}";
-/// The empty directory of the document's images.
 pub(super) const IMAGES: &str = "Images.BlobParts/";
 
-/// The reason of the note that charges the record-timestamp tables.
 pub(super) const FIXED_CLOCK: &str = "writes fixed-clock (2026-01-01 UTC) authoring timestamps in the record-timestamp tables: the document records no authoring clock";
 
-/// The values this writer chooses where the specification leaves the rule
-/// open.
 fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
     let mut notes = Vec::new();
     if ctx.roster.base_feature {

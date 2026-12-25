@@ -15,7 +15,6 @@ use crate::validate::design::fixture::{after, assert_finding, design_findings, d
 const PART: &str = "test:design:definition#part";
 const EVALUATION: &str = "test:design:evaluation#after-extrude";
 
-/// The fixture document, whose fillet places occurrence `bolt` of the part.
 fn placed() -> CadIr {
     let mut ir = document();
     let bolt: OccurrenceId = id("occurrence", "bolt");
@@ -46,7 +45,6 @@ fn bolt_path() -> OccurrencePath {
     }])
 }
 
-/// Whether a finding on `entity` holds `fragment`.
 fn reports(ir: &CadIr, entity: &str, fragment: &str) -> bool {
     design_findings(ir)
         .iter()

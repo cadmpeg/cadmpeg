@@ -16,7 +16,6 @@ use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 
 const ESCAPED_FOLDER: &str = "Fusion Asset: 100%[Active]";
 
-/// The generated Design records, in a stream of `folder`.
 fn design_native_in(folder: &str) -> F3dNative {
     let generated = crate::manifest::GENERATED_DESIGN_ASSET_FOLDER;
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());

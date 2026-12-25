@@ -11,8 +11,6 @@ const STREAM: &str = "f3d:test/Design1/BulkStream.dat";
 const CONVERSION: u32 = 10;
 const MADE: &str = "Steel (mm) (Convert)";
 
-/// A selection record, with its paired header, and the recipe `recipe` that it
-/// names.
 fn select(bytes: &mut Vec<u8>, index: u32, version: u32, recipe: &[u8]) {
     indexed_header(bytes, *b"000", index);
     bytes.extend(vec![0; if version == 2 { 10 } else { 11 }]);
@@ -23,7 +21,6 @@ fn select(bytes: &mut Vec<u8>, index: u32, version: u32, recipe: &[u8]) {
     bytes.extend_from_slice(recipe);
 }
 
-/// The settings record of a later feature, whose slot 0 names `conversion`.
 fn settings(conversion: u32, rule: u32) -> DesignSheetMetalSettings {
     json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-sheet-metal-settings#300"),
@@ -44,8 +41,6 @@ fn made(index: u32, name: &'static str) -> Rule {
     }
 }
 
-/// The operation of a conversion whose face groups and point pick select by
-/// `recipes`, in a design with `conversions` conversions and `rules`.
 fn converted(
     recipes: [&[u8]; 3],
     selection_version: u32,

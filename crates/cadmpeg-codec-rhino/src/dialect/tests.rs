@@ -16,7 +16,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// Every archive word with a row of its own, beside the row it must reach.
 const ENUMERATED: &[(u64, &str)] = &[
     (1, "rhino:archive-1"),
     (2, "rhino:archive-2"),
@@ -30,10 +29,6 @@ const ENUMERATED: &[(u64, &str)] = &[
     (90, "rhino:archive-90"),
 ];
 
-/// Archive words the registry enumerates no row for.
-///
-/// 51 and 61 are the near-miss cases: the discriminant is exact equality, so a
-/// word one away from a declared one is not that row with extras.
 const OUTSIDE: &[u64] = &[6, 7, 40, 49, 51, 61, 71, 81, 89, 91, 100, u64::MAX];
 
 fn classify_word(word: u64) -> cadmpeg_core::dialect::DialectMatch {
@@ -73,9 +68,6 @@ fn the_totality_row_absorbs_every_word_the_registry_omits() {
 
 #[test]
 fn the_totality_row_records_no_substituted_declared_strategy() {
-    // The residual row is admitted, not refused: words 2 through 90 are one
-    // chunked grammar, so a word no row claims still selects a scan. The parser
-    // retains that word and does not substitute any declared row.
     for word in [49, 51] {
         let matched = classify_word(word);
         assert_eq!(
@@ -129,7 +121,6 @@ fn the_writer_stamp_is_declared_when_the_run_read_it_and_omitted_when_it_did_not
         .declared()
         .contains_key(DECLARED_OPENNURBS_WRITER_VERSION));
 
-    // The stamp is evidence, never an admission discriminant.
     assert_eq!(stamped.admission(), unstamped.admission());
     assert_eq!(stamped.dialect(), unstamped.dialect());
 }

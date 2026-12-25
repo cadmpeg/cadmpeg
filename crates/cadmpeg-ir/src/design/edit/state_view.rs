@@ -41,7 +41,6 @@ pub struct ResolvedStateView<'a> {
 pub type ResolvedState = ResolvedStateView<'static>;
 
 impl<'a> ResolvedStateView<'a> {
-    /// `state` with `records` in place of its own.
     fn new(
         ir: &CadIr,
         scope: &ProductDefinitionId,

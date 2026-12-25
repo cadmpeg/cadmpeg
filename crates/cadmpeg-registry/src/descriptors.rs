@@ -55,7 +55,6 @@ pub struct NativeDescriptor {
 }
 
 impl NativeDescriptor {
-    /// Stable native format identifier.
     pub(crate) const fn id(&self) -> FormatId {
         self.id
     }
@@ -76,7 +75,6 @@ impl NativeDescriptor {
     }
 }
 
-/// Whether a compiled input is neutral CADIR or has a native decoder.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FormatKind {
     Neutral {
@@ -109,7 +107,6 @@ pub(crate) enum FormatKind {
     Native(NativeDescriptor),
 }
 
-/// Delivery form of a writable format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputPhysics {
     /// Text output.
@@ -143,26 +140,21 @@ impl OutputPhysics {
     }
 }
 
-/// Facts that exist together only when a format is writable.
 #[derive(Debug)]
 pub(crate) struct OutputDescriptor {
     pub(crate) extensions: &'static [&'static str],
-    /// The dialect that an output extension names, for the extensions that
-    /// name one.
     pub(crate) extension_dialects:
         &'static [(&'static str, cadmpeg_core::dialect::StaticDialectId)],
     pub(crate) physics: OutputPhysics,
     pub(crate) encoder: EncoderConstructor,
 }
 
-/// One compiled format and all registration facts owned by the registry.
 #[derive(Debug)]
 pub(crate) struct FormatDescriptor {
     pub(crate) kind: FormatKind,
 }
 
 impl FormatDescriptor {
-    /// Stable format identifier.
     pub(crate) const fn id(&self) -> FormatId {
         match &self.kind {
             FormatKind::Neutral { id, .. } => *id,
@@ -193,7 +185,6 @@ impl FormatDescriptor {
         }
     }
 
-    /// Recognized lowercase filename extensions.
     pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         match &self.kind {
             FormatKind::Neutral {
@@ -623,8 +614,6 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
 ];
 
 impl Format {
-    /// The compiled descriptor pair behind a writable format. Total: every
-    /// variant names its statics, so no lookup can miss.
     pub(crate) fn descriptor(self) -> (&'static FormatDescriptor, &'static OutputDescriptor) {
         match self {
             Self::Cadir => (&CADIR, &CADIR_OUTPUT),

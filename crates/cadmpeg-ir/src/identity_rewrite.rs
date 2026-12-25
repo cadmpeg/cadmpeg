@@ -60,8 +60,6 @@ macro_rules! rewrite_scalar {
     };
 }
 
-// Full-fidelity references use string wire fields, but their owner declares
-// identity semantics. Ordinary display/source text remains ordinary text.
 macro_rules! rewrite_record_field {
     (literal, $value:expr, $ctx:expr, $map:expr) => {
         Ok::<_, cadmpeg_core::CodecError>($value)

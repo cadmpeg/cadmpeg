@@ -10,7 +10,6 @@ use super::super::fixture::{apart, design_findings, document};
 use crate::document::CadIr;
 use crate::report::Severity;
 
-/// A native pick of edge `edge` of the cube, told apart by `key`.
 fn edge_pick(ir: &CadIr, key: usize, edge: usize) -> Value {
     json!({
         "target": {"kind": "native", "value": {}},
@@ -19,7 +18,6 @@ fn edge_pick(ir: &CadIr, key: usize, edge: usize) -> Value {
     })
 }
 
-/// The fixture with its extrude a frame folded along four cube edges.
 fn folded(edges: [usize; 4]) -> CadIr {
     let mut ir = document();
     let picks: Vec<Value> = edges
@@ -43,7 +41,6 @@ fn folded(edges: [usize; 4]) -> CadIr {
     ir
 }
 
-/// The edges at one corner of the cube: the first two bound one face.
 fn corner(ir: &CadIr) -> (usize, usize, usize) {
     let vertex = ir.geometry.edges[0].start().unwrap();
     let at: Vec<usize> = ir

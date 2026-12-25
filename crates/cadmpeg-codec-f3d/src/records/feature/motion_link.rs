@@ -3,9 +3,7 @@
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use serde::{Deserialize, Serialize};
 
-/// The freedom code of a rotation about the connector z axis.
 pub(crate) const ROTATE_Z: u32 = 2;
-/// The freedom code of a translation along the connector z axis.
 pub(crate) const SLIDE_Z: u32 = 8;
 const MM_PER_CM: f64 = 10.0;
 pub(crate) const SCOPE_TYPE: &str = "29098FE8-08FC-4FD8-9D31-42CF164F73EB";
@@ -24,7 +22,6 @@ pub(crate) struct DesignLinkedMotions {
     pub(crate) reversed: bool,
 }
 
-/// The ratio of two linked motions, negative where they have opposite senses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LinkedRatio {
     /// The rotation of the second joint per rotation of the first.
@@ -35,7 +32,6 @@ pub(crate) enum LinkedRatio {
 }
 
 impl DesignLinkedMotions {
-    /// `None` for two translations.
     pub(crate) fn ratio(&self) -> Option<LinkedRatio> {
         let [first, second] = self.values.map(PositiveReal::get);
         let signed = |ratio: f64| {

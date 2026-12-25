@@ -17,9 +17,6 @@ use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
 use crate::process::tests::root_fixtures::processes;
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
-/// The places of the schema that hold a `native_ref`: a type, and its
-/// property whose value states the key. A place that the schema gains joins
-/// its walk, the fixture [`model`], [`design`], or [`process`], and this list.
 const PLACES: [(&str, &str); 31] = [
     ("Datum", "link"),
     ("Design", "arrangements"),
@@ -54,7 +51,6 @@ const PLACES: [(&str, &str); 31] = [
     ("Step", "value"),
 ];
 
-/// The native record that the fixtures name at a place.
 fn target(owner: &str, property: &str) -> Identity {
     Identity::new(format!("test:native:record#{owner}.{property}")).unwrap()
 }
@@ -72,8 +68,6 @@ fn states_native_ref(schema: &serde_json::Value) -> bool {
     }
 }
 
-/// Adds to `places` each reference in `schema`, a part of the type `owner`
-/// under its property `property`, to one of the types `holders`.
 fn add_places<'a>(
     schema: &'a serde_json::Value,
     (owner, property): (&'a str, &'a str),
@@ -133,7 +127,6 @@ macro_rules! name_targets {
     )*};
 }
 
-/// A model with a record in each arena whose records hold a `native_ref`.
 fn model() -> Model {
     let mut model = Model::default();
     model.pmi.push(
@@ -207,8 +200,6 @@ fn model() -> Model {
     model
 }
 
-/// The design fixture with a `native_ref` at each place, those of a feature
-/// definition in a feature and in an override.
 fn design() -> Design {
     let mut design = designs().remove(1);
     name_targets!(design, "Design";
@@ -282,8 +273,6 @@ fn design() -> Design {
     design
 }
 
-/// The process fixture with a `native_ref` at each place, those of a function
-/// step in a folder and in a group.
 fn process() -> Process {
     let mut process = processes().remove(1);
     name_targets!(process, "Process"; setups, operations, tools, presets, programs);
@@ -306,8 +295,6 @@ fn process() -> Process {
     process
 }
 
-/// The walks of a document find what the walk of a record finds in the
-/// serialization, for a document that fills each place of the schema.
 #[test]
 fn the_walks_find_each_native_ref_of_a_document() {
     let (model, design, process) = (model(), design(), process());

@@ -99,7 +99,6 @@ mod tests {
     use super::{mean_chart_point, ShellVolume};
     use crate::math::{Point2, Point3};
 
-    /// The square of side 2 about the origin, counterclockwise seen from +z.
     fn square() -> Vec<Point3> {
         [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
             .map(|[x, y]| Point3::new(x, y, 0.0))
@@ -111,8 +110,6 @@ mod tests {
         ring
     }
 
-    /// The volume between two faces on the ring of [`square`] whose inside
-    /// points lie at `top` and `bottom` above the square.
     fn between(top: Option<f64>, bottom: Option<f64>) -> f64 {
         let above = |height: Option<f64>| height.map(|z| Point3::new(0.0, 0.0, z));
         let mut volume = ShellVolume::default();
@@ -123,7 +120,6 @@ mod tests {
 
     #[test]
     fn two_faces_on_one_ring_enclose_the_space_between_their_inside_points() {
-        // Two pyramids of base 4 and height 3.
         assert!((between(Some(3.0), Some(-3.0)) - 8.0).abs() < 1.0e-12);
         assert!((between(Some(-3.0), Some(3.0)) + 8.0).abs() < 1.0e-12);
     }
@@ -158,7 +154,6 @@ mod tests {
 
     #[test]
     fn a_hole_ring_takes_its_area_from_the_face() {
-        // A pyramid of base 4 and height 3 less one of base 1, on one apex.
         let hole = turned(square())
             .into_iter()
             .map(|point| Point3::new(point.x / 2.0, point.y / 2.0, 0.0))

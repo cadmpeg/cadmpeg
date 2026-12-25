@@ -4,7 +4,6 @@ use super::lead;
 use crate::test_support::carchive::named_feature_object;
 use crate::test_support::carchive::read_with;
 
-/// `zeros` zero bytes, u32 `1`, four zero bytes, the fixed bytes and the tail record of a block.
 fn head(zeros: usize) -> Vec<u8> {
     let object = named_feature_object(false, false);
     let tail = object

@@ -23,8 +23,6 @@ const REFERENCE: Vector3 = Vector3 {
     y: 0.0,
     z: 0.0,
 };
-/// Bound on the distance between a point and the same point of the unsigned
-/// surface.
 const SAME_POINT: f64 = 1.0e-12;
 
 fn cone(axis: Vector3, ratio: f64, half_angle: f64) -> SolvedSurfaceGeometry {

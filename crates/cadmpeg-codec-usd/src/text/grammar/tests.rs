@@ -167,7 +167,6 @@ fn asset_paths_of_each_delimiter_parse() {
 
 #[test]
 fn tuples_lists_and_empty_lists_parse() {
-    // A list of numbers or of tuples of numbers is held flat.
     assert_eq!(
         default_value("float3[] a = [(1, 2, 3), (4, 5, 6,)]"),
         Value::Packed(Packed {
@@ -219,7 +218,6 @@ fn a_packed_list_keeps_reals_matrices_and_negative_zero() {
             width: 4,
         })
     );
-    // A list with an item that is not a number is not packed.
     assert_eq!(
         default_value("float[] a = [1, \"b\"]"),
         Value::List(vec![

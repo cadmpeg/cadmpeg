@@ -12,16 +12,12 @@ use super::dressup::{ReadOffsetJoin, ReadOffsetMode};
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
 
-/// A `Part::Mirroring`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadMirror {
     pub(super) source: ReadSelection,
-    /// The bodies of the current model the source holds. Distinct, and empty
-    /// where they are not read.
     pub(super) resolved: Vec<BodyId>,
     pub(super) origin: FinitePoint3,
     pub(super) normal: UnitVector3,
-    /// The `MirrorPlane` selection, where it links an object.
     pub(super) plane: Option<ReadSelection>,
 }
 
@@ -60,7 +56,6 @@ pub(super) enum ReadFactors {
     PerAxis([NonZeroReal; 3]),
 }
 
-/// A `Part::Scale`, about the model origin.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadScale {
     pub(super) base: ReadSelection,
@@ -92,7 +87,6 @@ pub(super) fn read_scale(
     }))
 }
 
-/// What an offset moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetExtent {
     /// The faces of a shape.
@@ -101,7 +95,6 @@ pub(super) enum ReadOffsetExtent {
     Planar,
 }
 
-/// A `Part::Offset` or a `Part::Offset2D`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadOffset {
     pub(super) source: ReadSelection,
@@ -110,7 +103,6 @@ pub(crate) struct ReadOffset {
     pub(super) join: ReadOffsetJoin,
     pub(super) intersection: Option<bool>,
     pub(super) self_intersection: Option<bool>,
-    /// The gap between the source and its offset is filled.
     pub(super) fill: Option<bool>,
     pub(super) extent: ReadOffsetExtent,
 }

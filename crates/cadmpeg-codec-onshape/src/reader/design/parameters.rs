@@ -27,9 +27,6 @@ use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The design parameter of each quantity of `parameters` and of the
-/// features, in the scope `scope`, and the ids of those whose expression
-/// stays source text.
 pub(super) fn project(
     parameters: &[Parameter],
     scope: &ProductDefinitionId,
@@ -79,16 +76,10 @@ pub(super) fn project(
     (projected, texts)
 }
 
-/// Whether a feature assigns `parameter` as a variable of the scope.
 fn assigned(parameter: &Parameter) -> bool {
     parameter.owner.is_none() && parameter.row.timeline.is_some()
 }
 
-/// The place of each parameter in its owner's list, or in the scope's.
-///
-/// The captured variable table is the list of the scope's variables. It also
-/// holds the variables that features assign, so such a variable takes its row
-/// there. Without a table the assignments are the list, in feature order.
 fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
     let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
     for source in sources.features.iter().filter(|source| {
@@ -103,14 +94,12 @@ fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usiz
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        // The table has one row for a name that two features assign.
         (uses.get(parameter.name.as_str()) == Some(&1))
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()
     }
 }
 
-/// The variable an assignment states whose value the reader does not admit.
 fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Parameter> {
     if source.kind() != Some("assignVariable")
         || super::super::suppression(source.record) != Ok(false)
@@ -152,8 +141,6 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
     })
 }
 
-/// The design parameter of `parameter`, whose expression names variables that
-/// `resolve` gives.
 pub(super) fn project_one<'a>(
     parameter: &Parameter,
     position: Option<usize>,
@@ -341,8 +328,6 @@ fn variables<'a>(
     (bindings, barriers)
 }
 
-/// The unit every literal of `tree` states, where its literals state one
-/// unit.
 fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
     fn literals<'n>(node: &'n Node<ParameterRef>, units: &mut Vec<&'n Unit>) {
         match node {
@@ -369,8 +354,6 @@ fn reference(id: &ParameterId) -> ParameterRef {
     }
 }
 
-/// The source text `text` of `parameter`, with each variable it reads a
-/// reference.
 fn source<'a>(
     parameter: &Parameter,
     text: &str,
@@ -385,8 +368,6 @@ fn source<'a>(
     )
 }
 
-/// The tree of a quantity of the kind of `expected`, whose variables have the
-/// kinds that `resolve` gives.
 fn neutral<'a>(
     text: &str,
     expected: expression::Dimension,
