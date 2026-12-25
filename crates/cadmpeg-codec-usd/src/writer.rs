@@ -31,7 +31,6 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
