@@ -14,6 +14,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, snap_to_domain};
+use cadmpeg_ir::geometry::analytic::ParabolaCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -2928,6 +2929,15 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
         SolvedCurveGeometry::Transformed(placed) => is_parabola(placed.basis()),
         _ => false,
     }
+}
+
+/// The OCCT parameters `u = 2ft` of the neutral `range` of `parabola`, whose
+/// focal distance is `f`. [`normalize_occt_curve_range`] is the inverse.
+pub(crate) fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
+    let focal_distance = parabola.focal_distance().get();
+    let [start, end] =
+        range.map(|t| cadmpeg_ir::math::product_quotient([2.0, focal_distance, t], []));
+    Some([start?.get(), end?.get()])
 }
 
 pub(crate) fn normalize_occt_curve_range(
