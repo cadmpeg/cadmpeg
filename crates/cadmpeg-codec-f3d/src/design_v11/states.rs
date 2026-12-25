@@ -144,7 +144,7 @@ use crate::records::feature::scope::DesignScopeTailFlags;
 
 use super::records::Records;
 use super::Walk as Inputs;
-use crate::ids::document_prefix;
+use crate::ids::{document_prefix, history_prefix};
 
 #[cfg(test)]
 mod tests;
@@ -697,18 +697,6 @@ pub(crate) fn project(
 ) -> Result<Projection, CodecError> {
     let prepared = prepare_projection(ctx, token, ir, records, walk, scope, tails)?;
     commit_projection(ctx, ir, scope, prepared, losses)
-}
-
-/// The identity prefix of the records of the document whose stored
-/// histories the scope of `definition` reads: the archive member's own
-/// prefix where `definition` is that member's `File` definition, which is a
-/// record of the document that places the member, and else the document of
-/// `definition`.
-fn history_prefix(definition: &str) -> String {
-    match crate::ids::member_definition_key(definition) {
-        Some(key) => format!("{key}@"),
-        None => document_prefix(definition).to_owned(),
-    }
 }
 
 /// The state `state` of history `history` after a timeline item, and the

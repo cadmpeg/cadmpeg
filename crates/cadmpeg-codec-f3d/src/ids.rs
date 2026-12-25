@@ -257,6 +257,18 @@ pub(crate) fn document_prefix(stream: &str) -> &str {
         .map_or("", |(key, _)| &local[..=key.len()])
 }
 
+/// The identity prefix of the records of the document whose stored
+/// histories the scope of `definition` reads: the archive member's own
+/// prefix where `definition` is that member's `File` definition, which is a
+/// record of the document that places the member, and else the document of
+/// `definition`.
+pub(crate) fn history_prefix(definition: &str) -> String {
+    match member_definition_key(definition) {
+        Some(key) => format!("{key}@"),
+        None => document_prefix(definition).to_owned(),
+    }
+}
+
 /// The folder of the flat-pattern asset, which stores a Design segment of its
 /// own beside the Design asset.
 pub(crate) const FLAT_PATTERN_FOLDER: &str = "FlatPatternAssetSubType/";
