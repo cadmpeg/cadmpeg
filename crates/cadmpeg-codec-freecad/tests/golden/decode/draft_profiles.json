@@ -375,11 +375,20 @@
                   "at": {
                     "kind": "current"
                   },
-                  "native": [
-                    "fcstd:native:property#OnClockwise:Base"
-                  ],
                   "picks": {
-                    "kind": "unread"
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch_loop_region",
+                          "value": {
+                            "holes": [],
+                            "outer": 0,
+                            "sketch": "fcstd:design:sketch#Wire"
+                          }
+                        }
+                      }
+                    ]
                   }
                 },
                 "source_settings": {},
@@ -897,206 +906,13 @@
         {
           "definition": {
             "operation": {
-              "kind": "native",
-              "value": {
-                "kind": "fcstd:Part::FeaturePython",
-                "native_options": {
-                  "fcstd:AttacherEngine": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0
-                    }
-                  },
-                  "fcstd:AttacherType": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "Attacher::AttachEngine3D"
-                    }
-                  },
-                  "fcstd:AttachmentSupport": {
-                    "kind": "list",
-                    "value": []
-                  },
-                  "fcstd:Base": {
-                    "kind": "list",
-                    "value": []
-                  },
-                  "fcstd:ChamferSize": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0.0
-                    }
-                  },
-                  "fcstd:Closed": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": true
-                    }
-                  },
-                  "fcstd:End": {
-                    "kind": "vector",
-                    "value": {
-                      "x": 129.98483706493448,
-                      "y": 10.828636092524953,
-                      "z": -0.2140364166614619
-                    }
-                  },
-                  "fcstd:FilletRadius": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "literal",
-                      "value": 2.0
-                    }
-                  },
-                  "fcstd:Label": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "Wire"
-                    }
-                  },
-                  "fcstd:Label2": {
-                    "kind": "blank",
-                    "value": ""
-                  },
-                  "fcstd:Length": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "parameter",
-                      "value": "fcstd:design:parameter#Wire:Length"
-                    }
-                  },
-                  "fcstd:MakeFace": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": true
-                    }
-                  },
-                  "fcstd:MapMode": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0
-                    }
-                  },
-                  "fcstd:MapPathParameter": {
-                    "kind": "real",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0.0
-                    }
-                  },
-                  "fcstd:MapReversed": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": false
-                    }
-                  },
-                  "fcstd:Proxy.class": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "Wire"
-                    }
-                  },
-                  "fcstd:Proxy.module": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "draftobjects.wire"
-                    }
-                  },
-                  "fcstd:Start": {
-                    "kind": "vector",
-                    "value": {
-                      "x": 120.0,
-                      "y": 5.0,
-                      "z": 3.0
-                    }
-                  },
-                  "fcstd:Subdivisions": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0
-                    }
-                  },
-                  "fcstd:Tool": {
-                    "kind": "list",
-                    "value": []
-                  },
-                  "fcstd:Visibility": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": true
-                    }
-                  }
-                },
-                "source_settings": {}
-              }
+              "kind": "sketch",
+              "value": "fcstd:design:sketch#Wire"
             }
           },
           "id": "fcstd:design:feature#Wire",
           "name": "Wire",
-          "native_ref": "fcstd:native:object#Wire",
-          "placement": {
-            "after": [
-              {
-                "kind": "fixed",
-                "value": [
-                  [
-                    0.8320697554112066,
-                    -0.4340488298882199,
-                    0.34534263478841104,
-                    120.0
-                  ],
-                  [
-                    0.4857196743770794,
-                    0.8708228887778513,
-                    -0.07578848397759398,
-                    5.0
-                  ],
-                  [
-                    -0.26783636805512184,
-                    0.23080101744417247,
-                    0.9354114443889257,
-                    3.0
-                  ]
-                ]
-              }
-            ],
-            "inputs": [],
-            "resolved": {
-              "origin": {
-                "x": 120.0,
-                "y": 5.0,
-                "z": 3.0
-              },
-              "x_axis": {
-                "x": 0.8320697554112066,
-                "y": 0.4857196743770794,
-                "z": -0.26783636805512184
-              },
-              "y_axis": {
-                "x": -0.4340488298882199,
-                "y": 0.8708228887778513,
-                "z": 0.23080101744417247
-              },
-              "z_axis": {
-                "x": 0.34534263478841104,
-                "y": -0.07578848397759398,
-                "z": 0.9354114443889257
-              }
-            },
-            "resolved_in": {}
-          }
+          "native_ref": "fcstd:native:object#Wire"
         }
       ],
       "names": [
@@ -6129,21 +5945,6 @@
               "native_ref": "fcstd:native:object#Turned",
               "poses": [],
               "status": "current"
-            },
-            {
-              "at": {
-                "kind": "after",
-                "value": {
-                  "kind": "feature",
-                  "value": "fcstd:design:feature#Wire"
-                }
-              },
-              "bodies": [
-                "fcstd:model:body#Wire:Shape:Wire.Shape.brp:18%40location1"
-              ],
-              "native_ref": "fcstd:native:object#Wire",
-              "poses": [],
-              "status": "current"
             }
           ],
           "definition": "fcstd:model:product_definition#document:root",
@@ -6157,7 +5958,8 @@
             "fcstd:model:body#Rectangle001:Shape:Rectangle001.Shape.brp:18%40location1",
             "fcstd:model:body#Rectangle002:Shape:Rectangle002.Shape.brp:10%40location1",
             "fcstd:model:body#Rectangle:Shape:Rectangle.Shape.brp:10%40location1",
-            "fcstd:model:body#ShapeString:Shape:ShapeString.Shape.brp:11%40location1"
+            "fcstd:model:body#ShapeString:Shape:ShapeString.Shape.brp:11%40location1",
+            "fcstd:model:body#Wire:Shape:Wire.Shape.brp:18%40location1"
           ]
         }
       ],
@@ -6803,6 +6605,194 @@
           "native_options": {},
           "roles": [],
           "sketch": "fcstd:design:sketch#ShapeString",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 5.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 2.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "arc",
+              "value": {
+                "center": {
+                  "u": 2.000000000000001,
+                  "v": 5.0
+                },
+                "end": 3.141592653589793,
+                "radius": 2.0000000000000004,
+                "start": 1.5707963267948972
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 10.0,
+                  "v": 7.0
+                },
+                "start": {
+                  "u": 2.0,
+                  "v": 7.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "arc",
+              "value": {
+                "center": {
+                  "u": 10.0,
+                  "v": 5.000000000000001
+                },
+                "end": 1.5707963267948966,
+                "radius": 1.9999999999999998,
+                "start": -4.440892098500626e-16
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-3",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 12.0,
+                  "v": 2.0
+                },
+                "start": {
+                  "u": 12.0,
+                  "v": 5.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-4",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "arc",
+              "value": {
+                "center": {
+                  "u": 10.000000000000002,
+                  "v": 1.9999999999999987
+                },
+                "end": 8.9e-16,
+                "radius": 1.9999999999999982,
+                "start": -1.570796326794897
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-5",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 2.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 10.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-6",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "arc",
+              "value": {
+                "center": {
+                  "u": 2.000000000000001,
+                  "v": 2.000000000000001
+                },
+                "end": -1.570796326794897,
+                "radius": 2.000000000000001,
+                "start": -3.141592653589793
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Wire:outline-7",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Wire",
           "source_settings": {}
         }
       ],
@@ -7885,6 +7875,221 @@
             "resolved": {
               "origin": {
                 "x": 160.0,
+                "y": 5.0,
+                "z": 3.0
+              },
+              "x_axis": {
+                "x": 0.8320697554112066,
+                "y": 0.4857196743770794,
+                "z": -0.26783636805512184
+              },
+              "y_axis": {
+                "x": -0.4340488298882199,
+                "y": 0.8708228887778513,
+                "z": 0.23080101744417247
+              },
+              "z_axis": {
+                "x": 0.34534263478841104,
+                "y": -0.07578848397759398,
+                "z": 0.9354114443889257
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        },
+        {
+          "id": "fcstd:design:sketch#Wire",
+          "loops": [
+            {
+              "kind": "boundary",
+              "value": [
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-0",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-1",
+                  "reversed": true
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-2",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-3",
+                  "reversed": true
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-4",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-5",
+                  "reversed": true
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-6",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Wire:outline-7",
+                  "reversed": true
+                }
+              ]
+            }
+          ],
+          "native_options": {
+            "fcstd:AttacherEngine": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:AttacherType": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Attacher::AttachEngine3D"
+              }
+            },
+            "fcstd:AttachmentSupport": {
+              "kind": "list",
+              "value": []
+            },
+            "fcstd:Base": {
+              "kind": "list",
+              "value": []
+            },
+            "fcstd:ChamferSize": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Closed": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:End": {
+              "kind": "vector",
+              "value": {
+                "x": 129.98483706493448,
+                "y": 10.828636092524953,
+                "z": -0.2140364166614619
+              }
+            },
+            "fcstd:FilletRadius": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "fcstd:Label": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Wire"
+              }
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:Length": {
+              "kind": "length",
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Wire:Length"
+              }
+            },
+            "fcstd:MakeFace": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:MapMode": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:MapPathParameter": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:MapReversed": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Proxy.class": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Wire"
+              }
+            },
+            "fcstd:Proxy.module": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "draftobjects.wire"
+              }
+            },
+            "fcstd:Start": {
+              "kind": "vector",
+              "value": {
+                "x": 120.0,
+                "y": 5.0,
+                "z": 3.0
+              }
+            },
+            "fcstd:Subdivisions": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:Tool": {
+              "kind": "list",
+              "value": []
+            },
+            "fcstd:Visibility": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          },
+          "native_ref": "fcstd:native:object#Wire",
+          "owner": "fcstd:design:feature#Wire",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 120.0,
                 "y": 5.0,
                 "z": 3.0
               },
@@ -30067,24 +30272,6 @@
             "namespace": "fcstd"
           }
         },
-        "message": "FCStd design object \"fcstd:native:object#Wire\" operation Part::FeaturePython is retained natively but has no neutral semantics",
-        "provenance": {
-          "format": "fcstd",
-          "offset": 0,
-          "stream": "Document.xml",
-          "tag": "fcstd:native:object#Wire"
-        },
-        "severity": "blocking"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-kind-retained",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
         "message": "FCStd design object \"fcstd:native:object#BSpline\" operation Part::FeaturePython is retained natively but has no neutral semantics",
         "provenance": {
           "format": "fcstd",
@@ -30093,6 +30280,18 @@
           "tag": "fcstd:native:object#BSpline"
         },
         "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.draft-outline-unstated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Draft object fcstd:native:object#BSpline is the profile of a step, and its outline is not stated as a sketch: a spline of its stored shape is not used from end to end",
+        "severity": "warning"
       },
       {
         "code": {
@@ -30164,6 +30363,18 @@
           }
         },
         "message": "text fcstd:native:object#ShapeString is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.draft-outline-as-curves",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Draft object fcstd:native:object#Wire is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch",
         "severity": "warning"
       },
       {
@@ -30296,6 +30507,18 @@
           }
         },
         "message": "Feature fcstd:design:feature#Rectangle001 names output bodies fcstd:model:body#Rectangle001:Shape:Rectangle001.Shape.brp:18%40location1 that no design state identifies as its results.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#Wire names output bodies fcstd:model:body#Wire:Shape:Wire.Shape.brp:18%40location1 that no design state identifies as its results.",
         "severity": "warning"
       },
       {
