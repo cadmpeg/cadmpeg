@@ -18,6 +18,7 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_parameters::text;
 
+mod profile_outlines;
 mod withheld_sketches;
 
 pub(super) const PLANE: u8 = 4;

@@ -391,8 +391,6 @@ pub(crate) enum CatiaLossCode {
     /// Sketch splines are stated through their fit points without the curve
     /// that their unread end conditions select (DI-20).
     DesignSketchSplineConditionsUnread,
-    /// Sketch-based features take every contour of their profile sketch (DI-23).
-    DesignProfileContoursAssumed,
     /// A feature stores a `Profile` or `ExtendedProfile` field that gives no
     /// profile (DI-23).
     DesignProfileUnread,
@@ -931,7 +929,6 @@ impl CatiaLossCode {
             Self::DesignRollbackUnread => "design.rollback-unread",
             Self::DesignSketchEntitiesUnread => "design.sketch-entities-unread",
             Self::DesignSketchSplineConditionsUnread => "design.sketch-spline-conditions-unread",
-            Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignProfileUnread => "design.profile-unread",
             Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
@@ -1051,7 +1048,6 @@ impl CatiaLossCode {
             | Self::HistoryObjectListEndAssumed
             | Self::HistoryObjectListOpenerAssumed
             | Self::HistoryLegacyInlineQuantityUnread
-            | Self::DesignProfileContoursAssumed
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
             | Self::GeometryRollingConstructionReadingInferred
@@ -1429,7 +1425,6 @@ mod tests {
                 "design.rollback-unread",
                 "design.sketch-entities-unread",
                 "design.sketch-spline-conditions-unread",
-                "design.profile-contours-assumed",
                 "design.profile-unread",
                 "design.profile-identity-mismatch",
                 "design.sketch-constraints-unstated",

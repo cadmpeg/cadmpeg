@@ -143,8 +143,6 @@ pub(super) struct Open {
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
-    /// Feature records that take every contour of their profile sketch.
-    profiles: Vec<String>,
     /// Feature records whose stored `Profile` or `ExtendedProfile` field gives
     /// no profile.
     unread_profiles: Vec<String>,
@@ -156,7 +154,7 @@ pub(super) struct Open {
 }
 
 impl Open {
-    fn marks(&self) -> [usize; 18] {
+    fn marks(&self) -> [usize; 17] {
         let Self {
             unread,
             limits,
@@ -172,7 +170,6 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
-            profiles,
             unread_profiles,
             sheet_readings,
             profile_identities,
@@ -193,14 +190,13 @@ impl Open {
             unplaced.len(),
             surface_sides.len(),
             surface_readings.len(),
-            profiles.len(),
             unread_profiles.len(),
             sheet_readings.len(),
             profile_identities.len(),
         ]
     }
 
-    fn truncate(&mut self, marks: [usize; 18]) {
+    fn truncate(&mut self, marks: [usize; 17]) {
         let Self {
             unread,
             limits,
@@ -216,7 +212,6 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
-            profiles,
             unread_profiles,
             sheet_readings,
             profile_identities,
@@ -236,10 +231,9 @@ impl Open {
         unplaced.truncate(marks[11]);
         surface_sides.truncate(marks[12]);
         surface_readings.truncate(marks[13]);
-        profiles.truncate(marks[14]);
-        unread_profiles.truncate(marks[15]);
-        sheet_readings.truncate(marks[16]);
-        profile_identities.truncate(marks[17]);
+        unread_profiles.truncate(marks[14]);
+        sheet_readings.truncate(marks[15]);
+        profile_identities.truncate(marks[16]);
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
@@ -313,11 +307,6 @@ impl Open {
                 self.surface_readings,
                 CatiaLossCode::DesignSurfaceReadingAssumed,
                 "feature(s) are stated under an assumed reading of a stored mode number or of an element's role",
-            ),
-            (
-                self.profiles,
-                CatiaLossCode::DesignProfileContoursAssumed,
-                "feature(s) take their whole profile sketch; the contours of the sketch that each uses are not read",
             ),
             (
                 self.unread_profiles,
@@ -1045,12 +1034,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         if drawn.is_none() && record.fields().contains(name) {
             self.open.unread_profiles.push(record.object.id.clone());
-        }
-        if matches!(
-            &drawn,
-            Some(Drawn::Sketch(pick)) if matches!(pick.target, PickTarget::Sketch(_))
-        ) {
-            self.open.profiles.push(record.object.id.clone());
         }
         Ok(drawn)
     }
