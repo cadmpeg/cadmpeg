@@ -33,11 +33,11 @@ use crate::history::literals::{
 };
 use crate::records;
 use crate::resolved_features::hole_profile::{
-    drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
+    DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    axial_hole_profile, stated_recesses, thread_major_diameter, ProfileGeometry,
+    outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
 use crate::resolved_features::transforms::Frame;
 use crate::sole::sole;
@@ -427,7 +427,8 @@ pub(super) fn hole_profile<'a>(
             }),
         }
     };
-    if let Some(hole) = drawn_hole(profile, &length) {
+    let sizes = ProfileSizes::of(profile, &length)?;
+    if let Some(hole) = sizes.drawn_hole() {
         return Some(ProfileEvidence::Dimensions(hole));
     }
     let sketch = context
@@ -446,7 +447,7 @@ pub(super) fn hole_profile<'a>(
             _ => {}
         }
     }
-    axial_hole_profile(profile, &geometry, &length).map(ProfileEvidence::Geometry)
+    outlined_hole(&sizes, &geometry).map(ProfileEvidence::Geometry)
 }
 
 /// A hole start from `candidate`. A face whose walk stopped inside the
@@ -1270,16 +1271,19 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
 /// where several dimensions show it; its length is its other dimension, else
 /// that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
-    let mut major_diameter = None;
-    let mut length = Some(ThreadLength::Full);
-    for name in reader.dimensions() {
-        let text = &reader.record.parameters[name];
-        if strip_diameter_modifier(text).is_some() {
-            major_diameter = reader.named_size(name, &LENGTH, PositiveLength::new);
-        } else if let Some(value) = reader.named_size(name, &LENGTH, PositiveLength::new) {
-            length = Some(ThreadLength::Blind(value));
+    let (diameter, blind) = thread_dimensions(reader.record);
+    let mut major_diameter =
+        diameter.and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+    let length = match blind {
+        None => Some(ThreadLength::Full),
+        Some(name) => {
+            let value = reader.named_size(name, &LENGTH, PositiveLength::new);
+            if value.is_none() {
+                reader.unread("the length of a thread");
+            }
+            value.map(ThreadLength::Blind)
         }
-    }
+    };
     let context = reader.context;
     let faces = context.read.faces(reader.record);
     let holes = holes_on_path(context, &faces);

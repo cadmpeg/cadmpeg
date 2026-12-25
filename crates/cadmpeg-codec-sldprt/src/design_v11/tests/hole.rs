@@ -1010,6 +1010,12 @@ fn a_cosmetic_thread_states_its_diameter_and_its_length() {
         assert_eq!(thread.spec.major_diameter, Some(diameter));
         assert_eq!(thread.spec.length, Some(ThreadLength::Full));
     });
+    thread(
+        &[("D1", "0mm"), ("D2", "&lt;MOD-DIAM&gt;8")],
+        |thread, _| {
+            assert_eq!(thread.spec.length, None);
+        },
+    );
     thread(&[], |thread, _| {
         assert_eq!(thread.spec.major_diameter, None);
     });
