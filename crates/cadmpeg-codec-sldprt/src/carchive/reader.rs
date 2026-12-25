@@ -698,8 +698,6 @@ impl WalkedEntity {
     }
 }
 
-const CHAMFER_CLASS: &str = "Chamfer_c";
-
 /// One chain of the curves of a sketch (`moSketchChain_c`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchChain {
@@ -2437,20 +2435,24 @@ impl<'b> Reader<'b> {
         self.entities.get(&at).cloned().flatten()
     }
 
-    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its members are
-    /// then kept.
-    pub(crate) fn starts_fillet_list(&mut self) -> bool {
-        let [owners @ .., (_, at)] = &self.open[..] else {
-            return false;
+    /// The class of the feature that the object list being read belongs to. The mark record of the
+    /// feature writes its first list.
+    pub(crate) fn list_owner(&self) -> Option<&str> {
+        let [owners @ .., _] = &self.open[..] else {
+            return None;
         };
         let mut owners = owners.iter().rev().map(|(class, _)| &**class);
-        let owner = owners.find(|class| *class != "moPMarkRecord_c");
-        let fillet = owner.is_some_and(|class| LIST_OWNERS.contains(&class));
-        if fillet {
-            self.fillet_lists.push(WalkedList {
-                at: *at,
-                members: Vec::new(),
-            });
+        owners.find(|class| *class != "moPMarkRecord_c")
+    }
+
+    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its
+    /// members are then kept.
+    pub(crate) fn starts_fillet_list(&mut self) -> bool {
+        let fillet = self
+            .list_owner()
+            .is_some_and(|class| LIST_OWNERS.contains(&class));
+        if let (true, Some(&(_, at))) = (fillet, self.open.last()) {
+            self.note_empty_list(at);
         }
         fillet
     }
@@ -2484,6 +2486,14 @@ impl<'b> Reader<'b> {
     /// Keep the number of the contour that the component profile being read takes.
     pub(crate) fn note_contour(&mut self, contour: u32) {
         self.contours.push((self.p, contour));
+    }
+
+    /// Keep an object list at `at` of a feature whose lists are kept, with no members.
+    pub(crate) fn note_empty_list(&mut self, at: usize) {
+        self.fillet_lists.push(WalkedList {
+            at,
+            members: Vec::new(),
+        });
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
