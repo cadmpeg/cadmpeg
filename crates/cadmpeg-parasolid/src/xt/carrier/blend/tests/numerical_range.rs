@@ -321,11 +321,10 @@ fn numerical_audit_inverse_and_grid_keep_wide_finite_chart() {
                 )
                 .unwrap(),
             };
-            let t = closest_pcurve_parameter_from_seed(
+            let t = closest_pcurve_parameter_from_coarse_grid(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 &p,
                 Point2::new(0.3, 0.),
-                a,
             )
             .expect("evaluation stays within session limits")
             .unwrap();
@@ -464,17 +463,27 @@ fn closest_pcurve_helpers_preserve_session_depth_refusal() {
         )
         .expect("valid line"),
     };
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("empty root");
-    let result = closest_pcurve_parameter_from_seed(&ctx, &line, Point2::new(0.5, 0.0), 0.2);
-    let limit = result.expect_err("first evaluator frame refuses");
-    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!((limit.limit, limit.used, limit.additional), (0, 0, 1));
-    assert_eq!(ctx.resource_refusal(), Some(limit));
-    assert_eq!(
-        closest_pcurve_parameter_from_seed(&ctx, &line, Point2::new(0.5, 0.0), 0.2),
-        Err(limit)
-    );
+    for coarse in [false, true] {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 0;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("empty root");
+        let result = if coarse {
+            closest_pcurve_parameter_from_coarse_grid(&ctx, &line, Point2::new(0.5, 0.0))
+        } else {
+            closest_pcurve_parameter_from_seed(&ctx, &line, Point2::new(0.5, 0.0), 0.2)
+        };
+        let limit = result.expect_err("first evaluator frame refuses");
+        assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+        assert_eq!((limit.limit, limit.used, limit.additional), (0, 0, 1));
+        assert_eq!(ctx.resource_refusal(), Some(limit));
+        assert_eq!(
+            closest_pcurve_parameter_from_coarse_grid(&ctx, &line, Point2::new(0.5, 0.0)),
+            Err(limit)
+        );
+        assert_eq!(
+            closest_pcurve_parameter_from_seed(&ctx, &line, Point2::new(0.5, 0.0), 0.2),
+            Err(limit)
+        );
+    }
 }

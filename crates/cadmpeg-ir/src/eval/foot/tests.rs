@@ -62,17 +62,6 @@ fn a_curve_foot_is_perpendicular_to_the_tangent() {
 }
 
 #[test]
-fn a_target_whose_distance_hides_the_step_has_a_foot() {
-    for size in [1.0, 1.0e9, 1.0e200] {
-        let line = |t: f64| jet([t / size, 0.0, 0.0], [1.0 / size, 0.0, 0.0]);
-        let target = Point3::new(0.5, 1.0e200, 0.0);
-        let foot = foot_on(line, &search([FootAxis::Free]), target, 0.0);
-        assert!(foot.settled);
-        assert!((foot.parameters[0].get() / size - 0.5).abs() < 1.0e-15);
-    }
-}
-
-#[test]
 fn a_bounded_search_stops_at_the_end_of_its_interval() {
     let domain = ParameterInterval::new([0.0, 0.5]).unwrap();
     let foot = foot_on(

@@ -377,15 +377,13 @@ fn foot<const N: usize, E>(
             least.max(largest_component(partial.x, partial.y, partial.z))
         });
         let rounding = rounding_at(here.point.get(), least.min(1.0));
-        // A shorter way than this shows no change in the distance.
-        let hidden = rounding.max(f64::EPSILON * here.distance);
         let next = if way <= rounding {
             None
-        } else if way <= 2.0 * hidden * (here.distance / way) {
+        } else if way <= 2.0 * rounding * (here.distance / way) {
             if way < contracted {
                 contracted = way;
                 trial(&search.axes, target, &here, FiniteReal::ONE, step, &mut jet)?
-                    .filter(|next| next.distance <= here.distance + hidden)
+                    .filter(|next| next.distance <= here.distance + rounding)
             } else {
                 None
             }

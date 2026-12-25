@@ -14,11 +14,10 @@ use super::support_uv::parameterization_equivalent_surfaces_with_index;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::foot::{bounded_pcurve_foot, Foot, FootAxis, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::pcurve_tangent;
-use cadmpeg_ir::eval::{EvaluationFailure, SurfacePartials};
+use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::bezier::{
     homogeneous_spans, positive_controls, HomogeneousBezierSpan,
 };
@@ -32,9 +31,8 @@ use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::ParameterInterval;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -3157,55 +3155,49 @@ pub(super) fn blend_boundary_parameter_from_contact_pcurve(
     else {
         return Ok(None);
     };
-    let reaching =
-        |parameter: Option<f64>| -> Result<_, cadmpeg_core::decode::ResourceLimit> {
-            let Some(parameter) = parameter else {
-                return Ok(None);
-            };
-            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
-            )?
-            else {
-                return Ok(None);
-            };
-            let at = decoded_surface_point_with_geometry_and_budget(
-                index,
-                support,
-                support_geometry,
-                uv.u,
-                uv.v,
-                0,
-                geometry_budget,
-            )?;
-            Ok(at
-                .filter(|at| Point3::distance(*at, target.point) <= target.tolerance)
-                .map(|_| parameter))
-        };
     let seeded = match target.seed {
-        Some(seed) => reaching(closest_pcurve_parameter_from_seed(
+        Some(seed) => closest_pcurve_parameter_from_seed(
             geometry_budget.ctx,
             contact_pcurve,
             support_uv.get(),
             seed.u,
-        )?)?,
+        )?,
         None => None,
     };
-    // The foot from the seed can be the nearest place of one part of the pcurve
-    // only.
     let parameter = match seeded {
         Some(parameter) => Some(parameter),
-        None => reaching(closest_contact_pcurve_parameter_with_geometry_and_budget(
-            index,
-            support,
+        None => closest_pcurve_parameter_from_coarse_grid(
+            geometry_budget.ctx,
             contact_pcurve,
-            target.point,
-            target.seed.map(|seed| seed.u),
-            geometry_budget,
-        )?)?,
+            support_uv.get(),
+        )?,
     };
     let Some(parameter) = parameter else {
         return Ok(None);
     };
+    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+        geometry_budget.ctx,
+        contact_pcurve,
+        parameter,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
+        index,
+        support,
+        support_geometry,
+        uv.u,
+        uv.v,
+        0,
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    if Point3::distance(candidate, target.point) > target.tolerance {
+        return Ok(None);
+    }
     let boundary = blend_support_section_boundary_with_index_and_budget(
         index,
         blend,
@@ -3435,122 +3427,164 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
     seed: Option<f64>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    let point_at = |uv: FinitePoint2| {
-        decoded_surface_point_inner_with_budget(index, support, uv.u, uv.v, 0, geometry_budget)
-            .map(|at| at.and_then(FinitePoint3::new))
+    let Some((domain, periodic)) = pcurve_domain(contact_pcurve) else {
+        return Ok(None);
     };
-    let partials_at = |uv: FinitePoint2| {
-        cadmpeg_ir::eval::finite_or_refusal(
+    let normalize = |parameter: f64| {
+        if periodic {
+            canonical_periodic_parameter(domain, true, parameter)
+        } else {
+            parameter.clamp(domain[0], domain[1])
+        }
+    };
+    let distance =
+        |parameter: f64| -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(candidate) = decoded_surface_point_inner_with_budget(
+                index,
+                support,
+                uv.u,
+                uv.v,
+                0,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            let distance = candidate.distance(point);
+            Ok(distance.is_finite().then_some(distance))
+        };
+    let mut best = None;
+    for index in 0..=COARSE_CONTACT_PCURVE_SEARCH_INTERVALS {
+        let Some(parameter) = cadmpeg_ir::math::interpolate(
+            domain[0],
+            domain[1],
+            {
+                let Some(value) = cadmpeg_core::convert::f64_from_index(index) else {
+                    return Ok(None);
+                };
+                value
+            } / {
+                let Some(value) =
+                    cadmpeg_core::convert::f64_from_index(COARSE_CONTACT_PCURVE_SEARCH_INTERVALS)
+                else {
+                    return Ok(None);
+                };
+                value
+            },
+        ) else {
+            continue;
+        };
+        let parameter = parameter.get();
+        if let Some(candidate_distance) = distance(parameter)? {
+            if best.is_none_or(|(_, best_distance)| candidate_distance <= best_distance) {
+                best = Some((parameter, candidate_distance));
+            }
+        }
+    }
+    if let Some(seed) = seed.filter(|seed| seed.is_finite()) {
+        let parameter = normalize(seed);
+        if let Some(candidate_distance) = distance(parameter)? {
+            if best.is_none_or(|(_, best_distance)| candidate_distance <= best_distance) {
+                best = Some((parameter, candidate_distance));
+            }
+        }
+    }
+    let Some((mut parameter, mut best_distance)) = best else {
+        return Ok(None);
+    };
+    for _ in 0..LOCAL_CONTACT_PCURVE_SEARCH_STEPS {
+        let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+            geometry_budget.ctx,
+            contact_pcurve,
+            parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(uv_tangent) = cadmpeg_ir::eval::finite_or_refusal(pcurve_tangent(
+            geometry_budget.ctx,
+            contact_pcurve,
+            parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
                 .within_work_slice(geometry_budget, |admission| {
                     model_surface_partials_by_id(admission, index, support, uv.u, uv.v)
                 }),
-        )
-    };
-    let search = PcurveSearch {
-        ctx: geometry_budget.ctx,
-        pcurve: contact_pcurve,
-        target: point,
-    };
-    let Some(start) = search.nearest_sample(seed, point_at)? else {
-        return Ok(None);
-    };
-    let foot = search.foot(start, point_at, partials_at)?;
-    Ok(foot.map(|foot| foot.parameters[0].get()))
-}
-
-/// The equal steps over a pcurve whose nearest end starts a search.
-const PCURVE_SEARCH_INTERVALS: u32 = 16;
-
-/// A search for the parameter of a NURBS pcurve whose point on a surface is
-/// nearest a target.
-struct PcurveSearch<'a, 'ctx> {
-    ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
-    pcurve: &'a PcurveGeometry,
-    target: Point3,
-}
-
-impl PcurveSearch<'_, '_> {
-    /// The nearest of the evenly spaced parameters and of `seed`.
-    fn nearest_sample(
-        &self,
-        seed: Option<f64>,
-        point_at: impl Fn(
-            FinitePoint2,
-        ) -> Result<Option<FinitePoint3>, cadmpeg_core::decode::ResourceLimit>,
-    ) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-        let Some((domain, periodic)) = pcurve_domain(self.pcurve) else {
+        )?
+        else {
             return Ok(None);
         };
-        let even = (0..=PCURVE_SEARCH_INTERVALS).filter_map(|index| {
-            let fraction = f64::from(index) / f64::from(PCURVE_SEARCH_INTERVALS);
-            cadmpeg_ir::math::interpolate(domain[0], domain[1], fraction)
-                .map(cadmpeg_ir::scalar::FiniteReal::get)
-        });
-        let seed = seed.filter(|seed| seed.is_finite()).map(|seed| {
-            if periodic {
-                canonical_periodic_parameter(domain, true, seed)
-            } else {
-                seed.clamp(domain[0], domain[1])
-            }
-        });
-        let mut nearest: Option<(f64, f64)> = None;
-        for parameter in seed.into_iter().chain(even) {
-            let uv = cadmpeg_ir::eval::decode::pcurve_uv(self.ctx, self.pcurve, parameter);
-            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(uv)? else {
-                continue;
-            };
-            let Some(at) = point_at(uv)? else {
-                continue;
-            };
-            let distance = at.get().distance(self.target);
-            if distance.is_finite() && nearest.is_none_or(|(_, least)| distance < least) {
-                nearest = Some((parameter, distance));
-            }
+        let tangent = Vector3::new(
+            partials.du.x * uv_tangent.u + partials.dv.x * uv_tangent.v,
+            partials.du.y * uv_tangent.u + partials.dv.y * uv_tangent.v,
+            partials.du.z * uv_tangent.u + partials.dv.z * uv_tangent.v,
+        );
+        let Some(unit) = FiniteVector3::new(tangent).and_then(FiniteVector3::unit_nonzero) else {
+            break;
+        };
+        let scale = tangent.x.abs().max(tangent.y.abs()).max(tangent.z.abs());
+        let scaled_length = (tangent.x / scale)
+            .hypot(tangent.y / scale)
+            .hypot(tangent.z / scale);
+        let difference = Vector3::new(
+            partials.point.x - point.x,
+            partials.point.y - point.y,
+            partials.point.z - point.z,
+        );
+        let residual_scale = difference
+            .x
+            .abs()
+            .max(difference.y.abs())
+            .max(difference.z.abs());
+        if residual_scale == 0.0 {
+            break;
         }
-        Ok(nearest.map(|(parameter, _)| parameter))
-    }
-
-    /// The foot of the target on the pcurve from `seed`.
-    fn foot(
-        &self,
-        seed: f64,
-        point_at: impl Fn(
-            FinitePoint2,
-        ) -> Result<Option<FinitePoint3>, cadmpeg_core::decode::ResourceLimit>,
-        partials_at: impl Fn(
-            FinitePoint2,
-        ) -> Result<
-            Option<SurfacePartials<FinitePoint3, FiniteVector3>>,
-            cadmpeg_core::decode::ResourceLimit,
-        >,
-    ) -> Result<Option<Foot<1>>, cadmpeg_core::decode::ResourceLimit> {
-        let (Some((domain, periodic)), Some(seed)) = (
-            pcurve_domain(self.pcurve),
-            cadmpeg_ir::scalar::FiniteReal::new(seed),
-        ) else {
-            return Ok(None);
-        };
-        let Ok(domain) = ParameterInterval::new(domain) else {
-            return Ok(None);
-        };
-        let search = FootSearch {
-            axes: [FootAxis::over(domain, periodic)],
-            steps: 32,
-            trials: 13,
-            reach: 0.0,
-        };
-        bounded_pcurve_foot(
-            self.ctx,
-            self.pcurve,
-            &search,
-            self.target,
-            seed,
-            point_at,
-            partials_at,
+        let projection = Vector3::new(
+            difference.x / residual_scale,
+            difference.y / residual_scale,
+            difference.z / residual_scale,
         )
+        .dot(unit);
+        let Some(step) = cadmpeg_ir::math::product_quotient(
+            [residual_scale, projection],
+            [scale, scaled_length],
+        )
+        .map(cadmpeg_ir::scalar::FiniteReal::get) else {
+            break;
+        };
+        let previous = parameter;
+        let next = normalize(parameter - step);
+        let Some(distance) = distance(next)? else {
+            break;
+        };
+        if distance >= best_distance {
+            break;
+        }
+        best_distance = distance;
+        parameter = next;
+        if (next - previous).abs()
+            <= (64.0 * f64::EPSILON * domain[1] - 64.0 * f64::EPSILON * domain[0]).abs()
+        {
+            break;
+        }
     }
+    Ok(Some(parameter))
 }
+
+const LOCAL_PCURVE_SEARCH_STEPS: usize = 12;
+const COARSE_PCURVE_SEARCH_INTERVALS: usize = 16;
+const LOCAL_CONTACT_PCURVE_SEARCH_STEPS: usize = 12;
+const COARSE_CONTACT_PCURVE_SEARCH_INTERVALS: usize = 16;
 
 fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
@@ -3563,29 +3597,122 @@ fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
         .then_some((domain, nurbs.periodic()))
 }
 
+fn closest_pcurve_parameter_from_coarse_grid(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    point: Point2,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let Some((domain, _)) = pcurve_domain(pcurve) else {
+        return Ok(None);
+    };
+    let mut closest = None;
+    for index in 0..=COARSE_PCURVE_SEARCH_INTERVALS {
+        let Some(parameter) = cadmpeg_ir::math::interpolate(
+            domain[0],
+            domain[1],
+            {
+                let Some(value) = cadmpeg_core::convert::f64_from_index(index) else {
+                    return Ok(None);
+                };
+                value
+            } / {
+                let Some(value) =
+                    cadmpeg_core::convert::f64_from_index(COARSE_PCURVE_SEARCH_INTERVALS)
+                else {
+                    return Ok(None);
+                };
+                value
+            },
+        ) else {
+            return Ok(None);
+        };
+        let parameter = parameter.get();
+        let Some(candidate) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                pcurve,
+                parameter,
+            ))?
+        else {
+            return Ok(None);
+        };
+        let distance = (candidate.u - point.u).hypot(candidate.v - point.v);
+        if !distance.is_finite() {
+            continue;
+        }
+        if closest.is_none_or(|(_, current)| distance < current) {
+            closest = Some((parameter, distance));
+        }
+    }
+    let Some((parameter, _)) = closest else {
+        return Ok(None);
+    };
+    closest_pcurve_parameter_from_seed(ctx, pcurve, point, parameter)
+}
+
 fn closest_pcurve_parameter_from_seed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &PcurveGeometry,
     point: Point2,
     seed: f64,
 ) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    let search = PcurveSearch {
-        ctx,
-        pcurve,
-        target: Point3::new(point.u, point.v, 0.0),
+    let Some((domain, periodic)) = pcurve_domain(pcurve) else {
+        return Ok(None);
     };
-    // The surface whose parameters are the coordinates of its points in the xy
-    // plane.
-    let point_at = |uv: FinitePoint2| Ok(FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0)));
-    let partials_at = |uv| {
-        Ok(point_at(uv)?.map(|point| SurfacePartials {
-            point,
-            du: UnitVector3::X_AXIS.into(),
-            dv: UnitVector3::Y_AXIS.into(),
-        }))
+    let mut parameter = if periodic {
+        canonical_periodic_parameter(domain, true, seed)
+    } else {
+        seed.clamp(domain[0], domain[1])
     };
-    let foot = search.foot(seed, point_at, partials_at)?;
-    Ok(foot.map(|foot| foot.parameters[0].get()))
+    for _ in 0..LOCAL_PCURVE_SEARCH_STEPS {
+        let Some(candidate) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                pcurve,
+                parameter,
+            ))?
+        else {
+            return Ok(None);
+        };
+        let Some(tangent) =
+            cadmpeg_ir::eval::finite_or_refusal(pcurve_tangent(ctx, pcurve, parameter))?
+        else {
+            return Ok(None);
+        };
+        let tangent_scale = tangent.u.abs().max(tangent.v.abs());
+        if tangent_scale == 0.0 {
+            return Ok(None);
+        }
+        let tangent = Point2::new(tangent.u / tangent_scale, tangent.v / tangent_scale);
+        let speed_squared = tangent.u * tangent.u + tangent.v * tangent.v;
+        let gradient = (candidate.u - point.u) * tangent.u + (candidate.v - point.v) * tangent.v;
+        let Some(step) =
+            cadmpeg_ir::math::product_quotient([gradient], [speed_squared, tangent_scale])
+        else {
+            return Ok(None);
+        };
+        let step = step.get();
+        let next = if periodic {
+            canonical_periodic_parameter(domain, true, parameter - step)
+        } else {
+            (parameter - step).clamp(domain[0], domain[1])
+        };
+        if next == parameter {
+            return Ok(Some(next));
+        }
+        let next_fraction = cadmpeg_ir::math::parameter_fraction(next, domain[0], domain[1]);
+        let current_fraction =
+            cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1]);
+        let (Some(next_fraction), Some(current_fraction)) = (next_fraction, current_fraction)
+        else {
+            return Ok(None);
+        };
+        if (next_fraction.get() - current_fraction.get()).abs() <= 64.0 * f64::EPSILON {
+            return Ok(Some(next));
+        }
+        parameter = next;
+    }
+    Ok(Some(parameter))
 }
 
 /// Return the closest parameters of one NURBS pcurve.

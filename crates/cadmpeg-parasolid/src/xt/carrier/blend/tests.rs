@@ -14,17 +14,23 @@ fn numerical_followup_pcurve_inverse_preserves_parameter_units_and_large_offsets
             )
             .unwrap(),
         };
-        for offset in [0., 1e200] {
-            let result = super::closest_pcurve_parameter_from_seed(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                &line,
-                Point2::new(0.5, offset),
-                0.2 * domain,
-            )
-            .expect("evaluation stays within session limits")
-            .unwrap();
-            assert!((result / domain - 0.5).abs() < 16. * f64::EPSILON);
-        }
+        let result = super::closest_pcurve_parameter_from_seed(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &line,
+            Point2::new(0.5, 0.),
+            0.2 * domain,
+        )
+        .expect("evaluation stays within session limits")
+        .unwrap();
+        assert!((result / domain - 0.5).abs() < 16. * f64::EPSILON);
+        let coarse = super::closest_pcurve_parameter_from_coarse_grid(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &line,
+            Point2::new(0.5, 1e200),
+        )
+        .expect("evaluation stays within session limits")
+        .unwrap();
+        assert!((coarse / domain - 0.5).abs() < 16. * f64::EPSILON);
     }
 }
 
