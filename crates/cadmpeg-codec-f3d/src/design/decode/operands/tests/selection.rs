@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::compact_identity;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
-};
 use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+};
 
 use crate::design::decode::operands::entity_selections::parse_entity_selection_operand;
 
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile_region_selection;
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::entity_header::DESIGN_MODULE_SKETCH;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH;
 
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrame;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
@@ -45,25 +45,35 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("308".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "308".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
     };
     let entity = DesignEntityHeader {
         id: "f3d:Design/BulkStream.dat:entity#172".into(),
         byte_offset: 1000,
 
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_172".to_owned())
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("269".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_172".to_owned(),
+        )
+        .expect("valid entity ID"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "269".to_owned(),
+        )
+        .unwrap(),
         optional_slot_present: false,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
+        registration: cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
             Some(DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: Some(200),
-                record_reference_offset: 1010,
-                references: Vec::new(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            Some(
+                cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                    record_reference: Some(200),
+                    record_reference_offset: 1010,
+                    references: Vec::new(),
+                },
+            ),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .expect("valid module registration"),
     };
@@ -102,7 +112,10 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
     bytes.extend_from_slice(b"258");
     bytes.extend_from_slice(&100u32.to_le_bytes());
     let compact_header = DesignRecordHeader {
-        class_tag: crate::records::references::DesignClassTag::try_from("319".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "319".to_owned(),
+        )
+        .unwrap(),
         ..header
     };
     let compact = parse_sketch_profile(
@@ -198,22 +211,24 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
 #[test]
 fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let group = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
             scope_record_index: 80,
             scope_reference_ordinal: 0,
             record_index: 90,
             byte_offset: 900,
-            class_tag: crate::records::references::DesignClassTag::try_from("269".to_owned())
-                .unwrap(),
-            members: vec![crate::records::identity::Located {
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "269".to_owned(),
+            )
+            .unwrap(),
+            members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: 100,
                 offset: 926,
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
-                    trailing_records: vec![crate::records::identity::Located {
+                    trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
                         value: 200,
                         offset: 943,
                     }],
@@ -224,7 +239,7 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
             operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 953,
 
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "265".to_owned(),
             )
             .unwrap(),
@@ -235,7 +250,10 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("333".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "333".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
     };
     let mut bytes = Vec::new();
@@ -271,7 +289,7 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let form_one_operand = parse_entity_selection_operand(&form_one, &group, 0, &record).unwrap();
     let wire = json::to_value(&form_one_operand).unwrap();
     assert_eq!(wire["serialization_form"], 1);
-    let restored: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+    let restored: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
         json::from_value(wire).unwrap();
     assert_eq!(restored, form_one_operand);
     form_one[serialization_form_at..serialization_form_at + 4].copy_from_slice(&2u32.to_le_bytes());
@@ -297,10 +315,10 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
         later_recipe.extend_from_slice(&value.to_le_bytes());
     }
     indexed_header(&mut later_recipe, *b"311", 105);
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: "f3d:Design/BulkStream.dat:construction-recipe#1".into(),
         byte_offset: u64_from_index(recipe_name_at),
-        kind: crate::records::recipes::ConstructionRecipeKind::Edge,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 7,
         record_index: None,
@@ -310,9 +328,9 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#80",
-        crate::records::feature::scope::DesignFeatureKind::Fillet,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet,
         80,
     )
     .unwrap();
@@ -339,7 +357,7 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
         assert_eq!(operand.next_record_index(), successor);
         assert_eq!(operand.next_byte_offset(), u64_from_index(next_at));
         let wire = json::to_vec(&operand).unwrap();
-        let restored: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+        let restored: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
             json::from_slice(&wire).unwrap();
         assert_eq!(restored, operand);
     }
@@ -418,7 +436,10 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let marked_next_at = marked_curve_identity.len();
     indexed_header(&mut marked_curve_identity, *b"268", 104);
     let marked_record = DesignRecordHeader {
-        class_tag: crate::records::references::DesignClassTag::try_from("288".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "288".to_owned(),
+        )
+        .unwrap(),
         ..record
     };
     let marked_operand =
@@ -534,7 +555,7 @@ fn atomic_region_frame(atomic_count: u32) -> (Vec<u8>, usize) {
 }
 
 fn ring_ids(
-    rings: &[&crate::records::topology::sketch_profile::DesignSketchProfileRegion],
+    rings: &[&cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegion],
 ) -> Vec<Vec<u32>> {
     rings
         .iter()
@@ -591,7 +612,7 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
         parsed.curve_secondary_id.map(std::num::NonZeroU32::get),
         Some(247)
     );
-    let round_trip: crate::records::topology::sketch_profile::DesignSketchProfileRegionMember =
+    let round_trip: cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionMember =
         json::from_value(json::to_value(parsed).unwrap()).unwrap();
     assert_eq!(&round_trip, parsed);
     for zero in [
@@ -622,7 +643,7 @@ fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
 
 #[test]
 fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
     };
     let frame = super::super::entity_selections::parse_entity_selection_frame_with(
@@ -671,7 +692,7 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
 fn sketch_region_companion_closes_before_a_later_face_recipe() {
     use crate::design::decode::operands;
     use crate::metastream::IndexedRecordOffsets;
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         recipes::{ConstructionRecipe, ConstructionRecipeKind},
     };
@@ -797,7 +818,7 @@ fn compact_three_record_entity_selection_parses_round_trips_and_rejects_bad_tail
         u64_from_index(identity_at)
     );
     let wire = json::to_vec(&operand).unwrap();
-    let restored: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+    let restored: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
         json::from_slice(&wire).unwrap();
     assert_eq!(restored, operand);
 

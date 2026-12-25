@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::stream_types_by_entity;
@@ -12,22 +12,24 @@ use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::design_mirror_scope_class441_count_owner as mirror_441_count;
 use crate::layout::mirror_settings_prefix as settings_prefix;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::mirror;
-use crate::records::feature::mirror::{DesignMirrorConstruction, MIRROR_SETTINGS_TYPE};
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::mirror;
+use cadmpeg_f3d_native::records::feature::mirror::{
+    DesignMirrorConstruction, MIRROR_SETTINGS_TYPE,
+};
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::HashMap;
 
@@ -87,9 +89,11 @@ fn exact_legacy_mirror_scope_count(
 }
 
 fn mirror_seed_group<'a>(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
-    scope_groups: &[&'a crate::records::topology::construction::DesignConstructionOperandGroup],
-) -> UniqueMatch<&'a crate::records::topology::construction::DesignConstructionOperandGroup> {
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    scope_groups: &[&'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> UniqueMatch<
+    &'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+> {
     match unique_match(scope_groups.iter().copied().filter(|group| {
         matches!(
             group.role(),
@@ -124,7 +128,7 @@ pub(crate) fn bind_mirror_constructions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
     owners: &[DesignParameterOwner],
     recipes: &[ConstructionRecipe],
@@ -398,8 +402,8 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
     }
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, start + 36, 1..=256)?;
     let (context_id, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
-    if !crate::bytes::is_guid_relaxed(&asset_id)
-        || !crate::bytes::is_guid_relaxed(&context_id)
+    if !cadmpeg_f3d_native::bytes::is_guid_relaxed(&asset_id)
+        || !cadmpeg_f3d_native::bytes::is_guid_relaxed(&context_id)
         || View::u32_le_at(bytes, after_context_id) != Some(2)
         || bytes.get(after_context_id + 4..after_context_id + 8) != Some(&[0; 4][..])
     {

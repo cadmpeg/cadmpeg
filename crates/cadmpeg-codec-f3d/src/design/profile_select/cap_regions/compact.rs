@@ -11,11 +11,11 @@ use super::{
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::fast_map::FastSet;
-use crate::history_records::surface_rows::{Carrier, StateRows};
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, spans_cover, PlanarSegment};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};

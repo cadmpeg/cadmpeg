@@ -3,9 +3,13 @@
 
 use crate::history::edge_operand_history::{unique_open_boundary_recipe_edge, EdgeReading};
 use crate::history::selection::EdgeContextIndex;
-use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
 fn edge_id(slot: i64) -> EdgeId {

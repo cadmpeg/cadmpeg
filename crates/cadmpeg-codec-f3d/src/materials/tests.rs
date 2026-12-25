@@ -343,7 +343,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     let second_body =
         cadmpeg_ir::ids::BodyId::mint("f3d:brep/second/brep:entity#1").expect("identity grammar");
     let second = resolved_body_binding(stream, 125, 200, "BREP.second.smbh", second_body.as_str());
-    let owner = crate::ids::native_scoped_id(stream, "material-assignment", 500);
+    let owner = cadmpeg_f3d_native::ids::native_scoped_id(stream, "material-assignment", 500);
     let visual_guid = "11111111-2222-3333-4444-555555555555";
     let appearance = cadmpeg_ir::appearance::Appearance {
         id: cadmpeg_ir::ids::AppearanceId::mint("f3d:test:appearance#second")
@@ -359,16 +359,18 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
     };
-    let assignment = crate::records::references::DesignMaterialAssignment {
+    let assignment = cadmpeg_f3d_native::records::references::DesignMaterialAssignment {
         id: owner,
         asm_body_key: 7,
         asm_body_key_offset: 125,
 
         entity_suffix_offset: 133,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_200".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_200".to_owned(),
+        )
+        .expect("valid entity ID"),
         entity_id_offset: 500,
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             visual_guid.to_owned(),
         )
         .unwrap(),
@@ -567,7 +569,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         &mut ir,
         &[crate::materials::FaceAppearanceAssignment {
             face_guid: face_guid.into(),
-            visual_guid: crate::records::references::DesignVisualToken::try_from(
+            visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
                 visual_guid.to_owned(),
             )
             .unwrap(),
@@ -622,7 +624,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         &mut ir,
         &[crate::materials::FaceAppearanceAssignment {
             face_guid: face_guid.into(),
-            visual_guid: crate::records::references::DesignVisualToken::try_from(
+            visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
                 visual_guid.to_owned(),
             )
             .unwrap(),
@@ -684,7 +686,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     };
     let assignment = crate::materials::FaceAppearanceAssignment {
         face_guid: face_guid.into(),
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             visual_guid.to_owned(),
         )
         .unwrap(),
@@ -727,7 +729,7 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     let visual_guid = "11111111-2222-3333-4444-555555555555_Post2015";
     let assignment = |r| crate::materials::FaceAppearanceAssignment {
         face_guid: face_guid.into(),
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             visual_guid.to_owned(),
         )
         .unwrap(),
@@ -915,7 +917,7 @@ fn decode_transfers_generated_custom_attribute() {
         7
     );
     let native = f3d_native(result.ir());
-    let current = crate::records::sketch_links::current_persistent_design_links(
+    let current = cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links(
         &native.persistent_design_links,
     );
     assert_eq!(
@@ -955,7 +957,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
     source.geometry.vertices[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive finite tolerance"));
     f3d_native_mut(&mut source).creation_timestamps =
-        vec![crate::records::recipes::CreationTimestamp {
+        vec![cadmpeg_f3d_native::records::recipes::CreationTimestamp {
             id: "f3d:asm:creation-timestamp#generated".into(),
             target: AttributeTarget::Vertex(vertex),
             record_index: 0,
@@ -1026,7 +1028,7 @@ fn generated_f3d_rewrites_creation_timestamp() {
 
 fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
-) -> Option<crate::records::sketch_links::SketchCurveLink> {
+) -> Option<cadmpeg_f3d_native::records::sketch_links::SketchCurveLink> {
     let result = decode_full_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
     f3d_native(result.ir()).sketch_curve_links.first().cloned()
 }
@@ -1070,7 +1072,7 @@ fn a_sketch_link_decodes_in_every_payload_form() {
 
 #[test]
 fn an_unconstrained_sketch_link_sense_round_trips_in_its_source_spelling() {
-    use crate::records::sketch_links::SketchCurveLink;
+    use cadmpeg_f3d_native::records::sketch_links::SketchCurveLink;
 
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
         SketchLinkForm::Tagged("113 0 4294967295 0 2 3"),
@@ -1128,7 +1130,7 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
     assert_eq!(
         cadmpeg_test_support::EditableDecodeResult::from(result.clone())
             .source_fidelity()
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .unwrap()
             .untyped()
             .iter()
@@ -1230,14 +1232,14 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
                 crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
                 crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
                 crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
-                crate::records::entity_header::DESIGN_MODULE_BODY,
+                cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY,
                 &[899],
             ),
             (
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
-                crate::records::entity_header::DESIGN_MODULE_FUSION,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
                 &[900, 901],
             ),
         ],

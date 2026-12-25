@@ -13,7 +13,7 @@ use crate::F3dCodec;
 fn vertex_tail(vertex: VertexId, evaluated_slot: EvaluatedToleranceSlot) -> TolerantVertexTail {
     TolerantVertexTail {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
         ),
         vertex,
         record_index: 0,
@@ -80,7 +80,7 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
             )];
             native.tolerant_edge_tails = vec![cadmpeg_asm::brep::records::TolerantEdgeTail {
                 source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                    crate::ids::ID_FORMAT,
+                    cadmpeg_f3d_native::ids::ID_FORMAT,
                 ),
                 edge: tolerant_edge,
                 record_index: 0,

@@ -51,7 +51,7 @@ fn a_stated_owner_outranks_the_component_of_the_body_history() {
 }
 #[test]
 fn a_base_feature_keeps_its_stored_owner_or_takes_the_holder_of_its_bodies() {
-    use crate::records::feature::base_feature::{
+    use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
     };
     let assumed = F3dLossCode::ScopeOwnerPositionAssumed.kind();

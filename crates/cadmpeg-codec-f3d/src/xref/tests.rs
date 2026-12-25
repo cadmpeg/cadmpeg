@@ -131,7 +131,7 @@ fn redirections_property_keys_are_not_collapsed_before_admission() {
                 }
             }
             assert_eq!(decoded.source_fidelity()
-                .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+                .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
                 .and_then(|record| record.data()), Some(document.as_slice()), "{label}");
             let _: cadmpeg_ir::CadIr = json::from_slice(
                 &json::to_vec(decoded.ir()).unwrap()
@@ -150,7 +150,7 @@ fn external_reference_placements_project_as_root_occurrences_in_millimetres() {
     ];
     let table = super::XrefTable {
         designs: Vec::new(),
-        references: vec![crate::records::xref::XrefReference {
+        references: vec![cadmpeg_f3d_native::records::xref::XrefReference {
             current_pose: None,
             operation_pose: None,
             contained_poses: Vec::new(),
@@ -201,12 +201,12 @@ fn external_reference_admission_and_projection_check_affine_transforms() {
     table.references[0].transform = Some(rows.try_into().unwrap());
     let wire = json::to_value(&table.references[0]).unwrap();
     assert_eq!(
-        json::from_value::<crate::records::xref::XrefReference>(wire.clone()).unwrap(),
+        json::from_value::<cadmpeg_f3d_native::records::xref::XrefReference>(wire.clone()).unwrap(),
         table.references[0]
     );
     let mut invalid = wire;
     invalid["transform"][3][0] = cadmpeg_core::json!(1.0);
-    assert!(json::from_value::<crate::records::xref::XrefReference>(invalid).is_err());
+    assert!(json::from_value::<cadmpeg_f3d_native::records::xref::XrefReference>(invalid).is_err());
     let reflected = cadmpeg_core::json!({
         "id": "f3d:xref:reference#0",
         "ordinal": 0,
@@ -222,7 +222,9 @@ fn external_reference_admission_and_projection_check_affine_transforms() {
             [0.0, 0.0, 0.0, 1.0]
         ]
     });
-    assert!(json::from_value::<crate::records::xref::XrefReference>(reflected).is_err());
+    assert!(
+        json::from_value::<cadmpeg_f3d_native::records::xref::XrefReference>(reflected).is_err()
+    );
     rows[0][3] = f64::MAX;
     table.references[0].transform = Some(rows.try_into().unwrap());
     assert!(matches!(
@@ -394,7 +396,7 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
         assert_eq!(
             reference
                 .transform
-                .map(crate::records::xref::XrefPlacementTransform::rows),
+                .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows),
             transform
         );
         let source = reference.placement_source.as_ref().unwrap();
@@ -405,7 +407,7 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
             source
                 .occurrence_guid
                 .as_ref()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
             Some("66666666-7777-8888-9999-aaaaaaaaaaaa")
         );
         let mut expected_frame = frame;

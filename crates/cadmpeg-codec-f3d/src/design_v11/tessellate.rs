@@ -6,7 +6,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
-use crate::records::feature::mesh_tessellation::DesignMeshTessellation;
+use cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation;
 
 fn integer(value: u32) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(i64::from(value)))

@@ -17,7 +17,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::{length, length_option, rule, sheet_metal, MM_PER_CM};
 use crate::design_v11::body::{self, Source};
-use crate::records::feature::sheet_metal::seam::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::seam::{
     DesignCornerClosureOperation, DesignCornerRelief, DesignRipOperation, DesignRipPoint,
 };
 

@@ -13,19 +13,19 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::history::{cut_history, plane_faces, plane_faces_from};
 use crate::test_support::region_selection::{fixture_with_pieces, line};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 
 const REGION_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 fn relation(
-    rows: &crate::history_records::SharedVec<AsmHistoricalRelation>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
     owner: i64,
 ) -> Option<&[i64]> {
     Some(
@@ -153,7 +153,7 @@ fn bind_cut_selection(
     draft.history_state_id = certificate.then_some(2);
     draft.previous_history_state_id = certificate.then_some(1);
     let previous_offset =
-        crate::records::feature::scope_layout::parameter_scope_previous_history_offset(
+        cadmpeg_f3d_native::records::feature::scope_layout::parameter_scope_previous_history_offset(
             "Extrude",
             usize::try_from(draft.paired_byte_offset - draft.feature_ordinal_offset).unwrap(),
             false,
@@ -289,8 +289,9 @@ fn stale_region_identity_uses_the_certified_side_of_an_open_chain() {
         losses[0].code,
         F3dLossCode::FeatureProfileRegionIdentitiesStale.kind()
     );
-    let stream = crate::ids::native_stream("f3d:Design/BulkStream.dat:scope#10").unwrap();
-    let feature = crate::ids::neutral_feature_id_parts(stream, "Extrude", 1, 10);
+    let stream =
+        cadmpeg_f3d_native::ids::native_stream("f3d:Design/BulkStream.dat:scope#10").unwrap();
+    let feature = cadmpeg_f3d_native::ids::neutral_feature_id_parts(stream, "Extrude", 1, 10);
     assert!(losses[0].message.contains(feature.as_str()));
 }
 

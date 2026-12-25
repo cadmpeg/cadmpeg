@@ -3,7 +3,7 @@
 
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::SketchEntityUse;
-use crate::records::topology::entity_selection::DesignProfileCurveLoop;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::HashMap;
 

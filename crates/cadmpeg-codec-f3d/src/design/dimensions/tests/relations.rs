@@ -11,20 +11,20 @@ use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::design::test_support::parameter_record;
-use crate::ids::neutral_parameter_id_parts;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::records::dimensions::DesignDimensionAnnotationOperand;
-use crate::records::dimensions::DesignDimensionLocus;
-use crate::records::dimensions::DesignDimensionLocusGroup;
-use crate::records::parameters::DesignParameterCompanion;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::sketch_relations::SketchConstraintKind;
-use crate::records::sketch_relations::SketchRelation;
-use crate::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::ids::neutral_parameter_id_parts;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup;
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -311,16 +311,16 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         primary_id: u64::from(record_index),
         secondary_id,
     };
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    let relation = SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#0".into(),
         record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 100,
         owner_reference: 1,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(vec![
-            crate::records::identity::Located {
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 0,
                 offset: 80,
             },
@@ -329,8 +329,8 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         members: ([(1, 25, 3), (2, 40, 5), (3, 55, 1), (4, 70, 1)]
             .into_iter()
             .map(|(record_index, offset, relation_ordinal)| {
-                crate::records::sketch_relations::SketchRelationMember {
-                    reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+                    reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                         record_index,
                     ),
                     offset,
@@ -341,7 +341,7 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 90,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x20_0000_0000,
             None,
         )
@@ -355,8 +355,8 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         ]
         .into_iter()
         .map(|(_record_index, offset, resolved)| {
-            crate::records::sketch_relations::SketchRelationReturnMember {
-                reference: crate::records::sketch_relations::SketchRelationReference::Resolved(
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+                reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
                     resolved,
                 ),
                 offset,
@@ -397,16 +397,18 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     let mut repeated_pair = relation;
     let mut returned = repeated_pair.return_members().to_vec();
     returned.extend([
-        crate::records::sketch_relations::SketchRelationReturnMember {
-            reference: crate::records::sketch_relations::SketchRelationReference::Resolved(curve(
-                1, 10,
-            )),
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+            reference:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                    curve(1, 10),
+                ),
             offset: 0,
         },
-        crate::records::sketch_relations::SketchRelationReturnMember {
-            reference: crate::records::sketch_relations::SketchRelationReference::Resolved(curve(
-                3, 30,
-            )),
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+            reference:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                    curve(3, 30),
+                ),
             offset: 0,
         },
     ]);
@@ -430,22 +432,22 @@ fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
 /// An offset relation with `state` whose two runs list `curves`, each a record
 /// index and a secondary identity.
 fn offset_relation_of(state: u64, curves: &[(u32, u64)]) -> SketchRelation {
-    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#0".into(),
         record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("402".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("402".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 100,
         owner_reference: 1,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(Vec::new()),
         rectangular_counted_reference_count: None,
         members: (curves
             .iter()
             .zip((25..).step_by(15))
             .map(|((record_index, _), offset)| {
-                crate::records::sketch_relations::SketchRelationMember {
-                    reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+                    reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                         *record_index,
                     ),
                     offset,
@@ -456,15 +458,15 @@ fn offset_relation_of(state: u64, curves: &[(u32, u64)]) -> SketchRelation {
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 90,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(state, None)
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(state, None)
             .expect("valid relation definition"),
         entity_genesis: None,
         return_members: (curves
             .iter()
             .zip((120..).step_by(11))
             .map(|((record_index, secondary_id), offset)| {
-                crate::records::sketch_relations::SketchRelationReturnMember {
-                    reference: crate::records::sketch_relations::SketchRelationReference::Resolved(
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+                    reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
                         SketchRelationOperand::Curve {
                             record_index: *record_index,
                             primary_id: u64::from(*record_index),
@@ -738,7 +740,10 @@ fn single_curve_annotation_projects_parameterized_offset() {
         record_index,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "262".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -772,19 +777,19 @@ fn single_curve_annotation_projects_parameterized_offset() {
         Point2::new(0.0, -2.0),
         Point2::new(10.0, -2.0),
     );
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#12"),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 12,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-2".into(),
                 Some(13),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code6,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code6,
                     offset: 22,
                 }),
             )
@@ -793,7 +798,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -805,13 +810,15 @@ fn single_curve_annotation_projects_parameterized_offset() {
     )
     .unwrap();
     let frame = DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#14"),
             companion_record_index: Some(15),
             governing_companion_record_index: 15,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
             record_index: 14,
             frame_length: 100,
             operands: vec![
@@ -834,11 +841,11 @@ fn single_curve_annotation_projects_parameterized_offset() {
             annotation_byte_offset: 111,
             governing_owner_record_index: 13,
             governing_owner_reference_offset: 112,
-            return_members: vec![crate::records::identity::Located {
+            return_members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: std::num::NonZeroU32::new(10).unwrap(),
                 offset: 127,
             }],
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "256".to_owned(),
             )
             .unwrap(),
@@ -880,7 +887,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     ));
 
     let explicit_frame = DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             operands: vec![
                 DesignDimensionAnnotationOperand {
                     geometry_record_index: std::num::NonZeroU32::new(0),
@@ -902,11 +909,11 @@ fn single_curve_annotation_projects_parameterized_offset() {
                 },
             ],
             return_members: vec![
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: std::num::NonZeroU32::new(10).unwrap(),
                     offset: 142,
                 },
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: std::num::NonZeroU32::new(11).unwrap(),
                     offset: 153,
                 },
@@ -945,14 +952,14 @@ fn single_curve_annotation_projects_parameterized_offset() {
 
     let one_operand_frame = |source_record_index, role| {
         DesignDimensionAnnotationFrame::try_new(
-            crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+            cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
                 operands: vec![DesignDimensionAnnotationOperand {
                     geometry_record_index: std::num::NonZeroU32::new(source_record_index),
                     geometry_reference_offset: 25,
                     role,
                     role_offset: 35,
                 }],
-                return_members: vec![crate::records::identity::Located {
+                return_members: vec![cadmpeg_f3d_native::records::identity::Located {
                     value: std::num::NonZeroU32::new(source_record_index).unwrap(),
                     offset: 112,
                 }],
@@ -1208,38 +1215,45 @@ fn counted_group(
     let stream = "f3d:A";
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
 
         id: format!("{stream}:design-sketch-placement#0"),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "356".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#20"),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 20,
             source_ordinal: 4,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 source_kind.into(),
                 Some(21),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             )
@@ -1248,7 +1262,7 @@ fn counted_group(
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: unit.into(),
                 offset: 70,
             }),
@@ -1259,13 +1273,15 @@ fn counted_group(
         },
     )
     .unwrap();
-    let owner = crate::records::parameters::DesignParameterOwner::try_from(
-        crate::records::parameters::DesignParameterOwnerWire {
+    let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
             byte_offset: 0,
             frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
@@ -1281,27 +1297,27 @@ fn counted_group(
     let companion = DesignParameterCompanion::unbound(
         format!("{stream}:design-parameter-companion#22"),
         0,
-        crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("408".to_owned())
+            .unwrap(),
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
         42,
     )
-    .bound(crate::records::parameters::DesignCompanionPayload::new(
-        58,
-        0,
-        Vec::new(),
-    ));
+    .bound(cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(58, 0, Vec::new()));
     let group = DesignDimensionLocusGroup {
         id: format!("{stream}:design-dimension-locus-group#30"),
         companion_record_index: 22,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
         record_index: 30,
         frame_length: 100,
         loci: vec![
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 40,
                     offset: 0,
                 },
@@ -1311,7 +1327,7 @@ fn counted_group(
                 role_offset: 0,
             },
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },
@@ -1327,25 +1343,27 @@ fn counted_group(
         owner_role_offset: 0,
         state: 0,
         state_offset: 0,
-        next_class_tag: crate::records::references::DesignClassTag::try_from("273".to_owned())
-            .unwrap(),
+        next_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "273".to_owned(),
+        )
+        .unwrap(),
         next_record_index: 31,
         next_byte_offset: 100,
     };
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: format!("{stream}:sketch-point#40"),
         record_index: 40,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 0,
         coordinate_offset: 0,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
             std::num::NonZeroU64::new(40).unwrap(),
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             0.0,
         ),
@@ -1362,8 +1380,10 @@ fn counted_group(
             record_index,
             owner_reference: Some(100),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "301".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
             geometry_offset: 0,
             entity_genesis: None,
