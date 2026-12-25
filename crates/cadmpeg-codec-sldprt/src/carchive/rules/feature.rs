@@ -3947,6 +3947,7 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         rev_end::CONDITION - rev_end::ZERO_RUN,
     );
     let condition = r.pu32(start + rev_end::CONDITION)?;
+    r.turn_ends.push((start, condition));
     let face_at = start + rev_end::ZERO_GAP + REVOLVE_FACE_GAP;
     if zero_run && r.zeros(start + rev_end::ZERO_GAP, REVOLVE_FACE_GAP) && objat(r, face_at) {
         // An end at a face: zero bytes and the face reference after the end condition.
@@ -7020,6 +7021,9 @@ pub(crate) fn revolvsurfdata(r: &mut Reader<'_>) -> Res<V> {
     if !r.slice(r.p, REVOLVE_SURFACE_DATA).iter().all(|&b| b <= 1) {
         return Err(bad(format!("revolved surface data at +{}", r.p)));
     }
+    // Its first bytes are laid out as the turn block of a solid revolution.
+    let reverse = r.byte(r.p + turn::REVERSE)?;
+    r.surface_turns.push((r.p, u32::from(reverse)));
     r.skip(REVOLVE_SURFACE_DATA);
     Ok(V::None)
 }

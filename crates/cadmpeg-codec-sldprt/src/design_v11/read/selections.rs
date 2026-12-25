@@ -328,6 +328,13 @@ impl Read<'_> {
         (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
     }
 
+    /// The end condition that the object of the revolution `record` states.
+    pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.turn_end(&lane.id, &span)
+    }
+
     /// The wall type that the object of the thin feature `record` states.
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
         let (lane, span) = self.object_span(record)?;

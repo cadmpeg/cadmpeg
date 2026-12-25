@@ -1023,6 +1023,10 @@ pub(crate) struct Reader<'b> {
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
+    pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
+    pub(crate) surface_turns: Vec<(usize, u32)>,
     /// The chamfers read, in stream order.
     pub(crate) chamfers: Vec<WalkedChamfer>,
     /// The numbers of the macro features read that take a mesh, each with the number of the feature
@@ -1261,6 +1265,8 @@ pub(crate) struct Snapshot {
     lines: usize,
     thread_values: usize,
     thin_walls: usize,
+    turn_ends: usize,
+    surface_turns: usize,
     chamfers: usize,
     mesh_sources: usize,
     displayed: usize,
@@ -1353,6 +1359,8 @@ impl<'b> Reader<'b> {
             lines: Vec::new(),
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            turn_ends: Vec::new(),
+            surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
             displayed: Vec::new(),
@@ -1492,6 +1500,8 @@ impl<'b> Reader<'b> {
             lines: self.lines.len(),
             thread_values: self.thread_values.len(),
             thin_walls: self.thin_walls.len(),
+            turn_ends: self.turn_ends.len(),
+            surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
             displayed: self.displayed.len(),
@@ -1571,6 +1581,8 @@ impl<'b> Reader<'b> {
         self.lines.truncate(snapshot.lines);
         self.thread_values.truncate(snapshot.thread_values);
         self.thin_walls.truncate(snapshot.thin_walls);
+        self.turn_ends.truncate(snapshot.turn_ends);
+        self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
         self.displayed.truncate(snapshot.displayed);
