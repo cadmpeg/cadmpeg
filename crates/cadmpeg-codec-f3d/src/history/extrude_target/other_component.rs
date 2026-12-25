@@ -356,8 +356,8 @@ impl Inputs<'_> {
         }))
     }
 
-    /// known position. A history to which no scope with a position commits has its
-    /// one state with faces.
+    /// The state of `history` before `scope`. A history to which no scope with a
+    /// known position commits has its one state with faces.
     fn entered_state<'h>(
         &self,
         scope: &DesignParameterScope,
