@@ -26,7 +26,7 @@ use cadmpeg_ir::physics::{
 use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -34,7 +34,6 @@ use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
 use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
-use crate::schema::xform::{compose, quaternion, Affine};
 use crate::stage::Prim;
 
 /// The record whose physics a prim's physics schemas describe: the body of
@@ -101,20 +100,17 @@ impl JointRejection {
 impl super::Builder<'_, '_, '_, '_> {
     /// The joint frame of one side, in millimetres.
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
-        let mut rotation = quaternion(data.rotations[side])?;
-        for (row, value) in rotation.iter_mut().zip(data.positions[side]) {
-            row[3] = value;
-        }
-        self.transform(&rotation)
+        let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
+        let [x, y, z] = data.positions[side];
+        let position = FiniteVector3::new(Vector3::new(x, y, z))?;
+        self.transform(rotation.with_translation(position).into())
     }
 
     /// Collects the joints and physics scenes of the subtree at `index`,
-    /// which has no occurrences; `world` is the composed transform of its
-    /// parent.
+    /// which has no occurrences.
     pub(super) fn collect_unplaced(
         &mut self,
         index: usize,
-        world: &Affine,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let stage = self.stage;
         let Some(prim) = stage.prims.get(index) else {
@@ -131,11 +127,8 @@ impl super::Builder<'_, '_, '_, '_> {
             });
             return Ok(());
         }
-        let local = crate::schema::xform::local_transform(prim, &mut self.issues)
-            .map_or(crate::schema::xform::IDENTITY, |local| local.matrix);
-        let world = compose(world, &local);
         for child in prim.children.clone() {
-            self.collect_unplaced(child, &world)?;
+            self.collect_unplaced(child)?;
         }
         Ok(())
     }
@@ -194,8 +187,8 @@ impl super::Builder<'_, '_, '_, '_> {
                 let axes = data
                     .principal_axes
                     .filter(|axes| *axes != [1.0, 0.0, 0.0, 0.0])
-                    .and_then(quaternion)
-                    .and_then(Transform::affine);
+                    .and_then(ProperRigidTransform::from_quaternion)
+                    .map(Transform::from);
                 Some(PrincipalInertia {
                     moments: [moments[0], moments[1], moments[2]],
                     axes,
