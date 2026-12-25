@@ -7,8 +7,8 @@ use crate::layout::sweep_options as options;
 /// The bytes that can precede the options.
 const LEADS: [usize; 2] = [0, 6];
 
-/// The options that start at `at`, or after the bytes that can precede them.
-pub(super) fn at(reader: &Reader<'_>, at: usize) -> Option<WalkedSweepOptions> {
+/// The options that start at `at`, or after the bytes that can precede them, and where they start.
+pub(super) fn at(reader: &Reader<'_>, at: usize) -> Option<(usize, WalkedSweepOptions)> {
     let start = LEADS.map(|lead| at + lead).into_iter().find(|start| {
         reader
             .pf64(start + options::SCALE)
@@ -25,36 +25,40 @@ pub(super) fn at(reader: &Reader<'_>, at: usize) -> Option<WalkedSweepOptions> {
             .filter(|diameter| diameter.is_finite() && *diameter > 0.0),
         _ => return None,
     };
-    Some(WalkedSweepOptions { thin, diameter_m })
+    Some((start, WalkedSweepOptions { thin, diameter_m }))
 }
 
-/// Where the reference before the options ends in `span`: after f64 `1`, a flag byte and two i32
-/// `-1`.
-pub(super) fn after(reader: &Reader<'_>, span: std::ops::Range<usize>) -> Option<usize> {
+/// The options of a surface sweep in `span`, which stand after the reference of its path: f64 `1`,
+/// a flag byte and two i32 `-1` end that reference.
+pub(super) fn after(
+    reader: &Reader<'_>,
+    span: std::ops::Range<usize>,
+) -> Option<(usize, WalkedSweepOptions)> {
+    let limit = span.end;
     let scaled = |scale: usize| reader.pf64(scale).is_ok_and(|scale| scale == 1.0);
     let mut ends = span
         .filter(|&scale| scaled(scale) && reader.ffs(scale + 9, 8))
         .map(|scale| scale + 17);
-    ends.find(|&end| at(reader, end).is_some())
+    let options = ends.find_map(|end| at(reader, end));
+    options.filter(|(start, _)| start + options::LEN <= limit)
 }
 
-/// Keep that the sweep read last has no curve of its own, where the pointer after its options,
-/// which stand after the six bytes at the read position, is null.
-pub(super) fn note_null_curve(reader: &mut Reader<'_>) {
-    let pointer = reader.p + LEADS[1] + options::LEN;
-    if reader.pu16(pointer).is_ok_and(|pointer| pointer == 0) {
-        note_curve(reader, &Ptr::Null);
-    }
+/// Whether the pointer to a curve feature after the options that start at `start` is null. It
+/// stands before `limit`.
+pub(super) fn null_curve(reader: &Reader<'_>, start: usize, limit: usize) -> bool {
+    let pointer = start + options::LEN;
+    pointer + 2 <= limit && reader.pu16(pointer).is_ok_and(|pointer| pointer == 0)
 }
 
-/// Keep the curve feature that `curve` refers to, for the sweep read last.
-pub(super) fn note_curve(reader: &mut Reader<'_>, curve: &Ptr) {
+/// Keep the curve feature that `curve` refers to for the sweep at `sweep` in the list of the
+/// reader.
+pub(super) fn note_curve(reader: &mut Reader<'_>, sweep: Option<usize>, curve: &Ptr) {
     let curve = match (curve.is_null(), curve.class()) {
         (true, _) => WalkedSweepCurve::None,
         (false, Some(class)) => WalkedSweepCurve::Class(class.to_owned()),
         (false, None) => WalkedSweepCurve::Unread,
     };
-    if let Some(sweep) = reader.sweeps.last_mut() {
+    if let Some(sweep) = sweep.and_then(|sweep| reader.sweeps.get_mut(sweep)) {
         sweep.curve = curve;
     }
 }
@@ -69,7 +73,7 @@ mod tests {
         bytes[options::SCALE..options::SCALE + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         edit(&mut bytes);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        at(&reader_over(&ctx, &bytes), 0)
+        at(&reader_over(&ctx, &bytes), 0).map(|(_, options)| options)
     }
 
     #[test]
@@ -125,7 +129,49 @@ mod tests {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let reader = reader_over(&ctx, &bytes);
         let len = bytes.len();
-        assert_eq!(super::after(&reader, component..len), Some(end));
+        let plain = WalkedSweepOptions {
+            thin: None,
+            diameter_m: None,
+        };
+        assert_eq!(
+            super::after(&reader, component..len),
+            Some((end + 6, plain))
+        );
         assert_eq!(super::after(&reader, end..len), None);
+        // The options and the pointer after them end in the object.
+        let last = end + 6 + options::LEN;
+        assert!(super::after(&reader, component..last).is_some());
+        assert_eq!(super::after(&reader, component..last - 1), None);
+        assert!(super::null_curve(&reader, end + 6, last + 2));
+        assert!(!super::null_curve(&reader, end + 6, last + 1));
+    }
+
+    /// The pointer stands after the options where no bytes precede them.
+    #[test]
+    fn a_curve_after_options_without_leading_bytes_is_not_null() {
+        let mut bytes = vec![0; options::LEN];
+        bytes.extend_from_slice(&[0x12, 0x80, 0, 0, 0, 0, 0, 0]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let reader = reader_over(&ctx, &bytes);
+        assert!(!super::null_curve(&reader, 0, bytes.len()));
+    }
+
+    /// The curve of a sweep without an entry changes no other sweep.
+    #[test]
+    fn the_curve_of_a_sweep_stays_with_its_entry() {
+        use crate::carchive::reader::{Ptr, WalkedSweep, WalkedSweepCurve};
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut reader = reader_over(&ctx, &[]);
+        reader.sweeps.push(WalkedSweep {
+            name: "Sweep1".to_owned(),
+            section: None,
+            path: None,
+            options: None,
+            curve: WalkedSweepCurve::Unread,
+        });
+        super::note_curve(&mut reader, None, &Ptr::Null);
+        assert_eq!(reader.sweeps[0].curve, WalkedSweepCurve::Unread);
+        super::note_curve(&mut reader, Some(0), &Ptr::Null);
+        assert_eq!(reader.sweeps[0].curve, WalkedSweepCurve::None);
     }
 }
