@@ -495,7 +495,8 @@ fn decode_native_type_106_does_not_invent_tuples_for_invalid_interpretation() {
 
 #[test]
 fn decode_bounds_declared_counts_by_record_tokens() {
-    let cases: &[(&str, &str, &str, Option<(&str, &str)>, bool)] = &[
+    type BoundsCase<'a> = (&'a str, &'a str, &'a str, Option<(&'a str, &'a str)>, bool);
+    let cases: &[BoundsCase<'_>] = &[
         (
             "decode_bounds_declared_brep_counts_by_record_tokens",
             "BADCOUNT/1@00010000 502,9223372036854775807;",
