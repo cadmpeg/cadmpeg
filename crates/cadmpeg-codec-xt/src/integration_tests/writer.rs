@@ -226,6 +226,8 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
 #[test]
 fn a_suppressed_component_is_omitted_and_charged() {
     let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    // The root that `place` states owns neither cube.
+    ir.model.product_definitions.clear();
     let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
     let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
     for (name, body, x) in [("shown", shown, 0.0), ("spare", spare.clone(), 40.0)] {
