@@ -147,7 +147,8 @@ pub(super) fn read(
         // The profile of curves with no face is the result of their object. The
         // whole of a text in a Body is always read as an outline.
         let in_body = consumer.kind.starts_with("PartDesign::");
-        if !filled && !(in_body && drawn == Drawn::Text) {
+        let taken = filled || (in_body && drawn == Drawn::Text);
+        if !taken {
             continue;
         }
         let precedes = match (positions.get(&text.id), positions.get(&consumer.id)) {

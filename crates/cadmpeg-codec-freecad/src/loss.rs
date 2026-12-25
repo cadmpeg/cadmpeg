@@ -773,6 +773,8 @@ mod tests {
                 "design.sketch-locus-assumed",
                 "design.text-outline-as-curves",
                 "design.text-outline-unstated",
+                "design.draft-outline-as-curves",
+                "design.draft-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );
