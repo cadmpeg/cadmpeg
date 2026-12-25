@@ -1270,6 +1270,52 @@ fn verified_planar_and_axial_relations_emit_typed_joints() {
     assert_eq!(count(&axial_res, "assembly.relation-not-typed"), 0);
 }
 
+/// §9.6: the picks of a planar relation state directions. Two stored normals
+/// whose length is `1.00008` have the angle of the unit normals.
+#[test]
+fn a_planar_relation_compares_the_angle_of_its_normals_and_not_their_length() {
+    let decode_tilted = |tilt: f64| {
+        let normal = [1.000_08 * tilt.cos(), 1.000_08 * tilt.sin(), 0.0];
+        let pick = |id, point, normal| RelationSpec::Raw {
+            id,
+            form: 9,
+            bytes: crate::test_support::plane_pick_bytes(point, normal)[8..].to_vec(),
+        };
+        decode_with_picks(
+            &occurrences(),
+            &[30, 31],
+            &[
+                ground_first(),
+                planar(0x3002, 0.0),
+                pick(PICKS[0], [0.0; 3], [-1.000_08, 0.0, 0.0]),
+                pick(PICKS[1], [0.01, 0.0, 0.0], normal),
+            ],
+        )
+    };
+    let parallel = decode_tilted(0.0);
+    let found = joints(&parallel);
+    let [joint] = found.as_slice() else {
+        panic!("one joint: {found:?}");
+    };
+    let x_axes = joint.connectors.each_ref().map(|connector| {
+        let JointConnector::Plane(plane) = connector else {
+            panic!("a plane connector: {connector:?}");
+        };
+        let x_axis = *plane.resolved.as_ref().unwrap().x_axis.as_raw();
+        [x_axis.x, x_axis.y, x_axis.z]
+    });
+    assert_eq!(x_axes, [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]);
+
+    let tilted = decode_tilted(1.0_f64.to_radians());
+    assert!(joints(&tilted).is_empty());
+    let notes = messages(&tilted, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("plane normal sense mismatch"),
+        "{notes:?}"
+    );
+}
+
 #[test]
 fn unverified_planar_or_offset_relation_remains_native_only() {
     let mut occ = occurrences();

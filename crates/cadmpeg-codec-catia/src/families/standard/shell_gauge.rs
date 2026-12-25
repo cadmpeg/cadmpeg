@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -359,34 +360,14 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
 
 /// The loops joined by shared edges, in loop order.
 fn loop_components(ir: &CadIr, index: &IrIndex) -> Vec<Vec<LoopId>> {
-    let mut edge_loops = HashMap::<&EdgeId, Vec<&LoopId>>::new();
-    for coedge in &ir.geometry.coedges {
-        edge_loops
-            .entry(&coedge.edge)
-            .or_default()
-            .push(&coedge.owner_loop);
-    }
-    let mut seen = HashSet::<&LoopId>::new();
-    let mut components = Vec::new();
-    for loop_ in &ir.geometry.loops {
-        if !seen.insert(&loop_.id) {
-            continue;
-        }
-        let mut component = vec![loop_.id.clone()];
-        let mut position = 0;
-        while let Some(loop_id) = component.get(position).cloned() {
-            position += 1;
-            for coedge in loop_coedges(ir, index, &loop_id) {
-                for &neighbor in edge_loops.get(&coedge.edge).into_iter().flatten() {
-                    if seen.insert(neighbor) {
-                        component.push(neighbor.clone());
-                    }
-                }
-            }
-        }
-        components.push(component);
-    }
-    components
+    let loops = &ir.geometry.loops;
+    let uses = loops.iter().enumerate().flat_map(|(position, loop_)| {
+        loop_coedges(ir, index, &loop_.id).map(move |coedge| (position, &coedge.edge))
+    });
+    groups(&labels(loops.len(), uses))
+        .into_iter()
+        .map(|group| group.into_iter().map(|at| loops[at].id.clone()).collect())
+        .collect()
 }
 
 /// The sense that turns the surface normal to the side the display triangles
@@ -754,14 +735,6 @@ fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
     [vector[0] * factor, vector[1] * factor, vector[2] * factor]
 }
 
-fn sub(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
-fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
-
 fn distance(left: [f64; 3], right: [f64; 3]) -> f64 {
     let delta = sub(left, right);
     dot(delta, delta).sqrt()
@@ -781,6 +754,7 @@ fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
     )
 }
 
+use super::point_run::{dot, sub};
 use cadmpeg_ir::math::array::cross;
 
 #[cfg(test)]

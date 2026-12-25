@@ -9,7 +9,7 @@
 
 mod shown;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sheet_metal::{
@@ -17,7 +17,8 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::NonNegativeLength;
 use cadmpeg_ir::units::FinitePoint2;
@@ -37,8 +38,7 @@ use super::{
 /// corner.
 const CORNER_TOLERANCE: f64 = 1.0e-6;
 
-/// The most curves a base wall profile has here. The chain check is quadratic
-/// in their number.
+/// The most curves a base wall profile has here.
 const PROFILE_CURVE_LIMIT: usize = 512;
 
 /// The contour flange of `read`, and whether a stored operand is not in it.
@@ -320,42 +320,12 @@ fn profile_curves(sketch: &StoredSketch) -> Result<Vec<(&ReadEntity, &PlanarCurv
 
 /// Whether the curves with these ends form one chain with two free ends.
 fn is_open_chain(curves: &[[Point2; 2]]) -> bool {
-    let mut corners = Vec::<Point2>::new();
-    let mut at_corner = HashMap::<usize, Vec<usize>>::new();
-    let mut corners_of = Vec::new();
-    for (curve, ends) in curves.iter().enumerate() {
-        let ends = ends.map(|end| {
-            let known = corners.iter().position(|corner| {
-                (corner.u - end.u).portable_hypot(corner.v - end.v) <= CORNER_TOLERANCE
-            });
-            let corner = known.unwrap_or_else(|| {
-                corners.push(end);
-                corners.len() - 1
-            });
-            at_corner.entry(corner).or_default().push(curve);
-            corner
-        });
-        corners_of.push(ends);
-    }
-    // A connected graph with one corner more than curves is a tree, and a tree
-    // with no corner of three curves is a chain.
-    if corners.len() != curves.len() + 1 || at_corner.values().any(|curves| curves.len() > 2) {
-        return false;
-    }
-    let mut seen = vec![false; curves.len()];
-    let mut open = vec![0_usize];
-    while let Some(curve) = open.pop() {
-        let Some(slot) = seen.get_mut(curve) else {
-            return false;
-        };
-        if std::mem::replace(slot, true) {
-            continue;
-        }
-        for corner in corners_of[curve] {
-            open.extend(at_corner.get(&corner).into_iter().flatten());
-        }
-    }
-    seen.into_iter().all(|seen| seen)
+    let mut corners = PointGrid::new(CORNER_TOLERANCE);
+    let joints = curves
+        .iter()
+        .map(|ends| ends.map(|end| corners.weld(end)))
+        .collect::<Vec<_>>();
+    matches!(chains(&joints)[..], [Chain::Open(_)])
 }
 
 /// The one body the feature stores, in the space of its sketch.
