@@ -150,19 +150,27 @@ fn resolve_with_bridge(
     }
     if has_split {
         let unnamed = unnamed_curves(curves, sketch, entities);
-        let Some(regions) = crate::design::geometry::arrangement_regions_matching_split_rings(
-            sketch,
-            entities,
-            &split_rings,
-            &unnamed,
-            resolution.linear_tolerance,
-            resolution.profile_work,
-            resolution.ctx,
-        )?
+        let Some((regions, assumed)) =
+            crate::design::geometry::arrangement_regions_matching_split_rings(
+                sketch,
+                entities,
+                &split_rings,
+                &unnamed,
+                resolution.linear_tolerance,
+                resolution.profile_work,
+                resolution.ctx,
+            )?
         else {
             return Ok(None);
         };
-        return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
+        if !allow_assumptions && assumed != RingAssumptions::NONE {
+            return Ok(None);
+        }
+        let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
+        if profile.is_some() {
+            assumed.charge(resolution.profile_work);
+        }
+        return Ok(profile);
     }
     let has_bridge = bridge.is_some();
     if let Some(bridge) = bridge {

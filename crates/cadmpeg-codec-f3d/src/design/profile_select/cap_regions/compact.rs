@@ -3,9 +3,9 @@
 
 use super::super::ResolvedProfileSelection;
 use super::{
-    changed_planes_with_gaps, covered_regions, distance, face_cap, intervals_cover, oriented_loops,
-    outlines_agree, parallel_plane, sample_regions, Agreement, Cap, CapPlane,
-    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
+    changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
+    parallel_plane, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
+    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
     SIDE_OFFSET, STRAIGHT_CARRIER,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
@@ -16,7 +16,8 @@ use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, spans_cover, PlanarSegment};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
 mod two_sided;
@@ -181,7 +182,7 @@ fn changed_outline(
     covered: &[usize],
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     tolerance: f64,
-) -> Result<Option<Vec<Piece>>, CodecError> {
+) -> Result<Option<Vec<PlanarSegment>>, CodecError> {
     let mut cap = Cap::new(Vec::new(), Vec::new(), Vec::new(), 0.0, Vec::new());
     let endpoints: Vec<_> = plane
         .before
@@ -189,14 +190,15 @@ fn changed_outline(
         .chain(&plane.after)
         .flat_map(|source| &source.pieces)
         .flat_map(|piece| {
-            let [start, _, end] = piece.points();
+            let (start, end) = piece.ends();
             [start, end]
         })
         .collect();
     for source in plane.before.iter().chain(&plane.after) {
         for piece in &source.pieces {
             for fragment in split_piece(piece, &endpoints, tolerance) {
-                let Some((left, right)) = fragment.sides_of_middle(SIDE_OFFSET * tolerance) else {
+                let Some((left, right)) = sides_of_middle(&fragment, SIDE_OFFSET * tolerance)
+                else {
                     return Ok(None);
                 };
                 if plane.changed(left) != plane.changed(right) {
@@ -273,7 +275,7 @@ fn inserted_sides_agree(
     faces: &[i64],
     deleted: &[DeletedSide<'_>],
     frame: &PlaneFrame,
-    outline: &[Piece],
+    outline: &[PlanarSegment],
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
@@ -334,7 +336,7 @@ fn inserted_sides_agree(
                 high = high.max(height);
             }
         }
-        let mut spans = vec![travel];
+        let mut spans = vec![[travel.0, travel.1]];
         if let Some(carrier) = rows.carrier(*face) {
             spans.extend(
                 deleted
@@ -345,10 +347,10 @@ fn inserted_sides_agree(
                             .same_surface(carrier, tolerance, SAME_SIDE_SINE);
                         sense.is_some()
                     })
-                    .map(|side| (side.low, side.high)),
+                    .map(|side| [side.low, side.high]),
             );
         }
-        if low > high || !intervals_cover(spans, low, high, tolerance) {
+        if low > high || !spans_cover(&mut spans, [low, high], tolerance) {
             return false;
         }
         side_count += 1;
@@ -356,17 +358,23 @@ fn inserted_sides_agree(
     side_count > 0
 }
 
+/// `piece` cut at the `points` that lie on it.
 pub(super) fn split_piece(
-    piece: &Piece,
-    points: &[cadmpeg_ir::math::Point2],
+    piece: &PlanarSegment,
+    points: &[Point2],
     tolerance: f64,
-) -> Vec<Piece> {
+) -> Vec<PlanarSegment> {
     let length = match *piece {
-        Piece::Line(start, end) => distance(start, end),
-        Piece::Arc { radius, sweep, .. } => radius * sweep.abs(),
+        PlanarSegment::Line { start, end } => distance(start, end),
+        PlanarSegment::Arc {
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => radius.get() * (end_angle - start_angle).abs(),
     };
     if length <= tolerance {
-        return vec![piece.clone()];
+        return vec![*piece];
     }
     let mut parameters = vec![0.0, 1.0];
     for point in points {
@@ -374,49 +382,55 @@ pub(super) fn split_piece(
             continue;
         }
         let parameter = match *piece {
-            Piece::Line(start, end) => {
+            PlanarSegment::Line { start, end } => Some(
                 ((point.u - start.u) * (end.u - start.u) + (point.v - start.v) * (end.v - start.v))
-                    / (length * length)
-            }
-            Piece::Arc {
+                    / (length * length),
+            ),
+            PlanarSegment::Arc {
                 center,
-                start,
-                sweep,
+                start_angle,
+                end_angle,
                 ..
             } => {
                 let angle = (point.v - center.v).atan2(point.u - center.u);
-                ((angle - start) * sweep.signum()).rem_euclid(std::f64::consts::TAU) / sweep.abs()
+                directed_angle_parameter(angle, start_angle, end_angle)
             }
         };
-        if parameter > tolerance / length && parameter < 1.0 - tolerance / length {
-            parameters.push(parameter);
-        }
+        parameters.extend(parameter.filter(|parameter| {
+            *parameter > tolerance / length && *parameter < 1.0 - tolerance / length
+        }));
     }
     parameters.sort_by(f64::total_cmp);
     parameters.dedup_by(|a, b| (*a - *b).abs() * length <= tolerance);
     parameters
         .windows(2)
         .map(|pair| match *piece {
-            Piece::Line(start, end) => {
+            PlanarSegment::Line { start, end } => {
                 let at = |t: f64| {
-                    cadmpeg_ir::math::Point2::new(
+                    Point2::new(
                         start.u + (end.u - start.u) * t,
                         start.v + (end.v - start.v) * t,
                     )
                 };
-                Piece::Line(at(pair[0]), at(pair[1]))
+                PlanarSegment::Line {
+                    start: at(pair[0]),
+                    end: at(pair[1]),
+                }
             }
-            Piece::Arc {
+            PlanarSegment::Arc {
                 center,
                 radius,
-                start,
-                sweep,
-            } => Piece::Arc {
-                center,
-                radius,
-                start: start + sweep * pair[0],
-                sweep: sweep * (pair[1] - pair[0]),
-            },
+                start_angle,
+                end_angle,
+            } => {
+                let at = |t: f64| start_angle + (end_angle - start_angle) * t;
+                PlanarSegment::Arc {
+                    center,
+                    radius,
+                    start_angle: at(pair[0]),
+                    end_angle: at(pair[1]),
+                }
+            }
         })
         .collect()
 }
@@ -595,7 +609,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     }
     let outline = caps
         .iter()
-        .flat_map(|cap| cap.pieces.iter().cloned())
+        .flat_map(|cap| cap.pieces.iter().copied())
         .collect::<Vec<_>>();
     let Some(before) = step.before() else {
         return Ok(None);
@@ -631,7 +645,7 @@ fn lateral_carrier_agrees(
     topology: &AsmHistoricalTopology,
     surface: i64,
     frame: &PlaneFrame,
-    outline: &[Piece],
+    outline: &[PlanarSegment],
     tolerance: f64,
 ) -> bool {
     if let Some(cylinder) = topology
@@ -641,8 +655,8 @@ fn lateral_carrier_agrees(
     {
         let center = frame.project(cylinder.origin);
         return (cylinder.axis.dot(frame.normal).abs() - 1.0).abs() <= PARALLEL_CAP
-            && outline.iter().any(|piece| matches!(piece, Piece::Arc { center: other, radius, .. }
-                if distance(center, *other) <= tolerance && (radius - cylinder.radius).abs() <= tolerance));
+            && outline.iter().any(|piece| matches!(piece, PlanarSegment::Arc { center: other, radius, .. }
+                if distance(center, *other) <= tolerance && (radius.get() - cylinder.radius).abs() <= tolerance));
     }
     if let Some(plane) = topology
         .surface_planes
@@ -651,13 +665,13 @@ fn lateral_carrier_agrees(
     {
         return plane.normal.dot(frame.normal).abs() <= PERPENDICULAR_SIDE
             && outline.iter().any(|piece| match piece {
-                Piece::Line(start, end) => [start, end].iter().all(|point| {
+                PlanarSegment::Line { start, end } => [start, end].iter().all(|point| {
                     let position = frame
                         .origin
                         .translated(frame.u.scale(point.u) + frame.v.scale(point.v), 1.0);
                     position.vector_from(plane.origin).dot(plane.normal).abs() <= tolerance
                 }),
-                Piece::Arc { .. } => false,
+                PlanarSegment::Arc { .. } => false,
             });
     }
     false
@@ -749,7 +763,7 @@ fn bounded_lateral_ellipse(
     surface: i64,
     edge: i64,
     frame: &PlaneFrame,
-    outline: &[Piece],
+    outline: &[PlanarSegment],
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
@@ -796,11 +810,11 @@ fn bounded_lateral_ellipse(
             continue;
         }
         let projected_span = span(tangent);
-        let extent = Piece::Line(
-            frame.project(center.translated(tangent, -projected_span)),
-            frame.project(center.translated(tangent, projected_span)),
-        );
-        if extent.covered_by(&outline.iter().collect::<Vec<_>>(), tolerance) {
+        let extent = PlanarSegment::Line {
+            start: frame.project(center.translated(tangent, -projected_span)),
+            end: frame.project(center.translated(tangent, projected_span)),
+        };
+        if extent.covered_by(outline, tolerance) {
             return true;
         }
     }
