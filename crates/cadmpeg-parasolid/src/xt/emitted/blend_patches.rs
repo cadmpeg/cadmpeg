@@ -15,8 +15,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
-use super::evaluate;
-
 /// Largest gap between the ends of a closed spline spine, as a share of the
 /// distance of its start from the origin, at least 1.
 const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;

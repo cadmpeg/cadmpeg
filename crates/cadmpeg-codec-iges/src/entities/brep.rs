@@ -14,12 +14,7 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
-use cadmpeg_ir::geometry::{
-    pcurve::{Pcurve, PcurveGeometry},
-    CurveGeometry,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;

@@ -402,7 +402,7 @@ fn attempt(
         let snapshot = if body_less {
             None
         } else {
-            Some(snapshot_stream(ctx, target, &native).map_err(Failure::neutral_design)?)
+            Some(snapshot_stream(target, &native).map_err(Failure::neutral_design)?)
         };
         let (members, configurations) = design
             .archive(
@@ -701,7 +701,6 @@ struct Attempted {
 /// The snapshot stream of a Base Feature design: the B-rep stream of
 /// `target` whose bodies carry no name and the ASM body key `-1`.
 fn snapshot_stream(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &crate::native::F3dNative,
 ) -> Result<Vec<u8>, CodecError> {

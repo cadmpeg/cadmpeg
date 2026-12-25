@@ -172,7 +172,7 @@ pub(super) fn seam(
     let seam_trace = |coedge: &CoedgeId, sense: Sense| Line {
         coedge: coedge.clone(),
         sense,
-        line: outward,
+        image: outward,
     };
     let (Ok(trace_a @ Trace::Line(_)), Ok(trace_b @ Trace::Line(_))) = (
         coedge_trace(ctx, index, surface, form, ring_a)?,

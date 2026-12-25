@@ -855,13 +855,13 @@ fn concatenate_nurbs<T>(
     Ok(Some(ConcatenatedNurbs { nurbs, segments }))
 }
 
-fn bounded_range_for_curve(
+fn bounded_edge_for_curve(
     ir: &CadIr,
     curve_id: &CurveId,
     tolerance: f64,
     index: Option<&CompositeIndex>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<FiniteVector<2>>, ResourceLimit> {
+) -> Result<Option<(FiniteVector<2>, CompositeEdge)>, ResourceLimit> {
     let curve = match index {
         Some(index) => index
             .curve_positions
@@ -903,7 +903,7 @@ fn bounded_range_for_curve(
     };
     Ok(
         select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)?
-            .map(|(range, _)| range),
+            .map(|(range, edge)| (range, edge.clone())),
     )
 }
 
@@ -993,12 +993,12 @@ fn bounded_nurbs_for_id(
         }
         return Ok(Some((concatenated.nurbs, range)));
     }
-    let Some(interval) =
-        bounded_range_for_curve(ir, curve_id, join_tolerance.unwrap_or(0.0), index, ctx)?
-            .map(FiniteVector::get)
+    let Some((interval, edge)) =
+        bounded_edge_for_curve(ir, curve_id, join_tolerance.unwrap_or(0.0), index, ctx)?
     else {
         return Ok(None);
     };
+    let interval = interval.get();
     let Some(solved) = curve.geometry.solved() else {
         return Ok(None);
     };
@@ -1075,7 +1075,7 @@ pub(super) fn bounded_parameter_range_for_curve(
     index: Option<&CompositeIndex>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    Ok(bounded_range_for_curve(ir, curve_id, tolerance, index, ctx)?.map(FiniteVector::get))
+    Ok(bounded_edge_for_curve(ir, curve_id, tolerance, index, ctx)?.map(|(range, _)| range.get()))
 }
 
 pub(super) fn bounded_nurbs_for_curve_with_tolerance(

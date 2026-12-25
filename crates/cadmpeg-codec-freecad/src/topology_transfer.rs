@@ -2075,7 +2075,13 @@ fn normalize_pcurve_parameter_range(
             nurbs.knots(),
             nurbs.pole_rows().count(),
         )?,
-        PcurveGeometry::Trimmed(trimmed_pcurve) => trimmed_pcurve.parameter_range(),
+        PcurveGeometry::Trimmed(trimmed_pcurve) => {
+            let stated = trimmed_pcurve.parameter_range().endpoints();
+            let Some(domain) = IncreasingParameterInterval::new(stated) else {
+                return Some(range);
+            };
+            domain
+        }
         PcurveGeometry::Offset(offset_pcurve) => {
             let basis = offset_pcurve.basis();
             return normalize_pcurve_parameter_range(basis, Some(range));

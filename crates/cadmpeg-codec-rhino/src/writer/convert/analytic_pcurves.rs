@@ -114,7 +114,7 @@ fn parameter_line(
 struct Line {
     coedge: CoedgeId,
     sense: Sense,
-    line: ParameterLine,
+    image: ParameterLine,
 }
 
 /// One coedge's trace in the parameters of its cylinder or cone: the
@@ -142,7 +142,7 @@ impl Trace {
     /// The parameters at the coedge's start and end.
     fn ends(&self) -> [Point2; 2] {
         match self {
-            Self::Line(line) => line.line.ends(line.sense),
+            Self::Line(line) => line.image.ends(line.sense),
             Self::Projected {
                 sense, projection, ..
             } => {
@@ -158,7 +158,7 @@ impl Trace {
     /// Moves the trace by `turn`, a number of whole turns of `u`.
     fn shift(&mut self, turn: f64) {
         match self {
-            Self::Line(line) => line.line.shift([turn, 0.0]),
+            Self::Line(line) => line.image.shift([turn, 0.0]),
             Self::Projected { projection, .. } => projection.shift(turn),
         }
     }
@@ -167,7 +167,7 @@ impl Trace {
     fn hull(&self) -> Hull {
         match self {
             Self::Line(line) => {
-                let [start, end] = line.line.ends(line.sense);
+                let [start, end] = line.image.ends(line.sense);
                 (
                     [start.u.min(end.u), start.u.max(end.u)],
                     [start.v.min(end.v), start.v.max(end.v)],
@@ -452,8 +452,9 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
         if pcurves.contains(&id) {
             continue;
         }
-        let [from, to] = line.line.range();
-        let (Some(nurbs), Some(range)) = (line.line.spline(), FiniteVector::new([from, to])) else {
+        let [from, to] = line.image.range();
+        let (Some(nurbs), Some(range)) = (line.image.spline(), FiniteVector::new([from, to]))
+        else {
             continue;
         };
         let parameter_range = match line.sense {
@@ -620,7 +621,7 @@ fn coedge_trace(
         Ok(Trace::Line(Line {
             coedge: coedge.id.clone(),
             sense: coedge.sense,
-            line,
+            image: line,
         }))
     } else {
         Err(Untraced::Uncovered)

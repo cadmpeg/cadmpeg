@@ -208,7 +208,7 @@ pub(super) fn trim(
         Trace::Line(Line {
             coedge: coedge_id.clone(),
             sense: Sense::Forward,
-            line: ParameterLine::new(
+            image: ParameterLine::new(
                 [0.0, travel.abs()],
                 0.0,
                 Point2::new(arrival.u, height),

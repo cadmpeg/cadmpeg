@@ -10,8 +10,16 @@ use crate::index::ModelIndex;
 use crate::math::{Point2, Point3, Vector3};
 use crate::topology::Sense;
 
-const Z: Vector3 = Vector3::new(0.0, 0.0, 1.0);
-const X: Vector3 = Vector3::new(1.0, 0.0, 0.0);
+const Z: Vector3 = Vector3 {
+    x: 0.0,
+    y: 0.0,
+    z: 1.0,
+};
+const X: Vector3 = Vector3 {
+    x: 1.0,
+    y: 0.0,
+    z: 0.0,
+};
 
 /// The circle at the height 3 of a cylinder of radius 2, from the quarter to
 /// the half turn.

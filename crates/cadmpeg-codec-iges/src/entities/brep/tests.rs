@@ -25,6 +25,8 @@ use crate::test_support::test_solids_and_structure::{
 };
 use crate::IgesCodec;
 
+const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
+
 #[test]
 fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
     for (end_x, decoded) in [("1.000999", true), ("1.001001", false)] {

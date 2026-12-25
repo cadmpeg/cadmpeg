@@ -15,7 +15,6 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ShellId, VertexId};
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Sense;
 
 use super::{

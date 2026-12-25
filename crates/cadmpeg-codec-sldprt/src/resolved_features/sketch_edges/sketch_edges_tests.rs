@@ -6,7 +6,6 @@ use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::HashMap;
 
 const EPS_ON_CURVE: f64 = 1.0e-9;
-const EPS_PARAMETER_E12: f64 = 1.0e-12;
 const EPS_PARAMETER_E9: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-12;
 
