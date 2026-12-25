@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 
 use crate::design::parameters::lex::{lex, Kind};
-use crate::ids::native_stream;
-use crate::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
 
 #[derive(Default)]
 pub(super) struct Renames<'a> {

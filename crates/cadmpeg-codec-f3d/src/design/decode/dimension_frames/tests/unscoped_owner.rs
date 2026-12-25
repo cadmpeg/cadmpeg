@@ -4,10 +4,10 @@
 use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
 use crate::design::test_support::parameter_record;
 use crate::design::test_support::typed_dimension_frame::{sketch, unscoped_owner};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::parameters::{DesignParameterCompanion, DesignParameterOwner};
-use crate::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::parameters::{DesignParameterCompanion, DesignParameterOwner};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 const COMPANION: u32 = 72;
 const PREFIX: usize = 32;
@@ -24,7 +24,7 @@ fn position(byte_offset: u64) -> DesignParameterScope {
     let mut scope = DesignParameterScope::try_empty(
         &format!(
             "{}:parameter-scope#{byte_offset}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         DesignFeatureKind::native("Position"),
         500 + u32::try_from(byte_offset).unwrap(),
@@ -78,7 +78,7 @@ fn frames(
     let companions = [DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{COMPANION}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         owner_offset + 20,
         DesignClassTag::try_from("408".to_owned()).unwrap(),

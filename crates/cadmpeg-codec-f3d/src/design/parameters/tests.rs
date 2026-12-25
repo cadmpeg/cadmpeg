@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{bind_names, read, Inputs, Owner};
-use crate::records::parameters::{DesignParameter, DesignParameterDraft, DesignParameterSource};
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterDraft, DesignParameterSource,
+};
 
 fn parameter(
     record_index: u32,
@@ -50,7 +52,7 @@ fn a_dimension_frame_names_the_sketch_of_an_owner_without_a_scope() {
     };
     const SKETCH: u32 = 201;
     const OTHER_SKETCH: u32 = 203;
-    let stream = crate::ids::native_scope(STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_scope(STREAM);
     let owners = [
         unscoped_owner(70, 500, 71, 72),
         unscoped_owner(80, 700, 81, 82),
@@ -120,12 +122,14 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
 
 #[test]
 fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
-    use crate::records::feature::assembly::{DesignAssemblyAlignment, DesignAssemblyAlignmentForm};
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
+        DesignAssemblyAlignment, DesignAssemblyAlignmentForm,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
-    use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
     let mut envelope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:assembly#10",
@@ -192,12 +196,14 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
 
 #[test]
 fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
-    use crate::records::identity::Located;
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use cadmpeg_f3d_native::records::feature::thread::{
+        DesignThreadConstruction, DesignThreadForm,
+    };
+    use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
     let thread = |record: u32, owner: u32| {
         let mut construction: DesignThreadConstruction =
@@ -310,8 +316,8 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
 
 #[test]
 fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
     let mut axis = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:axis#10",
@@ -382,17 +388,17 @@ mod joint_origins {
     use crate::design::parameters::{read, Host, Inputs, Owner, Parameter};
     use crate::design::test_support::{name_scope_references, synthetic_feature_timelines};
     use crate::record_ids::neutral_feature_id;
-    use crate::records::feature::assembly::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
         DesignAssemblyOperandQualifier, DesignQualifiedAssemblyOperand,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::parameters::{
+    use cadmpeg_f3d_native::records::parameters::{
         DesignParameter, DesignParameterOwner, DesignParameterOwnerWire,
     };
-    use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
     fn id(stream: &str, record: u32) -> String {
         format!("f3d:{stream}/BulkStream.dat:scope#{record}")
@@ -489,7 +495,7 @@ mod joint_origins {
             ));
             owners.push(owner(record + 1, scope, 0));
             companions.extend(time.map(|time| {
-                crate::records::parameters::DesignParameterCompanion::unbound(
+                cadmpeg_f3d_native::records::parameters::DesignParameterCompanion::unbound(
                     format!("f3d:Design/BulkStream.dat:design-parameter-companion#{record}"),
                     0,
                     "303".to_owned().try_into().unwrap(),

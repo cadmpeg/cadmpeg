@@ -16,11 +16,11 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
 

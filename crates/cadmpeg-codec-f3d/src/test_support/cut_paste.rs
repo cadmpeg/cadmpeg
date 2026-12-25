@@ -2,9 +2,11 @@
 
 use crate::design::decode::scopes::{occurrence_transfer, parameter_scope};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
-use crate::records::feature::occurrence_transfer::{COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE};
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
+    COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 fn header(bytes: &mut Vec<u8>, index: u32) {
     bytes.extend_from_slice(&3u32.to_le_bytes());

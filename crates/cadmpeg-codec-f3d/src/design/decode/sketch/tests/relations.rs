@@ -139,8 +139,9 @@ fn genesis_relation_parses_rectangular_pattern_auxiliary_run() {
         }
     ));
     assert_eq!(parsed.state, 0x2000_0000);
-    let Some(crate::records::sketch_relations::SketchPatternDefinition::Rectangular { directions }) =
-        decode_pattern_definition(&record, &mut parsed)
+    let Some(cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition::Rectangular {
+        directions,
+    }) = decode_pattern_definition(&record, &mut parsed)
     else {
         panic!("expected rectangular pattern definition");
     };

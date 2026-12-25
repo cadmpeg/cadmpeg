@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::shared_frames::{extrude_operation_at, MARKED_REFERENCE_LEN};
-use crate::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::current_extrude_operation_fields as operation_fields;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
 

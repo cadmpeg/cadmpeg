@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, place_last_parameter, scope, Document};
-use crate::records::feature::rib::DesignRibCurve;
-use crate::records::feature::scope::DesignScopePayload;
-use crate::records::identity::Located;
 use crate::test_support::real;
+use cadmpeg_f3d_native::records::feature::rib::DesignRibCurve;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 

@@ -8,16 +8,16 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames};
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::component_record_with_item as layout;
 use crate::metastream::{MetaStream, PrimaryRecordFrame};
-use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
-use crate::records::feature::component_item::{
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::feature::component_item::{
     can_change_bodies, DesignComponentItem, COLLECTION_REFERENCE,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(super) const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 pub(super) const COMPONENT_RECORD: &str = "5D15E992-1E93-4D79-A553-10D2624148AE";
@@ -225,7 +225,7 @@ pub(crate) fn mark_component_items(
         let placed = super::body_consumers::removals_of_listed_items(bytes, &meta)?;
         mark(
             view,
-            &crate::ids::native_scope(&entry.name),
+            &cadmpeg_f3d_native::ids::native_scope(&entry.name),
             &created(records, &items),
             (&items, &placed),
             scopes,
@@ -243,7 +243,7 @@ fn mark(
 ) {
     for scope in scopes
         .iter_mut()
-        .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream))
+        .filter(|scope| cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream))
         .filter(|scope| !placed.contains(&u64::from(scope.record_index)))
     {
         let Some(at) = usize::try_from(scope.paired_byte_offset())

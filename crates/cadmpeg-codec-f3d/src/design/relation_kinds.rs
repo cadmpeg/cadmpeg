@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read relation mask semantics without allocating kind collections.
 
-use crate::records::sketch_relations::{
+use cadmpeg_f3d_native::records::sketch_relations::{
     constraint_kinds_iter, SketchConstraintKind, SketchRelation,
 };
 use std::sync::OnceLock;
@@ -34,7 +34,7 @@ pub(super) fn sole_constraint_kind(relation: &SketchRelation) -> Option<SketchCo
 #[cfg(test)]
 mod tests {
     use super::unknown_constraint_bits;
-    use crate::records::sketch_relations::constraint_kinds_from_state;
+    use cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state;
 
     #[test]
     fn borrowed_relation_mask_matches_every_bit_and_unknown_union() {

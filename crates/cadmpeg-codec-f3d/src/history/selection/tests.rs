@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_face_selection;
 use crate::design::face_resolve::FaceSelection;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 fn group(face_role: &str) -> DesignConstructionOperandGroup {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -18,7 +18,7 @@ fn group(face_role: &str) -> DesignConstructionOperandGroup {
             "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
             "opaque_scalar_offset": 22, "variant": false
         },
-        "role": crate::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
+        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
         "extrude_role": "faces", "extrude_face_role": face_role, "role_offset": 0,
         "paired_class_tag": "261", "paired_byte_offset": 0
     }))
@@ -57,19 +57,21 @@ fn faces(selection: &FaceSelection) -> Option<Vec<String>> {
 fn a_start_face_candidate_lane_wins_over_the_resolved_slot() {
     let group = group("start");
     let mut operand = operand();
-    operand.candidate_faces = vec![crate::ids::brep_face_id(5)];
-    operand.preceding_candidate_faces = vec![crate::ids::brep_face_id(5)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(5)];
+    operand.preceding_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(5)];
     operand.resolved_face_slots = vec![107];
     assert_eq!(
         faces(&bind(&group, &operand)),
-        Some(vec![crate::ids::brep_face_id(5).as_str().to_owned()])
+        Some(vec![cadmpeg_f3d_native::ids::brep_face_id(5)
+            .as_str()
+            .to_owned()])
     );
 }
 
 #[test]
 fn shared_loops_and_coedges_preserve_face_ambiguity() {
     use super::AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
         AsmHistoricalTopology,
     };
@@ -139,15 +141,15 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
     use crate::history::selection::bind_edge_identity_history;
-    use crate::history_records::{
+    use cadmpeg_core::serde_erase::json as json_wire;
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use crate::records::topology::body_recipe::{
+    use cadmpeg_f3d_native::records::topology::body_recipe::{
         DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
         DesignOperandOwner,
     };
-    use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
-    use cadmpeg_core::serde_erase::json as json_wire;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
     use cadmpeg_ir::ids::FaceId;
     use std::collections::{HashMap, HashSet};
 
@@ -272,14 +274,16 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
                 },
                 record_index: scope_idx + 1,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "365".to_owned(),
+                )
+                .unwrap(),
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: 56,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
                 )
                 .unwrap(),
@@ -309,7 +313,7 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
 
         let fillet_idx = 100 + index * 20;
         let fillet_scope: DesignParameterScope =
-            crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
                 "id": format!("f3d:Design/BulkStream.dat:scope#{fillet_idx}"),
                 "byte_offset": 0,
                 "class_tag": "300",
@@ -404,7 +408,7 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
 #[test]
 fn rows_whose_directions_are_both_off_unit_length_are_one_plane_and_one_axis() {
     use super::{mirror_planes_coincident, HistoricalMirrorPlane};
-    use crate::history_records::{same_axis_line, AsmHistoricalCylinder};
+    use cadmpeg_f3d_native::history_records::{same_axis_line, AsmHistoricalCylinder};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let direction = Vector3::new(0.0, 0.0, 1.0 + 0.9e-9);

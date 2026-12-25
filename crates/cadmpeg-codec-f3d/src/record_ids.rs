@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral identity builders derived from typed Fusion records.
 
-use crate::ids::{
+use cadmpeg_f3d_native::ids::{
     derived, identity_key_component, length_prefixed, native_stream, neutral_feature_id_parts,
     neutral_parameter_id_of, occurrence_id, stream_scoped_key, DEFAULT_STREAM,
 };
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineExternalBodyIdentity, DesignCombineLegacyExternalBodyIdentity,
 };
-use crate::records::feature::{
+use cadmpeg_f3d_native::records::feature::{
     assembly::{DesignAssemblyAxialSelectorIdentity, DesignAssemblyLegacySelection},
     scope::DesignParameterScope,
 };
-use crate::records::mesh::{DesignRelaxedGuidText, OccurrenceIdentity};
-use crate::records::{parameters::DesignParameter, sketch_placement::DesignSketchPlacement};
+use cadmpeg_f3d_native::records::mesh::{DesignRelaxedGuidText, OccurrenceIdentity};
+use cadmpeg_f3d_native::records::{
+    parameters::DesignParameter, sketch_placement::DesignSketchPlacement,
+};
 
 pub(crate) fn neutral_component_id(
     guid: &DesignRelaxedGuidText,
@@ -257,25 +259,26 @@ fn sketch_placement_parts(
 
 #[cfg(test)]
 mod tests {
-    use crate::ids::{
+    use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::ids::{
         neutral_parameter_id_parts, neutral_sketch_record_id, neutral_sketch_text_id, qualify,
     };
-    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn a_record_of_an_archive_member_states_the_ids_that_the_merge_gives() {
-        use crate::records::sketch_placement::DesignSketchPlacement;
         use cadmpeg_core::json;
+        use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
         let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
         let key = "0574d3e0-934b-4a4e-a78b-7f54f53c2287.f3d/xref/b";
         let ids = |stream: &str| {
-            let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
-                &format!("{stream}:design-parameter-scope#10"),
-                crate::records::feature::scope::DesignFeatureKind::AsBuilt,
-                10,
-            )
-            .unwrap();
+            let scope =
+                cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                    &format!("{stream}:design-parameter-scope#10"),
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt,
+                    10,
+                )
+                .unwrap();
             let placement: DesignSketchPlacement = json::from_value(json!({
                 "id": format!("{stream}:sketch-placement#0"), "entity_id": "0_35",
                 "byte_offset": 100, "class_tag": "305", "record_index": 5, "frame_length": 201,

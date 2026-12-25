@@ -72,7 +72,7 @@ pub(crate) fn modern_frame(version: u32, identity: bool) -> Vec<u8> {
     use cadmpeg_ir::native::bytes::NativeBytes;
     let fixture: serde_json::Value = serde_json::from_str(FRAMES[0]).unwrap();
     let raw: NativeBytes<Vec<u8>> = json::from_value(fixture["source_bytes"].clone()).unwrap();
-    let native: crate::records::placement_construction::DesignPlacementConstruction =
+    let native: cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction =
         json::from_value(fixture["native"].clone()).unwrap();
     let relative = |offset: u64| usize::try_from(offset - native.byte_offset).unwrap();
     let mut bytes = raw.into_inner();
@@ -99,7 +99,7 @@ pub(crate) fn modern_frame(version: u32, identity: bool) -> Vec<u8> {
 }
 
 pub(crate) fn modern_placements(
-) -> Vec<crate::records::placement_construction::DesignPlacementConstruction> {
+) -> Vec<cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction> {
     let mut result = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         for version in [15, 16] {
@@ -167,7 +167,7 @@ fn grammar_frame(version: u32, use_u_direction: u8) -> Vec<u8> {
 pub(crate) fn grammar_placement(
     version: u32,
     use_u_direction: u8,
-) -> crate::records::placement_construction::DesignPlacementConstruction {
+) -> cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction {
     let bytes = grammar_frame(version, use_u_direction);
     crate::test_support::with_decode_context(|ctx| {
         crate::design::decode::placement_construction::decode_frame(
@@ -181,7 +181,8 @@ pub(crate) fn grammar_placement(
     })
 }
 
-pub(crate) fn placement() -> crate::records::placement_construction::DesignPlacementConstruction {
+pub(crate) fn placement(
+) -> cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction {
     let mut bytes = Vec::new();
     super::indexed_header(&mut bytes, *b"317", 255);
     bytes.extend_from_slice(&[0; 10]);
@@ -221,16 +222,17 @@ pub(crate) fn placement() -> crate::records::placement_construction::DesignPlace
 
 pub(crate) fn primitive_scope(
     id: &str,
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     reference_members: Vec<u32>,
-    primitive: crate::records::feature::primitives::DesignSolidPrimitive,
-) -> crate::records::feature::scope::DesignParameterScope {
+    primitive: cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive,
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
     let mut scope =
-        crate::records::feature::scope::DesignParameterScope::try_empty(id, kind, 1).unwrap();
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(id, kind, 1)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(reference_members);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(reference_members);
             draft.payload = primitive.into();
             draft.layout_fixture_frame();
         })

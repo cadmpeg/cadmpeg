@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::history::scope_graph::ScopeHistoryGraph;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[test]
 fn history_state_predecessors_are_component_qualified() {
@@ -9,7 +9,7 @@ fn history_state_predecessors_are_component_qualified() {
     let stream = format!("f3d:{bulk_stream}");
     let mut first = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#15"),
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         15,
     )
     .unwrap();
@@ -20,7 +20,7 @@ fn history_state_predecessors_are_component_qualified() {
         .unwrap();
     let mut local_predecessor = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#22"),
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         22,
     )
     .unwrap();
@@ -31,7 +31,7 @@ fn history_state_predecessors_are_component_qualified() {
         .unwrap();
     let mut second = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#25"),
-        crate::records::feature::scope::DesignFeatureKind::Fillet,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet,
         25,
     )
     .unwrap();
@@ -44,8 +44,8 @@ fn history_state_predecessors_are_component_qualified() {
         .unwrap();
     let scopes = vec![first, local_predecessor.clone(), second.clone()];
     let naming_space = |component_record_index, context_uuid: &str| {
-        crate::records::recipes::DesignComponentNamingSpace {
-            id: crate::ids::native_design_component_naming_space_id(
+        cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
+            id: cadmpeg_f3d_native::ids::native_design_component_naming_space_id(
                 bulk_stream,
                 component_record_index,
             ),
@@ -84,8 +84,8 @@ fn history_state_predecessors_are_component_qualified() {
 
 #[test]
 fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     let scope = |record_index: u32, kind: DesignFeatureKind, ordinal: u32, members: Vec<u32>| {
         let mut scope = DesignParameterScope::try_empty(

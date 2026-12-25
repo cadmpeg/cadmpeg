@@ -3,9 +3,10 @@
 //! document.
 
 use super::native_edge_recipe_faces;
-use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
-use crate::{history, native};
+use crate::history;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::native;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

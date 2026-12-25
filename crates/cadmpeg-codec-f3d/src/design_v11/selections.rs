@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Selections of the operands of projected features.
 
-use crate::history_records::AsmHistoricalFaceSample;
+use cadmpeg_f3d_native::history_records::AsmHistoricalFaceSample;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickTarget, Picked, Picks, Selection, Witness,
 };

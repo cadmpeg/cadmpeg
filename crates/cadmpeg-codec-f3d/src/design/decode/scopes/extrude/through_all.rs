@@ -3,14 +3,14 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::frame_layouts::stream_offsets;
-use crate::bytes::lp_utf16_bounded;
 use crate::design::decode::scopes::prologue_fields::{unit_normal_at, Fields};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::class_349_two_sided_through_all_extrude_frame as layout;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) struct FixedFrame<'a> {
     pub(super) words: &'a [(usize, u32)],
@@ -211,7 +211,7 @@ fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
 
 pub(crate) fn taper_parameters_match<'a>(
     scope: &DesignParameterScope,
-    parameters: impl IntoIterator<Item = &'a crate::records::parameters::DesignParameter>,
+    parameters: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::parameters::DesignParameter>,
 ) -> bool {
     let compact = super::compact_through_all::matches_scope(scope);
     let mut seen = [false; 2];

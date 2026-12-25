@@ -114,10 +114,6 @@ mod xref;
 mod xref_compose;
 mod zip_write;
 
-// Temporary private bridge for WP-8 PR 1; removed in WP-8 PR 2 when staying
-// callers are rewritten to import `cadmpeg_f3d_native` directly.
-use cadmpeg_f3d_native::{bytes, history_records, ids, native, records, scoped};
-
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{

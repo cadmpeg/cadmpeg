@@ -4,12 +4,12 @@
 use super::{recipe_edge_operand, resolved_edge_operand};
 use crate::design::edge_resolve::bind_two_clause_edge;
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::{
+use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection, DesignMemberEvidence,
 };
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 #[test]
 fn an_edge_of_the_tail_alone_is_stored_and_marked() {
@@ -51,7 +51,7 @@ fn group_of(
             }
         }
         operands.push(operand);
-        listed.push(crate::records::identity::Located {
+        listed.push(cadmpeg_f3d_native::records::identity::Located {
             value: record,
             offset: 1026 + 11 * u64::from(record - 100),
         });

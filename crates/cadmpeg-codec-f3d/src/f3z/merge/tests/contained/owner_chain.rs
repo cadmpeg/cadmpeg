@@ -8,9 +8,9 @@ use super::{
     with_owned, ROLE,
 };
 use crate::loss::F3dLossCode;
-use crate::records::xref::XrefOwnedPose;
 use crate::test_support::own_path_fixture::own_pose;
 use crate::xref::operation_pose::OperationPose;
+use cadmpeg_f3d_native::records::xref::XrefOwnedPose;
 
 const OWNER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9222";
 
@@ -162,7 +162,7 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
             let mut reference = with_owned(Vec::new(), vec![pose.clone()]);
             let source = reference.placement_source.as_mut().unwrap();
             STREAM.clone_into(&mut source.stream);
-            source.owner = Some(crate::records::xref::XrefLocalOwner {
+            source.owner = Some(cadmpeg_f3d_native::records::xref::XrefLocalOwner {
                 target: 52,
                 type_guid: None,
             });

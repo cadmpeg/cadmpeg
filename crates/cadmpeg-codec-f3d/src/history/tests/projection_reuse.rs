@@ -3,7 +3,7 @@
 use crate::history::face_boundaries::face_boundary_edges;
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history::vertex_recipes::common_vertex;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 
