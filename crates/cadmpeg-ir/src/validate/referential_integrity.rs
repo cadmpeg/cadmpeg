@@ -651,7 +651,10 @@ mod tests {
             "test:model:body#owner".try_into().unwrap(),
             listed.iter().map(|id| (*id).try_into().unwrap()).collect(),
         ));
-        let findings = unresolved(&ir);
+        let identities = crate::index::identities::BorrowedIdentities::<()>::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
         for target in listed {
             assert!(
                 findings
