@@ -268,6 +268,18 @@ sha256 = "df6cc15513da380ac3101db0f4a9ceca371941fe63e63dbf83ca30e8283dc3ef"
 notes = "Original L-shaped plate and page border; one view at scale 2 with a cosmetic line, circle, and two arcs, and eleven center lines whose shift, rotation, extension, and flip are set independently. The generator compares each drawn center line with its stated position."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/sheet-chains.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_sheet_chains_fixture.py"
+license = "CC0-1.0"
+sha256 = "2640f15701a56ab80cd8bc652ba7b87a5551137092628e7344ce9a1328262d28"
+notes = "Two original sheet-metal strips, 12 mm wide and 2 mm thick, each with two bends of 90 degrees in a row and a flat pattern. The second bend of one turns back, and that of the other turns on. The generator prints each length and volume next to its value by hand."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/techdraw-distances.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"

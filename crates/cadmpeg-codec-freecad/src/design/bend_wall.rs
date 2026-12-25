@@ -701,7 +701,7 @@ fn agrees(
 }
 
 impl<'a> StoredShapes<'a> {
-    fn new(
+    pub(super) fn new(
         ir: &'a CadIr,
         properties: &'a [PropertyRecord],
         occurrences: &'a [TopologyOccurrence],
