@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::{
     Base64Bytes, InstanceIndex, NameKind, NativeName, NativeNameValue, TopoName,
@@ -148,22 +148,7 @@ fn partition_with_face_attrs(
 }
 
 fn feature(id: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        id: feature_id(id),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    cadmpeg_test_support::design::bare_feature(feature_id(id), operation)
 }
 
 fn edge_moniker_bytes(guid: [u8; 16], side0: (u32, u32), side1: (u32, u32)) -> Vec<u8> {

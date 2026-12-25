@@ -847,16 +847,10 @@ fn rejects_noncanonical_page_link_carriers() {
  <Object name="View"><Properties Count="0"/></Object>
 </ObjectData></Document>"#,
     ] {
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("noncanonical page link carrier");
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-        ));
+        crate::test_support::test_archive::malformed_document_message(
+            "noncanonical page link carrier",
+            document,
+        );
     }
 }
 

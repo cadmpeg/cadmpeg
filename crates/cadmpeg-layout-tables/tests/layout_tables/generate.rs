@@ -288,21 +288,22 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn external_layout_files(
-    format: &str,
+    consumer_relative: &str,
     rendered: &mut String,
 ) -> Result<Vec<(String, String)>, String> {
-    if format != "f3d" {
-        return Ok(Vec::new());
-    }
+    let modules: &[&str] = match consumer_relative {
+        "crates/cadmpeg-codec-f3d/src/layout.rs" => &[
+            "base_feature_class_452_262_compact",
+            "base_feature_class_452_262_expanded",
+        ],
+        _ => return Ok(Vec::new()),
+    };
     let mut files = Vec::new();
-    for module in [
-        "base_feature_class_452_262_compact",
-        "base_feature_class_452_262_expanded",
-    ] {
+    for module in modules {
         let opening = format!("pub(crate) mod {module} {{\n");
-        let start = rendered.find(&opening).ok_or_else(|| {
-            format!("external layout module {module} is absent from generated output")
-        })?;
+        let Some(start) = rendered.find(&opening) else {
+            continue;
+        };
         let body_start = start + opening.len();
         let body_end = body_start
             + rendered[body_start..].find("\n}").ok_or_else(|| {
