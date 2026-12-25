@@ -1,11 +1,12 @@
 use super::*;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_test_support::ids::mint;
 
 const TOLERANCE: f64 = 1.0e-12;
 
 fn feature() -> FeatureId {
-    FeatureId::mint("sldprt:model:feature#900:7").expect("a feature id")
+    mint::<FeatureId>("sldprt:model:feature#900:7")
 }
 
 #[test]

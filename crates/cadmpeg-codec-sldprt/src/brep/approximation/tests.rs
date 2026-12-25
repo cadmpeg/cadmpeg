@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -204,14 +205,14 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
     let mut model = Topology::default();
-    let p_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
-    let c_id = CurveId::mint("sldprt:brep:crv#1").unwrap();
-    let e_id = EdgeId::mint("sldprt:brep:edge#1").unwrap();
-    let l_id = LoopId::mint("sldprt:brep:loop#1").unwrap();
-    let ce_id = CoedgeId::mint("sldprt:brep:coedge#1").unwrap();
-    let pc_exceeds = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:1").unwrap();
-    let pc_covered = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:2").unwrap();
-    let pc_cylinder = PcurveId::mint("sldprt:brep:pcurve#cylinder:3").unwrap();
+    let p_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
+    let c_id = mint::<CurveId>("sldprt:brep:crv#1");
+    let e_id = mint::<EdgeId>("sldprt:brep:edge#1");
+    let l_id = mint::<LoopId>("sldprt:brep:loop#1");
+    let ce_id = mint::<CoedgeId>("sldprt:brep:coedge#1");
+    let pc_exceeds = mint::<PcurveId>("sldprt:brep:pcurve#intersection-pcurve-completed:1");
+    let pc_covered = mint::<PcurveId>("sldprt:brep:pcurve#intersection-pcurve-completed:2");
+    let pc_cylinder = mint::<PcurveId>("sldprt:brep:pcurve#cylinder:3");
 
     model.procedural_curves.push(ProceduralCurve::new(
         p_id.clone(),
@@ -339,7 +340,7 @@ fn measured_model(
             source_object: None,
         });
     }
-    let procedural_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
+    let procedural_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
     let [first, second] = sides;
     model.procedural_curves.push(ProceduralCurve::new(
         procedural_id.clone(),
@@ -364,7 +365,7 @@ fn measured_model(
         },
     ));
     model.curves.push(Curve {
-        id: CurveId::mint("sldprt:brep:crv#1").unwrap(),
+        id: mint::<CurveId>("sldprt:brep:crv#1"),
         source_object: None,
         geometry: CurveGeometry::Procedural {
             construction: procedural_id,
@@ -581,7 +582,7 @@ fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
     model.surfaces.push(Surface {
         id: SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
         geometry: SurfaceGeometry::Procedural {
-            construction: ProceduralSurfaceId::mint("sldprt:brep:procsurf#1").unwrap(),
+            construction: mint::<ProceduralSurfaceId>("sldprt:brep:procsurf#1"),
             cache: None,
         },
         source_object: None,
@@ -616,7 +617,7 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
         Some(DOMED_DEPARTURE - 1.0e-6),
     );
     let mut second = model.curves[0].clone();
-    second.id = CurveId::mint("sldprt:brep:crv#2").unwrap();
+    second.id = mint::<CurveId>("sldprt:brep:crv#2");
     model.curves.push(second);
     assert_eq!(
         measured_messages(&model),

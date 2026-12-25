@@ -2,7 +2,7 @@
 //! Text and binary decode paths for bare ASM streams.
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, unmapped_support_charts, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
@@ -89,12 +89,12 @@ fn decode_binary(
             ),
         ));
     };
-    let mut extensions = false;
+    let mut extensions = None;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
-        extensions = !solved.removed.is_empty();
+        extensions = solved.removed.loss_text();
         Some(decode_with_header(
             ctx,
             &solved.records,
@@ -120,9 +120,14 @@ fn decode_binary(
         None,
         layers(&evidence),
     )?;
-    if extensions {
-        result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
-            "ACIS base extension integers have no neutral projection; shared entity fields decoded; complete stream retained"));
+    let extension_span = extensions
+        .is_some()
+        .then_some(("sat:source:record-extensions#0", 0..bytes.len()));
+    if let Some(text) = extensions {
+        result.body.losses.push(
+            SatLossCode::SourceRecordExtensionsUnprojected
+                .note(format!("{text}; complete stream retained")),
+        );
     }
     let header_span = header
         .metadata
@@ -130,7 +135,6 @@ fn decode_binary(
         .next()
         .is_some()
         .then_some(("sat:source:header#0", 0..stream.offset()));
-    let extension_span = extensions.then_some(("sat:source:record-extensions#0", 0..bytes.len()));
     if header_span.is_some() || extension_span.is_some() {
         retain_source(
             ctx,
@@ -402,23 +406,10 @@ fn build_result(
     if text_dialect.is_none() {
         crate::loss::binary_header_losses(header, &mut losses);
     }
-    let mut unresolved_tolerance = |name: &str, value: f64| {
+    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
         losses.push(SatLossCode::HeaderToleranceUnresolved.note(format!(
             "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
         )));
-    };
-    if let Some(value) = header.linear {
-        let linear_mm = value * 10.0;
-        match cadmpeg_ir::scalar::PositiveLength::new(linear_mm) {
-            Some(linear) => ir.tolerances.linear = linear,
-            None => unresolved_tolerance("linear", value),
-        }
-    }
-    if let Some(value) = header.angular {
-        match cadmpeg_ir::scalar::PositiveAngle::new(value) {
-            Some(angular) => ir.tolerances.angular = angular,
-            None => unresolved_tolerance("angular", value),
-        }
     }
 
     let Some((brep, whole_stream)) = payload else {
@@ -489,7 +480,10 @@ fn build_result(
         )));
     }
     losses.extend(remainder.losses().iter().filter_map(kernel_loss));
-    losses.extend(unmapped_support_chart_losses(&ir));
+    losses.extend(
+        unmapped_support_charts(&ir.geometry.procedural_curves)
+            .map(|message| SatLossCode::GeometrySupportChartUnresolved.note(message)),
+    );
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
     coverage.record(
@@ -549,14 +543,16 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::SurfaceUndecoded { .. }
         | AsmLoss::SurfaceDelegatedToMesh { .. }
         | AsmLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+            SatLossCode::GeometryProceduralSurfaceFieldsUnprojected
+        }
         AsmLoss::CurveUndecoded { .. } => SatLossCode::GeometryProceduralCurveUndecoded,
         AsmLoss::CurveApproximated(_) => SatLossCode::GeometryProceduralCurveApproximated,
         AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
         AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Carrier) => return None,
-        AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
+        AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
         | AsmLoss::RecordsUnread { .. } => return None,
@@ -577,19 +573,6 @@ fn give_up_record(
         part
     };
     ctx.give_up_part(part, cause, error)
-}
-
-fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    for curve in &ir.geometry.procedural_curves {
-        for side in curve.unmapped_support_sides() {
-            losses.push(SatLossCode::GeometrySupportChartUnresolved.note(format!(
-                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
-                curve.id
-            )));
-        }
-    }
-    losses
 }
 
 fn source_header_attributes(

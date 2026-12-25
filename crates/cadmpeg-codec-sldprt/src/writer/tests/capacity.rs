@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Texts cut to their field's width, and material records the writer skips.
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -149,7 +150,7 @@ fn a_second_distinct_body_colour_is_named_and_the_first_is_the_part_material() {
     let mut ir = source_less_cube();
     let first = ir.geometry.bodies[0].clone();
     let mut second = first.clone();
-    second.id = cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#second").unwrap();
+    second.id = mint::<cadmpeg_ir::ids::BodyId>("synthetic:test:body#second");
     second.color = Some(Color::new(1.0, 0.0, 0.0, 1.0).unwrap());
     ir.geometry.bodies[0].color = Some(steel());
     ir.geometry.bodies.push(second);

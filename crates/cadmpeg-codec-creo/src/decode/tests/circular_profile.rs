@@ -19,6 +19,7 @@ use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -106,7 +107,7 @@ fn circular_sweep_cylinder_recovers_its_section_profile() {
 
 #[test]
 fn typed_center_locus_requires_a_circular_geometry_family() {
-    let entity = SketchEntityId::mint("creo:test:entity#1").expect("valid test fixture");
+    let entity = mint::<SketchEntityId>("creo:test:entity#1");
     let definition = SectionRelationKind::CoincidentLoci {
         loci: [
             SketchLocus::Center(entity.clone()),
@@ -181,8 +182,8 @@ fn section_profile_prefers_a_resolved_sketch_chain() {
 
 #[test]
 fn section_profile_lookup_resolves_the_feature_sketch() {
-    let id = SketchId::mint("creo:model:sketch#40").expect("sketch ID");
-    let entity = SketchEntityId::mint("creo:featdefs:sketch_entity#40:1").expect("entity ID");
+    let id = mint::<SketchId>("creo:model:sketch#40");
+    let entity = mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:1");
     let carriers = carriers(section(&id, Vec::new(), vec![vec![forward(&entity)]]));
     assert_eq!(
         section_profile_ref(&carriers, "creo:featdefs:sketch#40".to_owned()),

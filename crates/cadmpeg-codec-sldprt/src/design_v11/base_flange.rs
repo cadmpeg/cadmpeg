@@ -169,10 +169,11 @@ pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn the_note_names_each_flange_and_its_reason() {
-        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
+        let first = mint::<FeatureId>("sldprt:model:feature#first");
         assert!(note(&[]).is_none());
         let text = note(&[(first, "no template")]).unwrap().message;
         assert!(text.contains("1 sheet-metal base flanges"));
@@ -181,7 +182,7 @@ mod tests {
 
     #[test]
     fn the_first_flag_note_names_each_flange() {
-        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
+        let first = mint::<FeatureId>("sldprt:model:feature#first");
         assert!(first_flag_note(&[]).is_none());
         let text = first_flag_note(&[first]).unwrap().message;
         assert!(text.contains("1 sheet-metal base flanges"));

@@ -2,6 +2,7 @@ use super::{with_reader, zero_run_then_fixed_bytes_and_tail};
 use crate::carchive::reader::{Ptr, V};
 use crate::carchive::rules::feature::profile_instance_head_zeros;
 use crate::test_support::carchive::declaration;
+use cadmpeg_test_support::bytes::set_fields;
 use std::sync::Arc;
 
 fn instance() -> Ptr {
@@ -92,9 +93,7 @@ fn other_prefix_lengths_do_not_enter_the_instance_form() {
 #[test]
 fn disagreeing_short_and_long_prefixes_stop() {
     let mut bytes = zero_run_then_fixed_bytes_and_tail(28, 35);
-    bytes[46..50].copy_from_slice(&[0xff, 0xfe, 0xff, 0]);
-    bytes[50..55].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
-    bytes[104..106].copy_from_slice(&[2, 0]);
+    set_fields(&mut bytes, "@46 ff fe ff 00 00 ff ff 00 00 @104 02 00");
     let result = with_reader(&bytes, |reader| {
         profile_instance_head_zeros(reader, "moProfileFeature_c", 1, &[instance()])
     });

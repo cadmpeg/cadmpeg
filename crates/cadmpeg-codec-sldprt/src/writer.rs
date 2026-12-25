@@ -3346,6 +3346,7 @@ mod nurbs_write_tests {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::source_fidelity::CodecDigests;
+    use cadmpeg_test_support::ids::mint;
 
     fn held(retained: bool, digests: &CodecDigests) -> super::reduce::HeldPmi<'_> {
         super::reduce::HeldPmi {
@@ -3360,7 +3361,7 @@ mod nurbs_write_tests {
         let mut ir = CadIr::empty();
         ir.model.pmi.push(cadmpeg_ir::PmiAnnotation {
             unstated: None,
-            id: cadmpeg_ir::ids::PmiId::mint("sldprt:model:pmi#A1").expect("identity grammar"),
+            id: mint::<cadmpeg_ir::ids::PmiId>("sldprt:model:pmi#A1"),
             name: Some("datum A".into()),
             visible: None,
             targets: vec![cadmpeg_ir::PmiTarget::unresolved(

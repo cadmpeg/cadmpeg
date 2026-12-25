@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 
 #[derive(Clone, Copy)]
 enum Geometry {
@@ -50,7 +51,7 @@ impl std::ops::DerefMut for Fixture {
 }
 
 fn sketch_id() -> SketchId {
-    SketchId::mint("inventor:design:sketch#test").expect("id")
+    mint::<SketchId>("inventor:design:sketch#test")
 }
 fn entity_id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("inventor:design:entity#{name}")).expect("id")
@@ -59,7 +60,7 @@ fn fixture() -> Fixture {
     use crate::sketch::read::{ReadSketch, SketchAxes};
     let mut document = crate::test_support::root_part_ir();
     crate::test_support::hold_native_record(&mut document, "inventor:pmdc:sketch#test");
-    let owner = FeatureId::mint("inventor:design:feature#sketch").expect("id");
+    let owner = mint::<FeatureId>("inventor:design:feature#sketch");
     let axes = SketchAxes::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -237,10 +238,9 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
                 },
             ),
             orientation: None,
-            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+            id: mint::<cadmpeg_ir::design::ids::SketchConstraintId>(
                 "inventor:design:sketch-constraint#horizontal",
-            )
-            .expect("id"),
+            ),
             sketch: sketch_id(),
             native_ref: "inventor:pmdc:constraint#horizontal".into(),
         },
@@ -543,7 +543,7 @@ fn a_feature_without_a_name_takes_the_name_of_its_sketch() {
 fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
     let sketches = [
         sketch_id(),
-        SketchId::mint("inventor:design:sketch#other").expect("id"),
+        mint::<SketchId>("inventor:design:sketch#other"),
     ];
     let reads = sketches
         .iter()

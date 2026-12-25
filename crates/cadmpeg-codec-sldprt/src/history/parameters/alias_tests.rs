@@ -18,6 +18,7 @@ use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -122,11 +123,11 @@ fn project_parameters_preserves_composite_txd_text_without_hiding_bad_equations(
 
 #[test]
 fn a_name_reaches_the_parameter_of_its_feature_before_a_global_one() {
-    let global_owner = FeatureId::mint("synthetic:test:id#global").expect("identity grammar");
-    let local_owner = FeatureId::mint("synthetic:test:id#local").expect("identity grammar");
+    let global_owner = mint::<FeatureId>("synthetic:test:id#global");
+    let local_owner = mint::<FeatureId>("synthetic:test:id#local");
     let parameters = [
         Parameter {
-            id: ParameterId::mint("synthetic:test:id#global-id").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#global-id"),
             owner: Some(global_owner.clone()),
             ordinal: 0,
             name: "Width".into(),
@@ -139,7 +140,7 @@ fn a_name_reaches_the_parameter_of_its_feature_before_a_global_one() {
             native_ref: None,
         },
         Parameter {
-            id: ParameterId::mint("synthetic:test:id#local-id").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#local-id"),
             owner: Some(local_owner.clone()),
             ordinal: 0,
             name: "Width".into(),
@@ -158,7 +159,7 @@ fn a_name_reaches_the_parameter_of_its_feature_before_a_global_one() {
         &HashSet::from([global_owner]),
     );
 
-    let unrelated = FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
+    let unrelated = mint::<FeatureId>("synthetic:test:id#unrelated");
     for (owner, found) in [
         (Some(&local_owner), &parameters[1].id),
         (Some(&unrelated), &parameters[0].id),
@@ -244,7 +245,7 @@ fn unqualified_aliases_are_local_to_the_expression_owner() {
             Some(&parameter.id)
         );
     }
-    let unrelated = FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
+    let unrelated = mint::<FeatureId>("synthetic:test:id#unrelated");
     assert_eq!(names.resolve("Width", Some(&unrelated)), None);
 }
 

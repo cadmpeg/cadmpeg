@@ -1,5 +1,7 @@
 //! Tests for the `terminations` module.
 
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+
 mod body_path_boundary;
 mod vertex_positions;
 
@@ -39,11 +41,10 @@ fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local
 fn terminations_past_a_child(child: &str, input_class: &str) -> Vec<FeatureHistory> {
     let mut payload = vec![0; 600];
     let anchor = 350;
-    payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 30..anchor + 34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[anchor + 92] = 1;
+    set_fields(
+        &mut payload[anchor..],
+        "20 86 @4 u32:1 @18 u32:1 @30 01 00 00 01 @92 01",
+    );
 
     let feature = |id: &str, source_id: &str, input_class: &str| Feature {
         source_id: Some(FeatureSource::try_from(source_id).expect("test feature source id")),
@@ -96,11 +97,7 @@ fn terminations_past_a_child(child: &str, input_class: &str) -> Vec<FeatureHisto
 #[test]
 fn compact_extrusion_through_all_requires_the_complete_end_spec() {
     let mut payload = vec![0; 104];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 1;
-    payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[92] = 1;
+    set_fields(&mut payload, "0c 8e @4 01 @18 01 @30 01 00 00 01 @92 01");
     assert!(compact_extrusion_through_all_at(&payload, 0));
     payload[8] = 1;
     assert!(compact_extrusion_through_all_at(&payload, 0));
@@ -116,11 +113,10 @@ fn compact_extrusion_through_all_requires_the_complete_end_spec() {
     let mut direct = vec![0; declaration.len() + 102];
     direct[..declaration.len()].copy_from_slice(declaration);
     let body = declaration.len();
-    direct[body + 2..body + 6].copy_from_slice(&1u32.to_le_bytes());
-    direct[body + 16..body + 20].copy_from_slice(&1u32.to_le_bytes());
-    direct[body + 28..body + 32].copy_from_slice(&[1, 0, 0, 1]);
-    direct[body + 88..body + 92].copy_from_slice(&[0, 0, 1, 0]);
-    direct[body + 98..body + 102].copy_from_slice(&[0xff, 0xff, 1, 0]);
+    set_fields(
+        &mut direct[body..],
+        "@2 u32:1 @16 u32:1 @28 01 00 00 01 @88 00 00 01 00 @98 ff ff 01 00",
+    );
     assert!(compact_extrusion_through_all_at(&direct, body - 2));
 
     direct[body + 6..body + 10].copy_from_slice(&1u32.to_le_bytes());
@@ -132,14 +128,11 @@ fn compact_extrusion_to_face_requires_a_single_face_reference_child() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 200];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 4;
-    payload[30..33].copy_from_slice(&[1, 1, 0]);
-    payload[33..35].copy_from_slice(&[0x7f, 0x9d]);
-    payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
-    payload[88..92].copy_from_slice(&1u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&[0, 2, 0, 0]);
+    set_fields(
+        &mut payload,
+        "0c 8e @4 01 @18 04 @30 01 01 00 7f 9d 2d 80 2b 80 02 00 00 00 40 00 00 @88 u32:1 00 \
+             02 00 00",
+    );
     put_edge_vector(&mut payload, 100, 0x32, 1, 7);
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
@@ -193,10 +186,10 @@ fn compact_extrusion_to_face_requires_a_single_face_reference_child() {
 
     payload[88..92].copy_from_slice(&3u32.to_le_bytes());
     payload[138..142].fill(0);
-    payload[142..146].copy_from_slice(&[0xf5, 0x81, 0, 0]);
-    payload[146..158]
-        .copy_from_slice(&[0xf0, 0x81, 0x4d, 2, 0xd6, 0, 0, 0, 0x4d, 0xb8, 0xb0, 0x59]);
-    payload[158..162].copy_from_slice(&9u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@142 f5 81 00 00 f0 81 4d 02 d6 00 00 00 4d b8 b0 59 u32:9",
+    );
     payload[162..186].fill(0);
     payload[186..190].copy_from_slice(&101u32.to_le_bytes());
     let crate::resolved_features::selections::ComponentPathReference(path, terminal_source) =
@@ -226,12 +219,10 @@ fn compact_extrusion_to_face_requires_a_single_face_reference_child() {
 fn compact_extrusion_to_face_accepts_root_adjusted_component_paths() {
     fn payload(flag: u8, count: u32) -> Vec<u8> {
         let mut payload = vec![0; 260];
-        payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-        payload[4] = 1;
-        payload[18] = 4;
-        payload[30..33].copy_from_slice(&[1, 1, 0]);
-        payload[33..35].copy_from_slice(&[0x7f, 0x9d]);
-        payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
+        set_fields(
+            &mut payload,
+            "0c 8e @4 01 @18 04 @30 01 01 00 7f 9d 2d 80 2b 80 02 00 00 00 40 00 00",
+        );
         payload[88..92].copy_from_slice(&count.to_le_bytes());
         payload[92..96].copy_from_slice(&[0, flag, 0, 0]);
         payload[100..116].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
@@ -285,14 +276,11 @@ fn compact_extrusion_to_face_accepts_the_legacy_end_spec_token() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 200];
-    payload[..2].copy_from_slice(&[3, 0]);
-    payload[4] = 1;
-    payload[18] = 4;
-    payload[30..33].copy_from_slice(&[1, 1, 0]);
-    payload[33..35].copy_from_slice(&[0x7f, 0x9d]);
-    payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
-    payload[88..92].copy_from_slice(&1u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&[0, 2, 0, 0]);
+    set_fields(
+        &mut payload,
+        "03 00 @4 01 @18 04 @30 01 01 00 7f 9d 2d 80 2b 80 02 00 00 00 40 00 00 @88 u32:1 00 \
+             02 00 00",
+    );
     put_edge_vector(&mut payload, 100, 0x32, 1, 7);
 
     assert_eq!(
@@ -313,10 +301,7 @@ fn compact_extrusion_to_face_accepts_a_declared_width_two_child() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 240];
-    payload[..2].copy_from_slice(&[0x09, 0x81]);
-    payload[4] = 1;
-    payload[18] = 4;
-    payload[30..33].copy_from_slice(&[1, 1, 0]);
+    set_fields(&mut payload, "09 81 @4 01 @18 04 @30 01 01 00");
     declare_at(&mut payload, 33, "moSingleFaceRef_w");
     let body = 33 + 6 + "moSingleFaceRef_w".len();
     payload[body..body + 14]
@@ -348,15 +333,14 @@ fn compact_extrusion_to_face_preserves_an_unparsed_declared_face_child() {
     let mut payload = vec![0; 180];
     payload[..end_spec.len()].copy_from_slice(end_spec);
     let anchor = end_spec.len() - 2;
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&4u32.to_le_bytes());
-    payload[anchor + 30..anchor + 33].copy_from_slice(&[1, 1, 0]);
+    set_fields(&mut payload[anchor..], "@4 u32:1 @18 u32:4 @30 01 01 00");
     let child = anchor + 33;
     payload[child..child + face_ref.len()].copy_from_slice(face_ref);
     let body = child + face_ref.len();
-    payload[body..body + 18].copy_from_slice(&[
-        0x18, 0x81, 0xca, 0x80, 2, 0, 0xcc, 0x80, 0, 0, 0xce, 0x80, 1, 0, 0, 0, 0xd0, 0x80,
-    ]);
+    set_fields(
+        &mut payload[body..],
+        "18 81 ca 80 02 00 cc 80 00 00 ce 80 01 00 00 00 d0 80",
+    );
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, anchor, payload.len())
@@ -375,9 +359,10 @@ fn compact_extrusion_to_face_preserves_an_unparsed_declared_face_child() {
     let comp_face = b"\xff\xff\x01\x00\x0c\x00moCompFace_c";
     payload[body..body + comp_face.len()].copy_from_slice(comp_face);
     let nested = body + comp_face.len();
-    payload[nested..nested + 16].copy_from_slice(&[
-        0x86, 0x81, 2, 0, 0x88, 0x81, 0, 0, 0x8a, 0x81, 1, 0, 0, 0, 0x8c, 0x81,
-    ]);
+    set_fields(
+        &mut payload[nested..],
+        "86 81 02 00 88 81 00 00 8a 81 01 00 00 00 8c 81",
+    );
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, anchor, payload.len())
             .expect("parse the compact extrusion termination at a face"),
@@ -409,21 +394,20 @@ fn compact_extrusion_to_face_prefers_a_modern_marker_over_a_legacy_body_alias() 
     let mut payload = vec![0; 360];
     payload[..end_spec.len()].copy_from_slice(end_spec);
     let anchor = end_spec.len() - 2;
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&4u32.to_le_bytes());
-    payload[anchor + 30..anchor + 33].copy_from_slice(&[1, 1, 0]);
+    set_fields(&mut payload[anchor..], "@4 u32:1 @18 u32:4 @30 01 01 00");
     let child = anchor + 33;
     payload[child..child + face_ref.len()].copy_from_slice(face_ref);
     let body = child + face_ref.len();
 
-    payload[body..body + 19].copy_from_slice(&[
-        0xe5, 0x83, 0x8b, 0x80, 2, 0, 0, 0, 0x40, 0, 0, 17, 0, 0, 0, 17, 0, 0, 0,
-    ]);
+    set_fields(
+        &mut payload[body..],
+        "e5 83 8b 80 02 00 00 00 40 00 00 11 00 00 00 11 00 00 00",
+    );
     let legacy_control = body + 44;
-    payload[legacy_control..legacy_control + 2].copy_from_slice(&[0x30, 0x80]);
-    payload[legacy_control + 2..legacy_control + 6].copy_from_slice(&1u32.to_le_bytes());
-    payload[legacy_control + 10..legacy_control + 14].copy_from_slice(&1u32.to_le_bytes());
-    payload[legacy_control + 14..legacy_control + 18].copy_from_slice(&[0, 2, 0, 0]);
+    set_fields(
+        &mut payload[legacy_control..],
+        "30 80 u32:1 @10 u32:1 00 02 00 00",
+    );
     payload[legacy_control + 22..legacy_control + 38].fill(1);
     let legacy_entry = legacy_control + 40;
     payload[legacy_entry..legacy_entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
@@ -449,11 +433,10 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
     let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut payload = vec![0; 520];
     let anchor = 100;
-    payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 12..anchor + 16].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&4u32.to_le_bytes());
-    payload[anchor + 30..anchor + 33].copy_from_slice(&[1, 1, 0]);
+    set_fields(
+        &mut payload[anchor..],
+        "20 86 @4 u32:1 @12 u32:1 @18 u32:4 @30 01 01 00",
+    );
     let face_ref = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
     let child = anchor + 33;
     payload[child..child + face_ref.len()].copy_from_slice(face_ref);
@@ -539,16 +522,15 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
     let anchor = 100;
     let payload = |valid_dimension: bool| {
         let mut payload = vec![0; anchor + 26];
-        payload[anchor..anchor + 2].copy_from_slice(&[0x0c, 0x8e]);
-        payload[anchor + 4] = 1;
-        payload[anchor + 18] = 1;
+        set_fields(&mut payload[anchor..], "0c 8e @4 01 @18 01");
         payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
         let block = payload.len();
         payload.resize(block + 16, 0);
         payload[block + 9] = if valid_dimension { 0x20 } else { 0x21 };
-        payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-        payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+        push_fields(
+            &mut payload,
+            "ff ff 00 00 03 ff ff ff ff 00 00 00 00 00 00 80 bf",
+        );
         payload.resize(anchor + 200, 0);
         payload
     };
@@ -613,14 +595,10 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
     );
 
     let mut through_next = vec![0; anchor + 108];
-    through_next[anchor..anchor + 2].copy_from_slice(&[0x0c, 0x8e]);
-    through_next[anchor + 4] = 1;
-    through_next[anchor + 18] = 2;
-    through_next[anchor + 30..anchor + 34].copy_from_slice(&[1, 0, 0, 1]);
-    through_next[anchor + 92] = 1;
-    through_next[anchor + 100..anchor + 102].copy_from_slice(&[0x83, 0x81]);
-    through_next[anchor + 102..anchor + 106].copy_from_slice(&5u32.to_le_bytes());
-    through_next[anchor + 106..anchor + 108].copy_from_slice(&[0x74, 0x81]);
+    set_fields(
+        &mut through_next[anchor..],
+        "0c 8e @4 01 @18 02 @30 01 00 00 01 @92 01 @100 83 81 u32:5 74 81",
+    );
     push_child_block(&mut through_next);
     through_next.resize(anchor + 200, 0);
     assert_eq!(
@@ -645,11 +623,10 @@ fn compact_extrusion_to_face_preserves_an_unparsed_framed_face_path() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 240];
-    payload[..2].copy_from_slice(&[0x95, 0x81]);
-    payload[4] = 1;
-    payload[18] = 4;
-    payload[30..33].copy_from_slice(&[1, 1, 0]);
-    payload[33..46].copy_from_slice(&[0x54, 0x89, 0x30, 0x80, 0x2e, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
+    set_fields(
+        &mut payload,
+        "95 81 @4 01 @18 04 @30 01 01 00 54 89 30 80 2e 80 02 00 00 00 40 00 00",
+    );
     let marker = 140;
     payload[marker - 12..marker - 8].copy_from_slice(&6u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
@@ -712,9 +689,7 @@ fn compact_extrusion_to_face_accepts_the_long_declared_face_path() {
     let mut payload = vec![0; 360];
     payload[..end_spec.len()].copy_from_slice(end_spec);
     let anchor = end_spec.len() - 2;
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&4u32.to_le_bytes());
-    payload[anchor + 30..anchor + 33].copy_from_slice(&[1, 1, 0]);
+    set_fields(&mut payload[anchor..], "@4 u32:1 @18 u32:4 @30 01 01 00");
     let child = anchor + 33;
     payload[child..child + face_ref.len()].copy_from_slice(face_ref);
     let body = child + face_ref.len();
@@ -756,23 +731,19 @@ fn compact_extrusion_to_face_accepts_extended_legacy_face_path_padding() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 300];
-    payload[..2].copy_from_slice(&[0x34, 0x80]);
-    payload[4] = 1;
-    payload[18] = 4;
-    payload[30..33].copy_from_slice(&[1, 1, 0]);
+    set_fields(&mut payload, "34 80 @4 01 @18 04 @30 01 01 00");
     declare_at(&mut payload, 33, "moSingleFaceRef_w");
     let body = 33 + 6 + "moSingleFaceRef_w".len();
-    payload[body..body + 19].copy_from_slice(&[
-        0x30, 0x80, 0x2e, 0x80, 2, 0, 0, 0, 0x40, 0, 0, 108, 0, 0, 0, 108, 0, 0, 0,
-    ]);
+    set_fields(
+        &mut payload[body..],
+        "30 80 2e 80 02 00 00 00 40 00 00 6c 00 00 00 6c 00 00 00",
+    );
     payload[body + 47..body + 63].fill(0xff);
     let control = body + 84;
-    payload[control..control + 2].copy_from_slice(&[0x33, 0x80]);
-    payload[control + 2..control + 6].copy_from_slice(&1u32.to_le_bytes());
-    payload[control + 10..control + 14].copy_from_slice(&5u32.to_le_bytes());
-    payload[control + 14..control + 18].copy_from_slice(&[0, 3, 0, 0]);
-    payload[control + 22..control + 30].copy_from_slice(&[1; 8]);
-    payload[control + 30..control + 38].copy_from_slice(&[1; 8]);
+    set_fields(
+        &mut payload[control..],
+        "33 80 u32:1 @10 u32:5 00 03 00 00 @22 01*8 01*8",
+    );
     let entries = [control + 40, control + 64, control + 90];
     for (entry, local_id) in entries.into_iter().zip([3u32, 2, 4]) {
         payload[entry..entry + 4].copy_from_slice(&[0x4c, 0x80, 0, 0]);
@@ -807,11 +778,7 @@ fn compact_extrusion_to_face_accepts_extended_legacy_face_path_padding() {
 #[test]
 fn compact_extrusion_through_next_shares_the_traversal_tail() {
     let mut payload = vec![0; 104];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 2;
-    payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[92] = 1;
+    set_fields(&mut payload, "0c 8e @4 01 @18 02 @30 01 00 00 01 @92 01");
     assert!(compact_extrusion_through_next_at(&payload, 0));
     assert!(!compact_extrusion_through_all_at(&payload, 0));
 
@@ -822,19 +789,16 @@ fn compact_extrusion_through_next_shares_the_traversal_tail() {
     payload[103] = 1;
     assert!(!compact_extrusion_through_next_at(&payload, 0));
 
-    payload[103] = 0;
-    payload[92] = 0;
-    payload[90] = 1;
+    set_fields(&mut payload, "@103 00 @92 00 @90 01");
     assert!(compact_extrusion_through_next_at(&payload, 0));
 
     payload.resize(108, 0);
-    payload[100..102].copy_from_slice(&[0x83, 0x81]);
-    payload[102..106].copy_from_slice(&5u32.to_le_bytes());
-    payload[106..108].copy_from_slice(&[0x74, 0x81]);
+    set_fields(&mut payload, "@100 83 81 u32:5 74 81");
     payload.resize(108 + 16, 0);
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 1]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_fields(
+        &mut payload,
+        "ff ff 00 00 01 ff ff ff ff 00 00 00 00 00 00 80 bf",
+    );
     assert!(compact_extrusion_through_next_at(&payload, 0));
 }
 
@@ -850,19 +814,16 @@ fn compact_extrusion_through_all_accepts_a_retained_dimension_child() {
 #[test]
 fn compact_extrusion_through_all_accepts_a_dimensioned_traversal_body() {
     let mut payload = vec![0; 68];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 1;
-    payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[44..48].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(&mut payload, "0c 8e @4 01 @18 01 @30 01 00 00 01 @44 u32:1");
     payload.extend_from_slice(&[0x77, 0x83]);
     let block = payload.len();
     payload.resize(block + 16, 0);
     payload[block + 8] = 0x40;
     payload[block + 9] = 0x28;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 1]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_fields(
+        &mut payload,
+        "ff ff 00 00 01 ff ff ff ff 00 00 00 00 00 00 80 bf",
+    );
 
     assert!(compact_extrusion_through_all_at(&payload, 0));
     payload[44] = 0;
@@ -872,9 +833,7 @@ fn compact_extrusion_through_all_accepts_a_dimensioned_traversal_body() {
 #[test]
 fn compact_extrusion_mid_plane_requires_the_dimension_child() {
     let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 6;
+    set_fields(&mut payload, "0c 8e @4 01 @18 06");
     payload.extend_from_slice(&[0x6a, 0x81]);
     push_child_block(&mut payload);
     assert!(compact_extrusion_mid_plane_at(&payload, 0));
@@ -893,10 +852,7 @@ fn compact_extrusion_mid_plane_requires_the_dimension_child() {
 #[test]
 fn compact_extrusion_mid_plane_ignores_the_stored_second_direction_code() {
     let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 6;
-    payload[22] = 6;
+    set_fields(&mut payload, "0c 8e @4 01 @18 06 @22 06");
     payload.extend_from_slice(&[0x6a, 0x81]);
     push_child_block(&mut payload);
     assert!(compact_extrusion_mid_plane_at(&payload, 0));
@@ -914,9 +870,7 @@ fn compact_extrusion_mid_plane_ignores_the_stored_second_direction_code() {
 fn compact_extrusion_dimension_child_accepts_both_stored_f32_values() {
     let mut payload = vec![0x6a, 0x81];
     payload.resize(18, 0);
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 1]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0]);
+    push_fields(&mut payload, "ff ff 00 00 01 ff ff ff ff 00 00 00 00");
     let value = payload.len();
     for (stored, accepted) in [(-1.0f32, true), (0.0, true), (1.0, false), (-0.5, false)] {
         payload.truncate(value);
@@ -1087,11 +1041,7 @@ fn compact_extrusion_blind_requires_code_zero_and_the_dimension_child() {
 #[test]
 fn compact_extrusion_through_all_both_accepts_both_carriers() {
     let mut payload = vec![0; 104];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[18] = 1;
-    payload[22] = 1;
-    payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[92] = 1;
+    set_fields(&mut payload, "0c 8e @18 01 @22 01 @30 01 00 00 01 @92 01");
     assert!(compact_extrusion_through_all_both_at(&payload, 0));
     assert!(!compact_extrusion_through_all_at(&payload, 0));
     payload[4] = 1;
@@ -1110,9 +1060,7 @@ fn compact_extrusion_through_all_both_accepts_both_carriers() {
     assert!(!compact_extrusion_through_all_both_at(&payload, 0));
 
     let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[18] = 9;
-    payload[22] = 1;
+    set_fields(&mut payload, "0c 8e @18 09 @22 01");
     payload.extend_from_slice(&[0x6a, 0x81]);
     push_child_block(&mut payload);
     assert!(compact_extrusion_through_all_both_at(&payload, 0));
@@ -1128,9 +1076,7 @@ fn compact_extrusion_through_all_both_accepts_both_carriers() {
 #[test]
 fn single_direction_blind_ignores_the_inactive_second_code() {
     let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[22] = 1;
+    set_fields(&mut payload, "0c 8e @4 01 @22 01");
     payload.extend_from_slice(&[0x6a, 0x81]);
     push_child_block(&mut payload);
     for code in [0_u32, 1, 2, 4, 6, 9, u32::MAX] {
@@ -1151,10 +1097,7 @@ fn single_direction_blind_ignores_the_inactive_second_code() {
 #[test]
 fn end_spec_headers_require_the_anchor_class_identity() {
     let mut payload = vec![0; 104];
-    payload[4] = 1;
-    payload[18] = 1;
-    payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[92] = 1;
+    set_fields(&mut payload, "@4 01 @18 01 @30 01 00 00 01 @92 01");
     assert!(!compact_extrusion_through_all_at(&payload, 0));
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     assert!(compact_extrusion_through_all_at(&payload, 0));
@@ -1177,24 +1120,19 @@ fn legacy_single_face_reference_requires_a_unique_counted_path() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 128];
-    payload[0..4].copy_from_slice(&[0x53, 0x81, 0x80, 0x80]);
-    payload[4..8].copy_from_slice(&2u32.to_le_bytes());
-    payload[11..15].copy_from_slice(&101u32.to_le_bytes());
-    payload[15..19].copy_from_slice(&101u32.to_le_bytes());
+    set_fields(&mut payload, "53 81 80 80 u32:2 @11 u32:101 u32:101");
 
     let control = 44;
-    payload[control..control + 2].copy_from_slice(&[0x1e, 0x81]);
-    payload[control + 2..control + 6].copy_from_slice(&1u32.to_le_bytes());
-    payload[control + 10..control + 14].copy_from_slice(&1u32.to_le_bytes());
-    payload[control + 14..control + 18].copy_from_slice(&[0, 2, 0, 0]);
-    payload[control + 22..control + 30].copy_from_slice(&[1; 8]);
-    payload[control + 30..control + 38].copy_from_slice(&[1; 8]);
+    set_fields(
+        &mut payload[control..],
+        "1e 81 u32:1 @10 u32:1 00 02 00 00 @22 01*8 01*8",
+    );
 
     let entry = control + 40;
-    payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
-    payload[entry + 4..entry + 16].copy_from_slice(&[1; 12]);
-    payload[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
-    payload[entry + 20..entry + 28].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    set_fields(
+        &mut payload[entry..],
+        "32 80 00 00 01*12 u32:7 ff ff ff ff 00 00 00 00",
+    );
 
     let path = legacy_single_face_reference_path_at(&path_ctx, &payload, 0)
         .expect("parse the legacy single face reference path")
@@ -1224,9 +1162,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 30];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 3;
+    set_fields(&mut payload, "0c 8e @4 01 @18 03");
     payload.extend_from_slice(&[0x82, 0x92, 0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(&[0; 12]);
     let marker = selection_vector_tail(&mut payload, &[4, 7]);
@@ -1282,9 +1218,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     payload[22..26].copy_from_slice(&0_u32.to_le_bytes());
 
     let mut payload = vec![0; 30];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 3;
+    set_fields(&mut payload, "0c 8e @4 01 @18 03");
     payload.extend_from_slice(b"\xff\xff\x01\x00\x0f\x00moEndPointRef_w");
     payload.extend_from_slice(b"\xff\xff\x01\x00\x0c\x00moCompEdge_c");
     payload.extend_from_slice(&[0xcb, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
@@ -1313,9 +1247,7 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 30];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 3;
+    set_fields(&mut payload, "0c 8e @4 01 @18 03");
     payload.extend_from_slice(&[0x82, 0x92, 0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(&[0; 12]);
     payload.resize(280, 0);
@@ -1349,9 +1281,7 @@ fn compact_extrusion_offset_from_face_requires_the_late_face_reference() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 5;
+    set_fields(&mut payload, "0c 8e @4 01 @18 05");
     payload.extend_from_slice(&[0x6a, 0x81]);
     push_child_block(&mut payload);
     payload.extend_from_slice(&[0; 40]);
@@ -1367,9 +1297,10 @@ fn compact_extrusion_offset_from_face_requires_the_late_face_reference() {
         Some(marker)
     );
 
-    payload.extend_from_slice(&[1, 1, 0]);
-    payload.extend_from_slice(&[0xf2, 0x82, 0xe6, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
-    payload.extend_from_slice(&[0; 8]);
+    push_fields(
+        &mut payload,
+        "01 01 00 f2 82 e6 80 02 00 00 00 40 00 00 00*8",
+    );
     payload.resize(payload.len() + 240, 0);
     let second = selection_vector_tail(&mut payload, &[10]);
     assert!(second > marker);
@@ -1412,13 +1343,9 @@ fn compact_body_path_requires_type_three_vector() {
     payload[4..8].copy_from_slice(&[0, 3, 0, 0]);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     let first = marker + 18;
-    payload[first..first + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
-    payload[first + 4..first + 16].copy_from_slice(&[1; 12]);
-    payload[first + 16..first + 20].copy_from_slice(&6u32.to_le_bytes());
+    set_fields(&mut payload[first..], "32 80 00 00 01*12 u32:6");
     let second = first + 28;
-    payload[second..second + 4].copy_from_slice(&[0x3b, 0x80, 0, 0]);
-    payload[second + 4..second + 16].copy_from_slice(&[2; 12]);
-    payload[second + 16..second + 20].copy_from_slice(&7u32.to_le_bytes());
+    set_fields(&mut payload[second..], "3b 80 00 00 02*12 u32:7");
     assert_eq!(compact_body_path_at(&payload, marker), Some(vec![6, 7]));
     assert_eq!(
         compact_body_component_path_at(&payload, marker).map(|components| components.len()),
@@ -1450,18 +1377,12 @@ fn compact_body_path_accepts_anonymous_mixed_entries() {
     payload[4..8].copy_from_slice(&[0, 3, 0, 0]);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
 
-    payload.extend_from_slice(&0x803eu16.to_le_bytes());
-    payload.extend_from_slice(&[0, 0]);
-    payload.extend_from_slice(&[0x34, 0x80, 0x37, 0, 37, 0, 0, 0, 0x7a, 0x83, 0xd9, 0x4a]);
-    payload.extend_from_slice(&2u32.to_le_bytes());
-    payload.extend_from_slice(&[5, 0, 0, 0]);
-    payload.extend_from_slice(&[0x34, 0x80, 0x37, 0, 50, 0, 0, 0, 0xf9, 0x83, 0xd9, 0x4a]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0, 0, 0, 0]);
-    payload.extend_from_slice(&0x8263u16.to_le_bytes());
-    payload.extend_from_slice(&[0, 0]);
-    payload.extend_from_slice(&[0x34, 0x80, 0x37, 0, 37, 0, 0, 0, 0x7a, 0x83, 0xd9, 0x4a]);
-    payload.extend_from_slice(&3u32.to_le_bytes());
+    push_fields(
+        &mut payload,
+        "u16:0x803e 00 00 34 80 37 00 25 00 00 00 7a 83 d9 4a u32:2 05 00 00 00 34 80 37 00 \
+             32 00 00 00 f9 83 d9 4a u32:1 00 00 00 00 u16:0x8263 00 00 34 80 37 00 25 00 00 00 \
+             7a 83 d9 4a u32:3",
+    );
 
     assert_eq!(compact_body_path_at(&payload, marker), Some(vec![2, 1, 3]));
 
@@ -1584,9 +1505,7 @@ fn enrich_combine_uses_outermost_body_paths() {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
         payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-        payload[marker + 16..marker + 18].copy_from_slice(&[0, 0]);
-        payload[marker + 18..marker + 20].copy_from_slice(&0x8032u16.to_le_bytes());
-        payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
+        set_fields(&mut payload[marker..], "@16 00 00 u16:0x8032 @22 01*12");
         payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
     }
     let mut histories = vec![history(vec![Feature {

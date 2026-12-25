@@ -180,6 +180,7 @@ fn outline(stored: &Stored, out: &mut Sketches) {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::ids::mint;
     use std::num::NonZeroU32;
 
     use cadmpeg_ir::design::ids::SketchId;
@@ -190,8 +191,8 @@ mod tests {
 
     fn stored(size: SketchTextSize, anchor: Option<Point2>) -> Stored {
         Stored {
-            id: SketchEntityId::mint("synthetic:test:sketch-entity#text").unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#one").unwrap(),
+            id: mint::<SketchEntityId>("synthetic:test:sketch-entity#text"),
+            sketch: mint::<SketchId>("synthetic:test:sketch#one"),
             content: "Label A".to_owned(),
             format: Some(("Font A".to_owned(), size)),
             anchor,

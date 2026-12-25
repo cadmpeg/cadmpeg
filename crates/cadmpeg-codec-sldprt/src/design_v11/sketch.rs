@@ -1780,6 +1780,7 @@ mod tests {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn a_frame_whose_normal_opposes_a_principal_plane_is_not_on_that_plane() {
@@ -1822,10 +1823,9 @@ mod tests {
             &std::collections::HashSet::new(),
         );
         let host = ir.design.sketches[0].id.clone();
-        let definition = SketchId::mint("sldprt:model:sketch#definition").unwrap();
+        let definition = mint::<SketchId>("sldprt:model:sketch#definition");
         let owner = Node {
-            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#definition")
-                .unwrap(),
+            id: mint::<cadmpeg_ir::design::ids::FeatureId>("sldprt:model:feature#definition"),
             name: None,
             suppressed: false,
             native_ref: String::new(),
@@ -2123,11 +2123,11 @@ mod tests {
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
         use cadmpeg_ir::design::ids::FeatureId;
         use cadmpeg_ir::design::options::NativeOptions;
-        let host = FeatureId::mint("synthetic:test:feature#host").unwrap();
-        let block = FeatureId::mint("synthetic:test:feature#block").unwrap();
-        let instance = FeatureId::mint("synthetic:test:feature#instance").unwrap();
-        let host_sketch = SketchId::mint("synthetic:test:sketch#host").unwrap();
-        let block_sketch = SketchId::mint("synthetic:test:sketch#block").unwrap();
+        let host = mint::<FeatureId>("synthetic:test:feature#host");
+        let block = mint::<FeatureId>("synthetic:test:feature#block");
+        let instance = mint::<FeatureId>("synthetic:test:feature#instance");
+        let host_sketch = mint::<SketchId>("synthetic:test:sketch#host");
+        let block_sketch = mint::<SketchId>("synthetic:test:sketch#block");
         let node = |id, role| Node {
             id,
             name: None,
@@ -2211,7 +2211,7 @@ mod tests {
         );
         read.sketch_entities.push(
             SketchEntity::new(
-                SketchEntityId::mint("synthetic:test:entity#placed-copy").unwrap(),
+                mint::<SketchEntityId>("synthetic:test:entity#placed-copy"),
                 host_sketch.clone(),
                 SketchGeometryDefinition::Point {
                     position: Point2::new(1.0, 2.0),
@@ -2277,7 +2277,7 @@ mod tests {
             "an incomplete binding keeps the instance native"
         );
         assert!(out.block_instances.is_empty());
-        let definition_id = SketchEntityId::mint("synthetic:test:entity#definition").unwrap();
+        let definition_id = mint::<SketchEntityId>("synthetic:test:entity#definition");
         let copy_id = read.sketch_entities[0].id().clone();
         let source = "synthetic:native:curve#one".to_owned();
         read.sketch_entities[0] = read.sketch_entities[0]
@@ -2353,8 +2353,7 @@ mod tests {
             "synthetic:native:point#end".to_owned(),
         ];
         let endpoint_id = SketchEntityId::mint(format!("{copy_id}/start-point")).unwrap();
-        let source_point_id =
-            SketchEntityId::mint("synthetic:test:entity#definition-point").unwrap();
+        let source_point_id = mint::<SketchEntityId>("synthetic:test:entity#definition-point");
         let point_entity = |id, sketch| {
             let mut entity = output_entity(id, sketch, placed_curve.clone());
             entity.native_ref = cadmpeg_ir::native::native_record_id(endpoint_native.clone());
@@ -2463,7 +2462,7 @@ mod tests {
 
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {
-        let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
+        let sketch = mint::<SketchId>("synthetic:test:sketch#one");
         let line = |instance: &str| {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:entity#{instance}")).unwrap(),

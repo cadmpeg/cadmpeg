@@ -3,6 +3,7 @@ use super::*;
 use crate::test_support::test_fixtures::{content_at, parse as with_view};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_test_support::ids::mint;
 
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -180,8 +181,7 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
     assert_eq!(nurbs.control_points()[2].get(), Point2::new(20., 20.));
     let entity = crate::sketch::read::ReadEntity {
         id: super::super::entity_id(&raw).expect("synthetic spline fixture"),
-        sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#segment-2")
-            .expect("sketch"),
+        sketch: mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#segment-2"),
         curve,
         construction: false,
         native_ref: Some(raw.id()),
@@ -227,8 +227,7 @@ fn spline_point_relation_retains_ordered_native_operands() {
     );
     assert!(loss.message.contains("curve parameter stay unresolved"));
     assert!(loss.message.contains("Retained 1 "));
-    let sketch =
-        SketchId::mint("inventor:design:sketch#segment-2").expect("synthetic spline fixture");
+    let sketch = mint::<SketchId>("inventor:design:sketch#segment-2");
     let entity = |n| {
         cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
             "inventor:design:sketch-entity#segment-{n}"
@@ -319,7 +318,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         cadmpeg_ir::identity_key!("segment"),
         9,
     );
-    let sketch = SketchId::mint("inventor:design:sketch#segment-2").expect("sketch");
+    let sketch = mint::<SketchId>("inventor:design:sketch#segment-2");
     let entity = |ordinal| {
         cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
             "inventor:design:sketch-entity#segment-{ordinal}"

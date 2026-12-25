@@ -6,6 +6,7 @@ use crate::carchive::reader::Stop;
 use crate::test_support::carchive::read_object;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,9 +15,7 @@ fn display_dimension(gap: usize) -> Vec<u8> {
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(7u32.to_le_bytes());
     bytes.resize(bytes.len() + gap, 0);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 132]);
-    bytes.extend([0; 4]);
+    push_fields(&mut bytes, "ff fe ff 00 00*132 00*4");
     bytes
 }
 
@@ -168,13 +167,9 @@ fn feature_dimension_handle(version: u32) -> Vec<u8> {
     if version < 11000 {
         bytes.extend([0; 14]);
     } else {
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 20]);
-        bytes.extend([0; 2]);
+        push_fields(&mut bytes, "ff*16 00*20 00*2");
     }
-    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend([0; 6]);
-    bytes.extend([0, 0]);
+    push_fields(&mut bytes, "00 ff ff ff ff 00*6 00 00");
     bytes
 }
 
@@ -223,21 +218,14 @@ fn feature_dimension_placement() -> Vec<u8> {
     for _ in 0..4 {
         bytes.extend([0xff, 0xfe, 0xff, 0x00]);
     }
-    bytes.extend([0; 262]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 40]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    push_fields(&mut bytes, "00*262 ff fe ff 00 00*40 ff fe ff 00");
     bytes
 }
 
 #[test]
 fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes_no_map_index() {
     let mut bytes = vec![0; 4];
-    bytes.extend(7_u16.to_le_bytes());
-    bytes.extend([0x11; 20]);
-    bytes.extend(0x8001_u16.to_le_bytes());
-    bytes.extend([0; 2]);
-    bytes.extend([0x22; 20]);
+    push_fields(&mut bytes, "u16:7 11*20 u16:0x8001 00*2 22*20");
     let placement = bytes.len();
     bytes.extend(feature_dimension_placement());
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);

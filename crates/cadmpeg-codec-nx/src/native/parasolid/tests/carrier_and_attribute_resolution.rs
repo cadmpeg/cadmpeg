@@ -30,6 +30,7 @@ use cadmpeg_parasolid::xt::attribute::attribute_facts;
 use cadmpeg_parasolid::xt::carrier::intersection::{
     BlendBoundFraming, ChartPointLayout, SupportUvFraming, TermUseFraming,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn parasolid_attribute_definition_requires_declared_printable_name_and_field_record() {
@@ -37,14 +38,11 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     bytes.extend_from_slice(&16u32.to_be_bytes());
     bytes.extend_from_slice(&0x012au16.to_be_bytes());
     bytes.extend_from_slice(b"SDL/TYSA_DENSITY");
-    bytes.extend_from_slice(&[0x00, 0x50, 0x00, 0x00, 0x00, 0x01]);
-    bytes.extend_from_slice(&0x012bu16.to_be_bytes());
-    bytes.extend_from_slice(&1u16.to_be_bytes());
-    bytes.extend_from_slice(&0x012au16.to_be_bytes());
-    bytes.extend_from_slice(&9000u32.to_be_bytes());
-    bytes.extend_from_slice(&[0, 1, 2, 3, 4, 5, 6, 0]);
-    bytes.extend_from_slice(&0x0030u16.to_be_bytes());
-    bytes.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+    push_fields(
+        &mut bytes,
+        "00 50 00 00 00 01 u16be:0x012b u16be:1 u16be:0x012a u32be:9000 00 01 02 03 04 05 06 \
+             00 u16be:0x0030 00 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00",
+    );
     bytes.push(2);
     let definitions = attribute_facts(&bytes).unwrap().classes;
     assert_eq!(definitions.len(), 1);
@@ -105,17 +103,11 @@ fn parasolid_attribute_definition_accepts_fourteen_legal_owner_flags() {
     bytes.extend_from_slice(&5u32.to_be_bytes());
     bytes.extend_from_slice(&10u16.to_be_bytes());
     bytes.extend_from_slice(b"CLASS");
-    bytes.extend_from_slice(&[0, 0x50]);
-    bytes.extend_from_slice(&2u32.to_be_bytes());
-    bytes.extend_from_slice(&20u16.to_be_bytes());
-    bytes.extend_from_slice(&1u16.to_be_bytes());
-    bytes.extend_from_slice(&10u16.to_be_bytes());
-    bytes.extend_from_slice(&8000u32.to_be_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&1u16.to_be_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
-    bytes.extend_from_slice(&[2, 3]);
-    bytes.extend_from_slice(&[0, 0x4f]);
+    push_fields(
+        &mut bytes,
+        "00 50 u32be:2 u16be:20 u16be:1 u16be:10 u32be:8000 00*8 u16be:1 00 01 00 00 01 00 00 \
+             00 00 00 00 00 01 00 02 03 00 4f",
+    );
 
     let definitions = attribute_facts(&bytes).unwrap().classes;
     assert_eq!(definitions.len(), 1);

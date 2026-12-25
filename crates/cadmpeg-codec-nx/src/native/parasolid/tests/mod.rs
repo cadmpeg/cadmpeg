@@ -9,6 +9,8 @@ use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_parasolid::test_support::transmit::{counted_node, declared_node, transmit_header_of};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use crate::parasolid::Stream;
 
@@ -32,11 +34,7 @@ fn stream(subtype: cadmpeg_parasolid::xt::XtKind, schema: &str, inflated: Vec<u8
 #[test]
 fn raw_value_scanners_cannot_admit_unowned_deltas_payload() {
     let mut outer = vec![0x00, 0x52];
-    outer.extend_from_slice(&4u32.to_be_bytes());
-    outer.extend_from_slice(&10u16.to_be_bytes());
-    outer.extend_from_slice(&[0x00, 0x53]);
-    outer.extend_from_slice(&1u32.to_be_bytes());
-    outer.extend_from_slice(&20u16.to_be_bytes());
+    push_fields(&mut outer, "u32be:4 u16be:10 00 53 u32be:1 u16be:20");
     outer.extend_from_slice(&0.25f64.to_be_bytes());
 
     let streams = [stream(
@@ -534,17 +532,11 @@ fn topology_retains_entity_attribute_list_references() {
         let at = find(&stream, &[0, kind, 0, identity]).expect("topology record");
         put_ref(&mut stream, at + if kind == 17 { 4 } else { 8 }, attribute);
     }
-    stream.extend_from_slice(&[0, 0x51]);
-    stream.extend_from_slice(&1u32.to_be_bytes());
-    stream.extend_from_slice(&41u16.to_be_bytes());
-    stream.extend_from_slice(&1u32.to_be_bytes());
-    stream.extend_from_slice(&0x21u16.to_be_bytes());
+    push_fields(&mut stream, "00 51 u32be:1 u16be:41 u32be:1 u16be:0x21");
     for reference in [4u16, 1, 1, 1, 1, 42] {
         stream.extend_from_slice(&reference.to_be_bytes());
     }
-    stream.extend_from_slice(&[0, 0x54]);
-    stream.extend_from_slice(&8u32.to_be_bytes());
-    stream.extend_from_slice(&42u16.to_be_bytes());
+    push_fields(&mut stream, "00 54 u32be:8 u16be:42");
     stream.extend_from_slice(b"deadbeef\0");
 
     let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
@@ -620,9 +612,9 @@ fn topology_retains_entity_attribute_list_references() {
     assert_eq!(result.ir().model.attributes.len(), 1);
     assert_eq!(
         result.ir().model.attributes[0].target,
-        cadmpeg_ir::attributes::AttributeTarget::Face(
-            cadmpeg_ir::ids::FaceId::mint("nx:s0:face#4").expect("identity grammar")
-        )
+        cadmpeg_ir::attributes::AttributeTarget::Face(mint::<cadmpeg_ir::ids::FaceId>(
+            "nx:s0:face#4"
+        ))
         .into()
     );
     assert_eq!(

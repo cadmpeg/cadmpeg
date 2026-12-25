@@ -3,6 +3,8 @@
 use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_name;
 use crate::test_support::sketch_records::unstated_marker;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
@@ -59,7 +61,7 @@ fn native_kind(entity: &SketchEntity) -> Option<&str> {
 fn entity(id: &str, geometry: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#entity-{id}")).unwrap(),
-        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        mint::<SketchId>("synthetic:test:id#sketch"),
         geometry,
     )
     .with_native_ref(Some(format!("marker-{id}")))
@@ -129,7 +131,7 @@ fn lanes_projection(
         }],
     }];
     let mut nodes = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: Some("generated-profile".into()),
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -267,20 +269,18 @@ fn each_placeholder_takes_its_marker_role_and_resolved_geometry_is_untouched() {
 pub(super) fn inline_arc_record(center: [f64; 2], start: [f64; 2], end: [f64; 2]) -> Vec<u8> {
     let prefix = super::super::LEGACY_EXTENDED_SKETCH_MARKER;
     let mut payload = marker_payload(prefix, 138 + prefix.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x12, 0x00]);
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 12 00",
+    );
     for (offset, [u, v]) in [(58, center), (88, start), (104, end)] {
         payload[offset..offset + 8].copy_from_slice(&u.to_le_bytes());
         payload[offset + 8..offset + 16].copy_from_slice(&v.to_le_bytes());
     }
-    payload[74..76].copy_from_slice(&11u16.to_le_bytes());
-    payload[84..88].copy_from_slice(&1u32.to_le_bytes());
-    payload[124..128].copy_from_slice(&7u32.to_le_bytes());
-    payload[128..134].copy_from_slice(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x00]);
-    payload[134..138].copy_from_slice(&5u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@74 u16:11 @84 u32:1 @124 u32:7 00 00 02 00 00 00 u32:5",
+    );
     payload[138..].copy_from_slice(prefix);
     payload
 }
@@ -419,7 +419,7 @@ fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
     .unwrap();
     let read = entity("read", placeholder("sldprt:marker-geometry:1"));
     let mut other_sketch = entity("read", placeholder("sldprt:marker-geometry:1"));
-    other_sketch.sketch = SketchId::mint("synthetic:test:id#other-sketch").unwrap();
+    other_sketch.sketch = mint::<SketchId>("synthetic:test:id#other-sketch");
     let mut held = HeldMarkerGeometry::default();
     held.listed.insert(
         (read.sketch.clone(), "marker-read".to_owned()),
@@ -466,9 +466,7 @@ const SENSED_ARC_POINTS: [[f64; 2]; 3] = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
 fn sensed_arc_sketch() -> (Vec<u8>, [u64; 3], u64) {
     let offset = |payload: &Vec<u8>| u64::try_from(payload.len()).unwrap();
     let mut payload = vec![0; 7];
-    payload.extend_from_slice(&3u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u32:3 00*6 u32:1");
     let mut points = [0; 3];
     for (slot, [u, v]) in points.iter_mut().zip(SENSED_ARC_POINTS) {
         *slot = offset(&payload);
@@ -476,21 +474,14 @@ fn sensed_arc_sketch() -> (Vec<u8>, [u64; 3], u64) {
         payload.extend_from_slice(&0x1eu16.to_le_bytes());
         payload.extend_from_slice(&u.to_le_bytes());
         payload.extend_from_slice(&v.to_le_bytes());
-        payload.extend_from_slice(&[0; 10]);
-        payload.extend_from_slice(&(-2i32).to_le_bytes());
-        payload.extend_from_slice(&[0; 46]);
+        push_fields(&mut payload, "00*10 i32:-2 00*46");
     }
     payload.extend_from_slice(&0u32.to_le_bytes());
     let arc = offset(&payload);
     sketch_record_head(&mut payload);
     let state = usize::try_from(arc).unwrap() + 29;
     payload[state..state + 2].copy_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&2u16.to_le_bytes());
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&(-1.0f64).to_le_bytes());
-    payload.extend_from_slice(&1i32.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
+    push_fields(&mut payload, "u16:1 u16:2 u32:1 f64:-1.0 i32:1 u16:0");
     for _ in 0..4 {
         payload.extend_from_slice(&(-2i32).to_le_bytes());
     }
@@ -765,15 +756,12 @@ fn assert_packed_selector_five_line_is_absent(state_at_52: u32) {
     payload.resize(at + 76 + 5, 0);
     payload[at..at + 5].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
     payload[at + 5..at + 13].fill(0xff);
-    payload[at + 19..at + 25].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[at + 29] = 5;
-    payload[at + 40..at + 48].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[at + 48..at + 50].copy_from_slice(&0u16.to_le_bytes());
-    payload[at + 50..at + 52].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(
+        &mut payload[at..],
+        "@19 04 00 02 00 01 00 @29 05 @40 f64:1.0 u16:0 u16:2",
+    );
     payload[at + 52..at + 56].copy_from_slice(&state_at_52.to_le_bytes());
-    payload[at + 56..at + 64].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[at + 66..at + 68].copy_from_slice(&1u16.to_le_bytes());
-    payload[at + 72..at + 76].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(&mut payload[at..], "@56 f64:-1.0 @66 u16:1 @72 u32:3");
     payload[at + 76..].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
     let mut markers = corner_markers(&points);
     markers.push(marker_at(
@@ -1309,9 +1297,7 @@ fn the_marker_pass_holds_the_spline_of_a_spline_marker() {
 /// the offsets of the point records and of the spline record.
 fn framed_spline_sketch() -> (Vec<u8>, [usize; 3], usize) {
     let mut payload = vec![0; 7];
-    payload.extend_from_slice(&3u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u32:3 00*6 u32:1");
     let mut points = [0; 3];
     for (at, [u, v]) in points
         .iter_mut()
@@ -1322,20 +1308,13 @@ fn framed_spline_sketch() -> (Vec<u8>, [usize; 3], usize) {
         payload.extend_from_slice(&0x1eu16.to_le_bytes());
         payload.extend_from_slice(&u.to_le_bytes());
         payload.extend_from_slice(&v.to_le_bytes());
-        payload.extend_from_slice(&[0; 10]);
-        payload.extend_from_slice(&(-2i32).to_le_bytes());
-        payload.extend_from_slice(&[0; 46]);
+        push_fields(&mut payload, "00*10 i32:-2 00*46");
     }
     payload.extend_from_slice(&0u32.to_le_bytes());
     let spline = payload.len();
     sketch_record_head(&mut payload);
     payload[spline + 29..spline + 31].copy_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    payload.extend_from_slice(&2u16.to_le_bytes());
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&(-1.0f64).to_le_bytes());
-    payload.extend_from_slice(&2i32.to_le_bytes());
-    payload.extend_from_slice(&3u16.to_le_bytes());
+    push_fields(&mut payload, "u16:0 u16:2 u32:1 f64:-1.0 i32:2 u16:3");
     let name = b"cptsSplineList_c";
     payload.extend_from_slice(&[0xff, 0xff]);
     payload.extend_from_slice(&1u16.to_le_bytes());
@@ -1348,12 +1327,10 @@ fn framed_spline_sketch() -> (Vec<u8>, [usize; 3], usize) {
         payload.extend_from_slice(&(-1i32).to_le_bytes());
         payload.extend_from_slice(&0u32.to_le_bytes());
     }
-    payload.extend_from_slice(&[0; 8]);
-    payload.extend_from_slice(&(-1000.0f64).to_le_bytes());
-    payload.extend_from_slice(&(-1000.0f64).to_le_bytes());
-    payload.extend_from_slice(&[0; 8]);
-    payload.extend_from_slice(&9u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 50]);
+    push_fields(
+        &mut payload,
+        "00*8 f64:-1000.0 f64:-1000.0 00*8 u32:9 00*50",
+    );
     let knots = [0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0];
     payload.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
     for knot in knots {

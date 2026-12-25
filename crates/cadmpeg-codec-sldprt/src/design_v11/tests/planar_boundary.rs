@@ -5,6 +5,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::dressed;
 use super::{noted, objects, part_with_history, timeline_feature, typed_timeline_with_read};
@@ -164,7 +165,7 @@ fn walked_boundary(
         parameters: crate::history::parameters::project_parameters(&ctx, histories).unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("sldprt:model:sketch#test").unwrap();
+    let id = mint::<SketchId>("sldprt:model:sketch#test");
     let mut nodes = read.nodes.iter_mut();
     let node = nodes.find(|node| node.name.as_deref() == Some("Sketch1"));
     node.unwrap().role = crate::design_read::nodes::Role::Sketch(Some(id.clone()));

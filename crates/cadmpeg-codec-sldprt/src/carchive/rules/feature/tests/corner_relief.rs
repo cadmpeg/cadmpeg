@@ -3,6 +3,7 @@ use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::{corner_relief, feature};
 use crate::test_support::carchive::flange_display;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,10 +30,7 @@ pub(super) fn known() -> HashMap<u32, Arc<str>> {
 pub(super) fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
     let mut bytes = vec![0; 14];
     bytes.extend(word.to_le_bytes());
-    bytes.extend([0; 16]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 16]);
-    bytes.extend(1_u32.to_le_bytes());
+    push_fields(&mut bytes, "00*16 u32:1 00*16 u32:1");
     bytes.extend((0x8000 | class).to_le_bytes());
     bytes.extend(ids[0].to_le_bytes());
     bytes.extend(ids[1].to_le_bytes());

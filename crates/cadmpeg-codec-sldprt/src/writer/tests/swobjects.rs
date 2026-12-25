@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
@@ -275,8 +277,7 @@ fn the_metadata_projection_cannot_hold_a_length_that_overflows_in_source_units()
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 
     let attribute = SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:default_reference_plane#0")
-            .unwrap(),
+        id: mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:default_reference_plane#0"),
         target: AttributeTarget::Document.into(),
         name: "default_reference_plane".into(),
         values: vec![
@@ -376,8 +377,7 @@ fn configuration_manager_metadata_is_neither_patched_nor_generated() {
         Unwritten::NoSerializer,
     );
     let attribute = SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:configuration_manager#0:0")
-            .unwrap(),
+        id: mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:configuration_manager#0:0"),
         target: AttributeTarget::Document.into(),
         name: "configuration_manager".into(),
         values: values.into_iter().map(Some).collect(),
@@ -533,8 +533,7 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
         ],
     );
     on_body.target =
-        AttributeTarget::Body(cadmpeg_ir::ids::BodyId::mint("sldprt:parasolid:body#1").unwrap())
-            .into();
+        AttributeTarget::Body(mint::<cadmpeg_ir::ids::BodyId>("sldprt:parasolid:body#1")).into();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.attributes.extend([
         attribute(
@@ -640,9 +639,7 @@ fn retained_configuration_manager_writes_only_the_unchanged_raw_tuple() {
     use cadmpeg_ir::attributes::AttributeValue;
     let mut payload = b"moConfigurationMgr_c".to_vec();
     let mut body = [0; 125];
-    body[66..70].copy_from_slice(&17u32.to_le_bytes());
-    body[107] = 3;
-    body[117..125].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
+    set_fields(&mut body, "@66 u32:17 @107 03 @117 u64:132537600000000000");
     payload.extend(body);
     let values = vec![
         AttributeValue::Integer(17),

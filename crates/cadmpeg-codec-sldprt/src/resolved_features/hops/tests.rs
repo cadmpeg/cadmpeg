@@ -6,6 +6,7 @@ use crate::records::{
 };
 use crate::test_support::hops::Class::{Declared, Tag};
 use crate::test_support::hops::{EdgeLane, Hop};
+use cadmpeg_test_support::bytes::push_fields;
 
 const SIDE: &str = "moFromSktEntSurfIdRep_c";
 const END: &str = "moEndFaceSurfIdRep_c";
@@ -304,10 +305,7 @@ fn inline_fr_declaration_and_extra_surface_offsets_resolve_hops() {
     payload.extend_from_slice(&[0, 0]);
     payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x06, 0x00]);
     payload.extend_from_slice(b"moFR_c");
-    payload.extend_from_slice(&290_u16.to_le_bytes());
-    payload.extend_from_slice(&55_u32.to_le_bytes());
-    payload.extend_from_slice(&0x520f_b216_u32.to_le_bytes());
-    payload.extend_from_slice(&9_u32.to_le_bytes());
+    push_fields(&mut payload, "u16:290 u32:55 u32:0x520fb216 u32:9");
     lane.native_payload = payload.into();
     lane.classes.push(crate::records::FeatureInputClass {
         id: "cls-hop".into(),

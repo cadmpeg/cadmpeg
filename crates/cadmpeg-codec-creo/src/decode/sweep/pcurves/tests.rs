@@ -11,10 +11,11 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn extrusion_pcurve_returns_its_identity() {
-    let id = PcurveId::mint("creo:feature:extrusion#7:pcurve:cap").expect("identity grammar");
+    let id = mint::<PcurveId>("creo:feature:extrusion#7:pcurve:cap");
     let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 1.0],

@@ -19,6 +19,8 @@ use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::sketch_records::lane_marker;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashSet};
 
 #[test]
@@ -386,17 +388,11 @@ fn indexed_curve_vertex_binding_follows_the_resolved_coordinate_roster() {
     let mut payload = vec![0; 104 + LEGACY_SKETCH_MARKER.len()];
     payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&1u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&3u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[76..78].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@13 00 00 80 bf u32:2 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             u16:1 u16:3 u32:1 f64:-1.0 i32:1 u16:2",
+    );
     for start in (78..94).step_by(4) {
         payload[start..start + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -440,16 +436,11 @@ fn local_link_promotes_a_coordinate_bearing_curve_to_a_profile_vertex() {
     let mut payload = vec![0; 157];
     payload[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-    payload[82..86].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    payload[86..88].copy_from_slice(&0xbc87u16.to_le_bytes());
-    payload[88..90].copy_from_slice(&22u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@13 00 00 80 bf u32:1 @23 05 00 01 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             @64 1e 00 @82 00 00 01 00 u16:0xbc87 u16:22",
+    );
     payload[90..94].fill(0xff);
     payload[102..106].copy_from_slice(&(-2i32).to_le_bytes());
     payload[152..].copy_from_slice(SKETCH_MARKER);
@@ -856,9 +847,7 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         node(
             "synthetic:test:id#detached",
             "detached",
-            Role::Sketch(Some(
-                SketchId::mint("synthetic:test:id#sketch").expect("identity grammar"),
-            )),
+            Role::Sketch(Some(mint::<SketchId>("synthetic:test:id#sketch"))),
         ),
     ];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

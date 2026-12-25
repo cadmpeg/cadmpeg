@@ -20,6 +20,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
@@ -1217,7 +1218,7 @@ fn copied_about(
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            shell: mint::<ShellId>("sldprt:test:shell#0"),
             surface,
             sense: Sense::Reversed,
             loops: FaceLoops::unspecified(Vec::new()),

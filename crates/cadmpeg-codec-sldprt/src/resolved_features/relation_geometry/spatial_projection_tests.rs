@@ -6,16 +6,17 @@ use crate::records::relation_scalars::RelationScalars;
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SpatialSketchId;
+use cadmpeg_test_support::ids::mint;
 
 fn project_with_policy() {
     let sketch = SpatialSketch {
-        id: SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
+        id: mint::<SpatialSketchId>("synthetic:test:id#spatial-sketch"),
         name: None,
         configuration: None,
         native_ref: Some("lane".into()),
     };
     let feature = Node {
-        id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature".into(),

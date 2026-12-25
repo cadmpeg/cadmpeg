@@ -35,15 +35,14 @@ use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 #[test]
 fn extrusion_endpoint_selector_is_found_after_feature_name_offset() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut body = vec![0; 30];
-    body[..2].copy_from_slice(&[0x0c, 0x8e]);
-    body[4] = 1;
-    body[18] = 3;
+    set_fields(&mut body, "0c 8e @4 01 @18 03");
     body.extend_from_slice(b"\xff\xff\x01\x00\x0f\x00moEndPointRef_w");
     body.extend_from_slice(b"\xff\xff\x01\x00\x0c\x00moCompEdge_c");
     body.extend_from_slice(&[0xcb, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
@@ -90,9 +89,7 @@ fn compact_edge_selection_accepts_counted_u16_ids() {
 #[test]
 fn compact_surface_selection_ends_with_its_entry_signature() {
     let mut payload = Vec::new();
-    payload.extend(6u32.to_le_bytes());
-    payload.extend([0x04, 0x02, 0, 0]);
-    payload.extend(0x1234u32.to_le_bytes());
+    push_fields(&mut payload, "u32:6 04 02 00 00 u32:0x1234");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0, 0]);
     let signature = [0x34, 0x80, 0x37, 0, 0x89, 0, 0, 0, 0xe2, 0x56, 0xdf, 0x5e];
@@ -487,9 +484,7 @@ fn fillet_face_candidates_require_three_ordered_role_three_paths() {
 fn sketch_surface_component_path_has_two_implicit_root_slots() {
     let marker = 12;
     let mut payload = Vec::new();
-    payload.extend(5u32.to_le_bytes());
-    payload.extend([0, 3, 0, 0]);
-    payload.extend([0; 4]);
+    push_fields(&mut payload, "u32:5 00 03 00 00 00*4");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0; 2]);
     for (index, local_id) in [4u32, 3, 5].into_iter().enumerate() {
@@ -516,9 +511,7 @@ fn sketch_surface_component_path_has_two_implicit_root_slots() {
 fn sketch_surface_component_path_accepts_a_slot_cell_between_entries() {
     let marker = 12;
     let mut payload = Vec::new();
-    payload.extend(5u32.to_le_bytes());
-    payload.extend([0, 3, 0, 0]);
-    payload.extend([0; 4]);
+    push_fields(&mut payload, "u32:5 00 03 00 00 00*4");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0; 2]);
     for (index, local_id) in [2u32, 0, 1].into_iter().enumerate() {
@@ -564,9 +557,7 @@ fn sketch_surface_component_path_accepts_a_slot_cell_between_entries() {
 fn legacy_sketch_surface_component_path_requires_its_ownership_trailer() {
     let marker = 12;
     let mut payload = Vec::new();
-    payload.extend(5u32.to_le_bytes());
-    payload.extend([0, 2, 0, 0]);
-    payload.extend(7u32.to_le_bytes());
+    push_fields(&mut payload, "u32:5 00 02 00 00 u32:7");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0; 2]);
     for (index, local_id) in [2u32, 1, 0].into_iter().enumerate() {
@@ -582,11 +573,7 @@ fn legacy_sketch_surface_component_path_requires_its_ownership_trailer() {
         payload.extend(local_id.to_le_bytes());
     }
     let trailer = payload.len();
-    payload.extend([0; 20]);
-    payload.extend(1u32.to_le_bytes());
-    payload.extend(0u32.to_le_bytes());
-    payload.extend(175u32.to_le_bytes());
-    payload.extend([0; 12]);
+    push_fields(&mut payload, "00*20 u32:1 u32:0 u32:175 00*12");
 
     assert_eq!(
         compact_sketch_surface_component_path_at(&payload, marker)
@@ -605,12 +592,7 @@ fn legacy_sketch_surface_component_path_requires_its_ownership_trailer() {
 
     payload[trailer + 28..trailer + 32].copy_from_slice(&175u32.to_le_bytes());
     payload.truncate(trailer);
-    payload.extend(14u32.to_le_bytes());
-    payload.extend([0; 8]);
-    payload.extend(1u32.to_le_bytes());
-    payload.extend(0u32.to_le_bytes());
-    payload.extend(135u32.to_le_bytes());
-    payload.extend([0; 12]);
+    push_fields(&mut payload, "u32:14 00*8 u32:1 u32:0 u32:135 00*12");
     assert!(compact_sketch_surface_component_path_at(&payload, marker).is_some());
 
     payload[trailer..trailer + 4].fill(0);
@@ -620,11 +602,7 @@ fn legacy_sketch_surface_component_path_requires_its_ownership_trailer() {
     );
 
     payload.truncate(trailer);
-    payload.extend([0; 8]);
-    payload.extend(1u32.to_le_bytes());
-    payload.extend(0u32.to_le_bytes());
-    payload.extend(135u32.to_le_bytes());
-    payload.extend([0; 12]);
+    push_fields(&mut payload, "00*8 u32:1 u32:0 u32:135 00*12");
     assert!(compact_sketch_surface_component_path_at(&payload, marker).is_some());
 
     payload[trailer + 16..trailer + 20].fill(0);
@@ -695,18 +673,16 @@ fn mirror_pattern_path_count_includes_the_unserialized_root_cell() {
         let mut mixed = vec![0; marker];
         mixed[..4].copy_from_slice(&count.to_le_bytes());
         mixed.extend(COMPACT_EDGE_VECTOR_MARKER);
-        mixed.extend([0, 0]);
-        mixed.extend(0x803e_u16.to_le_bytes());
-        mixed.extend([0, 0]);
-        mixed.extend([0x34, 0x80, 0x37, 0, 37, 0, 0, 0, 0x7a, 0x83, 0xd9, 0x4a]);
-        mixed.extend(2u32.to_le_bytes());
+        push_fields(
+            &mut mixed,
+            "00 00 u16:0x803e 00 00 34 80 37 00 25 00 00 00 7a 83 d9 4a u32:2",
+        );
         mixed.extend(separator);
-        mixed.extend([0x34, 0x80, 0x37, 0, 50, 0, 0, 0, 0xf9, 0x83, 0xd9, 0x4a]);
-        mixed.extend(1u32.to_le_bytes());
-        mixed.extend(0x8263_u16.to_le_bytes());
-        mixed.extend([0, 0]);
-        mixed.extend([0x34, 0x80, 0x37, 0, 37, 0, 0, 0, 0x7a, 0x83, 0xd9, 0x4a]);
-        mixed.extend(3u32.to_le_bytes());
+        push_fields(
+            &mut mixed,
+            "34 80 37 00 32 00 00 00 f9 83 d9 4a u32:1 u16:0x8263 00 00 34 80 37 00 25 00 00 \
+                 00 7a 83 d9 4a u32:3",
+        );
         assert_eq!(
             mirror_pattern_component_path_at(&mixed, marker)
                 .expect("mixed mirror path")
@@ -761,9 +737,7 @@ fn component_vector_cell_count_includes_interleaved_path_slots() {
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0, 0]);
     for index in 0..4u32 {
-        payload.extend(0x803e_u16.to_le_bytes());
-        payload.extend([0, 0]);
-        payload.extend([0x34, 0x80, 0x37, 0]);
+        push_fields(&mut payload, "u16:0x803e 00 00 34 80 37 00");
         payload.extend((37 + index).to_le_bytes());
         payload.extend(0x4ad9_837au32.wrapping_add(index).to_le_bytes());
         payload.extend((index + 1).to_le_bytes());
@@ -819,9 +793,7 @@ fn planar_surface_candidates_keep_only_defining_type_two_vectors() {
         payload.extend(COMPACT_EDGE_VECTOR_MARKER);
         payload.extend([0, 0]);
         for index in 0..4u32 {
-            payload.extend(0x803e_u16.to_le_bytes());
-            payload.extend([0, 0]);
-            payload.extend([0x34, 0x80, 0x37, 0]);
+            push_fields(payload, "u16:0x803e 00 00 34 80 37 00");
             payload.extend((source + index).to_le_bytes());
             payload.extend(0x4ad9_837a_u32.wrapping_add(index).to_le_bytes());
             payload.extend(if index == 3 { terminal } else { index + 1 }.to_le_bytes());
@@ -872,14 +844,11 @@ fn counted_surface_path_preserves_tagged_and_anonymous_nodes() {
     let face_path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let marker = 12;
     let mut payload = edge_vector_payload(marker + 16, 2);
-    payload.extend([0, 0]);
-    payload.extend(0x803e_u16.to_le_bytes());
-    payload.extend([0, 0]);
-    payload.extend([0x34, 0x80, 1, 0, 57, 0, 0, 0, 1, 0, 0, 0]);
-    payload.extend(9u32.to_le_bytes());
-    payload.extend([0; 4]);
-    payload.extend([0x34, 0x80, 1, 0, 56, 0, 0, 0, 2, 0, 0, 0]);
-    payload.extend(4u32.to_le_bytes());
+    push_fields(
+        &mut payload,
+        "00 00 u16:0x803e 00 00 34 80 01 00 39 00 00 00 01 00 00 00 u32:9 00*4 34 80 01 00 38 \
+             00 00 00 02 00 00 00 u32:4",
+    );
 
     let path = counted_surface_component_path_at(&payload, marker).expect("required invariant");
     assert_eq!(path.len(), 2);
@@ -1140,15 +1109,9 @@ fn generated_surface_identities_are_producer_outputs() {
     let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     payload.extend(prefix);
-    payload.extend(89u32.to_le_bytes());
-    payload.extend(0x52e4_6185u32.to_le_bytes());
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(0x85b5u16.to_le_bytes());
-    payload.extend([0, 0]);
+    push_fields(&mut payload, "u32:89 u32:0x52e46185 u32:2 u16:0x85b5 00 00");
     payload.extend(prefix);
-    payload.extend(89u32.to_le_bytes());
-    payload.extend(0x52e4_6185u32.to_le_bytes());
-    payload.extend(2u32.to_le_bytes());
+    push_fields(&mut payload, "u32:89 u32:0x52e46185 u32:2");
     let lane = FeatureInputLane {
         classes: vec![input_class("class", "lane", 0, class_name)],
         ..feature_lane("lane", payload)
@@ -1207,13 +1170,12 @@ fn counted_role_three_face_path_preserves_root_slot() {
         payload[marker - 12..marker - 8].copy_from_slice(&6u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
         payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-        payload[..2].copy_from_slice(&0x802bu16.to_le_bytes());
-        payload[2..6].copy_from_slice(&2u32.to_le_bytes());
-        payload[6..8].copy_from_slice(&[0x40, 0]);
+        set_fields(&mut payload, "u16:0x802b u32:2 40 00");
         for local in [1u32, 3, 1, 2, 4] {
-            payload.extend(0x8115u16.to_le_bytes());
-            payload.extend([0, 0]);
-            payload.extend([7, 0x81, 10, 1, 39, 0, 0, 0, 56, 89, 254, 106]);
+            push_fields(
+                &mut payload,
+                "u16:0x8115 00 00 07 81 0a 01 27 00 00 00 38 59 fe 6a",
+            );
             payload.extend(local.to_le_bytes());
         }
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
