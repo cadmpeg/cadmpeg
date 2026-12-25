@@ -27,7 +27,7 @@ PYTHON_ONLY = {
     'check-fmt.py', 'check-fuzz-seeds.py', 'check-resource-caps.py',
     'check-source-policy.py', 'check-rust-policy.py', 'cut_release.py',
     'dialect_support_data.py', 'name-validation-rules.py', 'release-notes.py',
-    'render-format-support.py', 'generate-annex-a.py',
+    'render-format-support.py', 'generate-annex-a.py', 'split-f3d-open-items.py',
 }
 PYTHON_ONLY |= {'test_' + name.replace('-', '_') for name in PYTHON_ONLY}
 # The pre-PR checker, its per-check modules and their tests read no Rust build
