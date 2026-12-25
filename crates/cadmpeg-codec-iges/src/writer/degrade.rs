@@ -127,7 +127,8 @@ pub(super) fn synthesize_dropping(
         let mut smaller = culprits.dropped_from(&document)?;
         // The trimmed surfaces of a document without B-rep topology pass other
         // checks, so no face that is checked there goes with the others here.
-        while further > 0 && !super::has_brep_topology(&smaller) {
+        let brep = further > 0 && super::has_brep_topology(&document);
+        while brep && further > 0 && !super::has_brep_topology(&smaller) {
             further /= 2;
             (culprits, notes) = Culprits::of(&document, &unwritten, further);
             smaller = culprits.dropped_from(&document)?;
