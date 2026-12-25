@@ -31,7 +31,6 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -39,8 +38,10 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{
-    edge_ranges::unstated_edge_ranges, target::ResolvedWrite, ArenaCoverage, ArenaDisposition,
-    ArenaDispositions, Consumption, EncodeInput, ExportBody, NativeDispositions, WritePath,
+    edge_ranges::{state_edge_ranges, EdgeRangeNotes},
+    target::ResolvedWrite,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, EncodeInput, ExportBody,
+    NativeDispositions, WritePath,
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
@@ -224,9 +225,17 @@ pub(crate) fn plan(
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
     let mut range_losses = Vec::new();
+    // The direction of every edge is free: a trim curve runs in the direction
+    // of its coedge.
     let ranged = state_edge_ranges(
         ctx,
         cageless.as_ref().unwrap_or(input.ir),
+        |_| false,
+        " mm",
+        &EdgeRangeNotes {
+            widened: |text| UsdLossCode::ExportVertexToleranceWidened.note(text),
+            assumed: |text| UsdLossCode::ExportEdgeRangeAssumed.note(text),
+        },
         &mut range_losses,
     )?;
     let written = ranged.as_ref();
@@ -251,7 +260,6 @@ pub(crate) fn plan(
         }
         let LayerOutcome::Done {
             text,
-            spooled,
             stored,
             holds_prims,
         } = outcome
@@ -268,10 +276,14 @@ pub(crate) fn plan(
         }
         let members = writer.package.take().unwrap_or_default();
         drop(writer);
+        let (text, spooled) = match text {
+            LayerText::Held(text) => (text.into_bytes(), None),
+            LayerText::Spooled(digest) => (Vec::new(), Some(digest)),
+        };
         let body = {
             // A USD layer holds no native record of any format.
             let mut body = ExportBody::new(
-                text.map_or_else(Vec::new, String::into_bytes),
+                text,
                 cadmpeg_ir::report::export::EntityCensus {
                     basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                     counts: written.census(),
@@ -296,36 +308,6 @@ pub(crate) fn plan(
     }
     run_once(false)?
         .ok_or_else(|| CodecError::malformed("USD writer buffered fallback requested rewrite"))
-}
-
-/// States the range of each edge whose curve and vertices fix one
-/// (CADIR §3.4): a `BrepArray` edge and a wire curve store the range their
-/// curve runs over.
-///
-/// The direction of every edge is free: a trim curve runs in the direction of
-/// its coedge.
-fn state_edge_ranges<'ir>(
-    ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<Cow<'ir, CadIr>, CodecError> {
-    let Some(plan) =
-        unstated_edge_ranges(ctx, &ModelIndex::new_model_only(ir), &ir.geometry, |_| {
-            false
-        })?
-    else {
-        return Ok(Cow::Borrowed(ir));
-    };
-    losses.extend(plan.widened_texts(" mm").map(|(vertex, text)| {
-        UsdLossCode::ExportVertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
-    }));
-    losses.extend(plan.assumed_arc_texts().map(|(edge, text)| {
-        UsdLossCode::ExportEdgeRangeAssumed.note(format!("edge {edge}: {text}"))
-    }));
-    losses.extend(plan.off_curve_loss(" mm"));
-    let mut ranged = ir.clone();
-    plan.apply(&mut ranged);
-    Ok(Cow::Owned(ranged))
 }
 
 /// The note text of a layer of `metres` metres per unit.
@@ -631,10 +613,27 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
     }
 }
 
+enum LayerText {
+    Held(String),
+    /// The digest of the text that the spool holds.
+    Spooled(cadmpeg_ir::hash::digest::Sha256Digest),
+}
+
+/// Gives the text in `chunks` to `spool`.
+fn spool_text(
+    spool: &dyn cadmpeg_core::decode::Spool,
+    chunks: impl IntoIterator<Item = String>,
+) -> LayerText {
+    let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+    for chunk in chunks {
+        sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
+    }
+    LayerText::Spooled(sink.finish())
+}
+
 enum LayerOutcome {
     Done {
-        text: Option<String>,
-        spooled: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
+        text: LayerText,
         stored: Vec<Value>,
         holds_prims: bool,
     },
@@ -1033,12 +1032,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
         match self.layer_with_workers_and_spool(workers, None, false) {
             LayerOutcome::Done {
-                text,
+                text: LayerText::Held(text),
                 stored,
                 holds_prims,
-                ..
-            } => (text.unwrap_or_default(), stored, holds_prims),
-            LayerOutcome::NeedsBufferedRewrite => (String::new(), Vec::new(), false),
+            } => (text, stored, holds_prims),
+            _ => (String::new(), Vec::new(), false),
         }
     }
 
@@ -1206,143 +1204,65 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.mesh_options.clear();
         self.tessellator =
             cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        let physics = physics || !self.physics.is_empty();
+        let header_changed =
+            |actual: Option<&str>| actual != first.as_deref() || kilograms != physics;
+        let mut chunked = std::mem::take(&mut self.out).into_chunks();
+        let needs_rewrite = chunked.meta.has_physx_placeholders || !chunked.meta.prims.is_empty();
         if let Some(mut stream) = self.stream.take() {
-            let chunked = std::mem::take(&mut self.out).into_chunks();
-            let actual = default_prim.as_ref().filter(|name| {
-                let path = format!("/{name}");
-                !chunked.meta.prims.contains(&path)
-            });
-            let header_changed =
-                actual != first.as_ref() || kilograms != (physics || !self.physics.is_empty());
             if stream.is_aborted()
                 || chunked.stream_rollback
-                || chunked.meta.has_physx_placeholders
-                || !chunked.meta.prims.is_empty()
-                || header_changed
+                || needs_rewrite
+                || header_changed(default_prim.as_deref())
             {
                 stream.abort();
                 drop(stream);
                 return LayerOutcome::NeedsBufferedRewrite;
             }
-            self.unwritten.rounded_points = chunked.meta.rounded;
-            self.unwritten.past_range_values = chunked.meta.values;
             for chunk in chunked.chunks {
                 stream.flush_chunk(chunk);
             }
             let (digest, holds_prims) = stream.finish();
-            self.unwritten.solver_properties += self.physics.unwritten_settings;
-            self.unwritten.past_range_values.extend(initial.values);
-            return LayerOutcome::Done {
-                text: None,
-                spooled: Some(digest),
-                stored: chunked.meta.stored,
-                holds_prims,
-            };
+            let text = LayerText::Spooled(digest);
+            return self.layer_done(chunked.meta, initial.values, holds_prims, text);
         }
-        if let Some(spool) = spool {
-            let mut chunked = std::mem::take(&mut self.out).into_chunks();
-            if !chunked.meta.has_physx_placeholders && chunked.meta.prims.is_empty() {
-                self.unwritten.rounded_points = chunked.meta.rounded;
-                self.unwritten.past_range_values = chunked.meta.values;
-                let mut skip = initial.text.len();
-                let mut holds_prims = false;
-                for chunk in &chunked.chunks {
-                    if skip >= chunk.len() {
-                        skip -= chunk.len();
-                        continue;
-                    }
-                    if !chunk[skip..].trim().is_empty() {
-                        holds_prims = true;
+        if let Some(spool) = spool.filter(|_| !needs_rewrite) {
+            let mut skip = initial.text.len();
+            let mut holds_prims = false;
+            for chunk in &chunked.chunks {
+                if skip >= chunk.len() {
+                    skip -= chunk.len();
+                    continue;
+                }
+                if !chunk[skip..].trim().is_empty() {
+                    holds_prims = true;
+                    break;
+                }
+                skip = 0;
+            }
+            if header_changed(default_prim.as_deref()) {
+                let corrected = self.header(default_prim.as_deref(), physics);
+                let mut remove = initial.text.len();
+                while remove > 0 {
+                    let Some(front) = chunked.chunks.first_mut() else {
                         break;
-                    }
-                    skip = 0;
-                }
-                let actual = default_prim;
-                let header_changed =
-                    actual != first || kilograms != (physics || !self.physics.is_empty());
-                if header_changed {
-                    let corrected =
-                        self.header(actual.as_deref(), physics || !self.physics.is_empty());
-                    let mut remove = initial.text.len();
-                    while remove > 0 {
-                        let Some(front) = chunked.chunks.first_mut() else {
-                            break;
-                        };
-                        if remove >= front.len() {
-                            remove -= front.len();
-                            chunked.chunks.remove(0);
-                        } else {
-                            front.replace_range(..remove, "");
-                            remove = 0;
-                        }
-                    }
-                    chunked.chunks.insert(0, corrected.text);
-                }
-                let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
-                for chunk in chunked.chunks {
-                    sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
-                }
-                self.unwritten.solver_properties += self.physics.unwritten_settings;
-                self.unwritten.past_range_values.extend(initial.values);
-                return LayerOutcome::Done {
-                    text: None,
-                    spooled: Some(sink.finish()),
-                    stored: chunked.meta.stored,
-                    holds_prims,
-                };
-            }
-            // Rare fallback: reassemble when placeholders or dropped prims require rewrites.
-            let total: usize = chunked.chunks.iter().map(String::len).sum();
-            let mut prims = String::with_capacity(total);
-            for chunk in chunked.chunks {
-                prims.push_str(&chunk);
-            }
-            self.unwritten.rounded_points = chunked.meta.rounded;
-            self.unwritten.past_range_values = chunked.meta.values;
-            let (prims, unresolved) = if chunked.meta.has_physx_placeholders {
-                for (occurrence, path) in &self.paths {
-                    if let Some(key) =
-                        physx::placeholder(&cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
-                            occurrence: occurrence.clone(),
-                        })
-                    {
-                        self.target_paths.insert(key, path.clone());
+                    };
+                    if remove >= front.len() {
+                        remove -= front.len();
+                        chunked.chunks.remove(0);
+                    } else {
+                        front.replace_range(..remove, "");
+                        remove = 0;
                     }
                 }
-                physx::resolve(&prims, &self.target_paths)
-            } else {
-                (prims, 0)
-            };
-            let cut = text::cut_links(prims, &chunked.meta.prims);
-            let mut prims = cut.text;
-            self.unwritten.past_range_prims = chunked.meta.prims;
-            self.unwritten.cut_links = cut.links;
-            self.unwritten.cut_links.extend(cut.needing.iter().cloned());
-            self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
-            let holds_prims = !prims[initial.text.len()..].trim().is_empty();
-            let actual = default_prim.filter(|name| {
-                let path = format!("/{name}");
-                !self.unwritten.past_range_prims.contains(&path) && !cut.needing.contains(&path)
-            });
-            if actual != first || kilograms != (physics || !self.physics.is_empty()) {
-                let corrected = self.header(actual.as_deref(), physics || !self.physics.is_empty());
-                prims.replace_range(..initial.text.len(), &corrected.text);
+                chunked.chunks.insert(0, corrected.text);
             }
-            self.unwritten.past_range_values.extend(initial.values);
-            let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
-            sink.write_shared(std::sync::Arc::new(prims.into_bytes()));
-            return LayerOutcome::Done {
-                text: None,
-                spooled: Some(sink.finish()),
-                stored: chunked.meta.stored,
-                holds_prims,
-            };
+            let text = spool_text(spool, chunked.chunks);
+            return self.layer_done(chunked.meta, initial.values, holds_prims, text);
         }
-        let finished = std::mem::take(&mut self.out).finish();
-        self.unwritten.rounded_points = finished.rounded;
-        self.unwritten.past_range_values = finished.values;
-        let prims = finished.text;
-        let (prims, unresolved) = if finished.has_physx_placeholders {
+        let mut finished = chunked.into_text();
+        let text = std::mem::take(&mut finished.text);
+        let text = if finished.has_physx_placeholders {
             for (occurrence, path) in &self.paths {
                 if let Some(key) =
                     physx::placeholder(&cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
@@ -1352,30 +1272,48 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.target_paths.insert(key, path.clone());
                 }
             }
-            physx::resolve(&prims, &self.target_paths)
+            let (text, unresolved) = physx::resolve(&text, &self.target_paths);
+            self.unwritten.solver_properties += unresolved;
+            text
         } else {
-            (prims, 0)
+            text
         };
-        let cut = text::cut_links(prims, &finished.prims);
-        let mut prims = cut.text;
-        self.unwritten.past_range_prims = finished.prims;
+        let cut = text::cut_links(text, &finished.prims);
+        let mut text = cut.text;
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
-        self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
-        let holds_prims = !prims[initial.text.len()..].trim().is_empty();
+        let holds_prims = !text[initial.text.len()..].trim().is_empty();
+        // A missing or out-of-range root can change the default prim.
         let actual = default_prim.filter(|name| {
             let path = format!("/{name}");
-            !self.unwritten.past_range_prims.contains(&path) && !cut.needing.contains(&path)
+            !finished.prims.contains(&path) && !cut.needing.contains(&path)
         });
-        if actual != first || kilograms != (physics || !self.physics.is_empty()) {
-            // A missing or out-of-range root can change the default prim.
-            let corrected = self.header(actual.as_deref(), physics || !self.physics.is_empty());
-            prims.replace_range(..initial.text.len(), &corrected.text);
+        if header_changed(actual.as_deref()) {
+            let corrected = self.header(actual.as_deref(), physics);
+            text.replace_range(..initial.text.len(), &corrected.text);
         }
-        self.unwritten.past_range_values.extend(initial.values);
+        let text = match spool {
+            Some(spool) => spool_text(spool, [text]),
+            None => LayerText::Held(text),
+        };
+        self.layer_done(finished, initial.values, holds_prims, text)
+    }
+
+    /// Records what the finished layer leaves out.
+    fn layer_done(
+        &mut self,
+        finished: text::Finished,
+        header_values: Vec<String>,
+        holds_prims: bool,
+        text: LayerText,
+    ) -> LayerOutcome {
+        self.unwritten.rounded_points = finished.rounded;
+        self.unwritten.past_range_prims = finished.prims;
+        self.unwritten.past_range_values = finished.values;
+        self.unwritten.past_range_values.extend(header_values);
+        self.unwritten.solver_properties += self.physics.unwritten_settings;
         LayerOutcome::Done {
-            text: Some(prims),
-            spooled: None,
+            text,
             stored: finished.stored,
             holds_prims,
         }
