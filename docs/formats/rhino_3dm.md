@@ -4492,8 +4492,8 @@ continuity, and closure.
 ## 18. Instance definitions and references
 
 Instance-definition records are in the instance-definition table. Archive
-versions through 50 use packed major version 1, minor 6. An archive-60 legacy
-record may use packed minor 7; archive versions 60 and later otherwise use an
+versions through 50 use packed major version 1, with minors up to 6. An
+archive-60 legacy record may use packed minor 7; archive versions 60 and later otherwise use an
 anonymous major-1 V6 payload. The packed field order is:
 
 ```
@@ -4515,7 +4515,10 @@ minor >= 6: linked component appearance
 minor >= 7: file-reference presence and record
 ```
 
-The unit-system detail replaces the earlier unit fields. A version-1.7 reader
+The unit-system detail replaces the earlier unit fields. Below minor 4 the
+earlier fields state the unit: a custom unit without a positive scale is the
+meter, and a definition without a unit field has no unit. The nested depth and
+the component appearance default to 0. A version-1.7 reader
 skips all bytes after the optional file-reference record as an abandoned tail.
 
 For a linked definition, the legacy relative-path Boolean makes the
@@ -5534,14 +5537,14 @@ least three directed uses, valid edge pointers, and endpoint continuity.
 
 ### 19.6 Instance-definition exact tables
 
-The instance-definition table record contains the class payload. Archive 50
-uses packed version 1.6. Archive 60 accepts the legacy packed version 1.7
+The instance-definition table record contains the class payload. Archives
+through 50 use the packed form; the writer emits version 1.6. Archive 60 accepts the legacy packed version 1.7
 form and the anonymous V6 form; archives 70 and 80 use the anonymous V6 form.
 
 V5 packed field order:
 
 ```
-u8 packed version = 0x16 or 0x17
+u8 packed version = 0x10 through 0x17
 UUID definition ID
 i32 UUID-array count
 count × UUID member object ID
@@ -5563,8 +5566,8 @@ minor >= 7:
   if true: file-reference record
 ```
 
-The packed V5 reader requires major version 1. It reads each field through the
-minor-1.6 appearance field. At minor 1.7 it reads the file-reference presence
+The packed reader requires major version 1 and reads the fields that the minor
+version states. At minor 1.7 it reads the file-reference presence
 byte and, when set, the file-reference record; the writer then emits one
 obsolete linked-layer-settings Boolean. The reader does not assign that final
 Boolean a field meaning and returns after the file-reference record, so the

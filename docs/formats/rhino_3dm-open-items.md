@@ -227,34 +227,6 @@ clipping-plane, detail-view, or SubD-proxy CRC can still produce its typed
 child. The generic userdata and parent record checks do not replace the nested
 checks because their CRC ranges exclude complete children.
 
-### QA-04. Instance-definition layout selection below archive 50
-
-**Question.** Which packed or anonymous instance-definition layout does an
-archive-2, archive-3, or archive-4 record use, and which owner selects it?
-
-**Known.** `rhino_3dm.md` §18 "Instance-definition records are in the
-instance-definition table." states that archive versions through 50 use packed
-major version 1, minor 6. `rhino_3dm.md` §19.6 "The instance-definition table
-record contains the class payload." states the same packed form for archive 50,
-and the anonymous V6 form for archives 60 and later. `instances.rs:1180-1181`
-selects the packed layout only when the archive is 50, or when the archive is
-60 and the first class-data byte is not zero. An archive-2, archive-3, or
-archive-4 record therefore goes to the anonymous reader (`parse_v6`) at
-`instances.rs:850`.
-OpenNURBS selects the packed reader for every archive version through 50 at
-`opennurbs_instance.cpp:2304-2331`, and its writer selects the packed writer
-under the same rule at `opennurbs_instance.cpp:2294-2302`.
-
-**Need.** The owner must state the archive band that selects each layout, and
-the specification must state the same band. If archives 2 through 4 stay
-outside typed decoding, the specification must state that boundary in place of
-the packed rule.
-
-**Note.** With the current rule, each archive-2, archive-3, and archive-4
-instance definition fails its framing check at the anonymous reader, becomes an
-opaque record with the retained-definition diagnostic, and supplies no
-definition for the instance references that name it.
-
 ### QA-05. Archive OpenNURBS version gates that owners do not apply
 
 **Question.** Which record owners must read the archive OpenNURBS version
@@ -471,13 +443,12 @@ side-effect rule.
 ### QA-12. Shipped-guess paths lack discriminating witnesses
 
 **Question.** Which tests fail when the shipped selection and version-gate
-rules named by QA-04 through QA-09 and QA-11 choose the wrong branch?
+rules named by QA-05 through QA-09 and QA-11 choose the wrong branch?
 
 **Known.** The current tests exercise archive-2 framing, current instance
 definitions, individual valid and malformed gradient carriers, current earth
-anchors, and current material forms. No test contains an archive-2 through
-archive-4 packed instance definition, an archive-60 dimension style below the
-arrow-block writer threshold, a zero-valued old-writer earth anchor, an
+anchors, and current material forms. No test contains an archive-60 dimension
+style below the arrow-block writer threshold, a zero-valued old-writer earth anchor, an
 archive-60-or-later old-writer packed material, a trimless legacy major-2 Brep
 edge, a Brep solid cache on either side of the disputed threshold, or a
 malformed-first duplicate gradient sequence. The source tree contains no test

@@ -210,6 +210,54 @@ fn a_transform_without_a_typed_reading_is_undecoded() {
 }
 
 #[test]
+fn archives_before_50_store_the_packed_definition_with_the_fields_of_its_minor() {
+    let member = [0x20; 16];
+    for (version, archive) in [
+        ("2", ArchiveVersion::V2),
+        ("3", ArchiveVersion::V3),
+        ("4", ArchiveVersion::V4),
+    ] {
+        for minor in 0..=6 {
+            let id = [0x10 + minor; 16];
+            let payload = v5_definition_payload_with_paths(
+                archive,
+                minor,
+                id,
+                &[member],
+                true,
+                "source.3dm",
+                true,
+            );
+            let scan = crate::container::scan_owned(document_with_definitions(
+                version,
+                archive,
+                &[definition_record(archive, &payload)],
+                &[],
+            ))
+            .expect("a framed archive");
+            let [definition] = scan.definitions.definitions.as_slice() else {
+                panic!(
+                    "archive {version} minor {minor}: {:?}",
+                    scan.definitions.diagnostics
+                );
+            };
+            assert_eq!(definition.id(), Uuid::from_wire(id));
+            assert_eq!(definition.members, [Uuid::from_wire(member)]);
+            assert_eq!(definition.kind, super::DefinitionKind::Linked);
+            assert_eq!(definition.legacy_relative_path(), minor >= 3);
+            let units = &definition.units;
+            assert_eq!(units.unit, if minor >= 2 { 2 } else { 0 });
+            assert_eq!(
+                f64::from_bits(units.meters_per_unit_bits()),
+                if minor >= 2 { 0.001 } else { 1.0 }
+            );
+            assert_eq!(definition.linked_depth, i32::from(minor >= 5));
+            assert_eq!(definition.linked_appearance, 1);
+        }
+    }
+}
+
+#[test]
 fn instance_definition_readers_follow_source_minor_boundaries() {
     let definition_id = [0x10; 16];
     let member_id = [0x20; 16];
