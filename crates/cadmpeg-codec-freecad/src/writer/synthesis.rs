@@ -24,8 +24,6 @@ pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     );
 }
 
-/// Notes each text of `builder` that the document holds without its control
-/// characters.
 pub(super) fn note_shortened_texts(losses: &mut Vec<LossNote>, builder: &FcstdDocumentBuilder) {
     for (object, property) in builder.shortened_texts() {
         let id = format!("control characters in {object}.{property}");

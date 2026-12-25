@@ -58,7 +58,6 @@ fn unreadable_section_keeps_the_source_and_path_record() {
     assert!(path(&lane, 0..options).operand().is_some());
 }
 
-/// A wire contact whose body lies outside the owner's bytes supplies no path.
 #[test]
 fn a_contact_outside_the_owner_cannot_supply_the_path() {
     let (lane, _, _) = input(false, false);

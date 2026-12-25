@@ -19,7 +19,6 @@ fn standard_torus() -> AnalyticSurface {
     about_z(SurfaceKind::Torus, vec![3.0, 1.0])
 }
 
-/// A loop whose pcurves start and end at `end` and cover `u_span`.
 fn seam_loop(use_: usize, end: [f64; 2], u_span: [f64; 2]) -> LoopTrace {
     LoopTrace {
         uses: vec![use_],
@@ -105,8 +104,6 @@ fn periodic_span_snaps_full_turn_and_widens_partial_turn() {
     assert!(partial[0] < 0.0 && partial[1] > PI);
 }
 
-/// Checks that first and last `u` control-point columns coincide and all trim
-/// pcurves sit within `u`.
 fn assert_u_closed_and_trimmed(converted: &Brep) {
     let surface = &converted.nurbs_surfaces[0];
     let [u, _] = surface_domain(surface).expect("domain");
@@ -129,8 +126,6 @@ fn box_pcurves(top: f64) -> Vec<NurbsCurveRecord<2>> {
     ]
 }
 
-/// The side from `z = 0` to `z = 1` of a surface of revolution of radius 1
-/// at the bottom and `top` at the top, with one loop that uses its seam twice.
 fn seamed_side(surface: AnalyticSurface, top: f64) -> Brep {
     let seam = line([1.0, 0.0, 0.0], [top, 0.0, 1.0], 0.0, 1.0);
     Brep {
@@ -152,8 +147,6 @@ fn seamed_side(surface: AnalyticSurface, top: f64) -> Brep {
     }
 }
 
-/// A full cylinder side face whose single loop uses a vertical seam edge twice
-/// converts with an exact `2π` `u` span and matching seam control-point columns.
 #[test]
 fn a_cylinder_side_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
     let converted = nurbs_only(&seamed_side(unit_cylinder(), 1.0)).expect("convert");
@@ -161,8 +154,6 @@ fn a_cylinder_side_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
     assert_u_closed_and_trimmed(&converted.brep);
 }
 
-/// A cone frustum whose single loop uses a seam edge twice converts on one
-/// exact turn of `u` with matching seam control-point columns.
 #[test]
 fn a_cone_frustum_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
     let converted = nurbs_only(&seamed_side(unit_cone(), 2.0)).expect("convert");
@@ -170,9 +161,6 @@ fn a_cone_frustum_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
     assert_u_closed_and_trimmed(&converted.brep);
 }
 
-/// A full torus whose single loop uses both `u` and `v` seam edges twice
-/// converts with exact `2π` domains and matching seam control points in both
-/// `u` and `v`.
 #[test]
 fn a_full_torus_with_seams_converts_on_one_turn_in_u_and_v() {
     let (major, minor) = (3.0, 1.0);
@@ -213,8 +201,6 @@ fn a_full_torus_with_seams_converts_on_one_turn_in_u_and_v() {
     }
 }
 
-/// A partial-turn cylinder keeps its `BOX_MARGIN` slack on `u`, and a
-/// full-turn surface of revolution snaps `u` to `2π`.
 #[test]
 fn partial_turn_keeps_margin_and_revolution_snaps() {
     let arc = elliptic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, PI)

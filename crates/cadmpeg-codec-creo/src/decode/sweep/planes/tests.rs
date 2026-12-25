@@ -499,8 +499,6 @@ fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((None, [0.0, 0.0, 1.0]))
     );
-    // Visible placed caps recover the span even when the retained envelopes
-    // establish only the direction. Opposite placements must not override it.
     scan.surfaces
         .rows
         .extend(std::mem::take(&mut scan.surfaces.nonvisible_rows));
@@ -559,7 +557,6 @@ fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
     assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
         .expect("admitted")
         .is_none());
-    // Nonvisible sides that reach both cap stations prove the length too.
     for mut side in std::mem::take(&mut scan.planes.envelopes) {
         if let PlaneEnvelope::Standard { corners_3d, .. } = &mut side.envelope {
             corners_3d[0][2] = Some(-6.0);
@@ -577,7 +574,6 @@ fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
             [0.0, 0.0, 1.0]
         ))
     );
-    // The table can have an unlinked cylinder, but no unlinked plane.
     scan.features.entity_tables[0] = feature_entity_table(
         7,
         29,

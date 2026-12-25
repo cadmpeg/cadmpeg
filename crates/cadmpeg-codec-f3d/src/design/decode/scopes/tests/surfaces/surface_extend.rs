@@ -263,7 +263,6 @@ fn fixture_after_distance(mut bytes: Vec<u8>, distance: f64) -> Vec<u8> {
     bytes
 }
 
-/// Each method code of `prologue` reads at `code_offset`.
 #[track_caller]
 fn assert_prologue_gives_the_method_code(prologue: fn(u32) -> Vec<u8>, code_offset: u64) {
     use crate::records::feature::surface_ops::SurfaceExtension;

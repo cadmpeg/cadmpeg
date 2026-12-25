@@ -131,8 +131,6 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     assert_eq!(project(&scopes, &motions, &paths, &mut joints), (0, 1));
 }
 
-/// The revolute joint of a rack and pinion comes first, whichever joint the
-/// link names first. Two sliders have no coupling.
 #[test]
 fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
     const REVOLUTE: u32 = 23;
@@ -218,11 +216,9 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
         let JointForm::RackPinion { ratio, joints } = coupling.expect("the coupling").form else {
             panic!("a rack and pinion")
         };
-        // 0.5 radians per 2.5 millimetres, in opposite senses.
         assert!((ratio.get() + 0.2).abs() < 1e-12, "{ratio:?}");
         assert_eq!(joints, ids);
     }
-    // The link names a freedom that a joint does not have.
     let (counts, coupling, _) =
         project_link([REVOLUTE, SLIDER], [ROTATE_Z, SLIDE_Z], [ROTATE_Z; 2]);
     assert_eq!((counts, coupling), ((0, 1), None));

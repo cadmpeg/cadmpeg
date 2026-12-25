@@ -12,30 +12,19 @@ use crate::layout::{feature_predecessor, group_member_slots, group_mirror_slots}
 use crate::patterns::PLANE_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function name that a pattern group stores in its own object.
 const PATTERN_FUNCTION: &[u8] = b"JMUserDefinedPatternFunction";
-/// The function name that a mirror group stores in its own object.
 const MIRROR_FUNCTION: &[u8] = b"JMMirrorCopyFunction";
-/// The bytes from one identifier of a member or seed list to the next.
 const REFERENCE_STRIDE: usize = 20;
-/// The bytes from the last member identifier to the predecessor identifier.
 const PREVIOUS_AFTER_LAST_MEMBER: usize = 28;
-/// The two forms of a result list: the bytes from the count to the first
-/// identifier, and from one identifier to the next.
 const RESULT_LISTS: [(usize, usize); 2] = [(5, 13), (16, 16)];
 
-/// The groups that have a place in a chain.
 #[derive(Debug, Default)]
 pub(super) struct Placed {
-    /// The members of each pattern group, a run of the chain.
     pub(super) folders: BTreeMap<u32, Vec<u32>>,
-    /// The created parts of each mirror group, a run of the chain.
     pub(super) mirrors: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Placed {
-    /// The chain `order` with each mirror group in place of the parts that it
-    /// created.
     pub(super) fn replace_copies(&self, order: &[u32]) -> Vec<u32> {
         let heads: BTreeMap<u32, u32> = self
             .mirrors
@@ -52,8 +41,6 @@ impl Placed {
             .collect()
     }
 
-    /// The objects that the mirror groups stand for: the parts that each one
-    /// created, and the group that holds those parts.
     pub(super) fn replaced(&self, cluster: &Cluster<'_>, types: &TypeTable) -> Vec<u32> {
         let holders = self
             .mirrors
@@ -67,8 +54,6 @@ impl Placed {
             .collect()
     }
 
-    /// The listed feature that a rollback position at `id` names: the last
-    /// member of a pattern group, or the mirror group that created a part.
     pub(super) fn last_feature(&self, id: u32) -> u32 {
         if let Some(&member) = self.folders.get(&id).and_then(|members| members.last()) {
             return member;
@@ -80,35 +65,26 @@ impl Placed {
     }
 }
 
-/// The parts that a pattern group lists and the item that precedes the group,
-/// or 0 where the group does not state it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PartGroup {
     members: Vec<u32>,
     previous: u32,
 }
 
-/// What a mirror group states after its function name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MirrorGroup {
     /// The part before the first created part.
     previous: u32,
     pub(crate) plane: u32,
-    /// The mirrored parts and groups, in stored order.
     pub(crate) seeds: Vec<u32>,
 }
 
-/// The offset after the only counted function name of a group, when that name
-/// is `function`.
 fn function_end(bytes: &[u8], function: &[u8]) -> Option<usize> {
     let mut names = counted_names(bytes);
     let (name, end) = names.next()?;
     (name == function && names.next().is_none()).then_some(end)
 }
 
-/// The `count` identifiers from `first`, `stride` bytes apart. `None` for no
-/// identifier, and at the first one that does not read or does not pass
-/// `known`.
 fn identifiers(
     bytes: &[u8],
     first: usize,
@@ -134,7 +110,6 @@ fn identifiers(
     Some(found)
 }
 
-/// Read the member list and the predecessor of a pattern group.
 fn part_group(bytes: &[u8]) -> Option<PartGroup> {
     use group_member_slots as slots;
     let end = function_end(bytes, PATTERN_FUNCTION)?;
@@ -158,7 +133,6 @@ fn part_group(bytes: &[u8]) -> Option<PartGroup> {
     Some(PartGroup { members, previous })
 }
 
-/// Read the predecessor, plane and seeds of a mirror group.
 pub(crate) fn mirror_group(bytes: &[u8]) -> Option<MirrorGroup> {
     use group_mirror_slots as slots;
     let end = function_end(bytes, MIRROR_FUNCTION)?;
@@ -179,8 +153,6 @@ pub(crate) fn mirror_group(bytes: &[u8]) -> Option<MirrorGroup> {
     })
 }
 
-/// Each reading of `bytes` as a result list whose identifiers all pass
-/// `known`.
 fn result_lists<'a>(
     bytes: &'a [u8],
     known: impl Fn(u32) -> bool + 'a,
@@ -194,8 +166,6 @@ fn result_lists<'a>(
         })
 }
 
-/// The run of `chain` after the part `previous` that holds exactly the parts
-/// that the mirror group `object` lists, directly or in one result group.
 fn created_parts(
     cluster: &Cluster<'_>,
     unnamed: &BTreeSet<u32>,
@@ -233,8 +203,6 @@ fn created_parts(
     runs.next().is_none().then_some(run)
 }
 
-/// The group that holds the created parts of the mirror group `mirror`, when
-/// the mirror group lists a group and not one part.
 pub(super) fn result_group(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -258,13 +226,11 @@ pub(super) fn result_group(
     found.next().is_none().then_some(group)
 }
 
-/// A part order and the position of each part in it.
 struct Chain<'a> {
     order: &'a [u32],
     positions: BTreeMap<u32, usize>,
 }
 
-/// Remove each list of `lists` that shares a part with another one.
 fn drop_shared(lists: &mut BTreeMap<u32, Vec<u32>>) {
     let mut uses: BTreeMap<u32, usize> = BTreeMap::new();
     for part in lists.values().flatten() {
@@ -273,12 +239,6 @@ fn drop_shared(lists: &mut BTreeMap<u32, Vec<u32>>) {
     lists.retain(|_, parts| parts.iter().all(|part| uses.get(part) == Some(&1)));
 }
 
-/// The groups without a carrier that have a place in `order`.
-///
-/// The members of a pattern group are consecutive in `order`, and the group
-/// and its first member have one predecessor. The created parts of a mirror
-/// group are consecutive after the predecessor that the group states, and its
-/// plane and seeds read. Groups that share a part have no place.
 pub(super) fn placed(cluster: &Cluster<'_>, types: &TypeTable, order: &[u32]) -> Placed {
     let chain = Chain {
         order,

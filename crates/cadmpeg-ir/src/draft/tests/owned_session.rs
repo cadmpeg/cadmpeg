@@ -225,8 +225,6 @@ fn owned_source_session_clears_cached_source_positions() {
 fn speculative_session_append_reuses_source_cache_across_candidates() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    // The source record and its cache use three slots. Each point adds a
-    // staging key and position, a committed key and position, and an arena slot.
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut session = CommitSession::new(CadIr::empty(), &ctx, Some("test")).unwrap();
     let source = "test:source:unknown#owner";

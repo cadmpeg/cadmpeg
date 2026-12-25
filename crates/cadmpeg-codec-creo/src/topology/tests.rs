@@ -827,7 +827,6 @@ fn many_tails_into_one_cycle_form_one_loop_per_face() {
         .all(|ring| ring.half_edges()[0].curve_id == first));
 }
 
-/// The linear successor scan and unmemoised walk that `build` replaced.
 fn linear_scan_build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
     use super::Side;
     use std::collections::BTreeMap;

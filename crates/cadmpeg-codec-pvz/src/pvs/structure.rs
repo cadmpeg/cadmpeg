@@ -16,19 +16,12 @@ use crate::layout::token;
 const DEFINITION_ILLUSTRATION_ROOT: u16 = 0x01;
 /// Type of a descriptor-`0x12` geometry element that carries bounds.
 const GEOMETRY_WITH_BOUNDS: u16 = 0x01;
-/// `f32` bounds of a geometry element: a minimum and a maximum corner.
 const BOUNDS_VALUES: usize = 6;
-/// Low four bits of a placement kind: the placement encoding.
 const PLACEMENT_ENCODING: u16 = 0x0f;
-/// Placement kind bits above the encoding nibble.
 const PLACEMENT_FLAGS: u16 = 0xfff0;
-/// Placement encoding: identity.
 const PLACEMENT_IDENTITY: u16 = 0x8;
-/// Placement encoding: translation.
 const PLACEMENT_TRANSLATION: u16 = 0xa;
-/// Placement encoding: basis.
 const PLACEMENT_BASIS: u16 = 0xc;
-/// Placement encoding: translation, then basis.
 const PLACEMENT_TRANSLATION_BASIS: u16 = 0xe;
 
 /// Bytes after the name atom of a typed definition (§3.7).
@@ -41,7 +34,6 @@ fn definition_attribute_len(kind: u16) -> Option<usize> {
     }
 }
 
-/// Reads the definitions of the structure stream root.
 pub(super) fn read(
     root: &Element<'_>,
     pool: &StringPool,
@@ -138,7 +130,6 @@ fn read_definition(
     Ok(definition)
 }
 
-/// Reads a geometry element: the member name and, when present, its bounds.
 fn read_geometry(
     element: &Element<'_>,
     pool: &StringPool,
@@ -170,8 +161,6 @@ fn read_geometry(
     Ok(member)
 }
 
-/// Reads a child occurrence. An occurrence whose placement encoding is not
-/// defined is counted in `residue` and yields `None`.
 fn read_occurrence(
     element: &Element<'_>,
     pool: &StringPool,

@@ -15,7 +15,6 @@ use cadmpeg_ir::CadIr;
 
 use crate::Selection;
 
-/// Effective display state of one placed instance `(body, chain)`.
 pub(crate) fn body_instance(
     ir: &CadIr,
     body: &BodyId,

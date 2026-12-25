@@ -12,22 +12,16 @@ use cadmpeg_ir::ContainerSummary;
 use crate::dialect::KernelStream;
 use crate::loss::AlibreLossCode;
 
-/// Stream holding the part body as an ACIS binary stream.
 pub(crate) const SAB_STREAM: &str = "SAB_DATA";
-/// Stream holding the Alibre feature model as STEP text.
 pub(crate) const STEP_STREAM: &str = "STEP_DATA";
 
-/// The stream that repeats the parameters of `STEP_DATA`.
 pub(crate) const PARAMETER_STREAM: &str = "DESIGN_PARAMETER_DATA";
-/// Stream holding the component references of an assembly.
 pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
-/// The stream of the names of the faces and the topology signatures.
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
 const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
 const PROPERTIES_STREAM: &str = "PROP_DATA";
 pub(crate) const VERSION_STREAM: &str = "VERSION";
 
-/// `head` followed by zero bytes up to `N` bytes.
 const fn padded<const N: usize>(head: &[u8]) -> [u8; N] {
     let mut bytes = [0; N];
     let mut at = 0;
@@ -43,7 +37,6 @@ const PROPERTY_EMPTY: [u8; 12] = padded(&[1]);
 const THREAD_EMPTY: [u8; 12] = padded(&[1, 0x56]);
 const HOLE_EMPTY: [u8; 20] = padded(&[0, 0x56]);
 
-/// The streams that hold no content in one fixed form, with that form.
 const EMPTY_FORMS: [(&str, &[u8]); 5] = [
     (GLOBAL_CACHE_STREAM, &GLOBAL_CACHE_EMPTY),
     ("CUSTOM_ITEM_PROP_DATA", &PROPERTY_EMPTY),
@@ -52,14 +45,12 @@ const EMPTY_FORMS: [(&str, &[u8]); 5] = [
     ("HOLE_OPERATIONS_DATA", &HOLE_EMPTY),
 ];
 
-/// Whether the bytes of the named stream are the empty form of that stream.
 pub(crate) fn is_empty_form(name: &str, bytes: &[u8]) -> bool {
     EMPTY_FORMS
         .iter()
         .any(|(stream, form)| name.eq_ignore_ascii_case(stream) && bytes == *form)
 }
 
-/// The kind of document a compound file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocumentKind {
     /// A part: the `SAB_DATA` and `STEP_DATA` streams.
@@ -68,8 +59,6 @@ pub(crate) enum DocumentKind {
     Assembly,
 }
 
-/// The document kind that a directory carries the streams of; `has` states
-/// whether it holds a path.
 pub(crate) fn document_kind(has: impl Fn(&str) -> bool) -> Option<DocumentKind> {
     if !has(STEP_STREAM) {
         return None;
@@ -101,12 +90,10 @@ impl<'a> AlibreContainer<'a> {
         Ok(Self { snapshot, kind })
     }
 
-    /// Whether the container holds a part or an assembly.
     pub(crate) fn kind(&self) -> DocumentKind {
         self.kind
     }
 
-    /// Opens one named stream of the container.
     pub(crate) fn stream(
         &self,
         ctx: &DecodeContext<'a>,
@@ -126,7 +113,6 @@ impl<'a> AlibreContainer<'a> {
         version_document_guid(view.window())
     }
 
-    /// One loss per noncanonical encoding the compound reader admitted.
     pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
         self.snapshot
             .deviation_notes(|_| false)
@@ -134,9 +120,6 @@ impl<'a> AlibreContainer<'a> {
             .collect()
     }
 
-    /// The names of the streams that no reader consumes, in directory order:
-    /// every stream that `consumed` rejects and whose bytes are not a known
-    /// empty form.
     fn unread_streams(
         &self,
         ctx: &DecodeContext<'a>,
@@ -158,7 +141,6 @@ impl<'a> AlibreContainer<'a> {
             .collect()
     }
 
-    /// The loss naming the streams whose content the IR does not carry.
     pub(crate) fn undecoded_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,
@@ -176,10 +158,6 @@ impl<'a> AlibreContainer<'a> {
         })
     }
 
-    /// The loss naming the streams of an assembly whose content the IR does
-    /// not carry: every stream but `STEP_DATA`, which the assembly reader
-    /// decodes, `CONSTITUENTS` where `constituents_read` states that it reads,
-    /// and the streams in a known empty form.
     pub(crate) fn undecoded_assembly_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,

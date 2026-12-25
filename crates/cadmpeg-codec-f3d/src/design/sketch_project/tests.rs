@@ -429,7 +429,6 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
                 crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -693,8 +692,6 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     )
     .expect("valid relation definition");
     let mut spline_group = relation(705, 218);
-    // Reverse the first run so only the specified semantic run can satisfy the
-    // assertion below.
     spline_group
         .try_edit(|draft| {
             draft.members = ([(218, 25), (217, 40)]
@@ -918,7 +915,6 @@ fn nonplanar_sketch_curves_project_in_model_space() {
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
                 crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -1045,7 +1041,6 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
         auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
         rectangular_counted_reference_count: None,
-        // Member run order disagrees with semantic order below.
         members: (vec![
             SketchRelationMember::from_index(104),
             SketchRelationMember::from_index(103),
@@ -1408,9 +1403,6 @@ fn surface_only_owner_preserves_planar_and_spatial_projection_policies() {
     assert_eq!(spatial_entities.len(), 1);
 }
 
-/// Two split pieces of one Fusion sketch line keep one `(primary, secondary)`
-/// identity pair. Each piece projects to its own neutral entity, and a curve
-/// with an unshared pair keeps its identity-derived key.
 #[test]
 fn shared_curve_identity_pairs_project_distinct_entities() {
     let placement = DesignSketchPlacement {

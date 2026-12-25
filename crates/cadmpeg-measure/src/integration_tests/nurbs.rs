@@ -34,7 +34,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The bilinear patch `(x, y) = (2u, 2v)` on `[0, 1]²` at `z = 0`.
 pub(super) fn square_patch(builder: &mut Builder) -> SurfaceId {
     builder.nurbs(
         (1, vec![0.0, 0.0, 1.0, 1.0]),
@@ -81,7 +80,6 @@ fn a_face_without_loops_covers_its_whole_patch() {
     assert_range(measures.v_range().as_ref(), [0.0, 1.0], 1.0);
 }
 
-/// An unspecified loop inside the patch, listed counterclockwise.
 fn patch_with_loop(sense: Sense, corners: [[f64; 2]; 4]) -> CadIr {
     let mut builder = Builder::new();
     let surface = square_patch(&mut builder);
@@ -167,8 +165,6 @@ fn a_loop_on_the_domain_boundary_is_confirmed_by_the_empty_complement() {
     assert!(face.caveats().is_empty());
 }
 
-/// The quarter cylinder `r = 10`, `z ∈ [0, 30]`, `u` from `+x` to `+y`, as
-/// a rational quadratic by linear patch bounded by its 3D edges.
 #[test]
 fn a_rational_quarter_cylinder_inverts_its_edges() {
     let radius = 10.0;
@@ -222,8 +218,6 @@ fn a_rational_quarter_cylinder_inverts_its_edges() {
     assert_eq!(bbox.value().kind, BoxKind::Tight);
 }
 
-/// A sheet of one bilinear face with poles `rows`, bounded by lines through
-/// `corners` in order from `corners[start]`.
 fn bilinear_sheet(rows: [[[f64; 3]; 2]; 2], corners: &[[f64; 3]], start: usize) -> CadIr {
     let mut builder = Builder::new();
     let surface = builder.nurbs(
@@ -248,11 +242,6 @@ fn bilinear_sheet(rows: [[[f64; 3]; 2]; 2], corners: &[[f64; 3]], start: usize) 
     builder.finish(BodyKind::Sheet)
 }
 
-/// The triangle `(0,0,0)`, `(1,0,0)`, `(0,1,0)` as a bilinear patch whose
-/// `v = 1` side collapses to the origin, bounded by its three straight sides
-/// from each corner in turn: the patch is the whole face, of area 1/2. At
-/// the collapsed side `u` is free, so each side meets it at the `u` of its
-/// own trace.
 #[test]
 fn a_patch_with_a_collapsed_side_measures_its_whole_area() {
     let (apex, first_corner, second_corner) = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
@@ -267,10 +256,6 @@ fn a_patch_with_a_collapsed_side_measures_its_whole_area() {
     }
 }
 
-/// The strip `0 ≤ x ≤ 1`, `0 ≤ y ≤ 0.005` as a bilinear patch whose `v`
-/// sides are 0.005 long: shorter than the coincidence allowance and longer
-/// than the model tolerance, so `u` is defined along them. The patch is the
-/// whole face, of area 0.005.
 #[test]
 fn a_strip_narrower_than_the_allowance_measures_its_whole_area() {
     let width = 0.005;
@@ -290,9 +275,6 @@ fn a_strip_narrower_than_the_allowance_measures_its_whole_area() {
     assert_measured(&report.faces[0].measures.area, width, 1.0);
 }
 
-/// The rectangle `[0, 2] × [0, 3]` at `z = 0` as a patch linear in `u` and
-/// piecewise linear in `v` over ten spans of `v_extent / 10`, with poles at
-/// `y = 3 (j / 10)²` so that `S_v` jumps at every knot. Its normal is `+z`.
 fn uneven_rectangle(builder: &mut Builder, v_extent: f64) -> SurfaceId {
     let spans = 10;
     let mut v_knots = vec![0.0];
@@ -313,10 +295,6 @@ fn uneven_rectangle(builder: &mut Builder, v_extent: f64) -> SurfaceId {
     )
 }
 
-/// The triangle `(0,0,0)`, `(2,0,0)`, `(0,3,0)` on the uneven rectangle
-/// bounds a face of area 3 whose hypotenuse crosses every `v` knot. The
-/// patch has one `u` span and ten `v` spans, so its inner integrals run
-/// along `u`.
 #[test]
 fn a_patch_with_fewer_u_spans_integrates_along_u() {
     for v_extent in [1.0, 0.0015] {
@@ -340,10 +318,6 @@ fn a_patch_with_fewer_u_spans_integrates_along_u() {
     }
 }
 
-/// The folded sheet `S(u, v) = (3u, 2v, z(u))` on `[0, 1]²`, linear in `v`
-/// and piecewise linear in `u` over ten spans, with `z = (10u)² / 20` at
-/// every `u` knot. Each span is a plane of its own slope, so `|N|` jumps
-/// at every `u` knot.
 fn folded_sheet(builder: &mut Builder) -> (SurfaceId, impl Fn(f64, f64) -> [f64; 3]) {
     let spans = 10;
     let fold = |i: f64| i * i / 20.0;
@@ -365,11 +339,6 @@ fn folded_sheet(builder: &mut Builder) -> (SurfaceId, impl Fn(f64, f64) -> [f64;
     (surface, point)
 }
 
-/// The triangle `u + v ≤ 1` of the folded sheet, bounded by line pcurves,
-/// crosses every `u` knot along its hypotenuse. The sheet's inner area
-/// integrals run along `v`, and the area integrand jumps wherever the
-/// hypotenuse crosses a `u` knot; panels that end at those crossings
-/// integrate it to rounding.
 #[test]
 fn an_area_across_u_knots_integrates_to_rounding() {
     let mut builder = Builder::new();
@@ -397,8 +366,6 @@ fn an_area_across_u_knots_integrates_to_rounding() {
     builder.line_pcurve(&face, [0, 1], [1.0, 0.0], [-1.0, 1.0], [0.0, 1.0]);
     builder.line_pcurve(&face, [0, 2], [0.0, 1.0], [0.0, -1.0], [0.0, 1.0]);
     let report = measure(&builder.finish(BodyKind::Sheet), &faces());
-    // On span `i` the area element is `2 √(3² + z'²)` with `z' = i + 1/2`,
-    // over the part of the span below `v = 1 − u`.
     let expected: f64 = (0..10)
         .map(|i| {
             let (low, high) = (f64::from(i) / 10.0, f64::from(i + 1) / 10.0);
@@ -418,10 +385,6 @@ fn an_area_across_u_knots_integrates_to_rounding() {
     );
 }
 
-/// The tetrahedron `A = (0,0,0)`, `B = (2,0,0)`, `C = (0,3,0)`,
-/// `D = (0,0,1)` whose base `ABC` lies on the uneven rectangle, reversed
-/// so that its normal points out, and whose other faces are planes. Its
-/// volume is `2·3·1/6 = 1`.
 #[test]
 fn a_solid_on_a_patch_with_fewer_u_spans_encloses_its_volume() {
     for v_extent in [1.0, 0.0015] {
@@ -489,14 +452,6 @@ fn a_solid_on_a_patch_with_fewer_u_spans_encloses_its_volume() {
     }
 }
 
-/// The disk `r ≤ 50` at `z = 0` as a `u`-periodic rational quadratic by
-/// linear patch whose `v = 1` side collapses to the centre, bounded by a
-/// triangle whose first side runs along `y = 0.005` from `x = -24` to
-/// `x = 26`. That side passes within the allowance of the centre between
-/// two samples at every sample count up to the cap, where its parameter
-/// image turns by about half a period. The side splits at the centre, and
-/// the face, on a domain periodic in `u` alone, measures the triangle's
-/// area.
 #[test]
 fn a_side_grazing_a_collapsed_nurbs_side_between_samples_splits_there() {
     let radius = 50.0;

@@ -6,7 +6,6 @@ use crate::design::ops::sketch::{
 };
 use crate::geometry::InlineCurve;
 
-/// The shape of an entity's curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shape {
     Point,
@@ -51,7 +50,6 @@ impl Shape {
         matches!(self, Self::Circle | Self::Arc)
     }
 
-    /// Whether the curve may run along one line: it is no point and no conic.
     pub(super) const fn may_be_straight(self) -> bool {
         matches!(
             self,
@@ -64,7 +62,6 @@ impl Shape {
     }
 }
 
-/// A sketch space whose curves have a shape.
 pub(super) trait Shaped: SketchSpace {
     fn shape(curve: &Self::Curve) -> Shape;
 }
@@ -116,8 +113,6 @@ impl Shaped for Spatial {
     }
 }
 
-/// The shape of the free or the solved curve of an entity. A `Frame` is a point
-/// also where it has no solved curve.
 pub(super) fn stated_shape<S: Shaped>(definition: &EntityDefinition<S>) -> Option<Shape> {
     let frame = || matches!(definition, EntityDefinition::Defined { form, .. } if matches!(**form, EntityForm::Frame));
     definition
@@ -126,7 +121,6 @@ pub(super) fn stated_shape<S: Shaped>(definition: &EntityDefinition<S>) -> Optio
         .or_else(|| frame().then_some(Shape::Point))
 }
 
-/// What the definition of a sketch entity states that the entity is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntityShape {
     /// A curve or a point of this shape. A `Frame` is a point.
@@ -157,8 +151,6 @@ impl EntityShape {
         }
     }
 
-    /// Whether the entity is a point, a curve, or neither. `None` where the
-    /// definition does not state it.
     pub(super) fn is_point(self) -> Option<bool> {
         match self {
             Self::Of(shape) => Some(shape == Shape::Point),

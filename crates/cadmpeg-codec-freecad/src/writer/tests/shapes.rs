@@ -18,7 +18,6 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RAD
 
 use crate::FcstdCodec;
 
-/// The topology that `ir` reads back with.
 fn read_back(ir: &CadIr) -> Topology {
     let mut bytes = Vec::new();
     FcstdCodec

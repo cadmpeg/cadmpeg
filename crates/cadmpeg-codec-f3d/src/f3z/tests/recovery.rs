@@ -409,8 +409,6 @@ fn failed_member_placed_by_two_parents_is_given_up_once() {
     assert_eq!(unreadable, 1);
 }
 
-/// The losses of an archive that say that a document places designs outside
-/// it. `members` gives each member after the root, with the member it places.
 fn external_components(root: &[&str], members: &[(&str, Option<&str>)]) -> Vec<String> {
     let references = root
         .iter()
@@ -467,11 +465,8 @@ fn a_document_with_an_unresolved_reference_keeps_its_external_components() {
     let part = ("part.f3d", None);
     let middle = ("middle.f3d", Some("part.f3d"));
     for (root, members, document) in [
-        // The root places a member that is absent beside one that is merged.
         (&["part.f3d", "gone.f3d"][..], &[part][..], ROOT),
-        // The merged member places a member that is absent.
         (&["middle.f3d"], &[middle], MEMBER),
-        // The merged member places the root.
         (&["middle.f3d"], &[("middle.f3d", Some("root.f3d"))], MEMBER),
     ] {
         let losses = external_components(root, members);

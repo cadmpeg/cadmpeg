@@ -6,13 +6,8 @@ use cadmpeg_core::decode::View;
 use super::{legacy_prefix, take_legacy_occurrence_reference, LegacyOccurrenceTarget};
 use crate::bytes::{lp_ascii_strict, lp_utf16_bounded_view, take_reference, Reference};
 
-/// Code units of a property name or a persistent object key.
 const NAME_UNITS_MAX: usize = 64;
 
-/// The end of the object prelude at `at` of the placement `body`, whose path
-/// names `target`: an object reference, the property names, a flag that
-/// follows the form of the object reference, the placement record itself, the
-/// property map, the repeated target, and the persistent object key.
 pub(super) fn end(body: &[u8], target: &LegacyOccurrenceTarget<'_>, at: usize) -> Option<usize> {
     let mut at = at;
     let flag = match take_reference(body, &mut at)? {

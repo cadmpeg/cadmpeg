@@ -250,7 +250,6 @@ pub(super) fn push_construction_operand_group(
     out.push(*group);
 }
 
-/// Outcome of reading a scope reference member as a construction-operand group.
 pub(crate) enum ConstructionOperandGroupParse {
     /// The record does not open a construction-operand group.
     NotAGroup,
@@ -261,7 +260,6 @@ pub(crate) enum ConstructionOperandGroupParse {
 }
 
 impl ConstructionOperandGroupParse {
-    /// The group, where the record carried a complete one.
     #[cfg(test)]
     pub(super) fn complete(self) -> Option<DesignConstructionOperandGroup> {
         match self {
@@ -271,8 +269,6 @@ impl ConstructionOperandGroupParse {
     }
 }
 
-/// Extrude operand role before the ordered face groups are separated into
-/// start and termination uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingExtrudeRole {
     BodiesA,
@@ -351,7 +347,6 @@ pub(super) fn extrude_operand_role(
     }
 }
 
-/// Indexed frame identity and stream position.
 #[derive(Clone, Debug)]
 pub(crate) struct RecordFrame {
     pub(crate) record_index: u32,
@@ -418,8 +413,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     if bytes.get(start + 11..start + 19) != Some(&[0; 8]) {
         return NotAGroup;
     }
-    // The record ends at its paired header: the next indexed header with its
-    // own index, or the end of the stream.
     let end = next_indexed_record_offset_with_index(bytes, start + 1, header.record_index)
         .unwrap_or(bytes.len());
     let Some(record_bytes) = bytes.get(..end) else {
@@ -433,8 +426,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     cursor += 4;
-    // A reference is at least one byte, so a count the rest of the record
-    // cannot supply is corrupt and must not reach the allocator.
     if end
         .checked_sub(cursor)
         .is_none_or(|remaining| index_from_u32(member_count) > remaining)
@@ -526,8 +517,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     };
     cursor += 12;
 
-    // Past this point the record has opened the group grammar, so a tail that
-    // does not close is a group this reader cannot name.
     let Some(nested_index) = header.record_index.checked_add(1) else {
         return Unclosed;
     };
@@ -637,9 +626,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return Unclosed;
     };
 
-    // Face groups take their start/termination use from their ordered position
-    // in the scope, which `assign_extrude_face_roles` resolves once every group
-    // of the scope is decoded.
     let operand_role = match extrude_operand_role(scope, role) {
         Some(PendingExtrudeRole::BodiesA) => DesignConstructionOperandRole::ExtrudeBodiesA,
         Some(PendingExtrudeRole::BodiesB) => DesignConstructionOperandRole::ExtrudeBodiesB,
@@ -662,8 +648,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     let Ok(opaque_scalar) = cadmpeg_ir::scalar::NonNegativeReal::try_from(opaque_scalar) else {
         return Unclosed;
     };
-    // Candidate records share this prologue. Allocate the counted references
-    // only after the role and paired frame establish the complete group grammar.
     if trailing_count > 1 {
         return Unclosed;
     }
@@ -752,7 +736,6 @@ pub(super) fn construction_tracking_registry<'cache>(
     Ok(registry.as_ref())
 }
 
-/// Bind exact typed records selected by construction-group trailing runs.
 pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -865,7 +848,6 @@ pub(super) fn parse_construction_operand_flag(
     )
 }
 
-/// Bind exact persistent-entity path records selected by construction groups.
 pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -1083,9 +1065,6 @@ pub(super) fn parse_construction_operand_dual_transform(
     )
 }
 
-/// Take one reference naming a record of the same segment, advancing `at` past
-/// every byte it owns. Returns the record index and the byte offset of the low
-/// word of the target entity id.
 pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32, u64)> {
     let target_at = at.checked_add(1)?;
     let reference = take_reference(bytes, at)?;
@@ -1093,7 +1072,6 @@ pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32
     Some((u32::try_from(target).ok()?, u64::try_from(target_at).ok()?))
 }
 
-/// Decode the persistent identity frame named by each construction-operand group.
 pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],

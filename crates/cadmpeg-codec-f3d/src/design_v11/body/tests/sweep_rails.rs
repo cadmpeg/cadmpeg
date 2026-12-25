@@ -115,7 +115,6 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
     }
 }
 
-/// A scope without the rail controls can list a second path group.
 #[test]
 fn a_rail_group_beside_a_stored_orientation_charges_the_turn() {
     for (value, orientation) in [
@@ -200,7 +199,6 @@ fn a_new_body_sweep_with_a_body_group_names_the_group() {
     assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
 }
 
-/// A Join Sweep with one body group for each `(record, member)` of `bodies`.
 fn joining_sweep(bodies: &[(u32, u32)]) -> Stated {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {

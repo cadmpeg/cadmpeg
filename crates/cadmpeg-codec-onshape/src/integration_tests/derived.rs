@@ -336,7 +336,6 @@ fn derived_union_and_intersection_use_peer_tools_and_ignore_stale_targets() {
                     let parameters = value["features"][3]["parameters"].as_array_mut().unwrap();
                     parameters[0]["value"] = json!(source);
                     if stale_targets {
-                        // `targets` is hidden unless the operation is SUBTRACTION.
                         parameters[1]["queries"] = json!([{"deterministicIds":["absent"]}]);
                     } else {
                         parameters.remove(1);
@@ -566,7 +565,6 @@ fn derived_boolean_dependencies_follow_stored_operand_order() {
     );
 }
 
-/// The fixture with its host studio renamed, folder and manifest included.
 fn renamed_host(id: &str) -> Vec<u8> {
     let bytes = fixture("derived");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -687,7 +685,6 @@ fn captured_manifest_microversion_declarations_must_match_its_document() {
 #[test]
 fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
     let renamed = renamed_host("hostpartstudios");
-    // Each studio has its own pin, so a member checked against the wrong pin is omitted.
     let bytes = changed(&renamed, |path, value| {
         if path.starts_with("references/") {
             if path.ends_with("manifest.json") {
@@ -759,7 +756,6 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
         let result = decode(&bytes);
         let ir = result.ir();
 
-        // Both the root definition and the retained File definition exist with expected storages.
         let ref_def = ir
             .model
             .product_definitions
@@ -801,7 +797,6 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
             "referenced STEP export asset must survive"
         );
 
-        // Referenced design scope, timeline, sketch, extrude, and parameters are retained.
         let ref_scope = ir
             .design
             .scopes
@@ -828,7 +823,6 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
             .iter()
             .any(|p| p.id.as_str().contains(ref_qualifier)));
 
-        // Check Link.document, Link.source, and source_settings["onshape:body_bindings"].
         let derived_feature = ir
             .design
             .features
@@ -899,17 +893,14 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
         };
         assert_eq!(binding_picks.as_slice(), std::slice::from_ref(pick));
 
-        // Verify wire round-trip and CADIR v11 validation pass.
         assert_eq!(design_operation(ir, "Derived")["kind"], "stored");
         let _ = cadir_round_trip(&result);
         validate(result);
     }
 }
 
-/// The loss that [`charging_codec`] states for each STEP export.
 const STEP_LOSS: &str = "the test decoder left a face out";
 
-/// The codec with a STEP decoder that reports one loss for each export.
 fn charging_codec() -> crate::OnshapeCodec {
     use cadmpeg_ir::codec::{Codec, CodecBackend};
     crate::OnshapeCodec::new(|ctx, view| {
@@ -986,8 +977,6 @@ fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     let mid_prefix = format!("references/{doc}/{ver}/{mid_elem}/");
     let leaf_prefix = format!("references/{doc}/{ver}/{leaf_elem}/");
 
-    // Copy Host into Mid (`3333...`) and copy Leaf (`4444...`) inside Mid's nested `references/`,
-    // editing Mid's manifest/derived feature to use the legacy `"derived"` spelling.
     let mut nested = std::collections::BTreeMap::new();
     for (name, data) in &entries {
         if let Some(rest) = name.strip_prefix("partstudios/studio/") {
@@ -1013,7 +1002,6 @@ fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     nested.insert(mid_features_path, json::to_vec(&mid_features).unwrap());
     entries.extend(nested);
 
-    // Update Host to derive Mid (`importDerived`) -> Cut -> derive Leaf (`derived`) -> CutLeaf.
     let mut host_features: Value = json::from_slice(&entries[HOST]).unwrap();
     let base_sketch = host_features["features"][0].clone();
     let plate = host_features["features"][1].clone();
@@ -1100,7 +1088,6 @@ fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     let result = decode(&diamond_bytes);
     let ir = result.ir();
 
-    // Expect exactly 3 definitions: root, Mid, and Leaf (Leaf is deduplicated).
     assert_eq!(ir.model.product_definitions.len(), 3);
     let file_defs: Vec<_> = ir
         .model

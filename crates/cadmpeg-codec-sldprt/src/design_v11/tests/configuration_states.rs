@@ -5,14 +5,10 @@ use super::*;
 use crate::loss::SldprtLossCode;
 use crate::test_support::history::with_history;
 
-/// The losses of a part whose configuration `Long` has no partition, with
-/// `swConfigurationNeedsUpdate` set to `needs_update`.
 fn without_partition(needs_update: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     with_damaged(needs_update, None)
 }
 
-/// The losses of the part [`without_partition`] gives, with `damaged` added
-/// to the source and its last byte changed after the envelope is built.
 fn with_damaged(
     needs_update: &str,
     damaged: Option<&[u8]>,

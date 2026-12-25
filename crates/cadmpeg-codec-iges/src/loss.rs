@@ -23,7 +23,6 @@ use cadmpeg_ir::report::{
     Severity,
 };
 cadmpeg_ir::loss_codes! {
-    /// A stable identifier for one IGES transfer loss.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub(crate) enum IgesLossCode {
     /// A Directory presentation or naming field remains source-only.
@@ -242,7 +241,6 @@ cadmpeg_ir::loss_codes! {
 }
 
 impl IgesLossCode {
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -342,7 +340,6 @@ impl IgesLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::WriterSupportEdgeNotRepresented
@@ -465,7 +462,6 @@ impl IgesLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
@@ -477,10 +473,6 @@ impl IgesLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `iges/<local>`; the message is the per-instance
-    /// text only. Severity and strict floor come from the local code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -491,7 +483,6 @@ impl IgesLossCode {
 mod tests {
     use super::{IgesLossCode, Severity};
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = IgesLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -596,7 +587,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -637,7 +627,6 @@ mod tests {
         }
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in IgesLossCode::ALL {

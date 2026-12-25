@@ -20,7 +20,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeSet;
 
-/// Identity text to whether a native record owns it.
 type Ids = std::collections::HashMap<String, bool, crate::index::identities::FastBuildHasher>;
 
 pub(crate) enum CandidateScope {
@@ -28,9 +27,6 @@ pub(crate) enum CandidateScope {
     Detached,
 }
 
-/// Reusable admission facts for an exclusively owned, append-only document.
-/// Shared neutral references use combined validation. Independent graphs use
-/// the same validators on the appended records and their native dependencies.
 #[derive(Debug)]
 pub(crate) struct AdmittedState {
     identities: Ids,
@@ -73,7 +69,6 @@ impl AdmittedState {
         self.dirty_unknowns.insert(position);
     }
 
-    /// Validate a combined append, restoring every model arena before returning.
     pub(crate) fn probe(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -134,11 +129,8 @@ impl AdmittedState {
                 }
             }
         }
-        // Include changed annotation owners even when the candidate adds no geometry.
         if allowed.annotations() {
             for id in changes.provenance.keys().chain(changes.exactness().keys()) {
-                // Native placeholders omit source fields. Their annotations need
-                // the complete source record for field-path diagnostics.
                 if lookup(&selected, id.as_str()) != Some(false) {
                     return Ok(None);
                 }
@@ -148,7 +140,6 @@ impl AdmittedState {
         candidate.tolerances = ir.tolerances;
         (|| {
             let mut dependencies = Vec::new();
-            // Sorted into a deterministic order: `selected` iterates in hash order.
             let mut ordered: Vec<_> = selected.iter().collect();
             ordered.sort_unstable_by(|left, right| left.0.cmp(right.0));
             for (id, native) in ordered {
@@ -178,7 +169,6 @@ impl AdmittedState {
         } else {
             super::admit(ctx, &candidate, allowed)
         };
-        // No fallible operation may precede restoration after the split.
         ir.geometry.append(candidate.geometry);
         ir.model.append(candidate.model);
         result.map(|report| Some(Ok(report)))
@@ -218,9 +208,6 @@ impl AdmittedState {
         Ok(())
     }
 
-    /// Annotation admission errors concern unresolved owners. Field-path
-    /// findings are warnings and do not change admission. A core-only route
-    /// can retain these facts without adding annotation checks to its gate.
     pub(crate) fn annotation_owners_resolve(&self, annotations: &Annotations) -> bool {
         for id in annotations
             .provenance

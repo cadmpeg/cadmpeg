@@ -12,10 +12,8 @@ use crate::records::feature::extrude::{
 };
 
 const REFERENCE_COUNT: usize = 340;
-/// Offset of the block in the scope.
 const BLOCK: usize = 20;
 
-/// The property block with the `SpecifiedColor` property.
 fn color_block() -> Vec<u8> {
     let mut block = vec![1, 1, 0, 0, 0];
     block.extend_from_slice(&14u32.to_le_bytes());
@@ -34,8 +32,6 @@ fn color_block() -> Vec<u8> {
     block
 }
 
-/// A one-sided distance Cut with seven absent slots whose operation follows
-/// the colour block after `prefix` zero bytes.
 fn frame(prefix: usize) -> Vec<u8> {
     let mut bytes = vec![0; BLOCK];
     bytes.extend(color_block());

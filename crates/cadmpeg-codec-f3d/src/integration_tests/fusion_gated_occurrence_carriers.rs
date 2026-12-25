@@ -21,8 +21,6 @@ fn source_placement_carriers_with_gating_attributes_place_each_screw() {
     );
     let ir = result.ir();
     let native = f3d_native(ir);
-    // Three Fastener (Screw) features each insert one occurrence of the linked
-    // screw design, seated on the plate's holes.
     let mut screws = native
         .xref_references
         .iter()
@@ -53,9 +51,6 @@ fn source_placement_carriers_with_gating_attributes_place_each_screw() {
     }
 }
 
-/// The plate insert stores its insert frame as the carrier's source placement,
-/// and the rigid joint moves the occurrence, so only the carrier's local
-/// placement poses it.
 #[test]
 fn the_plate_insert_takes_the_carrier_local_placement() {
     let result = decode(
