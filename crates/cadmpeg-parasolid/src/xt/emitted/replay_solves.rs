@@ -1943,7 +1943,9 @@ fn curve_bytes(curve: Option<&NurbsCurve>) -> Option<u64> {
 }
 
 fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
-    curve_bytes(chart.map(|chart| &chart.curve))
+    let left_points = chart.map_or(0, |chart| chart.left_points.len());
+    curve_bytes(chart.map(|chart| &chart.curve))?
+        .checked_add(u64_from_index(left_points).checked_mul(16)?)
 }
 
 pub(crate) trait KeySink {

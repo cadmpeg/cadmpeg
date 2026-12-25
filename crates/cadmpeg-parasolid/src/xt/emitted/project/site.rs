@@ -183,12 +183,13 @@ const MAX_FIT_WORKERS: usize = 16;
 
 /// Refine every degree-one surface-intersection chart, and every copy of one
 /// in [`ProjectedBrep::bounded_charts`], onto the exact intersection of its two
-/// supports. A refinement replaces the chart when
-/// its ends and chord error lie within the chart's stored fit tolerance; the
-/// chart's parameterization is unchanged, and its construction states the
-/// refined chord error, at least the linear resolution, as the cache's fit
-/// tolerance. Returns each refined curve and that tolerance. `solves`
-/// shares the refinements with the other decodes of the site.
+/// supports. A refinement replaces the chart when its ends and chord error lie
+/// within the chart's stored fit tolerance and no stored point that an edge
+/// runs over is farther than [`REFINED_CHORD_LIMIT_MM`] from it. The chart's
+/// parameterization is unchanged. Its construction states the larger of the
+/// refined chord error and the distance of such a point, at least the linear
+/// resolution, as the cache's fit tolerance. Returns each refined curve and
+/// that tolerance. `solves` shares the refinements with the other decodes of the site.
 ///
 /// # Errors
 ///
@@ -198,7 +199,7 @@ pub fn refine_intersection_charts(
     solves: Option<&ReplaySolves>,
     brep: &mut ProjectedBrep,
 ) -> Result<Vec<(cadmpeg_ir::ids::CurveId, f64)>, CodecError> {
-    use super::super::chart_refine::{Support, REFINED_CHORD_TOLERANCE_MM};
+    use super::super::chart_refine::{Support, REFINED_CHORD_LIMIT_MM, REFINED_CHORD_TOLERANCE_MM};
     use cadmpeg_ir::geometry::{
         blends::BlendRadiusLaw, procedural_curves::ProceduralCurveDefinition, CurveGeometry,
         SolvedCurveGeometry, SurfaceGeometry,
@@ -481,7 +482,9 @@ pub fn refine_intersection_charts(
                 for (curve_slot, solved) in refined {
                     let curve = &brep.curves[curve_slot];
                     let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-                    if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
+                    let departure = departure_under_edges(&solved, carried);
+                    if departure <= REFINED_CHORD_LIMIT_MM
+                        && keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
                         && keeps_support_pcurves(
                             ctx,
                             &index,
@@ -491,7 +494,7 @@ pub fn refine_intersection_charts(
                             &solved,
                         )?
                     {
-                        kept.push((curve_slot, solved));
+                        kept.push((curve_slot, solved, departure));
                     }
                 }
                 Ok(())
@@ -511,8 +514,11 @@ pub fn refine_intersection_charts(
             for (curve_slot, solved) in refined {
                 let curve = &brep.curves[curve_slot];
                 let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-                if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)? {
-                    kept.push((curve_slot, solved));
+                let departure = departure_under_edges(&solved, carried);
+                if departure <= REFINED_CHORD_LIMIT_MM
+                    && keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
+                {
+                    kept.push((curve_slot, solved, departure));
                 }
             }
         }
@@ -522,9 +528,12 @@ pub fn refine_intersection_charts(
     drop(points);
     let mut tolerances = HashMap::default();
     let mut out = Vec::with_capacity(kept.len());
-    for (index, solved) in kept {
+    for (index, solved, departure) in kept {
         let curve = &mut brep.curves[index];
-        let tolerance = solved.chord_error_mm.max(REFINED_CHORD_TOLERANCE_MM);
+        let tolerance = solved
+            .chord_error_mm
+            .max(departure)
+            .max(REFINED_CHORD_TOLERANCE_MM);
         match &mut curve.geometry {
             CurveGeometry::Procedural {
                 construction,
@@ -622,6 +631,27 @@ fn keeps_support_pcurves(
     Ok(refined_failures
         .iter()
         .all(|side| stored_failures.contains(side)))
+}
+
+/// The largest distance from the `refined` chart of a stored chart point that
+/// one of `edges` runs over, or of any stored point when there is no edge.
+fn departure_under_edges(
+    refined: &super::super::chart_refine::RefinedChart,
+    edges: &[&cadmpeg_ir::topology::Edge],
+) -> f64 {
+    const WHOLE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
+    if edges.is_empty() {
+        return refined.departure_from_stored(WHOLE);
+    }
+    edges
+        .iter()
+        .map(|edge| {
+            let range = edge
+                .param_range()
+                .map_or(WHOLE, cadmpeg_ir::units::FiniteVector::get);
+            refined.departure_from_stored(range)
+        })
+        .fold(0.0, f64::max)
 }
 
 /// Whether the refined chart passes each vertex of the `edges` the stored
