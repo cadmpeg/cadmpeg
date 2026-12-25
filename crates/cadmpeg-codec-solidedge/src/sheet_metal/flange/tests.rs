@@ -385,3 +385,173 @@ fn a_named_field_that_does_not_read_marks_the_flange_as_incomplete() {
         assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
     }
 }
+
+#[test]
+fn multi_edge_flange_shifts_slots_and_accepts_null_bend_method_when_neutral_factor_is_bound() {
+    use crate::test_support::{
+        cluster_and_map, cluster_table, document, navigator_body, part_body, slot_object,
+        type_table, Object, Slot,
+    };
+
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "Nav",
+        "CLSID_JMPartOwner",
+        "CLSID_JMTopologyProxy",
+        "CLSID_JDim",
+        "Double Value Object",
+        "Assoc subsystem Standard Relation implementation",
+    ];
+    let make_proxy = |start: [f64; 3]| {
+        let mut body = vec![0_u8; 559 - 8];
+        let base = 559 - 438;
+        let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
+        body[base - 11 - 8..base - 1 - 8].copy_from_slice(&tail);
+        body[base - 1 - 8] = 3;
+        for (idx, val) in start.into_iter().enumerate() {
+            body[base - 8 + idx * 8..base - 8 + (idx + 1) * 8].copy_from_slice(&val.to_le_bytes());
+        }
+        for (idx, val) in [1.0_f64, 0.0, 0.0].into_iter().enumerate() {
+            body[base - 8 + 24 + idx * 8..base - 8 + 24 + (idx + 1) * 8]
+                .copy_from_slice(&val.to_le_bytes());
+        }
+        body[base - 8 + 56..base - 8 + 64].copy_from_slice(&0.05_f64.to_le_bytes());
+        body
+    };
+    let mut body = part_body("JMMultiFlangeFunction");
+    let end = body.len();
+    let shift = 20_usize;
+    body.resize(end + 920 + shift, 0);
+    // Counted 2-edge list header at end + 60.
+    body[end + 60..end + 64].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body[end + 64..end + 68].copy_from_slice(&2_u32.to_le_bytes());
+    body[end + 68..end + 72].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    body[end + 72..end + 76].copy_from_slice(&100_u32.to_le_bytes());
+    body[end + 92..end + 96].copy_from_slice(&101_u32.to_le_bytes());
+
+    let mut objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 7,
+            form: 3,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 100,
+            form: 4,
+            flags: 0,
+            body: make_proxy([0.0, 0.0, 0.0]),
+        },
+        Object {
+            id: 101,
+            form: 4,
+            flags: 0,
+            body: make_proxy([0.0, 0.1, 0.0]),
+        },
+    ];
+    let mut next_id = 200_u32;
+    let mut put = |after: usize, slot: Slot, objects: &mut Vec<Object>| -> u32 {
+        let id = next_id;
+        next_id += 1;
+        body[end + after + shift..end + after + shift + 4].copy_from_slice(&id.to_le_bytes());
+        let mut obj = slot_object(id, slot).unwrap();
+        obj.form = match slot {
+            Slot::Dim(_) => 5,
+            Slot::Double(_) => 6,
+            _ => 0,
+        };
+        objects.push(obj);
+        id
+    };
+    put(100, Slot::Dim(0.015), &mut objects);
+    put(128, Slot::Dim(std::f64::consts::FRAC_PI_2), &mut objects);
+    put(184, Slot::Double(134.0), &mut objects);
+    put(212, Slot::Double(1.0), &mut objects);
+    put(240, Slot::Double(2.0), &mut objects);
+    put(268, Slot::Double(97.0), &mut objects);
+    let rad_id = put(296, Slot::Double(0.001), &mut objects);
+    let nf_id = put(324, Slot::Double(0.33), &mut objects);
+    put(380, Slot::Double(0.001), &mut objects);
+    put(408, Slot::Double(0.001), &mut objects);
+    put(440, Slot::Double(44.0), &mut objects);
+    put(460, Slot::Double(0.0), &mut objects);
+    put(496, Slot::Double(53.0), &mut objects);
+    put(524, Slot::Double(56.0), &mut objects);
+    // Leave 832, 860, 888 (+ shift) as 0 (null) for the 9-record neutral-factor-only form.
+    // Bind radius and neutral factor to document variables via Standard Relations.
+    for (rel_id, own, var) in [(500_u32, rad_id, 50_u32), (501_u32, nf_id, 51_u32)] {
+        let mut rel = vec![0_u8; 161 - 8];
+        rel[99 - 8..103 - 8].copy_from_slice(&own.to_le_bytes());
+        rel[127 - 8..131 - 8].copy_from_slice(&var.to_le_bytes());
+        objects.push(Object {
+            id: rel_id,
+            form: 7,
+            flags: 0,
+            body: rel,
+        });
+    }
+    objects.push(Object {
+        id: 10,
+        form: 1,
+        flags: 0,
+        body,
+    });
+    objects.push(Object {
+        id: 4,
+        form: 2,
+        flags: 0,
+        body: navigator_body([1, 2, 3], &[10]),
+    });
+    let (cluster, map) = cluster_and_map(&objects);
+    let table = variable_table(
+        9,
+        &[
+            (2, 7250.0),
+            (3, 0.99),
+            (4, 0.001),
+            (5, 0.001),
+            (6, 0.001),
+            (7, 0.001),
+            (8, 0.33),
+            (9, 0.0001),
+            (10, 0.0001),
+        ],
+    );
+    let bytes = document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+        ("CustomPropertyVariableInfo", table),
+    ]);
+    let result = crate::test_support::decode(bytes);
+    let fl = flange(&result, 0);
+    let Picks::Named(picks) = &fl.edges.picks else {
+        panic!("expected named edge picks");
+    };
+    assert_eq!(picks.as_slice().len(), 2);
+    assert_eq!(fl.height_datum, Some(HeightDatum::InnerSharp));
+    assert_eq!(fl.width, Some(FlangeWidth::Full));
+    assert!(codes(&result)
+        .iter()
+        .all(|code| !code.starts_with("sheet-metal.flange")));
+}
