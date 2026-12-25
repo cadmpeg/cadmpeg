@@ -468,6 +468,8 @@ impl<'r, 'a> Placements<'r, 'a> {
 
     fn normal_plane(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let curve = self.line(definition, "Curve")?;
+        // The definition does not state the sense of the normal.
+        definition.assumed = true;
         Some(plane(self.point(definition, "RefPoint")?, curve.direction))
     }
 
@@ -489,6 +491,8 @@ impl<'r, 'a> Placements<'r, 'a> {
         } else {
             along.cross(second.origin - first.origin)
         };
+        // The definition does not state the sense of the normal.
+        definition.assumed = true;
         Some(plane(first.origin, UnitVector3::normalized(normal)?))
     }
 
@@ -620,13 +624,45 @@ pub(super) fn settled_definition<'a>(
                 || classes::PRINCIPAL_PLANES.contains(&class)
                 || FACES.contains(&class)
         }),
-        "GSMLinePtPt" | "GSMPlaneOffsetPt" | "GSMPointCenter" | "GSMPointCoord" => true,
+        "GSMLinePtPt" | "GSMPlane2Lines" | "GSMPlaneOffsetPt" | "GSMPointCenter"
+        | "GSMPointCoord" => true,
+        "GSMPlaneNormal" => {
+            definition.fields().entity("RefPoint").is_some() && stays_at_point(named, definition)
+        }
+        "GSMLinePtDir" => {
+            !against(definition)
+                && definition.fields().entity("RefPoint").is_some()
+                && has_components(named, definition)
+        }
+        classes::EXTREMUM => {
+            definition.properties().integer("ExtremumType") == Some(1)
+                && has_components(named, definition)
+                && !["Direction2", "Direction3"]
+                    .iter()
+                    .any(|name| definition.fields().contains(name))
+        }
         "GSMPlaneEquation" => definition.fields().entity("RefPoint").is_some(),
         "GSMPointOnPlane" => {
             second_axis(definition).is_some() && definition.fields().entity("RefPoint").is_none()
         }
         _ => false,
     }
+}
+
+/// Whether `Ratio` moves the element along its curve by nothing.
+fn stays_at_point(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    !definition.fields().contains("Ratio")
+        || named
+            .target(definition, "Ratio")
+            .and_then(|ratio| ratio.value()?.real())
+            == Some(0.0)
+}
+
+/// Whether the direction of `definition` is three components.
+fn has_components(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    named
+        .target(definition, "Direction")
+        .is_some_and(|direction| direction.properties().integer("DirType") == Some(1))
 }
 
 pub(super) fn second_axis(definition: &NamedRecord<'_>) -> Option<UnitVector3> {

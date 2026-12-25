@@ -3,6 +3,7 @@
 //! selection stores, and the member of the naming report that names a face.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -179,6 +180,8 @@ pub(super) struct Names<'r, 'a> {
     readers: HashMap<u32, u32>,
     current: Vec<(FaceId, u32, u32)>,
     faces: Option<Faces>,
+    /// The sketch elements from which each feature generates a member.
+    generators: OnceCell<HashMap<u32, BTreeSet<SketchEntityId>>>,
     unnamed: BTreeSet<String>,
     limited: BTreeSet<String>,
     assumed: BTreeSet<String>,
@@ -283,6 +286,7 @@ impl<'r, 'a> Names<'r, 'a> {
             readers: HashMap::new(),
             current: Vec::new(),
             faces: None,
+            generators: OnceCell::new(),
             unnamed: BTreeSet::new(),
             limited: BTreeSet::new(),
             assumed: BTreeSet::new(),
@@ -990,6 +994,55 @@ impl<'r, 'a> Names<'r, 'a> {
         let kind = self.own_kind(entity).unwrap_or(NameKind::Face);
         self.cell(entity, &key, &sources, kind, room)
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
+    }
+
+    /// The sketch elements from which the feature `entity` generates a face or
+    /// an edge that the report lists.
+    pub(super) fn generators(&self, entity: u32) -> BTreeSet<&SketchEntityId> {
+        let read = || {
+            let mut generators = HashMap::<_, BTreeSet<_>>::new();
+            for member in self.report.iter().flat_map(|it| it.stored.members.values()) {
+                let Some(feature) = self.report_maker(member) else {
+                    continue;
+                };
+                for source in &member.sources {
+                    if let Some(PickTarget::SketchEntity(id)) =
+                        self.reported_element(*source).map(|it| &it.pick.target)
+                    {
+                        generators
+                            .entry(feature.entity.entity_id)
+                            .or_default()
+                            .insert(id.clone());
+                    }
+                }
+            }
+            generators
+        };
+        let generators = self.generators.get_or_init(read).get(&entity);
+        generators.into_iter().flatten().collect()
+    }
+
+    /// The record that makes `member` of the report.
+    fn report_maker(&self, member: &ReportMember) -> Option<&'r NamedRecord<'a>> {
+        self.maker(*self.report.as_ref()?.entities.get(&member.result)?)
+    }
+
+    /// The sketch element that the member `id` of the report is, or that it
+    /// puts in place for a sweep.
+    fn reported_element(&self, id: u32) -> Option<&Element> {
+        let members = &self.report.as_ref()?.stored.members;
+        let mut member = members.get(&id)?;
+        let mut maker = self.report_maker(member)?;
+        if maker.class() == POSITION {
+            let [source] = member.sources.as_slice() else {
+                return None;
+            };
+            member = members.get(source)?;
+            maker = self.report_maker(member)?;
+        }
+        classes::is_sketch(maker.class()).then_some(())?;
+        let number = member.key.text()?.parse().ok()?;
+        self.elements.get(&(maker.entity.entity_id, number))
     }
 
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {

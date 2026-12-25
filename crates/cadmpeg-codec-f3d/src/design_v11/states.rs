@@ -3522,7 +3522,13 @@ impl<'r> Reader<'r, '_> {
                 1
             };
             options.max_heavy_concurrent = heavy_concurrent;
-            let heavy_inner_workers = (outer_workers / heavy_concurrent).max(1);
+            // Divide inner workers when multiple heavy histories run together so
+            // simultaneous live `StreamUnits` decoders stay within Peak RSS budget.
+            let heavy_inner_workers = if heavy_concurrent > 1 {
+                (outer_workers / (heavy_concurrent * 4)).max(1)
+            } else {
+                outer_workers.max(1)
+            };
             let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
 
             if use_heavy_first {
@@ -3900,6 +3906,8 @@ impl<'r> Reader<'r, '_> {
             .map(|(entry_idx, candidate)| (candidate.position, entry_idx))
             .collect();
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
+        let mut after_scratch = crate::history_records::fast_map::FastSet::default();
+        let mut earlier_scratch = crate::history_records::fast_map::FastSet::default();
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
             let inerts: Vec<_> = match prev_position {
@@ -3969,20 +3977,24 @@ impl<'r> Reader<'r, '_> {
                     source_indices.push(at);
                 }
                 let before = &previous[at].1;
-                let after = next
+                after_scratch.clear();
+                after_scratch.extend(next.bodies.iter().cloned());
+                for body in before
                     .bodies
                     .iter()
-                    .collect::<crate::history_records::fast_map::FastSet<_>>();
-                for body in before.bodies.iter().filter(|body| !after.contains(body)) {
+                    .filter(|body| !after_scratch.contains(*body))
+                {
                     if entries.remove(body).is_some() {
                         delta.owners.insert(body.clone(), None);
                     }
                 }
-                let earlier = before
+                earlier_scratch.clear();
+                earlier_scratch.extend(before.bodies.iter().cloned());
+                for body in next
                     .bodies
                     .iter()
-                    .collect::<crate::history_records::fast_map::FastSet<_>>();
-                for body in next.bodies.iter().filter(|body| !earlier.contains(body)) {
+                    .filter(|body| !earlier_scratch.contains(*body))
+                {
                     let owner = if chain.held[at].contains(body) {
                         current.owners().get(body).map(|owner| (owner, None))
                     } else if let Some((owner, rule)) = consumed[at].get(body) {
@@ -4234,7 +4246,7 @@ impl<'r> Reader<'r, '_> {
             } else if !held && named.remove(entity) {
                 delta.names.insert(entity.clone(), None);
             }
-            if held && changed.contains(entity.id()) {
+            if held && changed.binary_search(&entity.id()).is_ok() {
                 self.losses.push(F3dLossCode::HistoryStateNameInherited.note(format!(
                     "evaluation {evaluation}: {} keeps its current name, and the state changes its record.",
                     entity.id()
@@ -4969,14 +4981,16 @@ fn evaluation_id(stream: &str, record: u64) -> Result<EvaluationId, CodecError> 
         .map_err(CodecError::malformed)
 }
 
-fn ids(topology: &Topology) -> BTreeSet<&str> {
-    let mut found = BTreeSet::new();
+fn ids(topology: &Topology) -> Vec<&str> {
+    let mut found = Vec::new();
     macro_rules! collect {
         ($($field:ident $arm:ident),*) => {
             $(found.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
         };
     }
     topology_arenas!(collect);
+    found.sort_unstable();
+    found.dedup();
     found
 }
 
@@ -5002,7 +5016,7 @@ fn stated<'t>(delta: &'t Topology, current: &Topology, noted: &HashSet<&str>) ->
                 let present = current.$field.iter()
                     .filter(|record| noted.contains(record.record_identity()))
                     .map(|record| (record.record_identity(), record))
-                    .collect::<HashMap<_, _>>();
+                    .collect::<crate::history_records::fast_map::FastMap<_, _>>();
                 for record in held {
                     if present.get(record.record_identity()) != Some(&record) {
                         out.insert(record.record_identity());

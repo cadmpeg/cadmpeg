@@ -37,6 +37,7 @@ use crate::operation::{
     Operation, OwnedScalar, PatternOperands, RadiusAt, Recess, RoundFaces, ScalarKind, Selected,
     SketchPick, Slope, Target,
 };
+use crate::sketch::contours;
 use crate::sketch::record::SketchRecord;
 
 mod shapes;
@@ -298,7 +299,7 @@ impl Open {
             (
                 self.profiles,
                 CatiaLossCode::DesignProfileContoursAssumed,
-                "feature(s) take their whole profile sketch; the contours of the sketch that each uses are not read",
+                "feature(s) take their whole profile sketch; no record shows that each uses every contour of it",
             ),
             (
                 self.unread_profiles,
@@ -972,11 +973,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         if drawn.is_none() && record.fields().contains(name) {
             self.open.unread_profiles.push(record.object.id.clone());
         }
-        if matches!(
-            &drawn,
-            Some(Drawn::Sketch(pick)) if matches!(pick.target, PickTarget::Sketch(_))
-        ) {
-            self.open.profiles.push(record.object.id.clone());
+        if let Some(Drawn::Sketch(SketchPick {
+            target: PickTarget::Sketch(sketch),
+            ..
+        })) = &drawn
+        {
+            let sketch = self.sketches.values().find(|record| record.id == *sketch);
+            let generators = self.names.generators(record.entity.entity_id);
+            if !sketch.is_some_and(|sketch| contours::each_used(sketch, &generators)) {
+                self.open.profiles.push(record.object.id.clone());
+            }
         }
         Ok(drawn)
     }

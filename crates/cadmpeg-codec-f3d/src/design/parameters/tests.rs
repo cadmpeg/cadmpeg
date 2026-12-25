@@ -157,19 +157,13 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     let scopes = [envelope, origin];
     let parameters = [parameter(29, "Offset", "2", Some(30))];
     let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: "f3d:Design/BulkStream.dat:design-parameter-owner#30".into(),
-        byte_offset: 0,
         frame_length: 99,
         class_tag: "302".to_owned().try_into().unwrap(),
-        record_index: 30,
-        scope_record_index: 10,
-        local_ordinal: 0,
         evaluated_value: 2.0,
-        evaluated_value_offset: 40,
         parameter_record_index: 29,
-        owned_ordinal: 0,
         variant: None,
         companion_record_index: 31,
+        ..crate::design::test_support::parameter_owner_wire("f3d:Design/BulkStream.dat", 10, 30)
     })
     .unwrap()];
     let inputs = Inputs {
@@ -236,19 +230,17 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     );
     let owner = |record: u32, scope: u32| {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: scope,
-            local_ordinal: 0,
             evaluated_value: 0.4,
-            evaluated_value_offset: 40,
             parameter_record_index: record - 1,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                scope,
+                record,
+            )
         })
         .unwrap()
     };
@@ -323,19 +315,18 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
     crate::design::test_support::name_scope_references(&mut axis, [30, 40]);
     let owner = |record: u32, parameter: u32, local_ordinal: u32| {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: 10,
             local_ordinal,
             evaluated_value: 2.0,
-            evaluated_value_offset: 40,
             parameter_record_index: parameter,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                10,
+                record,
+            )
         })
         .unwrap()
     };
@@ -444,19 +435,18 @@ mod joint_origins {
 
     fn owner(record: u32, scope: u32, local_ordinal: u32) -> DesignParameterOwner {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: if scope == 0 { 68 } else { 99 },
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: scope,
             local_ordinal,
             evaluated_value: 2.0,
-            evaluated_value_offset: 40,
             parameter_record_index: record - 1,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                scope,
+                record,
+            )
         })
         .unwrap()
     }

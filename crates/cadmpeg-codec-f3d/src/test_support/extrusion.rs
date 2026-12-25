@@ -12,7 +12,7 @@ use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::{Located, RecordedValue};
+use crate::records::identity::RecordedValue;
 use crate::records::parameters::{
     DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
     DesignParameterSource,
@@ -122,27 +122,21 @@ pub(crate) fn group(
     role: DesignConstructionOperandRole,
 ) -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: format!("{STREAM}:group#{record}"),
-        scope_record_index: scope,
         scope_reference_ordinal: record - 90,
-        record_index: record,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: members
-            .iter()
-            .zip((926..).step_by(11))
-            .map(|(value, offset)| Located {
-                value: *value,
-                offset,
-            })
-            .collect(),
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
             .unwrap(),
-        operand_role: role,
         role_offset: 953,
         paired_class_tag: "318".to_owned().try_into().unwrap(),
         paired_byte_offset: 1000,
+        ..crate::design::test_support::operand_group_draft(
+            format!("{STREAM}:group#{record}"),
+            scope,
+            record,
+            crate::design::test_support::located_members(members, 926),
+            role,
+        )
     })
     .unwrap()
 }
@@ -177,19 +171,9 @@ pub(crate) fn parameter(record: u32, role: &str, unit: &str, value: f64) -> Desi
 
 pub(crate) fn owner(scope: u32, record: u32) -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#{record}"),
         byte_offset: 120,
-        frame_length: 104,
-        class_tag: "292".to_owned().try_into().unwrap(),
-        record_index: record,
-        scope_record_index: scope,
-        local_ordinal: 0,
-        evaluated_value: 0.2,
         evaluated_value_offset: 160,
-        parameter_record_index: record + 1,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: record + 2,
+        ..crate::design::test_support::parameter_owner_wire(STREAM, scope, record)
     })
     .unwrap()
 }

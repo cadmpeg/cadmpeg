@@ -9,7 +9,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DerivationMode, Planar, PlanarCurve, SketchEntity, SketchRelation,
+    DerivationMode, EntityRole, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -59,6 +59,17 @@ pub(crate) struct SketchProjection {
     pub(crate) piece: Option<u32>,
 }
 
+/// What a sketch stores of its elements that is not read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Unread {
+    #[default]
+    Nothing,
+    /// The source or the offset of an element. Each curve is read.
+    Source,
+    /// An element that can have a curve.
+    Curve,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
@@ -70,8 +81,11 @@ pub(crate) struct SketchRecord {
     pub(crate) splines: Vec<SketchSpline>,
     pub(crate) projections: Vec<SketchProjection>,
     pub(crate) line_ends: Vec<SketchEntity<Planar>>,
+    /// The points that stand at the ends and the centers of curves, each with
+    /// one such role.
+    pub(crate) roles: Vec<(SketchEntityId, EntityRole<Planar>)>,
     pub(crate) unstated_constraints: bool,
-    pub(crate) unread_entities: bool,
+    pub(crate) unread: Unread,
 }
 
 impl SketchRecord {

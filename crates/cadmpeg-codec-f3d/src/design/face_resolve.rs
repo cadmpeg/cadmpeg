@@ -2135,45 +2135,16 @@ pub(crate) mod tests {
     }
 
     fn legacy_face_candidate_limit_fixture() -> DesignFaceOperand {
-        let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-            "id": "f3d:test:face-operand#200",
-            "scope_record_index": 100,
-            "scope_reference_ordinal": 0,
-            "group_record_index": 150,
-            "group_member_ordinal": 0,
-            "record_index": 200,
-            "byte_offset": 0,
-            "class_tag": "346",
-            "paired_byte_offset": 325,
-            "paired_class_tag": "262",
-            "recipe_record_index": 203,
-            "recipe_record_byte_offset": 341,
-            "recipe_id": "f3d:test:recipe#201",
-            "recipe_prefix_offset": 352,
-            "recipe_prefix_bytes": "",
-            "recipe_references": [],
-            "recipe_kind": "bounded_face",
-            "recipe_program_offset": 0,
-            "recipe_program": [0, -1, 1],
-            "recipe_node_offsets": [0],
-            "recipe_nodes": [{
-                "byte_offset": 0,
-                "end_byte_offset": 12,
-                "program": [0, -1, 1],
-                "recipe_structure": {
-                    "root": 0,
-                    "prelude": [0, 2],
-                    "sides": [
-                        {"field_count": 1, "header_value": 0, "payload_entry_count": 0, "payload_prefix": [], "scalars": [], "entries": []},
-                        {"field_count": 1, "header_value": 0, "payload_entry_count": 0, "payload_prefix": [], "scalars": [], "entries": []}
-                    ],
-                    "postlude": []
-                }
-            }],
-            "candidate_faces": ["f3d:brep:entity#10"],
-            "next_record_index": 202,
-            "next_byte_offset": 469
-        })).unwrap();
+        let mut operand = crate::design::test_support::two_side_leaf_face_operand(
+            100,
+            150,
+            "f3d:test:recipe#201",
+            &cadmpeg_core::json!({
+                "scope_reference_ordinal": 0, "class_tag": "346", "paired_byte_offset": 325,
+                "paired_class_tag": "262", "recipe_record_byte_offset": 341,
+                "recipe_prefix_offset": 352, "next_record_index": 202, "next_byte_offset": 469
+            }),
+        );
         operand.recipe_references = vec![reference(10, "selected", 201)];
         operand
     }
