@@ -83,8 +83,6 @@ fn a_dimension_reads_the_number_of_its_design_parameter_by_quantity() {
     assert_eq!(angle_of(&parameters, &length_id), None);
 }
 
-/// The cube of the shared example, 10 on a side, whose first two faces are
-/// carried by coaxial cylinders about the x axis.
 fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -158,7 +156,6 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         timeline.features[base].id.clone(),
     );
 
-    // The base flange's sketch: a 10 by 10 square in the plane z = 0.
     let sketch = SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap();
     let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
     let at = |corner: [f64; 2]| {
@@ -208,7 +205,6 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         native_ref: None,
     });
 
-    // The rule of the template, 1.5 mm thick with a 2 mm bend.
     let template = "synthetic:test:record#template".to_owned();
     let rule = SheetMetalRule {
         id: cadmpeg_ir::design::ids::SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
@@ -437,8 +433,6 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
         sketch_entities: Vec::new(),
     };
     let stop = 1_000_u64;
-    // Bend B is named before Bend A, against history order. Two children leave
-    // `bend` empty, so the lengths have to come from `bends`.
     let two = crate::resolved_features::edge_flanges::read(
         &native.feature_histories,
         &[lane(vec![
@@ -491,8 +485,6 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
     assert!(flanges[0].children_disagree);
     assert!(flanges[0].bends.is_empty());
 
-    // One lane names Bend A only. The other also names Bend B. The shared
-    // child keeps its D7. Zero payloads leave the bend block unread.
     let one_and_two = crate::resolved_features::edge_flanges::read(
         &native.feature_histories,
         &[

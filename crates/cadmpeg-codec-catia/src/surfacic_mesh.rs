@@ -35,15 +35,6 @@ const VERTEX_RECORD_BYTES: usize = 15;
 pub(crate) const INDEX_CELL_MM: f64 = 1.0;
 const E5_FACE: &str = "catia:e5:face#";
 
-/// Emit one unresolved tessellation per visualization table that declares a
-/// closed trim chain.
-///
-/// `source` supplied `tables` and holds the stored B-rep vertices.
-///
-/// A part that already holds a display tessellation keeps that mesh. The
-/// stored B-rep vertices test the complete reading. The topology check and the
-/// transferred faces each withhold only the mesh that fails. Returns whether
-/// the tables of `source` were emitted or reported.
 pub(crate) fn attach(
     tables: &VisualizationTables,
     source: &[u8],
@@ -92,20 +83,16 @@ pub(crate) fn attach(
     unread > 0 || !ir.model.tessellations.is_empty()
 }
 
-/// The display meshes that bind to the transferred faces of an E5 part.
 pub(crate) struct E5Display {
     meshes: Vec<Tessellation>,
     /// Why chains that match transferred faces state no mesh.
     losses: Vec<LossNote>,
     /// Faces whose trim packet stores no triangle.
     undisplayed: usize,
-    /// Whether each transferred body has its mesh.
     pub(crate) complete: bool,
 }
 
 impl E5Display {
-    /// Add the meshes to `ir` and report how they are read. Returns whether the
-    /// tables of the part are read or reported.
     pub(crate) fn emit(self, ir: &mut CadIr, report: &mut DecodeBody) -> bool {
         let settled = self.complete || !self.losses.is_empty() || !self.meshes.is_empty();
         report.losses.extend(self.losses);
@@ -129,9 +116,6 @@ impl E5Display {
     }
 }
 
-/// Read the display mesh of an E5 part whose trim chain has one packet per
-/// transferred face, or whose tables each hold one packet for one face. A part
-/// that already holds a display tessellation keeps that mesh.
 pub(crate) fn read_e5(
     ctx: &DecodeContext<'_>,
     tables: &VisualizationTables,
@@ -204,8 +188,6 @@ struct BodyMeshes {
     unread_chains: u64,
 }
 
-/// The display mesh of each body whose face count and box one mesh of the file
-/// matches, for a result with several bodies.
 fn one_body_meshes(
     ctx: &DecodeContext<'_>,
     tables: &[VisualizationTable],
@@ -251,7 +233,6 @@ fn one_body_meshes(
     Ok(found)
 }
 
-/// The surfacic mesh of one face count.
 enum E5Chains {
     /// No chain, or several chains, have one packet per face.
     Absent,
@@ -413,12 +394,10 @@ fn merge_e5_tessellations(parts: &[Tessellation], sag: f32) -> Option<Tessellati
         .ok()
 }
 
-/// The record of a face of the E5 object stream.
 pub(crate) fn e5_face_record_id(face: &Face) -> Option<u32> {
     face.id.as_str().strip_prefix(E5_FACE)?.parse().ok()
 }
 
-/// The transferred E5 faces in record order, when every face is an E5 face.
 pub(crate) fn e5_faces(ir: &CadIr) -> Option<Vec<&Face>> {
     if ir.geometry.faces.is_empty() {
         return None;
@@ -439,9 +418,6 @@ pub(crate) fn e5_faces(ir: &CadIr) -> Option<Vec<&Face>> {
     Some(faces)
 }
 
-/// The meshes of the chains of `table` with one oriented trim packet for each
-/// of `face_count` faces. An empty packet displays no triangle of its face and
-/// has no group.
 fn emit_e5_table(
     table: &VisualizationTable,
     face_count: usize,
@@ -483,8 +459,6 @@ fn bind_e5_faces(faces: &[&Face], tessellation: &Tessellation) -> Option<Tessell
         .ok()
 }
 
-/// The mesh of each body that owns one of `faces`. Group `n` of `tessellation`
-/// covers face `n`.
 fn body_meshes(
     ir: &CadIr,
     faces: &[&Face],
@@ -510,7 +484,6 @@ fn displays(body: &BodyId, faces: &[&Face]) -> Meshed {
     }
 }
 
-/// The bodies that own `faces`, each with the indices of its faces.
 fn faces_by_body<'a>(ir: &'a CadIr, faces: &[&Face]) -> Option<Vec<(&'a BodyId, Vec<usize>)>> {
     let owners = ir.geometry.body_owners();
     let mut bodies: Vec<(&BodyId, Vec<usize>)> = Vec::new();
@@ -524,7 +497,6 @@ fn faces_by_body<'a>(ir: &'a CadIr, faces: &[&Face]) -> Option<Vec<(&'a BodyId, 
     Some(bodies)
 }
 
-/// The triangle groups `members` of `tessellation` and the vertices they use.
 fn submesh(
     tessellation: &Tessellation,
     id: TessellationId,
@@ -702,13 +674,6 @@ fn mesh_holds(tessellation: &Tessellation) -> bool {
     true
 }
 
-/// Whether each mesh displays the transferred faces it covers.
-///
-/// A face names the triangle groups that contain every one of its loop
-/// vertices. One of those groups lies on the face's analytic surface. When
-/// none does, the meshes of those groups fail. A face with fewer than three
-/// distinct loop vertices, or with a carrier other than an analytic surface,
-/// is not evidence.
 fn meshes_hold_faces(ir: &CadIr, meshes: &[Tessellation]) -> Vec<bool> {
     let mut holds = vec![true; meshes.len()];
     if ir.geometry.faces.is_empty() {
@@ -797,8 +762,6 @@ const fn is_analytic(solved: &SolvedSurfaceGeometry) -> bool {
     )
 }
 
-/// Whether three points are far enough apart to name three mesh vertices. Two
-/// points at most twice the incidence apart can name one mesh vertex.
 fn has_three_distinct(points: &[Point3]) -> bool {
     let mut distinct: Vec<Point3> = Vec::new();
     for point in points {
@@ -951,15 +914,12 @@ impl<'a> MeshIndex<'a> {
         self.points[at]
     }
 
-    /// Points at most `radius` from `query`. `radius` is at most one cell.
     pub(crate) fn within(&self, query: Point3, radius: f64) -> Vec<usize> {
         self.around(query, radius)
             .filter(|&at| self.points[at].distance(query) <= radius)
             .collect()
     }
 
-    /// The points of the cells that hold the points at most `radius` from
-    /// `query`.
     pub(crate) fn around(&self, query: Point3, radius: f64) -> impl Iterator<Item = usize> + '_ {
         let (low, high) = (
             cell_of(Point3::new(
@@ -1168,7 +1128,6 @@ mod tests {
         }));
     }
 
-    /// A face on the plane `z = 0` whose one ring passes through `corners`.
     fn add_plane_face(ir: &mut CadIr, corners: &[[f64; 3]]) {
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:test:shell#0").expect("shell id");
         let face = cadmpeg_ir::ids::FaceId::mint("catia:test:face#0").expect("face id");
@@ -1239,7 +1198,6 @@ mod tests {
         ir.geometry.surfaces.push(surface);
     }
 
-    /// The triangles of a square with corners `0..4` and one inner point `4`.
     fn square_with_inner_point(inner_z: f32) -> Vec<u8> {
         let mut bytes = counted_table(&[
             [0.0, 0.0, 0.0],
@@ -1379,9 +1337,6 @@ mod tests {
 
     #[test]
     fn a_table_past_the_u16_range_reads_three_byte_handles() {
-        // A mode-0 table whose first three rows are distinct and whose other
-        // rows repeat the third. The third handle is 0x000102: in reversed byte
-        // order it is past the end of the table.
         let entries = 65_537u32;
         let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
         bytes.extend_from_slice(&entries.to_le_bytes());
@@ -1524,7 +1479,6 @@ mod tests {
         ));
     }
 
-    /// An E5 part with a second body that owns the faces `records`.
     fn e5_part_with_second_body(records: &[u32]) -> CadIr {
         let mut ir = e5_part(0.0);
         let body = cadmpeg_ir::ids::BodyId::mint("catia:e5:body#7").expect("body");
@@ -1812,7 +1766,6 @@ mod tests {
             0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
         ]);
         let mut ir = e5_two_faces();
-        // The mesh box holds the stored vertices of the displayed face only.
         for point in &mut ir.geometry.points {
             let mut position = point.position().get();
             position.z = 1.0;
@@ -2115,7 +2068,6 @@ mod tests {
             .expect("plane"),
         );
         let lies_on = |point: Point3| points_on_surface(&plane, std::iter::once(point));
-        // One binary32 step along the plane normal, near and far.
         let far = 40_000.0;
         let step = crate::surface_distance::binary32_spacing(far);
         assert!(step > INCIDENCE_MM);

@@ -40,7 +40,6 @@ fn tolerances(depth: DecodeDepth) -> (usize, f64, f64) {
     )
 }
 
-/// The messages of the losses `decoded` charges under `code`.
 fn messages(decoded: &cadmpeg_ir::codec::DecodeResult, code: NxLossCode) -> Vec<String> {
     let kind = code.kind();
     decoded
@@ -98,9 +97,6 @@ fn a_body_that_stores_no_precision_states_the_modeller_default_and_a_loss() {
     assert!(invalid[0].contains(body.id.as_str()), "{invalid:?}");
 }
 
-/// `body.resolution-invalid` pins the strict floor Warning: a pinned decode
-/// refuses a body that stores no precision and keeps one that stores a
-/// precision.
 #[test]
 fn a_pinned_decode_refuses_a_body_that_stores_no_precision() {
     let pinned = |res_linear: f64| {
@@ -189,7 +185,5 @@ fn a_precision_finer_than_the_recognition_floor_keeps_the_native_attachment() {
                 .contains("Native object-model attachment failed")
     }));
     assert_eq!(ir.design.arrangements.len(), 2);
-    // The part holds no hole template and no BLOCK dimensions, so no
-    // recogniser compares at the floor.
     assert!(messages(&decoded, NxLossCode::FeatureRecognitionToleranceFloor).is_empty());
 }

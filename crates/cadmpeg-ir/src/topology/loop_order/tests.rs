@@ -36,7 +36,6 @@ fn a_permuted_listed_order_chains_from_its_first_coedge() {
 
 #[test]
 fn a_seam_loop_chains_through_its_closed_edges_from_any_listing() {
-    // Bottom circle v→v, seam v→w, top circle w→w, seam w→v.
     let listings = [
         [("v", "v"), ("v", "w"), ("w", "w"), ("w", "v")],
         [("w", "v"), ("v", "v"), ("v", "w"), ("w", "w")],

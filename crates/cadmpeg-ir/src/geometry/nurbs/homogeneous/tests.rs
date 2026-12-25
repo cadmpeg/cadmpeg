@@ -36,7 +36,6 @@ fn at(curve: &NurbsCurve, parameter: f64) -> Point3 {
         .get()
 }
 
-/// `part` at each parameter is `source` at the parameter that `source_at` gives.
 #[track_caller]
 fn assert_follows(
     source: &NurbsCurve,
@@ -74,7 +73,6 @@ fn rational_quadratic() -> NurbsCurve {
     )
 }
 
-/// A closed cubic with uniform knots over the period `[0, 5]`.
 fn periodic_cubic() -> NurbsCurve {
     let ring = [
         [2.0, 0.0, 0.0],
@@ -147,14 +145,12 @@ fn an_end_that_misses_a_knot_by_rounding_is_that_knot() {
         Err(RestrictionError::OutsideDomain { .. })
     ));
 
-    // An inner knot makes no span as wide as the rounding.
     let near = 1.0 + 1.0e-13;
     let part = source.restricted([0.0, near], RANGE_ROUNDING).unwrap();
     assert_clamped(&part, [0.0, near]);
     assert_eq!(part.pole_count(), 3);
     assert_eq!(source.restricted([0.0, near], 0.0).unwrap().pole_count(), 4);
 
-    // A range that is narrower than the slack keeps its own ends.
     let narrow = [1.0 - 1.0e-13, 1.0 + 1.0e-13];
     assert_clamped(&source.restricted(narrow, 1.0e-9).unwrap(), narrow);
 }
@@ -223,7 +219,6 @@ fn a_periodic_spline_is_cut_in_every_period_and_across_its_seam() {
             .map(|step| range[0] + (range[1] - range[0]) * f64::from(step) / 16.0)
             .collect::<Vec<_>>();
         assert_follows(&source, &part, &samples, |t| t.rem_euclid(5.0));
-        // The seam is a knot with fewer copies than a break has.
         let degree = usize::try_from(part.degree()).unwrap();
         assert!(part.knots()[degree + 1..part.pole_count()]
             .chunk_by(|a, b| a == b)
@@ -287,8 +282,6 @@ fn a_periodic_curve_is_clamped_across_its_seam() {
     }
 }
 
-/// The B-spline basis function `index` of `degree` over `knots` at
-/// `parameter`, from its recursive definition.
 fn basis(knots: &[f64], index: usize, degree: usize, parameter: f64) -> f64 {
     if degree == 0 {
         return f64::from(knots[index] <= parameter && parameter < knots[index + 1]);
@@ -389,7 +382,6 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
         source.restricted([-0.5, 1.0], RANGE_ROUNDING),
         Err(RestrictionError::OutsideDomain { .. })
     ));
-    // The period of this spline is wider than the finite numbers.
     let endless = curve(
         1,
         &[-1.0e308, -1.0e308, 1.0e308, 1.0e308],
@@ -414,8 +406,6 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
     ));
 }
 
-/// Scaling all weights keeps the points of a raised spline whose weighted
-/// coordinates overflow.
 #[test]
 fn audit_regression_degree_elevation_normalizes_large_common_weights() {
     let line = |weight| {

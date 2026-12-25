@@ -14,8 +14,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::units::UnitVector3;
 
-/// The plane group of a Mirror at record 30 whose sole member is 31. With
-/// `placed`, it names the locators of two components.
 fn plane_group(
     placed: bool,
     transform: Option<[[f64; 4]; 4]>,
@@ -60,8 +58,6 @@ fn plane_group(
     group
 }
 
-/// The component of the plane, turned by a quarter about x and moved by
-/// (12, 0, 7) mm, in the component of the Mirror.
 const RELATIVE: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 1.2],
     [0.0, 0.0, -1.0, 0.0],
@@ -94,7 +90,6 @@ fn numbers(origin: FinitePoint3, normal: UnitVector3) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-/// The origin and the normal of the mirror plane.
 fn mirror_plane(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     let plane = mirror_layout(operation).plane.resolved.as_ref().unwrap();
     numbers(plane.origin, plane.normal)
@@ -118,8 +113,6 @@ fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     numbers(witness.point.unwrap(), witness.direction.unwrap())
 }
 
-/// The construction of a Mirror whose plane is the work plane scope
-/// `work_plane`, or else the origin plane normal to y that record 31 selects.
 fn construction(
     work_plane: Option<u32>,
 ) -> crate::records::feature::mirror::DesignMirrorConstruction {

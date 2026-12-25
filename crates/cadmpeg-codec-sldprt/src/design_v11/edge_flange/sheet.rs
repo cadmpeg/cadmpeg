@@ -10,15 +10,9 @@ use cadmpeg_ir::topology::Face;
 
 pub(super) type Vec3 = [f64; 3];
 
-/// The greatest distance between a point and the edge or plane it lies on.
 pub(super) const PICK_TOLERANCE: f64 = 1.0e-3;
-/// The greatest difference of two radii or two positions along an edge that
-/// are one.
 const BEND_TOLERANCE: f64 = 1.0e-3;
-/// The greatest difference from `1` of the cosine of the angle between two
-/// directions that are parallel.
 const PARALLEL_SLACK: f64 = 1.0e-9;
-/// The least length of a profile segment or a normal.
 const LEAST_LENGTH: f64 = 1.0e-9;
 
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -46,7 +40,6 @@ pub(super) fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
     scale(add(a, b), 0.5)
 }
 
-/// A plane of the sheet: a point on it and its unit normal.
 #[derive(Debug, Clone, Copy)]
 struct Plane {
     point: Vec3,
@@ -59,7 +52,6 @@ impl Plane {
     }
 }
 
-/// One edge of the sheet's prism and the two planes that meet in it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SheetEdge {
     pub(super) start: Vec3,
@@ -69,7 +61,6 @@ pub(super) struct SheetEdge {
     vertical: bool,
 }
 
-/// The prism of a closed polygon profile and a thickness vector.
 #[derive(Debug, Clone)]
 pub(super) struct Sheet {
     planes: Vec<Plane>,
@@ -77,8 +68,6 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    /// The sheet of the polygon `ring` (its corners in order) whose
-    /// thickness runs along `thickness`, which is not in the ring's plane.
     pub(super) fn new(ring: &[Vec3], thickness: Vec3) -> Option<Self> {
         let count = ring.len();
         if count < 3 {
@@ -126,8 +115,6 @@ impl Sheet {
         Some(Self { planes, edges })
     }
 
-    /// The edges that hold `on_edge` and lie between two planes, one of which
-    /// holds `faces[0]` and the other `faces[1]`.
     pub(super) fn picked(&self, faces: [Vec3; 2], on_edge: Vec3) -> Vec<SheetEdge> {
         self.edges
             .iter()
@@ -149,7 +136,6 @@ impl SheetEdge {
     }
 }
 
-/// Whether `point` lies on the segment from `start` to `end`.
 fn on_segment(point: Vec3, start: Vec3, end: Vec3) -> bool {
     let along = sub(end, start);
     let length = dot(along, along);
@@ -185,11 +171,6 @@ fn span(
     })
 }
 
-/// Whether `brep` holds the bend of a flange on the edge from `start` to
-/// `end`: a cylindrical face of radius `inner` and one of radius `inner` plus
-/// `thickness`, each with its axis parallel to the edge and no further from
-/// the edge than twice the outer radius, and each running the whole edge from
-/// one end to the other.
 pub(super) fn bend_spans_edge(
     brep: &TopologyRecords<'_>,
     start: Vec3,

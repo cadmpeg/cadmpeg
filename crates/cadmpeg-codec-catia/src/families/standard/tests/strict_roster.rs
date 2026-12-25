@@ -24,7 +24,6 @@ fn assert_strict_rejection(bytes: &[u8]) {
     );
 }
 
-/// Every surface kind is refused when the `word`th float of its bounds is `value`.
 #[track_caller]
 fn assert_bounds_word_rejected(word: usize, value: f32) {
     for (kind, parameter_length) in SURFACES {

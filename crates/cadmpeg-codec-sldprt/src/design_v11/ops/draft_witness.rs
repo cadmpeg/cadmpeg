@@ -16,14 +16,9 @@ use super::super::names::class;
 use super::Reader;
 use crate::sole;
 
-/// How far the lean of a side face can lie from the sine of the draft angle.
 const EPS_LEAN: f64 = 1.0e-6;
-/// How far, in millimetres, a face of one side can reach across the plane of the profile.
 const EPS_SIDE: f64 = 1.0e-4;
 
-/// Whether the draft of `angle` radians narrows the swept volume along
-/// `travel`, where every side face that the solid holds of the extrude leans by
-/// that angle to one side. `adds` states that the extrude adds its volume.
 pub(super) fn narrows(
     reader: &Reader<'_>,
     travel: UnitVector3,
@@ -36,8 +31,6 @@ pub(super) fn narrows(
     side(leans, angle.sin()).map(|along| along == adds)
 }
 
-/// The faces of the solid that the curves of the profile sweep. A face that a
-/// name of the solid states and the solid does not hold is `None`.
 fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
     let context = reader.context;
     let source = reader.record.source_value()?;
@@ -64,10 +57,6 @@ fn face_lean(reader: &Reader<'_>, face: &Face, travel: UnitVector3) -> Option<f6
     })
 }
 
-/// The lean of each side face of an extrude of two directions, by the side of
-/// the profile plane, at `origin` across `travel`, that the face lies on: the
-/// side of the travel first. Each lean is along the travel of its own side.
-/// `None` where a face reaches across the plane.
 pub(super) fn leans_by_side(
     reader: &Reader<'_>,
     origin: Point3,
@@ -93,11 +82,6 @@ pub(super) fn leans_by_side(
     Some(sides)
 }
 
-/// Whether the draft of each side of an extrude of two directions narrows the
-/// swept volume away from the profile, where `angles` holds the draft angle of
-/// each side that has one, in radians, and `leans` the leans of its faces.
-/// `None` where a side without a draft leans, or a side with one holds no face
-/// that shows it.
 pub(super) fn narrow_sides(
     leans: &[Vec<f64>; 2],
     angles: [Option<f64>; 2],
@@ -115,13 +99,10 @@ pub(super) fn narrow_sides(
     Some(narrow)
 }
 
-/// The cosine between the normal of the surface `geometry` and `travel`, which
-/// is one for the whole surface of a plane, and of a cone about `travel`.
 fn lean(geometry: &SurfaceGeometry, travel: UnitVector3) -> Option<f64> {
     let travel = *travel.as_raw();
     match geometry.solved()? {
         SolvedSurfaceGeometry::Plane(plane) => Some(plane.frame().axis().as_raw().dot(travel)),
-        // The normal leans against the axis along which the radius grows.
         SolvedSurfaceGeometry::Cone(cone) => {
             let axis = cone.frame().axis().as_raw().dot(travel);
             ((axis.abs() - 1.0).abs() <= EPS_LEAN).then(|| -axis * cone.half_angle().get().sin())
@@ -130,8 +111,6 @@ fn lean(geometry: &SurfaceGeometry, travel: UnitVector3) -> Option<f64> {
     }
 }
 
-/// Whether every one of `leans` is `sine` to the side of the travel, or
-/// against it. `None` for a lean of another size, and where they differ.
 fn side(leans: impl Iterator<Item = Option<f64>>, sine: f64) -> Option<bool> {
     sole::unanimous(leans.map(|lean| {
         let lean = lean.filter(|lean| (lean.abs() - sine).abs() <= EPS_LEAN && *lean != 0.0)?;
@@ -170,7 +149,6 @@ mod tests {
             drafts(&[0.1, 0.1], &[-0.1], both),
             Some([Some(true), Some(false)])
         );
-        // The side without a draft can hold no face, and its faces do not lean.
         let second = [None, Some(sine)];
         assert_eq!(drafts(&[], &[0.1], second), Some([None, Some(true)]));
         assert_eq!(drafts(&[0.0], &[0.1], second), Some([None, Some(true)]));

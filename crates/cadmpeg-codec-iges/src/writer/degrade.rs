@@ -16,7 +16,6 @@ use cadmpeg_ir::CadIr;
 use super::Synthesis;
 use crate::loss::IgesLossCode;
 
-/// A failed write and the records whose removal the failure asks for.
 #[derive(Debug)]
 pub(super) struct Unwritten {
     pub(super) error: CodecError,
@@ -59,8 +58,6 @@ impl Unwritten {
     }
 }
 
-/// Runs the step that writes the record `id`. A failure that names no record
-/// names `id`.
 pub(super) fn named<T>(
     id: &str,
     step: impl FnOnce() -> Result<T, Unwritten>,
@@ -68,12 +65,10 @@ pub(super) fn named<T>(
     step().map_err(|unwritten| unwritten.or_naming(id))
 }
 
-/// The failure of the record `id`.
 pub(super) fn naming(id: &str) -> impl FnOnce(CodecError) -> Unwritten + '_ {
     move |error| Unwritten::from(error).or_naming(id)
 }
 
-/// An error that no smaller output avoids.
 pub(super) fn ends_the_write(error: &CodecError) -> bool {
     matches!(
         error,
@@ -198,8 +193,6 @@ fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Ve
     Some((smaller, notes))
 }
 
-/// The last step: every body goes, with each record that no body uses, and
-/// the file holds what remains outside the geometry.
 fn empty_file(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -227,7 +220,6 @@ fn empty_file(
     Ok(synthesis)
 }
 
-/// The geometry records that no body uses, sorted.
 fn free_records(ir: &CadIr) -> BTreeSet<&str> {
     let uses = Uses::new(ir);
     let geometry = &ir.geometry;
@@ -249,7 +241,6 @@ fn free_records(ir: &CadIr) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The faces or bodies that one failed write needs.
 struct Culprits {
     faces: BTreeSet<String>,
     bodies: BTreeSet<String>,
@@ -329,7 +320,6 @@ impl Culprits {
     }
 }
 
-/// The faces of `ir` that use the record `id`.
 pub(super) fn face_users(ir: &CadIr, id: &str) -> BTreeSet<String> {
     Uses::new(ir)
         .faces
@@ -340,7 +330,6 @@ pub(super) fn face_users(ir: &CadIr, id: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// For each record id, the faces and the bodies that use it ([`BodyIndex`]).
 struct Uses<'ir> {
     faces: BTreeMap<&'ir str, BTreeSet<&'ir str>>,
     bodies: BTreeMap<&'ir str, BTreeSet<&'ir str>>,

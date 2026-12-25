@@ -29,7 +29,6 @@ use crate::resolved_features::typed_relations::marker_curve_endpoint_markers;
 use crate::test_support::sketch_records::{lane_marker, marker_links, marker_payload};
 use std::collections::HashMap;
 
-/// A lane marker at offset zero that stores `links`.
 fn linked_marker(
     id: &str,
     kind: SketchInputKind,
@@ -50,8 +49,6 @@ fn link(local_id: u16, to: &SketchInputEntity) -> SketchInputLink {
     }
 }
 
-/// Three points on the u axis, then a line whose one stored link reaches the
-/// second point.
 fn one_ended_line() -> [SketchInputEntity; 4] {
     let point = |id, object_index, u| {
         linked_marker(
@@ -75,8 +72,6 @@ fn one_ended_line() -> [SketchInputEntity; 4] {
     [first, second, third, line]
 }
 
-/// A radius relation under the object index of `line` that links `other` and
-/// `second`.
 fn radius_relation(
     id: &str,
     line: &SketchInputEntity,

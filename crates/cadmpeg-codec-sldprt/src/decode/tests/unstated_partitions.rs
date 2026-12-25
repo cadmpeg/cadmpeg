@@ -25,8 +25,6 @@ fn decoded(source: Vec<u8>) -> CadIr {
     ir
 }
 
-/// The geometry of two partitions, `Config-0` and `Config-1`, one body each,
-/// with a root definition that lists the first body, the active one.
 fn two_partitions() -> (CadIr, BodyId, BodyId) {
     let mut ir = decoded(sldprt_with_colliding_sites());
     let [active, stored] = ir

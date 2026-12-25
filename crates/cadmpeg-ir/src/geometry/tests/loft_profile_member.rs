@@ -58,9 +58,6 @@ fn a_loft_profile_member_nests_its_curve_and_refuses_unknown_keys() {
     );
 }
 
-// The classic profile data carries every field it needs and no field it
-// cannot use, so the revision-gated `support_bounds` and the type-zero
-// `secondary_pcurve` are unknown keys rather than values a reader refuses.
 #[test]
 fn classic_loft_profile_data_states_only_its_own_fields() {
     use crate::geometry::lofts::ClassicLoftProfileData;
@@ -80,9 +77,6 @@ fn classic_loft_profile_data_states_only_its_own_fields() {
     assert!(data.direction.is_none());
     assert_eq!(json::to_value(&data).expect("serializes"), wire);
 
-    // The classic form declares exactly these six keys, in this order
-    // (`ClassicLoftProfileData` in `crates/cadmpeg-ir/src/geometry.rs`), and
-    // `deny_unknown_fields` names them all in the refusal.
     let declared = "`surface`, `pcurve`, `first_flag`, `asm_extension`, `subdata`, `direction`";
     for (key, value) in [
         (

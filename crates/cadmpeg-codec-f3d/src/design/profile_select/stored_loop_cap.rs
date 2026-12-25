@@ -205,8 +205,6 @@ pub(super) fn resolve_stale(
     Ok(Some((candidate, losses)))
 }
 
-/// The exact reading requires every curve to bound a selected region.
-/// Split entries and partial boundary matches require a loss.
 pub(super) fn certified_regions_bounded_by(
     sketch: &Sketch,
     curves: &[Vec<SketchEntityId>],
@@ -275,8 +273,6 @@ fn stored_entry_losses(
             coincident_boundary = true;
             continue;
         }
-        // A piece inside the selected material that bounds no selected
-        // region does not divide it: the stored loop traverses it as a slit.
         let mut enters = false;
         for entity in &entities {
             if cap_regions::overlap::curve_enters_region_interior(
@@ -304,7 +300,6 @@ fn stored_entry_losses(
     Ok(Some(losses))
 }
 
-/// Whether `curve` has a use in the exterior or a hole ring of a region.
 fn bounds_region(regions: &[SketchProfileRegion], curve: &SketchEntityId) -> bool {
     regions
         .iter()

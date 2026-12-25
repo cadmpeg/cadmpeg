@@ -45,7 +45,6 @@ macro_rules! u8_discriminator {
             $error
         }
         impl $name {
-            /// Every slot in serialized order.
             pub(crate) const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
         }
     };
@@ -54,7 +53,6 @@ macro_rules! u8_discriminator {
 pub(super) use u8_discriminator;
 
 u8_discriminator! {
-    /// Admitted `row_kind` values for an operation-state row.
     pub(crate) OperationStateCounterKind {
         /// Serialized `0x01` form.
         Form01 = 0x01,
@@ -65,7 +63,6 @@ u8_discriminator! {
 }
 
 u8_discriminator! {
-    /// Admitted `tag` values for an operation-state row.
     pub(crate) OperationStatePairTag {
         /// Serialized `0x4f` form.
         Form4f = 0x4f,
@@ -76,7 +73,6 @@ u8_discriminator! {
 }
 
 u8_discriminator! {
-    /// Admitted branch values for `DraftIdentityBranch`.
     pub(crate) DraftIdentityBranch {
         /// Serialized `0x02` form.
         Form02 = 2,
@@ -87,7 +83,6 @@ u8_discriminator! {
 }
 
 u8_discriminator! {
-    /// Admitted branch values for `DraftBinary32Branch`.
     pub(crate) DraftBinary32Branch {
         /// Serialized `0x03` form.
         Form03 = 3,
@@ -98,7 +93,6 @@ u8_discriminator! {
 }
 
 impl DraftBinary32Branch {
-    /// Complete serialized discriminator for this branch.
     pub(crate) fn discriminator(self) -> [u8; 18] {
         match self {
             Self::Form04 => [
@@ -114,7 +108,6 @@ impl DraftBinary32Branch {
 }
 
 u8_discriminator! {
-    /// Admitted mode values for a surface construction branch.
     pub(crate) SurfaceBranchMode {
         /// Serialized `0x16` form.
         Form16 = 0x16,
@@ -125,7 +118,6 @@ u8_discriminator! {
 }
 
 u8_discriminator! {
-    /// Admitted discriminator values for an index row.
     pub(crate) LinkedIndexDiscriminator {
         /// Serialized `0x16` form.
         Form16 = 0x16,
@@ -138,7 +130,6 @@ u8_discriminator! {
 }
 
 u8_discriminator! {
-    /// Admitted flag values for an index row.
     pub(crate) LinkedIndexFlag {
         /// Serialized `0x03` form.
         Form03 = 0x03,
@@ -149,7 +140,6 @@ u8_discriminator! {
 }
 
 u8_discriminator! {
-    /// Admitted mode values for an index row.
     pub(crate) IndexRowMode {
         /// Serialized `0x04` form.
         Form04 = 0x04,
@@ -167,7 +157,6 @@ impl super::scalar_run::ScalarFrame for DraftBinary32Branch {
 }
 
 u8_discriminator! {
-    /// Branch introducing an operation body reference lane.
     pub(crate) OperationBodyReferenceBranch {
         Form11 = 0x11,
         Form1c = 0x1c,

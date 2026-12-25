@@ -191,7 +191,6 @@ fn record_definition(
     })
 }
 
-/// The head of an identity object: the producer and the timestamp it names.
 fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     if View::u16_le_at(bytes, head + hop::ZERO)? != hop::ZERO_VALUE {
         return None;
@@ -208,8 +207,6 @@ fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     Some((producer, timestamp))
 }
 
-/// The identity object that ends at `at`, and the class that opens it where a
-/// declaration does.
 fn abutting_identity<'a>(
     bytes: &[u8],
     at: usize,
@@ -231,8 +228,6 @@ fn abutting_identity<'a>(
     unclassified.map(|head| (head, None))
 }
 
-/// The faces whose `FACE_ID_2001` list starts with `list`. A list that carries
-/// further path fields still carries the words before them.
 fn faces_with_list(faces: &[NativeIdentity<FaceId>], list: &[u32]) -> BTreeSet<FaceId> {
     faces
         .iter()
@@ -280,7 +275,6 @@ fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
         .map(move |words| &own[..4 * words])
 }
 
-/// What a face-scope appearance record names.
 enum FaceScope {
     /// The one face its identity object names, the identity it carries, and
     /// whether the colour stored on that face confirms the join.
@@ -293,8 +287,6 @@ enum FaceScope {
     Unresolved(String, &'static str),
 }
 
-/// The face a face-scope appearance record at `at` of `colour` names among
-/// `faces`, and whether that face stores `colour`.
 fn appearance_face(
     bytes: &[u8],
     at: usize,
@@ -365,7 +357,6 @@ fn appearance_face(
     }
 }
 
-/// Count a face-scope instance that names no face, and keep its record.
 fn unresolved_face_scope(
     plan: &mut Plan,
     owner_class: &str,

@@ -8,7 +8,6 @@ use crate::validate::validate_neutral;
 #[test]
 fn dangling_reference_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Point a coedge's edge at something that does not exist.
     ir.geometry.coedges[0].edge =
         EdgeId::mint("test:model:entity#does-not-exist").expect("valid identity");
     let report = validate_neutral(&ir).expect("validate the neutral model");
@@ -41,8 +40,6 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
 #[test]
 fn mismatched_partner_edge_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Force a coedge's partner to reference a coedge on a different edge by
-    // repointing the partner's edge. Find coedge[0]'s partner and change it.
     let partner_id: CoedgeId = ir.geometry.coedges[0].radial_next.clone();
     let other_edge = ir
         .geometry
@@ -296,9 +293,6 @@ fn spring_support_reference_findings_name_the_construction() {
     }));
 }
 
-/// Part 10: every edge a face of a `Solid` body uses is used at least twice
-/// by that body's faces (Warning). Re-pointing one coedge of an edge at a
-/// copy of the edge leaves the edge and its copy each used once.
 #[test]
 fn a_solid_uses_each_curved_edge_at_least_twice() {
     const FRAGMENT: &str = "is used once by the faces of solid body";

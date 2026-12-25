@@ -50,7 +50,6 @@ pub struct IsolineCurve {
 }
 
 impl IsolineCurve {
-    /// A curve that has the surface parameter as its own.
     pub(crate) const fn on_surface_parameter(geometry: SolvedCurveGeometry) -> Self {
         Self {
             geometry,
@@ -135,8 +134,6 @@ impl Isoline {
                 semiaxes,
             } => {
                 let center = FinitePoint3::new(center)?;
-                // A negative semiaxis starts on the other side of the axis and
-                // turns in the same direction.
                 if semiaxes[0] < 0.0 {
                     frame.reverse_reference();
                 }

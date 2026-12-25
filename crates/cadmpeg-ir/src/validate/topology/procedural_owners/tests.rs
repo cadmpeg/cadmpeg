@@ -5,8 +5,6 @@ use crate::geometry::surface_payloads::ExactSurfacePayload;
 use crate::geometry::{ProceduralSurface, SurfaceGeometry};
 use crate::ids::ProceduralSurfaceId;
 
-/// The unit cube with one procedural surface, the construction of the
-/// cube's surfaces whose indices `users` lists.
 fn cube_with_procedural(users: &[usize]) -> crate::CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     let construction = ProceduralSurfaceId::mint("test:model:procedural-surface#0").unwrap();

@@ -333,10 +333,6 @@ impl<E: EncoderBackend> Encoder for E {
     }
 }
 
-/// Plans the output of one file from `input`'s document, in the encode's
-/// session `ctx`: its report, coverage, payload, and annotations
-/// ([`ExportBody::annotations`]). The caller charges
-/// validation and strictness.
 fn plan_output<E: EncoderBackend>(
     encoder: &E,
     ctx: &DecodeContext<'_>,
@@ -564,8 +560,6 @@ fn finish_plan_output<E: EncoderBackend>(
             None
         }
     };
-    // The synthesis cause states why the source was not used, so the
-    // degradation states only what the write did.
     let write_path = match write_path {
         WritePath::Synthesized {
             consumption: Consumption::Degraded { .. },
@@ -587,7 +581,6 @@ fn finish_plan_output<E: EncoderBackend>(
     (report, coverage, payload, plan_annotations)
 }
 
-/// The loss of the factory of each table-driven member.
 fn unwritten_factories(format: &str, ir: &CadIr) -> Option<LossNote> {
     let generated = ir
         .model
@@ -602,8 +595,6 @@ fn unwritten_factories(format: &str, ir: &CadIr) -> Option<LossNote> {
     )
 }
 
-/// The losses of the product and feature members that no target but CADIR
-/// holds.
 fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
     let format = E::NAME;
     let applied: std::collections::BTreeSet<_> = ir
@@ -717,7 +708,6 @@ impl PlanAnnotations {
     }
 }
 
-/// The report, coverage, payload, and annotations of one planned output.
 type PlannedOutputBody = (ExportReport, ArenaCoverage, Payload, PlanAnnotations);
 
 /// Plans each of `outputs` from the part of `input`'s document that it holds
@@ -813,8 +803,6 @@ fn plan_encode_set<E: EncoderBackend>(
         let census = report.census.clone();
         let name = &output_names[position];
         if let Some(rows) = report.lowering() {
-            // Target names are local to a file. Keep them intact and identify
-            // the file by the ranges it contributes to the merged report.
             let previous = planned.as_ref().and_then(|(report, _)| report.lowering());
             let features = previous.map_or(0, |rows| rows.features.len());
             let boundaries = previous.map_or(0, |rows| rows.freeze_boundaries.len());
@@ -875,9 +863,6 @@ fn plan_encode_set<E: EncoderBackend>(
     Ok((report, coverage, written, payloads, root_annotations))
 }
 
-/// The merged report and coverage of an encode set, with the outputs
-/// written, the payload and census of each, and the root output's
-/// annotations.
 type PlannedSet = (
     ExportReport,
     ArenaCoverage,
@@ -899,8 +884,6 @@ fn name_target_losses<E: EncoderBackend>(report: &mut ExportReport, output: &str
     }
 }
 
-/// The note that names the definition `output` holds, the target its
-/// `report` states, and its write path.
 fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
     let name = output.name.as_ref().map_or("", NonBlankString::as_str);
     let definition = output
@@ -916,9 +899,6 @@ fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
     )
 }
 
-/// Adds the report of `output`, an output other than the root's, to
-/// `merged`: its losses and notes, its census where both count on one basis,
-/// its lowering rows, and a note naming the output and its write path.
 fn merge_output(
     merged: &mut ExportReport,
     output: &PlannedOutput,
@@ -1187,10 +1167,6 @@ fn output_definitions(ir: &CadIr, per_file: bool) -> Vec<Option<&ProductDefiniti
         .collect()
 }
 
-/// The outputs the writer produces, each with the caller's name. Refuses
-/// the first output that `names` leaves unnamed, under [`Outputs::Root`]
-/// every output but the root definition's, and the first whose name an
-/// earlier output takes.
 fn planned_outputs(
     ir: &CadIr,
     names: Outputs<'_>,
@@ -1230,7 +1206,6 @@ fn planned_outputs(
         .collect()
 }
 
-/// The strictness of an [`EncodeInput`] that states none: it refuses nothing.
 static PERMISSIVE: Strictness = Strictness {
     pinned: false,
     floor: None,
@@ -1469,8 +1444,6 @@ pub enum Consumption {
 }
 
 impl Consumption {
-    /// The cause of a same-format synthesis whose backend stated none: the
-    /// reason fidelity was not consumed.
     fn patch_declined(&self, fidelity: Option<&SourceFidelity>) -> SynthesisCause {
         let reason = match (self, fidelity) {
             (_, None) => "the encode holds no source fidelity".to_owned(),
@@ -1608,11 +1581,7 @@ pub struct ExportBody {
     /// (§3.2, §3.4). `None` where the input has no fidelity, and for a
     /// payload that carries no annotations.
     pub annotations: Option<crate::annotations::Annotations>,
-    /// The SHA-256 of a payload the CADIR writer wrote to the caller's spool
-    /// in place of `bytes`.
     pub(crate) spooled: Option<Sha256Digest>,
-    /// True when the planner omitted cloning `fidelity.annotations` because
-    /// the written document matches the input IR unchanged.
     pub(crate) annotations_unchanged: bool,
 }
 
@@ -1723,7 +1692,6 @@ impl Write for SpoolSink<'_> {
     }
 }
 
-/// The payload of one output of an [`ExportPlan`].
 #[derive(Debug)]
 enum Payload {
     /// The bytes, which the plan holds.
@@ -2184,8 +2152,6 @@ fn plan_cadir_core<'a>(
     if !std::ptr::eq(input.ir, ir) {
         declare_absent_native_records(input.ir, ir, &mut native);
     }
-    // CADIR is the neutral document itself: there is no container to
-    // replay or patch, so this encoder has one path and states it.
     let mut body = ExportBody::synthesized(
         bytes,
         ir,
@@ -2216,15 +2182,10 @@ fn plan_cadir_core<'a>(
 impl EncoderBackend for CadirEncoder {
     const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
-    /// The document states its own depth, so a container-only dump is a
-    /// faithful CADIR document.
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
 
-    /// CADIR writes the neutral document. Its version identifies the CADIR
-    /// schema. The serialized export report uses the `cadir` identity variant,
-    /// which has no native dialect target.
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -2239,9 +2200,6 @@ impl EncoderBackend for CadirEncoder {
     }
 }
 
-/// The canonical JSON of the document a CADIR plan writes, before the
-/// newline that ends the file: held by the plan, or appended to the
-/// caller's spool.
 enum CadirPayload<'s> {
     Held(Vec<u8>),
     Spooled(&'s dyn Spool, Rendering),
@@ -2262,7 +2220,6 @@ impl<'s> CadirPayload<'s> {
         }
     }
 
-    /// `bytes`, moved to `spool` where the caller gives one.
     fn of_bytes(bytes: Vec<u8>, spool: Option<&'s dyn Spool>) -> Self {
         match spool {
             Some(spool) => Self::Spooled(spool, Rendering::spooled(&bytes, spool)),
@@ -2270,8 +2227,6 @@ impl<'s> CadirPayload<'s> {
         }
     }
 
-    /// Ends the payload with a newline: the bytes the plan holds, or none
-    /// and the SHA-256 of the spooled payload.
     fn finish(self) -> (Vec<u8>, Option<Sha256Digest>) {
         match self {
             Self::Held(mut bytes) => {
@@ -2356,10 +2311,6 @@ fn without_unwritable_records(
     Ok((ir, losses))
 }
 
-/// Declares dropped each native record of `source`, outside the `unknowns`
-/// arenas, that `written` does not hold and that no drop of the write
-/// declared: a record dropped with a record the write does not write, or
-/// left out of the empty document.
 fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut NativeDispositions) {
     const REASON: &str = "that the CADIR write drops with a record it does not write";
     let mut kept: Option<std::collections::HashSet<&str>> = None;
@@ -2407,9 +2358,6 @@ fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut N
     }
 }
 
-/// The codec of each native record of `ir` outside the `unknowns` arenas,
-/// by id. The wrapper charges these records when a write declares them
-/// dropped; it never charges an `unknowns` stub.
 fn native_record_codecs(ir: &CadIr) -> std::collections::HashMap<String, String> {
     ir.native
         .0
@@ -2467,7 +2415,6 @@ fn without_records(ir: &CadIr) -> CadIr {
     empty
 }
 
-/// Whether `ir` holds a record of a home or native arena.
 fn holds_records(ir: &CadIr) -> bool {
     ir.entity_count() > 0 || holds_native_records(ir)
 }
@@ -2594,8 +2541,6 @@ fn drop_records_past_the_bounds(
             continue;
         };
         native.drop_records(codec, &format!("which {bound}"), [seed.id.as_str()]);
-        // The seed is charged as an omitted native record, so this names
-        // only the other records its drop drops, or else marks.
         let (what, ids) = if others.is_empty() {
             ("marks", released.marked.into_iter().collect())
         } else {

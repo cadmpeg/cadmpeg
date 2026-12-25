@@ -73,7 +73,6 @@ fn legacy_140_relation_payload(endpoints: [u16; 2]) -> Vec<u8> {
     payload
 }
 
-/// A marker of `feature`: a point where it has coordinates, else a curve.
 fn roster_marker(
     id: &str,
     feature: &str,

@@ -9,8 +9,6 @@ use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
 use crate::IgesVersion;
 
-/// A tetrahedron solid as a document of another codec states it: with no
-/// IGES native records.
 pub(super) fn tetrahedron() -> cadmpeg_ir::CadIr {
     let mut ir = decode(explicit_tetrahedron_solid_file()).ir().clone();
     ir.native = cadmpeg_ir::native::Native::default();
@@ -74,8 +72,6 @@ fn a_complete_solid_is_still_a_manifold_solid() {
         .any(|message| message.contains("partial") || message.contains("writes no solid")));
 }
 
-/// A written loop states no closed boundary where the coedges of the
-/// document's loop do not meet.
 fn a_loop_whose_coedges_do_not_meet_has_a_loss(
     mut ir: cadmpeg_ir::CadIr,
     version: IgesVersion,

@@ -20,18 +20,12 @@ use crate::test_support::test_owned::{
 };
 use crate::IgesCodec;
 
-/// A Global record of model unit inch and model scale 1.
 const INCH_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,1,2HIN,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// An independent Type 212 note of form `form` with the status `status` and
-/// the Parameter Data `parameters`.
 fn note_entity(form: i64, status: &'static str, parameters: &str) -> OwnedTestEntity {
     OwnedTestEntity::new(212, form, "NOTE", status, parameters)
 }
 
-/// A one-string Form 0 note: `HELLO` with box height `height`, font `font`,
-/// slant `slant`, rotation 0.5, mirror `mirror`, vertical flag `vertical`,
-/// and start point (1, 2, 3).
 fn one_string(height: &str, font: &str, slant: &str, mirror: u8, vertical: u8) -> String {
     format!("212,1,5,10,{height},{font},{slant},0.5,{mirror},{vertical},1,2,3,5HHELLO;")
 }
@@ -40,7 +34,6 @@ fn annotations(result: &DecodeResult) -> &[PmiAnnotation] {
     &result.ir().model.pmi
 }
 
-/// The only note of `result`.
 #[track_caller]
 fn one_note(result: &DecodeResult) -> &PmiAnnotation {
     let [annotation] = annotations(result) else {
@@ -60,7 +53,6 @@ fn presentation(annotation: &PmiAnnotation) -> &Presentation {
     presentation
 }
 
-/// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
         .into_iter()
@@ -68,7 +60,6 @@ fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
         .collect()
 }
 
-/// The losses of `result` whose code is in the `annotation` family.
 fn note_losses(result: &DecodeResult) -> Vec<String> {
     result
         .report()
@@ -278,13 +269,10 @@ fn a_form_that_relates_strings_states_each_string_and_charges_the_relation() {
     );
 }
 
-/// A Type 124 at D1 with the Parameter Data `matrix` and a note at D3 whose
-/// transformation it is.
 fn transformed_note_file(form: &str, matrix: &[u8]) -> Vec<u8> {
     transformed_note_file_with_note(form, matrix, b"212,1,5,10,2.5,1,,0,0,0,1,2,3,5HHELLO;")
 }
 
-/// [`transformed_note_file`] with the note Parameter Data `note`.
 fn transformed_note_file_with_note(form: &str, matrix: &[u8], note: &[u8]) -> Vec<u8> {
     owned_test_file_with_fields(
         &[
@@ -806,8 +794,6 @@ fn a_start_depth_that_is_not_finite_states_no_placement() {
     );
 }
 
-/// A file of the entities `entities`, each its two Directory cards and its
-/// Parameter Data, at D1, D3, and so on.
 fn card_file(entities: &[([&str; 9], [&str; 9], &[u8])]) -> Vec<u8> {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
     let mut bytes = fixed_ascii_with_global(global);

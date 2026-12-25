@@ -258,8 +258,6 @@ pub fn leave_out(
     left_out
 }
 
-/// Takes the faces for which `out` holds out of `geometry` with their loops
-/// and coedges, and closes every radial ring that ran through one of them.
 fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
     let faces: Vec<Face> = geometry.faces.extract_if(.., |face| out(face)).collect();
     let gone: FastSet<&str> = faces.iter().map(|face| face.id.as_str()).collect();

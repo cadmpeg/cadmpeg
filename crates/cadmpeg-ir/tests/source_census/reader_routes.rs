@@ -10,11 +10,6 @@ use super::roots::{crate_of, RootShadows};
 use super::{collect_rust_sources, is_test_module, is_test_path, parse_source};
 use resolve::Lookups;
 
-/// A token tree with delimiter boundaries retained.
-///
-/// A flattened token list cannot distinguish `Box::<T>::deserialize` from an
-/// unrelated `Box::<T>` followed by a later `>::deserialize`. Keeping groups
-/// also makes calls and attributes belong to the syntax item that owns them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
     Atom(String),
@@ -56,7 +51,6 @@ fn is_path_atom(value: &str) -> bool {
             .all(|character| character == '_' || character.is_ascii_alphanumeric())
 }
 
-/// One type declaration in a macro body.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct MacroType {
     path: String,
@@ -75,13 +69,11 @@ struct SourceIndex {
 }
 
 impl SourceIndex {
-    /// Indexes one parsed source file and the crate roots its tokens can bind.
     fn read_file(&mut self, items: &[syn::Item], path: &str, source: &str, scope: &[String]) {
         collect_source_items(items, path, scope, self);
         self.shadows.record_tokens(path, source);
     }
 
-    /// The tables keyed for resolution, built at the first resolution.
     fn lookups(&self) -> &Lookups {
         let lookups = self.lookups.get_or_init(|| Lookups::new(self));
         assert!(
@@ -91,8 +83,6 @@ impl SourceIndex {
         lookups
     }
 
-    /// Records every glob import whose target lies outside its own crate,
-    /// which can bring in a module named by any crate root.
     fn record_foreign_globs(&mut self) {
         let modules: BTreeSet<_> = self
             .symbols
@@ -118,9 +108,6 @@ impl SourceIndex {
     }
 }
 
-/// One lexical `use` binding. The target is retained as a syntax path so
-/// aliases, re-exports, globs, and `self`/`super` can be resolved from the
-/// scope in which the declaration appears.
 #[derive(Debug, Clone)]
 struct ImportBinding {
     path: String,
@@ -130,9 +117,6 @@ struct ImportBinding {
     glob: bool,
 }
 
-/// A type or module name declared in one source module. The census uses this
-/// to distinguish a local `String`/`std`/`Box` from the standard-library name
-/// with the same spelling.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum SymbolKind {
     Type,
@@ -177,9 +161,6 @@ fn insert_symbol(
     });
 }
 
-/// Record every binding introduced by one `use` tree. The target remains
-/// relative to the declaration's module so the resolver can follow aliases
-/// and re-exports in their own lexical context.
 fn collect_use_tree(
     tree: &syn::UseTree,
     prefix: &mut Vec<String>,
@@ -254,7 +235,6 @@ fn macro_item_name(nodes: &[Node], index: usize) -> Option<(String, usize)> {
     is_path_atom(name).then(|| (name.to_owned(), index + 1))
 }
 
-/// Index types stated inside macro bodies.
 fn collect_macro_types(
     nodes: &[Node],
     path: &str,
@@ -418,8 +398,6 @@ fn collect_source_items(
     }
 }
 
-/// Collect every implementation and scoped wire declaration in the three
-/// source crates with one syntax traversal per file.
 fn source_module_scope(source_root: &Path, file: &Path) -> Vec<String> {
     let relative = file
         .strip_prefix(source_root)
@@ -480,9 +458,6 @@ struct PathShape {
     absolute: bool,
 }
 
-/// The declarations of the three wire crates, resolved from a module by the
-/// lexical resolution the reader routes use: imports, re-exports, globs and
-/// `self`/`super`/`crate` paths are followed where each is written.
 pub(super) struct DeclarationResolver {
     index: SourceIndex,
 }
@@ -494,9 +469,6 @@ impl DeclarationResolver {
         }
     }
 
-    /// The type declaration `path` names from module `scope` of the file
-    /// `file`, as `(file, module scope, name)`, or `None` when it names no
-    /// one type declaration of the wire crates.
     pub(super) fn resolve(
         &self,
         file: &str,
@@ -513,14 +485,10 @@ impl DeclarationResolver {
         }
     }
 
-    /// Whether `path`, from module `scope` of the file `file`, names a
-    /// standard or external path rather than a workspace declaration.
     pub(super) fn is_external(&self, file: &str, scope: &[String], path: &syn::Path) -> bool {
         self.external_path(file, scope, path).is_some()
     }
 
-    /// The standard or external path `path` names from module `scope` of
-    /// the file `file`, its root bound to its real crate there, or `None`.
     pub(super) fn external_path(
         &self,
         file: &str,
@@ -550,9 +518,6 @@ impl DeclarationResolver {
         resolve::resolve_path_from_context(file, scope, &shape, &self.index, &mut BTreeSet::new())
     }
 
-    /// As [`Self::resolve`], and a path into another wire crate, spelled
-    /// from that crate's name or through an explicit `use` of a path that
-    /// is, is read from that crate's root.
     pub(super) fn resolve_across_crates(
         &self,
         file: &str,
@@ -563,9 +528,6 @@ impl DeclarationResolver {
             .or_else(|| self.resolve_in_wire_crate(file, scope, path, 0))
     }
 
-    /// Whether `path`, from module `scope` of `file`, resolves to a wire-crate
-    /// declaration that is not a module (such as an enum, struct, trait,
-    /// function, or value).
     pub(super) fn resolves_to_non_module(
         &self,
         file: &str,
@@ -581,8 +543,6 @@ impl DeclarationResolver {
         if self.resolve_in_wire_crate(file, scope, path, 0).is_some() {
             return true;
         }
-        // Also follow a bare `use Enum::Variant;` import whose qualifier is a
-        // non-module declaration.
         let Some(ident) = path.get_ident().filter(|_| path.leading_colon.is_none()) else {
             return false;
         };
@@ -614,9 +574,6 @@ impl DeclarationResolver {
             .is_some()
     }
 
-    /// Resolves `path` as an explicit wire-crate path (`cadmpeg_ir::...`)
-    /// from the root of the named wire crate, without consulting `file`'s
-    /// local imports.
     pub(super) fn resolve_wire_crate_qualified(
         &self,
         path: &syn::Path,
@@ -629,8 +586,6 @@ impl DeclarationResolver {
         self.resolve(&root, &[], &rest)
     }
 
-    /// Whether `path` starts with a wire-crate root (`cadmpeg_ir::...`) and
-    /// its target resolves to a non-module in that wire crate.
     pub(super) fn wire_crate_qualified_non_module(&self, path: &syn::Path) -> bool {
         let mut segments = path.segments.iter();
         let Some(first) = segments.next() else {
@@ -693,7 +648,6 @@ impl DeclarationResolver {
     }
 }
 
-/// The root source of the wire crate an extern crate name names.
 fn wire_crate_root(name: &str) -> Option<String> {
     matches!(name, "cadmpeg_ir" | "cadmpeg_core" | "cadmpeg_asm")
         .then(|| format!("crates/{}/src/lib.rs", name.replace('_', "-")))

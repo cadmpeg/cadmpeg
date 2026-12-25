@@ -24,8 +24,6 @@ use super::round_trips::cylinder_surface_doc;
 use crate::test_support::exchange::{decode_source, written_step};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, in_one_instance};
 
-/// A one-face document whose single edge has no attributed curve, so the writer
-/// must omit that edge and record a loss.
 pub(super) fn edgeless_doc() -> CadIr {
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
@@ -131,7 +129,6 @@ pub(super) fn edgeless_doc() -> CadIr {
     ir
 }
 
-/// Fail unless a warning reports that the writer left out the carrier `id`.
 #[track_caller]
 fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport, id: &str) {
     assert!(
@@ -145,8 +142,6 @@ fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport,
     );
 }
 
-/// Fail unless the writer of `ir` writes no pcurve and warns that pcurve #56
-/// has no STEP form.
 #[track_caller]
 fn assert_pcurve_56_unwritable(ir: &CadIr) {
     let (output, report) = written_step(ir, StepSchema::Ap214);
@@ -728,8 +723,6 @@ fn the_first_of_two_bindings_colours_its_target() {
     assert_eq!(equivalent_output.matches("STYLED_ITEM").count(), 1);
 }
 
-/// The display colour of a body stands before the appearance bound to it, and
-/// keeps the name of that appearance.
 #[test]
 fn a_display_colour_stands_before_a_bound_appearance() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -752,7 +745,6 @@ fn a_display_colour_stands_before_a_bound_appearance() {
     assert!(output.contains("SURFACE_STYLE_TRANSPARENT(0.5)"));
 }
 
-/// A binding on one placed instance of a body does not colour the body.
 #[test]
 fn a_binding_on_one_instance_does_not_colour_the_body() {
     let mut ir = duplicate_target_style_ir(true, false, false);
@@ -770,7 +762,6 @@ fn a_binding_on_one_instance_does_not_colour_the_body() {
     ));
 }
 
-/// A definition colours the bodies it owns where nothing nearer does.
 #[test]
 fn an_appearance_of_a_definition_colours_its_bodies() {
     let mut ir = duplicate_target_style_ir(true, false, false);
@@ -915,8 +906,6 @@ fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    // No similarity replica of a parabola is this curve, but a quadratic
-    // spline is.
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Parabola(
@@ -964,7 +953,6 @@ fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
 
 #[test]
 fn consumed_unit_and_pmi_wrapper_records_are_strictly_writable() {
-    // Keep one complete tolerance per dimension and supply the second nominal.
     let semantic = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
         .replace("#23=LIMITS_AND_FITS('H','','7','ISO 286');\n", "")
         .replace("#24=PLUS_MINUS_TOLERANCE(#23,#10);\n", "")
@@ -1129,7 +1117,7 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
 
 #[test]
 fn edge_without_curve_is_reported_and_omitted() {
-    let _ = cylinder_surface_doc(); // keep helper exercised
+    let _ = cylinder_surface_doc();
     let ir = edgeless_doc();
     let (_, report) = written_step(&ir, StepSchema::Ap214);
     let curve = Curve {
@@ -1144,7 +1132,7 @@ fn edge_without_curve_is_reported_and_omitted() {
         )),
         source_object: None,
     };
-    let _ = curve; // silence unused import path
+    let _ = curve;
     assert!(report
         .losses
         .iter()
@@ -1204,7 +1192,6 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
     );
 
     let (bytes, report) = written_step(&ir, StepSchema::Ap214);
-    // The cage's body is not written as an empty sheet beside the cube.
     let text = &bytes;
     assert!(!text.contains("OPEN_SHELL") && !text.contains("SHELL_BASED_SURFACE_MODEL"));
     assert!(report.losses.iter().any(|loss| {
@@ -1428,8 +1415,6 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
 
 #[test]
 fn elliptical_cone_reduction_is_reported() {
-    // A placed elliptical cone states no net, so the circular reduction is
-    // reported.
     let cone = SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -1448,7 +1433,6 @@ fn elliptical_cone_reduction_is_reported() {
     }));
 }
 
-/// A similarity transform, which the writer carries as a `SURFACE_REPLICA`.
 fn replica_transform() -> Transform {
     Transform::affine([
         [0.0, -2.0, 0.0, 10.0],
@@ -1458,7 +1442,6 @@ fn replica_transform() -> Transform {
     .expect("a scaled rotation is a similarity transform")
 }
 
-/// A document whose single surface places `basis` through a similarity transform.
 fn transformed_surface_ir(basis: SolvedSurfaceGeometry) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
@@ -1468,7 +1451,6 @@ fn transformed_surface_ir(basis: SolvedSurfaceGeometry) -> CadIr {
     ir
 }
 
-/// Writes a transformed surface and returns the report with STEP text.
 fn transformed_surface_report(
     basis: SolvedSurfaceGeometry,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {
@@ -1529,8 +1511,6 @@ fn transformed_signed_sphere_basis_is_reported() {
         .any(|loss| loss.code == StepLossCode::AnalyticSurfaceNormalized.kind()));
 }
 
-/// Writes a document whose single surface is a torus of `minor_radius` attached
-/// to a degenerate torus construction, and returns the report with the text.
 fn degenerate_torus_report(
     minor_radius: f64,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {
@@ -1603,8 +1583,6 @@ fn a_face_on_a_cone_cache_outside_wr2_of_an_unwritable_construction_is_left_out(
         .unwrap(),
     ));
     let owner = ir.geometry.surfaces[0].id.clone();
-    // A compound construction has no STEP record, so its solved cache is the
-    // candidate STEP carrier.
     ir.geometry
         .add_procedural_surface(
             &owner,
@@ -1690,7 +1668,6 @@ fn source_native_record_reduction_is_reported() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    // A given-up part's `unknowns` stub incurs no omission loss.
     assert_eq!(
         omitted,
         ["the STEP write omits 1 native record(s) of `f3d` arena `asm_histories` which the STEP writer does not write"]

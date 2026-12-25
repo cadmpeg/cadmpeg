@@ -8,26 +8,18 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use super::spline_record::ChartSplineHead;
 use crate::wire::bytes::{allocation_reference, compact_int, compact_uint};
 
-/// Excess over the knot range at which a limit still counts as its end.
 const LIMIT_TOLERANCE: f64 = 1.0e-6;
 
-/// Bytes of a chart pole, the smallest pole that a spline axis can count.
 const LEAST_POLE_BYTES: usize = 16;
 
-/// Largest degree of a stored spline.
 const LARGEST_DEGREE: u32 = 64;
 
-/// The distinct knots of a stored spline and the ordinal of the first knot of
-/// its active range. The knots before that ordinal belong to a leading
-/// extension.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct KnotLane {
     pub(in crate::families) knots: Vec<f64>,
     pub(in crate::families) first_active: usize,
 }
 
-/// Index of the distinct knot that starts the arc `ordinal`. Arc one starts at
-/// the first active knot.
 pub(in crate::families) fn arc_start(first_active: usize, ordinal: u32) -> Option<usize> {
     first_active
         .checked_add(usize::try_from(ordinal).ok()?)?
@@ -35,9 +27,6 @@ pub(in crate::families) fn arc_start(first_active: usize, ordinal: u32) -> Optio
 }
 
 impl KnotLane {
-    /// Resolve a limit pair. Each limit is an offset from the knot that its
-    /// ordinal selects, and lies in the knot range. Ordinal one selects the
-    /// first active knot.
     pub(in crate::families) fn limits(
         &self,
         ordinals: [u32; 2],
@@ -80,7 +69,6 @@ impl KnotLane {
     }
 }
 
-/// Integer width of the header of a spline or a jet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum HeaderWidth {
     Compact,
@@ -107,7 +95,6 @@ impl HeaderWidth {
     }
 }
 
-/// The degree, the marker, and the knots that start a spline axis or a jet.
 struct LaneHeader {
     degree: u32,
     marker: u8,
@@ -148,7 +135,6 @@ impl LaneHeader {
 pub(in crate::families) struct SplineAxis {
     pub(in crate::families) degree: u32,
     pub(in crate::families) lane: KnotLane,
-    /// Each knot of the lane, repeated by its multiplicity.
     pub(in crate::families) knots: Vec<f64>,
     pub(in crate::families) pole_count: usize,
     /// The degree, when the header has interior knots and no multiplicities and
@@ -157,8 +143,6 @@ pub(in crate::families) struct SplineAxis {
 }
 
 impl SplineAxis {
-    /// Read the axis at `view`. The poles that it counts must fit the bytes
-    /// after it.
     pub(in crate::families) fn read(view: &mut View<'_>, width: HeaderWidth) -> Option<Self> {
         let LaneHeader {
             degree,
@@ -233,7 +217,6 @@ impl SplineAxis {
         })
     }
 
-    /// Whether each end knot has the multiplicity `degree + 1`.
     pub(in crate::families) fn is_clamped(&self) -> bool {
         let degree = index_from_u32(self.degree);
         let last = self.knots.len() - 1;

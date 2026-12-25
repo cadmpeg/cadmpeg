@@ -38,19 +38,12 @@ const FACE_TAG: [u8; 4] = [0x02, 0x00, 0x33, 0x32];
 const MAX_VERTICES: usize = 2_000_000;
 // resource-cap: MAX_PRIMITIVES = 2
 const MAX_PRIMITIVES: usize = 200_000;
-/// Vertices that the markers of a file can claim for each of its bytes. A slot
-/// table stores four vertices in a byte.
 // resource-cap: MAX_VERTEX_READS_PER_INPUT_BYTE = 4
 const MAX_VERTEX_READS_PER_INPUT_BYTE: usize = 8;
 const TOKEN_WINDOW: usize = 64;
 const HEADER_WINDOW: usize = 48;
-/// The length of a `50` record without an extra block.
 const NO_EXTRA: u16 = 0xffff;
 
-/// Emit compact face meshes that the indexed visualization table did not cover.
-///
-/// A part that already holds a display tessellation keeps that mesh. Each
-/// admitted compact node then emits one unresolved tessellation.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     file: &[u8],
@@ -71,8 +64,6 @@ pub(crate) fn attach(
     }
     let boxes = vertex_boxes(ir).all();
     let charged = |code: CatiaLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
-    // A result without a body has a display mesh that no transferred surface
-    // holds. A mesh also shows the faces that a result leaves out.
     let unread_result = charged(CatiaLossCode::TopologyE5ResultUnread);
     let surfaces = ModelSurfaces::new(ctx, ir, charged(CatiaLossCode::TopologyE5FaceUnread))?;
     let mut tessellations = Vec::new();
@@ -147,9 +138,6 @@ pub(crate) fn attach(
     Ok(())
 }
 
-/// The vertex positions of each compact face mesh of a file. The coordinate
-/// block of a mesh reads without its triangle records. A slot before the first
-/// written row is the origin.
 pub(crate) fn stored_positions(file: &[u8]) -> Vec<Vec<FinitePoint3>> {
     find_nodes(file)
         .nodes
@@ -515,7 +503,6 @@ fn collect_records(file: &[u8], start: usize, end: usize) -> Vec<usize> {
             found.push(hit);
         }
     }
-    // The headers of each form are in increasing order.
     let colored = found.len();
     let mut pos = start;
     while let Some(tag) = find_from(window, pos, &FACE_TAG) {
@@ -734,7 +721,6 @@ fn mesh_agrees(
     Ok(true)
 }
 
-/// Whether each position of `stored` is a position of the mesh.
 fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
     let positions: Vec<Point3> = node
         .points
@@ -749,11 +735,8 @@ fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
         })
 }
 
-/// Boxes of the transferred vertices.
 pub(crate) struct VertexBoxes {
-    /// The box of every vertex of the model.
     pub(crate) model: Option<[f64; 6]>,
-    /// The box of each body. A model with one body has the model box only.
     pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
 }
 
@@ -864,7 +847,6 @@ fn bare_untagged(file: &[u8], at: usize, start: usize) -> bool {
     file.get(kind_at..kind_end) == Some(&[0x00, 0x03][..])
 }
 
-/// The surfaces of a model that a mesh vertex can lie on.
 struct ModelSurfaces<'a> {
     /// The analytic surfaces, then the splines, then the constructions.
     carriers: Vec<FaceCarrier<'a>>,
@@ -924,8 +906,6 @@ impl<'a> ModelSurfaces<'a> {
         })
     }
 
-    /// Whether one surface passes within `allowance` of `point`. `last` is
-    /// tried first, because the vertices of one face follow each other.
     fn hold(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1295,8 +1275,6 @@ mod tests {
     #[test]
     fn a_mesh_that_shows_a_left_out_face_holds_the_stored_vertices() {
         use cadmpeg_ir::math::Point3;
-        // The transferred face lies on `z = 0`. The third corner of the mesh
-        // lies on a face that the result leaves out.
         let mut bytes = prefix(9, 0x01);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 5.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
@@ -1471,7 +1449,6 @@ mod tests {
         assert!(!super::boxes_agree(&mesh, &[], 0.1));
     }
 
-    /// Each marker claims 1000 vertices of one block that stores none.
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
         let marker = prefix_count_first(3000, 0x01);

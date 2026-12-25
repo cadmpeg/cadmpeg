@@ -48,7 +48,6 @@ fn fixed_frame_requires_nonnull_identity_and_a_bounded_complete_span() {
 
 #[test]
 fn feature_frame_with_an_owner_is_a_record_boundary() {
-    // An escaped identity, the node id, four references, the type byte and the first member.
     let mut feature = vec![
         0, 90, 0xff, 0, 11, 0, 0, 0, 115, 0, 104, 0, 2, 0, 105, 0, 3, 2, 0, 82,
     ];

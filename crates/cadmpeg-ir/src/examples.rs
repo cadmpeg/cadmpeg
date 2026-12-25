@@ -63,7 +63,6 @@ macro_rules! v2_id {
     };
 }
 
-/// Face input used to construct [`unit_cube`].
 type FaceDef = (
     IdentityKey,
     (f64, f64, f64),
@@ -87,7 +86,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         (0.0, s, s),
     ];
 
-    // (from_corner, to_corner) for each of the 12 edges.
     let edge_defs = [
         (0, 1),
         (1, 2),
@@ -103,13 +101,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         (3, 7),
     ];
 
-    // Each face: name, outward normal, surface origin, and its loop as an
-    // ordered ring of (edge_index, forward) pairs. `forward` means the coedge
-    // traverses the edge in the edge's own start→end direction. Each ring runs
-    // counterclockwise about the outward normal, as every outer loop does about
-    // its face's oriented normal. Every edge appears exactly twice across all
-    // faces, once in each direction, so the two coedges of an edge always have
-    // opposite sense.
     let face_defs: [FaceDef; 6] = [
         (
             crate::identity_key!("bottom"),
@@ -151,7 +142,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
 
     let mut ir = CadIr::empty();
 
-    // Points + vertices.
     for (i, (x, y, z)) in corners.iter().enumerate() {
         let position = FinitePoint3::new(Point3::new(*x, *y, *z))
             .ok_or(Point::NON_FINITE_POSITION)
@@ -166,7 +156,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         });
     }
 
-    // Edges + their line curves.
     for (i, (a, b)) in edge_defs.iter().enumerate() {
         let (ax, ay, az) = corners[*a];
         let (bx, by, bz) = corners[*b];
@@ -197,7 +186,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         });
     }
 
-    // Faces, surfaces, loops, coedges.
     for (name, normal, origin, ring) in &face_defs {
         let surf_id = cube_id!(SurfaceId, "surface", name.clone());
         ir.geometry.surfaces.push(Surface {
@@ -256,7 +244,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
 
     crate::topology::radial_rings::link(&mut ir.geometry.coedges);
 
-    // Shell, region, body.
     ir.geometry.shells.push(Shell::new(
         cube_id!(ShellId, "shell", 0_usize),
         cube_id!(RegionId, "region", 0_usize),

@@ -34,73 +34,43 @@ pub struct ArrayWrite {
 
 /// Offsets of a compact tag-zero value array.
 pub(crate) mod compact_arr {
-    /// Record layout constant.
     pub(crate) const COUNT: usize = 1;
-    /// Record layout constant.
     pub(crate) const ATTR: usize = 2;
 }
 
 /// Offsets of the type-136 curve descriptor after its type tag.
 pub(crate) mod curve_desc {
-    /// Record layout constant.
     pub(crate) const ATTR: usize = 0;
-    /// Record layout constant.
     pub(crate) const DEGREE: usize = 2;
-    /// Record layout constant.
     pub(crate) const CONTROL_COUNT: usize = 4;
-    /// Record layout constant.
     pub(crate) const DIMENSION: usize = 8;
-    /// Record layout constant.
     pub(crate) const KNOT_COUNT: usize = 10;
-    /// Record layout constant.
     pub(crate) const PERIODIC: usize = 15;
-    /// Record layout constant.
     pub(crate) const RATIONAL: usize = 17;
-    /// Record layout constant.
     pub(crate) const CONTROL_ATTR: usize = 19;
-    /// Record layout constant.
     pub(crate) const MULTIPLICITY_ATTR: usize = 21;
-    /// Record layout constant.
     pub(crate) const KNOT_ATTR: usize = 23;
 }
 
 /// Offsets of the type-126 surface descriptor after its type tag.
 pub(crate) mod surf_desc {
-    /// Record layout constant.
     pub(crate) const LEN: usize = 42;
-    /// Record layout constant.
     pub(crate) const ATTR: usize = 0;
-    /// Record layout constant.
     pub(crate) const U_PERIODIC: usize = 2;
-    /// Record layout constant.
     pub(crate) const V_PERIODIC: usize = 3;
-    /// Record layout constant.
     pub(crate) const U_DEGREE: usize = 4;
-    /// Record layout constant.
     pub(crate) const V_DEGREE: usize = 6;
-    /// Record layout constant.
     pub(crate) const U_POLE_COUNT: usize = 8;
-    /// Record layout constant.
     pub(crate) const V_POLE_COUNT: usize = 12;
-    /// Record layout constant.
     pub(crate) const U_KNOT_TYPE: usize = 16;
-    /// Record layout constant.
     pub(crate) const V_KNOT_TYPE: usize = 17;
-    /// Record layout constant.
     pub(crate) const U_DISTINCT_KNOT_COUNT: usize = 18;
-    /// Record layout constant.
     pub(crate) const V_DISTINCT_KNOT_COUNT: usize = 22;
-    /// Record layout constant.
     pub(crate) const RATIONAL: usize = 26;
-    /// Record layout constant.
     pub(crate) const U_CLOSED: usize = 27;
-    /// Record layout constant.
     pub(crate) const V_CLOSED: usize = 28;
-    /// Record layout constant.
     pub(crate) const SURFACE_FORM: usize = 29;
-    /// Record layout constant.
     pub(crate) const VERTEX_DIM: usize = 30;
-    /// Record layout constant.
     pub(crate) const ARRAY_REFS: usize = 32;
 }
 
@@ -139,7 +109,6 @@ struct CurveDescriptor {
 }
 
 impl CurveDescriptor {
-    /// A model-space curve: `x y z`, or `x·w y·w z·w w`.
     fn spatial(&self) -> bool {
         self.dimension == 4 || (self.dimension == 3 && !self.rational)
     }
@@ -160,7 +129,6 @@ struct SurfaceDescriptor {
     refs: [u32; 5],
 }
 
-/// Largest value count one retained array may declare.
 // resource-cap: MAX_ARRAY_VALUES = 2
 pub(crate) const MAX_ARRAY_VALUES: usize = 1_000_000;
 
@@ -402,7 +370,6 @@ fn curve_descriptor<'a>(
         .and_then(|(reference, _)| descriptors.get(&reference))
 }
 
-/// The `B_CURVE` pointers between its node identifier and its sense byte.
 const B_CURVE_POINTERS: usize = (b_curve::SENSE - b_curve::ATTRIBUTES) / std::mem::size_of::<u16>();
 /// Bytes a tripled pointer cell adds to a short pointer (`parasolid.md` §1).
 const TRIPLED_CELL_EXTRA: usize = 1;
@@ -413,9 +380,6 @@ fn bare_b_curve_nurbs(bytes: &[u8], attr_at: usize) -> Option<(u32, usize)> {
     wrapper_fields(bytes, attr_at).map(|(_, descriptor, end)| (descriptor, end))
 }
 
-/// The `nurbs` pointer of the tripled `B_CURVE` whose attribute is at
-/// `attr_at` and the end of that pointer, when the record frames: five
-/// `[hi][lo][01]` cells, then the sense byte and the `nurbs` cell.
 fn tripled_b_curve_nurbs(bytes: &[u8], attr_at: usize) -> Option<(u32, usize)> {
     let mut first = attr_at;
     crate::pointer::read_at(bytes, &mut first)?;
@@ -486,8 +450,6 @@ fn u16_values(bytes: &[u8], span: ArraySpan) -> Option<Vec<u16>> {
         .collect()
 }
 
-/// The value array that holds the homogeneous poles `old_values`: the only one
-/// of their count, or the only one of that count with these values.
 fn unique_control_span(
     bytes: &[u8],
     arrays: &Arrays,
@@ -515,8 +477,6 @@ fn unique_control_span(
     selected
 }
 
-/// The knot array that holds `old_values` beside a multiplicity array that
-/// holds `old_multiplicities`, when it is the only one.
 fn unique_knot_span(
     bytes: &[u8],
     arrays: &Arrays,
@@ -567,8 +527,6 @@ fn unique_knot_span(
     }
 }
 
-/// The distinct knots of one parameter direction before and after an edit that
-/// keeps the multiplicities.
 struct KnotEdit {
     old: Vec<f64>,
     multiplicities: Vec<usize>,
@@ -693,8 +651,6 @@ fn declared_knots<'a>(
     Some((unique.get(..declared_count)?, declared))
 }
 
-/// The first `declared_count` multiplicities, when each is non-zero and every
-/// later one is zero.
 fn declared_multiplicities(multiplicities: &[u16], declared_count: usize) -> Option<&[u16]> {
     if declared_count == 0 {
         return None;
@@ -714,8 +670,6 @@ fn curve_descriptor_link(
     attr_at: usize,
     descriptors: &HashMap<u32, CurveDescriptor>,
 ) -> Option<(u32, usize)> {
-    // The tripled frame checks five cell flags, so it goes first: a tripled
-    // record can also read as a bare one.
     if let Some((nurbs, end)) =
         tripled_b_curve_nurbs(bytes, attr_at).or_else(|| bare_b_curve_nurbs(bytes, attr_at))
     {

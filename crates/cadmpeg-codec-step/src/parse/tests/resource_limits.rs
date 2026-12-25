@@ -49,8 +49,6 @@ fn on_large_stack(run: impl FnOnce() + Send + 'static) {
         .expect("fixture thread completes");
 }
 
-/// Anchors `a0` to `a{last}`; each holds ten copies of the one before, so
-/// `a{k}` expands to `(10^(k+2) - 1) / 9` value nodes.
 fn fan_out_anchors(last: usize) -> String {
     let mut anchors = String::from("<a0>=(1,1,1,1,1,1,1,1,1,1);");
     for index in 1..=last {
@@ -79,8 +77,6 @@ fn parse_with_service(
         .expect("a bounded expansion omits items instead of refusing the decode")
 }
 
-/// The records dropped with the one given-up statement that starts with
-/// `text`.
 fn given_up_with(exchange: &crate::parse::Exchange, source: &str, text: &str) -> Vec<String> {
     let statements = exchange
         .given_up()
@@ -97,8 +93,6 @@ fn given_up_with(exchange: &crate::parse::Exchange, source: &str, text: &str) ->
         .collect()
 }
 
-/// The messages of the statements given up as undecoded at an expansion
-/// bound.
 fn bounded_messages(exchange: &crate::parse::Exchange) -> HashSet<&str> {
     exchange
         .given_up()
@@ -110,8 +104,6 @@ fn bounded_messages(exchange: &crate::parse::Exchange) -> HashSet<&str> {
         .collect()
 }
 
-/// Runs `check` on a resolver with `nodes` value nodes left, whose one
-/// reference, `#2=<#a>`, names `anchor`.
 fn with_one_reference(
     anchor: Value,
     nodes: usize,
@@ -300,8 +292,6 @@ fn bounded_anchor_item_gives_back_its_nodes() {
     });
 }
 
-/// Anchors `a0` to `a{last}`; each holds two copies of the one before, so
-/// `a{k}` expands to `2^(k+2) - 1` value nodes.
 fn doubling_anchor_values(last: usize) -> BTreeMap<String, Value> {
     let mut anchors = BTreeMap::from([(
         "a0".to_owned(),
@@ -366,7 +356,6 @@ fn aggregate_anchor_materialization_omits_the_records_past_the_total() {
     with_service_context(b"", |_, ctx| {
         let anchors = doubling_anchor_values(3);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        // Each copy of `a3` takes 31 value nodes, so five copies fit.
         resolver.limits.remaining_nodes = 5 * 31 + 30;
         for copy in 1..=8 {
             let mut item = [Value::Resource("#a3".into())];
@@ -650,8 +639,6 @@ fn anchor_naming_a_bounded_instance_is_omitted_not_refused() {
 const LARGE_STRING_OCTETS: usize = 32_000;
 const LARGE_STRING_RECORDS: usize = 4_000;
 
-/// Anchor `big` holds one large string that every DATA record copies through
-/// `occurrence`. Returns the source and the payload allowance it receives.
 fn large_string_exchange(references: &str, occurrence: &str) -> (String, usize) {
     let records = (1..=LARGE_STRING_RECORDS).fold(String::new(), |mut records, id| {
         write!(records, "#{id}=ITEM({occurrence});").expect("write record fixture");

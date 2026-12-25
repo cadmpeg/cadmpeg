@@ -783,8 +783,6 @@ fn long_forward_curve_replica_chain_resolves_with_a_worklist() {
 #8=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#7,2.,#4);
 ",
     );
-    // The head replica carries the deepest chain a document holds: its curve
-    // record nests to MAX_DOCUMENT_DEPTH levels.
     let last = 8 + DEEPEST_DOCUMENT_REPLICA_CHAIN;
     for id in 9..last {
         writeln!(records, "#{id}=CURVE_REPLICA('',#{},#8);", id + 1).expect("append curve replica");
@@ -998,8 +996,6 @@ fn a_curve_replica_chain_past_the_document_depth_is_given_up_at_decode() {
 #8=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#7,2.,#4);
 ",
     );
-    // #9 carries one placement more than a document holds; #10 carries the
-    // deepest chain a document holds.
     let last = 9 + DEEPEST_DOCUMENT_REPLICA_CHAIN;
     for id in 9..last {
         writeln!(records, "#{id}=CURVE_REPLICA('',#{},#8);", id + 1).expect("append curve replica");
@@ -1056,8 +1052,6 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
 #7=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#1,1.,#4);
 ",
     );
-    // #8 carries one placement more than a document holds; #9 carries the
-    // deepest chain a document holds.
     let last = 8 + DEEPEST_DOCUMENT_REPLICA_CHAIN;
     for id in 8..last {
         writeln!(records, "#{id}=SURFACE_REPLICA('',#{},#7);", id + 1)
@@ -1108,8 +1102,6 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
     }));
 }
 
-/// Whether `message` names STEP record `#step`: no letter or digit follows
-/// the number, as one does in a longer record number or a stub's digest.
 fn names_record(message: &str, step: usize) -> bool {
     let token = format!("#{step}");
     message.match_indices(&token).any(|(at, _)| {
@@ -1117,9 +1109,6 @@ fn names_record(message: &str, step: usize) -> bool {
     })
 }
 
-/// A replica one placement past [`MAX_GEOMETRY_NESTING`] keeps its record with
-/// unknown geometry, and one loss names it. The records of its chain past the
-/// document depth are given up whole.
 #[test]
 fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
     let mut records = String::from(
@@ -1133,7 +1122,6 @@ fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
 #8=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#7,2.,#4);
 ",
     );
-    // #9 carries one placement more than the IR admits.
     let last = 9 + MAX_GEOMETRY_NESTING;
     for id in 9..last {
         writeln!(records, "#{id}=CURVE_REPLICA('',#{},#8);", id + 1).expect("append curve replica");
@@ -1158,8 +1146,6 @@ fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
     assert!(!gives_up(&naming[0].code));
 }
 
-/// A surface replica one placement past [`MAX_GEOMETRY_NESTING`] keeps its
-/// record with unknown geometry, and one loss names it.
 #[test]
 fn a_surface_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
     let mut records = String::from(
@@ -1172,7 +1158,6 @@ fn a_surface_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
 #7=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#1,1.,#4);
 ",
     );
-    // #8 carries one placement more than the IR admits.
     let last = 8 + MAX_GEOMETRY_NESTING;
     for id in 8..last {
         writeln!(records, "#{id}=SURFACE_REPLICA('',#{},#7);", id + 1)

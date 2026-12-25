@@ -11,7 +11,6 @@ use crate::report::Severity;
 use crate::schema::ArenaRecord;
 use crate::validate::message_names;
 
-/// The records a reference can name that [`DesignRecords`] does not look up.
 pub(super) struct Resolver<'a, 'v> {
     records: &'v DesignRecords<'a>,
     appearances: HashSet<&'a str>,
@@ -65,7 +64,6 @@ impl<'a, 'v> Resolver<'a, 'v> {
         }
     }
 
-    /// The references of `references` that name no record.
     pub(super) fn dangling(&self, references: Vec<Reference<'a>>) -> Vec<Reference<'a>> {
         references
             .into_iter()
@@ -96,8 +94,6 @@ fn label(kind: Named) -> &'static str {
     }
 }
 
-/// Reports each dangling reference, once per record and target, unless an
-/// Error of a rule on the same record already names the target.
 pub(super) fn report<'a>(dangling: Vec<(&'a str, Reference<'a>)>, findings: &mut Vec<Finding>) {
     if dangling.is_empty() {
         return;

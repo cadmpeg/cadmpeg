@@ -27,13 +27,11 @@ use super::resolved::{records, Arena};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// The records of one `Topology`, by id.
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let topology_records = records(topology);
     let mut map =
         FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
     for (arena, id, offset) in topology_records {
-        // Preserve first-match scans for ambiguous IDs during validation.
         map.entry(id)
             .and_modify(|entry| *entry = (arena, None))
             .or_insert((arena, Some(offset)));
@@ -41,27 +39,23 @@ fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     map
 }
 
-/// One evaluation's own records and removals.
 struct Layer<'a> {
     evaluation: &'a Evaluation,
     entities: FastMap<&'a str, (Arena, Option<usize>)>,
     removed: FastSet<&'a str>,
 }
 
-/// The extent of one current state: the records its bodies reach.
 pub(super) struct Extent<'a> {
     pub(super) scope: &'a str,
     pub(super) state: &'a CurrentState,
     pub(super) records: FastSet<&'a str>,
 }
 
-/// The records one `instance_bodies` entry of the current geometry reaches.
 pub(super) struct Instance<'a> {
     pub(super) path: &'a OccurrencePath,
     pub(super) records: HashSet<&'a str>,
 }
 
-/// What the bodies of one scope or one product definition reach.
 enum Reached<'a> {
     /// The records of the unproduced bodies and the extent of each current
     /// state.
@@ -69,7 +63,6 @@ enum Reached<'a> {
     Definition(Vec<Instance<'a>>),
 }
 
-/// The resolved states of a document's evaluations and current states.
 pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
     geometry: FastMap<&'a str, (Arena, Option<usize>)>,
@@ -84,15 +77,11 @@ pub(in crate::validate) struct States<'a> {
     refused: Option<EditError>,
 }
 
-/// A stored evaluation's chain of deltas, from its own down.
 pub(super) struct Chain<'s, 'a> {
-    /// Each delta's records and the records it removes from its base.
     pub(super) layers: Vec<(&'a Topology, &'s FastSet<&'a str>)>,
-    /// The current state's extent the chain ends on, where it ends on one.
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
-/// Where a lookup in an evaluation's chain stops.
 enum Bottom<'s, 'a> {
     Empty,
     Current(&'s Extent<'a>),
@@ -243,7 +232,6 @@ impl<'a> States<'a> {
             .map_or(Ok(()), |refused| Err(CodecError::malformed(refused)))
     }
 
-    /// Whether `entity` is a record the unproduced bodies of `scope` reach.
     pub(super) fn unproduced_holds(&self, scope: &str, entity: &EntityRef) -> bool {
         self.geometry_holds(entity)
             && self
@@ -252,21 +240,18 @@ impl<'a> States<'a> {
                 .is_some_and(|records| records.contains(entity.id()))
     }
 
-    /// The extent of `scope`'s current state at `at`.
     fn extent_ref(&self, scope: &str, at: PositionKey<'_>) -> Option<&Extent<'a>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].as_ref())
     }
 
-    /// The extent of `scope`'s current state at `at`.
     pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].clone())
     }
 
-    /// Every current-state extent of `scope`, in arena order.
     pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Arc<Extent<'a>>> {
         self.extents_by_scope
             .get(scope)
@@ -275,8 +260,6 @@ impl<'a> States<'a> {
             })
     }
 
-    /// Every entity of the current geometry within `extents` that
-    /// `Design.names` names, with its entry.
     pub(super) fn extent_table(
         &self,
         extents: &[Arc<Extent<'a>>],
@@ -294,13 +277,10 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// Whether the geometry holds the entity in its arena.
     pub(super) fn geometry_holds(&self, entity: &EntityRef) -> bool {
         self.geometry.get(entity.id()).map(|entry| entry.0) == Some(Arena::of_entity(entity).0)
     }
 
-    /// Whether the resolved state of a stored evaluation holds the entity in
-    /// its arena. `None` where the chain of bases does not resolve.
     pub(super) fn holds(&self, evaluation: &str, entity: &EntityRef) -> Option<bool> {
         self.holds_id(evaluation, Arena::of_entity(entity).0.label(), entity.id())
     }
@@ -391,8 +371,6 @@ impl<'a> States<'a> {
         None
     }
 
-    /// Every entity the resolved state of a stored evaluation names, with its
-    /// entry. `None` where the chain of bases does not resolve.
     pub(super) fn table(&self, evaluation: &str) -> Option<BTreeMap<&'a EntityRef, &'a NameEntry>> {
         let mut seen: BTreeMap<&'a EntityRef, Option<&'a NameEntry>> = BTreeMap::new();
         let mut at = self.layers.get(evaluation)?;
@@ -423,15 +401,10 @@ impl<'a> States<'a> {
         )
     }
 
-    /// The current geometry.
     pub(super) const fn geometry(&self) -> &'a Topology {
         &self.ir.geometry
     }
 
-    /// The deltas of a stored evaluation's chain of bases, its own first, each
-    /// with the records it removes from its base, and the extent the chain
-    /// ends on where it ends on a current state. `None` where the chain does
-    /// not resolve.
     pub(super) fn chain(&self, evaluation: &str) -> Option<Chain<'_, 'a>> {
         let mut chain = Chain {
             layers: Vec::new(),
@@ -456,8 +429,6 @@ impl<'a> States<'a> {
         None
     }
 
-    /// The instance paths with bodies in the resolved state of a stored
-    /// evaluation, down to the first base outside the evaluations.
     pub(super) fn instance_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
         let (paths, _) = self.merged(evaluation, |delta| &delta.instance_bodies);
         paths
@@ -466,8 +437,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// The owner of each occurrence that the resolved state of a stored
-    /// evaluation restates in `members`.
     pub(super) fn members(&self, evaluation: &str) -> BTreeMap<&'a str, &'a ProductDefinitionId> {
         let (members, _) = self.merged(evaluation, |delta| &delta.members);
         members
@@ -476,8 +445,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// The paths with a pose in the resolved state of a stored evaluation,
-    /// the poses of the current state its chain ends on included.
     pub(super) fn pose_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
         let (mut poses, bottom) = self.merged(evaluation, |delta| &delta.poses);
         if let Some(extent) = bottom {
@@ -491,9 +458,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// Each key of one delta map in a stored evaluation's chain, with its
-    /// entry in the topmost delta that states it (`None` removes it), and the
-    /// current state's extent the chain ends on, where it ends on one.
     fn merged<K: Ord, V>(
         &self,
         evaluation: &str,

@@ -14,7 +14,6 @@ use std::num::NonZeroU32;
 
 use crate::curve::CurveTopologyRow;
 
-/// One of the two native curve suffix sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Side {
     /// The `F0`/`E0` suffix side.
@@ -24,7 +23,6 @@ pub(crate) enum Side {
 }
 
 impl Side {
-    /// The opposite side of this curve.
     pub(crate) const fn flip(self) -> Self {
         match self {
             Self::Zero => Self::One,
@@ -32,7 +30,6 @@ impl Side {
         }
     }
 
-    /// Index into the two-element face and successor arrays.
     pub(crate) const fn index(self) -> usize {
         match self {
             Self::Zero => 0,
@@ -56,31 +53,19 @@ impl serde::Serialize for Side {
     }
 }
 
-/// A curve identifier paired with one of its two native sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct HalfEdgeId {
-    /// The owning curve's `crv_id` in the `crv_array` namespace.
     pub(crate) curve_id: u32,
-    /// The half-edge side: `0` for the `F0`/`E0` suffix fields, `1` for
-    /// `F1`/`E1`.
     pub(crate) side: Side,
 }
 
-/// A native half-edge, its face, and its uniquely resolved successor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HalfEdge {
-    /// This half-edge's curve and side.
     pub(crate) id: HalfEdgeId,
-    /// The `srf_array` face identifier this half-edge side bounds (the
-    /// corresponding `F0`/`F1` suffix field).
     pub(crate) face_id: Option<NonZeroU32>,
-    /// The next half-edge on the same face, when exactly one candidate
-    /// successor matched the row's `E0`/`E1` next-edge field on that face.
-    /// `None` when the successor is absent or ambiguous.
     pub(crate) next: Option<HalfEdgeId>,
 }
 
-/// A closed ring of half-edges on one face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Loop {
     /// The `srf_array` face identifier this loop bounds.
@@ -133,10 +118,6 @@ impl Loop {
     }
 }
 
-/// One connected component of non-null `srf_array` face references.
-///
-/// The component is native topology only. It is not an emitted shell because
-/// curve geometry, face carriers, and vertex bindings are independent layers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FaceComponent {
     /// Sorted nonzero face identifiers in the connected component.
@@ -171,10 +152,8 @@ impl FaceComponent {
     }
 }
 
-/// One topological vertex represented by its incident half-edge orbit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopologicalVertex {
-    /// Deterministic one-based vertex identifier.
     pub(crate) id: NonZeroU32,
     /// Sorted half-edges sharing this start vertex.
     half_edges: Vec<HalfEdgeId>,
@@ -197,18 +176,13 @@ impl TopologicalVertex {
     }
 }
 
-/// Start/end vertex binding for one oriented half-edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HalfEdgeVertexIncidence {
-    /// Bound oriented half-edge.
     pub(crate) half_edge: HalfEdgeId,
-    /// Vertex orbit containing this half-edge.
     pub(crate) start_vertex_id: NonZeroU32,
-    /// Start vertex of the resolved successor half-edge.
     pub(crate) end_vertex_id: Option<NonZeroU32>,
 }
 
-/// Gather what each of the two half-edge sides of a curve states.
 fn curve_sides<'a, T>(
     incidence: &'a [HalfEdgeVertexIncidence],
     stated: impl Fn(&'a HalfEdgeVertexIncidence) -> T,
@@ -223,11 +197,6 @@ fn curve_sides<'a, T>(
     by_curve
 }
 
-/// Return each uniquely identified curve's two half-edge start vertices.
-///
-/// Start vertices come from the vertex-orbit relation and remain available
-/// when one or both successor end relations are unresolved. Callers that need
-/// a complete oriented edge must use [`edge_vertex_pairs`] instead.
 pub(crate) fn edge_start_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
@@ -264,11 +233,6 @@ impl<T> SingleSide<T> {
     }
 }
 
-/// Return every non-null face incident to a vertex orbit.
-///
-/// Each orbit member identifies an edge endpoint. Both half-edge sides of that
-/// edge contribute face carriers at the endpoint, even when only one side is a
-/// member of the outgoing orbit.
 pub(crate) fn vertex_incident_faces(
     vertices: &[TopologicalVertex],
     edges: &[HalfEdge],
@@ -298,9 +262,6 @@ pub(crate) fn vertex_incident_faces(
     by_vertex
 }
 
-/// Resolve a curve's side-0 start and side-1 start as its oriented endpoint
-/// pair when at least one face loop supplies the corresponding end relation.
-/// Any supplied relation must agree with the opposite side's start vertex.
 pub(crate) fn edge_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
@@ -325,30 +286,13 @@ pub(crate) fn edge_vertex_pairs(
     pairs
 }
 
-/// What one half-edge set states about its topological vertices.
 #[derive(Debug)]
 pub(crate) struct VertexOrbits {
-    /// Topological vertex identities, one per admitted half-edge orbit.
     pub(crate) vertices: Vec<TopologicalVertex>,
-    /// Start and end vertex binding of every half-edge an admitted orbit holds.
     pub(crate) incidence: Vec<HalfEdgeVertexIncidence>,
-    /// The seed half-edge of every orbit past the one-based `u32` vertex
-    /// identifier space, in traversal order. Each names an orbit this scan
-    /// states no vertex for; its half-edges carry no incidence, and the decode
-    /// report names the lane and the first instance.
     pub(crate) unstatable_orbits: Vec<HalfEdgeId>,
 }
 
-/// Build topological vertex orbits under `twin(previous(h))` and bind each
-/// half-edge's start and end vertex.
-/// Groups half-edges into start-vertex orbits.
-///
-/// An orbit past the one-based `u32` vertex identifier space states no vertex:
-/// two orbits would otherwise carry one identifier and the incidence map would
-/// bind the wrong half-edges. That orbit is named in
-/// [`VertexOrbits::unstatable_orbits`] by its seed half-edge and refused at its
-/// own lane. The rest of
-/// the file's topology is unaffected, so it is not a whole-file refusal.
 pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecError> {
     let mut by_id = BTreeMap::new();
     for (position, edge) in edges.iter().enumerate() {
@@ -380,7 +324,6 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
             if sizes[left] < sizes[right] {
                 std::mem::swap(&mut left, &mut right);
             }
-            // Disjoint component sizes sum to at most the admitted edge count.
             parents[right] = left;
             sizes[left] += sizes[right];
         }
@@ -439,10 +382,6 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     })
 }
 
-/// Group bounded face references connected by uniquely identified curve
-/// topology rows.
-///
-/// A curve contributes to a component when either of its sides names a face.
 pub(crate) fn face_components(rows: &[CurveTopologyRow]) -> Result<Vec<FaceComponent>, CodecError> {
     let rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
     let bounded_faces =
@@ -472,7 +411,6 @@ pub(crate) fn face_components(rows: &[CurveTopologyRow]) -> Result<Vec<FaceCompo
         .collect()
 }
 
-/// Select the model body count using the settled metadata precedence.
 pub(crate) fn selected_body_count(
     declared_body_count: Option<u32>,
     first_quilt_ptr: Option<u32>,
@@ -490,14 +428,6 @@ pub(crate) fn selected_body_count(
     (declared_body_count.is_none() && first_quilt_ptr.is_none()).then_some(face_component_count)
 }
 
-/// Return the non-visible curve rows that close same-face cycles for faces
-/// already referenced by visible curve rows.
-///
-/// A non-visible row joins only when a same-face successor walk from a
-/// visible row side reaches a closed cycle that uses it. When the walk ends
-/// at a non-visible row with no stored successor, the stored parameter
-/// endpoints in that face's chart may name the unique next row incident to
-/// the exit endpoint. Other non-visible rows stay out of the model topology.
 pub(crate) fn scoped_nonvisible_successors(
     visible: &[CurveTopologyRow],
     nonvisible: &[CurveTopologyRow],
@@ -750,7 +680,6 @@ fn points_match(left: [f64; 2], right: [f64; 2]) -> bool {
         && (left[1] - right[1]).abs() <= ENDPOINT_TOLERANCE
 }
 
-/// Add the joined successor curve identifiers to each visible component.
 pub(crate) fn extend_component_curves(
     components: &mut [FaceComponent],
     joined_rows: &[CurveTopologyRow],
@@ -773,16 +702,9 @@ pub(crate) fn extend_component_curves(
     }
 }
 
-/// Build half-edges and closed loops from uniquely identified curve topology
-/// rows. Repeated curve identifiers define no derived topology because a
-/// half-edge identity cannot distinguish their sides.
-///
-/// Ambiguous or missing successors remain `None` and cannot form loops.
 pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loop>), CodecError> {
     let mut rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
     rows.sort_unstable_by_key(|row| row.id);
-    // Identifiers are unique and sorted, so the half-edge at `2 * row + side`
-    // is also at that position in half-edge identifier order.
     let half_edge_id = |index: usize| HalfEdgeId {
         curve_id: rows[index / 2].id,
         side: if index.is_multiple_of(2) {
@@ -823,12 +745,8 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
     }
     let mut consumed: Vec<_> = edges.iter().map(|_| false).collect();
     let mut open: Vec<_> = edges.iter().map(|_| false).collect();
-    // A walk that reaches a `cyclic` member, a `consumed` member, or a `tail`
-    // member from outside that cycle ends in a cycle without its start, so it
-    // forms no loop and marks nothing open.
     let mut cyclic: Vec<_> = edges.iter().map(|_| false).collect();
     let mut tail: Vec<_> = edges.iter().map(|_| false).collect();
-    // The start of the walk that last visited each half-edge.
     let mut visited_by: Vec<_> = edges.iter().map(|_| usize::MAX).collect();
     let mut loops = Vec::new();
     for (start, edge) in edges.iter().enumerate() {

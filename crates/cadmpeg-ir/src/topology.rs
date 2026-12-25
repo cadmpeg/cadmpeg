@@ -1406,11 +1406,8 @@ pub struct CoedgeUseCurve {
 pub struct ParameterInterval([f64; 2]);
 
 impl ParameterInterval {
-    /// The unit interval `[0, 1]`.
     pub(crate) const UNIT: Self = Self([0.0, 1.0]);
 
-    /// The interval from `lower` to `upper`, absent when `upper` is below
-    /// `lower`. Finite reals need no finiteness test.
     pub(crate) fn ordered(
         lower: crate::scalar::FiniteReal,
         upper: crate::scalar::FiniteReal,
@@ -1468,18 +1465,12 @@ impl crate::geometry::nurbs::NurbsCurve {
 }
 
 impl crate::geometry::nurbs::KnotVector {
-    /// Knots `first` and `last` as an interval, absent past the last knot or
-    /// when `first` follows `last`. The vector admits finite non-decreasing
-    /// knots, so the interval is finite and ordered. The route lives beside
-    /// [`ParameterInterval`] because only this module constructs one.
     #[must_use]
     pub(crate) fn span(&self, first: usize, last: usize) -> Option<ParameterInterval> {
         (first <= last).then_some(())?;
         Some(ParameterInterval([*self.get(first)?, *self.get(last)?]))
     }
 
-    /// The intervals between consecutive distinct knots among knots
-    /// `first..=last`, in increasing order.
     pub(crate) fn active_spans(
         &self,
         first: usize,
@@ -1511,8 +1502,6 @@ impl From<ParameterInterval> for [f64; 2] {
 }
 
 impl From<IncreasingParameterInterval> for ParameterInterval {
-    /// Carry a strictly increasing interval. Its endpoints are finite and in
-    /// increasing order, so nothing is checked.
     fn from(value: IncreasingParameterInterval) -> Self {
         Self(value.endpoints())
     }
@@ -1561,8 +1550,6 @@ impl IncreasingParameterInterval {
         self.0[1]
     }
 
-    /// The two halves at the midpoint, absent when the midpoint rounds onto
-    /// an endpoint.
     #[must_use]
     pub(crate) fn split_at_midpoint(self) -> Option<(Self, Self)> {
         let [lower, upper] = self.0;
@@ -1703,7 +1690,6 @@ impl TryFrom<EdgeCarrierWire> for EdgeCarrier {
 }
 
 impl crate::structural_order::StructuralOrd for EdgeCarrier {
-    /// The order of the wire form, `curve` and then `param_range`.
     fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
         let range = |carrier: &Self| carrier.param_range().map(crate::units::FiniteVector::get);
         self.curve()
@@ -2062,8 +2048,6 @@ mod tests {
         use super::{FaceLoops, LoopBoundaryRole};
         use crate::ids::LoopId;
 
-        // The old per-member `role` key has no spelling, so a document that
-        // pairs a loop with a role is refused as an unknown shape.
         assert!(json::from_value::<FaceLoops>(cadmpeg_core::json!([
             {"id": "t:b:loop#1", "role": "outer"},
             {"id": "t:b:loop#2", "role": "unspecified"}
@@ -2083,9 +2067,6 @@ mod tests {
             assert_eq!(json::to_value(&loops).unwrap(), wire);
         }
 
-        // A classification states an outer loop. The outer-less spelling is
-        // refused for the missing key, so it is not a second spelling of an
-        // unclassified face.
         let error = json::from_value::<FaceLoops>(
             cadmpeg_core::json!({"kind": "classified", "inner": ["t:b:loop#2"]}),
         )
@@ -2650,14 +2631,11 @@ mod tests {
             let loops: FaceLoops = json::from_value(wire.clone()).unwrap();
             assert_eq!(json::to_value(&loops).unwrap(), wire);
         }
-        // Mixing the two arms' keys names no shape.
         assert!(json::from_value::<FaceLoops>(cadmpeg_core::json!({
             "kind": "classified", "outer": "test:model:loop#0",
             "loops": ["test:model:loop#0"]
         }))
         .is_err());
-        // A face with no boundary has a spelling: nx, sat, step and freecad
-        // each produce one, so `loops` is a plain list.
         let none: FaceLoops =
             json::from_value(cadmpeg_core::json!({"kind": "unspecified", "loops": []})).unwrap();
         assert!(none.boundary().expect("a complete face").is_empty());
@@ -2777,8 +2755,6 @@ mod tests {
 
     #[test]
     fn a_face_with_two_outer_loops_has_no_encoding() {
-        // A face states one outer loop in one key, so a second has nowhere to
-        // go: the wire has no shape for it.
         let wire = cadmpeg_core::json!({
             "id": "test:model:face#0",
             "shell": "test:model:shell#0",
@@ -2861,10 +2837,6 @@ mod tests {
         use crate::ids::PointId;
         use crate::math::Point3;
 
-        // Reading a point is `PointWire` followed by this conversion, so the
-        // conversion is where a wire position that is not finite is refused.
-        // JSON itself states no infinity: `1e400` is out of range for the
-        // number it would be read into, and the parser refuses it first.
         assert_eq!(
             Point::try_from(PointWire {
                 id: PointId::mint("t:model:point#0").expect("identity grammar"),
@@ -2874,8 +2846,6 @@ mod tests {
             Err("point position coordinates must be finite")
         );
 
-        // The serialized shape is unchanged: the same keys read back, and an
-        // unknown key is still refused.
         let point = serde_json::from_str::<Point>(
             r#"{"id":"t:model:point#0","position":{"x":1.0,"y":2.0,"z":3.0}}"#,
         )
@@ -2933,9 +2903,6 @@ mod tests {
         }
     }
 
-    /// A positive scale keeps the endpoint order; endpoints that round to
-    /// one value stay admitted, and only an endpoint that overflows is
-    /// refused.
     #[test]
     fn a_scaled_interval_keeps_its_order_and_refuses_only_overflow() {
         use super::ParameterInterval;
@@ -2958,7 +2925,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_transform, Transform, "transform");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");

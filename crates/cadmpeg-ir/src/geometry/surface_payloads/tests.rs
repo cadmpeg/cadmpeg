@@ -13,8 +13,6 @@ fn support() -> SurfaceId {
     SurfaceId::mint("synthetic:test:surface#support").unwrap()
 }
 
-/// The positive serializer-revision lane at `pointer` in an admitted
-/// definition's wire refuses `0` and `-1` and admits `i64::MAX`.
 fn assert_positive_revision_lane(wire: &serde_json::Value, pointer: &str) {
     assert!(
         wire.pointer(pointer)
@@ -293,7 +291,6 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
         );
     }
 
-    // One record states the rectangle, and one states the tolerance.
     assert!(ExactSurfacePayload::try_new(None, None).is_err());
     assert!(ExactSurfacePayload::try_new(None, Some(legacy_spline)).is_err());
     assert!(ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), Some(revision_spline)).is_err());
@@ -465,8 +462,6 @@ fn a_compound_loft_scale_member_direction_is_refused_by_the_payload_admission() 
         )
         .is_err());
     }
-    // JSON states no infinity or NaN, so the wire cannot spell the refused
-    // direction; the admission above is the route that reads it.
     assert_eq!(
         wire["construction"]["scales"][0]["members"][0]["data"]["direction"],
         cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0})
@@ -499,7 +494,6 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
         },
         form,
     };
-    // Both forms carry the field, so both are exercised in every section.
     let sections = |support_direction, pair_direction| {
         [
             LoftSection {
@@ -581,8 +575,6 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
         json::from_value::<ProceduralSurfaceDefinition>(wire.clone()).unwrap(),
         definition
     );
-    // The admitted direction is the only one the profile writes, and the
-    // absent one writes no key at all.
     let profile = &wire["sections"][0]["entries"][0]["profile"];
     assert_eq!(
         profile[0]["form"]["direction"],
@@ -597,9 +589,6 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
     assert!(loft(Some(admitted), Some(admitted)).is_ok());
     assert!(net(Some(admitted), Some(admitted)).is_ok());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused direction; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let degenerate = Vector3::new(value, 0.0, 1.0);
         assert!(loft(Some(degenerate), None).is_err());
@@ -629,8 +618,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
     use crate::ids::CurveId;
     use crate::math::Vector3;
 
-    // One value per float field family the two admissions reach and the
-    // predecessor left unrefused.
     #[derive(Clone, Copy)]
     struct Fields {
         extra: Option<[f64; 2]>,
@@ -653,7 +640,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
         intervals: [[Some(0.0), Some(1.0)], [None, Some(4.0)]],
     };
     let curve = || CurveId::mint("synthetic:test:curve#profile").unwrap();
-    // `extra` is stored by the table form only; type 211 has no row to carry it.
     let sections = |fields: Fields| {
         [
             LoftSection {
@@ -733,8 +719,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
             layout: layout(fields),
         })
     };
-    // The net construction states no revision cache form, so it carries the
-    // section fields only.
     let construction = |fields: Fields| {
         Box::new(NetSurfaceConstruction {
             sections: Box::new(sections(fields)),
@@ -802,9 +786,6 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
     assert!(net(admitted).is_ok());
     assert!(net_wire(admitted).is_ok());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -875,7 +856,6 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
-    // One value per float field family the shared revision-gated form carries.
     #[derive(Clone, Copy)]
     struct Fields {
         support_bounds: [Option<f64>; 4],
@@ -1088,9 +1068,6 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
         assert!(ok);
     }
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -1133,8 +1110,6 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
             }
         }
 
-        // The revolution axis is admitted before `try_new`, which takes the
-        // checked axis types, and no interval rule reads it.
         assert!(
             admit_revolution_axis(Point3::new(value, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
                 .is_err()
@@ -1173,7 +1148,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
     use crate::ids::CurveId;
     use crate::math::Vector3;
 
-    // One value per float field family these two admissions left unrefused.
     #[derive(Clone, Copy)]
     struct Fields {
         profile_endpoints: [Option<f64>; 2],
@@ -1317,9 +1291,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
     assert!(vertex(admitted).is_ok());
     assert!(vertex_wire(admitted).is_ok());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -1378,8 +1349,6 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
         })
     };
 
-    // The sign of a radius selects the support offset side, so a negative
-    // radius is admitted on both routes.
     let admitted = ProceduralSurfaceDefinition::Blend(
         blend_new(BlendRadiusLaw::linear(-1.5, 2.5).unwrap()).unwrap(),
     );
@@ -1394,8 +1363,6 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
     assert!(blend_new(BlendRadiusLaw::constant(-3.0).unwrap()).is_ok());
     assert!(blend_wire(BlendRadiusLaw::constant(-3.0).unwrap()).is_ok());
 
-    // The law types state finiteness, so a non-finite radius is refused where
-    // the law is admitted, with the refusal the payload stated for it.
     let refusal = Err(
         crate::geometry::legacy_cache::ProceduralGeometryError::Payload(
             "blend radius law is not finite",
@@ -1488,8 +1455,6 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         Vector3::new(0.0, f64::NAN, 1.0),
         Vector3::new(0.0, 0.0, f64::INFINITY),
     ] {
-        // The raw route into `try_new` and both deserialization routes refuse
-        // a direction whose norm is not within the unit tolerance.
         assert!(admit_revolution_axis(origin, direction).is_err());
         assert!(RevolutionSurfaceConstruction::try_from(wire(origin, direction)).is_err());
         let mut definition = admitted_wire.clone();
@@ -1508,7 +1473,6 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         .is_err());
     }
 
-    // A direction within the tolerance is stored as given, not renormalized.
     let near_unit = Vector3::new(0.0, 0.0, 1.0 + 1.0e-10);
     let payload = RevolutionSurfaceConstruction::try_from(wire(origin, near_unit)).unwrap();
     assert_eq!(
@@ -1616,7 +1580,6 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
         )
     };
 
-    // Each interval refusal names its interval.
     assert_eq!(
         raw([1.0, 1.0], None, None, None).unwrap_err().to_string(),
         "revolution angular_interval must be finite and strictly increasing"
@@ -1634,7 +1597,6 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
         "revolution parameter_interval must be finite and strictly increasing"
     );
 
-    // A refused cache form is reported before a refused interval.
     let invalid_cache = || {
         CacheContract::from_form(Some(RevisionSurfaceForm {
             revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
@@ -1797,7 +1759,6 @@ fn a_loft_closure_states_only_what_its_own_record_holds() {
     assert!(admits(revision(LoftClosure::Open {})));
     assert!(admits(revision(wrapped([Some(0.0), Some(1.0)]))));
     assert!(admits(revision(wrapped([None, Some(1.0)]))));
-    // An open direction has one spelling.
     assert!(!admits(revision(wrapped([Some(1.0), Some(0.0)]))));
     assert!(!admits(revision(closed)));
     assert!(!admits(revision(LoftClosure::Periodic {})));

@@ -77,7 +77,6 @@ use walk::{BoundDimension, Collect, SelectionView};
 use crate::design::construction::ConstructionView;
 use crate::design::walk::{Reference, Walk};
 
-/// The record that holds a walked selection or construction.
 #[derive(Debug, Clone, Copy)]
 enum Holder<'a> {
     /// A feature's definition and placement.
@@ -94,7 +93,6 @@ enum Holder<'a> {
 }
 
 impl<'a> Holder<'a> {
-    /// The holding record's identity.
     fn record(self) -> &'a str {
         match self {
             Self::Definition(feature) => feature.id.as_str(),
@@ -102,7 +100,6 @@ impl<'a> Holder<'a> {
         }
     }
 
-    /// The feature whose definition holds the record, where one does.
     fn feature(self) -> Option<&'a str> {
         match self {
             Self::Definition(feature) => Some(feature.id.as_str()),
@@ -112,8 +109,6 @@ impl<'a> Holder<'a> {
     }
 }
 
-/// The selections, constructions, and bound dimensions one design record
-/// holds.
 struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
@@ -187,11 +182,8 @@ pub(super) fn check_design<'a>(
     Ok(index)
 }
 
-/// What each record holds, and each reference that names no record, with the
-/// record that holds it.
 type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);
 
-/// The walk of the design records.
 struct Gather<'a, 'v> {
     ctx: &'v DecodeContext<'v>,
     resolver: references::Resolver<'a, 'v>,
@@ -202,8 +194,6 @@ struct Gather<'a, 'v> {
 }
 
 impl<'a> Gather<'a, '_> {
-    /// Walks `record`, and notes each reference of it that names no record
-    /// under `id`.
     fn walk(&mut self, id: &'a str, record: &'a impl Walk) -> Result<Collect<'a>, CodecError> {
         let mut into = Collect::default();
         record.walk(self.ctx, &mut into)?;
@@ -213,7 +203,6 @@ impl<'a> Gather<'a, '_> {
         Ok(into)
     }
 
-    /// Walks `record`, and keeps what it holds under `holder`.
     fn add(&mut self, holder: Holder<'a>, record: &'a impl Walk) -> Result<(), CodecError> {
         let into = self.walk(holder.record(), record)?;
         if !into.selections.is_empty()
@@ -237,8 +226,6 @@ impl<'a> Gather<'a, '_> {
     }
 }
 
-/// Walks every design record that can hold a selection, a construction, a
-/// dimension, or a reference.
 fn collect<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
@@ -384,7 +371,6 @@ fn collect<'a>(
     Ok((gather.held, gather.dangling))
 }
 
-/// The definition of each feature that `overrides` state one of.
 fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDefinition)> {
     let states = overrides.features.iter();
     states.filter_map(|(feature, state)| Some((feature.as_str(), state.definition.as_ref()?)))

@@ -79,10 +79,6 @@ pub(in crate::decode) struct NativeBrepCurveEvidence<'a> {
 }
 const FACE_REJECTION_OPERAND_SAMPLE_LIMIT: usize = 8;
 
-/// The first admission predicate that rejected one native face candidate.
-///
-/// The order is part of the diagnostic contract: one candidate contributes to
-/// one bucket, so corpus totals can be compared without double-counting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) enum FaceAdmissionRejection {
     /// The topology face has no unique transferred neutral surface carrier.
@@ -239,8 +235,6 @@ pub(in super::super) struct BrepTransferDiagnostics {
     pub(in super::super) empty_component_count: usize,
     pub(in super::super) admitted_component_count: usize,
     pub(in super::super) selected_body_count: Option<usize>,
-    /// The id each face of a component the admission gate withholds would
-    /// hold as a face, with the ids of the records dropped with it.
     pub(in super::super) gated_faces: BTreeMap<FaceId, Vec<Identity>>,
 }
 
@@ -258,7 +252,6 @@ impl BrepTransferDiagnostics {
             .push(FaceAdmissionDiagnostic { reason, detail });
     }
 
-    /// The rejection count and bounded detail samples for a reason.
     pub(in super::super) fn evidence(
         &self,
         reason: FaceAdmissionRejection,
@@ -275,8 +268,6 @@ impl BrepTransferDiagnostics {
         )
     }
 
-    /// The id each rejected face would hold as a face, once per face, with
-    /// the reason of its first rejection.
     pub(in super::super) fn rejected_faces(
         &self,
     ) -> Result<Vec<(FaceId, &'static str)>, cadmpeg_core::CodecError> {
@@ -767,14 +758,6 @@ fn admitted_face_components<'a>(
     admitted
 }
 
-/// Return whether a topology face reference belongs to the model-face
-/// namespace used by legacy neutral B-rep admission.
-///
-/// Legacy `NovisGeom` rows can participate in the shared topology reference
-/// space. They describe inactive or construction surfaces, not faces of the
-/// model body. Their analytic carriers remain available as native geometry,
-/// but admitting their references here would manufacture disconnected body
-/// components and make body ownership appear ambiguous.
 fn is_neutral_face_reference(
     scan: &ContainerScan,
     namespaces: &NativeSurfaceNamespaces,
@@ -801,8 +784,6 @@ fn merge_body_components(components: Vec<NeutralShellSpec>) -> Vec<NeutralShellS
     merged
 }
 
-/// Admitted components grouped by the body that their visible surface rows
-/// name.
 struct OwnedBodyComponents {
     bodies: Vec<NeutralShellSpec>,
     unowned_faces: Vec<u32>,
@@ -1026,12 +1007,6 @@ fn retain_body_topology(
     *body_components = kept_specs;
 }
 
-/// Groups admitted components by owning body.
-///
-/// Every face of an owned component has one visible row, and every such row
-/// names the same body. No face of an unowned component has a visible row.
-/// Any other component, an owned body without admitted topology, or more
-/// owning bodies than the selected count groups nothing.
 fn surface_owned_body_components(
     scan: &ContainerScan,
     admitted_components: &[&crate::topology::FaceComponent],
@@ -1270,7 +1245,6 @@ fn surface_owned_body_components(
 }
 
 impl OwnedBodyComponents {
-    /// One note for each admitted face of an unowned or non-body component.
     fn native_face_losses(&self) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
         let unowned = self.unowned_faces.iter().map(|face_id| {
             crate::loss::CreoLossCode::TopologyUnownedComponent.note(format!(
@@ -1386,12 +1360,6 @@ fn component_is_closed(
     })
 }
 
-/// Resolve a two-edge circular loop's unbounded half-arc from its partner.
-///
-/// When one half-edge is a stored semicircle and the other half-edge is the
-/// same circle without a parameter range, the missing edge bounds the
-/// complementary half. The partner midpoint fixes the opposite interior point,
-/// and the missing curve's own orientation gives its increasing range.
 fn resolve_complementary_semicircle_ranges(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -1595,7 +1563,6 @@ struct NativeCurveEvidence<'a> {
 }
 
 impl<'a> NativeCurveEvidence<'a> {
-    /// Return the only model curve that names `curve_id`.
     fn model_curve(&self, curve_id: u32) -> Option<&'a Curve> {
         self.curve_positions
             .unique(curve_id)
@@ -1980,10 +1947,6 @@ fn push_unwrapped_chart_point(
     polygon.push(point);
 }
 
-/// Samples the solved boundary curve geometry into the analytic surface chart.
-///
-/// Periodic charts keep each consecutive sample on the branch nearest the
-/// previous one so loops crossing the stored parameter seam stay continuous.
 fn geometry_sampled_chart_loop_polygon(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     lp: &crate::topology::Loop,
@@ -2138,7 +2101,6 @@ fn ordered_sampled_chart_face_loops<'loops>(
     Ok(ordered_parameter_face_loops(copied_loops, &polygons))
 }
 
-/// The plane-chart polygon of a loop's solved start vertices.
 fn chart_loop_polygon(
     lp: &crate::topology::Loop,
     surface: &SurfaceGeometry,
@@ -2162,8 +2124,6 @@ fn chart_loop_polygon(
     valid_parameter_polygon(&polygon).then_some(polygon)
 }
 
-/// Orders a planar face whose two-edge loops are proved circles and whose
-/// other loops are chart polygons of solved vertices.
 fn ordered_chart_polygon_hole_loops<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
@@ -2756,8 +2716,6 @@ fn ordered_parameter_loops_with_bounds<'a>(
     Some(ordered)
 }
 
-/// Splits a non-planar face whose simple native parameter polygons are pairwise
-/// disjoint into one region per loop.
 fn disjoint_native_parameter_regions<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
@@ -3207,7 +3165,6 @@ fn used_brep_vertices(
     used_vertices
 }
 
-/// The inputs of the transfer that the component admission gate withholds.
 struct GatedComponents<'a, 'b> {
     namespaces: &'a NativeSurfaceNamespaces<'b>,
     body_components: &'a [NeutralShellSpec],
@@ -3220,13 +3177,6 @@ struct GatedComponents<'a, 'b> {
 }
 
 impl GatedComponents<'_, '_> {
-    /// Each face the gate withholds, in id order, with the records of the
-    /// withheld transfer that the face is the first in id order to reach: its
-    /// surface, loops and coedges, the native pcurve candidate of each coedge,
-    /// and the curve, edge and vertices of each of its coedges. A component's
-    /// shells, region, body and wire edges go with its first face. A record
-    /// that no face of its component reaches goes with the first face. The
-    /// report lists only the records that the finished document does not hold.
     fn face_records(&self) -> Result<BTreeMap<FaceId, Vec<Identity>>, cadmpeg_core::CodecError> {
         use crate::identity::compose_checked;
         let edge_records = |curve_id: u32| -> Result<Vec<Identity>, cadmpeg_core::CodecError> {
@@ -3470,10 +3420,6 @@ impl BrepFaceReferences {
     }
 }
 
-/// The loops of a face on `surface`. A face with no loop on a plane,
-/// cylinder, or cone has no extent to state, so it is stated partial and the
-/// loss names it. The caller admits the face next, so the loss is charged only
-/// for a face that stays in the document.
 fn state_face_loops(
     classified: Option<cadmpeg_ir::topology::FaceLoops>,
     face: &FaceId,

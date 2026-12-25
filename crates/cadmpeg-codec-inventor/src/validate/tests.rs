@@ -496,7 +496,6 @@ fn presentation_findings(data: &super::NativeData) -> Vec<String> {
 
 #[test]
 fn compact_presentation_references_count_stored_records() -> TestResult {
-    // Stored records at block ordinals 0, 3, and 7; the collection is at 7.
     for (version, references, unresolved) in [
         (10_u8, [1_u32, 2], 0_usize),
         (13, [2, 3], 0),
@@ -679,8 +678,6 @@ fn a_state_0x2000_reference_without_a_joined_occurrence_has_no_checked_count() -
     Ok(())
 }
 
-/// The native-link findings of a circular pattern whose last tail word is
-/// `word`, in a segment that has no record at ordinal 7.
 fn circular_pattern_link_findings(word: PmDcReference) -> TestResult<usize> {
     let mut property_slots = vec![PmDcReference::from_packed(0); 6];
     property_slots.push(word);

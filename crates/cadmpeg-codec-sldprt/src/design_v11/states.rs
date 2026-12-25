@@ -53,30 +53,21 @@ use crate::history::project::neutral_configuration_id;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::FeatureHistory;
 
-/// The scope whose configurations' states are stated.
 pub(super) struct Scope<'a> {
     pub(super) resolver: &'a CadIr,
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) timeline: &'a ContainerId,
-    /// The timeline's features, in member order.
     pub(super) features: &'a [Feature],
     pub(super) configurations: &'a [DesignConfiguration],
     pub(super) active: Option<&'a ConfigurationId>,
-    /// What the decode read of the configurations.
     pub(super) stored: &'a [Configuration],
-    /// The bodies of the current state.
     pub(super) current: &'a [BodyId],
-    /// The native ids of the configurations whose partition was given up.
     pub(super) given_up: &'a BTreeSet<String>,
 }
 
-/// The states of the configurations that are not active.
 #[derive(Default)]
 pub(super) struct States {
-    /// The evaluation of each configuration whose state the source stores
-    /// or flags.
     pub(super) evaluations: Vec<Evaluation>,
-    /// The number of records the evaluations hold.
     pub(super) records: usize,
     /// The geometry records that only those states hold, by id, with the
     /// configuration whose state holds each: no current body reaches them,
@@ -274,9 +265,6 @@ pub(super) fn retired_records(
     inactive.retired(current)
 }
 
-/// The id of each record of `geometry` that the state of a body of `bodies`
-/// holds and the state of `kept` does not, with the position in `bodies` of
-/// the first body whose state holds it.
 pub(crate) fn unstated_records(
     geometry: &Topology,
     bodies: &[BodyId],
@@ -296,9 +284,6 @@ pub(crate) fn unstated_records(
     Ok(records)
 }
 
-/// The note of the bodies, of the current state `current` and of the states
-/// of `evaluations`, whose last modifying feature in `modifiers` no name of
-/// their faces states.
 pub(super) fn modifiers_unstated(
     names: &Names<'_>,
     modifiers: &[(String, u32)],
@@ -346,10 +331,6 @@ pub(super) fn modifiers_unstated(
     })
 }
 
-/// The loss of a configuration that is not active and whose partition the
-/// decode does not hold: the file stores none, or `given_up` where the
-/// stored partition was given up; `stale` where the file flags it as needing
-/// a rebuild.
 fn not_stored(configuration: &DesignConfiguration, stale: bool, given_up: bool) -> LossNote {
     let (code, partition, flagged) = if given_up {
         (
@@ -405,8 +386,6 @@ fn resolved_stateless(
         .map_err(|error| CodecError::malformed(error.to_string()))
 }
 
-/// The evaluation id of a configuration's state, in the configuration id's
-/// key.
 fn evaluation_id(configuration: &ConfigurationId) -> EvaluationId {
     EvaluationId::from(Identity::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "evaluation"),
@@ -450,7 +429,6 @@ fn topology_len(topology: &Topology) -> usize {
     cadmpeg_ir::topology_arenas!(count)
 }
 
-/// Calls `visit` with the id of every record of `topology`.
 pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a Identity)) {
     macro_rules! visit_ids {
         ($($field:ident $arm:ident),*) => {

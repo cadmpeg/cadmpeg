@@ -64,7 +64,6 @@ use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 
 /// The function of the part that stores a pattern's profile (§8.1).
 const FAST_PATTERN_FUNCTION: &str = "JMFastPatternFunction";
-/// The function of a fast-mirror part.
 const FAST_MIRROR_FUNCTION: &str = "JMFastMirrorFunction";
 /// The function of a body-pattern part (§8.1).
 const BODY_PATTERN_FUNCTION: &str = "JMBodyPatternFunction";
@@ -79,13 +78,9 @@ const MIRROR_FUNCTION: &[u8] = b"JMMirrorCopyFunction\0";
 const SMART_PATTERN_FUNCTION: &[u8] = b"JMSmartPatternFunction\0";
 /// The counted function name of a user-defined multi-hole group (§8.3).
 const USER_DEFINED_PATTERN_FUNCTION: &[u8] = b"JMUserDefinedPatternFunction\0";
-/// The class of the pattern parameters.
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
-/// The class of a profile object.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
-/// The class of a 3D curve pattern driver.
 const PATTERN_3D_CURVE_CLASS: &str = "CLSID_JMPattern3dCurve";
-/// The classes of the sketch geometry a pattern references.
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 /// Object offset of the word that precedes the mirror plane identifier for a
@@ -141,7 +136,6 @@ const LIST_TERMINATOR: u32 = 0;
 /// Word between the seed identifiers and the result list in a smart pattern
 /// group (§8.3).
 const SMART_RESULTS_SEPARATOR: u32 = 1;
-/// The class of a mirror plane and of a limiting plane.
 pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
@@ -158,7 +152,6 @@ const FIRST_STEP_AFTER_GUID: usize = 34;
 const SECOND_STEP_AFTER_GUID: usize = 42;
 /// Bytes by which the parameters of the older pattern object come earlier (§8.1).
 const OLDER_PARAMETER_SHIFT: usize = 8;
-/// Tolerance in radians when comparing `count * step` against a full turn.
 const FULL_TURN_TOLERANCE: f64 = 1e-4;
 /// The pattern kinds (§8.1).
 const KIND_RECTANGULAR: u32 = 1;
@@ -167,10 +160,8 @@ const KIND_CIRCULAR: u32 = 2;
 /// The first two words of a reference triple (§8.1).
 const REFERENCE_TAG: u32 = 0x10;
 const REFERENCE_MARK: u32 = 0x8000_0000;
-/// Bytes of one word, and of one reference triple.
 const WORD: usize = 4;
 const TRIPLE: usize = 12;
-/// Bytes of one `f64`.
 const REAL: usize = 8;
 
 /// Operands of a listed `JMSmartPatternFunction` group (§8.3).
@@ -186,7 +177,6 @@ fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("the group object is too short for the {what}"))
 }
 
-/// First position and kind of each listed object for indexed seed lookups.
 struct ListedIndex<'a> {
     positions: BTreeMap<u32, usize>,
     kinds: BTreeMap<u32, &'a Kind>,
@@ -203,7 +193,6 @@ impl<'a> ListedIndex<'a> {
         Self { positions, kinds }
     }
 
-    /// Whether the list names `object` before it names `other`.
     fn lists_before(&self, object: u32, other: u32) -> bool {
         self.positions.get(&object).is_some_and(|at| {
             self.positions
@@ -222,7 +211,6 @@ fn reference_triple_id(bytes: &[u8], at: usize) -> Option<u32> {
     .then(|| View::u32_le_at(bytes, id))?
 }
 
-/// The offset after a `u32`-counted NUL-terminated ASCII name at `at`.
 fn after_counted_name(bytes: &[u8], at: usize) -> Option<usize> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let start = at.checked_add(WORD)?;
@@ -230,7 +218,6 @@ fn after_counted_name(bytes: &[u8], at: usize) -> Option<usize> {
     (bytes.get(start..end)?.last() == Some(&0)).then_some(end)
 }
 
-/// Check the three header words at `at`.
 fn header_words_match(bytes: &[u8], at: usize, expected: [u32; 3]) -> bool {
     expected.iter().enumerate().all(|(index, &value)| {
         index
@@ -241,9 +228,6 @@ fn header_words_match(bytes: &[u8], at: usize, expected: [u32; 3]) -> bool {
     })
 }
 
-/// Advance past `count` counted names starting at `start`, checking the
-/// separator words after each entry. Entries before the last carry `[1, 1]`;
-/// the last carries `last_sep`.
 fn read_separator_names(
     bytes: &[u8],
     start: usize,
@@ -460,7 +444,6 @@ pub(crate) fn user_defined_hole_group_parts(
         .then_some(parts)
 }
 
-/// The feature `id` names, listed before the group object `group`.
 fn seed_of(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -514,8 +497,6 @@ fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
         .ok_or_else(|| "a stored point is not finite".to_owned())
 }
 
-/// The reference triples of a pattern object that name a curve of `class`, as
-/// the curve objects in stored order.
 fn referenced<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
@@ -541,7 +522,6 @@ fn referenced<'a>(
     found
 }
 
-/// The unit model-space direction from the profile point `from` to `to`.
 fn run_direction(
     frame: &FrameValue,
     from: [f64; 2],
@@ -561,7 +541,6 @@ fn run_direction(
     })
 }
 
-/// The profile coordinates stored at `at` and `at` + 8.
 fn pair(object: &Object<'_>, at: usize, what: &str) -> Result<[f64; 2], String> {
     let second = at
         .checked_add(REAL)
@@ -623,7 +602,6 @@ fn seed_offset(group: &Object<'_>, part: u32) -> usize {
     }
 }
 
-/// The profile frame and sole `CLSID_JPattern2d` member of profile `profile`.
 fn pattern_2d_of_profile<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
@@ -644,8 +622,6 @@ fn pattern_2d_of_profile<'a>(
     Ok((frame, object))
 }
 
-/// Resolve `raw_seeds` to readable timeline features strictly before `group`,
-/// preserving stored order and removing exact duplicates.
 fn resolve_ordered_seeds(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -703,7 +679,6 @@ fn read_pattern(
     Ok((pattern(seeds, layout), arc_direction))
 }
 
-/// The total number of instances stated by a linear or circular layout.
 fn expected_instances(layout: &PatternLayout) -> Option<usize> {
     match layout {
         PatternLayout::Linear(linear) => {
@@ -824,7 +799,6 @@ fn sketch_layout_with_direction(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
-            // One row with no spacing has no second run.
             let second = if second_count == 1 && second_step == 0.0 {
                 None
             } else {
@@ -899,8 +873,6 @@ fn mirror_seed_count(group: &Object<'_>) -> Result<(usize, usize), String> {
     Ok((count, bytes))
 }
 
-/// Index of copy parts created by earlier listed mirror and smart-pattern
-/// groups, built incrementally in timeline order for `O(log n)` seed lookup.
 struct CopyIndex {
     owners: Vec<(u32, &'static str, BTreeSet<u32>)>,
     by_part: BTreeMap<u32, Option<usize>>,
@@ -996,9 +968,6 @@ fn mirror_seeds(
     Ok((ids, plane_at))
 }
 
-/// The layout of the mirror `group` about the reference plane `plane`. A plane
-/// that the navigator lists before the group is the datum that the mirror
-/// follows.
 fn mirror_layout(
     listed: &ListedIndex<'_>,
     group: &Object<'_>,
@@ -1356,9 +1325,6 @@ fn smart_pattern_instance_index(
     }
 }
 
-/// The structured face name of a seed referenced by a mirror or smart pattern
-/// copy, resolving nested copies recursively through `links`. Returns `None`
-/// for profiles, folders, and unlisted objects.
 fn pattern_seed_name(
     seed_id: u32,
     links: &ProducerLinks,
@@ -1395,8 +1361,6 @@ enum GroupLinkSource<'a> {
     },
 }
 
-/// Record non-timeline carrier and copy object links for `group` in
-/// `producer_links`.
 fn record_group_links(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1516,10 +1480,6 @@ fn record_group_links(
     }
 }
 
-/// State the operation of each pattern and mirror group that reads, and return
-/// non-timeline carrier and copy object links for face naming. A group that
-/// does not read keeps its unresolved operation and adds
-/// `feature.pattern-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
