@@ -4,7 +4,7 @@
 //! and charge a bound face that they do not support alone.
 
 use super::body_closures::stable_ref;
-use super::extrude_target::{changed_faces, exact_plane, Inputs};
+use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
@@ -216,12 +216,7 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
             start: true,
         });
     }
-    let frame = extrusion
-        .profile
-        .planar()
-        .and_then(|planar| planar.sketch())
-        .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
-        .map(|sketch| sketch.frame);
+    let frame = profile_frame(&extrusion.profile, sketches);
     let sweep = frame.and_then(|frame| travel.sweep(&frame));
     let mut end = |end: &'a TravelEnd, sole: bool| {
         if let TravelEnd::Faces { group, offset } = end {

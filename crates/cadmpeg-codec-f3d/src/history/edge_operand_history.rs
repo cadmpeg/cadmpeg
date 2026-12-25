@@ -726,6 +726,18 @@ fn bind_edge_operand_transition<'a>(
         .iter()
         .map(|&edge| edge_contexts.context(edge))
         .collect::<Vec<_>>();
+    if crate::design::design_feature_family(&scope.kind())
+        == Some(crate::design::DesignFeatureFamily::CircularPattern)
+    {
+        operand.resolved_edge_slot = clause_edge(operand, topology, topology_queries);
+        operand.resolved_axis = operand
+            .resolved_edge_slot
+            .and_then(|edge| {
+                historical_edge_axis(edge, topology, &mut topology_queries.edge_contexts)
+            })
+            .and_then(|(origin, direction)| design_axis(origin, direction));
+        return Ok(EdgeReading::Plain);
+    }
     // Contexts whose persistent names join their Design references as a
     // union, and contexts whose names select the faces common to all their
     // Design references.
@@ -893,15 +905,7 @@ fn bind_edge_operand_transition<'a>(
     // names join, then as the faces that any of its names joins.
     // An edge flange or a hem reads a recipe with endpoint clauses only.
     if !clause_candidates.is_empty() && (is_treatment || operand.recipe_structure.is_some()) {
-        let any_name = crate::records::dimensions::reference_lanes(&operand.recipe_references)
-            .into_iter()
-            .map(|lane| {
-                face_slots(
-                    lane.iter()
-                        .flat_map(super::face_resolution::effective_faces),
-                )
-            })
-            .collect::<Vec<_>>();
+        let any_name = named_faces(operand);
         let [common, union] = [
             &common_reference_contexts,
             &operand.recipe_reference_contexts,
@@ -1057,10 +1061,46 @@ fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) 
         .collect()
 }
 
+/// The faces that any name of each prefix reference of `operand` joins.
+fn named_faces(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+) -> Vec<BTreeSet<i64>> {
+    crate::records::dimensions::reference_lanes(&operand.recipe_references)
+        .into_iter()
+        .map(|lane| {
+            face_slots(
+                lane.iter()
+                    .flat_map(super::face_resolution::effective_faces),
+            )
+        })
+        .collect()
+}
+
+/// The one edge of `topology` that the endpoint clauses of the recipe of
+/// `operand` bind.
+fn clause_edge<'a>(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    let lanes = named_faces(operand);
+    match clause_edge_slots(
+        operand,
+        &lanes,
+        &topology.edges.to_vec(),
+        topology,
+        topology_queries,
+    )[..]
+    {
+        [edge] => Some(edge),
+        _ => None,
+    }
+}
+
 /// The edges of `candidates` that the endpoint clauses of the recipe of
-/// `operand` bind. A recipe program starts with the ordinal of a
-/// prefix reference to the edge, or `-1`, and a tag. The face count and the
-/// fields that follow are those of one face-recipe node.
+/// `operand` bind. A recipe program starts with the ordinal of a prefix
+/// reference to the edge, or `-1`, and a tag. The face count and the fields
+/// that follow are those of one face-recipe node.
 ///
 /// `lanes` gives the faces of each prefix reference.
 fn clause_edge_slots<'a>(
