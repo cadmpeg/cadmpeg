@@ -178,7 +178,7 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
 
 /// One of a body pattern's two identifier rosters: a body selector whose last two words are
 /// zero.
-fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
+pub(super) fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
     let (ids, _) = body_selector(reader)?;
     if !reader.zeros(reader.p - 8, 8) {
         return Err(bad("pattern body identifier zeros"));

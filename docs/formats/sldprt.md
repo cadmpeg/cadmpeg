@@ -3020,7 +3020,7 @@ In a mate, a component profile whose component names its instance inline ends af
 
 A `moCompRefPlane_c` whose identifier is i32 `-1` can write a back-reference to a plane written before, in place of the plane and its data object; four zero bytes and the plane's frame follow. A `moLineRef_w` written in a sketch extent (`sgExtEnt_c`) on a sketch entity's handle writes words, the handle block (three i32 `-12345`, u32 `0`, the version, twelve zero bytes and i32 `-1`), the line's range (two f64), six f64, up to eight zero bytes and the entity's name as a Unicode `CString`.
 
-A `moSingleFaceRef_w` written in a sketch extent on a `moCompFace_c` writes, after its face reference, two i32 `-12345`, u32 `0`, the version, eight zero bytes, the face's parameter box (four f64), three little-endian u32, up to eight zero bytes and the face's name as a Unicode `CString`. A `moDirectionSpec_c` writes a little-endian u32, a little-endian u16 count and that many reference objects. A reference can be followed by its face plane: u16 `0`, u32 `1`, u32 `0`, a little-endian u32 identifier and words up to the face's handle block (three i32 `-12345`, u32 `0`, the version, twelve zero bytes and i32 `-1`), a box (four f64), a point and a normal (six f64), a flag byte, twelve f64 (three when the flag is `0`) and f64 `1`; values then run up to the next named feature. A `moEndSpec_c` can open with a `moDirectionSpec_c`; when its reference is a plane, the plane's handle block follows (u16 `0`, u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32 `-12345`, u32 `0`, the version, twelve zero bytes and i32 `-1`), then the plane in the box form and fourteen zero bytes, then the end specification's sixteen bytes, its type and value.
+A `moSingleFaceRef_w` written in a sketch extent on a `moCompFace_c` writes, after its face reference, two i32 `-12345`, u32 `0`, the version, eight zero bytes, the face's parameter box (four f64), three little-endian u32, up to eight zero bytes and the face's name as a Unicode `CString`. A `moDirectionSpec_c` writes a little-endian u32, a little-endian u16 count and that many reference objects. A reference can be followed by its face plane: u16 `0`, u32 `1`, u32 `0`, a little-endian u32 identifier and words up to the face's handle block (three i32 `-12345`, u32 `0`, the version, twelve zero bytes and i32 `-1`), a box (four f64), a point and a normal (six f64), a flag byte, twelve f64 (three when the flag is `0`) and f64 `1`; values then run up to the next named feature. A `moEndSpec_c` can open with a `moDirectionSpec_c`; when its reference is a plane, the plane's handle block follows (u16 `0`, u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32 `-12345`, u32 `0`, the version, twelve zero bytes and, in one form, i32 `-1`), then the plane in the box form and fourteen zero bytes, then the end specification's sixteen bytes, its type and value.
 
 A `moCompRefPlane_c` that is the direction's reference ends the same way: the box-form plane, fourteen zero bytes and sixteen bytes before the end specification's u16 `3` and header. A draft (`moDraft_c`) writes the feature and a block that ends at the next named object; the block holds its mark record and the display object of its angle.
 
@@ -3935,10 +3935,17 @@ name of the wrapped list:
 | 62 | `moPLineSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:62")`, with the generator *n* and the word as `index` |
 | 65 | `moShellSurfIdRep_c` | none | `moShell_c` | `Generated` with the generator *n*, no role |
 | 124 | `moCirPatternSurfIdRep2_c` | *k*, *m* | `moCirPattern_c` | `Instance` `[k]` of *n*, or `[-m]` where *k* is zero |
+| 132 | `moMirPatternSurfIdRep2_c` | one word | any | `Generated`, role `Other("sldprt:132")`, with the generator *n* and the word as `index` |
 
 A `moSplit_c` parts new bodies from the body that it divides. A face of a new
 body wraps the list of the face that it had on the divided body, and a face of
 the body that stays keeps its own list.
+
+A `moMirrorPattern_c` about two planes makes three copies of a face. The copy
+across one plane has a code-59 list. The other two have code-132 lists: with
+the word `1` for the copy across the other plane, and with the word `2` for the
+copy across both planes. The `Mirror` layout of CADIR has one plane and one
+instance, so the name of a code-132 list states the word and no instance.
 
 A list of one of these classes that another feature writes, and a list of
 another wrapping class, gives no name. The body that a `moMirrorSolid_c` makes

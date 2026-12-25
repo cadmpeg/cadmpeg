@@ -374,8 +374,6 @@ fn markers(bytes: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize
         .map(move |(offset, _)| start + offset)
 }
 
-/// The framed string at `offset` and the offset after it, or `None` for bytes
-/// that frame no string.
 /// The record heads of a list, in stored order.
 ///
 /// A head is a class tag, a class reference to the name object, the mate name,

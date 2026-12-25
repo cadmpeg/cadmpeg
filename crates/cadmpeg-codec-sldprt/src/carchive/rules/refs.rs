@@ -519,9 +519,33 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     version_tail(r)
 }
 
+/// The bytes of a handle-only reference before its back-reference.
+const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+/// The zero bytes between that back-reference and the handle run.
+const HANDLE_ONLY_ZEROS: usize = 14;
+/// The bytes from the start of a handle-only reference to its handle run.
+const HANDLE_ONLY_RUN: usize = 26;
+
+/// Whether a reference that is a handle block alone stands at the reader.
+pub(crate) fn handle_only_at(r: &Reader<'_>) -> bool {
+    r.eq(r.p, &HANDLE_ONLY_LEAD) && r.eq(r.p + HANDLE_ONLY_RUN, &M12345)
+}
+
+/// The handle block of a reference that writes no reference object: u16 `0`,
+/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32
+/// `-12345`, u32 `0` and the version with its tail.
+pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
+    r.skip(HANDLE_ONLY_LEAD.len());
+    r.ptr(None)?;
+    r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    r.skip(M12345.len());
+    r.expect_zeros(4, "handle-only reference u32 0")?;
+    version_tail(r)
+}
+
 /// The version that follows a handle run, twelve zero bytes and, in one form,
 /// i32 `-1`.
-pub(crate) fn version_tail(r: &mut Reader<'_>) -> Res<()> {
+fn version_tail(r: &mut Reader<'_>) -> Res<()> {
     r.u32()?;
     r.expect_zeros(12, "handle block 12 zero")?;
     if r.ffs(r.p, 4) {
