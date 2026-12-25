@@ -34,7 +34,7 @@ fn extent_payload(controls: &[u8], saved: bool) -> Vec<u8> {
 }
 #[test]
 fn hole_type_metadata_roundtrips_and_rejects_an_unknown_type() {
-    use crate::records::feature::hole::DesignHoleExtent;
+    use cadmpeg_f3d_native::records::feature::hole::DesignHoleExtent;
     let legacy: DesignHoleExtent =
         json::from_value(cadmpeg_core::json!({"extent_control":0})).unwrap();
     assert_eq!(legacy.hole_type, None);

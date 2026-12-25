@@ -131,7 +131,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     );
     assert_eq!(
         native.design_configurations[0].kind(),
-        crate::records::configuration::DesignConfigurationKind::Table
+        cadmpeg_f3d_native::records::configuration::DesignConfigurationKind::Table
     );
     assert_eq!(
         native.design_configurations[0].payload()["extension"]["future"],
@@ -159,7 +159,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         let mut payload = configuration.payload().clone();
         payload["tables"][0]["rows"][2]["asset"]["attributes"]["pim:configuration:rowName"] =
             "Huge".into();
-        *configuration = crate::records::configuration::DesignConfiguration::try_new(
+        *configuration = cadmpeg_f3d_native::records::configuration::DesignConfiguration::try_new(
             configuration.entry_name().clone(),
             configuration.kind(),
             payload,
@@ -198,7 +198,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     let mut rooted = source_less.clone();
     set_active_row(&mut rooted, "medium");
     let (rooted_report, rooted_round_trip) = write_and_decode(&rooted);
-    let medium_id = crate::ids::neutral_configuration_id(name, "medium");
+    let medium_id = cadmpeg_f3d_native::ids::neutral_configuration_id(name, "medium");
     assert!(
         rooted_report.losses.iter().any(|loss| loss.code.to_string()
             == "export/record.residual-unavailable"
@@ -237,7 +237,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     let rule = f3d_native(rule_result.ir()).design_configurations.remove(0);
     assert_eq!(
         rule.kind(),
-        crate::records::configuration::DesignConfigurationKind::Rule
+        cadmpeg_f3d_native::records::configuration::DesignConfigurationKind::Rule
     );
     assert_eq!(rule.payload()["activate"], "wide");
 
@@ -363,7 +363,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         native.edge_ownerships[0].owner_coedge = Some(owner_coedge);
         native.tolerant_vertex_tails = vec![cadmpeg_asm::brep::records::TolerantVertexTail {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             vertex: tolerant_vertex,
             record_index: 0,
@@ -374,7 +374,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         }];
         native.tolerant_edge_tails = vec![cadmpeg_asm::brep::records::TolerantEdgeTail {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             edge: tolerant_edge,
             record_index: 0,
@@ -384,7 +384,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         native.tolerant_coedge_parameters =
             vec![cadmpeg_asm::brep::records::TolerantCoedgeParameters {
                 source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                    crate::ids::ID_FORMAT,
+                    cadmpeg_f3d_native::ids::ID_FORMAT,
                 ),
                 coedge: tolerant_coedge,
                 record_index: 0,
@@ -392,29 +392,44 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
                     .expect("finite interval"),
                 extension: cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {},
             }];
-        native.body_visibilities = vec![crate::records::bodies::BodyVisibility::try_from(
-            crate::records::bodies::BodyVisibilityWire {
-                id: "f3d:design:body-visibility#42".into(),
-                body: visible_body,
-                stream: "FusionAssetName[Active]/Design1/BulkStream.dat".into(),
-                byte_offset: 0,
-                asm_body_key_offset: 0,
-                asm_body_key: 42,
-                entity_suffix: 42,
-                browser_node_entity: 43,
-                visible: false,
-                display: None,
-            },
-        )
-        .unwrap()];
+        native.body_visibilities = vec![
+            cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+                cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
+                    id: "f3d:design:body-visibility#42".into(),
+                    body: visible_body,
+                    stream: "FusionAssetName[Active]/Design1/BulkStream.dat".into(),
+                    byte_offset: 0,
+                    asm_body_key_offset: 0,
+                    asm_body_key: 42,
+                    entity_suffix: 42,
+                    browser_node_entity: 43,
+                    visible: false,
+                    display: None,
+                },
+            )
+            .unwrap(),
+        ];
     }
     let mut encoded = Vec::new();
-    crate::native::reset_load_count();
+    thread_local! {
+        static LOAD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct LoadHookGuard(Option<fn()>);
+    impl Drop for LoadHookGuard {
+        fn drop(&mut self) {
+            cadmpeg_f3d_native::native::set_load_hook(self.0);
+        }
+    }
+    fn record_load() {
+        LOAD_COUNT.set(LOAD_COUNT.get() + 1);
+    }
+    LOAD_COUNT.set(0);
+    let _hook = LoadHookGuard(cadmpeg_f3d_native::native::set_load_hook(Some(record_load)));
     F3dCodec
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less F3D encode");
-    assert_eq!(crate::native::load_count(), 1);
+    assert_eq!(LOAD_COUNT.get(), 1);
     let mut archive = zip::ZipArchive::new(Cursor::new(&encoded)).expect("generated F3D ZIP");
     let mut properties = Vec::new();
     archive
@@ -469,10 +484,12 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         let mut invalid = source_less.clone();
         {
             let visibility = &mut f3d_native_mut(&mut invalid).body_visibilities[0];
-            let mut wire = crate::records::bodies::BodyVisibilityWire::from(visibility.clone());
+            let mut wire =
+                cadmpeg_f3d_native::records::bodies::BodyVisibilityWire::from(visibility.clone());
             wire.id = "f3d:design:body-visibility#43".into();
             wire.asm_body_key = 43;
-            *visibility = crate::records::bodies::BodyVisibility::try_from(wire).unwrap();
+            *visibility =
+                cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(wire).unwrap();
         }
         let mut bytes = Vec::new();
         let report = F3dCodec
@@ -667,18 +684,18 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let native_id = format!("f3d:{stream}:design-parameter#0");
     f3d_native_mut(&mut source_less).design_parameters.push(
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: native_id.clone(),
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                     .unwrap(),
                 record_index: 700,
                 source_ordinal: 0,
-                source: crate::records::parameters::DesignParameterSource::User {
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                     source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                    family_discriminator: Some(crate::records::identity::Located {
-                        value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                    family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                         offset: 22,
                     }),
                 },
@@ -686,7 +703,7 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
                 expression_offset: 36,
                 source_kind_offset: 70,
 
-                unit: Some(crate::records::identity::RecordedValue {
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "mm".into(),
                     offset: 110,
                 }),
@@ -699,18 +716,18 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
         .unwrap(),
     );
     f3d_native_mut(&mut source_less).design_parameters.push(
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: format!("f3d:{stream}:design-parameter#1"),
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                     .unwrap(),
                 record_index: 701,
                 source_ordinal: 1,
-                source: crate::records::parameters::DesignParameterSource::User {
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                     source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                    family_discriminator: Some(crate::records::identity::Located {
-                        value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                    family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                         offset: 22,
                     }),
                 },
@@ -718,7 +735,7 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
                 expression_offset: 36,
                 source_kind_offset: 70,
 
-                unit: Some(crate::records::identity::RecordedValue {
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "mm".into(),
                     offset: 110,
                 }),

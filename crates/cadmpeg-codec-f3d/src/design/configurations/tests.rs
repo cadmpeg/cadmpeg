@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{attach_roots, unresolved_configuration_member_count};
-use crate::records::configuration::{
-    DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
-};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
 use crate::test_support::configuration_table::{
     bool_cell, expression_cell, neutral_feature, object_target, property_target, scope,
     string_cell, table_document, Natives, Row, STREAM,
 };
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::configuration::{
+    DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use cadmpeg_ir::ids::BodyId;
 use serde_json::Value;
 
@@ -129,7 +129,8 @@ fn configuration_roots_attach_only_when_one_root_names_a_table_document() {
 fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     let mut natives = Natives::complete();
     natives.scopes[0] =
-        DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
+        DesignParameterScope::try_empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314)
+            .unwrap();
     natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
     let mut inferred_suppressed = neutral_feature(&scope(315));
     inferred_suppressed.suppressed = Some(true);
@@ -147,21 +148,23 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     let stored = neutral_feature(&stored_scope);
     let mut unlisted = neutral_feature(&scope(317));
     unlisted.suppressed = Some(true);
-    let mut thread_scope = DesignParameterScope::empty(
+    let mut thread_scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#318"),
         DesignFeatureKind::Thread,
         318,
-    );
-    thread_scope.companion_suppressed = Some(crate::records::identity::Located {
+    )
+    .unwrap();
+    thread_scope.companion_suppressed = Some(cadmpeg_f3d_native::records::identity::Located {
         value: false,
         offset: thread_scope.feature_ordinal_offset() + 62,
     });
     let thread = neutral_feature(&thread_scope);
-    let mut sketch_scope = DesignParameterScope::empty(
+    let mut sketch_scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#319"),
         DesignFeatureKind::Sketch,
         319,
-    );
+    )
+    .unwrap();
     sketch_scope.tail_flags = stored_scope.tail_flags;
     let sketch = neutral_feature(&sketch_scope);
     natives.scopes.extend(vec![
@@ -231,7 +234,8 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
 fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
     let mut natives = Natives::complete();
     let assemble = |id: &str, record_index, suppression| {
-        let mut scope = DesignParameterScope::empty(id, DesignFeatureKind::Assemble, record_index);
+        let mut scope =
+            DesignParameterScope::try_empty(id, DesignFeatureKind::Assemble, record_index).unwrap();
         scope.tail_flags = Some(DesignScopeTailFlags {
             suppression,
             unevaluated: false,
@@ -277,7 +281,8 @@ fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
 fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     let mut natives = Natives::complete();
     natives.scopes[0] =
-        DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
+        DesignParameterScope::try_empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314)
+            .unwrap();
     let mut unstated = neutral_feature(&scope(315));
     unstated.suppressed = None;
     natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
@@ -326,7 +331,7 @@ fn configuration_row_losses_do_not_need_arena_configurations() {
         suppressed: true,
         sketch: None,
     };
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_configurations: vec![
             table,
             rule("partial.dsgcfgrule", &json!({"when": "w > 1", "x": 7})),
@@ -355,7 +360,7 @@ fn unreadable_configuration_rows_report_projection_loss() {
         document().as_object().unwrap().clone(),
     )
     .unwrap();
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_configurations: vec![table(&document()), other],
         ..Default::default()
     };
@@ -421,20 +426,20 @@ fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
         native.set_active_row(active("1", "tall")).unwrap();
         let mut wire = cadmpeg_core::serde_erase::json::to_value(&native).unwrap();
         if let Some(key) = key {
-            wire["id"] = crate::ids::qualify(wire["id"].as_str().unwrap(), key)
+            wire["id"] = cadmpeg_f3d_native::ids::qualify(wire["id"].as_str().unwrap(), key)
                 .unwrap()
                 .into();
         }
         documents.push(cadmpeg_core::serde_erase::json::from_value(wire).unwrap());
     }
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_configurations: documents,
         ..Default::default()
     };
     let rows =
         crate::design_v11::configurations::rows(&native.into(), &[], &[], &mut Vec::new()).unwrap();
-    let tall = crate::ids::neutral_configuration_id(ENTRY, "tall");
-    let member = crate::ids::qualify(tall.as_str(), "part-7").unwrap();
+    let tall = cadmpeg_f3d_native::ids::neutral_configuration_id(ENTRY, "tall");
+    let member = cadmpeg_f3d_native::ids::qualify(tall.as_str(), "part-7").unwrap();
     assert_eq!(rows.len(), 4);
     assert_eq!(
         rows.iter()

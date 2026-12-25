@@ -1,12 +1,12 @@
-use crate::bytes::reference_fields::ReadField;
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_axes::{
+use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -571,9 +571,9 @@ fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) 
 fn rule_roles(
     reference_type: ReadField<u32>,
     run: &AxisReferenceRun,
-    endpoints: &[crate::records::feature::work_axes::AxisEndpoint],
+    endpoints: &[cadmpeg_f3d_native::records::feature::work_axes::AxisEndpoint],
 ) -> Option<Vec<Relation>> {
-    use crate::records::feature::path_features::pipe::RECIPE_GUID;
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
 
     let relations = match reference_type.value().copied()? {
         16 => vec![Relation::Coincident, Relation::Coincident],
@@ -610,14 +610,16 @@ fn rule_roles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    use crate::records::feature::work_axes::{AxisEndpoint, DesignWorkAxisConstruction};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    use cadmpeg_f3d_native::records::feature::work_axes::{
+        AxisEndpoint, DesignWorkAxisConstruction,
+    };
 
     fn reference(target: u64) -> AxisReference {
         let mut bytes = vec![1];
         bytes.extend_from_slice(&target.to_le_bytes());
         bytes.extend_from_slice(&[0, 0]);
-        crate::bytes::reference_fields::read_reference_fields(&bytes, 0)
+        cadmpeg_f3d_native::bytes::reference_fields::read_reference_fields(&bytes, 0)
             .fields
             .into_owned()
     }
@@ -659,11 +661,12 @@ mod tests {
                 complete: true,
                 ..Default::default()
             };
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:test/BulkStream.dat:scope#repeated",
                 DesignFeatureKind::WorkAxis,
                 1,
-            );
+            )
+            .unwrap();
             let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
                 panic!("axis payload")
             };
@@ -719,11 +722,12 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:test/BulkStream.dat:scope#1",
                 DesignFeatureKind::WorkAxis,
                 1,
-            );
+            )
+            .unwrap();
             let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
                 panic!("axis payload")
             };
@@ -754,11 +758,12 @@ mod tests {
     }
 
     fn axis_scope(candidate: DesignWorkAxisCandidate) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:test/BulkStream.dat:scope#2",
             DesignFeatureKind::WorkAxis,
             1,
-        );
+        )
+        .unwrap();
         let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
             panic!("axis payload")
         };
@@ -788,7 +793,7 @@ mod tests {
     fn each_reference_read_in_full_is_named_and_an_unread_tail_is_one_unread_input() {
         let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
         let read = |bytes: &[u8]| {
-            crate::bytes::reference_fields::read_reference_fields(bytes, 0)
+            cadmpeg_f3d_native::bytes::reference_fields::read_reference_fields(bytes, 0)
                 .fields
                 .into_owned()
         };

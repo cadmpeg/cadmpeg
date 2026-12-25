@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::ids::{document_prefix, native_stream};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
 };
-use crate::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
 pub(crate) const OFFSET_REF_TYPE: u32 = 2;
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
@@ -61,11 +61,11 @@ const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 /// document with a parallel normal. A member-run head stores the sketch's own
 /// frame, so it is never in the set.
 pub(crate) fn foot_origin_placements(
-    sketches: &[crate::records::sketch_placement::DesignSketchPlacement],
+    sketches: &[cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement],
     scopes: &[DesignParameterScope],
     placements: &[DesignPlacementConstruction],
 ) -> std::collections::BTreeSet<String> {
-    use crate::records::sketch_placement::DesignSketchFrameForm;
+    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm;
     const EPS_FRAME_MATCH: f64 = 1.0e-9;
     let frames: Vec<(&str, u32, [[f64; 4]; 4])> = scopes
         .iter()
@@ -230,8 +230,10 @@ fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     if bytes.get(zeros..*cursor) != Some(&[0; 5]) {
         return None;
     }
-    match crate::bytes::take_reference(bytes, cursor)? {
-        crate::bytes::Reference::Local { target, .. } if target != 0 => u32::try_from(target).ok(),
+    match cadmpeg_f3d_native::bytes::take_reference(bytes, cursor)? {
+        cadmpeg_f3d_native::bytes::Reference::Local { target, .. } if target != 0 => {
+            u32::try_from(target).ok()
+        }
         _ => None,
     }
 }
@@ -267,17 +269,18 @@ fn parse_constructed_plane_display_name(
     use crate::layout::constructed_plane_entity_prefix as prefix;
 
     let body_start = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)?.end();
-    let (entity_id_str, mut cursor) = crate::bytes::lp_utf16_bounded(
+    let (entity_id_str, mut cursor) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
         framed_bytes,
         body_start.checked_add(body::ENTITY_ID_CODE_UNIT_COUNT)?,
         1..=64,
     )?;
-    let parsed_id = crate::records::identity::DesignEntityId::try_from(entity_id_str).ok()?;
+    let parsed_id =
+        cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(entity_id_str).ok()?;
     if parsed_id.suffix() != entity_id {
         return None;
     }
-    match crate::bytes::take_reference(framed_bytes, &mut cursor)? {
-        crate::bytes::Reference::Local { target, .. } if target != 0 => {}
+    match cadmpeg_f3d_native::bytes::take_reference(framed_bytes, &mut cursor)? {
+        cadmpeg_f3d_native::bytes::Reference::Local { target, .. } if target != 0 => {}
         _ => return None,
     }
     let feature_record_index = take_scope_reference(framed_bytes, &mut cursor)?;
@@ -285,7 +288,7 @@ fn parse_constructed_plane_display_name(
         return None;
     }
     cursor += 2;
-    let (raw_name, _) = crate::bytes::lp_utf16_bounded(framed_bytes, cursor, 0..=256)?;
+    let (raw_name, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, cursor, 0..=256)?;
     let display_name = (!raw_name.trim().is_empty() && !raw_name.chars().any(char::is_control))
         .then_some(raw_name);
     Some((feature_record_index, display_name))
@@ -309,7 +312,7 @@ fn decode_constructed_plane_entities(
     scan: &crate::container::ContainerScan,
 ) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
     use crate::design::decode::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
-    use crate::records::entity_header::DESIGN_MODULE_GEOMETRY;
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
 
     let mut out = Vec::new();
 
@@ -333,7 +336,7 @@ fn decode_constructed_plane_entities(
                     .design_type
                     .base_type_guid
                     .value()
-                    .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+                    .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
                     .is_some_and(|base| {
                         base.eq_ignore_ascii_case(WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID)
                     })
@@ -388,7 +391,7 @@ fn feature_names(
 fn bind_plane_entities(
     entities: &[ConstructedPlaneEntity],
     scopes: &mut [DesignParameterScope],
-    types: &[crate::records::entity_header::SegmentType],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) {
     let mut by_stream = std::collections::BTreeMap::<&str, Vec<&ConstructedPlaneEntity>>::new();
     for entity in entities {
@@ -411,8 +414,9 @@ fn bind_plane_entities(
             })
             .collect::<std::collections::BTreeMap<_, _>>();
         for scope in scopes.iter_mut().filter(|scope| {
-            native_stream(&scope.id)
-                .is_some_and(|stream| crate::ids::native_scope_matches(stream, entry_name))
+            native_stream(&scope.id).is_some_and(|stream| {
+                cadmpeg_f3d_native::ids::native_scope_matches(stream, entry_name)
+            })
         }) {
             let entity = bound.get(&scope.record_index).copied();
             if let Some(frame) = scope.work_plane_frame_mut() {
@@ -425,7 +429,7 @@ fn bind_plane_entities(
 pub(crate) fn bind_constructed_planes(
     scan: &crate::container::ContainerScan,
     scopes: &mut [DesignParameterScope],
-    types: &[crate::records::entity_header::SegmentType],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let entities = match decode_constructed_plane_entities(scan) {
         Ok(entities) => entities,
@@ -450,7 +454,7 @@ pub(crate) fn bind_constructed_planes(
         let mut matched: Option<&WorkPlaneFeatureName> = None;
         for ((entry_name, feature_rec), candidate) in &decoded {
             if *feature_rec == scope.record_index
-                && crate::ids::native_scope_matches(stream, entry_name)
+                && cadmpeg_f3d_native::ids::native_scope_matches(stream, entry_name)
             {
                 matched = Some(candidate);
                 break;

@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use crate::design::decode::components::StreamComponents;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 fn asset(stream: &str) -> Option<String> {
-    let entry = crate::ids::decode_identity_key_component(stream.strip_prefix("f3d:")?)?;
+    let entry =
+        cadmpeg_f3d_native::ids::decode_identity_key_component(stream.strip_prefix("f3d:")?)?;
     let (segment, _) = entry.rsplit_once('/')?;
     Some(segment.rsplit_once('/')?.0.to_owned())
 }
@@ -30,7 +31,8 @@ pub(super) fn resolved(
                 *record == u64::from(tracked)
                     && (components.root_component == Some(*record)
                         || occurrences.iter().any(|occurrence| {
-                            crate::ids::native_stream(&occurrence.id) == Some(scope.as_str())
+                            cadmpeg_f3d_native::ids::native_stream(&occurrence.id)
+                                == Some(scope.as_str())
                                 && occurrence.component_record_index == *record
                         }))
             })

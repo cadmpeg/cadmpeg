@@ -4,12 +4,12 @@
 
 use super::{assert_rows, entry_frame, frame_assumed, shifted, TURNED};
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
-};
-use crate::records::xref::XrefCurrentPose;
 use crate::xref::operation_pose::{OperationPose, PathRecord};
 use crate::xref_compose::operation_pose::project;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
+};
+use cadmpeg_f3d_native::records::xref::XrefCurrentPose;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::transform::Transform;
 use std::collections::{BTreeMap, BTreeSet};
@@ -154,12 +154,10 @@ fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::OperationPoseDisagrees.kind()));
-    let native = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as::<DesignComponentOccurrence>("design_component_occurrences")
-        .unwrap();
+    let native = cadmpeg_f3d_native::native::load_component_occurrences_raw(
+        ir.native.namespace_any("f3d").unwrap(),
+    )
+    .unwrap();
     let stored = native
         .iter()
         .find(|carrier| carrier.record_index == CONTAINER)

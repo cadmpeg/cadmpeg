@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() {
     let parent = definition("root");
-    let member = crate::ids::member_definition_id(None, "member").unwrap();
+    let member = cadmpeg_f3d_native::ids::member_definition_id(None, "member").unwrap();
     let part = definition("part-b");
     let mut outer = ProductDefinition::new(
         parent.clone(),
@@ -47,13 +47,13 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
                 connector(on("b"), STORED),
             ],
         );
-        pair.scope = crate::ids::qualify(&scope(106), "member").unwrap();
+        pair.scope = cadmpeg_f3d_native::ids::qualify(&scope(106), "member").unwrap();
         pair.connectors[0].member_root = Some(member.clone());
         let mut datum_feature = design(
             "member-origin",
             FeatureOperation::unresolved(OperationFamily::Joint),
         );
-        datum_feature.id = crate::ids::qualify(datum_feature.id.as_str(), "member")
+        datum_feature.id = cadmpeg_f3d_native::ids::qualify(datum_feature.id.as_str(), "member")
             .and_then(|id| FeatureId::mint(id).ok())
             .unwrap();
         let mut features = [datum_feature, unresolved("member-pair", &pair)];
@@ -110,12 +110,12 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
 fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_key() {
     use crate::design::assembly::project_assembly_joints_with_paths;
     use crate::design::components::{paths::LocalOccurrencePaths, ComponentInserts};
-    use crate::records::feature::assembly::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
         DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, DesignAssemblyOperandQualifier,
         TYPED_OCCURRENCE_PATH_TYPE_GUID,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
 
@@ -182,13 +182,15 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         }
     };
     let scope_id = scope(109);
-    let mut native = DesignParameterScope::empty(&scope_id, DesignFeatureKind::Assemble, 109);
+    let mut native =
+        DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::Assemble, 109).unwrap();
     native
         .try_edit(|draft| {
             crate::design::test_support::lengthen_scope_frame(draft, 268);
             draft.reference_count_offset = 164;
             draft.feature_ordinal_offset = 192;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(Vec::new());
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new());
             draft.layout_fixture_references();
             let alignment = DesignAssemblyAlignment::try_new(
                 0.0,
@@ -480,7 +482,7 @@ fn decoded_origin_group(
     placements: &[Transform],
     hosted: bool,
     members: &[&str],
-    flags: Option<crate::records::feature::scope::DesignScopeTailFlags>,
+    flags: Option<cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags>,
 ) -> (cadmpeg_ir::CadIr, Feature, Vec<LossNote>) {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
@@ -506,10 +508,10 @@ fn decoded_origin_group(
                 host.id.clone(),
                 placement.take(),
             ));
-            placed = crate::ids::nested_occurrence_id(&placed, &occurrence("s"));
+            placed = cadmpeg_f3d_native::ids::nested_occurrence_id(&placed, &occurrence("s"));
             host.occurrences.push(placed.clone());
         }
-        let inside = crate::ids::nested_occurrence_id(&placed, &occurrence("x"));
+        let inside = cadmpeg_f3d_native::ids::nested_occurrence_id(&placed, &occurrence("x"));
         component.occurrences.push(inside.clone());
         ir.model.occurrences.extend([
             Occurrence::new(placed, sub.clone(), placement),
@@ -545,14 +547,15 @@ fn decoded_origin_group(
         })
         .collect::<Vec<_>>();
     let mut record = crate::test_support::rigid_group_fixture::rigid_scope(&scope(107), flags);
-    record.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Component(
-        sub.clone(),
-    ));
+    record.product_owner =
+        Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Component(sub.clone()));
     let mut scopes = vec![record];
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &scopes,
+    )
+    .unwrap();
     let mut losses = Vec::new();
     crate::design::assembly::rigid_group_poses::state_member_poses(
         &ctx,
@@ -673,7 +676,7 @@ fn an_origin_member_in_a_nested_component_names_the_occurrence_that_holds_it() {
 
 #[test]
 fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
-    let flags = crate::records::feature::scope::DesignScopeTailFlags {
+    let flags = cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
         suppression: [true, false],
         unevaluated: false,
         no_result: true,

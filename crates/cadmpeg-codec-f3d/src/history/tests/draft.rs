@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::history::face_resolution::resolve_draft_face_by_surface_transition;
-use crate::history_records::AsmHistoricalTopology;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
 #[test]
 fn face_transition_requires_one_changed_surface_geometry() {
-    use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPlane};
-    use crate::records::{
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPlane};
+    use cadmpeg_f3d_native::records::{
         dimensions::DesignRecipeReference, recipes::ConstructionRecipeKind,
         topology::face::DesignFaceOperand,
     };

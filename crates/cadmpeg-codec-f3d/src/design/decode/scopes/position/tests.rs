@@ -51,7 +51,7 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
         assert!(ctx.resource_refusal().is_none());
     });
     scope.captured_positions = Some(Box::new(positions));
-    let wire = json::to_value(&scope).unwrap();
+    let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
     assert_eq!(
         wire["captured_positions"]["paths"]
             .as_array()
@@ -60,13 +60,13 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
         1
     );
     assert_eq!(
-        json::from_value::<DesignParameterScope>(wire.clone()).unwrap(),
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire.clone()).unwrap(),
         scope
     );
     for index in [cadmpeg_core::json!(1), serde_json::Value::Null] {
         let mut invalid = wire.clone();
         invalid["captured_positions"]["rows"][1]["path_index"] = index;
-        assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+        assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(invalid).is_err());
     }
 }
 const MOVED: [[f64; 4]; 4] = [

@@ -21,8 +21,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashSet;
 
-use crate::records::mesh::DesignMeshUuid;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_f3d_native::records::mesh::DesignMeshUuid;
 
 /// Container magic.
 pub(crate) const MAGIC: [u8; 12] = [
@@ -75,8 +75,8 @@ const ROLE_QUADS: u32 = 3;
 const PACKED_DIRECTION_BYTES: u32 = 8;
 
 pub(crate) struct MeshContainer {
-    pub(crate) split_streams: Vec<crate::records::mesh::DesignMeshSplitStream>,
-    pub(crate) face_group_metadata: Option<crate::records::mesh::DesignMeshFaceGroups>,
+    pub(crate) split_streams: Vec<cadmpeg_f3d_native::records::mesh::DesignMeshSplitStream>,
+    pub(crate) face_group_metadata: Option<cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroups>,
     /// The ASCII GUID the protobuf message carries as `fusion_uuid`, which the
     /// container's Design-segment GUID record repeats.
     pub(crate) fusion_uuid: String,
@@ -2036,19 +2036,19 @@ pub(crate) fn decode_mesh_container(
             if usize::try_from(registry.face_group_count).ok() == Some(actual) && !unused {
                 return None;
             }
-            Some(crate::records::mesh::DesignMeshFaceGroups {
+            Some(cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroups {
                 declared_count: registry.face_group_count,
                 entries: attribute
                     .groups
                     .iter()
                     .zip(&triangle_groups)
-                    .map(
-                        |((key, guid), group)| crate::records::mesh::DesignMeshFaceGroup {
+                    .map(|((key, guid), group)| {
+                        cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroup {
                             key: *key,
                             guid: guid.to_owned(),
                             unused: group.triangles.is_empty(),
-                        },
-                    )
+                        }
+                    })
                     .collect(),
             })
         });
@@ -2059,7 +2059,7 @@ pub(crate) fn decode_mesh_container(
         .zip(&streams)
         .filter_map(|((name, _), stream)| {
             stream.split_descriptor.as_ref().map(|descriptor| {
-                crate::records::mesh::DesignMeshSplitStream {
+                cadmpeg_f3d_native::records::mesh::DesignMeshSplitStream {
                     name: name.clone(),
                     descriptor: cadmpeg_ir::native::bytes::NativeBytes::new(descriptor.clone()),
                     component_flag: stream.component_flag,

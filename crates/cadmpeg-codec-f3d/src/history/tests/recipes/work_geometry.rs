@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history_records::AsmHistory;
-use crate::records::feature::work_geometry::DesignVertexRecipe;
 use crate::test_support::history::{authored_timeline, set_history_state, three_face_history};
 use crate::test_support::work_point::{bound_work_point, placing_recipe, resolved};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
@@ -48,18 +48,20 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 fn vertex_recipe(
     record_index: u32,
     recipe_id_tail: impl std::fmt::Display,
-) -> crate::records::feature::work_geometry::DesignVertexRecipe {
+) -> cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe {
     let reference = |face: i64| {
         crate::test_support::history::unlocated_recipe_reference(1, &face.to_string(), 200, &[face])
     };
-    crate::records::feature::work_geometry::DesignVertexRecipe::try_new(
-        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+    cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe::try_new(
+        cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
             record_index,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("369".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "369".to_owned(),
+            )
+            .unwrap(),
             paired_byte_offset: 16,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -109,7 +111,7 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
 #[test]
 fn a_vertex_recipe_takes_the_faces_that_carry_its_names_in_the_input_state() {
     let mut moved = vertex_recipe(202, "vertex");
-    moved.recipe_references[2].candidate_faces = vec![crate::ids::brep_face_id(99)];
+    moved.recipe_references[2].candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(99)];
     let histories = [named_history("f3d:history", 4)];
     let (work_point, _) = bound_work_point(STREAM, moved.clone(), &[(4, None)], &histories);
     let recipe = placing_recipe(&work_point);
@@ -170,26 +172,28 @@ fn a_vertex_recipe_prefers_the_state_of_the_nearest_feature() {
 
 #[test]
 fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution() {
-    use crate::records::{
-        feature::scope::{
+    use cadmpeg_f3d_native::records::feature::{
+        scope::{
             DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
             DesignWorkPlaneReference, DesignWorkPlaneTransform,
         },
-        feature::work_geometry::DesignWorkPlaneConstruction,
+        work_geometry::DesignWorkPlaneConstruction,
     };
 
-    let mut extrude = DesignParameterScope::empty(
+    let mut extrude = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Extrude,
         100,
-    );
+    )
+    .unwrap();
     set_history_state(&mut extrude, 4);
     let plane = |frame_reference: Option<u32>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#200"),
             DesignFeatureKind::WorkPlane,
             200,
-        );
+        )
+        .unwrap();
         if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
             *slot = Some(DesignWorkPlaneTransform {
                 work_plane_transform: [
@@ -220,7 +224,8 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
     };
     let history = named_history("f3d:history", 4);
     let timeline = authored_timeline(STREAM, &[100, 200]);
-    let bind = |frame_reference: Option<u32>, histories: &[crate::history_records::AsmHistory]| {
+    let bind = |frame_reference: Option<u32>,
+                histories: &[cadmpeg_f3d_native::history_records::AsmHistory]| {
         let mut scopes = vec![extrude.clone(), plane(frame_reference)];
         let losses = crate::history::vertex_recipes::bind_vertex_recipe_history(
             &mut scopes,

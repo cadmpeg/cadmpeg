@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::parameter_scope::{admit_history_bound_scope_variants, SupersededScopeEnvelopes};
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
 use crate::test_support::history::linked_state as history_state;
 use crate::test_support::real;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
     cadmpeg_core::decode::test_support::with_decode_context(
         &[0],
@@ -23,11 +23,12 @@ fn scope(
     state_id: i64,
     previous_state_id: i64,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
-        crate::records::feature::scope::DesignFeatureKind::Chamfer,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Chamfer,
         record_index,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = byte_offset;
@@ -165,7 +166,8 @@ fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary
 fn retains_later_equivalent_scope_envelope_without_history_binding() {
     let mut older = scope(42, 100, 7, 6);
     older.class_tag =
-        crate::records::references::DesignClassTag::try_from("392".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("392".to_owned())
+            .unwrap();
     older
         .try_edit(|draft| {
             draft.frame_length = 260;
@@ -176,18 +178,20 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
     older.feature_ordinal = std::num::NonZeroU32::new(1).expect("nonzero ordinal");
     older
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![101, 102, 103],
-                vec![110, 120, 130],
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    vec![101, 102, 103],
+                    vec![110, 120, 130],
+                    "reference_members",
+                )
+                .unwrap();
             draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
             draft.layout_fixture_frame();
         })
         .unwrap();
     older.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("262".to_owned())
+            .unwrap();
     let mut newer = older.clone();
     newer.id = "f3d:stream:design-parameter-scope#200".into();
     newer
@@ -199,17 +203,19 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
         })
         .unwrap();
     newer.class_tag =
-        crate::records::references::DesignClassTag::try_from("404".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("404".to_owned())
+            .unwrap();
     newer
         .try_edit(|draft| {
             draft.frame_length = 340;
             draft.history_state_id = Some(9);
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                draft.reference_members.values().copied().collect(),
-                vec![210, 220, 230],
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    draft.reference_members.values().copied().collect(),
+                    vec![210, 220, 230],
+                    "reference_members",
+                )
+                .unwrap();
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
             draft.layout_fixture_references();
@@ -217,7 +223,8 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
         })
         .unwrap();
     newer.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("258".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("258".to_owned())
+            .unwrap();
 
     let mut scopes = vec![older, newer];
     with_test_ctx(|ctx| {
@@ -238,11 +245,12 @@ fn relocated_variants(
         .take(copies)
         .enumerate()
         .map(|(copy, byte_offset)| {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
                 kind.clone(),
                 42,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.byte_offset = byte_offset;
@@ -266,7 +274,7 @@ fn thicken_variants(thicknesses: &[f64]) -> Vec<DesignParameterScope> {
                 panic!("a Thicken scope holds a Thicken payload");
             };
             *slot = Some(
-                crate::records::feature::direct_face::DesignThickenOperation {
+                cadmpeg_f3d_native::records::feature::direct_face::DesignThickenOperation {
                     signed_thickness: Some(real(thicknesses[copy])),
                     thickness_record_index: 74,
                     thickness_offset: Some(at + 40),
@@ -301,16 +309,18 @@ fn scope_variants_that_differ_in_a_payload_float_are_not_equivalent() {
 fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
     let mut variants = thicken_variants(&[-1.0, -2.0]);
     for (scope, suppressed) in variants.iter_mut().zip([true, false]) {
-        scope.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
-            suppression: [suppressed, false],
-            unevaluated: false,
-            wide_state: None,
-            state_offset: scope.feature_ordinal_offset() + 1,
-            no_result: true,
-            rolled_back: true,
-            no_result_offset: scope.feature_ordinal_offset() + 4,
-            envelope_offset: None,
-        });
+        scope.tail_flags = Some(
+            cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
+                suppression: [suppressed, false],
+                unevaluated: false,
+                wide_state: None,
+                state_offset: scope.feature_ordinal_offset() + 1,
+                no_result: true,
+                rolled_back: true,
+                no_result_offset: scope.feature_ordinal_offset() + 4,
+                envelope_offset: None,
+            },
+        );
     }
     assert!(with_test_ctx(|ctx| admit_history_bound_scope_variants(
         ctx,
@@ -323,18 +333,19 @@ fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
 #[test]
 fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
     let position = |byte_offset: u64, ordinal: u32, members: Vec<u32>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
             DesignFeatureKind::native("Position"),
             42,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.byte_offset = byte_offset;
                 draft.feature_ordinal = std::num::NonZeroU32::new(ordinal).unwrap();
                 draft.reference_count_offset = draft.byte_offset + 9;
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(members);
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(members);
                 draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
                 draft.layout_fixture_frame();
             })

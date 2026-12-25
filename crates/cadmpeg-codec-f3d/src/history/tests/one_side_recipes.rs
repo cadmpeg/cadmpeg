@@ -4,14 +4,14 @@
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
-use crate::history_records::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use std::collections::HashMap;
 
 const TREATED: i64 = 31;
@@ -120,7 +120,8 @@ pub(super) fn bind_recipe_updating(
 ) -> (DesignEdgeOperand, Vec<String>) {
     let stream = "f3d:Design/BulkStream.dat";
     let mut scope =
-        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#10"), kind, 10);
+        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#10"), kind, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -200,13 +201,13 @@ pub(super) fn bind_recipe_updating(
         false,
         vec![state(2, Some(1), after), state(1, None, before)],
     );
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: operand.recipe_id.clone(),
         byte_offset: 44,
-        kind: crate::records::recipes::ConstructionRecipeKind::Edge,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 23,
             offset: 32,
         }),

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -191,14 +191,15 @@ fn a_definition_placed_twice_owns_its_children_once() {
 
 #[test]
 fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
-    use crate::records::feature::assembly_features::DesignPlacedOccurrences;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut ir = shared_bracket();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::ComponentInsert,
         10,
-    );
+    )
+    .unwrap();
     scope.placed_occurrences = Some(DesignPlacedOccurrences::joined(occurrence_id(
         "f3d:model:occurrence#b:bolt",
     )));
@@ -206,14 +207,12 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(
-            &ctx,
-            "design_parameter_scopes",
-            std::slice::from_ref(&scope),
-        )
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        std::slice::from_ref(&scope),
+    )
+    .unwrap();
     let mut scopes = [scope];
     super::own_once(
         &ctx,
@@ -234,11 +233,11 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
             .as_slice(),
         std::slice::from_ref(&expected)
     );
-    let stored: Vec<DesignParameterScope> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "design_parameter_scopes")
+    let stored: Vec<DesignParameterScope> =
+        cadmpeg_f3d_native::native::load_design_parameter_scopes(
+            &ctx,
+            ir.native.namespace_any("f3d").unwrap(),
+        )
         .unwrap();
     assert_eq!(
         stored[0].placed_occurrences.as_ref().unwrap().occurrences,
@@ -248,14 +247,15 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
 
 #[test]
 fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
-    use crate::records::feature::assembly_features::DesignPlacedOccurrences;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut ir = shared_bracket();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::ComponentInsert,
         10,
-    );
+    )
+    .unwrap();
     let original = vec![
         occurrence_id("f3d:model:occurrence#a:bolt"),
         occurrence_id("f3d:model:occurrence#b:bolt"),
@@ -296,11 +296,12 @@ fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
     {
         *occurrence_path = path.iter().map(|&key| key.to_owned()).collect();
     }
-    vec![ScopeJoint::fixed(
+    vec![ScopeJoint::try_fixed(
         "f3d:model:joint#bolt",
         "f3d:scope#bolt",
         [Operand::root("root".to_owned(), Vec::new()), bolt],
-    )]
+    )
+    .unwrap()]
 }
 
 fn bolt_container(joints: &[ScopeJoint]) -> &OperandContainer {
@@ -309,7 +310,7 @@ fn bolt_container(joints: &[ScopeJoint]) -> &OperandContainer {
 }
 
 fn state_native_occurrence_key(ir: &mut CadIr, native_id: &str, key: &str) {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
@@ -337,7 +338,7 @@ fn state_native_occurrence_key(ir: &mut CadIr, native_id: &str, key: &str) {
 
 #[test]
 fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
@@ -374,22 +375,24 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
     let mut scoped = ir.clone();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         SCOPE,
-        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ComponentInsert,
         2,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
-        scope.payload_mut()
+    )
+    .unwrap();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
+        slot,
+    ) = scope.payload_mut()
     {
         slot.construction = Some(
-            crate::records::feature::assembly_features::DesignComponentInsertConstruction {
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction {
                 relation_record_index: 3,
                 carrier_record_index: 1,
                 occurrence_identity: Some(1),
                 neutron_role: KEY.to_owned(),
                 neutron_role_offset: 0,
-                occurrence_key: Some(crate::records::identity::Located {
+                occurrence_key: Some(cadmpeg_f3d_native::records::identity::Located {
                     value: KEY.to_owned().try_into().unwrap(),
                     offset: 0,
                 }),
@@ -397,11 +400,14 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
             },
         );
     }
-    scoped
-        .native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &[scope])
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        scoped
+            .native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     for row in scoped
         .model
         .occurrences
@@ -572,7 +578,7 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
     let mut instance = occurrence("f3d:model:occurrence#a:xref-0-0", DOCUMENT, 3.0);
     instance.native_ref = Some(cadmpeg_ir::ids::Identity::new(NATIVE).unwrap());
     ir.model.occurrences = vec![occurrence("f3d:model:occurrence#a", PART, 10.0), instance];
-    let reference: crate::records::xref::XrefReference =
+    let reference: cadmpeg_f3d_native::records::xref::XrefReference =
         cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "id": NATIVE, "ordinal": 0, "occurrence_ordinal": 0,
             "from": "root.f3d", "relative_path": "part.f3d", "neutron_role": "role",

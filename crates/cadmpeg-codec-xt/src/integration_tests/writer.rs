@@ -1154,11 +1154,9 @@ fn a_fitted_polar_pcurve_reads_back_on_its_parameter() {
 
 fn charged_messages(ir: &CadIr, code: XtLossCode) -> Vec<String> {
     let (_, report) = write(ir).expect("the model writes");
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&report.losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

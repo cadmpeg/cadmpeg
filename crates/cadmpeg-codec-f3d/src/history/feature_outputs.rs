@@ -4,16 +4,18 @@
 use super::brep_source::historical_brep_source;
 use super::historical_index::HistoricalBodyIndex;
 use crate::design::stored_results::Producer;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::states::{
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
-use crate::history_records::AsmHistory;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignStoredFlag;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
-use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
 use cadmpeg_ir::topology::BodyKind;
 use output_steps::output_bodies;
 use std::collections::{BTreeSet, HashMap};
@@ -263,7 +265,7 @@ pub(crate) fn bind_source_outputs(
                     }
                     let selected = crate::brep::resolve_map_selector(
                         body_keys.iter().filter(|key| {
-                            crate::ids::same_native_occurrence(
+                            cadmpeg_f3d_native::ids::same_native_occurrence(
                                 key.source_namespace.as_str(),
                                 binding.id(),
                             ) && key.source_brep.as_deref() == Some(binding.blob_name())
@@ -401,7 +403,7 @@ fn producer_outputs(
         return Ok(None);
     };
     if let Some(group) = &producer.group {
-        slots = crate::records::feature::derived_base::derived_base_output_order(
+        slots = cadmpeg_f3d_native::records::feature::derived_base::derived_base_output_order(
             group,
             history,
             state_outputs,

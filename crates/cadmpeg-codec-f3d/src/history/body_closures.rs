@@ -2,9 +2,9 @@
 //! Body intersection, touching, and closure walks.
 
 use super::topology_rows::ShellRanks;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::KeyedRows;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation, AsmHistoricalRowDelta,
     AsmHistoricalTopology, AsmHistoricalTopologyDelta, AsmHistoricalTransition,
@@ -73,7 +73,7 @@ fn collect_queries_and_run(
     let cap: usize = queries.iter().map(|entities| entities.len()).sum();
     if queries.len() <= 32 {
         let mut queried =
-            crate::history_records::fast_map::FastMap::<i64, u32>::with_capacity_and_hasher(
+            cadmpeg_f3d_native::history_records::fast_map::FastMap::<i64, u32>::with_capacity_and_hasher(
                 cap,
                 std::hash::BuildHasherDefault::default(),
             );
@@ -100,7 +100,7 @@ fn collect_queries_and_run(
         })?;
     } else {
         let mut queried =
-            crate::history_records::fast_map::FastMap::<i64, Vec<usize>>::with_capacity_and_hasher(
+            cadmpeg_f3d_native::history_records::fast_map::FastMap::<i64, Vec<usize>>::with_capacity_and_hasher(
                 cap,
                 std::hash::BuildHasherDefault::default(),
             );
@@ -212,7 +212,7 @@ impl<'t> BodyClosures<'t> {
 
     pub(super) fn walk(
         &mut self,
-        bodies: &crate::history_records::PagedSlots,
+        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
         mut reach: impl FnMut(i64, i64),
     ) -> Option<()> {
         let Self {
@@ -497,19 +497,20 @@ impl EntityBodyCache {
         if !complete {
             return cache;
         }
-        let seed_rel = |rows: &crate::history_records::SharedVec<AsmHistoricalRelation>,
-                        fw: &mut FastMap<i64, Vec<i64>>,
-                        rev: &mut FastMap<i64, Vec<i64>>| {
-            fw.reserve(rows.len());
-            for row in rows {
-                fw.insert(row.owner_ref, row.member_refs.clone());
-            }
-            for (&owner, members) in fw.iter() {
-                for &member in members {
-                    attach_parent(rev, member, owner);
+        let seed_rel =
+            |rows: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
+             fw: &mut FastMap<i64, Vec<i64>>,
+             rev: &mut FastMap<i64, Vec<i64>>| {
+                fw.reserve(rows.len());
+                for row in rows {
+                    fw.insert(row.owner_ref, row.member_refs.clone());
                 }
-            }
-        };
+                for (&owner, members) in fw.iter() {
+                    for &member in members {
+                        attach_parent(rev, member, owner);
+                    }
+                }
+            };
         seed_rel(
             &topology.body_regions,
             &mut cache.body_regions,

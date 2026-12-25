@@ -1,33 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::assembly::DesignAssemblyAlignment;
-use crate::records::feature::motion_link::DesignLinkedMotions;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::feature::scope_joint::{Operand, OperandContainer};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
+use cadmpeg_f3d_native::records::feature::motion_link::DesignLinkedMotions;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer};
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 #[test]
 fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     let [first, second] = [
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#100",
             DesignFeatureKind::AsBuilt,
             24,
-        ),
-        DesignParameterScope::empty(
+        )
+        .unwrap(),
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#500",
             DesignFeatureKind::AsBuilt,
             31,
-        ),
+        )
+        .unwrap(),
     ];
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1200",
         DesignFeatureKind::MotionLink,
         36,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() else {
         panic!("MotionLink scope");
     };
@@ -45,11 +48,12 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
             offset: [0.0, 0.0, 4.0].map(|value| FiniteReal::new(value).unwrap()),
             ..ScopeMotion::RIGID
         }),
-        ..ScopeJoint::fixed(
+        ..ScopeJoint::try_fixed(
             id.as_str(),
             "",
             [name, "support"].map(|object: &str| Operand::root(object.to_owned(), Vec::new())),
         )
+        .unwrap()
     };
     let mut joints = BTreeMap::from([
         (
@@ -110,7 +114,8 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     assert_eq!(coupling.scope, scopes[2].id);
 
     let [first, second, scope] = scopes;
-    let mut separate = DesignParameterScope::empty(&first.id, DesignFeatureKind::Assemble, 90);
+    let mut separate =
+        DesignParameterScope::try_empty(&first.id, DesignFeatureKind::Assemble, 90).unwrap();
     let mut alignment = DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), None).unwrap();
     alignment.joint_reference = Some(Located {
         value: 23,
@@ -137,19 +142,21 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
     const SLIDER: u32 = 30;
     let project_link = |joints: [u32; 2], freedoms: [u32; 2], stored: [u32; 2]| {
         let scopes = [REVOLUTE, SLIDER].map(|joint| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{joint}00"),
                 DesignFeatureKind::AsBuilt,
                 joint + 1,
             )
+            .unwrap()
         });
         let ids = scopes.each_ref().map(neutral_assembly_joint_id);
         let [revolute, slider] = scopes;
-        let mut link = DesignParameterScope::empty(
+        let mut link = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#9000",
             DesignFeatureKind::MotionLink,
             36,
-        );
+        )
+        .unwrap();
         if let DesignScopePayloadMut::MotionLink(slot) = link.payload_mut() {
             *slot = Some(DesignLinkedMotions {
                 joints,
@@ -175,11 +182,12 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
         for (id, freedom) in ids.iter().zip(stored) {
             let joint = ScopeJoint {
                 form: form(freedom),
-                ..ScopeJoint::fixed(
+                ..ScopeJoint::try_fixed(
                     id.as_str(),
                     "",
                     ["part", "support"].map(|object| Operand::root(object.to_owned(), Vec::new())),
                 )
+                .unwrap()
             };
             joints.insert(id.as_str().to_owned(), joint);
         }

@@ -2,8 +2,8 @@
 
 use crate::test_support::operand_group_frame;
 
-fn native(trailing_only: bool) -> crate::native::F3dNative {
-    use crate::records::{
+fn native(trailing_only: bool) -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         identity::Located,
         topology::construction::{
             DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
@@ -31,8 +31,8 @@ fn native(trailing_only: bool) -> crate::native::F3dNative {
     native
 }
 
-pub(super) fn native_with_identity() -> crate::native::F3dNative {
-    use crate::records::{
+pub(super) fn native_with_identity() -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         mesh::DesignRelaxedGuidText,
         references::DesignClassTag,
         topology::edge_identity::{

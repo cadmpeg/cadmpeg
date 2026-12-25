@@ -17,11 +17,11 @@ use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::ProfileRef;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::{
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
 
@@ -54,8 +54,10 @@ pub(crate) fn bind(
 ) -> Result<(Targets, Vec<LossNote>), CodecError> {
     let mut targets = Targets::new();
     let mut losses = Vec::new();
-    let mut recipe_cache =
-        crate::history_records::fast_map::FastMap::<(usize, usize), FaceRecipeIndex>::default();
+    let mut recipe_cache = cadmpeg_f3d_native::history_records::fast_map::FastMap::<
+        (usize, usize),
+        FaceRecipeIndex,
+    >::default();
     for extrusion in extrusions {
         let mut charged = Vec::new();
         let mut target = reconciled(extrusion, sketches, input, &mut recipe_cache, &mut charged)?;
@@ -79,7 +81,10 @@ fn reconciled(
     extrusion: &Extrusion<'_>,
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
-    recipe_cache: &mut crate::history_records::fast_map::FastMap<(usize, usize), FaceRecipeIndex>,
+    recipe_cache: &mut cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        (usize, usize),
+        FaceRecipeIndex,
+    >,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Target>, CodecError> {
     let Extrusion {
@@ -148,7 +153,8 @@ fn reconciled(
         operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
             && operand.record_index() == member.value
-            && crate::ids::native_stream(&operand.id) == crate::ids::native_stream(&group.id)
+            && cadmpeg_f3d_native::ids::native_stream(&operand.id)
+                == cadmpeg_f3d_native::ids::native_stream(&group.id)
     })) else {
         return Ok(None);
     };

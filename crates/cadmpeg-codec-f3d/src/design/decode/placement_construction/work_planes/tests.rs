@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::zip_fixture::design_stream_archive;
-use cadmpeg_core::serde_erase::json;
 
 #[track_caller]
 fn assert_frame_unbound(
-    scope: &mut crate::records::feature::scope::DesignParameterScope,
-    candidates: &[crate::records::placement_construction::DesignPlacementConstruction],
+    scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    candidates: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
 ) {
     let losses = super::bind(std::slice::from_mut(scope), candidates);
     assert!(scope.work_plane_frame().is_none());
@@ -21,22 +20,23 @@ fn assert_frame_unbound(
 
 #[test]
 fn work_plane_binds_explicit_unmarked_and_identity_placements() {
-    use crate::records::feature::scope::DesignParameterScope;
     use crate::test_support::work_plane::{placements, scope};
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
     for placement in placements()
         .into_iter()
         .chain(crate::test_support::placement_construction::modern_placements())
     {
         let mut scope = scope(&placement);
         let expected = placement.fields.matrix.as_ref().map_or(
-            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             |matrix| matrix.value,
         );
         let losses = super::bind(std::slice::from_mut(&mut scope), &[placement]);
         assert!(losses.is_empty());
         assert_eq!(scope.work_plane_transform(), Some(expected));
-        let wire = json::to_value(&scope).unwrap();
-        let restored: DesignParameterScope = json::from_value(wire).unwrap();
+        let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
+        let restored: DesignParameterScope =
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire).unwrap();
         assert_eq!(restored, scope);
     }
 }
@@ -56,7 +56,7 @@ fn work_plane_refuses_missing_foreign_ambiguous_and_overflowing_placements_with_
     second.record_index = placement.record_index + 1;
     second.id = format!(
         "{}:design-placement-construction#{}",
-        crate::ids::native_stream(&placement.id).unwrap(),
+        cadmpeg_f3d_native::ids::native_stream(&placement.id).unwrap(),
         second.record_index
     );
     let both = [placement.record_index, second.record_index];
@@ -99,7 +99,7 @@ fn work_plane_binds_stored_matrix_with_nonzero_inferred_axis_bytes_and_reports_a
         .chain(crate::test_support::placement_construction::modern_placements())
     {
         let expected = placement.fields.matrix.as_ref().map_or(
-            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             |matrix| matrix.value,
         );
         for (inferred_x_axis, inferred_z_axis) in [(1, 0), (0, 1), (155, 220)] {
@@ -309,7 +309,9 @@ fn work_plane_feature_name_isolated_by_stream() {
     });
 }
 
-fn named_plane_scope(stream: &str) -> crate::records::feature::scope::DesignParameterScope {
+fn named_plane_scope(
+    stream: &str,
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.id = format!("f3d:{stream}:design-parameter-scope#407");
     scope.record_index = 407;
@@ -379,10 +381,10 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
 
 #[test]
 fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
-    use crate::records::sketch_placement::{
+    use crate::test_support::work_plane::{placements, scope};
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
     };
-    use crate::test_support::work_plane::{placements, scope};
     let placement = placements()
         .into_iter()
         .find(|placement| {
@@ -411,17 +413,21 @@ fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
                 .unwrap(),
             id: format!(
                 "{}:design-sketch-placement#{id}",
-                crate::ids::native_stream(&placement.id).unwrap()
+                cadmpeg_f3d_native::ids::native_stream(&placement.id).unwrap()
             ),
             scope_record_index: Some(10),
-            entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-                .unwrap(),
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+                "0_100".to_owned(),
+            )
+            .unwrap(),
             visibility: None,
             display_name: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "293".to_owned(),
+            )
+            .unwrap(),
             record_index: 11,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -450,10 +456,10 @@ fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
 
 #[test]
 fn a_member_run_sketch_on_a_foot_origin_plane_keeps_its_stored_origin() {
-    use crate::records::sketch_placement::{
+    use crate::test_support::work_plane::{placements, scope};
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
     };
-    use crate::test_support::work_plane::{placements, scope};
     let mut placement = placements()
         .into_iter()
         .find(|placement| super::super::checked_solved_frame(placement).is_some())
@@ -468,16 +474,24 @@ fn a_member_run_sketch_on_a_foot_origin_plane_keeps_its_stored_origin() {
         frame: DesignSketchFrame::new(0, form).unwrap(),
         id: format!(
             "{}:design-sketch-placement#{id}",
-            crate::ids::native_stream(&placement.id).unwrap()
+            cadmpeg_f3d_native::ids::native_stream(&placement.id).unwrap()
         ),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .unwrap(),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "293".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("261".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "261".to_owned(),
+        )
+        .unwrap(),
     };
     let matrix = SketchPlacementMatrix::try_from(plane).unwrap();
     let sketches = [

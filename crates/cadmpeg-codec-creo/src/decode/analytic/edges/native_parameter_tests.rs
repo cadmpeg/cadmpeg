@@ -23,27 +23,14 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 
 fn circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ))
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(2.0))
 }
 
 fn ellipse() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-            2.0,
-        )
-        .expect("valid EllipseCurve fixture"),
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_ellipse(
+        Point3::new(0.0, 0.0, 0.0),
+        4.0,
+        2.0,
     ))
 }
 

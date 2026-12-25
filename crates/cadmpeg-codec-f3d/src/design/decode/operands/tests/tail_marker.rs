@@ -5,17 +5,17 @@ use crate::design::decode::operands::face_operand_frames::{parse_face_operand, F
 use crate::design::decode::operands::recipe_operands::parse_edge_operand;
 use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
 use crate::design::test_support::{indexed_record_offsets_for_test, with_test_decode_context};
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{
-    DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{
+    DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: u32 = 98;
@@ -77,11 +77,12 @@ fn recipe_record(
 #[test]
 fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record() {
     const PROGRAM: [i32; 8] = [-1, -1, 2, 0, -1, 1, -1, 7];
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#60"),
         DesignFeatureKind::Fillet,
         SCOPE,
-    );
+    )
+    .unwrap();
     let build = |payload: &[u8]| {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"311", MEMBER);
@@ -217,11 +218,12 @@ fn one_unread_region_selection_leaves_the_profile_of_the_extrude_unread() {
             profile_member(&mut bytes, member, MARKER, *selected);
         }
         marker_record(&mut bytes, &[0; 18]);
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#1"),
             DesignFeatureKind::Extrude,
             1,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.reference_members = ReferenceRun::unlocated(
@@ -278,7 +280,8 @@ fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
         (bytes, recipe)
     };
     let scope = |kind: DesignFeatureKind| {
-        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#60"), kind, SCOPE)
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#60"), kind, SCOPE)
+            .unwrap()
     };
     for next_index in [MEMBER + 3, 650] {
         let (bytes, recipe) = build(ConstructionRecipeKind::Face, next_index);

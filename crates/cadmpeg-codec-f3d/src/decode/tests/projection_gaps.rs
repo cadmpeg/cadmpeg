@@ -3,8 +3,8 @@
 
 use super::super::DesignProjectionGaps;
 use crate::design::sketches::Sketches;
-use crate::native::F3dNative;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::native::F3dNative;
 
 #[test]
 fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
@@ -83,7 +83,9 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
     });
 }
 
-use crate::records::{sketch_geometry::SketchCurveIdentity, sketch_relations::SketchRelation};
+use cadmpeg_f3d_native::records::{
+    sketch_geometry::SketchCurveIdentity, sketch_relations::SketchRelation,
+};
 
 fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
     super::super::design_projection_gaps(native, &Sketches::default()).unwrap()
@@ -182,25 +184,34 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
     }
     let mut native = F3dNative::default();
     native.sketch_relations.push(
-        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-            id: "native:sketch-relation".into(),
-            record_index: 1,
-            class_tag: crate::records::references::DesignClassTag::try_from("000".to_owned())
+        SketchRelation::try_new(
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+                id: "native:sketch-relation".into(),
+                record_index: 1,
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "000".to_owned(),
+                )
                 .unwrap(),
-            byte_offset: 0,
-            state_offset: 0,
-            owner_reference: 1,
-            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-            rectangular_counted_reference_count: None,
-            members: (Vec::new()).try_into().expect("uniform member resolution"),
-            owner_reference_offset: 0,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(0, None)
-                .expect("valid relation definition"),
-            entity_genesis: None,
-            return_members: (Vec::new()).try_into().expect("uniform member resolution"),
-            raw_bytes: vec![0; 160],
-        })
+                byte_offset: 0,
+                state_offset: 0,
+                owner_reference: 1,
+                owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
+                auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                    Vec::new(),
+                ),
+                rectangular_counted_reference_count: None,
+                members: (Vec::new()).try_into().expect("uniform member resolution"),
+                owner_reference_offset: 0,
+                definition:
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                        0, None,
+                    )
+                    .expect("valid relation definition"),
+                entity_genesis: None,
+                return_members: (Vec::new()).try_into().expect("uniform member resolution"),
+                raw_bytes: vec![0; 160],
+            },
+        )
         .unwrap(),
     );
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
@@ -230,7 +241,9 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
     use crate::design::sketches::{
         SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
     };
-    use crate::records::dimensions::{DesignDimensionLocus, DesignDimensionLocusGroup};
+    use cadmpeg_f3d_native::records::dimensions::{
+        DesignDimensionLocus, DesignDimensionLocusGroup,
+    };
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
@@ -274,8 +287,10 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
             record_index,
             owner_reference: Some(1),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("000".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "000".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
             geometry_offset: 0,
             entity_genesis: None,
@@ -289,7 +304,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
         });
     }
     let locus = |geometry_record_index| DesignDimensionLocus {
-        returned: crate::records::identity::Located {
+        returned: cadmpeg_f3d_native::records::identity::Located {
             value: geometry_record_index,
             offset: 0,
         },
@@ -339,8 +354,10 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
                 id,
                 companion_record_index: 99,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "277".to_owned(),
+                )
+                .unwrap(),
                 record_index,
                 frame_length: 0,
                 loci: loci.map(locus).to_vec(),
@@ -350,7 +367,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
                 owner_role_offset: 0,
                 state,
                 state_offset: 0,
-                next_class_tag: crate::records::references::DesignClassTag::try_from(
+                next_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                     "273".to_owned(),
                 )
                 .unwrap(),
@@ -406,7 +423,7 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
     use crate::design::sketches::{
         OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchOffsetPair,
     };
-    use crate::records::dimensions::{
+    use cadmpeg_f3d_native::records::dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
         DesignDimensionAnnotationOperand,
     };
@@ -425,8 +442,10 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
             companion_record_index: Some(15),
             governing_companion_record_index: 15,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
             record_index: 14,
             frame_length: 100,
             operands,
@@ -436,11 +455,11 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
             annotation_byte_offset: 81 + operand_bytes,
             governing_owner_record_index: 13,
             governing_owner_reference_offset: 82 + operand_bytes,
-            return_members: vec![crate::records::identity::Located {
+            return_members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: std::num::NonZeroU32::new(10).unwrap(),
                 offset: 97 + operand_bytes,
             }],
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "256".to_owned(),
             )
             .unwrap(),

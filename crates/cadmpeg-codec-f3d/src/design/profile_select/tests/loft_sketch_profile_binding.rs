@@ -7,10 +7,10 @@ use crate::design::revolutions::Revolution;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -23,10 +23,10 @@ fn binding_with_regions(
     operands: [u32; 3],
 ) -> (
     Vec<cadmpeg_ir::report::loss::LossNote>,
-    crate::records::topology::construction::DesignConstructionOperandGroup,
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     cadmpeg_ir::design::ids::SketchId,
     Option<PlanarProfileRef>,
-    Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
+    Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
 ) {
     let (archive, _, headers, entities) =
         crate::test_support::multiple_profiles::fixture_with_curve_region_operands(
@@ -38,35 +38,45 @@ fn binding_with_regions(
     let mut profile_group = group();
     profile_group.id = format!("{STREAM}:construction-group#9");
     profile_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
+            role,
+        );
     profile_group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 100,
             offset: 0,
         }])
         .unwrap();
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: format!("{STREAM}:placement#20"),
         scope_record_index: Some(7),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_172".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_172".to_owned(),
+        )
+        .unwrap(),
         visibility: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
         record_index: 20,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
     };
     let sketch_id = neutral_sketch_id(&placement);
     let sketch_entities: Vec<_> = [(11, 115, 9.0), (12, 116, 2.0)]
         .into_iter()
         .map(|(id, secondary, radius)| {
             crate::design::sketches::SketchEntity::new(
-                crate::ids::neutral_sketch_curve_id(&sketch_id, id, secondary),
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, id, secondary),
                 sketch_id.clone(),
                 SketchGeometry::circle(
                     cadmpeg_ir::math::Point2::new(0.0, 0.0),
@@ -126,16 +136,18 @@ fn binding_with_regions(
         angular_tolerance: 1.0e-9,
     };
     let scopes = [
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#7"),
             DesignScopePayload::Loft(None),
             7,
-        ),
-        DesignParameterScope::empty(
+        )
+        .unwrap(),
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#8"),
             DesignScopePayload::Revolve(None),
             8,
-        ),
+        )
+        .unwrap(),
     ];
     let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "operation": "new_body", "operation_offset": 1,
@@ -242,6 +254,6 @@ fn revolve_counted_members_select_the_inner_atomic_region() {
     };
     assert!(hole_boundaries.is_empty());
     assert!(!outer_boundary.is_empty());
-    let inner = crate::ids::neutral_sketch_curve_id(&sketch, 12, 116);
+    let inner = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, 12, 116);
     assert!(outer_boundary.iter().all(|use_| use_.entity == inner));
 }

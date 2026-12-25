@@ -16,10 +16,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::body_closures::stable_ref;
 use super::topology_cache::{endpoint_index, TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::boundary_vertices_for_faces;
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
-use crate::records::topology::face::{
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
+use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand,
 };
 

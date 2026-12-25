@@ -1,4 +1,4 @@
-use crate::records::feature::form_evidence::{
+use cadmpeg_f3d_native::records::feature::form_evidence::{
     DesignFormAvailability, DesignFormBinding, DesignFormMembership, DesignFormTarget,
 };
 
@@ -335,7 +335,7 @@ fn a_repeated_radial_source_over_live_edges_projects_only_pairs_with_an_inverse(
         assert!(
             charged
                 .message
-                .starts_with(&format!("{unresolved} radial symmetry pair(s)")),
+                .contains(&format!(".tsm: {unresolved} radial symmetry pair(s)")),
             "{}",
             charged.message
         );

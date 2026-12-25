@@ -6,25 +6,25 @@ use super::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignSweepConstruction;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignSweepScope,
-};
-use crate::records::topology::body_recipe::{
-    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft,
-};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
-};
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
     bounded_face_member, four_face_bounded_operand, operand_group_wire,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -41,11 +41,12 @@ fn group(members: &[u32]) -> DesignConstructionOperandGroup {
 }
 
 fn scope() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#42"),
         DesignFeatureKind::Extrude,
         42,
     )
+    .unwrap()
 }
 
 fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOperand {
@@ -156,7 +157,7 @@ fn edge(record: u32) -> DesignEdgeOperand {
 }
 
 fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#42"),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
             construction: construction.then(|| DesignSweepConstruction {
@@ -173,6 +174,7 @@ fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
         })),
         42,
     )
+    .unwrap()
 }
 
 fn section(stream: &str, member: u32) -> DesignConstructionOperandGroup {

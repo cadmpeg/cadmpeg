@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
 fn pair(stream: &str, ordinal: u32, suffix: u64, body: &str) -> DesignBodyBinding {
     let offset = 20 + u64::from(ordinal) * 100;
@@ -200,11 +200,12 @@ fn copied_from(
     .unwrap();
     let id = PASTE.replace(DESIGN, stream);
     let records = Records {
-        design_parameter_scopes: vec![DesignParameterScope::empty(
+        design_parameter_scopes: vec![DesignParameterScope::try_empty(
             &id,
             DesignScopePayload::CopyPasteBodies(Some(copies)),
             10,
-        )],
+        )
+        .unwrap()],
         design_body_bindings: bindings,
         ..Records::default()
     };

@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_combine_tools, tool_occurrence_losses};
-use crate::history_records::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
-use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::feature::combine::{
     BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::RecordedValue;
-use crate::records::recipes::{
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
     ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
 };
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignComponentBody, DesignOperandOwner,
 };
 use cadmpeg_ir::report::loss::LossNote;
@@ -125,11 +125,12 @@ fn recipe(record: u32, design_id: &str, selector: u32) -> ConstructionRecipe {
 }
 
 fn combine() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Combine,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -272,7 +273,7 @@ fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
 }
 
 fn in_part(id: &str) -> String {
-    crate::ids::qualify(id, "part").expect("a scoped identity")
+    cadmpeg_f3d_native::ids::qualify(id, "part").expect("a scoped identity")
 }
 
 fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipeOperand; 2] {
