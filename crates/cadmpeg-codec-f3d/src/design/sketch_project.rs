@@ -14,15 +14,15 @@ use crate::design::sketches::{
     SpatialSketchEntity, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{spatial_points_close, spatial_relation};
-use crate::ids::native_stream;
-use crate::records::{
+use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::{
     sketch_geometry::{
         SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
     },
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
-use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -112,7 +112,7 @@ pub(crate) fn retain_construction(
 }
 
 fn distinct_return_member_indices(
-    members: &[crate::records::sketch_relations::SketchRelationReturnMember],
+    members: &[cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember],
 ) -> bool {
     let mut seen = HashSet::new();
     for member in members {
@@ -179,9 +179,11 @@ fn text_frame_curve_records<'a>(
     }
     let mut frame_curves = HashSet::new();
     for relation in relations {
-        let Some(crate::records::sketch_relations::SketchPatternDefinition::TextFrame {
-            text_reference,
-        }) = relation.definition.pattern()
+        let Some(
+            cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition::TextFrame {
+                text_reference,
+            },
+        ) = relation.definition.pattern()
         else {
             continue;
         };
@@ -489,8 +491,15 @@ pub(crate) fn project_planar_sketches(
         entities.push(
             SketchEntity::new(
                 tag.map_or_else(
-                    || crate::ids::neutral_sketch_record_id(&sketch, point.record_index),
-                    |persistent_id| crate::ids::neutral_sketch_point_id(&sketch, persistent_id),
+                    || {
+                        cadmpeg_f3d_native::ids::neutral_sketch_record_id(
+                            &sketch,
+                            point.record_index,
+                        )
+                    },
+                    |persistent_id| {
+                        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, persistent_id)
+                    },
                 ),
                 sketch,
                 geometry,
@@ -547,8 +556,15 @@ pub(crate) fn project_planar_sketches(
         entities.push(
             SketchEntity::new(
                 text.persistent_id.map_or_else(
-                    || crate::ids::neutral_sketch_record_id(&sketch, text.record_index),
-                    |persistent_id| crate::ids::neutral_sketch_text_id(&sketch, persistent_id),
+                    || {
+                        cadmpeg_f3d_native::ids::neutral_sketch_record_id(
+                            &sketch,
+                            text.record_index,
+                        )
+                    },
+                    |persistent_id| {
+                        cadmpeg_f3d_native::ids::neutral_sketch_text_id(&sketch, persistent_id)
+                    },
                 ),
                 sketch,
                 geometry,
@@ -573,7 +589,8 @@ pub(crate) fn close_profiles(
     cadmpeg_core::CodecError,
 > {
     let mut unprofiled = Vec::new();
-    let mut members = crate::history_records::fast_map::FastMap::<_, Vec<_>>::default();
+    let mut members =
+        cadmpeg_f3d_native::history_records::fast_map::FastMap::<_, Vec<_>>::default();
     for entity in entities {
         members.entry(&entity.sketch).or_default().push(entity);
     }
@@ -639,8 +656,10 @@ pub(crate) fn project_spatial_sketch_design(
         // interleaved first run orders its members by nothing a reader can use.
         let members = relation.return_members();
         if crate::design::relation_kinds::unknown_constraint_bits(relation.definition.state()) != 0
-            || crate::records::sketch_relations::constraint_kinds_iter(relation.definition.state())
-                .ne([SketchConstraintKind::SplineGroup])
+            || cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_iter(
+                relation.definition.state(),
+            )
+            .ne([SketchConstraintKind::SplineGroup])
             || members.len() < 2
             || !distinct_return_member_indices(members)
         {
@@ -852,9 +871,17 @@ pub(crate) fn project_spatial_sketch_design(
         entities.push(
             SpatialSketchEntity::new(
                 tag.map_or_else(
-                    || crate::ids::neutral_spatial_sketch_record_id(&sketch, point.record_index),
+                    || {
+                        cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(
+                            &sketch,
+                            point.record_index,
+                        )
+                    },
                     |persistent_id| {
-                        crate::ids::neutral_spatial_sketch_point_id(&sketch, persistent_id)
+                        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(
+                            &sketch,
+                            persistent_id,
+                        )
                     },
                 ),
                 sketch,
@@ -875,8 +902,10 @@ pub(crate) fn project_spatial_sketch_design(
             continue;
         };
         let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
-        let entity_id =
-            crate::ids::neutral_spatial_sketch_surface_id(&sketch, surface.persistent_id.get());
+        let entity_id = cadmpeg_f3d_native::ids::neutral_spatial_sketch_surface_id(
+            &sketch,
+            surface.persistent_id.get(),
+        );
         let u_knots = surface
             .geometry
             .u_knots
@@ -900,8 +929,8 @@ pub(crate) fn project_spatial_sketch_design(
             control_points.push(points);
         }
         let stream = scope
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(crate::ids::decode_identity_key_component)
+            .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
+            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
             .unwrap_or_else(|| scope.to_owned());
         let record =
             crate::design::decode::record::DesignRecord::entity(&stream, surface.record_index);
@@ -1179,7 +1208,10 @@ pub(crate) fn project_spatial_sketch_constraints(
             let sketch = sketch.clone();
             let native_ref = relation.id.clone();
             Some(SpatialSketchConstraint {
-                id: crate::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index),
+                id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                    &relation.id,
+                    relation.record_index,
+                ),
                 sketch,
                 definition,
                 driving: None,

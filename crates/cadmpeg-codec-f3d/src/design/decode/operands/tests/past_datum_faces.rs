@@ -5,7 +5,7 @@
 use cadmpeg_core::serde_erase::json;
 
 use crate::brep::Brep;
-use crate::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 
 const ORIGINAL: &str = "f3d:brep/a.smbh/brep:entity#4";
 const COPY: &str = "f3d:brep/b.smbh/brep:entity#9";

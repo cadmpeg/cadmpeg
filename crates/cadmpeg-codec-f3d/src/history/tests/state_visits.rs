@@ -4,8 +4,8 @@
 use cadmpeg_asm::kernel_header::RefWidth;
 
 use crate::history::binding_histories::{visit_state_groups_oldest_first, BindingHistories};
-use crate::history_records::AsmHistory;
 use crate::test_support::history_stream::DesignScale;
+use cadmpeg_f3d_native::history_records::AsmHistory;
 
 const SCALE: DesignScale = DesignScale {
     states: 3,

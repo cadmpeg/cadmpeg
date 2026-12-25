@@ -9,12 +9,12 @@ use crate::history::face_operand_history::bind_historical_recipe_reference_candi
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::selection::bind_extrude_selection_history;
 use crate::history::vertex_recipes::common_vertex;
-use crate::history_records::AsmHistory;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
     AsmHistoricalTopology,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 #[test]
 fn extrude_history_identity_resolves_only_in_context_component_breps() {
@@ -25,7 +25,7 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
             AsmHistoricalEntityKind::Loop => topology.loops.push(42),
             _ => panic!("test history kind"),
         }
-        let id = crate::ids::native_scoped_id(
+        let id = cadmpeg_f3d_native::ids::native_scoped_id(
             &format!("Asset/Breps.BlobParts/{blob}"),
             "asm-history",
             0,
@@ -60,8 +60,8 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
 
     let design_stream = "Asset/Design1/BulkStream.dat";
     let naming_spaces = vec![
-        crate::records::recipes::DesignComponentNamingSpace {
-            id: crate::ids::native_design_component_naming_space_id(design_stream, 0),
+        cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
+            id: cadmpeg_f3d_native::ids::native_design_component_naming_space_id(design_stream, 0),
             byte_offset: 0,
             component_record_index: 10,
             context_uuid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
@@ -73,8 +73,11 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
             name_offset: None,
             body_context: None,
         },
-        crate::records::recipes::DesignComponentNamingSpace {
-            id: crate::ids::native_design_component_naming_space_id(design_stream, 100),
+        cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
+            id: cadmpeg_f3d_native::ids::native_design_component_naming_space_id(
+                design_stream,
+                100,
+            ),
             byte_offset: 100,
             component_record_index: 20,
             context_uuid: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
@@ -88,14 +91,14 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
         },
     ];
     let binding = |at, entity_suffix, blob_name: &str| {
-        crate::records::bodies::DesignBodyBinding::try_from(
-            crate::records::bodies::DesignBodyBindingWire {
+        cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
+            cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
                 component_owner: None,
                 component_owner_unresolved: false,
                 history_only: false,
                 selector_ordinal: false,
                 consumers: Vec::new(),
-                id: crate::ids::native_design_body_binding_id(design_stream, at),
+                id: cadmpeg_f3d_native::ids::native_design_body_binding_id(design_stream, at),
                 stream: design_stream.into(),
                 pair_count: 1,
                 pair_ordinal: 0,
@@ -119,23 +122,23 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
         history("BREP.b.smbh", 2, AsmHistoricalEntityKind::Loop),
     ];
     let mut members = vec![
-        crate::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
-                id: crate::ids::native_scoped_id(design_stream, "extrude-selection-member", 400),
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
+                id: cadmpeg_f3d_native::ids::native_scoped_id(design_stream, "extrude-selection-member", 400),
                 group_record_index: 1,
                 group_member_ordinal: 0,
                 record_index: 2,
                 byte_offset: 400,
-                class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned())
                     .unwrap(),
                 local_id: 42,
                 local_id_offset: 421,
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "11111111-2222-4333-8444-555555555555".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: 433,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb".to_owned(),
                 )
                 .unwrap(),
@@ -177,7 +180,7 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
         ..Default::default()
     };
     let tag = |entity_kind, entity_ref, selector, references: Vec<i64>| {
-        crate::history_records::AsmHistoricalPersistentSubentityTag {
+        cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
             entity_kind,
             entity_ref,
             selector,
@@ -195,7 +198,7 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
         tag(AsmHistoricalEntityKind::Edge, 20, 11, vec![301]),
     ]
     .into();
-    let mut reference = crate::records::dimensions::DesignRecipeReference {
+    let mut reference = cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         selector: 0x0100_0080,
         selector_offset: 0,
         token: "rim".into(),
@@ -226,16 +229,16 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
     assert_eq!(
         reference.candidate_faces,
         [
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(10))
+            cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(10))
                 .expect("identity grammar"),
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(11))
+            cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(11))
                 .expect("identity grammar"),
         ]
     );
     assert_eq!(
         reference.candidate_edges,
         [
-            cadmpeg_ir::ids::EdgeId::mint(crate::ids::brep_entity_id(20))
+            cadmpeg_ir::ids::EdgeId::mint(cadmpeg_f3d_native::ids::brep_entity_id(20))
                 .expect("identity grammar")
         ]
     );

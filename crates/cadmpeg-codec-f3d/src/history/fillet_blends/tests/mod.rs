@@ -2,13 +2,6 @@
 
 use super::{group_edges, transition_blends, Blend, Candidate, Found};
 use crate::design::edge_resolve::group_edges::Treatment;
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalCylinder, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane,
-    AsmHistoricalRelation, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::single_loop_faces;
@@ -16,6 +9,13 @@ use crate::test_support::history::{edge_sample, operand_group_wire};
 use crate::test_support::treatments::historical_slots;
 use crate::test_support::treatments::{self, Definition, EdgeSelection, FilletGroup, RadiusSpec};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalCylinder, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane,
+    AsmHistoricalRelation, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
@@ -483,26 +483,31 @@ fn three_mm() -> RadiusSpec {
 fn native() -> EdgeSelection {
     EdgeSelection::Native(GROUP_ID.into())
 }
-fn named_history(id: &str, output: AsmHistoricalTopology) -> crate::history_records::AsmHistory {
+fn named_history(
+    id: &str,
+    output: AsmHistoricalTopology,
+) -> cadmpeg_f3d_native::history_records::AsmHistory {
     history_between(id, input(z()), output)
 }
 fn history_between(
     id: &str,
     input: AsmHistoricalTopology,
     output: AsmHistoricalTopology,
-) -> crate::history_records::AsmHistory {
+) -> cadmpeg_f3d_native::history_records::AsmHistory {
     let state = |state_id: i64, topology: AsmHistoricalTopology, next_ref| {
         let versions = topology
             .faces
             .iter()
             .chain(&topology.edges)
-            .map(|&entity_ref| crate::history_records::AsmEntityVersion {
-                entity_ref,
-                record_ref: 1,
-            })
+            .map(
+                |&entity_ref| cadmpeg_f3d_native::history_records::AsmEntityVersion {
+                    entity_ref,
+                    record_ref: 1,
+                },
+            )
             .collect();
         (
-            crate::history_records::AsmDeltaState {
+            cadmpeg_f3d_native::history_records::AsmDeltaState {
                 id: format!("history:state#{state_id}"),
                 parent: "history".into(),
                 byte_offset: 0,
@@ -531,13 +536,13 @@ fn history_between(
     )
 }
 fn bind_unbound(
-    histories: &mut [crate::history_records::AsmHistory],
+    histories: &mut [cadmpeg_f3d_native::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
     bind_unbound_fillet(fillet(native(), three_mm()), histories)
 }
 fn bind_unbound_fillet(
     definition: Definition,
-    histories: &mut [crate::history_records::AsmHistory],
+    histories: &mut [cadmpeg_f3d_native::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
     let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
     let scope = scope(42);

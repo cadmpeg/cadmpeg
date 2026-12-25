@@ -12,14 +12,14 @@ use cadmpeg_ir::design::ids::FeatureId;
 use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
-use crate::ids::native_stream;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 #[derive(Clone)]
 pub(crate) struct Extrusion<'a> {
@@ -74,7 +74,7 @@ pub(crate) fn read<'a>(
     for scope in scopes {
         let stream = native_stream(&scope.id);
         let key = (
-            stream.unwrap_or(crate::ids::DEFAULT_STREAM),
+            stream.unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM),
             scope.record_index,
         );
         if scope.extrude_prologue().is_none() || !authored.contains_key(&key) {

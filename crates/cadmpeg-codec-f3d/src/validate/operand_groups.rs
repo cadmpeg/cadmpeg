@@ -3,9 +3,10 @@
 
 use super::assembly::body_recipe_reference_table_is_admitted;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
-use crate::{design, history, records};
+use crate::{design, history};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
@@ -21,11 +22,13 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let mut expected_edge_identity_operands = ctx.documents.bind(
         match ctx.ir.native.own(ctx.token) {
-            Some(namespace) => crate::native::load_edge_identity_operands_for_validate(
-                ctx.decode,
-                namespace,
-                ctx.ir.fragment,
-            )?,
+            Some(namespace) => {
+                cadmpeg_f3d_native::native::load_edge_identity_operands_for_validate(
+                    ctx.decode,
+                    namespace,
+                    ctx.ir.fragment,
+                )?
+            }
             None => Vec::new(),
         },
         |operand| &operand.id,
@@ -100,7 +103,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
     let mut expected_operands = match ctx.ir.native.own(ctx.token) {
-        Some(namespace) => crate::native::load_body_recipe_operands_for_validate(
+        Some(namespace) => cadmpeg_f3d_native::native::load_body_recipe_operands_for_validate(
             decode,
             namespace,
             ctx.ir.fragment,
@@ -156,7 +159,8 @@ pub(super) fn validate_body_recipe_operands<'a>(
             records::topology::body_recipe::DesignOperandOwner::ScopeReference {
                 scope_reference_ordinal,
             } => {
-                (scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+                (scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
                     || (!scope_reference_ordinal.is_multiple_of(2)
                         && scope.combine_operation().is_some_and(|operation| {
                             operation.target_record_index == operand.record_index()

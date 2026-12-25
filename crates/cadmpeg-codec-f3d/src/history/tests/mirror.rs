@@ -6,13 +6,13 @@ use crate::history::{
     selection::historical_mirror_face_operand_plane, selection::historical_mirror_plane,
     selection::historical_selection_identity_kind,
 };
-use crate::history_records::AsmDeltaState;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::AsmDeltaState;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 #[test]
 fn discard_projection_caches_retains_compact_mirror_plane_topology() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -89,12 +89,12 @@ fn discard_projection_caches_retains_compact_mirror_plane_topology() {
 
 #[test]
 fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    let operand: crate::records::topology::face::DesignFaceOperand =
+    let operand: cadmpeg_f3d_native::records::topology::face::DesignFaceOperand =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:design-face-operand#40",
             "scope_record_index": 42,
@@ -194,7 +194,7 @@ fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
 
 #[test]
 fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalPlane,
         AsmHistoricalRelation, AsmHistoricalTopology,
     };
@@ -297,9 +297,9 @@ fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
         )],
     );
     let candidate =
-        crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
             history_id: "history".into(),
-            historical: crate::records::topology::fillet::HistoricalBinding {
+            historical: cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
                 kind: AsmHistoricalEntityKind::Coedge,
                 entity_ref: 30,
                 state_ids: vec![1],

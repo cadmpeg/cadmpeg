@@ -12,13 +12,13 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::read::takes_body_tails;
 use crate::design_v11::records::{BodySlotIndex, IndexedHistoryBodySlots, Records};
 use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
-use crate::ids::native_stream;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(super) struct TailSlot {
     pub(super) slot: i64,
@@ -310,7 +310,7 @@ fn node_slot(
     let new_component = scope.combine_operation().is_some_and(|operation| {
         matches!(
             operation.destination,
-            crate::records::feature::combine::DesignCombineDestination::NewComponent { .. }
+            cadmpeg_f3d_native::records::feature::combine::DesignCombineDestination::NewComponent { .. }
         )
     });
     let entering = scope

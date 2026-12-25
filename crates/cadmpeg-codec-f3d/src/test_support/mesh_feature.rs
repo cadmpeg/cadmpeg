@@ -6,7 +6,7 @@ pub(crate) fn mesh_feature_fixture(
     id: &str,
     scope: u32,
     tessellations: &[Option<&str>],
-) -> crate::records::mesh::DesignMeshFeature {
+) -> cadmpeg_f3d_native::records::mesh::DesignMeshFeature {
     let record = |index: u32, offset: usize, length: usize| {
         cadmpeg_core::json!({
             "class_tag": "256", "record_index": index, "byte_offset": offset,

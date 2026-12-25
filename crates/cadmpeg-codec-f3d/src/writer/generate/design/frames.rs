@@ -5,8 +5,8 @@
 
 use cadmpeg_core::CodecError;
 
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::native_bytes::f64_bytes;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 #[derive(Default)]
 pub(in crate::writer::generate) struct DesignRecords {

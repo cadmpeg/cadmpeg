@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve edge-selection operands to stable edge identities.
 
-use crate::ids::{self, native_stream};
-use crate::records::{
+use cadmpeg_core::matching::{self, Matching};
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::{
     feature::{scope::DesignParameterScope, work_geometry::DesignEdgeTreatmentVertexOperand},
     topology::{
-        construction::DesignConstructionOperandGroup, edge_identity::DesignEdgeIdentityOperand,
-        edge_identity::DesignEdgeOperand, historical_context::DesignEdgeRecipeReferenceContext,
+        construction::DesignConstructionOperandGroup,
+        edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
+        historical_context::DesignEdgeRecipeReferenceContext,
     },
 };
-use cadmpeg_core::matching::{self, Matching};
 use std::collections::{BTreeSet, HashSet};
 
 pub(crate) mod group_edges;
@@ -56,7 +57,7 @@ fn surface_patch_edges(
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignEdgeOperand],
     identity_operands: &[DesignEdgeIdentityOperand],
-    face_boundaries: &[crate::records::topology::historical_context::AsmFaceBoundary],
+    face_boundaries: &[cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary],
     previous_state_id: Option<i64>,
 ) -> GroupEdges {
     let fallback = || {
@@ -189,8 +190,9 @@ fn edge_flange_updated_edges(
     let mut candidate_sets = Vec::new();
     let mut assumed = Vec::new();
     for (operand, selected) in members.iter().zip(named_member_edges(&members, named)) {
-        let discriminated =
-            crate::records::dimensions::stores_discriminator(&operand.recipe_references);
+        let discriminated = cadmpeg_f3d_native::records::dimensions::stores_discriminator(
+            &operand.recipe_references,
+        );
         let edge = match selected {
             Some(edge) if discriminated => edge,
             _ => {
@@ -378,7 +380,7 @@ pub(crate) struct EdgeTreatmentInputs<'a> {
     pub(crate) operands: &'a [DesignEdgeOperand],
     pub(crate) identity_operands: &'a [DesignEdgeIdentityOperand],
     pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
-    pub(crate) histories: &'a [crate::history_records::AsmHistory],
+    pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
     pub(crate) treatment_radius: Option<f64>,
 }
@@ -596,7 +598,7 @@ fn edge_group_with_transition_chain(
     previous_state_id: Option<i64>,
     (proof, members_override, assumptions, shared_transition): (
         EdgeGroupProof,
-        Option<&[crate::records::identity::Located<u32>]>,
+        Option<&[cadmpeg_f3d_native::records::identity::Located<u32>]>,
         &mut EdgeGroupAssumptions,
         Option<&mut bool>,
     ),
@@ -1161,7 +1163,8 @@ fn hem_edges(
     let Some(previous_state_id) = previous_state_id else {
         return selection;
     };
-    let [crate::records::identity::Located { value: member, .. }] = group.members() else {
+    let [cadmpeg_f3d_native::records::identity::Located { value: member, .. }] = group.members()
+    else {
         return selection;
     };
     let mut matching_operands = operands.iter().filter(|operand| {
@@ -1481,7 +1484,7 @@ pub(super) enum EdgeAssignmentCandidates {
 }
 
 pub(super) fn edge_group_assignment_candidates<'a>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     reference_edge_sets: impl IntoIterator<Item = &'a [i64]>,
 ) -> Option<EdgeAssignmentCandidates> {
     let mut reference_edge_sets = reference_edge_sets
@@ -1652,7 +1655,7 @@ pub(crate) struct ScopeTreatmentInputs<'a> {
     pub(crate) operands: &'a [DesignEdgeOperand],
     pub(crate) identity_operands: &'a [DesignEdgeIdentityOperand],
     pub(crate) vertex_operands: &'a [DesignEdgeTreatmentVertexOperand],
-    pub(crate) histories: &'a [crate::history_records::AsmHistory],
+    pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
     pub(crate) previous_state_id: Option<i64>,
 }
 
@@ -1955,7 +1958,7 @@ fn first_side_pair_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Opt
 }
 
 fn is_absent_reference_context(
-    context: &crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext,
+    context: &cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext,
 ) -> bool {
     context.result_faces.is_empty()
         && context.result_face_boundary_ids.is_empty()
@@ -2066,7 +2069,7 @@ fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i6
 }
 
 fn first_side_pair_changed_candidates(
-    contexts: &[&crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
+    contexts: &[&cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
     transition_deleted: &[i64],
 ) -> Option<Vec<i64>> {
     if transition_deleted.is_empty() {
@@ -2212,7 +2215,7 @@ fn unique_edge_assignment(candidate_sets: &[EdgeAssignmentCandidates]) -> Option
 }
 
 fn edge_assignment_candidates<'a>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     shared_edge_sets: impl IntoIterator<Item = &'a [i64]>,
 ) -> Option<Vec<i64>> {
     let slots = if !selector_contexts.is_empty()
@@ -2250,7 +2253,7 @@ fn scope_partition_edge_group_candidates<'a>(
     target: &DesignConstructionOperandGroup,
     groups: &'a [DesignConstructionOperandGroup],
     operands: &'a [DesignEdgeOperand],
-    target_members: &[crate::records::identity::Located<u32>],
+    target_members: &[cadmpeg_f3d_native::records::identity::Located<u32>],
 ) -> Option<Vec<i64>> {
     let stream = native_stream(&target.id)?;
     let mut scope_groups = Vec::new();
@@ -2410,7 +2413,8 @@ fn deleted_boundary_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Op
     for operand in operands {
         if operand.recipe_structure.is_none()
             || operand.recipe_references.is_empty()
-            || crate::records::dimensions::reference_lanes(&operand.recipe_references).len()
+            || cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
+                .len()
                 != operand.recipe_reference_contexts.len()
             || operand.recipe_reference_contexts.is_empty()
             || operand.deleted_boundary_edge_slots.is_empty()
@@ -2458,7 +2462,8 @@ fn contextual_deleted_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> 
     for operand in operands {
         if operand.recipe_structure.is_none()
             || operand.recipe_references.is_empty()
-            || crate::records::dimensions::reference_lanes(&operand.recipe_references).len()
+            || cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
+                .len()
                 != operand.recipe_reference_contexts.len()
             || operand.recipe_reference_contexts.is_empty()
         {
@@ -2568,7 +2573,8 @@ fn result_boundary_reference_edge_group_candidates(
         .two_bare_sides()
         .is_none()
         || operand.recipe_references.is_empty()
-        || crate::records::dimensions::reference_lanes(&operand.recipe_references).len()
+        || cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
+            .len()
             != operand.recipe_reference_contexts.len()
         || operand.recipe_reference_contexts.is_empty()
         || !operand.changed_boundary_edge_slots.is_empty()
@@ -2605,7 +2611,7 @@ fn result_boundary_reference_edge_group_candidates(
 
 fn changed_boundary_count_edge_group_candidates<'a>(
     members: impl IntoIterator<
-        Item = &'a [crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+        Item = &'a [cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     >,
 ) -> Option<Vec<i64>> {
     let mut member_count = 0;
@@ -2890,7 +2896,7 @@ pub(super) fn edge_operand_reference_edge_sets(
 }
 
 pub(crate) fn resolved_edge_candidate_intersection<'a, I>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     shared_edge_sets: I,
 ) -> Option<i64>
 where
@@ -2946,7 +2952,7 @@ where
 }
 
 pub(crate) fn unique_incidence_edge_shared_by_reference_faces<'a, I>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     reference_edge_sets: I,
 ) -> Option<i64>
 where
@@ -2988,7 +2994,7 @@ where
 }
 
 fn corroborated_common_triplet_intersection<'a>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     shared_edge_sets: &(impl Iterator<Item = &'a [i64]> + Clone),
 ) -> Option<i64> {
     let edge_pairs = selector_contexts.iter().flat_map(|selector| {
@@ -3002,7 +3008,7 @@ fn corroborated_common_triplet_intersection<'a>(
 }
 
 fn corroborated_cross_clause_triplet_intersection<'a>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     shared_edge_sets: &(impl Iterator<Item = &'a [i64]> + Clone),
 ) -> Option<i64> {
     let edge_pairs = selector_contexts
@@ -3079,7 +3085,7 @@ enum SelectorSlots {
 }
 
 fn corroborated_edge_intersection<'a>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     shared_edge_sets: &(impl Iterator<Item = &'a [i64]> + Clone),
     slots: SelectorSlots,
 ) -> Option<i64> {
@@ -3104,7 +3110,7 @@ fn corroborated_edge_intersection<'a>(
 }
 
 fn corroborated_edge_candidates<'a>(
-    selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
+    selector_contexts: &[cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     shared_edge_sets: impl IntoIterator<Item = &'a [i64]>,
     slots: SelectorSlots,
 ) -> Option<Vec<i64>> {
@@ -3140,7 +3146,7 @@ fn corroborated_edge_candidates<'a>(
 }
 
 fn selector_candidate_edges(
-    selector: &crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext,
+    selector: &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext,
     slots: SelectorSlots,
 ) -> &[i64] {
     match slots {

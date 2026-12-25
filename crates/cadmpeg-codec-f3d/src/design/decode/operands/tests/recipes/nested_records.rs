@@ -10,27 +10,27 @@ use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::face_resolve::resolved_face_group;
 use crate::design::face_resolve::resolved_historical_split_face_target_group;
 use crate::design::face_resolve::FaceSelection;
-use crate::ids::feature_input_topology_id;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::dimensions::DesignDimensionRecipeRecord;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::sketch_links::PersistentSubentityTag;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
-};
-use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
-use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceRecipeNode;
-use crate::records::topology::face::DesignFaceRecipeStructure;
 use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::ids::feature_input_topology_id;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionRecipeRecord;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrame;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::FaceId;
 
@@ -59,11 +59,13 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     }
     let next_at = header(&mut bytes, *b"306", 104);
     let scope = DesignParameterScope::try_new(
-        crate::records::feature::scope::DesignParameterScopeDraft {
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:Design/BulkStream.dat:scope#1".into(),
             byte_offset: 1000,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "301".to_owned(),
+            )
+            .unwrap(),
             record_index: 1,
             frame_length: 200,
             kind_offset: 1100,
@@ -75,18 +77,18 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             previous_history_state_id: None,
             previous_history_state_id_offset: None,
             reference_count_offset: 1080,
-            reference_members: crate::records::identity::ReferenceRun::from_columns(
+            reference_members: cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
                 vec![100],
                 vec![1085],
                 "reference_members",
             )
             .unwrap(),
-            payload: crate::records::feature::scope::DesignFeatureKind::Fillet
+            payload: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet
                 .try_into()
                 .unwrap(),
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -98,7 +100,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "306".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
     };
     let recipe = ConstructionRecipe {
@@ -107,7 +112,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         kind: ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 7,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 303,
             offset: recipe_record_at + 8,
         }),
@@ -138,7 +143,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut hole_scope = scope.clone();
     hole_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::Hole
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
                 .try_into()
                 .unwrap();
         })
@@ -146,9 +151,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut rpattern_scope = scope.clone();
     rpattern_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::RPattern
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RPattern
+                    .try_into()
+                    .unwrap();
         })
         .unwrap();
     bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
@@ -207,9 +213,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut work_point_scope = scope.clone();
     work_point_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::WorkPoint
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPoint
+                    .try_into()
+                    .unwrap();
         })
         .unwrap();
     let work_point_operand = parse_edge_operand(
@@ -229,7 +236,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut sweep_scope = scope.clone();
     sweep_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::Sweep
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep
                 .try_into()
                 .unwrap();
         })
@@ -301,7 +308,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let vertex_header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#200".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("369".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "369".to_owned(),
+        )
+        .unwrap(),
         record_index: 200,
     };
     let vertex_recipe = ConstructionRecipe {
@@ -310,7 +320,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         kind: ConstructionRecipeKind::Vertex,
         design: None,
         recipe_index: 9,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 303,
             offset: vertex_recipe_record_at + 8,
         }),
@@ -318,7 +328,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let parsed_vertex = parse_vertex_recipe(
         &vertex_bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&vertex_bytes),
-        crate::ids::native_stream(&scope.id).expect("scope stream"),
+        cadmpeg_f3d_native::ids::native_stream(&scope.id).expect("scope stream"),
         &vertex_header,
         std::slice::from_ref(&vertex_recipe),
     )
@@ -341,7 +351,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         vec![&[17][..], &[18, 19][..]]
     );
     let reference_context = |reference_ordinal, changed_reference_edge_slots| {
-        crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+        cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
             reference_ordinal,
             result_faces: Vec::new(),
             result_face_boundary_ids: Vec::new(),
@@ -405,11 +415,11 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     edge_operand.changed_boundary_edge_slots = vec![17, 18];
     edge_operand.deleted_boundary_edge_slots = vec![17, 18];
     edge_operand.treatment_radius_candidates = vec![
-        crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
             edge_slot: 17,
             radius: cadmpeg_ir::scalar::PositiveReal::new(3.0).expect("checked fixture value"),
         },
-        crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
             edge_slot: 18,
             radius: cadmpeg_ir::scalar::PositiveReal::new(3.0).expect("checked fixture value"),
         },
@@ -431,18 +441,18 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     );
     let mut chain_left = edge_operand.clone();
     chain_left.treatment_radius_candidates.push(
-        crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
             edge_slot: 19,
             radius: cadmpeg_ir::scalar::PositiveReal::new(3.0).expect("checked fixture value"),
         },
     );
     let mut chain_right = edge_operand.clone();
     chain_right.treatment_radius_candidates = vec![
-        crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
             edge_slot: 19,
             radius: cadmpeg_ir::scalar::PositiveReal::new(3.0).expect("checked fixture value"),
         },
-        crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
             edge_slot: 20,
             radius: cadmpeg_ir::scalar::PositiveReal::new(3.0).expect("checked fixture value"),
         },
@@ -487,15 +497,17 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut proven_operand = edge_operand.clone();
     proven_operand.resolved_edge_slot = Some(17);
     let recovered_group = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
             scope_record_index: 1,
             scope_reference_ordinal: 0,
             record_index: 90,
             byte_offset: 900,
-            class_tag: crate::records::references::DesignClassTag::try_from("288".to_owned())
-                .unwrap(),
-            members: vec![crate::records::identity::Located {
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "288".to_owned(),
+            )
+            .unwrap(),
+            members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: 100,
                 offset: 926,
             }],
@@ -503,7 +515,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
 
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
-                    trailing_records: vec![crate::records::identity::Located {
+                    trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
                         value: 91,
                         offset: 950,
                     }],
@@ -514,7 +526,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B),
             role_offset: 960,
 
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
@@ -537,10 +549,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             vec![100, 104]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
@@ -552,14 +566,15 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     draft.record_index = 104;
     draft.recipe_record_index = draft.record_index + 3;
     terminal_unresolved =
-        crate::records::topology::edge_identity::DesignEdgeOperand::try_new(draft).unwrap();
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand::try_new(draft)
+            .unwrap();
     terminal_unresolved.recipe_state_id = Some(8);
     terminal_unresolved.resolved_edge_slot = None;
     terminal_unresolved.changed_boundary_edge_slots.clear();
     terminal_unresolved.deleted_boundary_edge_slots.clear();
     terminal_unresolved.treatment_radius_candidates.clear();
     terminal_unresolved.recipe_selectors = vec![
-        crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
             selector: 0,
             clauses: vec![None, None],
             incidence_matching_edge_slots: vec![18, 19],
@@ -577,23 +592,23 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     assert!(matches!(terminal, GroupEdges::Unread), "{terminal:?}");
     let identity = |record_index, ordinal, edge| {
         DesignEdgeIdentityOperand::try_new(
-            crate::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
+            cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
                 id: format!("f3d:Design/BulkStream.dat:edge-identity#{record_index}"),
                 scope_record_index: 1,
                 group_record_index: 90,
                 group_member_ordinal: ordinal,
                 record_index,
                 byte_offset: u64::from(record_index),
-                class_tag: crate::records::references::DesignClassTag::try_from("297".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("297".to_owned())
                     .unwrap(),
-                layout: crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full,
+                layout: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout::Full,
                 local_id: u64::from(record_index),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: u64::from(record_index) + 42,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
                 )
                 .unwrap(),
@@ -650,10 +665,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             vec![100]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
@@ -718,7 +735,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         structured.sides[0].entries[0].topology_triplets[0]
             .incident
             .map(|incident| incident.side),
-        Some(crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Following)
+        Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Following)
     );
     assert_eq!(
         structured.sides[0].entries[0].topology_triplets[1]
@@ -740,7 +757,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         structured.sides[0].entries[0].topology_triplets[1]
             .incident
             .map(|incident| incident.side),
-        Some(crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding)
+        Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding)
     );
     assert_eq!(structured.sides[1].field_count(), 3);
     assert_eq!(structured.sides[1].header_value, 0);
@@ -885,7 +902,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         wrap[0].topology_triplets[0]
             .incident
             .map(|incident| incident.side),
-        Some(crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding)
+        Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding)
     );
     let common = crate::design::decode::operands::recipe_structure::edge_recipe_entries(&[
         1, 5, 1, 1, 1, 1, 1, 1,
@@ -1091,10 +1108,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             vec![100]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
@@ -1188,13 +1207,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         [FaceId::mint("f3d:brep:entity#50").expect("identity grammar")]
     );
     let mut local_recipe = recipe.clone();
-    local_recipe.record_index =
-        local_recipe
-            .record_index
-            .map(|index| crate::records::identity::RecordedValue {
-                value: -1335,
-                ..index
-            });
+    local_recipe.record_index = local_recipe.record_index.map(|index| {
+        cadmpeg_f3d_native::records::identity::RecordedValue {
+            value: -1335,
+            ..index
+        }
+    });
     bind_edge_operand_candidates(
         std::slice::from_mut(&mut edge_operand),
         std::slice::from_ref(&local_recipe),
@@ -1222,7 +1240,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         recipe_id: "recipe".into(),
         recipe_kind: ConstructionRecipeKind::Edge,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("423".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "423".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
         frame_length: 4,
         prefix_offset: 0,
@@ -1293,28 +1314,29 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut face_scope = scope;
     face_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::Extrude
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude
                 .try_into()
                 .unwrap();
         })
         .unwrap();
     let mut face_recipe = recipe;
     face_recipe.kind = ConstructionRecipeKind::BoundedFace;
-    face_recipe.design = Some(crate::records::recipes::ConstructionRecipeDesign {
-        id: crate::records::identity::RecordedValue {
-            value: "303".into(),
-            offset: 0,
+    face_recipe.design = Some(
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+            id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                value: "303".into(),
+                offset: 0,
+            },
+            selector: None,
         },
-        selector: None,
-    });
+    );
     face_recipe.byte_offset = u64_from_index(face_recipe_name_at);
-    face_recipe.record_index =
-        face_recipe
-            .record_index
-            .map(|index| crate::records::identity::RecordedValue {
-                offset: face_recipe_record_at + 8,
-                ..index
-            });
+    face_recipe.record_index = face_recipe.record_index.map(|index| {
+        cadmpeg_f3d_native::records::identity::RecordedValue {
+            offset: face_recipe_record_at + 8,
+            ..index
+        }
+    });
     let mut operand = parse_face_operand(
         &face_bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&face_bytes),
@@ -1437,13 +1459,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     header(&mut compact_bytes, *b"306", 104);
     let mut compact_recipe = face_recipe.clone();
     compact_recipe.byte_offset = u64_from_index(compact_name_at);
-    compact_recipe.record_index =
-        compact_recipe
-            .record_index
-            .map(|index| crate::records::identity::RecordedValue {
-                offset: compact_record_at + 8,
-                ..index
-            });
+    compact_recipe.record_index = compact_recipe.record_index.map(|index| {
+        cadmpeg_f3d_native::records::identity::RecordedValue {
+            offset: compact_record_at + 8,
+            ..index
+        }
+    });
     let compact = parse_face_operand(
         &compact_bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&compact_bytes),
@@ -1573,22 +1594,22 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     direct_face.alternate_selector_candidate_faces.clear();
     direct_face.resolved_face_slots.clear();
     let group = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
             scope_record_index: face_scope.record_index,
             scope_reference_ordinal: 0,
             record_index: 90,
             byte_offset: 900,
-            class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("306".to_owned())
                 .unwrap(),
-            members: vec![crate::records::identity::Located {
+            members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: operand.record_index(),
                 offset: 924,
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
-                    trailing_records: vec![crate::records::identity::Located {
+                    trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
                         value: 91,
                         offset: 935,
                     }],
@@ -1598,12 +1619,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             .unwrap(),
             operand_role: DesignConstructionOperandRole::ExtrudeFaces {
                 encoding:
-                    crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
+                    cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
                 usage: DesignExtrudeFaceRole::Termination,
             },
             role_offset: 946,
 
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
@@ -1758,9 +1779,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut split_scope = face_scope.clone();
     split_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::SplitFace
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+                    .try_into()
+                    .unwrap();
             draft.previous_history_state_id = Some(49);
             draft.layout_fixture_tail();
         })
@@ -1773,18 +1795,22 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             vec![operand.record_index(), operand.record_index() + 1]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
     let mut split_selected = operand.clone();
-    split_selected.group = Some(crate::records::topology::body_recipe::DesignOperandGroup {
-        group_record_index: split_group.record_index,
-        group_member_ordinal: 0,
-    });
+    split_selected.group = Some(
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
+            group_record_index: split_group.record_index,
+            group_member_ordinal: 0,
+        },
+    );
     split_selected.resolved_face_slots = vec![50];
     for node in &mut split_selected.recipe_nodes {
         node.recipe_structure = Some(split_structure.clone());
@@ -1793,7 +1819,8 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut draft = split_context.into_draft();
     draft.record_index += 1;
     draft.recipe_record_index = draft.record_index + 3;
-    split_context = crate::records::topology::face::DesignFaceOperand::try_new(draft).unwrap();
+    split_context =
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperand::try_new(draft).unwrap();
     if let Some(group) = &mut split_context.group {
         group.group_member_ordinal = 1;
     }
