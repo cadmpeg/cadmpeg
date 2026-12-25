@@ -182,7 +182,7 @@ impl Vector3 {
 
     #[cold]
     #[inline(never)]
-    fn exact_dot(self, other: Vector3) -> f64 {
+    pub(super) fn exact_dot(self, other: Vector3) -> f64 {
         sum::finite_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
             .map_or_else(|plain| plain, FiniteReal::get)
     }
@@ -209,11 +209,39 @@ impl Vector3 {
     /// non-finite or the length is within [`f64::EPSILON`] of zero.
     #[must_use]
     pub fn unit(self) -> Option<Vector3> {
-        let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
-        if largest <= 2.0 * f64::EPSILON && self.norm() <= f64::EPSILON {
+        if !self.is_finite() {
             return None;
         }
-        crate::units::FiniteVector3::new(self)?.unit_nonzero()
+        let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        // `sqrt(3) * 0.5 * ε < ε`, so no vector with `largest <= 0.5ε` passes.
+        if largest <= 0.5 * f64::EPSILON {
+            return None;
+        }
+        let exponent = power_of_two_bound(largest)?;
+        let cx = power_of_two_product(self.x, -exponent);
+        let cy = power_of_two_product(self.y, -exponent);
+        let cz = power_of_two_product(self.z, -exponent);
+        let length = Vector3::new(cx, cy, cz).norm();
+        if largest <= 2.0 * f64::EPSILON && power_of_two_product(length, exponent) <= f64::EPSILON {
+            return None;
+        }
+        let component = |value: f64, chart: f64| {
+            if chart.abs() < f64::MIN_POSITIVE {
+                if let (Some(value), Some(len)) = (
+                    crate::scalar::NonZeroReal::new(value),
+                    crate::scalar::NonZeroReal::new(length),
+                ) {
+                    return sum::ScaledValue::of_nonzero(value)
+                        .quotient_shifted_product(sum::ScaledValue::of_nonzero(len), -exponent);
+                }
+            }
+            chart / length
+        };
+        Some(Vector3::new(
+            component(self.x, cx),
+            component(self.y, cy),
+            component(self.z, cz),
+        ))
     }
 }
 
@@ -592,5 +620,51 @@ pub fn reflected_knots(knots: &[f64], [start, end]: [f64; 2]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod h15c_tests {
+    use super::Vector3;
+
+    #[test]
+    fn vector3_unit_single_norm_matches_reference_near_epsilon() {
+        let eps = f64::EPSILON;
+        let samples = [
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.5 * eps, 0.0, 0.0),
+            Vector3::new(0.5 * eps, 0.5 * eps, 0.5 * eps),
+            Vector3::new(0.6 * eps, 0.6 * eps, 0.6 * eps),
+            Vector3::new(eps, 0.0, 0.0),
+            Vector3::new(eps.next_up(), 0.0, 0.0),
+            Vector3::new(1.5 * eps, -0.8 * eps, 0.2 * eps),
+            Vector3::new(2.0 * eps, 0.0, 0.0),
+            Vector3::new(2.0 * eps.next_up(), 0.0, 0.0),
+            Vector3::new(f64::MIN_POSITIVE, 0.0, 0.0),
+            Vector3::new(f64::from_bits(1), 0.0, 0.0),
+            Vector3::new(1.0e200, -1.0e200, 1.0e200),
+            Vector3::new(3.0, -4.0, 12.0),
+            Vector3::new(f64::NAN, 1.0, 0.0),
+            Vector3::new(f64::INFINITY, 1.0, 0.0),
+        ];
+        for v in samples {
+            let reference = if v.is_finite() {
+                let largest = v.x.abs().max(v.y.abs()).max(v.z.abs());
+                if largest <= 2.0 * eps && v.norm() <= eps {
+                    None
+                } else {
+                    crate::units::FiniteVector3::new(v)
+                        .and_then(crate::units::FiniteVector3::unit_nonzero)
+                }
+            } else {
+                None
+            };
+            let got = v.unit();
+            assert_eq!(
+                got.map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]),
+                reference.map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]),
+                "Vector3::unit mismatch for {v:?}"
+            );
+        }
+    }
+}
 
 mod identity_rewrite;
