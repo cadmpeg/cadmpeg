@@ -395,6 +395,21 @@ fn a_cap_in_an_inclined_plane_does_not_support_an_end() {
     }
 }
 
+/// f3d.md §3.1: a one-sided Extrude travels to a parallel target plane for both
+/// values of the direction reversal, also to one behind its start plane.
+#[test]
+fn a_cap_behind_the_start_supports_an_end() {
+    let one = || (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
+    for [behind, other] in [[-20.0, 5.0], [-20.0, -5.0]] {
+        let own_cap = limit(one(), [behind, other, behind], &[], None);
+        assert_limit(&own_cap, OWN);
+        let bound_cap = limit(one(), [other, behind, behind], &[], None);
+        assert_limit(&bound_cap, BOUND);
+    }
+    let offset = (TravelStart::Offset(3.0), TravelSides::One(to_face(0.0)));
+    assert_limit(&limit(offset, [0.0, 20.0, 0.0], &[], None), OWN);
+}
+
 #[test]
 fn a_cap_at_the_start_does_not_support_an_end() {
     let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
