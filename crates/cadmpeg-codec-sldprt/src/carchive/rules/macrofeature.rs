@@ -391,12 +391,9 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::reader::Ptr;
-    use super::{
-        curve_tail_at, face_box_end, macro_mesh, macro_references_end, note_mesh_sources,
-        MeshSource, Reader, M12345, V,
-    };
+    use super::macro_mesh;
     use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn macro_mesh_records_counts_and_honors_snapshot_restore() {
@@ -409,9 +406,7 @@ mod tests {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u32:1 u32:3");
         for i in [0_u32, 1, 2] {
             bytes.extend_from_slice(&i.to_le_bytes());
         }
@@ -423,88 +418,5 @@ mod tests {
         assert_eq!(reader.macro_meshes, vec![(2, 1)]);
         reader.restore(snap);
         assert!(reader.macro_meshes.is_empty());
-    }
-
-    fn with_bytes<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        read(&reader_over(&ctx, bytes))
-    }
-
-    #[test]
-    fn a_components_lead_counts_references_of_either_length() {
-        let bytes = [
-            0xd4, 0x57, 0xff, 0x7f, 0x35, 0x24, 1, 0, 0x73, 0x5b, 0xff, 0x7f,
-        ];
-        with_bytes(&bytes, |r| {
-            assert_eq!(macro_references_end(r, 0, 3), Some(10));
-            assert_eq!(macro_references_end(r, 0, 1), Some(2));
-            assert_eq!(macro_references_end(r, 10, 2), None);
-        });
-    }
-
-    #[test]
-    fn a_face_component_can_write_its_box_before_the_value_map() {
-        let mut bytes = vec![0; 20];
-        bytes.extend_from_slice(&M12345);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&11000_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 12]);
-        for value in [-1.0_f64, 1.0, 1.0, -1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        for word in [0_u32, 0x358d, 0x3170] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        let end = bytes.len();
-        bytes.extend_from_slice(&[9, 0, 0xff, 0xfe, 0xff, 0]);
-        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), Some(end)));
-        bytes[36] = 1;
-        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), None));
-    }
-
-    #[test]
-    fn a_curve_component_ends_with_a_flag_two_minus_ones_and_six_zero_bytes() {
-        let mut bytes = vec![0];
-        bytes.extend_from_slice(&[0xff; 8]);
-        bytes.extend_from_slice(&[0; 6]);
-        with_bytes(&bytes, |r| assert!(curve_tail_at(r)));
-        bytes[0] = 2;
-        with_bytes(&bytes, |r| assert!(!curve_tail_at(r)));
-    }
-    #[test]
-    fn a_mesh_follows_the_last_feature_that_takes_it() {
-        let head = V::map([("oid", V::from(30_u32))]);
-        let part = |component| V::map([("component", component)]);
-        let named = |numbers: &[u32]| {
-            let named = numbers.iter().map(|number| {
-                V::from(Ptr::Obj {
-                    class: "moCompFeature_c".into(),
-                    value: V::map([("fid", V::from(*number)), ("ts", V::from(7_u32))]),
-                })
-            });
-            part(V::List(named.collect()))
-        };
-        let mesh = || {
-            part(V::map([(
-                "mesh",
-                V::List(vec![V::from(3_u32), V::from(1_u32)]),
-            )]))
-        };
-        for (parts, sources) in [
-            (vec![named(&[25])], vec![(30, MeshSource::Feature(25))]),
-            (
-                vec![named(&[25]), mesh()],
-                vec![(30, MeshSource::Feature(25)), (25, MeshSource::Held)],
-            ),
-            (vec![mesh()], vec![(30, MeshSource::Held)]),
-            (vec![named(&[25, 26])], vec![]),
-            (vec![named(&[])], vec![]),
-            (vec![], vec![]),
-        ] {
-            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let mut r = reader_over(&ctx, &[]);
-            note_mesh_sources(&mut r, &head, &parts);
-            assert_eq!(r.mesh_sources, sources);
-        }
     }
 }

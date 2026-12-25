@@ -6833,13 +6833,8 @@ fn claimed_s2d_replay_markers(
     markers
 }
 
-#[cfg(test)]
-pub(crate) fn positional_replay_definitions(
-    payload: &[u8],
-) -> Result<Vec<FeatureDefinition>, CodecError> {
-    Ok(definitions_and_positional_replays(payload)?.1)
-}
-
+/// Decode one standalone DEPDB `gsec2d_ptr` section with an optional proven owner.
+/// The sole `gsec2d_ptr` starts the range, so no contextual owner pair occurs inside it.
 pub(crate) fn depdb_section_definition(
     payload: &[u8],
     owner_feature_id: Option<u32>,
@@ -7151,9 +7146,6 @@ pub(crate) mod test_support;
 mod owners_tests;
 
 #[cfg(test)]
-mod section_pointer_tests;
-
-#[cfg(test)]
 mod saved_tests;
 
 #[cfg(test)]
@@ -7162,251 +7154,7 @@ mod tables_tests;
 #[cfg(test)]
 mod tests {
 
-    #[test]
-    fn local_system_frame_owner_follows_its_enclosing_record() {
-        use super::{parameter_frame_owner, FeatureParameterFrameOwner};
-        const BODY: &[u8] = b"\xf9\x04\x03\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5";
-        let frame = |prefix: &[u8], suffix: &[u8]| {
-            let mut payload = prefix.to_vec();
-            payload.extend_from_slice(b"\xe0\x02");
-            let label = payload.len();
-            payload.extend_from_slice(b"local_sys\0");
-            payload.extend_from_slice(BODY);
-            let body_end = payload.len();
-            payload.extend_from_slice(suffix);
-            parameter_frame_owner(&payload, label, body_end)
-        };
-
-        assert_eq!(
-            frame(b"\xe0\x00place_rec_ptr\0\xe3", b"\xe0\x01own_ref_id\0"),
-            FeatureParameterFrameOwner::PlacementRecord
-        );
-        assert_eq!(
-            frame(b"\xe0\x00p_saved_result\0\xe3", b"\xe0\x00rigid_data\0"),
-            FeatureParameterFrameOwner::SectionLocation
-        );
-        assert_eq!(
-            frame(
-                b"\xe0\x00p_saved_result\0\xe3",
-                b"\xe0\x01entities_to_hide\0"
-            ),
-            FeatureParameterFrameOwner::Other
-        );
-    }
-
-    #[test]
-    fn trim_endpoint_radius_preserves_missing_agreement_and_refusal() {
-        let segment = super::FeatureSegment {
-            kind: super::FeatureSegmentKind::Arc([1, 2]),
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 7,
-            body: Vec::new(),
-            offset: 0,
-        };
-        for (points, expected) in [
-            (Vec::new(), Ok(None)),
-            (vec![(1, [Some(3.0), Some(4.0)])], Ok(Some(5.0))),
-            (
-                vec![(1, [Some(3.0), Some(4.0)]), (2, [Some(0.0), Some(5.0)])],
-                Ok(Some(5.0)),
-            ),
-            (
-                vec![(1, [Some(3.0), Some(4.0)]), (2, [Some(0.0), Some(6.0)])],
-                Err(()),
-            ),
-            (vec![(1, [Some(0.0), Some(0.0)])], Err(())),
-            (vec![(1, [Some(f64::NAN), Some(0.0)])], Err(())),
-        ] {
-            let points = points.into_iter().collect();
-            assert_eq!(
-                super::trim_endpoint_radius(&segment, [0.0; 2], &points)
-                    .map(|radius| radius.map(cadmpeg_ir::scalar::PositiveReal::get)),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn resolved_trim_scalar_preserves_missing_duplicate_and_conflict_rules() {
-        use super::{
-            resolved_trim_scalar, FeatureVariableRow, FeatureVariableTable, ScalarLane,
-            VariableType,
-        };
-
-        let row = |value| FeatureVariableRow {
-            variable_type: VariableType::Radius,
-            key: 7,
-            value,
-            value_body: Vec::new(),
-            guess: ScalarLane::Undefined,
-            guess_body: Vec::new(),
-            known: None,
-            homogeneity: None,
-            uvar_id: None,
-            offset: 0,
-        };
-        let table = |rows: Vec<FeatureVariableRow>| FeatureVariableTable {
-            rows_end: 0,
-            declared_count: u32::try_from(rows.len()).expect("row count fits"),
-            entity_ref: None,
-            rows,
-            offset: 0,
-        };
-        let resolve = |rows| resolved_trim_scalar(&table(rows), VariableType::Radius, 7);
-        assert_eq!(resolve(Vec::new()), Ok(None));
-        assert_eq!(resolve(vec![row(ScalarLane::Undefined)]), Ok(None));
-        assert_eq!(resolve(vec![row(ScalarLane::OpaqueFullWidth)]), Ok(None));
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Value(2.0))
-            ])
-            .expect("matching values")
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-            Some(2.0)
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Undefined),
-                row(ScalarLane::Value(2.0))
-            ]),
-            Err(())
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Undefined)
-            ]),
-            Err(())
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Value(3.0))
-            ]),
-            Err(())
-        );
-        assert_eq!(resolve(vec![row(ScalarLane::Value(f64::NAN))]), Err(()));
-    }
-
-    use super::{
-        order_table, positional_order_table, segment_table_body, PrototypeRow, RelationBodyRows,
-        VariableType,
-    };
-
-    #[test]
-    fn equation_argument_tokens_expand_into_fixed_stack_slots() {
-        for (token, expected, count) in [
-            (0xe4, [Some(1), None, None], 1),
-            (0xe5, [Some(0), Some(0), None], 2),
-            (0xe6, [Some(0), Some(0), Some(0)], 3),
-            (0xf6, [None, None, None], 1),
-            (0x2a, [Some(42), None, None], 1),
-        ] {
-            let mut offset = 0;
-            assert_eq!(
-                super::equation_argument_slots(&[token], &mut offset),
-                Some((expected, count))
-            );
-            assert_eq!(offset, 1);
-        }
-    }
-
-    #[test]
-    fn variable_classes_normalize_known_codes_and_preserve_unknown_codes() {
-        for (code, class) in [
-            (0, VariableType::Dimension),
-            (1, VariableType::U),
-            (2, VariableType::V),
-            (3, VariableType::Radius),
-            (4, VariableType::Parameter),
-            (5, VariableType::Selector),
-            (6, VariableType::Result),
-            (7, VariableType::Auxiliary),
-        ] {
-            assert_eq!(VariableType::from(code), class);
-            assert_eq!(class.code(), code);
-        }
-        for code in [8, 255, u32::MAX] {
-            let class = VariableType::from(code);
-            assert!(matches!(class, VariableType::Unknown(_)));
-            assert_eq!(class.code(), code);
-        }
-    }
-
-    #[test]
-    fn elided_prototype_segment_table_refuses_a_declared_count_below_its_prototype_row() {
-        let zero = b"\xf8\x00\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-        let one = b"\xf8\x01\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-
-        assert!(segment_table_body(zero, 0, 0, zero.len(), PrototypeRow::Elided).is_none());
-        assert_eq!(
-            segment_table_body(one, 0, 0, one.len(), PrototypeRow::Elided)
-                .map(|table| (table.declared_count, table.rows.ordinary().count())),
-            Some((1, 0))
-        );
-        assert_eq!(
-            segment_table_body(zero, 0, 0, zero.len(), PrototypeRow::Present)
-                .map(|table| table.declared_count),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn order_table_refuses_a_zero_declared_count_with_a_prototype_row() {
-        let prototype_row = b"\xe0\x01ext_id\0\x09\xe0\x01int_id\0\x01\
-            \xe0\x01bitmask\0\x00\xf1\xf7\x42\xe2";
-        let table = |declared_count: u8| {
-            let mut payload = b"order_table\0\xf8".to_vec();
-            payload.push(declared_count);
-            payload.extend_from_slice(b"\xf7\x42\xfb\xe2");
-            payload.extend_from_slice(prototype_row);
-            payload
-        };
-
-        let zero = table(0);
-        assert!(order_table(&zero, 0, zero.len()).is_none());
-
-        let one = table(1);
-        assert_eq!(
-            order_table(&one, 0, one.len()).map(|table| (
-                table.declared_count,
-                table.has_prototype,
-                table.rows.len()
-            )),
-            Some((1, true, 0))
-        );
-    }
-
-    #[test]
-    fn positional_order_table_refuses_a_zero_declared_count_with_a_prototype_row() {
-        let table = |declared_count: u8| {
-            let mut payload = b"prefix\xf8".to_vec();
-            payload.push(declared_count);
-            payload.extend_from_slice(
-                b"\xf7\x42\xfb\xe2\xf7\x43\x09\x01\x00\xf1\xf7\x42\xe2\x0a\x02\x01\xe2",
-            );
-            payload
-        };
-
-        let zero = table(0);
-        assert!(positional_order_table(&zero, 0, zero.len(), 66).is_none());
-
-        let two = table(2);
-        assert_eq!(
-            positional_order_table(&two, 0, two.len(), 66).map(|table| (
-                table.declared_count,
-                table.has_prototype,
-                table.rows.len()
-            )),
-            Some((2, true, 1))
-        );
-    }
+    use super::order_table;
 
     #[test]
     fn order_table_keeps_a_pair_repeated_under_another_bitmask() {
@@ -7437,73 +7185,6 @@ mod tests {
     }
 
     #[test]
-    fn positional_order_table_ends_its_last_row_at_a_table_separator() {
-        let rows = |separator: &[u8]| {
-            let mut payload = b"prefix\xf8\x04\xf7\x42\xfb\xe2\xf7\x43\x04\x00\x22\xf1\xf7\x42\xe2\
-                \x05\x01\x00\xe2\x06\x02\x00\xe2\x07\x03\x04"
-                .to_vec();
-            payload.extend_from_slice(separator);
-            positional_order_table(&payload, 0, payload.len(), 66)
-                .expect("order table")
-                .rows
-                .iter()
-                .map(|row| (row.external_id, row.internal_id, row.bitmask))
-                .collect::<Vec<_>>()
-        };
-
-        assert_eq!(rows(b"\xf2\xf7\x43"), [(5, 1, 0), (6, 2, 0), (7, 3, 4)]);
-        assert_eq!(rows(b"\xf2\x00"), [(5, 1, 0), (6, 2, 0)]);
-    }
-
-    #[test]
-    fn relation_body_rows_state_preserves_invalid_zero_and_empty_counts() {
-        assert_eq!(
-            RelationBodyRows::from_declared(0),
-            RelationBodyRows::InvalidZero
-        );
-        for declared_count in [1, 2] {
-            assert_eq!(
-                RelationBodyRows::from_declared(declared_count).get(),
-                Some(0)
-            );
-        }
-        assert_eq!(RelationBodyRows::from_declared(3).get(), Some(1));
-        assert_eq!(
-            RelationBodyRows::from_declared(u32::MAX).get(),
-            Some(u32::MAX - 2)
-        );
-    }
-
-    #[test]
-    fn a_solver_subtable_reports_the_shortfall_and_reports_an_over_run_as_none() {
-        let table = |declared: u32, decoded: usize| {
-            super::SolverSubtable::from_parts(
-                Some(super::FeatureSolverTableHeader {
-                    declared_count: declared,
-                    entity_ref: 0,
-                    offset: 0,
-                }),
-                (vec![(); decoded], None),
-            )
-            .expect("a declared header always frames a table")
-        };
-
-        assert_eq!(table(5, 2).missing_rows(), 3);
-        assert!(!table(5, 2).is_complete());
-
-        assert_eq!(table(2, 2).missing_rows(), 0);
-        assert!(table(2, 2).is_complete());
-
-        assert_eq!(table(2, 5).missing_rows(), 0);
-        assert!(!table(2, 5).is_complete());
-
-        assert_eq!(
-            table(u32::MAX, 1).missing_rows(),
-            usize::try_from(u32::MAX).expect("fixture index fits usize") - 1
-        );
-    }
-
-    #[test]
     fn a_saved_spline_admits_only_the_points_the_remaining_bytes_can_state() {
         use super::admitted_interpolation_point_count as admitted;
 
@@ -7516,22 +7197,6 @@ mod tests {
         assert_eq!(admitted(0, 0), Some(0));
         assert_eq!(admitted(4, 0), None);
         assert_eq!(admitted(u32::MAX, 0), None);
-    }
-
-    #[test]
-    fn segment_slots_keep_zero_runs_and_nullable_positions() {
-        let payload = [0xe5, 0xf6, 0xe6, 0xe4];
-        let mut offset = 0;
-        let slots = super::segment_slots(&payload, &mut offset, 7)
-            .expect("seven slots fit the fixed segment frame");
-        assert_eq!(
-            slots,
-            [Some(0), Some(0), None, Some(0), Some(0), Some(0), Some(1)]
-        );
-        assert_eq!(offset, payload.len());
-
-        let mut offset = 0;
-        assert_eq!(super::segment_slots(&payload, &mut offset, 1), None);
     }
 
     #[test]

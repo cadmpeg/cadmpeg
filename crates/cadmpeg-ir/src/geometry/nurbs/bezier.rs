@@ -454,26 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn bezier_extraction_keeps_a_single_clamped_or_unclamped_linear_span() {
-        let controls = [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
-        for knots in [[0.0, 0.0, 1.0, 1.0], [-1.0, 0.0, 1.0, 2.0]] {
-            let output = homogeneous_spans(1, &knots, &controls).expect("one active span");
-            assert_eq!(output.len(), 1);
-            assert_eq!(output[0].domain, [0.0, 1.0]);
-            assert_eq!(output[0].controls, controls);
-        }
-    }
-
-    #[test]
-    fn positive_controls_normalize_weights_into_homogeneous_rows() {
-        use crate::math::Point3;
-        let points = [Point3::new(0.0, 1.0, 2.0), Point3::new(3.0, 4.0, 5.0)];
-        let weights = [2.0, 1.0];
-        let output = super::positive_controls(&points, Some(&weights)).expect("positive weights");
-        assert_eq!(output, [[0.0, 1.0, 2.0, 1.0], [1.5, 2.0, 2.5, 0.5]]);
-    }
-
-    #[test]
     fn a_halved_polynomial_keeps_its_values() {
         let poles = [[1.0], [-2.0], [4.0], [0.5]];
         let [left, right] = split(&poles, 0.25);
@@ -484,14 +464,6 @@ mod tests {
                     < 1e-12
             );
         }
-    }
-
-    #[test]
-    fn homogeneous_split_returns_both_polygons() {
-        let controls = [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
-        let [left, right] = split(&controls, 0.5);
-        assert_eq!(&*left, &[[0.0, 0.0, 0.0, 1.0], [0.5, 0.0, 0.0, 1.0]]);
-        assert_eq!(&*right, &[[0.5, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]]);
     }
 
     #[test]

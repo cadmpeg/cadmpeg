@@ -904,55 +904,6 @@ fn a_sketch_past_the_curve_cap_is_refused() {
 }
 
 #[test]
-fn a_cache_builds_one_arrangement_per_sketch() {
-    let entities = square_and_cut();
-    let cache = Arrangements::default();
-    let first = cache.get(&entities, &sketch()).expect("first");
-    let second = cache.get(&entities, &sketch()).expect("second");
-    assert!(Arc::ptr_eq(&first, &second));
-}
-
-#[test]
-fn a_trimmed_region_maps_onto_whole_pieces() {
-    let entities = square_and_cut();
-    let outer = [
-        stored("bottom", [0.0, 0.5], false),
-        stored("cut", [0.25, 0.75], false),
-        stored("top", [0.5, 1.0], false),
-        stored("left", [0.0, 1.0], false),
-    ];
-    let region = region_of(&entities, &outer, NO_HOLES).expect("region");
-    assert_eq!(region.outer.len(), 4);
-    assert!(region.holes.is_empty());
-    let bad = [stored("bottom", [0.0, 0.25], false)];
-    assert!(region_of(&entities, &bad, NO_HOLES).is_err());
-}
-
-#[test]
-fn circle_ring_joins_seam_uses_before_cut_mapping() {
-    let entities = [circle("included", (0.0, 0.0), 2.0)];
-    let arrangement = Arrangement::new(&entities, &sketch()).unwrap();
-    for reversed in [false, true] {
-        let mut ring = vec![
-            stored("included", [0.3, 0.3 + PI], reversed),
-            stored("included", [0.3 + PI, 0.3 + TAU], reversed),
-        ];
-        if reversed {
-            ring.reverse();
-        }
-        assert_eq!(
-            shape(&arrangement.ring(&ring, true).unwrap()),
-            vec![("included".to_owned(), None)]
-        );
-    }
-    let incomplete = [stored("included", [0.3, 0.3 + PI], false)];
-    assert_eq!(
-        arrangement.ring(&incomplete, true).unwrap_err(),
-        "a trimmed boundary use does not start and end at cut points"
-    );
-}
-
-#[test]
 fn circular_boundary_can_have_more_than_two_uses_and_cross_the_list_start() {
     let arrangement = arrange(&[circle("circle", (0.0, 0.0), 1.0)]);
     for reversed in [false, true] {

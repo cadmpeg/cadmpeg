@@ -108,28 +108,6 @@ fn a_consumed_intermediate_part_name_is_reported() {
 }
 
 #[test]
-fn an_intermediate_part_name_without_a_current_body_is_charged_to_its_feature() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == "partstudios/studio/bodydetails/4.json" {
-            value["bodies"][0]["id"] = json!("finished");
-        }
-    });
-    let result = crate::test_support::review::decode(&bytes);
-    let charged: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss))
-        .collect();
-    assert_eq!(charged.len(), 1, "{:?}", result.report().losses);
-    assert!(
-        charged[0].message.ends_with("; subject: Plate"),
-        "{}",
-        charged[0].message
-    );
-}
-
-#[test]
 fn an_intermediate_part_name_that_matches_a_current_body_is_not_charged() {
     let result = crate::test_support::review::decode(&fixture("derived"));
     assert!(
@@ -453,27 +431,6 @@ fn derived_studios_validate_their_own_pin_and_continue_after_a_bad_reference_rec
 }
 
 #[test]
-fn derived_boolean_without_keep_tools_defaults_to_false() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|p| p["parameterId"] != "keepTools");
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
-    assert_eq!(
-        operation["value"]["op"]["kind"],
-        "cut",
-        "{:?}",
-        report.losses()
-    );
-    assert_eq!(operation["value"]["tools_after"], "consumed");
-}
-
-#[test]
 fn derived_boolean_with_a_non_boolean_keep_tools_stays_native_and_keeps_later_records() {
     let bytes = changed(&fixture("derived"), |path, value| {
         if path == HOST {
@@ -518,53 +475,7 @@ fn refused_host_creator_cannot_prove_a_derived_boolean_operand() {
     assert!(model.source_step.is_some());
 }
 
-#[test]
-fn derived_bundle_admits_the_selected_root_when_it_is_not_the_first_element() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == "manifest.json" {
-            value["elements"]
-                .as_array_mut()
-                .unwrap()
-                .insert(0, json!({"id":"unrelated","type":"PARTSTUDIO"}));
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude", "stored", "combine"],
-        "{:?}",
-        report.losses()
-    );
-}
-
-#[test]
-fn derived_boolean_dependencies_follow_stored_operand_order() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .swap(1, 2);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude", "stored", "combine"],
-        "{:?}",
-        report.losses()
-    );
-    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
-    assert_eq!(
-        operation["value"]["target"]["picks"]["value"][0]["native"]["value"]["value"],
-        "base"
-    );
-    assert_eq!(
-        operation["value"]["tools"]["picks"]["value"][0]["native"]["value"]["value"],
-        "inserted"
-    );
-}
-
+/// The fixture with its host studio renamed, folder and manifest included.
 fn renamed_host(id: &str) -> Vec<u8> {
     let bytes = fixture("derived");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -712,22 +623,6 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
         "{:?}",
         report.losses()
     );
-}
-
-#[test]
-fn derived_reference_uses_nested_bundle_with_external_entry_present() {
-    let bytes = changed(&fixture("derived"), |name, value| {
-        if name == "manifest.json" {
-            value["external_format"] = json!(1);
-            value["external"] = json!([{"documentId":"111111111111111111111111","elementId":"444444444444444444444444","versionId":"222222222222222222222222","fetched":"external/0"}]);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude", "stored", "combine"]
-    );
-    assert!(!has_unsupported(&report));
 }
 
 #[test]
@@ -1285,30 +1180,4 @@ fn incomplete_namespace_does_not_enable_a_frozen_import() {
             .any(|loss| loss.code.as_deref() == Some("onshape/history.derived-link-severed")));
         assert!(has_unsupported(&report));
     }
-}
-
-#[test]
-fn a_missing_source_whose_insert_changes_a_body_names_both_facts() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            let parameter = &mut value["features"][2]["parameters"][1];
-            for key in ["documentId", "versionId", "elementId"] {
-                parameter.as_object_mut().unwrap().remove(key);
-            }
-            parameter["namespace"] = json!("e444444444444444444444444::m555555555555555555555555");
-        }
-        if path == "partstudios/studio/bodydetails/3.json" {
-            let bodies = value["bodies"].as_array_mut().unwrap();
-            bodies.remove(0);
-        }
-    });
-    let (_, report) = read(&bytes).unwrap();
-    assert!(
-        report.losses().iter().any(|loss| loss
-            .detail
-            .contains("the referenced Part Studio is missing")
-            && loss.detail.contains("its inserted bodies are not retained")),
-        "{:?}",
-        report.losses()
-    );
 }

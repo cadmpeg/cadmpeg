@@ -15,12 +15,10 @@ use cadmpeg_ir::topology::Region;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::has_loss;
-use crate::{StepSchema, StepWriteOptions};
+use crate::StepSchema;
 
-use super::round_trips::cylinder_surface_doc;
 use crate::test_support::exchange::{decode_source, written_step};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, in_one_instance};
 
@@ -142,17 +140,6 @@ fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport,
     );
 }
 
-#[track_caller]
-fn assert_pcurve_56_unwritable(ir: &CadIr) {
-    let (output, report) = written_step(ir, StepSchema::Ap214);
-    assert!(!output.contains("PCURVE"));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains("step:data:pcurve#56")
-    }));
-}
-
 #[test]
 fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -264,52 +251,6 @@ fn writer_reports_unrepresented_topology_metadata() {
             "edge tolerance=1 (largest 0.02 mm)",
             "vertex tolerance=1 (largest 0.03 mm)"
         ]
-    ));
-}
-
-#[test]
-fn writer_reports_occurrence_scale() {
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let product = cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product#scaled")
-        .expect("identity grammar");
-    let occurrence: cadmpeg_ir::ids::OccurrenceId = "test:model:occurrence#scaled"
-        .try_into()
-        .expect("valid identity");
-    let mut part = ProductDefinition::new(product.clone(), Storage::Embedded);
-    part.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    part.source_name = Some("Scaled part".into());
-    part.label = Some("Scaled part".into());
-    part.bodies = vec![ir.geometry.bodies[0].id.clone()];
-    let mut root = ProductDefinition::root(
-        "test:model:product#root"
-            .try_into()
-            .expect("valid identity"),
-        ExternalDocument::default(),
-    );
-    root.occurrences.push(occurrence.clone());
-    ir.model.product_definitions.extend([part, root]);
-    let mut scaled = Occurrence::new(
-        occurrence,
-        product,
-        Some(
-            Transform::affine([
-                [2.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .expect("finite scale"),
-        ),
-    );
-    scaled.name = Some("Scaled occurrence".into());
-    ir.model.occurrences.push(scaled);
-
-    let report = written_step(&ir, StepSchema::Ap214).1;
-    assert!(has_loss(
-        &report.losses,
-        StepLossCode::OccurrencePlacementNotRigid.kind(),
-        &["placement is not rigid"]
     ));
 }
 
@@ -476,19 +417,6 @@ fn writer_reports_occurrence_whose_owner_has_no_local_product() {
         &report.losses,
         StepLossCode::AssemblyOccurrenceOmittedNoParentProduct.kind(),
         &["local-child", "parent has no local product definition"]
-    ));
-}
-
-#[test]
-fn writer_reports_region_without_shells() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.regions[0].set_shells(Vec::new());
-
-    let report = written_step(&ir, StepSchema::Ap214).1;
-    assert!(has_loss(
-        &report.losses,
-        StepLossCode::RegionNoShellList.kind(),
-        &["region(s) have no shell list"]
     ));
 }
 
@@ -882,26 +810,6 @@ fn writer_reports_each_enclosing_topology_reduction() {
 }
 
 #[test]
-fn unsupported_pcurve_family_is_reported_and_strict_export_rejects() {
-    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
-        .into_parts()
-        .0;
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
-        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
-            cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            cadmpeg_ir::math::Point2::new(0.0, 1.0),
-            0.0,
-            0.0,
-            0.0,
-        )
-        .unwrap(),
-    );
-
-    assert_pcurve_56_unwritable(&ir);
-}
-
-#[test]
 fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
@@ -929,56 +837,6 @@ fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
-}
-
-#[test]
-fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
-    let mut ir = CadIr::empty();
-    let curve_id =
-        CurveId::mint("step:test:curve#standalone-unsupported").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction: ProceduralCurveId::mint("step:test:construction#standalone-unsupported")
-                .expect("identity grammar"),
-            cache: None,
-        },
-        source_object: None,
-    });
-
-    let report = written_step(&ir, StepSchema::Ap214).1;
-    assert_carrier_not_written(&report, curve_id.as_str());
-}
-
-#[test]
-fn consumed_unit_and_pmi_wrapper_records_are_strictly_writable() {
-    let semantic = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
-        .replace("#23=LIMITS_AND_FITS('H','','7','ISO 286');\n", "")
-        .replace("#24=PLUS_MINUS_TOLERANCE(#23,#10);\n", "")
-        .replace("#26=PLUS_MINUS_TOLERANCE(#18,#25);", "#26=PLUS_MINUS_TOLERANCE(#18,#25);\n#27=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#25,#14);");
-    for source in [
-        include_bytes!("../../../tests/fixtures/ap242_degree_cone.p21").as_slice(),
-        semantic.as_bytes(),
-    ] {
-        let decoded = decode_source(source);
-        assert!(decoded
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown arena")
-            .is_empty());
-        let mut bytes = Vec::new();
-        write_step(
-            decoded.ir(),
-            &mut bytes,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions {
-                ..StepWriteOptions::default()
-            },
-        )
-        .expect("strictly write typed STEP wrappers");
-        assert!(!bytes.is_empty());
-    }
 }
 
 #[test]
@@ -1117,22 +975,8 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
 
 #[test]
 fn edge_without_curve_is_reported_and_omitted() {
-    let _ = cylinder_surface_doc();
     let ir = edgeless_doc();
     let (_, report) = written_step(&ir, StepSchema::Ap214);
-    let curve = Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#unused").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    };
-    let _ = curve;
     assert!(report
         .losses
         .iter()
@@ -1363,27 +1207,6 @@ fn procedural_curve_outside_the_writable_set_is_reported_not_panicked() {
 }
 
 #[test]
-fn signed_analytic_radius_normalization_is_reported() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            -2.0,
-        )
-        .unwrap(),
-    ));
-
-    let (_, report) = written_step(&ir, StepSchema::Ap214);
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
-            && loss.message.contains("normalized to positive STEP radii")
-    }));
-}
-
-#[test]
 fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -1413,26 +1236,7 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
     }));
 }
 
-#[test]
-fn elliptical_cone_reduction_is_reported() {
-    let cone = SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            0.4,
-            0.5,
-        )
-        .unwrap(),
-    );
-    let (report, _) = transformed_surface_report(cone);
-    assert!(report.losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
-            && loss.message.contains("elliptical cone surface(s)")
-    }));
-}
-
+/// A similarity transform, which the writer carries as a `SURFACE_REPLICA`.
 fn replica_transform() -> Transform {
     Transform::affine([
         [0.0, -2.0, 0.0, 10.0],

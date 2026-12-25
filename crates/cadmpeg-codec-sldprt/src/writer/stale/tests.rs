@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
@@ -28,17 +29,18 @@ fn stale_current_state_marks_active_configuration() {
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.design.scopes.push(DesignScope {
-        definition: cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product-definition#one")
-            .unwrap(),
+        definition: mint::<cadmpeg_ir::ids::ProductDefinitionId>(
+            "test:model:product-definition#one",
+        ),
         roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         unproduced: BTreeSet::new(),
         current: vec![CurrentState {
-            at: Position::After(Member::Feature(
-                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#one").unwrap(),
-            )),
+            at: Position::After(Member::Feature(mint::<cadmpeg_ir::design::ids::FeatureId>(
+                "test:design:feature#one",
+            ))),
             bodies: Vec::new(),
             poses: BTreeMap::new(),
             status: EvaluationStatus::Stale,

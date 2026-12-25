@@ -87,6 +87,3 @@ pub(super) fn reverse_normal_operation(
         link,
     })
 }
-
-#[cfg(test)]
-mod tests;

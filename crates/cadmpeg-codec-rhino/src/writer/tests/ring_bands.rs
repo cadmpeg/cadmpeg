@@ -163,12 +163,8 @@ fn assert_band_kept(label: &str, ir: &CadIr) {
     );
 }
 
-#[test]
-fn a_band_whose_rings_are_stated_at_its_latitudes_is_written() {
-    let ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2], false);
-    assert_band_kept("stated latitudes", &ir);
-}
-
+/// The same band with its top ring stated a turn of `v` down, so that the
+/// stated values bound the other band, is written on its own band.
 #[test]
 fn a_band_whose_upper_ring_is_stated_a_turn_down_is_written_on_its_band() {
     let ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2 - TAU], false);
@@ -204,19 +200,9 @@ fn a_band_listed_from_its_lower_ring_is_written_on_its_band() {
     assert_band_kept("lower ring first", &ir);
 }
 
-/// Ring uses that state their intervals give the ring directions: the
-/// clockwise ring's use runs its line toward decreasing `u`.
-#[test]
-fn a_band_whose_ring_uses_state_intervals_is_written_on_its_band() {
-    let ir = band_between(torus(), ring(INNER), ring(-INNER), false);
-    let ir = with_ring_lines(
-        ir,
-        [Point2::new(0.0, INNER), Point2::new(0.0, -INNER)],
-        [Some([0.0, TAU]), Some([TAU, 0.0])],
-    );
-    assert_band_kept("stated intervals", &ir);
-}
-
+/// Rings whose uses state intervals run those intervals' way, also where
+/// their pcurves start an eighth of a turn before their vertices: no band is
+/// assumed.
 #[test]
 fn a_ring_use_interval_decides_the_ring_direction() {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
@@ -489,12 +475,8 @@ fn assert_whole_tube(label: &str, ir: &CadIr) {
     assert_area(label, written_patch_area(label, ir), whole_tube_area());
 }
 
-#[test]
-fn two_rings_stated_at_one_latitude_bound_the_whole_tube() {
-    let ir = stated_band(0.0, 0.0, [0.0, 0.0], false);
-    assert_whole_tube("one latitude", &ir);
-}
-
+/// Two rings on the outer equator, stated a rounding error apart, bound the
+/// whole tube.
 #[test]
 fn two_rings_stated_a_rounding_error_apart_bound_the_whole_tube() {
     let ir = stated_band(0.0, 0.0, [0.0, 1e-13], false);

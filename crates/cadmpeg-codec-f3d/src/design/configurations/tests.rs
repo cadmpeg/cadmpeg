@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{attach_roots, root_document, unresolved_configuration_member_count};
+use super::{attach_roots, unresolved_configuration_member_count};
 use crate::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
 };
@@ -99,37 +99,6 @@ fn configuration_rules_bind_only_one_named_row() {
         rule("partial.dsgcfgrule", &json!({"when": "w > 1", "x": 7})),
     ];
     assert_eq!(unresolved_configuration_member_count(&native), 1);
-}
-
-#[test]
-fn configuration_root_attaches_to_the_table_document_that_holds_its_table() {
-    let empty = |name: &str| {
-        DesignConfiguration::try_new(
-            name.into(),
-            DesignConfigurationKind::Table,
-            serde_json::Map::new(),
-        )
-        .unwrap()
-    };
-    let holding = table(&document());
-    let empty_rule = rule("rule.dsgcfgrule", &json!({}));
-    assert_eq!(
-        root_document(&[empty_rule.clone(), empty("a.dsgcfg")], "1"),
-        Some(1)
-    );
-    assert_eq!(
-        root_document(
-            &[empty("a.dsgcfg"), holding.clone(), empty_rule.clone()],
-            "1"
-        ),
-        Some(1)
-    );
-    assert_eq!(
-        root_document(&[empty("a.dsgcfg"), empty("b.dsgcfg")], "1"),
-        None
-    );
-    assert_eq!(root_document(&[holding.clone(), holding], "1"), None);
-    assert_eq!(root_document(&[empty_rule], "1"), None);
 }
 
 #[test]

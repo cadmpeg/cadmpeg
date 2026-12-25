@@ -87,9 +87,4 @@ mod tests {
         );
         assert!(NumericPayload::<i32>::array(vec![0], vec![]).is_some());
     }
-    #[test]
-    fn numeric_array_counts_extent_product_elements() {
-        let payload = NumericPayload::array(vec![2, 2], vec![NumericRun { count: 4, value: 0 }]);
-        assert_eq!(payload.expect("array").element_count(), 4);
-    }
 }

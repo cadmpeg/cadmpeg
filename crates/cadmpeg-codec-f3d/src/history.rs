@@ -639,24 +639,6 @@ pub(crate) fn walk_entity_versions(
 }
 
 #[cfg(test)]
-pub(crate) fn decode_record_archive(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &[AsmDeltaState],
-    bytes: &[u8],
-    width: RefWidth,
-) -> Result<Option<HistoricalRecordArchive>, cadmpeg_core::CodecError> {
-    let views = delta_state_views(states);
-    let Some(frames) = cadmpeg_asm::history::decode_record_archive(ctx, &views, bytes, width)?
-    else {
-        return Ok(None);
-    };
-    Ok(
-        cadmpeg_asm::history::historical_record_archive(&views, frames)
-            .map(|rows| rows.into_iter().collect()),
-    )
-}
-
-#[cfg(test)]
 fn historical_record_archive(
     states: &[AsmDeltaState],
     active_records: &[cadmpeg_asm::sab::Record],

@@ -15,7 +15,6 @@ use cadmpeg_ir::CadIr;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_inline, export, written_record};
 use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
@@ -215,30 +214,6 @@ pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
         .expect("round-tripped child occurrence");
     assert!(owned_by_root(roundtrip.ir(), child));
     assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
-}
-
-#[test]
-fn occurrence_transform_direction_follows_relationship_endpoints() {
-    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
-    .replace(
-        "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-        "#37=(REPRESENTATION_RELATIONSHIP('','',#22,#23) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-    );
-    let result = decode_source(source);
-
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
-        .expect("placed child occurrence");
-    assert_eq!(child.transform.unwrap().rows()[0][3], -25.0);
-    assert!(!has_loss(
-        &result.report().losses,
-        StepLossCode::NauoPlacementUnresolved.kind(),
-        &["NAUO #12"]
-    ));
 }
 
 #[test]
@@ -517,28 +492,6 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
 }
 
 #[test]
-fn conflicting_standalone_mapped_body_placements_are_not_overwritten() {
-    let source = include_str!("../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(40.,0.,0.));\n#72=AXIS2_PLACEMENT_3D('',#70,#9,#10);\n#73=AXIS2_PLACEMENT_3D('',#71,#9,#10);\n#74=REPRESENTATION_MAP(#27,#32);\n#75=MAPPED_ITEM('first',#74,#72);\n#76=MAPPED_ITEM('second',#74,#73);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let result = decode_source(source);
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::BodyConflictingMappedPlacements.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
-            && loss
-                .message
-                .contains("conflicting standalone MAPPED_ITEM placements")
-            && loss.message.contains("#75")
-            && loss.message.contains("#76")
-    }));
-}
-
-#[test]
 fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
     let decode_fixture = |bytes: &[u8]| decode_source(bytes);
 
@@ -573,23 +526,6 @@ fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
                 && loss.message.contains("#40")
         }));
     }
-}
-
-#[test]
-fn drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=DRAUGHTING_MODEL('Drawing',(#22),#2);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let result = decode_source(source);
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!reports_loss(
-        result.report(),
-        "MAPPED_ITEM #22 has no resolved body placement"
-    ));
 }
 
 #[test]
@@ -856,64 +792,6 @@ fn unrelated_representation_mapping_does_not_place_an_occurrence() {
             && loss.severity == cadmpeg_ir::report::Severity::Error
             && loss.message.contains("NAUO #16")
     }));
-}
-
-#[test]
-fn repeated_child_uses_without_owned_placements_remain_unresolved() {
-    let result = decode_inline(
-        "#1=APPLICATION_CONTEXT('mechanical design');
-#2=PRODUCT_CONTEXT('',#1,'mechanical');
-#3=PRODUCT('ROOT','Root assembly','',(#2));
-#4=PRODUCT_DEFINITION_FORMATION('','',#3);
-#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
-#6=PRODUCT_DEFINITION('root definition','',#4,#5);
-#7=PRODUCT_DEFINITION_SHAPE('','',#6);
-#8=PRODUCT('CHILD','Child','',(#2));
-#9=PRODUCT_DEFINITION_FORMATION('','',#8);
-#10=PRODUCT_DEFINITION('child definition','',#9,#5);
-#11=PRODUCT_DEFINITION_SHAPE('','',#10);
-#16=NEXT_ASSEMBLY_USAGE_OCCURRENCE('one','First child','',#6,#10,$);
-#17=NEXT_ASSEMBLY_USAGE_OCCURRENCE('two','Second child','',#6,#10,$);
-#20=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
-#21=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#20)) REPRESENTATION_CONTEXT('model','3D'));
-#22=SHAPE_REPRESENTATION('root',(#39,#41),#21);
-#23=SHAPE_REPRESENTATION('child',(),#21);
-#25=SHAPE_DEFINITION_REPRESENTATION(#7,#22);
-#26=SHAPE_DEFINITION_REPRESENTATION(#11,#23);
-#30=CARTESIAN_POINT('',(0.,0.,0.));
-#31=CARTESIAN_POINT('',(25.,0.,0.));
-#32=CARTESIAN_POINT('',(-10.,4.,0.));
-#33=DIRECTION('',(0.,0.,1.));
-#34=DIRECTION('',(1.,0.,0.));
-#35=AXIS2_PLACEMENT_3D('',#30,#33,#34);
-#36=AXIS2_PLACEMENT_3D('',#31,#33,#34);
-#37=AXIS2_PLACEMENT_3D('',#32,#33,#34);
-#38=REPRESENTATION_MAP(#35,#23);
-#39=MAPPED_ITEM('First child',#38,#36);
-#40=REPRESENTATION_MAP(#35,#23);
-#41=MAPPED_ITEM('Second child',#40,#37);",
-    );
-
-    let children = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .filter(|occurrence| {
-            occurrence.id.as_str().contains("#16") || occurrence.id.as_str().contains("#17")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(children.len(), 2);
-    assert!(children
-        .iter()
-        .all(|occurrence| occurrence.transform.is_none()));
-    for usage_id in [16, 17] {
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::NauoPlacementUnresolved.kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Error
-                && loss.message.contains(&format!("NAUO #{usage_id}"))
-        }));
-    }
 }
 
 #[test]

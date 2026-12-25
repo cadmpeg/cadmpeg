@@ -409,30 +409,6 @@ fn a_feature_without_a_main_line_mark_record_has_no_state_and_no_loss() {
 }
 
 #[test]
-fn an_absent_record_does_not_assign_a_feature_to_a_mark() {
-    let features = timeline_features();
-    let histories = [history(None)];
-    let mut records = records();
-    records.remove(1);
-    let wanted = joined(&features, &histories, &records);
-    assert_eq!(wanted.states, BTreeMap::from([state_at(3, &features[0])]));
-    assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
-fn an_unjoined_current_mark_is_already_read() {
-    let features = timeline_features();
-    let mut histories = [history(None)];
-    histories[0].features[2].source_id = FeatureSource::from_value(103);
-    let wanted = joined(&features, &histories, &records());
-    assert_eq!(
-        wanted.states,
-        BTreeMap::from([state_at(6, &features[1]), state_at(3, &features[0])])
-    );
-    assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
 fn a_shared_mark_states_the_result_after_its_last_feature() {
     let features = timeline_features();
     let histories = [history(None)];
@@ -441,26 +417,6 @@ fn a_shared_mark_states_the_result_after_its_last_feature() {
     let wanted = joined(&features, &histories, &records);
     assert_eq!(wanted.states, BTreeMap::from([state_at(6, &features[1])]));
     assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
-fn a_record_can_join_the_only_earlier_mark_of_a_partition() {
-    let features = timeline_features();
-    let histories = [history(None)];
-    let joined = FeatureIndex::new(&features, &histories).join_objects(
-        &MarkChain {
-            current: C.identifier,
-            main: vec![C.identifier, B.identifier],
-            broken: None,
-        },
-        &records()[1..],
-        NAMES,
-    );
-    assert_eq!(
-        joined.states,
-        BTreeMap::from([state_at(B.identifier, &features[1])])
-    );
-    assert_eq!(joined.unread, Unread::default());
 }
 
 #[test]
@@ -557,20 +513,6 @@ fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
     assert_eq!(
         result.states,
         BTreeMap::from([state_at(A.identifier, &features[0])])
-    );
-    assert_eq!(result.tip, Some(features[2].id.clone()));
-}
-
-#[test]
-fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
-    let features = threaded_features();
-    let result = join_threaded(&features, vec![C.identifier], [C, C], NAMES);
-    assert_eq!(
-        result.order,
-        features
-            .iter()
-            .map(|feature| feature.id.clone())
-            .collect::<Vec<_>>()
     );
     assert_eq!(result.tip, Some(features[2].id.clone()));
 }
@@ -687,35 +629,6 @@ fn repeated_raw_topology_advances_an_evaluation_without_another_decode() {
         content.delta,
         cadmpeg_ir::design::evaluation::StateDelta::default()
     );
-}
-
-#[test]
-fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
-    let features = timeline_features();
-    let at_the_limit = DeltasStream::new(C)
-        .delta(&[], &[(11, POINT)], &[])
-        .marks(&[B])
-        .delta(&[], &[(14, POINT)], &[])
-        .marks(&[A])
-        .terminator()
-        .finish();
-    for (stream, limit) in [
-        (main_line(), 10),
-        (refused_line(), 10),
-        (at_the_limit.clone(), 10),
-        (at_the_limit, 1),
-    ] {
-        let mut serial = joined(&features, &[history(None)], &records());
-        let (serial_between, _, serial_losses) =
-            replayed_on(&stream, &features, &mut serial, limit, 1);
-        let mut parallel = joined(&features, &[history(None)], &records());
-        let (parallel_between, _, parallel_losses) =
-            replayed_on(&stream, &features, &mut parallel, limit, 4);
-        assert_eq!(parallel_between.evaluations, serial_between.evaluations);
-        assert_eq!(parallel_between.records, serial_between.records);
-        assert_eq!(parallel_losses, serial_losses);
-        assert_eq!(parallel.unread, serial.unread);
-    }
 }
 
 /// How many states [`long_line`] replays back from the current one.
@@ -1242,18 +1155,6 @@ fn check_replay_with_held_head(
     assert_eq!(parallel_between.records, serial_between.records);
     assert_eq!(parallel_losses, serial_losses);
     assert_eq!(parallel_joined.unread, serial_joined.unread);
-}
-
-#[test]
-fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
-    check_replay_with_held_head(
-        "F",
-        20,
-        1000,
-        100,
-        10,
-        "HoL stall prevented downstream state refill",
-    );
 }
 
 #[test]

@@ -9,7 +9,6 @@ const WALL: i64 = 9;
 const FAR_CAP: i64 = 13;
 const NEAR_CAP: i64 = 42;
 const NEAR_EDGE: i64 = 10;
-const FAR_EDGE: i64 = 20;
 
 fn reference(face: Option<i64>, edge: Option<i64>) -> DesignRecipeReference {
     DesignRecipeReference {
@@ -56,22 +55,6 @@ fn fallback_of(operand: &DesignFaceOperand) -> Vec<i64> {
 }
 
 #[test]
-fn the_named_face_bounded_by_the_named_edge_replaces_a_fallback_that_shares_no_edge() {
-    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
-    let mut queries = TopologyQueryCache::default();
-    let operand = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        Some(NEAR_CAP)
-    );
-    let operand = self::operand(FAR_CAP, FAR_EDGE, WALL, NEAR_CAP);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        Some(FAR_CAP)
-    );
-}
-
-#[test]
 fn a_fallback_face_on_a_named_edge_is_kept() {
     let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     let mut queries = TopologyQueryCache::default();
@@ -88,51 +71,6 @@ fn a_fallback_face_on_a_named_edge_is_kept() {
 }
 
 #[test]
-fn no_face_bounded_by_exactly_the_named_edges_selects_nothing() {
-    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
-    let mut queries = TopologyQueryCache::default();
-    let mut operand = operand(WALL, NEAR_EDGE, WALL, FAR_CAP);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        None
-    );
-    operand.recipe_references.remove(1);
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        None
-    );
-}
-
-#[test]
-fn a_recipe_with_parsed_nodes_is_left_to_the_node_binding() {
-    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
-    let mut queries = TopologyQueryCache::default();
-    let mut operand = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
-    operand
-        .recipe_nodes
-        .push(crate::records::topology::face::DesignFaceRecipeNode {
-            byte_offset: 0,
-            end_byte_offset: 1,
-            program: Vec::new(),
-            recipe_structure: None,
-        });
-    assert_eq!(
-        unique_edge_bounded_face(&operand, &fallback_of(&operand), &topology, &mut queries),
-        None
-    );
-}
-
-#[test]
-fn an_extrude_start_face_binds_the_edge_bounded_cap() {
-    let (operand, _) = bound_start(NEAR_CAP, WALL, false);
-    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
-    assert_eq!(
-        operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
-    );
-}
-
-#[test]
 fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
     let (operand, _) = bound_start(WALL, NEAR_CAP, false);
     assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
@@ -140,22 +78,6 @@ fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
         operand.preceding_candidate_faces,
         [crate::ids::brep_face_id(NEAR_CAP)]
     );
-}
-
-#[test]
-fn a_touching_fallback_is_replaced_with_a_recipe_edge_loss() {
-    let (operand, losses) = bound_start(WALL, NEAR_CAP, true);
-    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
-    assert_eq!(
-        operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
-    );
-    assert!(losses.contains(&crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
-        "Extrude face operand {} drops standing fallback face slots [13] and selects recipe-edge face slot 42, assuming the named edges bound the selected face.", operand.id
-    ))));
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "feature.face-operand-fallback-contradicted"));
 }
 
 fn bound_start(

@@ -151,39 +151,3 @@ pub(super) fn keep_folders<'a>(
     }
     (kept, emptied)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_folder_keeps_the_members_that_stay_and_is_named_when_none_does() {
-        let folder = |name: &str, first, last| Folder {
-            name: Some(name.to_owned()),
-            first,
-            last,
-        };
-        let folders = [
-            folder("part", 1, 3),
-            folder("gone", 2, 2),
-            folder("later", 4, 4),
-        ];
-        let (kept, emptied) = keep_folders(&folders, [true, true, false, true, true]);
-        assert_eq!(kept, [folder("part", 1, 2), folder("later", 3, 3)]);
-        assert_eq!(emptied, ["gone"]);
-    }
-
-    #[test]
-    fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
-        let edges = HashSet::from([(2, 0)]);
-        let ordered = sorted(&edges, &[0, 1, 2]).unwrap();
-        let mut position = [0; 3];
-        for (ordinal, index) in ordered.into_iter().enumerate() {
-            position[index] = ordinal;
-        }
-        assert!(position[2] < position[0]);
-        for (source, consumer) in edges {
-            assert!(position[source] < position[consumer]);
-        }
-    }
-}

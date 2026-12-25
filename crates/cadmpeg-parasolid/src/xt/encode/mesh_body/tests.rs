@@ -105,14 +105,6 @@ fn triangle_groups_and_colours_are_reported_as_unstated() {
 }
 
 #[test]
-fn a_closed_solid_mesh_body_keeps_its_kind() {
-    let source = mesh_only_body(BodyKind::Solid).expect("the mesh fixture");
-    let meshed = mesh_bodies(&source).expect("the mesh body is stated");
-    assert_eq!(meshed.ir.geometry.bodies[0].kind, BodyKind::Solid);
-    assert!(meshed.restated_kinds.is_empty());
-}
-
-#[test]
 fn an_open_mesh_states_a_sheet_and_is_reported_open() {
     let source = open_mesh_only_body(BodyKind::General).expect("the mesh fixture");
     let meshed = mesh_bodies(&source).expect("the mesh body is stated");

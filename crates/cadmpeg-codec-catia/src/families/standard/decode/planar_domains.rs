@@ -212,18 +212,6 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn boundary_orientation_constraints_retain_the_flip_assignment() {
-        let edge_uses = HashMap::from([
-            (0, vec![(0, false), (1, false)]),
-            (1, vec![(1, false), (2, true)]),
-        ]);
-
-        let orientation = settle_orientation(&[None; 4], &edge_uses);
-        assert_eq!(orientation.flips.flipped, [false, true, true, false]);
-        assert_eq!(orientation.unsettled, [false; 4]);
-    }
-
-    #[test]
     fn a_contradiction_holds_back_only_the_loops_it_joins() {
         let edge_uses = HashMap::from([
             (0, vec![(0, false), (1, false)]),

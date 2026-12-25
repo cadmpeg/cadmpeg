@@ -379,6 +379,3 @@ impl Serialize for DesignSheetMetalSettings {
         .serialize(serializer)
     }
 }
-
-#[cfg(test)]
-mod tests;

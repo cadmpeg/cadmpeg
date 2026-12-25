@@ -646,26 +646,6 @@ fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     ) || crate::design::is_solid_primitive(kind)
 }
 
-/// The [`placement_plane`] of `scope`, where its Hole has a face selection
-/// without a face proof.
-#[cfg(test)]
-fn placement_face(
-    scope: &DesignParameterScope,
-    histories: &[AsmHistory],
-) -> Option<DesignPlacementFace> {
-    let construction = scope.hole_construction()?;
-    let selection = construction.face_selection.as_ref()?;
-    let previous = effective_scope_previous_history_state_id(scope, histories)?;
-    if selection
-        .historical_face_candidates
-        .iter()
-        .any(|candidate| candidate.historical.state_ids.contains(&previous))
-    {
-        return None;
-    }
-    placement_plane(scope, histories)
-}
-
 /// The one plane face of the state before `scope` that holds every entry point
 /// of its Hole, faces against the drilling direction and is updated by the
 /// transition that drills the Hole. Where that transition updates no such face,

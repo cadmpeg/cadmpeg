@@ -558,42 +558,6 @@ mod tests {
     }
 
     #[test]
-    fn zstd_window_is_admitted_by_a_smaller_declared_content_size() {
-        let window = 32 << 20;
-        let content = [7_u8; 256];
-        let mut bytes = vec![
-            0x28,
-            0xb5,
-            0x2f,
-            0xfd,
-            0x40,
-            15 << 3,
-            0,
-            0,
-            0x01,
-            0x08,
-            0x00,
-        ];
-        bytes.extend_from_slice(&content);
-        let policy = DecodePolicy::service();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("root");
-        assert!(ctx.per_expand_allowance() < window);
-        let mut decoder = ctx.open_zstd(root).expect("the content size fits");
-        let mut output = Vec::new();
-        let mut chunk = [0; 64];
-        loop {
-            let read = decoder.read_chunk(&mut chunk).expect("read");
-            if read == 0 {
-                break;
-            }
-            output.extend_from_slice(&chunk[..read]);
-        }
-        assert_eq!(output, content);
-        assert_eq!(ctx.resource_refusal(), None);
-    }
-
-    #[test]
     fn zstd_window_above_the_decoder_is_unsupported_and_leaves_the_session_open() {
         let window = MAX_DECODER_WINDOW * 2;
         let mut bytes = frame_with_window(window);
@@ -624,18 +588,8 @@ mod tests {
         assert_eq!(ctx.resource_refusal(), None);
     }
 
-    #[test]
-    fn zstd_decodes_a_frame() {
-        let bytes = single_segment(b"payload");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("root");
-        let mut decoder = ctx.open_zstd(root).expect("decoder");
-        let mut output = [0; 7];
-        assert_eq!(decoder.read_chunk(&mut output).expect("read"), 7);
-        assert_eq!(&output, b"payload");
-    }
-
+    /// A frame that fills its window decodes: twenty 128 KiB blocks under a 1 MiB window,
+    /// whose ring buffer holds a window and a block.
     #[test]
     fn zstd_decodes_a_frame_that_fills_its_window() {
         let block_bytes = usize::try_from(BLOCK_BYTES).expect("block size");

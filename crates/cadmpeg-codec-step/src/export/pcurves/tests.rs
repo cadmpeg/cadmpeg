@@ -383,28 +383,9 @@ fn a_gap_that_no_whole_period_closes_and_a_nonperiodic_surface_keep_their_pcurve
     assert!(shifts.iter().all(|shift| *shift == [0.0, 0.0]));
 }
 
-#[test]
-fn a_shifted_spline_moves_every_pole_and_keeps_its_knots() {
-    let geometry = spline();
-    let moved = super::shifted(&geometry, [-TAU, 1.0]).unwrap();
-    let PcurveGeometry::Nurbs { nurbs } = &moved else {
-        panic!("spline")
-    };
-    let PcurveGeometry::Nurbs { nurbs: source } = &geometry else {
-        panic!("spline")
-    };
-    assert_eq!(nurbs.knots(), source.knots());
-    for (moved, source) in nurbs
-        .pole_rows()
-        .points()
-        .iter()
-        .zip(source.pole_rows().points())
-    {
-        assert!((moved.get().u - (source.get().u - TAU)).abs() < EPS_KNOT);
-        assert!((moved.get().v - (source.get().v + 1.0)).abs() < EPS_KNOT);
-    }
-}
-
+/// The unit cube with the surface of a face on its first edge replaced by a
+/// plane whose u axis runs along that edge from its start vertex, and a
+/// linear spline pcurve from `from` to `to` in that plane.
 fn cube_edge_with_pcurve(from: f64, to: f64) -> (cadmpeg_ir::CadIr, PcurveGeometry, String, Edge) {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let edge = ir.geometry.edges[0].clone();

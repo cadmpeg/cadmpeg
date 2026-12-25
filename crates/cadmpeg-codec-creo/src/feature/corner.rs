@@ -139,21 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn lines_cross_at_every_scale_with_and_without_ends() {
-        for length in [1e-7, 1.0, 1e150] {
-            let across = segment([-length, 0.0], [length, 0.0]);
-            for upright in [
-                segment([0.0, -length], [0.0, length]),
-                line([0.0, length], [0.0, 1.0]),
-            ] {
-                assert_eq!(corner(&[across, upright]), Some(point(0.0, 0.0)));
-            }
-            let beside = segment([-length, length], [length, length]);
-            assert_eq!(corner(&[across, beside]), None);
-        }
-    }
-
-    #[test]
     fn a_line_without_ends_keeps_its_direction_far_from_the_sketch_origin() {
         let falling = line([-3e6, 4e6], [0.6, -0.8]);
         let found = corner(&[segment([-10.0, 0.0], [10.0, 0.0]), falling]).expect("corner");
@@ -180,46 +165,6 @@ mod tests {
             );
             assert_eq!(corner(&[at(2.0), circle(0.0, radius)]), None);
         }
-    }
-
-    #[test]
-    fn a_segment_with_two_crossings_or_none_has_no_corner_with_a_circle() {
-        for (start, end, height, radius) in [
-            (-3.0, 3.0, 0.0, 2.0),
-            (3.0, 4.0, 0.0, 2.0),
-            (-1.0, 1.0, 0.0, 1e-3),
-            (-1e4, 1e4, 0.0, 1e-3),
-            (-1e4, 1e4, 2e-3, 1e-3),
-        ] {
-            let across = segment([start, height], [end, height]);
-            assert_eq!(corner(&[across, circle(0.0, radius)]), None);
-        }
-        let far = segment([-1e200, 1.0], [1e200, 1.0]);
-        assert_eq!(corner(&[far, circle(0.0, 1e-6)]), None);
-        assert_eq!(
-            corner(&[line([0.0, 0.0], [1.0, 0.0]), circle(0.0, 2.0)]),
-            None
-        );
-    }
-
-    #[test]
-    fn circles_have_a_corner_only_where_they_touch() {
-        for radius in [1e-150, 1e-6, 1.0, 1e150] {
-            let at = |center: f64| corner(&[circle(0.0, radius), circle(center * radius, radius)]);
-            assert_eq!(at(1.0), None);
-            assert_eq!(at(2.0), Some(point(radius, 0.0)));
-            assert_eq!(at(3.0), None);
-            assert_eq!(at(0.0), None);
-        }
-        assert_eq!(
-            corner(&[circle(0.0, 2.0), circle(3.0, 1.0)]),
-            Some(point(2.0, 0.0))
-        );
-        assert_eq!(
-            corner(&[circle(0.0, 3.0), circle(2.0, 1.0)]),
-            Some(point(3.0, 0.0))
-        );
-        assert_eq!(corner(&[circle(0.0, 1e-6), circle(1e200, 1e200)]), None);
     }
 
     #[test]

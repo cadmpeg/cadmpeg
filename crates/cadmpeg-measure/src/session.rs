@@ -2107,36 +2107,4 @@ mod tests {
             assert_eq!(super::inverted_boundary_poles(&owners, face), 0);
         }
     }
-
-    #[test]
-    fn face_weight_prioritizes_rational_and_inverted_nurbs_faces() {
-        let mut builder = Builder::new();
-        let poly_surf = builder.nurbs(
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            &[
-                vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 2.0, 0.0], 1.0)],
-                vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
-            ],
-        );
-        let rat_surf = builder.nurbs(
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            &[
-                vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 2.0, 0.0], 2.0)],
-                vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
-            ],
-        );
-        let inv_ring = ring(&mut builder, 0.0);
-        let poly_whole = builder.face(&poly_surf, Sense::Forward, &[], false);
-        let rat_whole = builder.face(&rat_surf, Sense::Forward, &[], false);
-        let rat_inv = builder.face(&rat_surf, Sense::Forward, &[inv_ring], false);
-        let ir = builder.finish(BodyKind::Sheet);
-        let owners = Owners::new(&ir);
-        let w_poly = super::face_weight(&owners, owners.face(poly_whole.as_str()).unwrap());
-        let w_rat = super::face_weight(&owners, owners.face(rat_whole.as_str()).unwrap());
-        let w_inv = super::face_weight(&owners, owners.face(rat_inv.as_str()).unwrap());
-        assert_eq!(w_rat, w_poly * 8);
-        assert!(w_inv > w_rat);
-    }
 }

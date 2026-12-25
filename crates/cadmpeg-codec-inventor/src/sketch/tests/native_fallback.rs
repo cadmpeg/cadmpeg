@@ -12,6 +12,7 @@ use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_test_support::ids::mint;
 
 pub(super) fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
     let (mut inventory, sketch) = closed_square_inventory();
@@ -56,8 +57,7 @@ fn a_map_blocked_distance_keeps_its_resolved_parameter_binding() {
     let second = test_entity(3, test_line());
     let entities =
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
-    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#1")
-        .expect("parameter id");
+    let parameter = mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#1");
     let parameters = std::collections::HashMap::from([(
         "inventor:pmdc:parameter#segment-4".to_owned(),
         parameter.clone(),

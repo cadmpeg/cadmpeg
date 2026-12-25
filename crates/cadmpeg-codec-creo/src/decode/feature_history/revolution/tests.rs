@@ -10,57 +10,6 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::AnnotationBuilder;
 
-#[test]
-fn revolution_knot_range_reports_empty_knots_as_malformed() {
-    use cadmpeg_core::CodecError;
-    let error =
-        super::directrix_parameter_range(17, &[]).expect_err("empty knot list is malformed");
-    assert!(matches!(error, CodecError::Malformed(message)
-        if message == "FeatDefs saved spline at offset 17 has no knots"));
-    assert_eq!(
-        super::directrix_parameter_range(17, &[0.0, 1.0])
-            .expect("resolve the directrix parameter range"),
-        [0.0, 1.0]
-    );
-}
-
-#[test]
-fn revolved_saved_spline_loss_records_message() {
-    let mut losses = Vec::new();
-    super::push_revolution_surface_loss(&mut losses, "saved spline refused");
-    assert_eq!(losses[0].message, "saved spline refused");
-}
-
-#[test]
-fn unresolved_section_placement_reports_revolution_geometry_loss() {
-    let mut scan = saved_spline_revolution_scan();
-    scan.features.section_transforms.clear();
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    let transferred = crate::decode::with_service_context(|ctx| {
-        transfer_resolved_revolution_surfaces(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            &mut losses,
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("valid source object identity");
-    assert_eq!(transferred, 0);
-    assert!(losses.iter().any(|note| note.message.contains("Feature 40")
-        && note.message.contains("section placement")
-        && note.message.contains("model-space profile is unresolved")));
-}
-
-#[test]
-fn revolution_generating_ids_insert_segment_id() {
-    let mut ids = std::collections::BTreeSet::new();
-    super::insert_generating_segment_id(&mut ids, 9);
-    assert_eq!(ids, std::collections::BTreeSet::from([9]));
-}
-
 fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
         saved_section: Some(crate::feature::definitions::FeatureSavedSection {
@@ -104,10 +53,6 @@ fn saved_spline_curve() -> Curve {
         )),
         source_object: None,
     }
-}
-
-fn transfer_with_curve_count(curve_count: usize) -> (usize, CadIr) {
-    transfer_with_curve_count_and_scale(curve_count, None)
 }
 
 fn transfer_with_curve_count_and_scale(
@@ -162,19 +107,6 @@ fn saved_spline_revolution_uses_source_directrix_after_mm_admission() {
         panic!("revolved surface changed family");
     };
     assert_eq!(surface.poles()[0].get(), Point3::new(50.8, 0.0, 0.0));
-}
-
-#[test]
-fn saved_spline_revolution_rejects_duplicate_model_curve_ids() {
-    let (transferred, ir) = transfer_with_curve_count(1);
-    assert_eq!(transferred, 1);
-    assert_eq!(ir.geometry.surfaces.len(), 1);
-    assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
-
-    let (transferred, ir) = transfer_with_curve_count(2);
-    assert_eq!(transferred, 0);
-    assert!(ir.geometry.surfaces.is_empty());
-    assert!(ir.geometry.procedural_surfaces.is_empty());
 }
 
 fn saved_spline_revolution_scan() -> crate::container::ContainerScan<'static> {

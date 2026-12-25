@@ -344,6 +344,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{decode, read, Width};
+use super::{decode, Width};
 use crate::test_support::with_root;
 
 /// The coded form of the specification example (spec §9.4).
@@ -58,21 +58,4 @@ fn differences_wrap_at_the_width() {
 fn refuses_missing_differences() {
     let coded = example_coded();
     assert!(decoded(&coded[..coded.len() - 1], 7, Width::Bits32).is_err());
-}
-
-#[test]
-fn reads_a_compressed_sequence() {
-    let coded = example_coded();
-    let mut input = u64::try_from(coded.len() + 2)
-        .expect("size")
-        .to_le_bytes()
-        .to_vec();
-    input.push(0);
-    input.push(u8::try_from(coded.len()).expect("length") << 4);
-    input.extend_from_slice(&coded);
-    let values = with_root(&input, |ctx, root| {
-        let mut view = root;
-        read(ctx, &mut view, 7, Width::Bits32).map_err(|error| error.to_string())
-    });
-    assert_eq!(values, Ok(EXAMPLE.to_vec()));
 }

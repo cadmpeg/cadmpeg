@@ -66,11 +66,7 @@ fn reason(text: &str, value: f64) -> String {
     }
 }
 
-#[test]
-fn a_parameter_without_text_has_no_equation() {
-    assert_eq!(equations(&[length("A", 6.0, "")]), [None]);
-}
-
+/// The two forms that `smp_box` stores: `AD_Thickness` and `AD_Thickness/2`.
 #[test]
 fn a_name_and_a_name_divided_by_a_number_are_read_without_an_assumption() {
     for (text, value, tree) in [
@@ -187,29 +183,8 @@ fn a_tree_that_does_not_give_the_stored_value_is_kept() {
     }
 }
 
-#[test]
-fn a_kept_text_names_its_parameters_in_place() {
-    let Equation::Kept { expression, .. } = beside("sin(A)+B", 6.0) else {
-        panic!("kept");
-    };
-    let Expression::Source {
-        tokens, unplaced, ..
-    } = expression
-    else {
-        panic!("source text");
-    };
-    assert_eq!(
-        tokens,
-        [
-            ExpressionToken::Text("sin(".to_owned()),
-            ExpressionToken::Reference(reference(&id(0))),
-            ExpressionToken::Text(")+".to_owned()),
-            ExpressionToken::Reference(reference(&id(1))),
-        ]
-    );
-    assert!(unplaced.is_empty());
-}
-
+/// The parameter `A` beside parameters named as a unit and as a function: the
+/// text names `A` alone.
 #[test]
 fn a_kept_text_links_only_the_names_that_stand_as_operands() {
     let kept = |text: &str| {

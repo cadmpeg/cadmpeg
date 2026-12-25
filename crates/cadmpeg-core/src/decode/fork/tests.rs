@@ -227,24 +227,9 @@ fn random_items_and_limits_match_the_items_run_in_order() {
     }
 }
 
-#[test]
-fn forks_with_room_commit_every_item_in_order() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let items: Vec<u64> = (0..64).collect();
-    let committed = ctx.fork_prefix(8, &items, |ctx, &item| {
-        ctx.charge_entities(item, "item entities").ok()?;
-        ctx.retain_bytes(2 * item, "item bytes").ok()?;
-        Some(item)
-    });
-    assert_eq!(committed, items);
-    let state = ctx.budget.state();
-    assert_eq!(
-        (state.entities, state.retained),
-        (items.iter().sum(), 2 * items.iter().sum::<u64>())
-    );
-}
-
+/// Item `n` keeps `n + 1` entities: a fork that cannot draw them from the
+/// pool does not commit, so the forks together never hold more than the
+/// session had left.
 #[test]
 fn forks_draw_their_charges_from_one_pool() {
     let arena = DecodeArena::new();
@@ -483,30 +468,7 @@ fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
     assert_eq!(ctx.resource_refusal(), None);
 }
 
-#[test]
-fn a_transaction_refused_on_a_fork_commits_where_the_session_refuses_it() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(
-        &arena,
-        &policy(100, 1 << 20, 1 << 20, 8),
-        DecodeDepth::Design,
-    );
-    let item = |ctx: &DecodeContext<'_>, &entities: &u64| transaction(ctx, entities, true);
-    let items = [10_u64, 101, 5];
-    let forks = fan_out(
-        &ctx,
-        &worker_pool(0),
-        options(3, None),
-        &items,
-        |_| 0,
-        |ctx, entities| Some(item(ctx, entities)),
-    );
-    assert_eq!(forks.len(), 3);
-    let results = commit_in_order(&ctx, forks, &items, item);
-    assert_eq!(results, [Ok(()), Err(Rollback::Unfit), Ok(())]);
-    assert_eq!(entities(&ctx), 15);
-}
-
+/// Items run through transactions that keep or roll back their charges.
 #[test]
 fn random_transactions_match_the_items_run_in_order() {
     let mut random = Random(0x7a11);

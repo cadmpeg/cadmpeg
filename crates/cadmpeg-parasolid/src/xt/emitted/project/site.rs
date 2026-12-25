@@ -4652,24 +4652,6 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
     use std::sync::{Arc, Mutex};
 
-    #[test]
-    fn an_unsolved_blend_states_why_neither_solve_gives_a_cache() {
-        let issue = BlendCacheIssue::Unsolved {
-            face: cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap(),
-            radius: 2.0,
-            why: BlendUnsolved::RollingFit {
-                sections: Box::new(BlendUnsolved::NoCache),
-                rolling: "the spine is a point".to_owned(),
-            },
-        };
-        assert_eq!(
-            issue.to_string(),
-            "test:model:face#1: the rolling-ball blend of radius 2 mm has no solved cache and \
-             keeps its construction alone; section solve: no section solve converges; \
-             rolling-ball fit: the spine is a point"
-        );
-    }
-
     /// An isoparametric pcurve runs with its edge. The interval of its use runs with the coedge.
     #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {

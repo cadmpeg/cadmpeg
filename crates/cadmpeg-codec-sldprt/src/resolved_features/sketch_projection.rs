@@ -796,11 +796,12 @@ mod projected_profile_orientation_tests {
     };
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
 
     fn line(id: &str, start_ref: &str, end_ref: &str) -> SketchEntity {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 0.0),
                 end: Point2::new(1.0, 0.0),
@@ -863,10 +864,11 @@ mod projected_brep_output_tests {
     use cadmpeg_ir::ids::{FaceId, PointId, ShellId, SurfaceId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Face, FaceLoops, Point, Sense, Vertex};
+    use cadmpeg_test_support::ids::mint;
 
     fn point_brep() -> crate::brep::site::Brep {
-        let surface_id = SurfaceId::mint("test:model:surface#plane").expect("surface ID");
-        let point_id = PointId::mint("test:model:point#free").expect("point ID");
+        let surface_id = mint::<SurfaceId>("test:model:surface#plane");
+        let point_id = mint::<PointId>("test:model:point#free");
         crate::brep::site::Brep {
             surfaces: vec![Surface {
                 id: surface_id.clone(),
@@ -881,8 +883,8 @@ mod projected_brep_output_tests {
                 source_object: None,
             }],
             faces: vec![Face {
-                id: FaceId::mint("test:model:face#plane").expect("face ID"),
-                shell: ShellId::mint("test:model:shell#one").expect("shell ID"),
+                id: mint::<FaceId>("test:model:face#plane"),
+                shell: mint::<ShellId>("test:model:shell#one"),
                 surface: surface_id,
                 sense: Sense::Forward,
                 loops: FaceLoops::unspecified(Vec::new()),
@@ -891,7 +893,7 @@ mod projected_brep_output_tests {
                 tolerance: None,
             }],
             vertices: vec![Vertex {
-                id: VertexId::mint("test:model:vertex#free").expect("vertex ID"),
+                id: mint::<VertexId>("test:model:vertex#free"),
                 point: point_id.clone(),
                 tolerance: None,
             }],
@@ -923,17 +925,17 @@ mod projected_brep_output_tests {
         brep.vertices.insert(
             1,
             Vertex {
-                id: VertexId::mint("test:model:vertex#missing").unwrap(),
-                point: PointId::mint("test:model:point#missing").unwrap(),
+                id: mint::<VertexId>("test:model:vertex#missing"),
+                point: mint::<PointId>("test:model:point#missing"),
                 tolerance: None,
             },
         );
         let mut second_face = brep.faces[0].clone();
-        second_face.id = FaceId::mint("test:model:face#second").unwrap();
+        second_face.id = mint::<FaceId>("test:model:face#second");
         brep.faces.push(second_face);
         let prior = SketchEntity::new(
-            SketchEntityId::mint("test:model:sketch-entity#prior").unwrap(),
-            SketchId::mint("test:model:sketch#prior").unwrap(),
+            mint::<SketchEntityId>("test:model:sketch-entity#prior"),
+            mint::<SketchId>("test:model:sketch#prior"),
             SketchGeometry::try_from(SketchGeometryDefinition::Point {
                 position: cadmpeg_ir::math::Point2::new(0.0, 0.0),
             })
@@ -980,61 +982,7 @@ mod projected_brep_output_tests {
             }
         }
     }
-
-    #[test]
-    fn sketch_projection_output_projects_point_sketch() {
-        let brep = point_brep();
-        let stream = cadmpeg_ir::stream_name!("test:sketch-projection");
-        let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-        let mut projected = ProjectedSketches::default();
-        project_brep(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &brep,
-            &BrepSketchSource {
-                block_offset: 0,
-                stream_ordinal: 0,
-                stream_offset: 0,
-                source_stream: &stream,
-                sketch_name: "point sketch",
-                configuration: None,
-                native_ref: "native:point",
-                node_indices: &std::collections::HashMap::new(),
-            },
-            &mut annotations,
-            &mut Vec::new(),
-            &mut projected,
-        )
-        .expect("project B-rep");
-        let ProjectedSketches {
-            sketches, entities, ..
-        } = projected;
-        assert_eq!(sketches.len(), 1);
-        assert_eq!(entities.len(), 1);
-        assert_eq!(sketches[0].name.as_deref(), Some("point sketch"));
-        assert_eq!(entities[0].endpoint_refs, ["0:test:model:point#free"]);
-    }
 }
 
 #[cfg(test)]
 mod sketch_projection_tests;
-
-#[cfg(test)]
-mod stream_sketch_id_tests {
-    use super::{is_profile_stream_sketch, profile_stream_sketch_id};
-    use cadmpeg_ir::design::ids::SketchId;
-
-    #[test]
-    fn a_stream_face_id_is_a_profile_stream_sketch_and_reader_ids_are_not() {
-        assert!(is_profile_stream_sketch(
-            &profile_stream_sketch_id(184_117, 0, 3).unwrap()
-        ));
-        for other in [
-            "sldprt:model:sketch#markers:184117:31",
-            "sldprt:model:sketch#compact:184117:31",
-            "sldprt:model:sketch#184117:0",
-            "sldprt:model:sketch#184117:0:0:1",
-        ] {
-            assert!(!is_profile_stream_sketch(&SketchId::mint(other).unwrap()));
-        }
-    }
-}

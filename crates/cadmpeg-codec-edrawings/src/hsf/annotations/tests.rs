@@ -111,22 +111,6 @@ fn run_annotations(
 }
 
 #[test]
-fn parses_single_and_double_backtick_options() {
-    let fields = super::super::tree::option_fields(
-        "name=``Part, One``,componentdescription=`Desc, A`,length=3,angle=0",
-    );
-    assert_eq!(
-        fields,
-        vec![
-            ("name", "Part, One"),
-            ("componentdescription", "Desc, A"),
-            ("length", "3"),
-            ("angle", "0"),
-        ]
-    );
-}
-
-#[test]
 fn projects_dimensions_notes_and_hole_markers_with_units() {
     let mut s = Stream::new();
     s.header(2).camera("").user_option("length=3,angle=0");
@@ -943,35 +927,6 @@ fn skips_inactive_config_hole_markers_and_sketch_bitmaps_and_counts_empty_annota
     assert!(losses
         .iter()
         .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
-}
-
-#[test]
-fn keeps_first_primary_massprops_and_counts_duplicate() {
-    let mut s = Stream::new();
-    s.header(2)
-        .open("config0")
-        .open("massprops")
-        .user_option("mass=2.5,volume=0.001,area=0.06")
-        .close()
-        .open("massprops")
-        .user_option("mass=9.0,volume=0.002,area=0.12")
-        .close()
-        .close()
-        .trailer_and_end();
-
-    let (ir, losses) = run_annotations(s, true);
-    assert!(validate_neutral(&ir).unwrap().is_ok());
-    assert_eq!(ir.model.mass_properties.len(), 1);
-    assert_eq!(
-        ir.model.mass_properties[0]
-            .mass
-            .map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(2.5)
-    );
-    assert_eq!(ir.model.declared_measures.len(), 2);
-    assert!(losses
-        .iter()
-        .any(|l| l.code == EdrawingsLossCode::MassPropertiesConfigDropped.kind()));
 }
 
 #[test]

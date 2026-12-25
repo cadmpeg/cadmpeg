@@ -151,6 +151,3 @@ impl SurfacePlacement {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

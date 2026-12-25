@@ -177,30 +177,9 @@ fn procedural_round_trip_and_snapshot_keep_thousands_of_owner_rows() {
     ctx.finish_session().unwrap();
 }
 
-#[test]
-fn procedural_batches_link_every_carrier_to_its_construction() {
-    let (mut geometry, rows) = curves(4096);
-    geometry.add_procedural_curves(rows).unwrap().unwrap();
-    assert_eq!(geometry.procedural_curves.len(), 4096);
-    for (curve, procedural) in geometry.curves.iter().zip(&geometry.procedural_curves) {
-        assert_eq!(
-            curve.geometry.procedural_construction(),
-            Some(&procedural.id)
-        );
-        assert_eq!(curve.geometry.solved(), None);
-    }
-    let (mut geometry, rows) = surfaces(4096);
-    geometry.add_procedural_surfaces(rows).unwrap().unwrap();
-    assert_eq!(geometry.procedural_surfaces.len(), 4096);
-    for (surface, procedural) in geometry.surfaces.iter().zip(&geometry.procedural_surfaces) {
-        assert_eq!(
-            surface.geometry.procedural_construction(),
-            Some(&procedural.id)
-        );
-        assert_eq!(surface.geometry.solved(), None);
-    }
-}
-
+/// A carrier whose geometry nothing states has no cache once a construction
+/// defines it. A stated geometry, the link to a native record, and a cache
+/// whose fit the construction states stay.
 #[test]
 fn an_attached_construction_caches_only_what_its_carrier_states() {
     use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};

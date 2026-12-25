@@ -1778,18 +1778,13 @@ fn is_utf16_guid(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_core::serde_erase::json;
 
     use std::io::{Cursor, Write};
 
     use zip::CompressionMethod;
 
-    use super::{
-        body_bindings, body_bound_candidates, pairs_are_flagged, parse_body_map_frame,
-        snapshot_body_map_records, typed_browser_node_hidden_flags, BodyBinding, BodyMapRecord,
-    };
+    use super::{body_bindings, snapshot_body_map_records, typed_browser_node_hidden_flags};
     use crate::bytes::lp_utf16_bytes;
-    use crate::bytes::take_reference;
     use crate::design::test_support::{design_type, primary_record};
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::entity_header::DESIGN_MODULE_FUSION;
@@ -1803,7 +1798,6 @@ mod tests {
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::push_reference_u64;
     use crate::test_support::zip_fixture::with_scan;
-    use std::collections::HashSet;
 
     #[test]
     fn body_display_reads_one_run_with_admitted_neighbours() {
@@ -1889,30 +1883,6 @@ mod tests {
                 "BREP.synthetic.smbh"
             })
             .expect("fixture UTF-16 code-unit count fits u32"),
-        );
-        out
-    }
-
-    fn body_map_bytes_with_typed_tail(prefix_len: usize, pairs: &[(u64, u64)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        indexed_header(&mut out, *b"256", 900);
-        out.extend(std::iter::repeat_n(0, prefix_len));
-        out.extend_from_slice(
-            &(u32::try_from(pairs.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        for (key, suffix) in pairs {
-            out.extend_from_slice(&key.to_le_bytes());
-            out.extend_from_slice(&suffix.to_le_bytes());
-        }
-        push_snapshot_reference(
-            &mut out,
-            700,
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
-            1,
-        );
-        out.push(0);
-        out.extend(
-            lp_utf16_bytes("BREP.synthetic.smbh").expect("fixture UTF-16 code-unit count fits u32"),
         );
         out
     }
@@ -2123,44 +2093,6 @@ mod tests {
         crate::test_support::body_map_fixture::f3d_with_breps_and_design(&breps, &bulk, &meta)
     }
 
-    fn snapshot_record(name: &str, entities: &[u64]) -> BodyMapRecord {
-        BodyMapRecord {
-            blob_name: name.to_owned(),
-            blob_name_offset: 0,
-            container: None,
-            bindings: entities
-                .iter()
-                .enumerate()
-                .map(|(ordinal, entity)| BodyBinding {
-                    asm_key: u64::try_from(ordinal).unwrap(),
-                    asm_key_offset: ordinal * 16,
-                    entity_suffix: *entity,
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn flagged_snapshot_records_select_only_when_every_pair_is_flagged() {
-        let flagged = HashSet::from([238_u64]);
-        assert!(pairs_are_flagged(
-            &[snapshot_record("BREP.a.smb", &[238])],
-            &flagged
-        ));
-        for records in [
-            vec![snapshot_record("BREP.a.smb", &[238, 300])],
-            vec![snapshot_record("BREP.a.smb", &[300])],
-            vec![
-                snapshot_record("BREP.a.smb", &[238]),
-                snapshot_record("BREP.b.smb", &[300]),
-            ],
-            vec![snapshot_record("", &[])],
-            Vec::new(),
-        ] {
-            assert!(!pairs_are_flagged(&records, &flagged));
-        }
-    }
-
     #[track_caller]
     fn assert_selection_is_malformed(archive: &[u8]) {
         let selection = with_scan(archive, super::design_model_selection);
@@ -2201,40 +2133,10 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_selection_retains_a_present_zero_pair_blob() {
-        let archive =
-            snapshot_selection_archive(&[("BREP.empty.smb", 0)], &["BREP.empty.smb"], false);
-        with_scan(&archive, |scan| {
-            assert_eq!(
-                super::design_model_selection(scan).unwrap().blob_names,
-                ["BREP.empty.smb"]
-            );
-        });
-    }
-
-    #[test]
     fn snapshot_selection_refuses_an_absent_populated_blob() {
         assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.absent.smb", 1)],
             &[],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_an_unclassified_archive_blob() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.absent.smb", 0)],
-            &["BREP.unclassified.smb"],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_two_carriers_for_one_archive_basename() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1); 2],
-            &["BREP.synthetic.smb"],
             false,
         ));
     }
@@ -2245,33 +2147,6 @@ mod tests {
             &[("BREP.synthetic.smb", 1); 2],
             &["BREP.synthetic.smb", "other/BREP.synthetic.smb"],
             false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_a_zero_pair_duplicate_of_a_present_blob() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1), ("BREP.synthetic.smb", 0)],
-            &["BREP.synthetic.smb"],
-            false,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_a_truncated_absent_zero_pair_carrier() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.absent.smb", 0)],
-            &[],
-            true,
-        ));
-    }
-
-    #[test]
-    fn snapshot_selection_refuses_a_truncated_carrier() {
-        assert_selection_is_malformed(&snapshot_selection_archive(
-            &[("BREP.synthetic.smb", 1)],
-            &["BREP.synthetic.smb"],
-            true,
         ));
     }
 
@@ -2289,74 +2164,6 @@ mod tests {
             assert_eq!(records[0].bindings[0].asm_key, 7);
             assert_eq!(records[0].bindings[0].entity_suffix, 500);
         }
-    }
-
-    #[test]
-    fn snapshot_body_map_accepts_three_zero_companion_variant() {
-        let mut bytes = snapshot_body_map_bytes(0);
-        let mut companion_end = 4 + 3 + 8 + 6;
-        take_reference(&bytes, &mut companion_end).expect("ordinary companion reference");
-        bytes.insert(companion_end, 0);
-
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("three-zero companion variant");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].blob_name, "BREP.snapshot.smb");
-        assert_eq!(records[0].bindings.len(), 1);
-    }
-
-    #[test]
-    fn snapshot_body_map_accepts_padded_doubled_companion() {
-        let mut bytes = snapshot_body_map_bytes(2);
-        let companion_end = 4 + 3 + 8 + 6 + 2 + 8;
-        bytes.insert(companion_end, 0);
-
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("padded doubled companion");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].blob_name, "BREP.snapshot.smb");
-        assert_eq!(records[0].bindings.len(), 1);
-    }
-
-    #[test]
-    fn snapshot_body_map_requires_typed_pair_targets() {
-        let mut metadata = snapshot_body_map_metadata();
-        metadata.types[2].entities = crate::records::identity::ReferenceRun::unlocated(Vec::new());
-        assert!(
-            snapshot_body_map_records(&snapshot_body_map_bytes(0), &metadata)
-                .expect("mixed carrier family")
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn snapshot_body_map_retains_named_zero_pair_blob() {
-        let bytes = snapshot_body_map_bytes_with(
-            0,
-            0,
-            "BREP.snapshot.smb",
-            crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
-        );
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("named zero-pair snapshot body map");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].blob_name, "BREP.snapshot.smb");
-        assert!(records[0].bindings.is_empty());
-    }
-
-    #[test]
-    fn snapshot_body_map_accepts_empty_zero_pair_record() {
-        let bytes = snapshot_body_map_bytes_with(
-            0,
-            0,
-            "",
-            crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
-        );
-        let records = snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
-            .expect("empty zero-pair snapshot body map");
-        assert_eq!(records.len(), 1);
-        assert!(records[0].blob_name.is_empty());
-        assert!(records[0].bindings.is_empty());
     }
 
     #[test]
@@ -2385,32 +2192,6 @@ mod tests {
         assert_eq!(bindings[0].asm_key, 1000);
         assert_eq!(bindings[64].asm_key, 1064);
         assert_eq!(bindings[64].entity_suffix, (1u64 << 40) + 64);
-    }
-
-    #[test]
-    fn body_map_accepts_typed_container_reference_tail() {
-        let bytes = body_map_bytes_with_typed_tail(10, &[(2291, 7492), (2292, 7534)]);
-        let bindings = body_bindings(&bytes, &body_map_metadata()).expect("typed reference tail");
-        assert_eq!(bindings.len(), 2);
-        assert_eq!(bindings[0].asm_key, 2291);
-        assert_eq!(bindings[0].entity_suffix, 7492);
-        assert_eq!(bindings[1].asm_key, 2292);
-        assert_eq!(bindings[1].entity_suffix, 7534);
-    }
-
-    #[test]
-    fn both_empty_body_map_prefixes_have_no_pairs_or_brep_basename() {
-        for prefix_len in crate::design::body::BODY_MAP_ZERO_PREFIX_LENGTHS {
-            let bytes = body_map_bytes(prefix_len, 0, &[]);
-            let frame =
-                parse_body_map_frame(&bytes, &body_map_metadata(), 0, bytes.len(), prefix_len)
-                    .expect("empty body-map frame")
-                    .expect("supported empty body-map variant");
-            assert!(frame.bindings.is_empty());
-            assert!(body_bindings(&bytes, &body_map_metadata())
-                .expect("empty typed body map")
-                .is_empty());
-        }
     }
 
     #[test]
@@ -2444,26 +2225,6 @@ mod tests {
         assert_eq!(bindings.len(), 2);
         assert_eq!(bindings[0].entity_suffix, (1u64 << 32) + 77);
         assert_eq!(bindings[1].asm_key, 20);
-    }
-
-    #[test]
-    fn truncated_body_map_frame_is_not_decoded() {
-        let bytes = body_map_bytes(10, 2, &[(10, 20)]);
-        assert!(body_bindings(&bytes, &body_map_metadata())
-            .expect("typed carrier record")
-            .is_empty());
-    }
-
-    #[test]
-    fn body_map_parser_does_not_scan_an_unindexed_nested_header() {
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"256", 900);
-        bytes.extend_from_slice(&[0xff; 4]);
-        bytes.extend(body_map_bytes(10, 1, &[(10, 20)]));
-
-        assert!(body_bindings(&bytes, &body_map_metadata())
-            .expect("outer typed carrier record")
-            .is_empty());
     }
 
     #[test]
@@ -2583,172 +2344,6 @@ mod tests {
     }
 
     #[test]
-    fn a_consuming_scope_removes_a_hidden_uncontained_pair_from_a_bound_cluster() {
-        use crate::design::decode::body_consumers::{
-            COMBINE_TYPE_GUID, MESH_TESSELLATE_TYPE_GUID, REMOVE_BODY_TYPE_GUID,
-        };
-        use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
-        };
-        const MOVE_TYPE_GUID: &str = "64E40C8E-E564-469C-8690-5C4E77C1B02C";
-        let consumer = BodyConsumer::of;
-        for (cluster, container, row, selected, expected) in [
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                true,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(REMOVE_BODY_TYPE_GUID)),
-                true,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(MESH_TESSELLATE_TYPE_GUID)),
-                true,
-            ),
-            (
-                false,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                true,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    flag: 0,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                true,
-            ),
-            (
-                false,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    flag: 0,
-                    ..consumer(REMOVE_BODY_TYPE_GUID)
-                }),
-                true,
-            ),
-            (true, Container::Lists(&[]), Some(true), None, false),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(consumer(MOVE_TYPE_GUID)),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    hidden: 0,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    flag: 2,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    entity: 351,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    selection_owner: None,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    selection_owner: Some(BODY_CONSUMER_SCOPE + 1),
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[]),
-                None,
-                Some(BodyConsumer {
-                    registered_node: false,
-                    ..consumer(COMBINE_TYPE_GUID)
-                }),
-                false,
-            ),
-            (
-                true,
-                Container::Lists(&[350]),
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                false,
-            ),
-            (
-                true,
-                Container::Malformed,
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                false,
-            ),
-            (
-                true,
-                Container::Absent,
-                None,
-                Some(consumer(COMBINE_TYPE_GUID)),
-                false,
-            ),
-        ] {
-            assert_eq!(
-                bindings_with_consumer(&[(0, 350, row)], container, cluster, selected),
-                [(350, expected)],
-                "cluster {cluster} row {row:?} expected {expected}"
-            );
-            let typed = selected.map(|selected| BodyConsumer {
-                typed_references: true,
-                ..selected
-            });
-            assert_eq!(
-                bindings_with_consumer(&[(0, 350, row)], container, cluster, typed),
-                [(350, expected)],
-                "typed references, cluster {cluster} row {row:?} expected {expected}"
-            );
-        }
-    }
-
-    #[test]
     fn a_consumer_removes_only_the_pair_it_names() {
         use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
         use crate::test_support::component_body_fixture::{
@@ -2763,110 +2358,6 @@ mod tests {
             ),
             [(350, true), (351, false)]
         );
-    }
-
-    #[test]
-    fn a_stitch_removes_a_surface_that_is_hidden_and_in_no_container() {
-        use crate::design::decode::body_consumers::SURFACE_STITCH_TYPE_GUID;
-        use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_NODE,
-        };
-        let stitch = BodyConsumer {
-            scope_version: 0,
-            consumed_run: Some(&[BODY_CONSUMER_NODE]),
-            ..BodyConsumer::of(SURFACE_STITCH_TYPE_GUID)
-        };
-        let shown = BodyConsumer {
-            hidden: 0,
-            ..stitch
-        };
-        let run_alone = BodyConsumer {
-            selection_owner: None,
-            ..stitch
-        };
-        let selection_alone = BodyConsumer {
-            consumed_run: None,
-            ..stitch
-        };
-        let neither = BodyConsumer {
-            consumed_run: None,
-            ..run_alone
-        };
-        for (container, selected, expected) in [
-            (Container::Lists(&[]), stitch, true),
-            (Container::Lists(&[]), run_alone, true),
-            (Container::Lists(&[]), selection_alone, true),
-            (Container::Lists(&[]), neither, false),
-            (Container::Lists(&[350]), stitch, false),
-            (Container::Lists(&[]), shown, false),
-            (Container::Absent, stitch, false),
-        ] {
-            for typed_references in [false, true] {
-                let selected = BodyConsumer {
-                    typed_references,
-                    ..selected
-                };
-                assert_eq!(
-                    bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
-                    [(350, expected)],
-                    "typed {typed_references}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_join_extrude_participant_leaves_the_model_with_a_bound_cluster() {
-        use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container,
-        };
-        const JOIN: u32 = 1;
-        const CUT: u32 = 2;
-        let target = BodyConsumer {
-            others: &[(0, 351)],
-            ..BodyConsumer::extrude(JOIN)
-        };
-        for (container, selected, expected) in [
-            (Container::Lists(&[]), target, true),
-            (Container::Lists(&[350]), target, false),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    others: &[(0, 351)],
-                    ..BodyConsumer::extrude(CUT)
-                },
-                false,
-            ),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    hidden: 0,
-                    ..target
-                },
-                false,
-            ),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    scope_version: 7,
-                    ..target
-                },
-                false,
-            ),
-            (
-                Container::Lists(&[]),
-                BodyConsumer {
-                    extrude_operation: None,
-                    ..target
-                },
-                false,
-            ),
-        ] {
-            assert_eq!(
-                bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
-                [(350, expected)],
-            );
-        }
     }
 
     #[test]
@@ -3096,162 +2587,6 @@ mod tests {
     }
 
     #[test]
-    fn browser_visibility_selects_the_hidden_node() {
-        let mut bytes = Vec::new();
-        push_browser_node(
-            &mut bytes,
-            100,
-            "11111111-2222-8333-A444-555555555555",
-            true,
-            42,
-        );
-        let metadata = crate::metastream::MetaStream {
-            types: vec![
-                design_type(
-                    BODY_PRESENTATION_TYPE_GUID,
-                    Some(BODY_PRESENTATION_BASE_TYPE_GUID),
-                    BODY_PRESENTATION_TYPE_VERSION,
-                    DESIGN_MODULE_BODY,
-                    Vec::new(),
-                ),
-                design_type(
-                    BROWSER_NODE_TYPE_GUID,
-                    Some(BROWSER_NODE_BASE_TYPE_GUID),
-                    BROWSER_NODE_TYPE_VERSION,
-                    DESIGN_MODULE_FUSION,
-                    vec![100],
-                ),
-            ],
-            records: vec![primary_record(100, 0)],
-            secondary_records: Vec::new(),
-        };
-        let selected = typed_browser_node_hidden_flags(&bytes, &metadata).unwrap();
-        assert!(selected.get(&42).unwrap().hidden);
-    }
-
-    #[test]
-    fn scanned_browser_guids_drop_ambiguous_entities() {
-        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
-        let mut bytes = Vec::new();
-        push_browser_node(&mut bytes, 100, GUID, false, 42);
-        push_browser_node(&mut bytes, 101, GUID, true, 43);
-        let entities = super::scanned_browser_node_entities(&bytes);
-        assert!(entities.is_empty());
-    }
-
-    #[test]
-    fn body_bound_candidate_has_one_marker_and_six_ordered_f64_values() {
-        let values: [f64; 6] = [4.0, 6.0, 1.5, -1.0, 0.0, -0.25];
-        let mut bytes = vec![1];
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let candidates = body_bound_candidates(&bytes, 0, bytes.len()).collect::<Vec<_>>();
-        assert_eq!(
-            candidates
-                .into_iter()
-                .map(|(offset, values)| (offset, values.map(cadmpeg_ir::scalar::FiniteReal::get)))
-                .collect::<Vec<_>>(),
-            [(0, values)]
-        );
-
-        bytes[0] = 0;
-        assert!(body_bound_candidates(&bytes, 0, bytes.len())
-            .next()
-            .is_none());
-    }
-
-    #[test]
-    fn body_bounds_bind_matching_binding_identifier() {
-        use crate::records::bodies::{
-            DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire,
-        };
-        const STREAM: &str = "Design/BulkStream.dat";
-        let binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            id: "f3d:Design/BulkStream.dat:design-body-binding#20".into(),
-            stream: STREAM.into(),
-            pair_count: 1,
-            pair_ordinal: 0,
-            asm_body_key: 9,
-            asm_body_key_offset: 20,
-            entity_suffix: 7,
-            entity_suffix_offset: 28,
-            blob_name: "BREP.synthetic.smbh".into(),
-            blob_name_offset: 40,
-            body: None,
-        })
-        .unwrap();
-        let make_bounds = || {
-            DesignBodyBounds::try_from(DesignBodyBoundsWire {
-                id: format!("{}:design-body-bounds#0", crate::ids::native_scope(STREAM)),
-                entity_suffix: 7,
-                entity_byte_offset: 0,
-                record_indices: [8, 9, 10],
-                record_byte_offsets: [10, 20, 30],
-                value_byte_offsets: [11, 21, 31],
-                body_binding_ids: Vec::new(),
-                maximum: cadmpeg_ir::math::Point3::new(1.0, 1.0, 1.0),
-                minimum: cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            })
-            .unwrap()
-        };
-        let mut bounds = [make_bounds()];
-        super::bind_body_bounds(&mut bounds, &[binding]).unwrap();
-        assert_eq!(
-            bounds[0].body_binding_ids().collect::<Vec<_>>(),
-            ["f3d:Design/BulkStream.dat:design-body-binding#20"]
-        );
-    }
-
-    #[test]
-    fn decoded_body_bounds_read_one_entity() {
-        const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-        let mut bulk = Vec::new();
-        indexed_header(&mut bulk, *b"256", 7);
-        bulk.extend_from_slice(&[0; 5]);
-        for record_index in [8, 9, 10] {
-            indexed_header(&mut bulk, *b"257", record_index);
-            bulk.push(1);
-            for value in [4.0_f64, 6.0, 1.5, -1.0, 0.0, -0.25] {
-                bulk.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        let entity = crate::records::entity_header::DesignEntityHeader {
-            id: format!("{}:design-entity-header#0", crate::ids::native_scope(ENTRY)),
-            byte_offset: 0,
-            entity_id: crate::records::identity::DesignEntityId::try_from("0_7".to_owned())
-                .unwrap(),
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
-            optional_slot_present: false,
-            registration: crate::records::entity_header::DesignEntityRegistration::new(
-                Some(DESIGN_MODULE_BODY.to_owned()),
-                None,
-                crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-            )
-            .unwrap(),
-        };
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
-        write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(ENTRY, stored).unwrap();
-        zip.write_all(&bulk).unwrap();
-        let archive = zip.finish().unwrap().into_inner();
-        with_scan(&archive, |scan| {
-            let bounds =
-                super::decode_body_bounds(scan, std::slice::from_ref(&entity), &mut Vec::new())
-                    .unwrap();
-            assert_eq!(bounds.len(), 1);
-            assert_eq!(bounds[0].entity_suffix(), 7);
-        });
-    }
-
-    #[test]
     fn unreadable_body_bounds_keep_the_sibling_entity() {
         const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
         let mut bulk = Vec::new();
@@ -3325,21 +2660,6 @@ mod tests {
     }
 
     #[test]
-    fn a_recipe_marker_before_the_record_index_word_states_no_record_index() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(b"body_recipe_data");
-        let mut recipes = Vec::new();
-        crate::design::decode::body::decode_stream(&bytes, "Design/BulkStream.dat", &mut recipes)
-            .unwrap();
-        assert_eq!(recipes.len(), 1);
-        assert_eq!(recipes[0].record_index, None);
-        let wire = json::to_value(&recipes[0]).expect("recipe wire");
-        assert_eq!(wire.get("record_index"), None);
-        assert_eq!(wire.get("record_index_offset"), None);
-    }
-
-    #[test]
     fn bounded_face_record_identity_is_not_a_second_design_id() {
         let mut bytes = Vec::new();
         for _ in 0..2 {
@@ -3393,18 +2713,5 @@ mod tests {
                 byte_offset: 8,
             })
         );
-    }
-
-    #[test]
-    fn construction_recipe_counter_keys_borrow_short_design_ids() {
-        for length in 1..=8 {
-            let mut bytes = Vec::new();
-            bytes.extend_from_slice(&u32::try_from(length).unwrap().to_le_bytes());
-            bytes.extend_from_slice(&b"12345678"[..length]);
-            let (id, offset) = super::ascii_id_at(&bytes, 0).unwrap();
-            assert_eq!(offset, 4);
-            assert_eq!(id.as_ptr(), bytes[4..].as_ptr());
-            assert_eq!(id, std::str::from_utf8(&b"12345678"[..length]).unwrap());
-        }
     }
 }

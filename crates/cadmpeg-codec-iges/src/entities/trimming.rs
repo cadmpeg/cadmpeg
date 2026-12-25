@@ -300,32 +300,6 @@ fn cluster_boundary_positions(
     Ok(clusters)
 }
 
-#[cfg(test)]
-fn create_boundary_vertices(
-    candidate: &mut ModelDraft,
-    stem: &crate::ids::Stem,
-    source: (&str, usize),
-    source_endpoints: &[BoundaryVertexSourceEndpoint],
-    tolerance: cadmpeg_ir::scalar::PositiveReal,
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<(Vec<VertexId>, Vec<BoundaryVertexDerivation>), BoundaryVertexCreationError> {
-    let mut recorded_points = Vec::new();
-    let result = create_boundary_vertices_recording(
-        candidate,
-        stem,
-        source,
-        source_endpoints,
-        tolerance,
-        &mut recorded_points,
-        ctx,
-    )?;
-    for (point_id, point_stem) in recorded_points {
-        sequences.record_point(&point_id, &point_stem);
-    }
-    Ok(result)
-}
-
 fn create_boundary_vertices_recording(
     candidate: &mut ModelDraft,
     stem: &crate::ids::Stem,

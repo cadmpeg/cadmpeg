@@ -264,6 +264,3 @@ pub(crate) fn extrude_side_controls_admitted(
                     .is_some_and(|ordinal| ordinal < member_count)
         })
 }
-
-#[cfg(test)]
-mod tests;

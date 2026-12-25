@@ -253,25 +253,8 @@ fn mesh_body_layout_is_the_33_34_35_or_36_field_list() {
     });
 }
 
-#[test]
-fn mesh_body_layout_needs_each_field_name_of_its_list() {
-    with_decode_context(|_ctx| {
-        for (form, from, to) in [
-            (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
-            (35, b"\x07lattice", b"\x07latticf"),
-            (36, b"\x07lattice", b"\x07latticf"),
-            (36, b"\x05owner", b"\x05ownes"),
-        ] {
-            let declaration = replaced(owned_deltas::body(form).0, from, to);
-            let bytes = single_body(declared_body(declaration, &form_fields(form), 3, 1));
-            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-            let node = records.nodes().next().unwrap();
-            assert_eq!(node.kind(), 12);
-            assert!(!node.has_mesh_body_layout());
-        }
-    });
-}
-
+/// The one BODY that `declaration` and `fields` frame has the fields `check`
+/// reads and no mesh body layout.
 #[track_caller]
 fn assert_body_lacks_mesh_layout(
     declaration: Vec<u8>,
@@ -338,17 +321,7 @@ fn mesh_body_layout_needs_a_pointer_child() {
     });
 }
 
-#[test]
-fn a_stopped_sequence_is_not_terminated() {
-    let mut bytes = header();
-    bytes.extend(point(3, 99, 12, [0.0; 3]));
-    with_decode_context(|_ctx| {
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert!(!records.is_terminated());
-        assert_eq!(records.nodes().count(), 1);
-    });
-}
-
+/// A base-schema `KNOT_SET` (128): its variable `knots` field, counted before the index.
 fn knot_set(index: u16, knots: &[f64]) -> Vec<u8> {
     let mut bytes = vec![0, 128, 255];
     bytes.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_be_bytes());

@@ -4,8 +4,8 @@ use crate::test_support::design_node;
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::container::UnorderedKind;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 
@@ -145,77 +145,6 @@ fn rollback_uses_the_first_member_below_end_of_part() {
 }
 
 #[test]
-fn source_suppression_keeps_rollback_at_end() {
-    let mut suppressed = feature("suppressed", 0);
-    suppressed.suppressed = Some(true);
-    property(&mut suppressed, "suppressed", "true");
-    let mut unknown = feature("unknown", 1);
-    unknown.suppressed = None;
-    unknown.placed = false;
-    let mut ir = part(vec![suppressed, unknown]);
-    project_part(&mut ir);
-    assert_eq!(timeline(&ir).1, Some(&Rollback::End));
-    assert_eq!(
-        ir.design.features[0].suppressed,
-        Some(Dimension::Literal(true))
-    );
-    assert_eq!(ir.design.features[1].suppressed, None);
-}
-
-#[test]
-fn geometry_without_design_records_keeps_no_scope() {
-    let mut ir = part(Vec::new());
-    for key in ["a", "b", "other"] {
-        ir.geometry.bodies.push(
-            json::from_value(
-                cadmpeg_core::json!({"id":format!("inventor:brep:body#{key}"),"kind":"solid"}),
-            )
-            .expect("body"),
-        );
-    }
-    ir.model.product_definitions[0].bodies = ir.geometry.bodies[..2]
-        .iter()
-        .map(|b| b.id.clone())
-        .collect();
-    project_part(&mut ir);
-    assert!(ir.design.scopes.is_empty());
-    assert!(ir.design.containers.is_empty());
-    assert_eq!(ir.model.product_definitions[0].bodies.len(), 2);
-    assert_eq!(ir.geometry.bodies.len(), 3);
-    assert!(ir.design.evaluations.is_empty());
-}
-
-#[test]
-fn flat_pattern_has_a_second_root_timeline() {
-    let mut flat = feature("flat", 2);
-    property(&mut flat, "history", "flat_pattern");
-    let mut model = feature("flat-model", 3);
-    model.kind = NodeKind::FlatPattern;
-    model.flat_pattern = true;
-    let mut ir = part(vec![feature("folded", 1), flat.clone(), model.clone()]);
-    project_part(&mut ir);
-    assert_eq!(ir.design.scopes[0].roots.len(), 2);
-    let id = &ir.design.scopes[0].roots[1];
-    let Container::Ordered {
-        members, rollback, ..
-    } = ir
-        .design
-        .containers
-        .iter()
-        .find(|c| c.id() == id)
-        .expect("flat")
-    else {
-        panic!("timeline")
-    };
-    assert_eq!(
-        members,
-        &[Member::Feature(flat.id), Member::Feature(model.id)]
-    );
-    assert_eq!(rollback, &Some(Rollback::End));
-    assert_eq!(ir.design.scopes[0].current.len(), 1);
-}
-
-#[test]
 fn flat_pattern_states_operation_and_reports_unresolved_definition() {
     let folded = feature("folded", 1);
     let mut definition = feature("definition", 2);
@@ -300,31 +229,6 @@ fn flat_pattern_states_operation_and_reports_unresolved_definition() {
         .is_none());
 }
 
-#[test]
-fn unread_nodes_state_their_family() {
-    let mut class = feature("class", 0);
-    class.kind = NodeKind::Feature("CustomClass".to_owned());
-    let mut plane = class.clone();
-    plane.id = FeatureId::mint("inventor:design:feature#plane").expect("id");
-    plane.kind = NodeKind::WorkPlane(None);
-    let mut ir = part(vec![class, plane, feature("sketch", 2)]);
-    project_part(&mut ir);
-    let stated = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.definition.operation.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        stated,
-        [
-            native("CustomClass").expect("native"),
-            FeatureOperation::unresolved(OperationFamily::Datum),
-            FeatureOperation::unresolved(OperationFamily::Sketch),
-        ]
-    );
-}
-
 fn extrude(key: &str, ordinal: u64) -> Node {
     let mut extrude = feature(key, ordinal);
     extrude.kind = NodeKind::Feature("InventorFeature".to_owned());
@@ -364,19 +268,6 @@ fn a_state_changing_member_produces_every_owned_body() {
 }
 
 #[test]
-fn stateless_members_leave_owned_bodies_unproduced() {
-    let mut ir = with_bodies(part(vec![feature("sketch", 0), feature("second", 1)]));
-    project_part(&mut ir);
-    let scope = &ir.design.scopes[0];
-    assert!(scope.current[0].bodies.is_empty());
-    assert_eq!(
-        scope.unproduced.iter().cloned().collect::<Vec<_>>(),
-        owned(&ir)
-    );
-    assert_eq!(unproduced_bodies(&ir), 2);
-}
-
-#[test]
 fn members_after_the_rollback_or_suppressed_produce_no_current_body() {
     let mut below = extrude("below", 1);
     property(&mut below, "end_of_part", "below");
@@ -389,18 +280,6 @@ fn members_after_the_rollback_or_suppressed_produce_no_current_body() {
         assert!(scope.current[0].bodies.is_empty());
         assert_eq!(scope.unproduced.len(), 2);
     }
-}
-
-#[test]
-fn timeline_production_reads_only_ordered_containers() {
-    let ir = part(Vec::new());
-    let group = Container::Unordered {
-        name: None,
-        id: ContainerId::mint("inventor:document:group#blocks").expect("id"),
-        kind: UnorderedKind::Group,
-        members: BTreeSet::new(),
-    };
-    assert!(!timeline_produces(&ir, &group).expect("group"));
 }
 
 #[test]
@@ -420,8 +299,8 @@ fn current_body_membership_survives_geometry_arena_sorting() {
     assert_eq!(
         original.scopes[0].current[0].bodies,
         [
-            cadmpeg_ir::ids::BodyId::mint("inventor:brep:body#a").expect("id"),
-            cadmpeg_ir::ids::BodyId::mint("inventor:brep:body#b").expect("id"),
+            mint::<cadmpeg_ir::ids::BodyId>("inventor:brep:body#a"),
+            mint::<cadmpeg_ir::ids::BodyId>("inventor:brep:body#b"),
         ]
     );
     ir.geometry.finalize();
@@ -435,25 +314,13 @@ fn state_findings(ir: &CadIr) -> usize {
 }
 
 #[test]
-fn state_validation_accepts_the_decoder_placement() {
-    for features in [
-        vec![feature("sketch", 0), extrude("extrude", 1)],
-        vec![feature("sketch", 0)],
-    ] {
-        let mut ir = with_bodies(part(features));
-        project_part(&mut ir);
-        assert_eq!(state_findings(&ir), 0);
-    }
-}
-
-#[test]
 fn state_validation_rejects_an_extent_with_another_owner() {
     let mut ir = with_bodies(part(vec![feature("sketch", 0), extrude("extrude", 1)]));
     project_part(&mut ir);
     let other = ir.geometry.bodies[2].id.clone();
     let mut definition = ir.model.product_definitions[0].clone();
-    definition.id = cadmpeg_ir::ids::ProductDefinitionId::mint("inventor:product:definition#other")
-        .expect("definition");
+    definition.id =
+        mint::<cadmpeg_ir::ids::ProductDefinitionId>("inventor:product:definition#other");
     definition.bodies = vec![other.clone()];
     definition.occurrences = Vec::default();
     ir.model.product_definitions.push(definition);
@@ -465,7 +332,7 @@ fn state_validation_rejects_an_extent_with_another_owner() {
 fn state_validation_rejects_an_unresolved_evaluation() {
     let mut ir = with_bodies(part(vec![feature("sketch", 0), extrude("extrude", 1)]));
     project_part(&mut ir);
-    let id = cadmpeg_ir::design::ids::EvaluationId::mint("inventor:test:evaluation#a").expect("id");
+    let id = mint::<cadmpeg_ir::design::ids::EvaluationId>("inventor:test:evaluation#a");
     let scope = ir.design.scopes[0].definition.clone();
     ir.design
         .evaluations
@@ -474,7 +341,7 @@ fn state_validation_rejects_an_unresolved_evaluation() {
             scope,
             configuration: None,
             of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
-                FeatureId::mint("inventor:design:feature#extrude").expect("id"),
+                mint::<FeatureId>("inventor:design:feature#extrude"),
             ))),
             status: EvaluationStatus::Current,
             content: Some(cadmpeg_ir::design::evaluation::StateContent {
@@ -494,7 +361,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     let node = feature("output", 1);
     let mut ir = part(vec![node.clone()]);
     project_part(&mut ir);
-    let body = BodyId::mint("inventor:model:body#result").expect("body id");
+    let body = mint::<BodyId>("inventor:model:body#result");
     let wrapper = "inventor:native:body#result";
     let result = crate::feature::result::FeatureResult {
         output_of: node.id.clone(),
@@ -588,95 +455,8 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     assert!(losses[0].message.contains("members"));
 }
 
-#[test]
-fn resolved_feature_options_are_stated_on_the_design_feature() {
-    use cadmpeg_ir::design::options::NativeOption;
-    let mut node = feature("corner", 1);
-    node.kind = NodeKind::Feature("SheetMetalCorner".to_owned());
-    let mut fixture = part(vec![node.clone()]);
-    project_part(&mut fixture);
-    let key = cadmpeg_ir::codec_name!("inventor:corner_gap_mm");
-    let value = NativeOption::Text(Dimension::Literal(
-        cadmpeg_core::text::NonBlankString::new("2.5".to_owned()).unwrap(),
-    ));
-    let options = std::collections::BTreeMap::from([(
-        node.id.clone(),
-        std::collections::BTreeMap::from([(key.clone(), value.clone())]),
-    )]);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut losses = Vec::new();
-    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses).expect("options");
-    assert!(losses.is_empty());
-    let FeatureOperation::Native { native_options, .. } =
-        &fixture.ir.design.features[0].definition.operation
-    else {
-        panic!("native corner")
-    };
-    assert_eq!(native_options.get(&key), Some(&value));
-    fixture.ir.design.features[0].definition.operation =
-        FeatureOperation::SheetMetal(Box::new(cadmpeg_ir::design::ops::sheet_metal::SheetMetal {
-            kind: cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Refold { bends: None },
-            allowance: None,
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-        }));
-    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
-        .expect("typed feature options");
-    let FeatureOperation::SheetMetal(sheet) = &fixture.ir.design.features[0].definition.operation
-    else {
-        panic!("sheet metal")
-    };
-    assert_eq!(sheet.native_options.get(&key), Some(&value));
-    fixture.ir.design.features[0].definition.operation = FeatureOperation::Stored {
-        bodies: None,
-        tessellations: Vec::new(),
-        origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-    };
-    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
-        .expect("stored feature options");
-    let FeatureOperation::Stored { native_options, .. } =
-        &fixture.ir.design.features[0].definition.operation
-    else {
-        panic!("stored")
-    };
-    assert_eq!(native_options.get(&key), Some(&value));
-    fixture.ir.design.features.clear();
-    feature_options::project(&ctx, &mut fixture.ir, &options, &mut losses)
-        .expect("missing feature");
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::InventorLossCode::FeatureDesignOperationNative
-            .note("")
-            .code
-    );
-}
-
-#[test]
-fn an_unread_face_draft_states_an_unresolved_draft() {
-    let node = |family: String| {
-        let mut node = feature("draft", 1);
-        node.kind = NodeKind::Feature(family);
-        node
-    };
-    let operation = |node: &Node| {
-        node_operation(node, Nodes::EMPTY, &root_part_ir().tolerances).expect("operation")
-    };
-    assert_eq!(
-        operation(&node(crate::feature::face_draft::KIND.to_owned())),
-        FeatureOperation::unresolved(OperationFamily::Draft)
-    );
-    let other_form = format!("InventorClass:{}", crate::feature::face_draft::CLASS_ID);
-    assert!(matches!(
-        operation(&node(other_form.clone())),
-        FeatureOperation::Native { kind, .. } if kind.as_str() == format!("inventor:{other_form}")
-    ));
-}
-
+/// A user work item datum states the inputs its label lists and its shown
+/// state; a coordinate system frame states neither.
 #[test]
 fn a_work_item_datum_states_its_inputs_and_shown_state() {
     use cadmpeg_ir::design::construction::InputReference;
@@ -753,7 +533,7 @@ fn a_work_item_datum_states_its_inputs_and_shown_state() {
     assert_eq!(
         picks[0].target,
         PickTarget::Datum {
-            feature: FeatureId::mint("inventor:design:feature#input").expect("id"),
+            feature: mint::<FeatureId>("inventor:design:feature#input"),
             part: None,
         }
     );

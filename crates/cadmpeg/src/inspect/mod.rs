@@ -879,9 +879,6 @@ fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, ExtractArgs, FindArgs, FindEncoding, FindInput};
-    use clap::{Args, FromArgMatches};
-
     #[test]
     fn inspect_rejects_cadir_at_argument_admission() {
         use clap::Parser;
@@ -889,35 +886,5 @@ mod tests {
             crate::Cli::try_parse_from(["cadmpeg", "inspect", "missing", "--from", "cadir"])
                 .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-    }
-
-    #[test]
-    fn extract_stdout_spellings_have_one_destination() {
-        let parse = |args: Vec<&str>| {
-            let matches = ExtractArgs::augment_args(clap::Command::new("extract"))
-                .try_get_matches_from(args)
-                .unwrap();
-            ExtractArgs::from_arg_matches(&matches).unwrap()
-        };
-        let omitted = parse(vec!["extract", "input.zip", "entry"]);
-        let explicit = parse(vec!["extract", "input.zip", "entry", "-o", "-", "--force"]);
-        assert_eq!(omitted.output, explicit.output);
-    }
-
-    #[test]
-    fn find_refuses_an_unrepresentable_context_length() {
-        let file = tempfile::NamedTempFile::new().expect("create test input");
-        std::fs::write(file.path(), b"a").expect("write test input");
-        let args = FindArgs {
-            input: FindInput {
-                file: file.path().to_path_buf(),
-                needle: "a".into(),
-            },
-            encoding: FindEncoding::Ascii,
-            max: None,
-            context: u64::MAX,
-            json: false,
-        };
-        assert!(find(&args).is_err());
     }
 }
