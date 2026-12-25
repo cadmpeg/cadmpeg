@@ -132,6 +132,9 @@ pub(super) struct Decoded<'a> {
     /// The keys of `named` whose feature follows from the order of the object
     /// numbers ([`holders`]).
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
+    /// The dimensions whose scalars are the lengths that the display objects
+    /// of their feature show.
+    pub(super) shown: HashSet<(&'a str, &'a str)>,
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
@@ -199,6 +202,7 @@ impl<'a> Decoded<'a> {
             stated,
             named,
             numbered: HashSet::new(),
+            shown: HashSet::new(),
         }
     }
 
@@ -272,6 +276,7 @@ impl<'a> Decoded<'a> {
             kind,
             value,
             assumed,
+            by_scalar: false,
         }))
     }
 
@@ -341,6 +346,7 @@ impl<'a> Decoded<'a> {
             assumed: counted
                 .iter()
                 .all(|scalar| matches!(scalar.stated, Some(Statement::Assumed(_)))),
+            by_scalar: true,
         })
     }
 
@@ -514,6 +520,9 @@ struct Typed {
     kind: ValueKind,
     value: Option<ParameterValue>,
     assumed: bool,
+    /// The scalars that the feature holds under the dimension's name gave the
+    /// value.
+    by_scalar: bool,
 }
 
 /// Whether a stored record gave the value of the decoder's `parameter`: a
@@ -1242,6 +1251,7 @@ impl<'a> Entries<'a> {
         let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut numbered = NamedCount::default();
+        let mut shown = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1261,6 +1271,9 @@ impl<'a> Entries<'a> {
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
                     numbered.push(entry.id.as_str());
+                }
+                if reading.by_scalar && readings.decoded.shown.contains(&key) {
+                    shown.push(entry.id.as_str());
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1336,6 +1349,14 @@ impl<'a> Entries<'a> {
                  no record binds to a sketch. Its object number follows that of their sketch with \
                  no other history record between, and its value shows their display: {numbered}",
                 numbered.count()
+            )));
+        }
+        if !shown.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
+                "{} dimensions take the length that a display object of their feature shows. The \
+                 feature holds no scalar under their name, and the display object states no name: \
+                 its length shows their number: {shown}",
+                shown.count()
             )));
         }
         if !assumed.is_empty() {
@@ -1588,6 +1609,9 @@ struct Reading {
     /// The kind is a class a compound-file lane's own declarations alone
     /// give the scalar's class token.
     assumed: bool,
+    /// The scalars that the feature holds under the dimension's name gave the
+    /// value.
+    by_scalar: bool,
     /// The decoder's class sources name different classes for the
     /// dimension's scalars, and the length the equation manager stores
     /// beside it gave its value.
@@ -1619,6 +1643,7 @@ impl Reading {
             display: self.display,
             origin: self.origin,
             assumed: self.assumed,
+            by_scalar: false,
             decided: self.decided,
             unvalued: None,
         })
@@ -1715,6 +1740,7 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
         display: None,
         origin: Origin::Records,
         assumed: false,
+        by_scalar: false,
         decided: false,
         unvalued: None,
     })
@@ -1753,6 +1779,7 @@ fn read(
             display: None,
             origin: Origin::Records,
             assumed: false,
+            by_scalar: false,
             decided: false,
             unvalued: None,
         };
@@ -1774,6 +1801,7 @@ fn read(
             display: None,
             origin: Origin::Records,
             assumed: false,
+            by_scalar: false,
             decided: false,
             unvalued: None,
         };
@@ -1805,6 +1833,7 @@ fn read(
         .filter(|_| !decoded.pmi_bound(&entry.id, name));
     let mut unread = None;
     let mut assumed = false;
+    let mut by_scalar = false;
     let mut decided = false;
     let (kind, value) = match parsed.and_then(cache) {
         Some((kind, value)) => {
@@ -1817,7 +1846,7 @@ fn read(
         None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
         None => {
             let (unit, length_places) = (readings.length_unit, readings.length_places);
-            let named = || {
+            let by_name = || {
                 shown.filter(|_| !references).map(|shown| {
                     decoded.named_dimension(&feature.id, name, shown, unit, length_places)
                 })
@@ -1832,16 +1861,17 @@ fn read(
                         && !decoded.pmi_bound(&entry.id, name)
                         && !readings.confirmed.contains(&entry.id) =>
                 {
-                    Some(Ok(match named() {
+                    Some(Ok(match by_name() {
                         Some(Ok(named)) if named.kind == typed.kind => named,
                         _ => typed,
                     }))
                 }
-                dimension => dimension.transpose().or_else(named),
+                dimension => dimension.transpose().or_else(by_name),
             };
             match reading {
                 Some(Ok(reading)) => {
                     assumed = reading.assumed;
+                    by_scalar = reading.by_scalar && reading.value.is_some();
                     (reading.kind, reading.value)
                 }
                 unvalued => {
@@ -1945,6 +1975,7 @@ fn read(
         Some((_, true)) => Origin::ClassUnread,
         _ => Origin::Records,
     };
+    by_scalar |= unclassed.is_some();
     let value = value.or(unclassed.map(|(value, _)| value));
     let display = display
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
@@ -1974,6 +2005,7 @@ fn read(
                     value: Some(literal),
                     display,
                     assumed,
+                    by_scalar,
                     decided,
                     unvalued: None,
                 },
@@ -1997,6 +2029,7 @@ fn read(
             display,
             origin,
             assumed,
+            by_scalar,
             decided,
             unvalued,
         },
@@ -2026,6 +2059,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                         kind,
                         value: Some(value),
                         assumed: from_lane,
+                        ..
                     })) => {
                         assumed = from_lane;
                         Some((kind, value))
@@ -2054,6 +2088,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                 kind,
                 value: Some(value),
                 assumed: from_lane,
+                ..
             } = readings
                 .decoded
                 .dimension(&entry.id, name, None, readings.length_unit, None)
@@ -2095,6 +2130,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
         display,
         origin: Origin::Records,
         assumed,
+        by_scalar: false,
         decided: false,
         unvalued: None,
     }

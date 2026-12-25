@@ -38,7 +38,7 @@ use crate::annotation::hosts::Hosts;
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };
-use crate::design::is_design_object;
+use crate::design::{clone, is_design_object};
 use crate::facts::{attribute, link_targets, link_text, point, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
@@ -374,10 +374,17 @@ impl Containers<'_> {
 /// Whether a view or an annotation names, as a name that stays unresolved, an
 /// object that the design projection reads as a feature. A depth without the
 /// design class does not hold it.
-pub(crate) fn targets_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
+pub(crate) fn targets_feature(
+    ir: &CadIr,
+    objects: &[ObjectRecord],
+    properties: &[PropertyRecord],
+) -> bool {
+    let clones = clone::clones(objects, properties);
     let names = objects
         .iter()
-        .filter(|object| is_design_object(&object.type_name))
+        .filter(|object| {
+            is_design_object(&object.type_name) || clones.contains(object.id().as_str())
+        })
         .map(|object| id_key(object.id()))
         .collect::<BTreeSet<_>>();
     let shown = ir.model.drawings.iter().flat_map(Drawing::shows);
