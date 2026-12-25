@@ -4,8 +4,8 @@ use crate::test_support::emitted_records::field_descriptor;
 use crate::test_support::encoded_xmt;
 use crate::test_support::transmit::{counted_node, declared_node, transmit_header_of};
 use crate::xt::attribute::{
-    attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldValue,
-    AttributeUnresolved,
+    attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldName,
+    AttributeFieldNames, AttributeFieldValue, AttributeUnresolved,
 };
 
 const END: [u8; 4] = [0, 1, 0, 1];
@@ -185,7 +185,19 @@ fn a_terminated_declaration_joins_its_field_names() {
     assert_eq!(facts.classes.len(), 1);
     assert_eq!(
         facts.classes[0].field_names,
-        Some(vec!["name".to_owned(), "NX".to_owned()])
+        Some(AttributeFieldNames {
+            offset: fixture.offsets[2],
+            names: vec![
+                AttributeFieldName {
+                    value_offset: fixture.offsets[3],
+                    text: "name".to_owned(),
+                },
+                AttributeFieldName {
+                    value_offset: fixture.offsets[4],
+                    text: "NX".to_owned(),
+                },
+            ],
+        })
     );
     assert!(facts.unresolved.is_empty());
 }
@@ -689,9 +701,14 @@ fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
         facts.classes[0].field_codes,
         [AttributeField::Character, AttributeField::Unicode]
     );
+    let names = facts.classes[0].field_names.as_ref().unwrap();
     assert_eq!(
-        facts.classes[0].field_names,
-        Some(vec!["row".to_owned(), "NX".to_owned()])
+        names
+            .names
+            .iter()
+            .map(|name| name.text.as_str())
+            .collect::<Vec<_>>(),
+        ["row", "NX"]
     );
     assert!(facts.unresolved.is_empty());
 }
