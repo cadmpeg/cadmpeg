@@ -334,6 +334,6 @@ fn unresolved_block_placement_is_distinct_from_identity_and_singular_is_refused(
     }
     assert_finding(
         &singular_ir,
-        "a BlockInstance's placement linear part is singular",
+        "design.blockinstance-placement-linear-part-singular",
     );
 }

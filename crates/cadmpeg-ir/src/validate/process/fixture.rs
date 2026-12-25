@@ -391,17 +391,17 @@ pub(super) fn assert_no_process_finding(ir: &CadIr) {
 }
 
 #[track_caller]
-pub(super) fn assert_finding(ir: &CadIr, severity: Severity, fragment: &str) {
+pub(super) fn assert_finding(ir: &CadIr, severity: Severity, rule: &str) {
     let findings = process_findings(ir);
     assert!(
         findings
             .iter()
-            .any(|finding| finding.severity == severity && finding.message.contains(fragment)),
-        "no process {severity:?} containing {fragment:?} in {findings:#?}"
+            .any(|finding| finding.severity == severity && finding.rule.as_str() == rule),
+        "no process {severity:?} with rule {rule:?} in {findings:#?}"
     );
 }
 
 #[track_caller]
-pub(super) fn assert_error(ir: &CadIr, fragment: &str) {
-    assert_finding(ir, Severity::Error, fragment);
+pub(super) fn assert_error(ir: &CadIr, rule: &str) {
+    assert_finding(ir, Severity::Error, rule);
 }

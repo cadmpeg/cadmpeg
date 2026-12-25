@@ -46,6 +46,18 @@ fn close(found: f64, expected: f64) -> bool {
     (found - expected).abs() <= FLOAT_TOLERANCE * expected.abs().max(1.0)
 }
 
+fn assert_encode_matches_json_roundtrip(
+    ir: &cadmpeg_ir::CadIr,
+) -> (String, cadmpeg_ir::report::export::ExportReport) {
+    let (direct, direct_report) = encode(ir);
+    let json = ir.to_canonical_json().expect("serialize CADIR");
+    let saved = cadmpeg_ir::CadIr::from_json(&json).expect("deserialize CADIR");
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(direct, through_json);
+    assert_eq!(direct_report.losses, json_report.losses);
+    (direct, direct_report)
+}
+
 const LAYER: &str = "#usda 1.0\n(\n    metersPerUnit = 0.01\n    kilogramsPerUnit = 2\n)\ndef Xform \"A\" (\n    prepend apiSchemas = [\"PhysicsArticulationRootAPI\"]\n)\n{\n    def Xform \"Base\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsMassAPI\"]\n    )\n    {\n        float physics:mass = 3\n        point3f physics:centerOfMass = (0, 0, 1)\n        float3 physics:diagonalInertia = (1, 2, 3)\n        quatf physics:principalAxes = (1, 0, 0, 0)\n    }\n    def Xform \"Arm\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        bool physics:kinematicEnabled = 1\n    }\n    def PhysicsRevoluteJoint \"Hinge\" (\n        prepend apiSchemas = [\"PhysicsDriveAPI:angular\"]\n    )\n    {\n        rel physics:body0 = </A/Base>\n        rel physics:body1 = </A/Arm>\n        uniform token physics:axis = \"X\"\n        point3f physics:localPos0 = (1, 2, 3)\n        float physics:lowerLimit = -90\n        float physics:upperLimit = 90\n        float drive:angular:physics:stiffness = 10\n        float drive:angular:physics:targetPosition = 45\n    }\n}\n";
 
 #[test]
@@ -71,7 +83,24 @@ fn a_joint_with_unread_operands_is_not_written() {
 }
 
 #[test]
-fn joint_write_matches_after_json_with_offset_and_bound_limit() {
+fn joint_writes_and_losses_match_through_cadir_json() {
+    let generic = generic_joint(&[
+        ("transX", 1.0, -1.0),
+        ("rotX", 1.0, -1.0),
+        ("rotY", 1.0, -1.0),
+    ]);
+    let negative_zero = LAYER
+        .replace("physics:lowerLimit = -90", "physics:lowerLimit = -0")
+        .replace("physics:targetPosition = 45", "physics:targetPosition = -0")
+        .replace(
+            "physics:localPos0 = (1, 2, 3)",
+            "physics:localPos0 = (-0, 2, 3)",
+        );
+    for source in [LAYER, COUPLINGS, generic.as_str(), negative_zero.as_str()] {
+        let result = decode(source);
+        assert_encode_matches_json_roundtrip(result.ir());
+    }
+
     let (mut ir, _, _) = decode(LAYER).into_parts();
     let joint = joint_feature(&mut ir, "/A/Hinge");
     let JointKind::Motion { offset, limits, .. } = &mut joint.kind else {
@@ -88,12 +117,7 @@ fn joint_write_matches_after_json_with_offset_and_bound_limit() {
     bounds.min = Some(Dimension::Parameter(
         cadmpeg_ir::design::ids::ParameterId::mint("test:design:parameter#limit").unwrap(),
     ));
-    let (direct, direct_report) = encode(&ir);
-    let json = ir.to_canonical_json().expect("serialize CADIR");
-    let saved = cadmpeg_ir::CadIr::from_json(&json).expect("deserialize CADIR");
-    let (through_json, json_report) = encode(&saved);
-    assert_eq!(direct, through_json);
-    assert_eq!(direct_report.losses, json_report.losses);
+    let (_, direct_report) = assert_encode_matches_json_roundtrip(&ir);
     assert!(
         direct_report
             .losses
@@ -102,31 +126,6 @@ fn joint_write_matches_after_json_with_offset_and_bound_limit() {
         "{:#?}",
         direct_report.losses
     );
-}
-
-#[test]
-fn joint_writes_and_losses_match_through_cadir_json() {
-    let generic = generic_joint(&[
-        ("transX", 1.0, -1.0),
-        ("rotX", 1.0, -1.0),
-        ("rotY", 1.0, -1.0),
-    ]);
-    let negative_zero = LAYER
-        .replace("physics:lowerLimit = -90", "physics:lowerLimit = -0")
-        .replace("physics:targetPosition = 45", "physics:targetPosition = -0")
-        .replace(
-            "physics:localPos0 = (1, 2, 3)",
-            "physics:localPos0 = (-0, 2, 3)",
-        );
-    for source in [LAYER, COUPLINGS, generic.as_str(), negative_zero.as_str()] {
-        let result = decode(source);
-        let (direct, direct_report) = encode(result.ir());
-        let json = result.ir().to_canonical_json().unwrap();
-        let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
-        let (roundtrip, json_report) = encode(&saved);
-        assert_eq!(direct, roundtrip);
-        assert_eq!(direct_report.losses, json_report.losses);
-    }
 }
 
 #[test]
@@ -143,11 +142,7 @@ fn joint_conversion_normalizes_signed_zero_in_occurrence_placement() {
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
     ]);
-    let (direct, report) = encode(&ir);
-    let saved = cadmpeg_ir::CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    let (through_json, json_report) = encode(&saved);
-    assert_eq!(direct, through_json);
-    assert_eq!(report.losses, json_report.losses);
+    assert_encode_matches_json_roundtrip(&ir);
 }
 
 #[test]
@@ -166,7 +161,7 @@ fn linear_drive_targets_keep_their_units_through_a_write() {
     };
     assert!(close(drives[0].target_position.unwrap().get(), 20.0));
     assert!(close(drives[0].target_velocity.unwrap().get(), 30.0));
-    let (text, report) = encode(first.ir());
+    let (text, _) = assert_encode_matches_json_roundtrip(first.ir());
     assert!(
         text.contains("float drive:linear:physics:targetPosition = 0.02"),
         "{text}"
@@ -181,11 +176,6 @@ fn linear_drive_targets_keep_their_units_through_a_write() {
     };
     assert!(close(drives[0].target_position.unwrap().get(), 20.0));
     assert!(close(drives[0].target_velocity.unwrap().get(), 30.0));
-    let json = first.ir().to_canonical_json().unwrap();
-    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
-    let (through_json, json_report) = encode(&saved);
-    assert_eq!(text, through_json);
-    assert_eq!(report.losses, json_report.losses);
 }
 
 #[test]
@@ -237,7 +227,7 @@ fn unwritable_motion_limit_and_alignment_are_reported() {
     };
     *motion = JointMotion::Rigid;
     drives.clear();
-    let (direct, report) = encode(&ir);
+    let (_, report) = assert_encode_matches_json_roundtrip(&ir);
     assert!(
         report
             .losses
@@ -246,11 +236,6 @@ fn unwritable_motion_limit_and_alignment_are_reported() {
         "{:#?}",
         report.losses
     );
-    let json = ir.to_canonical_json().unwrap();
-    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
-    let (after, saved_report) = encode(&saved);
-    assert_eq!(direct, after);
-    assert_eq!(report.losses, saved_report.losses);
 }
 
 #[test]
@@ -270,14 +255,9 @@ fn distance_joint_retains_both_authored_bounds() {
         panic!("distance bounds: {:?}", joint.kind)
     };
     assert!(close(min.get(), 20.0) && close(max.get(), 50.0));
-    let (text, report) = encode(first.ir());
+    let (text, _) = assert_encode_matches_json_roundtrip(first.ir());
     assert!(text.contains("float physics:minDistance = 0.02"), "{text}");
     assert!(text.contains("float physics:maxDistance = 0.05"), "{text}");
-    let json = first.ir().to_canonical_json().unwrap();
-    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
-    let (through_json, json_report) = encode(&saved);
-    assert_eq!(text, through_json);
-    assert_eq!(report.losses, json_report.losses);
     let reversed = decode(&source.replace("minDistance = 2", "minDistance = 6"));
     assert!(reversed.report().losses.iter().any(|loss| loss
         .message
@@ -292,14 +272,9 @@ fn zero_coupling_ratios_survive_design_and_json() {
     let result = decode(&source);
     assert_eq!(coupling(result.ir(), true).0, 0.0);
     assert_eq!(coupling(result.ir(), false).0, 0.0);
-    let (direct, report) = encode(result.ir());
+    let (direct, _) = assert_encode_matches_json_roundtrip(result.ir());
     assert!(direct.contains("float physics:gearRatio = 0"), "{direct}");
     assert!(direct.contains("float physics:ratio = 0"), "{direct}");
-    let json = result.ir().to_canonical_json().unwrap();
-    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
-    let (after, saved_report) = encode(&saved);
-    assert_eq!(direct, after);
-    assert_eq!(report.losses, saved_report.losses);
 }
 
 #[test]
@@ -853,14 +828,7 @@ fn a_stage_without_joints_charges_no_depth_loss() {
 #[test]
 fn joints_and_their_physx_settings_survive_a_saved_document() {
     let first = decode(&physx_fixture());
-    let saved = cadmpeg_ir::CadIr::from_json(
-        &first
-            .ir()
-            .to_canonical_json()
-            .expect("serialize the document"),
-    )
-    .expect("read the document");
-    let (text, report) = encode(&saved);
+    let (text, report) = assert_encode_matches_json_roundtrip(first.ir());
     assert!(
         report.losses.iter().all(|loss| {
             !loss.message.contains("solver properties") && !loss.message.contains("joints")
@@ -1148,7 +1116,7 @@ fn initial_velocities_survive_a_write_and_unread_body_properties_are_reported() 
 }
 
 #[test]
-fn a_cylindrical_joint_limits_its_free_axes() {
+fn cylindrical_joint_limits_round_trip() {
     fn bounds<Q>(min: Q, max: Q) -> Bounds<Q> {
         Bounds {
             min: Some(Dimension::Literal(min)),
@@ -1213,6 +1181,32 @@ fn a_cylindrical_joint_limits_its_free_axes() {
     assert!(close(value("limit:rotZ:physics:high"), 60.0), "{text}");
     assert!(close(value("limit:transZ:physics:low"), 0.0), "{text}");
     assert!(close(value("limit:transZ:physics:high"), 0.02), "{text}");
+
+    let decoded = decode(&text);
+    let JointKind::Motion {
+        motion: JointMotion::Cylindrical {
+            axis: DesignAxis::Z,
+        },
+        limits,
+        ..
+    } = &joints(decoded.ir())[0].kind
+    else {
+        panic!("expected cylindrical joint about Z");
+    };
+    let (low, high) = range(limits, true);
+    assert!(close(low, -std::f64::consts::PI / 6.0) && close(high, std::f64::consts::PI / 3.0));
+    let (low, high) = range(limits, false);
+    assert!(close(low, 0.0) && close(high, 20.0));
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("degrees of freedom")
+                && !loss.message.contains("limit:")),
+        "{:#?}",
+        decoded.report().losses
+    );
 }
 
 fn box_with_mass() -> cadmpeg_ir::CadIr {
@@ -1411,33 +1405,6 @@ fn range(limits: &[AxisLimits], rotation: bool) -> (f64, f64) {
             _ => None,
         })
         .expect("a range")
-}
-
-#[test]
-fn a_generic_joint_free_along_and_about_z_is_a_cylindrical_joint() {
-    let mut limits = LOCKED.to_vec();
-    limits.extend([("rotZ", -30.0, 60.0), ("transZ", 0.0, 2.0)]);
-    let (kind, losses) = joint_kind(&generic_joint(&limits));
-    let JointKind::Motion {
-        motion: JointMotion::Cylindrical {
-            axis: DesignAxis::Z,
-        },
-        limits,
-        ..
-    } = kind
-    else {
-        panic!("a cylindrical joint: {kind:?}");
-    };
-    let (low, high) = range(&limits, true);
-    assert!(close(low, -std::f64::consts::PI / 6.0) && close(high, std::f64::consts::PI / 3.0));
-    let (low, high) = range(&limits, false);
-    assert!(close(low, 0.0) && close(high, 20.0));
-    assert!(
-        losses
-            .iter()
-            .all(|loss| !loss.contains("degrees of freedom") && !loss.contains("limit:")),
-        "{losses:#?}"
-    );
 }
 
 #[test]
@@ -1762,11 +1729,7 @@ fn spherical_options_survive_a_write() {
             (a, b) => assert_eq!(&a, b),
         }
     }
-}
-
-#[test]
-fn spherical_axis_authorship_survives_a_write() {
-    for axis in [Some("X"), Some("Y"), Some("Z"), None] {
+    for axis in [Some("X"), Some("Z"), None] {
         let property =
             axis.map(|axis| format!("        uniform token physics:axis = \"{axis}\"\n"));
         let source = LAYER

@@ -16,6 +16,8 @@ use crate::document::CadIr;
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, NonNegativeLength};
 
+const ERROR_RULE: &str = "design.bounded-value";
+const WARNING_RULE: &str = "design.cached-values-parameters-dimensions-bind";
 const ANGLE: &str = "primitive angle";
 const RADII: &str = "PrimitiveShape::Cone has both radii zero";
 
@@ -57,10 +59,22 @@ fn bound(operation: FeatureOperation, key: &str, quantity: Quantity, value: Opti
     ir
 }
 
+fn rule_for(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Warning => WARNING_RULE,
+        _ => ERROR_RULE,
+    }
+}
+
 fn found(ir: &CadIr, severity: Severity, fragment: &str) -> Vec<(Option<String>, String)> {
+    let rule = rule_for(severity);
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == severity && finding.message.contains(fragment))
+        .filter(|finding| {
+            finding.severity == severity
+                && finding.rule.as_str() == rule
+                && finding.message.contains(fragment)
+        })
         .map(|finding| (finding.entity, finding.message))
         .collect()
 }
@@ -97,18 +111,18 @@ fn a_bound_on_a_cached_value_is_a_warning_in_each_configuration() {
         Quantity::ANGLE,
         Some(TAU),
     );
-    assert!(design_findings(&at_bound)
-        .iter()
-        .all(|finding| !finding.message.contains(ANGLE)));
+    assert!(design_findings(&at_bound).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
     let unstated = bound(
         cone(angle, literal_radius(1.0)),
         "angle",
         Quantity::ANGLE,
         None,
     );
-    assert!(design_findings(&unstated)
-        .iter()
-        .all(|finding| !finding.message.contains(ANGLE)));
+    assert!(design_findings(&unstated).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
 
     let literal = with(cone(literal_angle(7.0), literal_radius(1.0)));
     assert_eq!(found(&literal, Severity::Error, ANGLE).len(), 1);
@@ -139,9 +153,9 @@ fn a_negated_dimension_reads_its_cache_with_the_opposite_sign() {
         Quantity::ANGLE,
         Some(-1.0),
     );
-    assert!(design_findings(&holds)
-        .iter()
-        .all(|finding| !finding.message.contains(ANGLE)));
+    assert!(design_findings(&holds).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
 }
 
 fn large_configuration(ir: &mut CadIr) -> &mut DesignConfiguration {
@@ -217,9 +231,9 @@ fn a_bound_over_two_values_reads_the_literal_and_the_cache() {
         Quantity::LENGTH,
         Some(0.5),
     );
-    assert!(design_findings(&holds)
-        .iter()
-        .all(|finding| !finding.message.contains(RADII)));
+    assert!(design_findings(&holds).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
     let literal = with(cone(literal_angle(1.0), literal_radius(0.0)));
     assert_eq!(found(&literal, Severity::Error, RADII).len(), 1);
 }

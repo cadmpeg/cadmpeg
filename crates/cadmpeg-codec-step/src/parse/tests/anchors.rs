@@ -89,9 +89,11 @@ fn parser_checks_edition_three_syntax_before_local_reference_substitution() {
     let error = crate::test_support::with_service_context(source, crate::parse::parse_inner)
         .expect_err("class-2 value occurrence");
 
-    assert!(error
-        .to_string()
-        .contains("this implementation level forbids value instances"));
+    assert!(matches!(
+        error,
+        crate::parse::ParseError::Syntax { ref message, .. }
+            if message.contains("value instances")
+    ));
 }
 
 #[test]
@@ -167,7 +169,11 @@ fn parser_requires_numeric_reference_left_hand_sides() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;<external>=<authored-resource.p21#root>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let error = crate::test_support::with_service_context(source, crate::parse::parse_inner)
         .expect_err("resource reference name");
-    assert!(error.to_string().contains("expected reference name"));
+    assert!(matches!(
+        error,
+        crate::parse::ParseError::Syntax { ref message, .. }
+            if message.contains("reference")
+    ));
 }
 
 #[test]
@@ -230,13 +236,13 @@ fn parser_retains_anchor_tags_and_resolves_their_references() {
 #[test]
 fn parser_enforces_anchor_name_and_item_grammar() {
     let cases = [
-        ("<123>=1;", "anchor name must contain a non-digit character"),
-        ("<>=1;", "anchor name must contain a non-digit character"),
-        ("<a>=*;", "invalid anchor item"),
-        ("<a>=TYPE(1);", "invalid anchor item"),
-        ("<a>=1 {tag:TYPE(1)};", "invalid anchor tag item"),
+        ("<123>=1;", "anchor name"),
+        ("<>=1;", "anchor name"),
+        ("<a>=*;", "anchor item"),
+        ("<a>=TYPE(1);", "anchor item"),
+        ("<a>=1 {tag:TYPE(1)};", "anchor tag"),
     ];
-    for (entry, message) in cases {
+    for (entry, keyword) in cases {
         let source = format!(
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;{entry}ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
         );
@@ -244,8 +250,12 @@ fn parser_enforces_anchor_name_and_item_grammar() {
             crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
                 .expect_err("invalid anchor entry");
         assert!(
-            error.to_string().contains(message),
-            "expected {message:?}, got {error}"
+            matches!(
+                error,
+                crate::parse::ParseError::Syntax { ref message, .. }
+                    if message.contains(keyword)
+            ),
+            "expected ParseError::Syntax containing {keyword:?}, got {error:?}"
         );
     }
 
@@ -264,15 +274,17 @@ fn parser_omits_unresolved_values_and_rejects_identity_collisions() {
     assert!(parsed.given_up().iter().any(|statement| matches!(
         &statement.cause,
         crate::parse::GiveUpCause::Content(cadmpeg_ir::unknown::part::Cause::Unreadable, message)
-            if message.contains("unresolved instance reference @100")
+            if message.contains("@100")
     )));
 
     let collision = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@100=<part.step#value>;ENDSEC;DATA;#100=ITEM();ENDSEC;END-ISO-10303-21;";
     let error = crate::test_support::with_service_context(collision, crate::parse::parse_inner)
         .expect_err("colliding value instance");
-    assert!(error
-        .to_string()
-        .contains("external value instance collides with a DATA instance"));
+    assert!(matches!(
+        error,
+        crate::parse::ParseError::Syntax { ref message, .. }
+            if message.contains("collides")
+    ));
 }
 
 #[test]
@@ -280,9 +292,11 @@ fn parser_rejects_edition_three_occurrences_in_historical_data() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(#PI);ENDSEC;END-ISO-10303-21;";
     let error = crate::test_support::with_service_context(source, crate::parse::parse_inner)
         .expect_err("historical occurrence name");
-    assert!(error
-        .to_string()
-        .contains("historical implementation levels forbid edition-3 occurrence names"));
+    assert!(matches!(
+        error,
+        crate::parse::ParseError::Syntax { ref message, .. }
+            if message.contains("edition-3")
+    ));
 }
 
 #[test]

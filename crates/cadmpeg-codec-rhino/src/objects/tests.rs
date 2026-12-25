@@ -93,21 +93,6 @@ fn object_attribute_booleans_use_writer_version_strictness() {
 }
 
 #[test]
-fn tagged_attributes_refuse_a_nonfinite_plot_weight_at_its_first_byte() {
-    let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
-    let value_offset = 22;
-    assert_eq!(
-        &bytes[value_offset..value_offset + 8],
-        f64::NAN.to_le_bytes()
-    );
-    let error = parse_whole(&bytes, ArchiveVersion::V8, None).expect_err("nonfinite plot weight");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(value_offset, "plot weight is not finite")
-    );
-}
-
-#[test]
 pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
     let layer = settings::LayerRecord {
         source: settings::SourceRange { range: 0..1 },

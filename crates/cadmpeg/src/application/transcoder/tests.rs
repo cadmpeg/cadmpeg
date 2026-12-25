@@ -2,7 +2,9 @@ use crate::test_support::{
     cube_with_unreadable_point, source_fidelity, two_file_assembly, write_sidecar,
 };
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "fcstd")]
+use std::path::PathBuf;
 
 #[cfg(feature = "usd")]
 use cadmpeg_ir::codec::write::target::TargetRequest;
@@ -11,15 +13,19 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_registry::Format;
 
 use crate::application::document::LoadedDocument;
+#[cfg(any(feature = "step", feature = "rhino"))]
 use crate::application::refusal::ConversionRefusal;
 
 #[cfg(feature = "step")]
 use super::export_target;
 use super::{
-    DestinationPolicy, LossyFloor, LossyScope, PreparedConversion, ResolvedDestination,
-    StrictnessFlags, TargetSelection, Validation,
+    DestinationPolicy, PreparedConversion, ResolvedDestination, StrictnessFlags, TargetSelection,
+    Validation,
 };
+#[cfg(any(feature = "step", feature = "rhino"))]
+use super::{LossyFloor, LossyScope};
 
+#[cfg(any(feature = "step", feature = "rhino"))]
 const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     reject_errors: false,
     reject_empty: false,
@@ -28,6 +34,7 @@ const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     no_salvage: false,
 };
 
+#[cfg(any(feature = "step", feature = "fcstd"))]
 fn reject_errors(reject: bool) -> StrictnessFlags {
     StrictnessFlags {
         reject_errors: reject,
@@ -35,6 +42,7 @@ fn reject_errors(reject: bool) -> StrictnessFlags {
     }
 }
 
+#[cfg(any(feature = "step", feature = "fcstd"))]
 fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::ValidationReport {
     match validation {
         Validation::Complete(report) => report,

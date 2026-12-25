@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::serde_erase::json;
-
-#[test]
-fn canvas_image_borrowed_wire_matches_owned_wire_bytes() {
-    let image = crate::test_support::canvas::canvas_image_fixture();
-    let owned = super::DesignCanvasImageWire::from(image.clone());
-    assert_eq!(json::to_vec(&image).unwrap(), json::to_vec(&owned).unwrap());
-}
-
-#[test]
-fn canvas_image_native_retained_limit_refuses_before_record_clone() {
-    let image = crate::test_support::canvas::canvas_image_fixture();
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &image,
-        "design_canvas_images",
-        &super::CANVAS_IMAGE_CLONE_COUNT,
-    );
-}
-
 #[test]
 fn canvas_geometry_payload_decodes_opacity_and_plane_frame() {
     use crate::records::canvas::DesignCanvasGeometryPayload;

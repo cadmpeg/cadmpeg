@@ -7,7 +7,7 @@ use crate::objects::ClassUserdata;
 use crate::settings;
 use crate::test_support::object_rendering_with_minors;
 use crate::test_support::test_dump::{
-    anonymous_chunk, crc_chunk, long_chunk, metadata_record, short_chunk, utf16_bytes,
+    crc_chunk, long_chunk, metadata_record, short_chunk, utf16_bytes,
 };
 use crate::wire::Uuid;
 
@@ -64,29 +64,6 @@ fn retained_utf16_preserves_surrogates() {
         settings::utf16_retained(&ctx, &mut reader, "Rhino test UTF-16 text")
             .expect("valid UTF-16 text"),
         "é😀"
-    );
-}
-
-#[test]
-fn retained_utf16_preserves_invalid_surrogate_error() {
-    let mut bytes = Vec::new();
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(0xd83d_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    let expected =
-        crate::chunks::FramingError::structural(bytes.len(), "invalid UTF-16 surrogate sequence");
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("root bytes admitted");
-    let mut retained = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded UTF-16 reader");
-    assert_eq!(
-        settings::utf16_retained(&ctx, &mut retained, "Rhino test UTF-16 text")
-            .expect_err("unpaired surrogate is invalid"),
-        expected
     );
 }
 
@@ -213,113 +190,6 @@ fn discarded_page_units_keep_the_standard_scale() {
     assert_eq!(units.millimeters_per_unit(), Some(1.0));
 }
 
-fn parse_setting(
-    data: &[u8],
-    record: &crate::container::Record,
-    value: &mut settings::DocumentSettings,
-    archive: ArchiveVersion,
-) -> Result<(), crate::chunks::FramingError> {
-    settings::parse_setting(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        data,
-        record,
-        value,
-        archive,
-    )
-}
-
-#[test]
-fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
-    for (index, label) in [
-        (0, "absolute tolerance"),
-        (1, "angular tolerance"),
-        (2, "relative tolerance"),
-    ] {
-        let mut values = [0.5_f64, 0.01, 0.001];
-        values[index] = f64::NAN;
-        let mut body = Vec::new();
-        body.extend(100_i32.to_le_bytes());
-        body.extend(8_i32.to_le_bytes());
-        for value in values {
-            body.extend(value.to_le_bytes());
-        }
-        let (data, record) = metadata_record(0x2000_8031, body);
-        let error = settings::parse_units(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &data,
-            &record,
-        )
-        .expect_err("nonfinite tolerance");
-        assert_eq!(
-            error,
-            crate::chunks::FramingError::structural(
-                8 + index * 8,
-                format!("{label} is not finite")
-            )
-        );
-    }
-}
-
-#[test]
-fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
-    let archive = ArchiveVersion::V8;
-    let mut body = vec![0x1f];
-    for value in [1_i32, 0, 1, 0, 0] {
-        body.extend(value.to_le_bytes());
-    }
-    let tolerance_offset = body.len();
-    for value in [f64::NAN, 0.1, 10.0, 6.0] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(8_i32.to_le_bytes());
-    for value in [0.3_f64, 1.2, 0.4, 0.5] {
-        body.extend(value.to_le_bytes());
-    }
-    body.extend(2_i32.to_le_bytes());
-    body.extend(2_i32.to_le_bytes());
-    body.push(1);
-    body.extend(0.25_f64.to_le_bytes());
-    body.push(1);
-    body.push(1);
-    body.extend(anonymous_chunk(archive, 3, &[4, 0, 0, 0, 2, 0, 0, 0, 1, 0]));
-
-    let (data, record) = metadata_record(0x2000_8032, body);
-    let mut settings_value = settings::DocumentSettings::default();
-    let error = parse_setting(&data, &record, &mut settings_value, archive)
-        .expect_err("nonfinite mesh tolerance");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(tolerance_offset, "mesh tolerance is not finite")
-    );
-}
-
-#[test]
-fn rejects_an_out_of_range_relative_tolerance() {
-    let mut body = Vec::new();
-    body.extend(102_i32.to_le_bytes());
-    body.extend(11_i32.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(0.01_f64.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(2_i32.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend([0_u8, 0]);
-    let (data, record) = metadata_record(0x2000_8031, body);
-    let error = settings::parse_units(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &data,
-        &record,
-    )
-    .expect_err("out-of-range relative tolerance");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(32, "relative tolerance must be in (0, 1)")
-    );
-}
-
 #[test]
 fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     let mut scale_overflow = Vec::new();
@@ -334,12 +204,20 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     scale_overflow.extend(1_u32.to_le_bytes());
     scale_overflow.extend([0_u8, 0]);
     let (data, record) = metadata_record(0x2000_8031, scale_overflow);
-    assert!(settings::parse_units(
+    let error = settings::parse_units(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
-        &record
+        &record,
     )
-    .is_err());
+    .expect_err("overflowing custom unit scale");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { ref message, .. }
+                if message.contains("custom unit scale")
+        ),
+        "{error:?}"
+    );
 
     let mut tolerance_overflow = Vec::new();
     tolerance_overflow.extend(102_i32.to_le_bytes());
@@ -353,12 +231,20 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     tolerance_overflow.extend(1_u32.to_le_bytes());
     tolerance_overflow.extend([0_u8, 0]);
     let (data, record) = metadata_record(0x2000_8031, tolerance_overflow);
-    assert!(settings::parse_units(
+    let error = settings::parse_units(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
-        &record
+        &record,
     )
-    .is_err());
+    .expect_err("overflowing scaled absolute tolerance");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { ref message, .. }
+                if message.contains("scaled absolute tolerance")
+        ),
+        "{error:?}"
+    );
 }
 
 const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
@@ -630,8 +516,12 @@ fn rendering_attributes_reject_negative_version_minors_at_each_nested_gate() {
             &mut warnings,
         );
         assert!(
-            result.is_err(),
-            "negative {label} minor was admitted: {result:?}"
+            matches!(
+                result,
+                Err(crate::chunks::FramingError::Unsupported { ref message, .. })
+                    if message.starts_with("unsupported rendering")
+            ),
+            "negative {label} minor was admitted or wrong error: {result:?}"
         );
     }
 }

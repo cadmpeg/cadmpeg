@@ -137,24 +137,6 @@ pub(crate) fn assert_retains_source(
     }
 }
 
-#[track_caller]
-pub(crate) fn depth_refusal<T: std::fmt::Debug>(
-    source: &[u8],
-    depth_limit: u64,
-    walk: impl FnOnce(
-        &crate::parse::Exchange,
-        &DecodeContext<'_>,
-    ) -> Result<T, cadmpeg_core::CodecError>,
-) -> cadmpeg_core::CodecError {
-    let (exchange, _) =
-        with_service_context(source, crate::parse::parse_inner).expect("valid exchange");
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    with_policy_context(source, &policy, |_, ctx| {
-        walk(&exchange, ctx).expect_err("the walk exceeds the limit")
-    })
-}
-
 pub(crate) fn has_loss(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     code: cadmpeg_ir::report::loss::LossKind,
