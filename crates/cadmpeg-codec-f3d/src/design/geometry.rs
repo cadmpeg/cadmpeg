@@ -2396,8 +2396,6 @@ fn regions_of_matches(
     Some((regions, assumptions))
 }
 
-/// into same-carrier sub-curves in the current sketch. The assumptions are
-/// those that the regions rest on.
 pub(super) fn arrangement_regions_matching_split_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],

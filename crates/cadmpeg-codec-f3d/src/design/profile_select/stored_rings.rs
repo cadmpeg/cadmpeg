@@ -34,7 +34,6 @@ pub(super) struct Loop {
     pub(super) outer: bool,
 }
 
-/// A selected region and the further regions that compose it.
 pub(super) struct StoredRegion {
     pub(super) first: Vec<Loop>,
     pub(super) further: Vec<Vec<Loop>>,

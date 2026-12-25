@@ -37,7 +37,6 @@ const EPS_FULL_TURN: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12: f64 = 1.0e-12;
 
-/// Whether an arc between two parameters is a whole turn.
 fn is_full_turn(start: f64, end: f64) -> bool {
     (end - start).abs() >= std::f64::consts::TAU - EPS_FULL_TURN
 }

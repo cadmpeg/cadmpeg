@@ -15,7 +15,6 @@ const EPS_PARALLEL_TANGENTS: f64 = 1.0e-9;
 /// Rounding of the distance arithmetic, relative to one plus the coordinates.
 const EPS_OFFSET_DISTANCE: f64 = 1.0e-9;
 
-/// One end of a bounded curve.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct EndFrame {
     point: Point2,

@@ -29,7 +29,6 @@ const EPS_PARALLEL_LINE: f64 = 1.0e-9;
 /// Sine of the widest angle by which quantized poles turn an end tangent.
 const WIDEST_TANGENT_SINE: f64 = 1.0e-6;
 
-/// The curves of an offset, and the distance that all pairs have.
 pub(super) struct CurveOffset {
     pub(super) pairs: Vec<SketchOffsetPair>,
     pub(super) distance: Length,

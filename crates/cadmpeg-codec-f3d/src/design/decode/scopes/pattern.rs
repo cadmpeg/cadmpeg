@@ -293,7 +293,6 @@ fn exact_rectangular_pattern_direction(
     .filter(|record| record.direction().is_some())
 }
 
-/// The axis that the direction frame of a circular pattern states.
 fn exact_circular_pattern_axis(
     bytes: &[u8],
     start: usize,
@@ -1455,7 +1454,6 @@ impl CircularPatternAxisCandidate {
     }
 }
 
-/// The candidates of the lowest frame rank.
 fn most_direct_axes(
     mut candidates: Vec<CircularPatternAxisCandidate>,
 ) -> Vec<CircularPatternAxisCandidate> {
@@ -1681,7 +1679,6 @@ fn exact_pattern_identity_wrapper(
     ))
 }
 
-/// The controls of a circular-pattern payload.
 struct CircularPatternPayload {
     symmetric: Located<bool>,
     suppressed: Located<Vec<u32>>,

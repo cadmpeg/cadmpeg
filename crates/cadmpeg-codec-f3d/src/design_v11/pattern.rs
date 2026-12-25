@@ -320,7 +320,6 @@ pub(super) fn rectangular(
     Some(operation)
 }
 
-/// The seed kind that a pattern payload stores for `seeds`.
 pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
     match seeds {
         PatternSeeds::Faces(_) => FACE_SEED,

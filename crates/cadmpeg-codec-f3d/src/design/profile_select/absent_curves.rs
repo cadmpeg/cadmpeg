@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Whether each curve that the first region of `region` does not name lies
 /// between further regions: they list it in both directions, and an absent curve
+/// piece by piece.
 fn leaves_out_inner_curves(region: &StoredRegion, held: &HeldCurves<'_>) -> bool {
     let outline = region
         .first

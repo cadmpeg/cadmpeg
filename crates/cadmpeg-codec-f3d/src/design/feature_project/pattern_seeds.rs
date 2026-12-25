@@ -8,7 +8,6 @@ pub(crate) const FACE_SEED: u32 = 0;
 pub(crate) const FEATURE_SEED: u32 = 1;
 pub(crate) const BODY_SEED: u32 = 2;
 
-/// How the `stored` seed kind of a pattern payload breaks the rules of its
 pub(crate) fn seed_kind_conflicts(stored: Located<u32>, seed_kind: Option<u32>) -> Vec<String> {
     let name = |kind: u32| match kind {
         FACE_SEED => "faces",

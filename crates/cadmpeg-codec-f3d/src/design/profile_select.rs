@@ -6351,7 +6351,6 @@ fn spatial_profile_member_entity<'a>(
     )
 }
 
-/// The one entity of `sketch` that `name` gives.
 fn sketch_profile_entity<'a>(
     name: CurveName<'_>,
     sketch: &crate::design::sketches::Sketch,
