@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{in_profile_frame, other_component, Group, Measure, Measures, EPS_PARALLEL};
@@ -227,24 +228,21 @@ impl<'a, 'b> Heights<'a, 'b> {
 
     /// Whether the profile meets the plane that `group` selects against the
     /// profile normal, without and with the offset of `side`. `None` where the
-    /// start is not on one side of the plane in the whole profile sketch.
+    /// start does not lie on one side of the plane in the whole profile sketch.
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
         let (at, facing) = limit_plane(self.present(group)?, self.source)?;
         let along = facing.dot(self.normal);
-        if along.abs() <= EPS_PARALLEL {
-            return None;
-        }
-        let across = (1.0 - along * along).max(0.0).sqrt();
-        let discs = self.source.read.profile_sketch_discs(self.source.scope)?;
+        let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
+        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let [low, high] = height.range_over(curves)?;
         let offset = self.offset(side)?;
         Some([0.0, offset].map(|offset| {
-            let mut sides = discs.iter().map(|(centre, radius)| {
-                let gap = at.vector_from(*centre).dot(facing) + offset - self.start * along;
-                (gap.abs() > radius * across + EPS_TRAVEL_MM)
-                    .then_some((gap < 0.0) != (along < 0.0))
-            });
-            let first = sides.next()??;
-            sides.all(|side| side == Some(first)).then_some(first)
+            let moved = offset / along - self.start;
+            match Side::of([low + moved, high + moved], EPS_TRAVEL_MM) {
+                Side::Positive => Some(false),
+                Side::Negative => Some(true),
+                Side::On | Side::Both => None,
+            }
         }))
     }
 

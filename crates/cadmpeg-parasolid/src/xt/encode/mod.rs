@@ -30,14 +30,13 @@ mod length;
 mod mesh_body;
 mod parts;
 mod profile;
-mod record;
 mod transmit;
 mod writable;
 
 #[cfg(test)]
 mod tests;
 
-pub use carrier::{curve_values, surface_reference, surface_values, write_nurbs_surface};
+pub use carrier::{curve_values, surface_reference, surface_values};
 pub use construction::{CarrierId, NamedCarriers, NoConeRecord};
 pub use describe::pcurve_kind;
 pub use length::{metres, weighted, weighted_metres};

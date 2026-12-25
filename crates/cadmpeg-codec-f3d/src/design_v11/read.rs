@@ -3108,38 +3108,23 @@ impl<'a> Read<'a> {
         Some((placement_origin(placement, false), normal))
     }
 
-    /// Discs that hold the curves of the sketch that holds the profile of
-    /// `scope`, each as its centre in model space and its radius. Construction
-    /// curves bound no profile. `None` where the sketch has no curve, or one of
-    /// another kind than a line, a circle, or an ellipse.
-    pub(super) fn profile_sketch_discs(
+    /// The frame of the sketch that holds the profile of `scope`, and its
+    /// curves that are not construction curves, which bound no profile. `None`
+    /// where a curve has no solved form.
+    pub(super) fn profile_curves(
         &self,
         scope: &'a DesignParameterScope,
-    ) -> Option<Vec<(Point3, f64)>> {
+    ) -> Option<(&FrameValue, Vec<&'a PlanarCurve>)> {
         let sketch = crate::record_ids::neutral_sketch_id(self.profile_placement(scope)?);
         let frame = self.sketch_planes.get(&sketch)?.as_ref()?;
-        let mut discs = Vec::new();
-        for entity in self
+        let curves = self
             .planar_entities
             .iter()
             .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
-        {
-            match entity.definition.solved_curve()? {
-                PlanarCurve::Point(_) => {}
-                PlanarCurve::Line { start, end } => {
-                    discs.extend([start, end].map(|end| (frame.model_point(end.get()), 0.0)));
-                }
-                PlanarCurve::Circle { center, radius }
-                | PlanarCurve::Arc { center, radius, .. }
-                | PlanarCurve::Ellipse {
-                    center,
-                    radii: [radius, _],
-                    ..
-                } => discs.push((frame.model_point(center.get()), radius.get())),
-                _ => return None,
-            }
-        }
-        (!discs.is_empty()).then_some(discs)
+            .map(|entity| entity.definition.solved_curve())
+            .filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))))
+            .collect::<Option<_>>()?;
+        Some((frame, curves))
     }
 
     /// Whether the component of the profile sketch, or of `scope` where no sketch

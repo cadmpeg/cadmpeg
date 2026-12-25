@@ -282,14 +282,6 @@ pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&
         .map(String::as_str)
 }
 
-/// The value element of a property that has one.
-fn sole_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    match property.values() {
-        [value] => Some(value),
-        _ => None,
-    }
-}
-
 /// The object a link names, then each sub-element it selects after it and a
 /// `.`.
 fn link_names(link: &LinkTarget) -> Vec<String> {
@@ -405,14 +397,19 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(attribute(property, tag)?))
         }
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
-            let vector = vector_value(sole_value(property)?)?;
+            let vector = vector_value(property.sole_value("PropertyVector")?)?;
             let [x, y, z] = vector.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
         "App::PropertyPosition" => {
-            point(vector_value(sole_value(property)?)?).map(NativeOption::Point)
+            point(vector_value(property.sole_value("PropertyVector")?)?).map(NativeOption::Point)
         }
-        "App::PropertyColor" => integer(sole_value(property)?.attributes.get("value")?),
+        "App::PropertyColor" => integer(
+            property
+                .sole_value("PropertyColor")?
+                .attributes
+                .get("value")?,
+        ),
         "App::PropertyStringList" => items("String", "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),

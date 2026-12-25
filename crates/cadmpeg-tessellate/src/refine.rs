@@ -701,14 +701,7 @@ impl Mesh {
         if carrier.planar() || self.uv.is_empty() {
             return Ok(None);
         }
-        let mut low = [f64::INFINITY; 2];
-        let mut high = [f64::NEG_INFINITY; 2];
-        for uv in &self.uv {
-            for axis in 0..2 {
-                low[axis] = low[axis].min(uv[axis]);
-                high[axis] = high[axis].max(uv[axis]);
-            }
-        }
+        let [low, high] = cadmpeg_ir::math::planar::bounds(&self.uv);
         let span_within = |curvature: f64, extent: f64| {
             if curvature > 0.0 {
                 (8.0 * limits.chord / curvature)
