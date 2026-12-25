@@ -1729,6 +1729,32 @@ If a condition is false, the text keeps its native kind, and `design.text-outlin
 the condition. A text that such a feature takes whole as its `Profile` without preceding it in one
 Body also keeps its native kind and emits `design.text-outline-unstated`. A text that no extrusion
 or revolution takes as its `Profile` keeps its native kind without this loss.
+
+A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
+module is in the package `draftobjects`, is a feature outside a Body also where the decoder does not
+read its class. It has a native operation with the options
+`fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
+the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
+result. An extrusion or a revolution picks it as its profile only where the shape has no face; the
+link to a filled outline stays native. A Draft array (§9) and a resource of a CAM job are no such feature.
+
+The other Draft classes with a stored shape have these properties, in the frame of `Placement`
+(`draft_objects.FCStd`). Each angle is from the X axis toward the Y axis. A curve with `MakeFace`
+true and a closed outline stores a face, and otherwise edges.
+
+- `draftobjects.wire` `Wire`: straight edges through `Points` in order, and with `Closed` true one
+  from the last point to the first.
+- `draftobjects.rectangle` `Rectangle`: the corners (0, 0), (`Length`, 0), (`Length`, `Height`), and
+  (0, `Height`).
+- `draftobjects.circle` `Circle`: the circle of `Radius` about the origin. With `FirstAngle` equal to
+  `LastAngle` it is whole, and otherwise the arc from `FirstAngle` to `LastAngle`.
+- `draftobjects.polygon` `Polygon`: `FacesNumber` corners at equal angles about the origin, the
+  first on the X axis. `DrawMode` `inscribed` puts the corners at `Radius`, and `circumscribed` the
+  middles of the sides.
+- `draftobjects.bspline` `BSpline`: one B-spline through `Points`, which starts at the first point
+  and, with `Closed` false, ends at the last.
+- `draftobjects.point` `Point`: one vertex at `Placement`, whose position is also `X`, `Y`, and `Z`.
+
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
@@ -3299,14 +3325,31 @@ relative radial error 1e-9. All curve coordinates must be finite.
 `Reversed` false. `HLRVisible` selects the hidden-line class and `Visible`
 selects `displayed`. Geometry type 7 supplies a line only when `Points` has
 exactly two points. Geometry type 1 supplies a circle from `Center` and a
-positive `Radius`. All selected points must have Z equal to zero. Arc records and other forms
+positive `Radius`. The Y of `Points` and of a circle's `Center` runs down, so
+the view frame has its negative. Geometry type 2 supplies an arc from `Center`,
+`Radius`, `Start`, `Middle`, and `End`, whose Y runs up. `Middle` selects the sweep.
+An arc record has `Source` 0. The coordinates are
+before the view's scale, as in `techdraw-cosmetic.FCStd`.
+All selected points must have Z equal to zero. Other forms
 retain their native records and emit `drawing.cosmetic-edge-not-transferred`.
 
 `CenterLineList` uses source class `center_line` and `Source` 2. Neutral transfer
-admits a type-7 line with `HShift`, `VShift`, `Rotate`, and `Extend` equal to zero,
-`Flip` false, `Mode` and `Type` each in 0 through 2, and `Start` and `End` equal
-to the two stored branch points. Other curve gates are the cosmetic-edge gates.
-Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
+admits a type-7 line with `Mode` and `Type` each in 0 through 2. The Y of `Start` and
+`End` runs up, and they equal the two stored branch points, whose Y runs down.
+Other curve gates are the cosmetic-edge gates. The stored line is without its
+adjustment, whatever the adjustment fields hold. The drawn line, which is the
+neutral curve, has these changes in the view frame:
+
+- It is turned about its middle by `Rotate` degrees, counterclockwise.
+- It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
+- Each end moves outward by `Extend`, a length on the sheet: the view frame has
+  `Extend` over the view's scale.
+- `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
+  moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
+  changes the stored `Flip` of every line when it opens and saves a document.
+
+A line with an `Extend` other than zero in a view that states no scale, and a line that its
+`Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
 per record. Each of these losses names the record by its index in its list. Empty lists emit no
