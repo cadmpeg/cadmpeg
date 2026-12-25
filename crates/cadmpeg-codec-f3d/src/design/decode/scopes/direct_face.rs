@@ -397,7 +397,8 @@ pub(super) fn exact_move_face_operation(
             Some((rank, (version, operation, breaks)))
         },
     );
-    let Some(chosen) = lowest_ranked(readable) else {
+    let chosen = lowest_ranked(readable);
+    if chosen.is_empty() {
         if let Some((tag, row)) = conflicting_registration {
             losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeConflict.note(format!(
                 "MoveFace scope {} retains transform record {transform} natively after conflicting class registration {tag}: {} version {} (DR-401).",
@@ -410,8 +411,8 @@ pub(super) fn exact_move_face_operation(
             )));
         }
         return None;
-    };
-    let (version, mut operation, breaks) = chosen?;
+    }
+    let [(version, mut operation, breaks)] = chosen.try_into().ok()?;
     if version.is_none() {
         losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeAssumed.note(format!(
             "MoveFace scope {} reads marked transform record {transform} by its frame with unavailable type registration (DR-401).",
@@ -485,18 +486,20 @@ fn transform_frames<'a>(
         })
 }
 
-/// The one item of the lowest rank: `None` without an item, `Some(None)` when
-/// several items share that rank.
-fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Option<Option<T>> {
-    let mut lowest: Option<(u8, Option<T>)> = None;
+/// The items that share the lowest rank.
+fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Vec<T> {
+    let mut lowest = u8::MAX;
+    let mut items = Vec::new();
     for (rank, item) in ranked {
-        match &mut lowest {
-            Some((held, _)) if *held < rank => {}
-            Some((held, shared)) if *held == rank => *shared = None,
-            _ => lowest = Some((rank, Some(item))),
+        if rank < lowest {
+            items.clear();
+            lowest = rank;
+        }
+        if rank == lowest {
+            items.push(item);
         }
     }
-    lowest.map(|(_, item)| item)
+    items
 }
 
 /// The motion of the transform record that a marked reference names, with the
@@ -510,7 +513,7 @@ fn marked_transform(
     allow_partial_form_two: bool,
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<(Option<u32>, DesignMoveOperation)> {
-    lowest_ranked(
+    let [chosen] = lowest_ranked(
         transform_frames(
             bytes,
             records,
@@ -528,7 +531,10 @@ fn marked_transform(
             };
             Some((rank, (version, operation)))
         }),
-    )?
+    )
+    .try_into()
+    .ok()?;
+    Some(chosen)
 }
 
 fn move_transform_at(
