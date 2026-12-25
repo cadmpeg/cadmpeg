@@ -783,8 +783,9 @@ pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
     /// What the component of its curve reference names.
     pub(crate) curve: Option<WalkedEntity>,
-    /// The word that ends it: how the surface meets the curve.
-    pub(crate) condition: u32,
+    /// The word that ends it: how the surface meets the curve. `None` where the walk did not
+    /// find that word.
+    pub(crate) condition: Option<u32>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -2608,7 +2609,7 @@ impl<'b> Reader<'b> {
     }
 
     /// Keep the curve of a contact whose object began at `start` and ends with `condition`.
-    pub(crate) fn note_curve_contact(&mut self, start: usize, condition: u32) {
+    pub(crate) fn note_curve_contact(&mut self, start: usize, condition: Option<u32>) {
         let read = self.trace.iter().rev();
         let read = read.take_while(|object| object.at >= start);
         let component = read

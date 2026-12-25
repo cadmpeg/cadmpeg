@@ -282,8 +282,8 @@ const CURVE_CONTACT_BLOCK_SCALE_REACH: usize = 40;
 /// How far a curve contact's value block reaches.
 const CURVE_CONTACT_BLOCK_REACH: usize = 128;
 
-/// How far a curve contact's closing u32 stands before the f64 `1` of the values after it.
-const CURVE_CONTACT_WORD_BEFORE_SCALE: usize = 18;
+/// The zero bytes between a curve contact's closing u32 and the f64 `1` of the values after it.
+const CURVE_CONTACT_ZEROS_BEFORE_SCALE: usize = 14;
 
 /// Where a curve contact's value block ends: values with f64 `1` in their first
 /// [`CURVE_CONTACT_BLOCK_SCALE_REACH`] bytes and no eight `ff` bytes up to the byte after that
@@ -328,13 +328,18 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
     if matches!(scale, V::None) {
         if let Some((scale, end)) = curve_contact_block(r) {
             // Values with f64 `1` up to the next object in place of the flag and its tail.
-            let block = r.slice(r.p, end - r.p).to_vec();
+            let body = r.p;
+            let block = r.slice(body, end - body).to_vec();
             r.p = end;
             // The contact's closing u32 and 14 zero bytes stand before the f64 `1`.
-            if let Some(at) = scale.checked_sub(CURVE_CONTACT_WORD_BEFORE_SCALE) {
-                let word = r.pu32(at)?;
-                r.note_curve_contact(start, word);
-            }
+            let zeros = scale.checked_sub(CURVE_CONTACT_ZEROS_BEFORE_SCALE);
+            let zeros = zeros.filter(|&at| r.zeros(at, CURVE_CONTACT_ZEROS_BEFORE_SCALE));
+            let word = zeros.and_then(|at| at.checked_sub(size_of::<u32>()));
+            let word = match word.filter(|&at| at >= body) {
+                Some(at) => Some(r.pu32(at)?),
+                None => None,
+            };
+            r.note_curve_contact(start, word);
             return Ok(V::map([
                 ("curve", V::from(curve)),
                 ("axis", axis),
@@ -354,7 +359,7 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         // A u32 and no i32 `-1` pair before the next object, after an optional zero byte.
         r.skip(gap);
         let word = r.u32()?;
-        r.note_curve_contact(start, word);
+        r.note_curve_contact(start, Some(word));
         return Ok(V::map([
             ("curve", V::from(curve)),
             ("axis", axis),
@@ -366,7 +371,7 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0xff; 8], "curve contact -1")?;
     r.expect_zeros(CURVE_CONTACT_ZEROS, "curve contact zero bytes")?;
     let word = r.u32()?;
-    r.note_curve_contact(start, word);
+    r.note_curve_contact(start, Some(word));
     Ok(V::map([
         ("curve", V::from(curve)),
         ("axis", axis),

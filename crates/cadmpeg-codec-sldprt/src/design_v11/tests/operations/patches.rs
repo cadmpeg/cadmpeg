@@ -35,7 +35,7 @@ fn filled(contacts: &[(Option<WalkedEntity>, u32)], constraints: Option<WalkedEn
     let contacts = contacts.map(|(index, (curve, condition))| WalkedCurveContact {
         end: at + 1 + index,
         curve: curve.clone(),
-        condition: *condition,
+        condition: Some(*condition),
     });
     let mut exact = ExactProfiles::default();
     exact.insert_curve_contacts(&lane.id, contacts.collect());

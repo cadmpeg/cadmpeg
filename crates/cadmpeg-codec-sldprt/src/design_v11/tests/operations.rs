@@ -33,9 +33,9 @@ use crate::resolved_features::terminations::CombineSelection;
 mod class_operations;
 mod extensions;
 mod helix;
+mod patches;
 mod sweep_paths;
 mod thin_cuts;
-mod patches;
 mod thread_ends;
 
 /// The operation that a record of `class` alone, with the dimensions

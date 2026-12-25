@@ -286,7 +286,7 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
     let contacts = reader.context.read.curve_contacts(reader.record);
     let mut outer = Vec::new();
     for contact in contacts {
-        let condition = contact_condition(contact.condition);
+        let condition = contact.condition.and_then(contact_condition);
         if condition.is_none() {
             reader.unread("the conditions of a patch at its boundary");
         }
