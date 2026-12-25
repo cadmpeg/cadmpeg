@@ -13,11 +13,6 @@ use cadmpeg_ir::products::Occurrence;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::xref::XrefReference;
 
-/// Hide, among the occurrences of one member instance, each occurrence whose
-/// local carrier is a placement record that a hidden-occurrence record of
-/// the placing document hides inside `reference`. Only the member's own
-/// carriers are matched: a design nested in the member has its own record
-/// indices.
 pub(super) fn hide_contained(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

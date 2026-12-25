@@ -187,7 +187,6 @@ fn assert_checks(result: &DecodeResult) {
 
 #[test]
 fn keypoint_joins_raw_end_of_clockwise_arc_to_line_start() {
-    // Clockwise arc runs from stored 0 to pi/2, so CADIR swaps start and end.
     let mut kp = vec![0_u8; 46 - 8];
     put_u32(&mut kp, 8, 200);
     put_u32(&mut kp, 12, 201);
@@ -676,15 +675,12 @@ fn linear_dimension_uses_header_axis_bits_and_rejects_radial_difference() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::sketch::DistanceAxis;
 
-    // Keypoints (0,0) and (10,10) mm have dx=10, dy=10, dist=14.1421 mm.
     let mut horiz = dim_body(1, 144, &[(200, 1), (201, 2)], 0.01, 466);
     horiz[11 - 8] = 0x00;
     let mut vert = dim_body(1, 144, &[(200, 1), (201, 2)], 0.01, 466);
     vert[11 - 8] = 0x04;
-    // Keypoints (0,0) and (10,0) mm have dist==|dx|==10 mm; byte 11 == 0x00 selects Horizontal.
     let mut pure_h = dim_body(1, 144, &[(200, 1), (202, 2)], 0.01, 466);
     pure_h[11 - 8] = 0x08;
-    // Keypoints (0,0) and (10,0) mm with radial-difference flag set stay unread.
     let mut rad_diff = dim_body(1, 144, &[(200, 1), (202, 2)], 0.01, 466);
     rad_diff[11 - 8] = 0x88;
     rad_diff[12 - 8] = 0x01;
@@ -807,7 +803,6 @@ fn fillet_and_offset_disagreements_and_hole_start_selector_are_classified() {
         &[200, 201, 202, 203, 204, 205, 300, 301, 302],
         vec![
             (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
-            // Arc center at (0.01, 0.02) with radius 0.005 is not tangent to y = 0.
             (
                 201,
                 "CLSID_JArc2d",

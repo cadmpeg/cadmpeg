@@ -9,7 +9,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSi
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const XZ: ProfileFrame = ProfileFrame {
@@ -429,7 +428,6 @@ fn the_member_list_and_not_the_identifiers_gives_the_walk() {
 
 #[test]
 fn a_chain_listed_from_its_last_line_has_the_other_side() {
-    // The first member joins the second one at its stored start.
     let members = [
         Member2d::Line([0.05, 0.0, 0.05, 0.03]),
         Member2d::Line([0.0, 0.0, 0.05, 0.0]),
@@ -446,10 +444,7 @@ fn an_arc_joins_the_walk_in_its_stored_direction() {
     let arc = [0.05, 0.01, 0.01, -quarter, 0.0];
     for (members, expected) in [
         ([line(), Member2d::Arc(arc)], WallSide::Left),
-        // The walk runs from the end of the counterclockwise arc to its start.
         ([Member2d::Arc(arc), line()], WallSide::Right),
-        // The sketch states this arc from the end of its stored travel, which
-        // is the start of the walk.
         (
             [
                 Member2d::DirectedArc([0.05, -0.01, 0.01, quarter, 0.0], 0),
@@ -471,10 +466,7 @@ fn an_elliptical_arc_joins_the_walk_in_its_stored_direction() {
     let arc = || Member2d::EllipticalArc([0.05, 0.01, 0.02, 0.0, 0.5, -quarter, 0.0], 1);
     for (members, expected) in [
         ([line(), arc()], WallSide::Left),
-        // The walk runs from the end of the counterclockwise arc to its start.
         ([arc(), line()], WallSide::Right),
-        // The sketch states this arc from the end of its stored travel, which
-        // is the start of the walk.
         (
             [
                 Member2d::EllipticalArc([0.05, -0.01, 0.02, 0.0, 0.5, quarter, 0.0], 0),

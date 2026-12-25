@@ -25,21 +25,16 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 #[cfg(test)]
 mod tests;
 
-/// One feature of a timeline.
 #[derive(Debug, Clone)]
 pub(crate) struct Feature<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) id: FeatureId,
-    /// The position of the feature in its stream.
     pub(crate) ordinal: u64,
     pub(crate) name: String,
     pub(crate) suppressed: bool,
-    /// The ids of the planar and of the spatial sketch that a Sketch scope
-    /// places, one of which the design states.
     pub(crate) sketch: Option<(SketchId, SpatialSketchId)>,
 }
 
-/// The authored position of the scopes of every stream that states an order.
 pub(crate) fn ordinals<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -170,9 +165,6 @@ pub(crate) fn scope_ids(
         .collect()
 }
 
-/// The name of the timeline item of `scope`. A composed name is charged where
-/// Fusion shows other words than the kind spelling. The names of canvases,
-/// decals and pasted occurrences come from other records.
 fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     if let Some(name) = stored_name(scope) {
         return name;
@@ -205,7 +197,6 @@ fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     name
 }
 
-/// The name that the records of `scope` store.
 pub(crate) fn stored_name(scope: &DesignParameterScope) -> Option<String> {
     scope
         .display_name
@@ -218,7 +209,6 @@ pub(crate) fn stored_name(scope: &DesignParameterScope) -> Option<String> {
         .or_else(|| paste_copy::timeline_name(scope))
 }
 
-/// The loss of the name `name` that no record of `scope` stores.
 pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> LossNote {
     F3dLossCode::FeatureConstructionNameComposed.note(format!(
         "{} scope {} stores no name and takes the composed name {name:?}; Fusion composes a default name in the language of the reading session.",
@@ -227,7 +217,6 @@ pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> Lo
     ))
 }
 
-/// Whether the feature of `scope` is suppressed.
 pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
         losses.extend(flags.assumption_notes(

@@ -279,7 +279,6 @@ fn unchanged_faces_agree(
     body: i64,
     tolerance: f64,
 ) -> bool {
-    // Preserve duplicate rows and source order for exact geometry comparisons.
     fn grouped<T>(
         rows: &crate::history_records::SharedVec<T>,
         key: impl Fn(&T) -> i64,

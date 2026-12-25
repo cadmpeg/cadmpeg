@@ -162,7 +162,6 @@ fn relation_operand_index_matches_the_linear_lookups() {
     }
 }
 
-/// The per-class linear search the declaration index replaces.
 fn linear_declaration_candidates(
     classes: &[FeatureInputClass],
     scalars: &[FeatureInputScalar],
@@ -453,9 +452,6 @@ fn native_relation_tags_are_scoped_to_the_declared_family() {
     }
 }
 
-/// A class whose unknown-feature span no `u64` can name states no scope,
-/// so it declares no relation. The control states the same shape at an
-/// offset the span can name and declares one.
 #[test]
 fn a_class_whose_unknown_feature_span_is_unstatable_declares_no_relation() {
     let unstatable = class(u64::MAX - 100, "sgPntPntHorDist");
@@ -480,23 +476,12 @@ fn a_class_whose_unknown_feature_span_is_unstatable_declares_no_relation() {
     );
 }
 
-/// The lane the decoder's own readers make of a `ResolvedFeatures`
-/// stream that opens with the map count `0x20`: the relation class
-/// `sgPntPntDist` declared with `moLengthParameter_c` inside its first
-/// relation object, whose scalar `D1` is a padded value-only scalar, then
-/// two dimensions in the token form with the relation-class token
-/// `relation` and the parameter-class token `parameter`, each a display
-/// scalar and a driving scalar. Every scalar belongs to `sketch` and
-/// holds two point operands: the padded scalar and the first dimension
-/// one pair, the second dimension another. The scalars' object
-/// identifiers run from `0x40` in steps of 2, in stream order.
 fn token_form_lane(relation: u16, parameter: u16) -> FeatureInputLane {
     let mut opening = 0x20u32.to_le_bytes().to_vec();
     opening.extend_from_slice(&[0x02, 0x00]);
     token_form_lane_opening(&opening, relation, parameter)
 }
 
-/// The lane of [`token_form_lane`] in a stream that opens with `opening`.
 fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> FeatureInputLane {
     const NAME_CLASS: u16 = 0x72;
     let object = |position: u32| 0x40 + 2 * position;
@@ -622,8 +607,6 @@ fn the_first_token_form_dimension_after_a_native_declared_scalar_is_its_relation
         ]
     );
 
-    // A parameter-class token three above the relation-class token names
-    // no class declared beside the relation class.
     let lane = token_form_lane(0x30, 0x33);
     let instances = relation_instances(&sketch_history(), &lane, linear())
         .unwrap()
@@ -637,9 +620,6 @@ fn the_first_token_form_dimension_after_a_native_declared_scalar_is_its_relation
     );
 }
 
-/// A relation class declared before a dimension whose record states a
-/// parameter of another quantity claims none of its scalars, even where
-/// their operands fit the declared family.
 #[test]
 fn a_declaration_claims_no_dimension_whose_tokens_name_another_relation() {
     let mut lane = token_form_lane(0x30, 0x32);
@@ -674,15 +654,10 @@ fn a_declaration_claims_no_dimension_whose_tokens_name_another_relation() {
     assert_eq!(dimension.class_ref, distance);
 }
 
-/// The lane of [`token_form_lane`] with an `sgAnglDim` declaration
-/// directly after the scalar at `after`, and the second dimension's
-/// scalars holding two line operands, which the angle family's signature
-/// fits.
 fn refused_dimension_lane(after: usize) -> (FeatureInputLane, FeatureInputClass) {
     refused_dimension_lane_of(token_form_lane(0x30, 0x32), after)
 }
 
-/// [`refused_dimension_lane`] built on `lane`.
 fn refused_dimension_lane_of(
     mut lane: FeatureInputLane,
     after: usize,
@@ -697,10 +672,6 @@ fn refused_dimension_lane_of(
     (lane, angle)
 }
 
-/// A dimension that an angle declaration before it does not claim, its
-/// record stating a length, takes the relation class its relation-class
-/// token names: the one relation class declared before that token's
-/// first use.
 #[test]
 fn a_refused_dimension_takes_the_relation_its_token_names() {
     let (lane, angle) = refused_dimension_lane(2);
@@ -737,15 +708,10 @@ fn a_refused_dimension_takes_the_relation_its_token_names() {
     );
 }
 
-/// The linear tolerance of a document that states none.
 fn linear() -> cadmpeg_ir::scalar::PositiveLength {
     cadmpeg_ir::units::Tolerances::default().linear
 }
 
-/// The relation-class token takes a declaration before the parameter-class
-/// token's: where a second relation class is declared after the length
-/// parameter's declaration and before the tokens' first use, the token
-/// still names the first relation class.
 #[test]
 fn a_refused_dimension_takes_the_relation_declared_before_its_parameter() {
     let (mut lane, _) = refused_dimension_lane(2);
@@ -768,10 +734,6 @@ fn a_refused_dimension_takes_the_relation_declared_before_its_parameter() {
     assert_eq!(dimension.class_ref, distance);
 }
 
-/// Where two relation classes are declared before the parameter class
-/// that the refused dimension's parameter-class token names, its
-/// relation-class token names neither, and the dimension forms no
-/// relation.
 #[test]
 fn a_refused_dimension_whose_token_two_classes_precede_forms_no_relation() {
     let (mut lane, angle) = refused_dimension_lane(2);
@@ -932,10 +894,6 @@ fn ambiguous_relation_declarations_leave_scalar_unbound() {
         .is_empty());
 }
 
-/// Two features, so the first interval ends at the second's start. A class
-/// inside the first interval reaches a scalar past its own
-/// unknown-feature span but inside the interval: the scope the class takes
-/// is the interval's end, not the span.
 #[test]
 fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
     let history = first_and_second_sketch_history();
@@ -962,7 +920,6 @@ fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
             (200, None, "second".to_owned()),
         ]
     );
-    // 150 is past 10 + UNKNOWN_FEATURE_SPAN and inside the interval.
     assert!(relation_scalar.offset > 10 + UNKNOWN_FEATURE_SPAN);
     assert_eq!(
         relation_declaration_candidates(&lane.classes, &lane.scalars, &intervals).len(),
@@ -970,8 +927,6 @@ fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
     );
 }
 
-/// Where two features name one object, the later one owns its relations, as it
-/// owns its scalars.
 #[test]
 fn an_object_of_two_features_belongs_to_the_later_one() {
     let mut history = first_and_second_sketch_history();
@@ -984,8 +939,6 @@ fn an_object_of_two_features_belongs_to_the_later_one() {
     );
 }
 
-/// The last feature interval is open, so a class inside it is bounded by
-/// nothing and reaches a scalar at the highest offset a `u64` states.
 #[test]
 fn a_class_in_the_open_last_interval_reaches_the_highest_scalar_offset() {
     let history = sketch_history();
@@ -1013,8 +966,6 @@ fn a_class_in_the_open_last_interval_reaches_the_highest_scalar_offset() {
     assert_eq!(intervals, vec![(0, None, "sketch".to_owned())]);
 }
 
-/// The sketch history with the features `first` and `second`, at ordinals `0`
-/// and `1`.
 fn first_and_second_sketch_history() -> Vec<FeatureHistory> {
     let mut history = sketch_history();
     history[0].features[0].id = "first".into();

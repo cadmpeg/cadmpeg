@@ -7,8 +7,6 @@ use crate::test_support::set_nx_arena;
 use cadmpeg_core::serde_erase::json;
 
 fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
-    // Independent bounded grammar: two payload references, a compact middle
-    // index, one shifted binary64 and three zero atoms, then four references.
     let mut prefix = vec![selector, 0, 0, 1, 0, 0xf0, 0, 0xf1, 1, 0, 0x80, 0];
     prefix.extend([0, 0, 0, 0, 0, 0, 0xff, 0, 5, 2, 0xa0, 0x4c, 0x4a, 1, 5]);
     prefix.extend([0x2f, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);

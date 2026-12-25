@@ -18,12 +18,8 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT};
 
 use super::{make_planar_nurbs_trimmed_face, polygon_sheet, written};
 
-/// Distance in the surface parameters within which two written trims meet.
 const TRIM_JOIN: f64 = 1e-9;
 
-/// One side coedge's line pcurve: the coedge key, the line's origin and
-/// direction, the interval its use states, and the interval its record
-/// states.
 type SideLine = (
     &'static str,
     Point2,
@@ -32,8 +28,6 @@ type SideLine = (
     Option<[f64; 2]>,
 );
 
-/// The shared solid cylinder, its circle edges ranged over one turn, whose
-/// side coedges carry `lines`.
 fn cylinder_with_side_lines(lines: &[SideLine; 4]) -> CadIr {
     let mut ir = solid_cylinder();
     for edge in &mut ir.geometry.edges {
@@ -72,9 +66,6 @@ fn cylinder_with_side_lines(lines: &[SideLine; 4]) -> CadIr {
     ir
 }
 
-/// The side lines of the cylinder from the pcurve origins of the bottom, the
-/// upward seam, the top and the downward seam. The two circle pcurves state
-/// the `circle` interval and the two seam pcurves the `seam` interval.
 fn cylinder_with_four_sides(
     [bottom, up, top, down]: [Point2; 4],
     [circle, seam]: [Option<[f64; 2]>; 2],
@@ -89,9 +80,6 @@ fn cylinder_with_four_sides(
     ])
 }
 
-/// The side line pcurves that run their edges' way, the two seam pcurves at
-/// `seam_u`, with `record_ranges` stated on their records in the edges' way
-/// where it is true, and no interval on their uses.
 fn cylinder_with_edge_pcurves_ranged(seam_u: f64, record_ranges: bool) -> CadIr {
     let circle = record_ranges.then_some([0.0, TAU]);
     let seam = record_ranges.then_some([0.0, CYLINDER_HEIGHT]);
@@ -106,14 +94,10 @@ fn cylinder_with_edge_pcurves_ranged(seam_u: f64, record_ranges: bool) -> CadIr 
     )
 }
 
-/// The side line pcurves that run their edges' way and state no interval:
-/// the two seam pcurves lie at `seam_u`.
 fn cylinder_with_edge_pcurves(seam_u: f64) -> CadIr {
     cylinder_with_edge_pcurves_ranged(seam_u, false)
 }
 
-/// The surface parameters at the start and end of `coedge`'s first pcurve
-/// use, in the coedge's direction.
 fn trim_ends(ir: &CadIr, coedge: &cadmpeg_ir::topology::Coedge) -> [Point2; 2] {
     let use_ = coedge.pcurves.first().expect("a written trim");
     let pcurve = ir
@@ -142,7 +126,6 @@ fn trim_ends(ir: &CadIr, coedge: &cadmpeg_ir::topology::Coedge) -> [Point2; 2] {
     })
 }
 
-/// Each trim of each written loop ends where the next one starts.
 fn assert_loops_meet(label: &str, ir: &CadIr) {
     for loop_ in &ir.geometry.loops {
         let ends = loop_
@@ -169,8 +152,6 @@ fn assert_loops_meet(label: &str, ir: &CadIr) {
     }
 }
 
-/// A pcurve that runs against its coedge, with no interval on its use, is
-/// written the coedge's way on a plane and on a spline patch.
 #[test]
 fn a_pcurve_against_its_coedge_is_written_the_way_of_the_coedge() {
     let sheet = polygon_sheet(&[
@@ -209,10 +190,6 @@ fn a_pcurve_against_its_coedge_is_written_the_way_of_the_coedge() {
     }
 }
 
-/// Both seam pcurves at u = 0, each running up the seam, and the top
-/// circle's pcurve running the edge's way on a reversed coedge: the written
-/// side loop runs the top circle and the downward seam against their edges,
-/// with the upward seam one period over.
 #[test]
 fn seam_pcurves_at_one_u_are_written_a_period_apart() {
     let ir = cylinder_with_edge_pcurves(0.0);
@@ -227,9 +204,6 @@ fn seam_pcurves_at_one_u_are_written_a_period_apart() {
         .expect("the round trip keeps its measured geometry");
 }
 
-/// Seam pcurves off the seam leave the loop open after any whole-period
-/// shift, so the pcurves are written as stated, and the writer reports the
-/// trims that miss their edge.
 #[test]
 fn seam_pcurves_off_the_seam_are_written_as_stated() {
     let ir = cylinder_with_edge_pcurves(1.0);
@@ -242,8 +216,6 @@ fn seam_pcurves_off_the_seam_are_written_as_stated() {
     );
 }
 
-/// Record intervals in the edges' way leave the direction of a use that
-/// states no interval to the vertices, as with no record interval.
 #[test]
 fn record_ranges_do_not_direct_a_use_without_an_interval() {
     let ir = cylinder_with_edge_pcurves_ranged(0.0, true);
@@ -256,8 +228,6 @@ fn record_ranges_do_not_direct_a_use_without_an_interval() {
     assert_loops_meet("record ranges", &decoded);
 }
 
-/// A side loop whose uses state intervals that meet is written with the
-/// trims at the parameters stated.
 #[test]
 fn a_loop_that_meets_as_stated_is_written_as_stated() {
     let h = CYLINDER_HEIGHT;
@@ -327,9 +297,6 @@ fn a_loop_that_meets_as_stated_is_written_as_stated() {
     }
 }
 
-/// The side line pcurves that run their edges' way and state no interval,
-/// moved by `offset` in u, with the downward seam pcurve one period below the
-/// upward one: the stated trims span two periods, beyond a written patch.
 fn cylinder_spanning_two_periods(offset: f64) -> CadIr {
     let h = CYLINDER_HEIGHT;
     cylinder_with_four_sides(
@@ -343,8 +310,6 @@ fn cylinder_spanning_two_periods(offset: f64) -> CadIr {
     )
 }
 
-/// A face whose stated trims span more than a written patch is written once
-/// its moved trims close in one period.
 #[test]
 fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
     let ir = cylinder_spanning_two_periods(0.0);
@@ -357,9 +322,6 @@ fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
     assert_loops_meet("two periods", &decoded);
 }
 
-/// A move by whole periods keeps the image of a trim. A face whose trims run off
-/// their edges is written with its moved trims, and the writer reports each
-/// trim that misses its edge.
 #[test]
 fn a_face_whose_moved_trims_miss_their_edges_is_written() {
     let ir = cylinder_spanning_two_periods(0.01);

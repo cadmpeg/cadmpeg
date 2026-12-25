@@ -185,7 +185,6 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         make_fillet_candidate_ir(seed_records, chain, selected, topology, extra_eval, None)
     };
 
-    // 1. Alias case: two operands selecting edge 20 -> single unique edge with PickResolution::Alias on member 1.
     let alias_topo = cube_with_edges(&[(0, "f3d:brep:entity#20")]);
     let alias_ir = make_fillet_ir(
         &[201, 202],
@@ -225,7 +224,6 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         Some(PickResolution::Alias)
     );
 
-    // 2. Propagation case: explicit seed [20] -> tangent continuation [20, 21].
     let chain_topo = cube_with_edges(&[(0, "f3d:brep:entity#20"), (1, "f3d:brep:entity#21")]);
     let chain_ir = make_fillet_ir(
         &[201],
@@ -278,7 +276,6 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         Some(&[e21.clone()][..])
     );
 
-    // 3. Structured unresolved cases: Missing (NotFound), ConflictingIdentities, MultipleCandidates (group & B-rep), DifferentEvaluation (group & B-rep).
     let mixed_topo = cube_with_edges(&[
         (0, "f3d:brep:entity#20"),
         (1, "f3d:brep:entity#21"),
@@ -484,8 +481,6 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         .is_none());
 }
 
-/// The operand with the record index 501, whose edge 10 only the
-/// side-neighbour reading selects.
 pub(super) fn side_neighbor_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand
 {
     use crate::records::topology::edge_identity::DesignEdgeOperand;

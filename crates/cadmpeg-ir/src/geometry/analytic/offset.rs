@@ -39,15 +39,11 @@ impl SolvedSurfaceGeometry {
                     cone.half_angle(),
                 ))
             }
-            // The normal of a sphere points along the frame's own direction
-            // at the parameters, also where the radius is negative.
             Self::Sphere(sphere) => Self::Sphere(SphereSurface::new(
                 sphere.center(),
                 *sphere.frame(),
                 offset_radius(sphere.radius(), distance)?,
             )),
-            // The normal of a torus turns with the sign of the tube radius
-            // and with the handedness of the parameters.
             Self::Torus(torus) => {
                 let radius = torus.minor_radius();
                 let inward = (radius.get() < 0.0) != torus.parameter_frame_reversed();
@@ -76,7 +72,6 @@ fn along_axis(
     FinitePoint3::new(origin.get().translated(*frame.axis().as_raw(), distance))
 }
 
-/// The signed radius after an offset, none where it reaches or passes zero.
 fn offset_radius(radius: NonZeroLength, distance: f64) -> Option<NonZeroLength> {
     NonZeroLength::new(radius.get() + distance)
         .filter(|offset| (offset.get() < 0.0) == (radius.get() < 0.0))

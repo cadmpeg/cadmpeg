@@ -156,8 +156,6 @@ fn surface_patches_extract_split_and_bound_the_bilinear_net() {
         .expect("local exhaustion is not a session refusal");
 }
 
-/// A surface with double and single inner knots along `u` that is unclamped
-/// along `v`.
 fn surface_of_many_spans(rational: bool) -> NurbsSurface {
     let pole = |u: u8, v: u8| {
         let (u, v) = (f64::from(u), f64::from(v));
@@ -263,7 +261,6 @@ fn split_rational_surface_patch_bit_identical() {
     let budget = WorkBudget::new(1 << 24);
     for degree in (1..=5).chain([17]) {
         let count = degree + 1;
-        // Split a rational tensor-product NURBS surface patch of degree x 2.
         let v_degree = 2_usize;
         let v_count = v_degree + 1;
         let patch_controls: Vec<[f64; 4]> = (0..count)
@@ -295,7 +292,6 @@ fn split_rational_surface_patch_bit_identical() {
         }
     }
 
-    // Verify 0-ULP bit-equality of 3-component portable_hypot without 0.0.portable_hypot(...) seed.
     let coords = [
         0.0_f64,
         -0.0,

@@ -109,7 +109,6 @@ fn near_budget_user_table_keeps_count_without_record_descriptors() {
     assert_eq!(scan.opaque_records.len(), 127);
 }
 
-/// The summary of a version 50 archive whose object table holds `objects`.
 #[track_caller]
 fn inspect_objects(
     archive: ArchiveVersion,
@@ -167,8 +166,6 @@ fn aggregates_object_classes_after_table_entries() {
     );
 }
 
-/// A version `version` document with empty tables decodes to an empty document
-/// at container depth.
 #[track_caller]
 fn assert_container_only_is_empty(version: &str) {
     let archive = parse_header(&header(version))
@@ -316,8 +313,6 @@ fn archive_word_5_uses_the_four_byte_chunk_scan() {
 
 #[test]
 fn an_undeclared_archive_word_scans_and_reports_an_unverified_admission() {
-    // The residual row runs the chunked route, not a header-only stop: the
-    // scan reaches the tables without claiming a declared row was substituted.
     let archive = ArchiveVersion::from_word(100);
     let bytes = minimal_document(
         "100",
@@ -352,8 +347,6 @@ fn an_undeclared_archive_word_scans_and_reports_an_unverified_admission() {
 
 #[test]
 fn an_undeclared_word_over_broken_framing_fails_structurally() {
-    // The attempt is self-limiting: an undeclared word buys the chunked scan,
-    // not a recovery of bytes the scan cannot frame.
     let error = RhinoCodec
         .decode(&mut Cursor::new(header("100")), &DecodeOptions::default())
         .expect_err("a header with no chunk sequence cannot be framed");
@@ -1196,11 +1189,6 @@ fn optional_properties_tables_do_not_control_independent_objects() {
     }
 }
 
-/// Asserts that `losses` holds one give-up loss, for `cause`, of the given-up
-/// part of `kind` at `offset`, and returns it. Asserts also that `ir` holds
-/// its `unknowns` stub linked to the document record `link` (or to no
-/// record), and that `fidelity` keeps only the digest of the part, whose
-/// bytes the retained record `keeper` keeps.
 pub(crate) fn assert_part_given_up<'a>(
     ir: &cadmpeg_ir::document::CadIr,
     fidelity: &cadmpeg_ir::SourceFidelity,
@@ -1250,7 +1238,6 @@ pub(crate) fn assert_part_given_up<'a>(
     charges[0]
 }
 
-/// Gives up the whole of `data` as one undecoded table record.
 fn give_up_invented(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1267,8 +1254,6 @@ fn give_up_invented(
     .expect("give up the record")
 }
 
-/// Commits `part` of `data` alone and returns its charge and the fidelity
-/// that keeps it.
 fn commit_one_part(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1288,9 +1273,6 @@ fn commit_one_part(
     (loss, fidelity)
 }
 
-/// A given-up record that no other record retains keeps its bytes; past the
-/// caller's retained-bytes ceiling it keeps their length and digest, and its
-/// charge names that ceiling.
 #[test]
 fn a_given_up_record_past_the_caller_ceiling_keeps_its_digest() {
     let data = vec![0x5a_u8; 4096];
@@ -1318,9 +1300,6 @@ fn a_given_up_record_past_the_caller_ceiling_keeps_its_digest() {
     assert_eq!(retained, Some(data.clone()));
 }
 
-/// A given-up record whose bytes fit the caller's retained-bytes ceiling when
-/// it is given up, and no longer fit when the decode keeps them, keeps their
-/// length and digest, and its charge names that ceiling.
 #[test]
 fn a_given_up_record_that_outgrows_the_remaining_ceiling_names_it() {
     let data = vec![0x5a_u8; 4096];
@@ -1345,8 +1324,6 @@ fn a_given_up_record_that_outgrows_the_remaining_ceiling_names_it() {
     );
 }
 
-/// A retained record of another stream that spans the same offsets as a
-/// given-up record keeps none of the record's bytes, so the part keeps them.
 #[test]
 fn a_record_of_another_stream_does_not_cover_a_given_up_record() {
     let data = vec![0x5a_u8; 64];

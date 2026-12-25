@@ -26,7 +26,6 @@ fn scope(
     scope_with(counts, distances, entity_kind, symmetric, |_, _| {})
 }
 
-/// `scope`, with `edit` applied to the direction record of each active axis.
 fn scope_with(
     counts: [u32; 2],
     distances: [f64; 2],
@@ -216,7 +215,6 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         crate::test_support::design_facts::scalar(&edited, &dimension),
         5.0
     );
-    // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
     duplicate.id =
         cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
@@ -424,10 +422,6 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
 }
 
-/// The direction pick targets of a pattern whose two direction records have
-/// selection kind `kind` and name `identities`, in a stream whose origin axes
-/// are the identities 40, 41, and 42, with the operands `entities`; whether
-/// the layout is native, and whether a direction record disagrees.
 fn direction_targets(
     identities: [Option<u64>; 2],
     kind: u32,
@@ -476,12 +470,10 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([None, None], 8),
         ([native(), native()], true, false)
     );
-    // The Z axis does not lie along the X direction.
     assert_eq!(
         targets([Some(42), Some(41)], 8),
         ([native(), axis(PrincipalEntity::YAxis)], true, true)
     );
-    // The XY plane is no axis, and identity 39 is no origin entity.
     assert_eq!(
         targets([Some(43), Some(39)], 8),
         ([native(), native()], true, false)
@@ -491,8 +483,6 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([Some(40), Some(41)], 16),
         ([native(), native()], true, false)
     );
-    // A pick that its operand names keeps its target, and no axis of the
-    // selection identity is weighed against it.
     let named = |identities| {
         direction_targets(
             identities,
@@ -615,7 +605,6 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     );
 }
 
-/// The distribution block states the distance form for every picked entity.
 #[test]
 fn the_distribution_states_the_distance_form_for_every_entity_kind() {
     for entity_kind in [7, 8, 10] {
@@ -682,7 +671,6 @@ fn a_coincident_run_keeps_its_count_at_distance_zero() {
     );
 }
 
-/// The skipped instances of a pattern that stores the suppressed `keys`.
 fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
     let mut scope = scope(counts, [1.0, 1.0], 8, symmetric);
     let construction = stored(&mut scope);
@@ -708,9 +696,7 @@ fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
 
 #[test]
 fn a_suppressed_instance_is_skipped_at_its_steps_from_the_seed() {
-    // Keys 5 and 13 are the positions [1, 1] and [2, 2].
     assert_eq!(skipped([3, 3], false, vec![5, 13]), [[1, 1], [2, 2]]);
-    // Position 2 of a symmetric direction is one step against it.
     assert_eq!(skipped([3, 3], true, vec![5, 13]), [[1, 1], [-1, 2]]);
 }
 
@@ -746,7 +732,6 @@ fn face_and_body_seed_groups_name_their_operand_records() {
     }
 }
 
-/// Three component instances on the x axis.
 fn component_instances(offsets: [f64; 3]) -> DesignRectangularPatternInstances {
     let x = |offset: f64| {
         cadmpeg_core::json!([
@@ -840,7 +825,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
         let stated = document(scope.clone())
             .occurrences(&["seed", "a", "b"])
             .stated();
-        // The second direction has count one and stores no record.
         assert!(!stated.marked && !stated.lost("a direction"));
         let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
             panic!("component pattern");
@@ -856,7 +840,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             path.0[0].occurrence,
             StepRef::Occurrence(occurrence("seed"))
         );
-        // The second position of a symmetric run lies against the direction.
         let second = if symmetric { -1 } else { 2 };
         assert_eq!(
             pattern

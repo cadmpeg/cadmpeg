@@ -9,8 +9,6 @@ use super::decode;
 use crate::loss::F3dLossCode;
 use crate::test_support::zip_fixture::with_scan;
 
-/// The root definition, and the component of the feature whose scope has the
-/// record index `scope`.
 fn owner(bytes: &[u8], scope: u32) -> (ProductDefinitionId, Option<ProductDefinitionId>) {
     let result = decode(bytes.to_vec());
     let ir = result.ir();
@@ -33,7 +31,6 @@ fn owner(bytes: &[u8], scope: u32) -> (ProductDefinitionId, Option<ProductDefini
     )
 }
 
-/// The second occurrence of A is inserted into the root after component B.
 #[test]
 fn a_copied_occurrence_belongs_to_the_component_it_is_inserted_into() {
     let (root, owner) = owner(
@@ -43,8 +40,6 @@ fn a_copied_occurrence_belongs_to_the_component_it_is_inserted_into() {
     assert_eq!(owner, Some(root));
 }
 
-/// The target of the Combine is a body of the root, and the new component lists
-/// the feature.
 #[test]
 fn a_combine_into_a_new_component_belongs_to_that_component() {
     let (root, owner) = owner(
@@ -54,7 +49,6 @@ fn a_combine_into_a_new_component_belongs_to_that_component() {
     assert!(owner.is_some_and(|owner| owner != root));
 }
 
-/// `bytes` with its one run of `from` replaced by `to`, of the same length.
 pub(super) fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let mut places = bytes
@@ -68,7 +62,6 @@ pub(super) fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of a local reference to `target`.
 pub(super) fn reference(target: u64) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend(target.to_le_bytes());
@@ -76,11 +69,6 @@ pub(super) fn reference(target: u64) -> Vec<u8> {
     bytes
 }
 
-/// `Comp1` owns the collection 225 of the Sketch scope 429 and the sketch
-/// collection 207, which lists the sketches of the scopes 333 and 429. The
-/// sketch collection keeps the feature where the scope names the collection 288
-/// of `Comp2`, and where the sketch collection names the root component 3 or no
-/// component.
 #[test]
 fn a_sketch_scope_that_contradicts_its_sketch_collection_is_charged() {
     const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";

@@ -15,20 +15,13 @@ use super::super::counterbore::{cylinder_plane_boundary_circles, BoundaryCircle}
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
 
-/// A drilled hole read from its cylinders, cones, and boundary circles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct BoundaryDrilledHole {
-    /// Surface row of the plane the hole enters.
     pub(in crate::decode) entry_face: u32,
-    /// Center of the entry circle.
     pub(in crate::decode) position: Point3,
-    /// Unit direction from the entry toward the drill shoulder.
     pub(in crate::decode) direction: Vector3,
-    /// Bore diameter.
     pub(in crate::decode) diameter: f64,
-    /// Included drill-point angle in radians.
     pub(in crate::decode) point_angle: f64,
-    /// Distance from the entry to the drill shoulder.
     pub(in crate::decode) depth: f64,
 }
 
@@ -66,7 +59,6 @@ fn difference(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Whether `point` lies on the line through `origin` along the unit `axis`.
 fn on_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> bool {
     let offset = difference(point, origin);
     let along = dot(offset, axis);
@@ -78,12 +70,6 @@ fn on_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> bool {
     close(dot(across, across).sqrt(), 0.0)
 }
 
-/// The hole that two coaxial cylinder patches and two apex cones about the
-/// same axis describe, with the circle where the cylinder meets an entry
-/// plane and the center of the circle where it meets the cones. The entry is
-/// the far cylinder end, the direction runs to the shoulder, and the apex
-/// lies beyond the shoulder by `radius / tan(half angle)`. Any disagreement
-/// between the carriers gives `None`.
 pub(in crate::decode) fn drilled_hole_from_parts(
     cylinders: [&CylinderSurface; 2],
     cones: [&ConeSurface; 2],
@@ -149,10 +135,6 @@ pub(in crate::decode) fn drilled_hole_from_parts(
     })
 }
 
-/// The drilled hole that the simple-drilled recipe's own surfaces describe
-/// when no dimension tuple is stored for the feature. The recipe's two
-/// cylinder rows and two cone rows must have solved carriers. The cylinders
-/// must meet one plane in one circle each and the cones in one circle each.
 pub(in crate::decode) fn drilled_hole_from_boundaries(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -175,7 +157,6 @@ pub(in crate::decode) fn drilled_hole_from_boundaries(
     ) else {
         return Ok(None);
     };
-    // A table entry that names one surface row twice is one surface, not two.
     if cylinder_ids[0] == cylinder_ids[1] || cone_ids[0] == cone_ids[1] {
         return Ok(None);
     }

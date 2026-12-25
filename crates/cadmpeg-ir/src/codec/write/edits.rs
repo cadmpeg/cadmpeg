@@ -257,8 +257,6 @@ pub fn unwritten_edits(
     Ok(found)
 }
 
-/// [`unwritten_edits`] of one arena: only a record that is as neither of the
-/// other two states it takes its JSON form.
 fn unwritten_records<T: ArenaRecord + PartialEq + Serialize>(
     arena: &str,
     records: [&[T]; 3],
@@ -301,7 +299,6 @@ pub fn identity(record: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// The records of an arena by id; `None` where the member is no arena.
 fn records(arena: &Value) -> Option<BTreeMap<&str, &Value>> {
     arena
         .as_array()?
@@ -320,7 +317,6 @@ pub struct Comparison {
     pub derived: &'static [&'static str],
 }
 
-/// A document with its source: the edits derive the status of a state.
 const DOCUMENT: Comparison = Comparison {
     tolerance: 0.0,
     derived: &["status"],
@@ -357,7 +353,6 @@ impl Comparison {
         }
     }
 
-    /// The differences of one record; `None` where a design does not hold it.
     fn record(
         self,
         arena: &str,
@@ -380,7 +375,6 @@ impl Comparison {
         }
     }
 
-    /// Whether two values are one value.
     fn same(self, left: &Value, right: &Value) -> bool {
         match (left, right) {
             (Value::Number(left), Value::Number(right)) => {

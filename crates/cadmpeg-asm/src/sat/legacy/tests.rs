@@ -7,7 +7,6 @@ use crate::sab::Token;
 use crate::sat::TextStream;
 use cadmpeg_core::decode::DecodeContext;
 
-/// Decodes the parsed text stream `parsed` of `source` under its own header.
 fn decode_parsed(ctx: &DecodeContext<'_>, parsed: &TextStream, source: &[u8]) -> AsmBrep {
     let header = parsed.header.as_kernel_header();
     decode_with_header(
@@ -369,9 +368,6 @@ spline-surface $-1 forward { exactsur full nurbs 1 1 both open open none none 2 
     .unwrap();
 }
 
-/// A quarter band of the cone with base radius 2 about `+z`, sine 0.6 and
-/// cosine 0.8, between generator coordinates 0 and 1 and azimuths 0 and π/2.
-/// Saves before 400 store no U scale; save 400 stores the radius.
 fn legacy_cone_band_stream(version: u32) -> String {
     use std::fmt::Write as _;
     let header = if version < 200 {
@@ -490,7 +486,6 @@ fn legacy_tolerant_edges_normalize_base_fields_and_length_tolerance() {
             if version == 400 {
                 assert_eq!(record.chunk(4), Some(&Token::False));
                 assert_eq!(record.chunk(6), Some(&Token::False));
-                // An absent continuity field leaves the tolerance after sense.
                 assert_eq!(record.chunk(10), Some(&Token::Double(0.004)));
             } else {
                 assert_eq!(record.chunk(4), Some(&Token::Double(0.0)));

@@ -23,8 +23,6 @@ mod surface_patch;
 mod two_clause_binding;
 mod work_geometry;
 
-/// A coil scope whose body recipe operand 21 selects model body
-/// `f3d:brep:body#1` through its face `f3d:brep:entity#7`.
 fn direct_body_fixture() -> (
     crate::records::feature::scope::DesignParameterScope,
     &'static str,

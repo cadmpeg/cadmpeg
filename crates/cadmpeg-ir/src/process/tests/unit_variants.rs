@@ -26,14 +26,11 @@ use crate::test_support::sweep::{adjacent_unit_variants, rust_files};
 
 type Reader = fn(&str) -> Result<Value, String>;
 
-/// Reads `text` as a `T` and writes it back.
 fn reads<T: Serialize + DeserializeOwned>(text: &str) -> Result<Value, String> {
     let read: T = read_desktop(text).map_err(|error| error.to_string())?;
     json::to_value(read).map_err(|error| error.to_string())
 }
 
-/// The reader of each adjacently tagged process enum with a unit variant, by
-/// the enum's name.
 fn readers() -> BTreeMap<&'static str, Reader> {
     let readers: [(&'static str, Reader); 22] = [
         ("AxialFrom", reads::<AxialFrom>),

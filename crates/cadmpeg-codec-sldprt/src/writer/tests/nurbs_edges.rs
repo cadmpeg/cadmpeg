@@ -21,8 +21,6 @@ fn decode(body: &[u8]) -> CadIr {
     decode_file(sldprt_with_body(body))
 }
 
-/// The written transmit stream of `ir` without its pcurves, read back from
-/// a partition block.
 fn round_trip(ir: &CadIr) -> CadIr {
     let mut ir = ir.clone();
     ir.geometry.pcurves.clear();
@@ -47,9 +45,6 @@ fn round_trip(ir: &CadIr) -> CadIr {
     decode_file(native)
 }
 
-/// The triangle with its NURBS edge and curve both turned around, so that
-/// the edge's one coedge runs against it while the loop is unchanged, and
-/// each vertex of that edge moved `gap` mm off the curve's end.
 fn reversed_nurbs_edge(gap: f64) -> CadIr {
     use cadmpeg_ir::topology::EdgeEnds;
     let mut ir = decode(&crate::test_support::parasolid::nurbs_triangle_body());
@@ -110,11 +105,6 @@ fn reversed_nurbs_edge(gap: f64) -> CadIr {
     ir
 }
 
-/// The reader orders a NURBS edge stored against its curve by its vertices'
-/// places on the curve, within the stream's linear resolution. Vertices
-/// `1e-3` mm off the curve's ends are within the document's coincidence
-/// allowance but not that resolution, so only a curve that runs along the
-/// stored edge keeps the edge's direction.
 #[test]
 fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
     let ir = reversed_nurbs_edge(1.0e-3);
@@ -146,16 +136,12 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
     assert!(!findings.contains("runs against its curve"), "{findings}");
 }
 
-/// A closed edge on a periodic NURBS curve writes the curve's periodic
-/// logical, and the reader states the curve periodic.
 #[test]
 fn a_periodic_nurbs_edge_curve_reads_back_periodic() {
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::Point3;
     let mut ir = decode(&crate::test_support::parasolid::closed_cylinder_body());
     let curve = ir.geometry.edges[0].curve().cloned().unwrap();
-    // The square through the circle's quarter points closes at the edge
-    // vertex `(-1000, 0, 0)`.
     let points = [
         Point3::new(-1000.0, 0.0, 0.0),
         Point3::new(0.0, -1000.0, 0.0),

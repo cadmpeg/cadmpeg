@@ -136,7 +136,6 @@ fn headerless_and_unsupported_bases_own_no_bytes() {
 fn positive_integer_and_status_admission_are_independent() {
     let prefix = test_pmarks::prefix(1);
     let region = owned_deltas::region(7, 3, b'S');
-    // REGION identity and first pointer positions are literal fixture offsets.
     for (at, width, replacement, admitted) in [
         (3, 2, vec![0, 0], false),
         (3, 2, vec![0, 1], false),
@@ -173,7 +172,6 @@ fn counted_opaque_fields_own_embedded_schema_and_record_markers() {
     let mut payload = test_pmarks::complete(owned_deltas::body_stream(36));
     payload.extend([0, 19, 255, 0, 3]);
     let mut bytes = test_pmarks::prefix(1);
-    // ENTITY_54 base: one variable character field, followed by a BODY-shaped payload.
     bytes.extend([0, 84, 255]);
     bytes.extend(u32::try_from(payload.len()).unwrap().to_be_bytes());
     bytes.extend([0, 9]);
@@ -289,7 +287,6 @@ fn custom_type_metadata_and_identifier_values_do_not_change_boundaries() {
     let mut prefix = test_pmarks::prefix(1);
     let maximum = test_pmarks::header().len() - 6;
     prefix[maximum..maximum + 2].copy_from_slice(&500u16.to_be_bytes());
-    // Custom type 240, one integer field; no base-edit terminator belongs here.
     let declaration = b"\0\xf0\x01\x07MY_KIND\x06custom\x05value\0\0\0\x01\x01d";
     for identity in [2u16, 32000] {
         let mut bytes = prefix.clone();
@@ -322,7 +319,6 @@ fn list_fields_use_declared_storage_and_reject_every_truncation_and_status_two()
     ];
     let mut prefix = test_pmarks::prefix(1);
     let start = prefix.len();
-    // Constructed modern field order; ff would select the different V13 base LIST.
     prefix.extend(owned_deltas::hex("00460b44444444444444444444444441076e6f64655f696400000001016441096c6973745f74797065000000010175410a6e6f7472616e736d697400000001016c41056f776e657203f5000141046e65787400460001410870726576696f757300460001410b6c6973745f6c656e677468000000010164410c626c6f636b5f6c656e677468000000010164410c66696e6765725f696e646578000000010164410c66696e6765725f626c6f636b03f40001410a6c6973745f626c6f636b03f400015a"));
     let mut bytes = prefix.clone();
     bytes.extend(payload);

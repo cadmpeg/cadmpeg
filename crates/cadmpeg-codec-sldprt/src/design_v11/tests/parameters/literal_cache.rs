@@ -4,10 +4,6 @@
 use super::*;
 use crate::test_support::design;
 
-/// An angle dimension whose text is a literal in degrees and whose bound
-/// scalar stores the angle caches the stored value, which differs from the
-/// literal's exact conversion in its last digits, and a CADIR write carries
-/// the record's value.
 #[test]
 fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
     use crate::design_read::parameters::ParameterValue as Stored;

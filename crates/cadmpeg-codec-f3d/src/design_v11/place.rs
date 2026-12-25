@@ -41,7 +41,6 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
-/// Project creation groups and bind occurrence-transfer carriers.
 pub(super) fn creations(
     features: &mut [Feature],
     containers: &[Container],
@@ -281,9 +280,6 @@ pub(super) fn creations(
     moves
 }
 
-/// The name of a component in the browser. A linked design has the display name
-/// of its document, which is its label, over the name that its root component
-/// stores. A label that is the path of the document stands for no display name.
 fn component_name(definition: &ProductDefinition) -> Option<&str> {
     let stored = definition.source_name.as_deref();
     let document = match &definition.storage {
@@ -298,10 +294,6 @@ fn component_name(definition: &ProductDefinition) -> Option<&str> {
         .or(stored)
 }
 
-/// Give each item that inserts, pastes or cuts one occurrence the name that
-/// Fusion shows: the stored kind spelling and the name of the occurrence. Each
-/// name is composed and charged; an item whose occurrence has no known name
-/// keeps the kind spelling and the ordinal.
 pub(super) fn names(
     features: &mut [Feature],
     occurrences: &[Occurrence],
@@ -372,8 +364,6 @@ pub(super) fn names(
     }
 }
 
-/// The occurrences that the scope places. A source whose record joins no
-/// occurrence is an insert member of its own.
 pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     if source.scope.kind_name() == "CutPaste" {
         let intent = source.scope.occurrence_transfer_intent.as_ref()?;

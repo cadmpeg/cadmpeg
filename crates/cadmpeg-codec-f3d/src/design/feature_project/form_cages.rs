@@ -315,8 +315,6 @@ impl<'scan> FormProjection<'scan> {
         }
     }
 
-    /// The construction and native evidence that the records of the Form
-    /// `scope` state, or `None` where its Design payload is not available.
     pub(crate) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -672,8 +670,6 @@ impl<'scan> FormProjection<'scan> {
     }
 }
 
-/// The cages of a form in the order of its body records, where every one is
-/// read.
 pub(crate) fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
     let FormMembership::Complete { members, .. } = construction.membership() else {
         return None;
@@ -2168,9 +2164,6 @@ impl FormFacts {
         }
         Ok(alternatives)
     }
-    /// Record what the decoded `cages` hold for a stored resource that `path`
-    /// leads to: its one cage, or its availability and each cage that names it.
-    /// The result is the observation that answers for the resource.
     fn observe_resource(
         &mut self,
         scan: &ContainerScan,
@@ -2321,8 +2314,6 @@ struct FormSource<'a> {
     stream: &'a str,
 }
 
-/// The stored resource that a serializer names: its entry in the asset folder of
-/// the design, or its bare name where the archive has no such folder.
 fn serializer_resource(
     scan: &ContainerScan,
     scope: &DesignParameterScope,
@@ -2693,7 +2684,6 @@ fn collect_membership(
     )
 }
 
-/// The Form scopes in the stream of `scope`.
 fn stream_form_scopes<'a>(
     scope: &DesignParameterScope,
     scopes: &'a [DesignParameterScope],
@@ -3076,9 +3066,6 @@ fn declares_no_tracking_member(
     Ok(tracked && result_owner)
 }
 
-/// Whether each cage object of each cage list that the reference table of a
-/// Form scope in the stream names reaches a cage surface record whose owner
-/// reference names another scope.
 fn no_cage_object_names_scope(
     ctx: &DecodeContext<'_>,
     source: FormSource<'_>,

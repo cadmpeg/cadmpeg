@@ -7,12 +7,9 @@ use cadmpeg_ir::math::planar::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The share of its size by which a stored coordinate of a section may be off.
 const EPS_CORNER: f64 = 1.0e-9;
-/// Sine of the angle below which two lines have no corner.
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 
-/// The complete curve on which a trimmed segment lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Carrier {
     /// The line through two stored ends. It meets a circle only between them.
@@ -30,13 +27,10 @@ pub(crate) enum Carrier {
 }
 
 impl Carrier {
-    /// Two points of the line, where the carrier is one.
     fn line(&self) -> Option<[Point2; 2]> {
         match self {
             Self::Segment(ends) => Some(ends.map(FinitePoint2::get)),
             Self::Line { origin, direction } => {
-                // A step as long as the coordinates of the origin keeps the
-                // digits of the direction in the second point.
                 let reach = origin.u.abs().max(origin.v.abs()).max(1.0);
                 Some([
                     origin.get(),
@@ -51,7 +45,6 @@ impl Carrier {
     }
 }
 
-/// The one point at which each two of `carriers` meet.
 pub(crate) fn corner(carriers: &[Carrier]) -> Option<FinitePoint2> {
     let mut first = None;
     let mut scale = 1.0_f64;
@@ -87,8 +80,6 @@ fn crossing(first: &Carrier, second: &Carrier) -> Option<FinitePoint2> {
     }
 }
 
-/// The crossing of a circle with the part of its line between `start` and
-/// `end`, where there is one.
 fn segment_circle(
     [start, end]: [FinitePoint2; 2],
     center: Point2,
@@ -102,8 +93,6 @@ fn segment_circle(
     inside.all(|other| other == point).then_some(point)
 }
 
-/// The contact of two circles. Circles that cross at two points have no
-/// corner, because nothing selects one of them.
 fn tangent_circles(
     first: Point2,
     first_radius: f64,
@@ -240,7 +229,6 @@ mod tests {
             assert!((found.u - 2.0).abs() <= 1e-10 && found.v == 0.0);
         }
         assert_eq!(corner(&[circle(0.0, 2.0), circle(3.0 + 1e-8, 1.0)]), None);
-        // Circles of almost one size leave the place of the contact open.
         assert_eq!(
             corner(&[circle(0.0, 1.0), circle(1e-3 + 1e-10, 1.0 - 1e-3)]),
             None

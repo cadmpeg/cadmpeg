@@ -63,8 +63,6 @@ fn the_point_data_frame_under_a_group_type_or_without_a_type_row_stays_unclosed(
     }
 }
 
-/// A version-6 placement of a primitive on the support selection at record 214.
-/// Its first words read as the fields of an empty group with ordinal 1.
 fn placement_frame() -> Vec<u8> {
     use crate::test_support::{indexed_header, push_marked_reference};
 

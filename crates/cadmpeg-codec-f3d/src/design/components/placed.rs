@@ -23,7 +23,6 @@ use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::xref::{XrefPlacementTransform, XrefReference};
 
-/// The records and projected occurrences that the joins read.
 pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
     pub(crate) paths: &'a LocalOccurrencePaths,
@@ -39,7 +38,6 @@ impl Sources<'_> {
     }
 }
 
-/// Join the occurrences that each scope of `timeline_scopes` places.
 pub(crate) fn read(
     scopes: &mut [DesignParameterScope],
     timeline_scopes: &HashSet<String>,
@@ -79,8 +77,6 @@ pub(crate) fn read(
     losses
 }
 
-/// The occurrence of a Component Insert: the one that its container reference
-/// expands to, else the one that its own placement projects.
 fn inserted(
     scope: &DesignParameterScope,
     sources: &Sources<'_>,
@@ -118,7 +114,6 @@ fn inserted(
     })
 }
 
-/// The occurrences of the sources of a derived instance.
 fn derived(
     scope: &DesignParameterScope,
     stored: Option<&DesignDerivedInstanceConstruction>,
@@ -230,7 +225,6 @@ fn mirror_seed(
     seed
 }
 
-/// The copy that a paste of a local component names.
 fn copied(
     scope: &DesignParameterScope,
     operation: &DesignCopyPasteComponentOperation,
@@ -250,9 +244,6 @@ fn copied(
     occurrence.map(DesignPlacedOccurrences::joined)
 }
 
-/// The copy that the relation of a paste names: a local occurrence, or the
-/// placement of another document. A loss names a paste whose placement is not
-/// known to be the one that the occurrence stores.
 fn pasted(
     scope: &DesignParameterScope,
     sources: &Sources<'_>,

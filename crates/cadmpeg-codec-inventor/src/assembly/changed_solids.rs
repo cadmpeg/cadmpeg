@@ -50,57 +50,33 @@ use crate::reader::Cursor;
 use crate::records::RseRecordTable;
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 
-/// A participant body: the changed solids of one occurrence of one feature.
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
     0x4e, 0xe1, 0x9b, 0x65, 0xd5, 0x11, 0x40, 0xf3, 0x10, 0x00, 0x25, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
-/// A body node: its header index is the selection source of a body descriptor
-/// of the `AmBRep` segment.
 pub(crate) const BODY_NODE_TYPE: [u8; 16] = [
     0x47, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// The weldment record of a weldment assembly. Among its qualified record
-/// references it names the body node of the weld beads (header index 1) and
-/// the body node of the cosmetic welds (header index 2).
 pub(crate) const WELDMENT_RECORD_TYPE: [u8; 16] = [
     0xd0, 0x05, 0xd7, 0x58, 0x5a, 0x45, 0x23, 0x44, 0xf4, 0x1f, 0x58, 0x85, 0x40, 0x4b, 0x6c, 0xe8,
 ];
 
-/// One changed solid, joined to its occurrence path and its kernel entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChangedSolid {
-    /// The occurrence-id path of the changed occurrence, outermost first.
     pub(crate) path: Vec<u32>,
-    /// The entity id of the changed solid in the kernel stream.
     pub(crate) entity_id: u32,
 }
 
-/// The changed solids of an assembly document, with the counts the emission
-/// gate reads.
 #[derive(Debug, Default)]
 pub(crate) struct ChangedSolids {
-    /// The joined changed solids, in record order.
     pub(crate) solids: Vec<ChangedSolid>,
-    /// The entity ids of the weld bead bodies the weldment records name, in
-    /// record order, without repeats.
     pub(crate) beads: Vec<u32>,
-    /// Body descriptors at header index 2 that state kind 4 and name no
-    /// solid: the cosmetic welds, whose wire geometry stays native.
     pub(crate) cosmetic: usize,
-    /// The body descriptors of the `AmBRep` segment.
     pub(crate) descriptors: usize,
-    /// Body descriptors that no joined solid names, or that two descriptors
-    /// name with different entity ids.
     pub(crate) unjoined_descriptors: usize,
-    /// Participant body records, or body list entries, that did not join.
     pub(crate) unjoined_bodies: usize,
-    /// Body list entries whose leading word is not the participant entry
-    /// form, which no rule reads.
     pub(crate) unknown_entries: usize,
 }
 
-/// The joined records of one segment: its token, its reference targets, and
-/// its records by block ordinal.
 pub(crate) struct SegmentRecords<'a> {
     pub(crate) token: String,
     pub(crate) targets: RecordReferenceTargets,
@@ -127,25 +103,11 @@ impl<'a> SegmentRecords<'a> {
         }
     }
 
-    /// The block ordinal that the record reference `reference` selects.
     pub(crate) fn resolve(&self, reference: u32) -> Option<u32> {
         self.targets.resolve(&self.token, reference)
     }
 }
 
-/// Reads the changed-solid and weld-bead joins of an assembly document.
-///
-/// A segment takes part when its registry version is one the record grammars
-/// cover and its records are framed; an `AmDc` segment of a class-offset
-/// major version keeps its stored bytes and is not read, as in the design
-/// record read. A participant body that does not parse, whose context or body
-/// node reference selects no record, or whose body node index no descriptor
-/// names, counts in `unjoined_bodies` and joins nothing. A body list entry
-/// whose leading word is not the participant entry form counts in
-/// `unknown_entries` and joins nothing. A weldment record joins the weld
-/// beads through the body node at header index 1 whose descriptor states kind
-/// 0, and the cosmetic welds through the body node at header index 2 whose
-/// descriptor states kind 4.
 pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> ChangedSolids {
     let mut result = ChangedSolids::default();
     let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
@@ -245,9 +207,6 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
     result
 }
 
-/// The header indices of the body nodes a weldment record names among its
-/// qualified record references. A word that is no qualified reference, that
-/// selects no record, or that selects a record of another type joins nothing.
 fn weldment_body_indices(records: &SegmentRecords<'_>, payload: View<'_>, version: u8) -> Vec<u32> {
     let mut cursor = Cursor::new(payload);
     let mut indices = Vec::new();
@@ -276,28 +235,14 @@ fn weldment_body_indices(records: &SegmentRecords<'_>, payload: View<'_>, versio
     indices
 }
 
-/// The join of one participant body record: the participant records its list
-/// names, its occurrence-id path, the header indices of the body nodes its
-/// body list names in the participant entry form, and its count of entries in
-/// any other form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParticipantBodyJoin {
-    /// The block ordinals of the participant records the body's list names.
     pub(crate) participants: Vec<u32>,
-    /// The occurrence-id path of the changed occurrence, outermost first.
     pub(crate) path: Vec<u32>,
-    /// The header indices of the body nodes in the participant entry form.
     pub(crate) indices: Vec<u32>,
-    /// Body list entries whose leading word is not the participant entry form.
     pub(crate) unknown: usize,
 }
 
-/// Parses one participant body record.
-///
-/// Returns `Ok(None)` when the record does not join: a state word or list
-/// marker disagrees, a reference selects no record, the context stores no
-/// path, a body node record is not a body node, or no entry takes the
-/// participant form.
 pub(crate) fn participant_body(
     ctx: &DecodeContext<'_>,
     records: &SegmentRecords<'_>,
@@ -384,13 +329,6 @@ pub(crate) fn participant_body(
     }))
 }
 
-/// The decoded bodies the transfer moves, keyed by their native entity id.
-///
-/// The transfer moves the bodies only when every decoded body carries a
-/// nonnegative key, no two bodies share a key, and the set of keys equals the
-/// set of entity ids the joined solids and weld beads name. A duplicate descriptor then
-/// transfers the one body it names; an extra body, a null key, or an entity
-/// id named both as a changed solid and as a weld bead keeps the stream native.
 fn transferable_bodies(
     body_keys: &[(Option<u64>, BodyId)],
     solids: &[ChangedSolid],
@@ -407,8 +345,6 @@ fn transferable_bodies(
         .iter()
         .map(|solid| u64::from(solid.entity_id))
         .collect::<HashSet<_>>();
-    // A body named both as a changed solid and as a weld bead would be placed
-    // twice: on its occurrence and on the root definition.
     for bead in beads {
         if !named.insert(u64::from(*bead)) {
             return None;
@@ -417,27 +353,6 @@ fn transferable_bodies(
     (bodies.keys().copied().collect::<HashSet<_>>() == named).then_some(bodies)
 }
 
-/// Transfers the changed solids of an assembly document as instance bodies,
-/// and the weld bead body of a weldment as a body of the root definition.
-///
-/// The transfer runs only when every stored solid of the document joins: no
-/// participant body or body list entry is unjoined, no body descriptor is
-/// unnamed, every path names one occurrence the decode transferred, and the
-/// weldment record names the bead body node whose descriptor states kind 0.
-/// The kernel carrier must decode without withheld records other than faces
-/// that no shell owns, every decoded body must carry a body descriptor with a
-/// nonnegative key, and the set of keys must equal the set of entity ids the
-/// joined descriptors and weld beads name. A document that fails any of these
-/// keeps its changed solids and weld bead bodies in the native records under
-/// `assembly.changed-solid-native`.
-/// The cosmetic weld descriptors that join state kind 4 and name no solid;
-/// their wire geometry stays in the native records under
-/// `assembly.cosmetic-weld-native`.
-///
-/// Returns the transfer remainder of the kernel stream when the solids moved
-/// into the IR, so the caller folds its unknowns, annotations, and losses into
-/// the document's own handling, and `None` when nothing moved. When they
-/// moved, `given_up` gets each face of the stream that no shell owns.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -620,8 +535,6 @@ pub(crate) fn emit(
             record.error(),
         )?);
     }
-    // Group the joined solids by occurrence path; each path shows its bodies
-    // in place of its prototype's bodies.
     let mut entries: Vec<(u32, Vec<BodyId>)> = Vec::new();
     let mut positions = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
@@ -653,8 +566,6 @@ pub(crate) fn emit(
             bodies,
         });
     }
-    // The weld bead body belongs to the assembly itself: no occurrence places
-    // it, and it lies in the coordinates of the root definition.
     for entity in &joined.beads {
         let Some(body) = bodies.get(&u64::from(*entity)) else {
             continue;
@@ -678,7 +589,6 @@ mod tests {
     use crate::test_support::test_fixtures::{content_at, push_u16, push_u32, push_utf16};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
-    /// The reference that selects the record at `position` of the segment.
     fn reference(position: u32) -> u32 {
         0x8000_0000 | (position + 1)
     }
@@ -690,9 +600,6 @@ mod tests {
         bytes
     }
 
-    /// A participant body record of segment major `version`, whose context
-    /// reference selects `context_ordinal` and whose body list holds
-    /// `entries` of a leading word and a body node ordinal.
     fn participant_body_record(
         version: u8,
         context_ordinal: u32,
@@ -727,8 +634,6 @@ mod tests {
         bytes
     }
 
-    /// The records of one segment, by block ordinal, with references that
-    /// count stored records.
     fn segment(records: &[([u8; 16], Vec<u8>)]) -> SegmentRecords<'_> {
         let by_ordinal = records
             .iter()
@@ -757,8 +662,6 @@ mod tests {
         ]
     }
 
-    /// Joins the participant body `record`, stored after a context record and
-    /// body node 42 of a segment at major version `version`.
     fn join_participant(version: u8, record: Vec<u8>) -> Option<ParticipantBodyJoin> {
         let mut records = context_and_node(version, 42);
         records.push((PARTICIPANT_BODY_TYPE, record));
@@ -770,8 +673,6 @@ mod tests {
         participant_body(&ctx, &segment, payload, version).expect("participant body")
     }
 
-    /// The join of body node 42 under context path 7, with `unknown` entries
-    /// that lack the participant form.
     fn joined_node_42(unknown: usize) -> ParticipantBodyJoin {
         ParticipantBodyJoin {
             participants: vec![0],
@@ -879,7 +780,6 @@ mod tests {
         assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
     }
 
-    /// A weldment record payload of the given 4-byte words.
     fn weldment_record(words: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for word in words {

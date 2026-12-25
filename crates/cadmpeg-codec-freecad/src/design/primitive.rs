@@ -8,7 +8,6 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use super::operand::{Links, ReadBoolean};
 use super::PropertyRecord;
 
-/// The dimensions of a primitive solid, named as `FreeCAD` names them.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadSolid {
     Box {
@@ -56,7 +55,6 @@ pub(super) enum ReadSolid {
 }
 
 impl ReadSolid {
-    /// Whether the dimensions enclose a volume.
     fn encloses(&self) -> bool {
         let positive = |values: &[Length]| values.iter().all(|value| value.get() > 0.0);
         match self {
@@ -105,24 +103,19 @@ impl ReadSolid {
     }
 }
 
-/// One primitive solid.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPrimitive {
     pub(super) solid: ReadSolid,
     pub(super) boolean: ReadBoolean,
-    /// `FirstAngle` and `SecondAngle`, between the height and the axis of a
-    /// cylinder or prism, where one is not zero. `None` is a value not read.
     pub(super) skew: Option<[Option<Angle>; 2]>,
 }
 
-/// A `Part::Plane`: a rectangle in its frame's xy plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPlane {
     pub(super) length: PositiveLength,
     pub(super) width: PositiveLength,
 }
 
-/// The solid of class `kind`.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     kind: &str,

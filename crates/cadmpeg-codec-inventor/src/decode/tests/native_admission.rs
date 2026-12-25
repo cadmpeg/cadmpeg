@@ -843,7 +843,6 @@ fn uppercase_placement_digest_becomes_an_issue() {
     assert!(issues[0].detail.contains("suffix_sha256"));
 }
 
-/// The `UFRx` record that the native arenas of `ir` admit.
 fn admitted_ufrx(ir: &cadmpeg_ir::document::CadIr) -> UfrxRecord {
     let namespace = ir
         .native
@@ -1139,8 +1138,6 @@ fn ufrx_count_above_the_decoder_bound_is_undecoded() {
     );
 }
 
-/// A property section with an unsupported code page gives up its values.
-/// The set directory remains readable.
 #[test]
 fn property_section_in_an_unread_code_page_is_undecoded() {
     let value = b"abc\0";

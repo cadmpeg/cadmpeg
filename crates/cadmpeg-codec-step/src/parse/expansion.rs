@@ -12,23 +12,14 @@ use cadmpeg_core::CodecError;
 use super::records::RecordTable;
 use super::{try_clone_value, AnchorEntry, ParseError, ReferenceEntry, ReferenceName, Value};
 
-/// Value nodes that one expansion pass may copy across the whole exchange.
 // resource-cap: MAX_EXPANDED_NODES = 4
 const MAX_EXPANDED_NODES: usize = 1_000_000;
-/// Value nodes that items omitted at the node limit may copy across the
-/// whole exchange before their expansion stopped.
 // resource-cap: MAX_DISCARDED_EXPANDED_NODES = 4
 const MAX_DISCARDED_EXPANDED_NODES: usize = 16 * MAX_EXPANDED_NODES;
-/// Payload octets that one expansion pass may copy out of anchors for each
-/// input byte, on top of [`EXPANDED_PAYLOAD_BASE`].
 // resource-cap: MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE = 4
 const MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE: u64 = 16;
-/// Payload octets that one expansion pass may copy out of anchors at any
-/// input size.
 pub(super) const EXPANDED_PAYLOAD_BASE: u64 = 16 * 1024 * 1024;
 
-/// The payload octets that one expansion pass over an input of `input_len`
-/// bytes may copy, or `None` when they do not fit in `u64`.
 pub(super) fn payload_limit(input_len: usize) -> Option<u64> {
     MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE
         .checked_mul(u64_from_index(input_len))?
@@ -58,36 +49,24 @@ impl From<CodecError> for ResolveError {
     }
 }
 
-/// Anchors and instances whose expansion passed a limit, each with the bound
-/// that stopped it.
 #[derive(Default)]
 pub(super) struct BoundedExpansions {
     pub(super) anchors: BTreeMap<String, String>,
     pub(super) records: BTreeMap<u64, String>,
 }
 
-/// Anchors and instances that an expansion limit removed from the
-/// interpreted graph.
 #[derive(Default)]
 pub(super) struct ExpansionOmissions {
     pub(super) anchors: BTreeSet<String>,
     pub(super) records: BTreeSet<u64>,
 }
 
-/// Payload octets that one expansion pass may still copy out of anchors.
-/// Copies that a bounded item discards stay charged, so the allowance bounds
-/// the copying work as well as the memory the pass holds.
 #[derive(Debug)]
 pub(super) struct PayloadAllowance {
     limit: u64,
     pub(super) remaining: u64,
 }
 
-/// The bounds that one top-level expansion met before. An expansion that
-/// starts from an empty reference stack checks the same bounds in the same
-/// order at every budget, so a node-limit bound recurs at every smaller
-/// budget and any other bound, met before the node limit, recurs at every
-/// larger budget.
 #[derive(Default)]
 struct ExpansionBounds {
     /// The largest budget at which the expansion passed the node limit.
@@ -97,13 +76,10 @@ struct ExpansionBounds {
     other_at: Option<(usize, String)>,
 }
 
-/// What one expansion pass over the exchange may still copy, and the bounds
-/// that its names met.
 pub(super) struct ExpansionLimits<N> {
     /// The expansion, as its bounds name it.
     label: &'static str,
     pub(super) remaining_nodes: usize,
-    /// Value nodes that omitted items may still copy; `None` once spent.
     pub(super) discard_allowance: Option<usize>,
     /// Value nodes that the current item has copied or counted.
     item_nodes: usize,
@@ -167,8 +143,6 @@ impl<N: Ord> ExpansionLimits<N> {
         Ok(())
     }
 
-    /// Charges `octets` before they are copied. A refusal leaves the
-    /// allowance unchanged.
     fn charge_payload(&mut self, octets: u64) -> Result<(), ResolveError> {
         self.payload.remaining = self
             .payload
@@ -178,8 +152,6 @@ impl<N: Ord> ExpansionLimits<N> {
         Ok(())
     }
 
-    /// Keeps the bound that stopped the expansion of `name`, which started
-    /// with `nodes` value nodes left.
     fn record_bound(&mut self, name: N, nodes: usize, bound: &str) {
         let node_limit = bound == self.node_limit_bound();
         let met = self.bounds.entry(name).or_default();
@@ -190,8 +162,6 @@ impl<N: Ord> ExpansionLimits<N> {
         }
     }
 
-    /// The bound that the expansion of `name` is known to meet with `nodes`
-    /// value nodes left.
     fn known_bound(&self, name: &N, nodes: usize) -> Option<String> {
         let met = self.bounds.get(name)?;
         if met.node_limit_at.is_some_and(|at| nodes <= at) {
@@ -204,7 +174,6 @@ impl<N: Ord> ExpansionLimits<N> {
     }
 }
 
-/// What the expansion does with a value that holds no other value.
 pub(super) enum Leaf<N> {
     /// The value names nothing to expand.
     Kept,
@@ -217,7 +186,6 @@ pub(super) enum Leaf<N> {
     Bounded(String),
 }
 
-/// What an item's expansion is known to do before it copies anything.
 pub(super) enum KnownOutcome {
     /// The item names nothing to expand, so its values stay as they are.
     Unchanged,
@@ -229,8 +197,6 @@ pub(super) enum KnownOutcome {
     Unknown,
 }
 
-/// The expansion of one kind of name, within limits that hold for one pass
-/// over the exchange.
 pub(super) trait NameExpansion {
     type Name: Ord;
 
@@ -335,8 +301,6 @@ pub(super) trait NameExpansion {
     }
 }
 
-/// Expands the names in every anchor and instance, and returns the anchors
-/// and instances that a limit left unresolved.
 pub(super) fn expand_items(
     expansion: &mut impl NameExpansion,
     anchors: &mut [AnchorEntry],
@@ -363,7 +327,6 @@ pub(super) fn expand_items(
     Ok(bounded)
 }
 
-/// The value of each anchor, by its name.
 pub(super) fn anchor_values(
     anchors: &[AnchorEntry],
     budget: &DecodeContext<'_>,
@@ -374,7 +337,6 @@ pub(super) fn anchor_values(
         .collect()
 }
 
-/// The anchor that the resource `uri` names in this exchange.
 fn local_anchor(uri: &str, anchors: &BTreeMap<&str, usize>) -> Option<usize> {
     anchors.get(uri.strip_prefix('#')?).copied()
 }
@@ -430,8 +392,6 @@ pub(super) fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
     }
 }
 
-/// Octets of string, binary and name text that a copy of `value`'s own node
-/// allocates, excluding nested values.
 fn node_payload(value: &Value) -> u64 {
     let octets = match value {
         Value::ConstantEntity(text)
@@ -453,8 +413,6 @@ fn node_payload(value: &Value) -> u64 {
     u64_from_index(octets)
 }
 
-/// Resources that name an anchor. Each anchor expands once and is copied
-/// after that.
 pub(super) struct AnchorResolver<'a, 'ctx, 'arena> {
     anchors: &'a BTreeMap<String, Value>,
     /// Each expanded anchor with its value nodes and payload octets.
@@ -477,7 +435,6 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         }
     }
 
-    /// The anchor that `value` names, with its source value.
     fn named(&self, value: &Value) -> Option<(&'a str, &'a Value)> {
         let Value::Resource(uri) = value else {
             return None;
@@ -486,9 +443,6 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         Some((name.as_str(), source))
     }
 
-    /// `value` with its anchor names expanded, its value nodes, and the nodes
-    /// of the expansions in it. `value` is the value of an anchor or a part
-    /// of one when `in_anchor`.
     fn resolve(
         &mut self,
         value: &Value,
@@ -556,7 +510,6 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         }
     }
 
-    /// Expands anchor `name`, which is not memoized.
     fn expand(
         &mut self,
         name: &'a str,
@@ -610,11 +563,8 @@ impl<'a> NameExpansion for AnchorResolver<'a, '_, '_> {
     }
 }
 
-/// The end of the bound of an item that names an anchor omitted at its
-/// expansion limit.
 const OMITTED_ANCHOR_TAIL: &str = ">, omitted at its expansion limit";
 
-/// The anchor that `bound` names when the item needs that omitted anchor.
 pub(super) fn omitted_anchor_named(bound: &str) -> Option<&str> {
     let (_, anchor) = bound
         .strip_suffix(OMITTED_ANCHOR_TAIL)?
@@ -622,9 +572,6 @@ pub(super) fn omitted_anchor_named(bound: &str) -> Option<&str> {
     Some(anchor)
 }
 
-/// Occurrences that the REFERENCE section binds. Each one expands on its own,
-/// because its place among the open expansions and its kind of name decide
-/// what it becomes.
 pub(super) struct ReferenceResolver<'a, 'ctx, 'arena> {
     bindings: BTreeMap<ReferenceName, &'a str>,
     anchors: &'a BTreeMap<String, Value>,
@@ -731,8 +678,6 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         Ok(resolved)
     }
 
-    /// Charges the node and payload octets that copying `value`'s own node
-    /// out of an anchor costs.
     fn consume_materialized_node(&mut self, value: &Value) -> Result<(), ResolveError> {
         if !self.stack.is_empty() {
             self.limits.take_nodes(1)?;
@@ -816,8 +761,6 @@ fn reference_target_matches(name: ReferenceName, value: &Value) -> bool {
     }
 }
 
-/// Count the value nodes of `value` before anchor expansion copies it. A
-/// value larger than `limit` nodes is [`ResolveError::Bounded`].
 pub(super) fn value_node_count(
     value: &Value,
     limit: usize,

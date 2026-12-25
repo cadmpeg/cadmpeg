@@ -172,14 +172,9 @@ fn named_local_system_advances_across_inherited_slots() {
     );
 }
 
-/// The bounded `local_sys` scalar body obeys the rules of the bounded scalar
-/// body it is: a body that ends before its declared count is refused rather
-/// than read as trailing absent slots, and a body with a byte left after its
-/// last declared slot is refused.
 #[test]
 fn a_named_local_system_body_that_is_not_exactly_its_declared_slots_is_refused() {
     let cache = scalar::ScalarCache::default();
-    // The twelve-slot body of `named_local_system_advances_across_inherited_slots`.
     let body = [
         0xe4, 0x0f, 0xe7, 0x03, 0xe4, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
     ];
@@ -189,17 +184,14 @@ fn a_named_local_system_body_that_is_not_exactly_its_declared_slots_is_refused()
             .map(|slots| slots.len()),
         Some(12)
     );
-    // Thirteen declared slots: the body ends one slot early.
     assert_eq!(
         sequential_named_local_system_slots(&body, 13, &cache, &mut ScalarBodyRefusal::default()),
         None
     );
-    // Eleven declared slots: the last byte is left over.
     assert_eq!(
         sequential_named_local_system_slots(&body, 11, &cache, &mut ScalarBodyRefusal::default()),
         None
     );
-    // An inherited run that ends the body far short of the declaration.
     assert_eq!(
         sequential_named_local_system_slots(
             &[0xe4, 0xe7, 0x02],

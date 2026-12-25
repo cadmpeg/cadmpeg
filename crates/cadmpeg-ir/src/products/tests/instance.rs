@@ -39,7 +39,6 @@ fn at_x(x: f64) -> Option<Transform> {
     ])
 }
 
-/// An occurrence that places the definition of its own name at `x = 0`.
 fn occurrence(name: &str, overrides: Vec<NestedOverride>) -> Occurrence {
     Occurrence {
         overrides,
@@ -86,7 +85,6 @@ fn the_outermost_override_that_states_a_field_holds() {
             visible: Some(false),
         }
     );
-    // Neither override names these instances.
     for path in [&[&a, &b][..], &[&b], &[&a, &c]] {
         assert_eq!(InstanceState::of(path).transform, at_x(0.0));
         assert_eq!(InstanceState::of(path).suppressed, None);

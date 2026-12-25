@@ -130,8 +130,6 @@ fn error(findings: &mut Vec<Finding>, check: Check, entity: &str, message: Ruled
     record_finding(findings, check, Severity::Error, Some(entity), message);
 }
 
-/// The prototype of a path's last occurrence, where the path ends in an
-/// occurrence of the document.
 pub(in crate::validate) fn last_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
@@ -142,8 +140,6 @@ pub(in crate::validate) fn last_prototype<'a>(
     }
 }
 
-/// The prototype of a path's last occurrence, where no configuration
-/// replaces it.
 pub(in crate::validate) fn settled_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
@@ -156,8 +152,6 @@ pub(in crate::validate) fn settled_prototype<'a>(
     }
 }
 
-/// The name of a `Named` representation is one of `prototype`'s
-/// representations.
 pub(in crate::validate) fn check_representation(
     records: &DesignRecords<'_>,
     prototype: Option<&str>,
@@ -170,9 +164,6 @@ pub(in crate::validate) fn check_representation(
     }
 }
 
-/// `name` is a representation of `prototype`. It is not checked where the
-/// document does not state the prototype's representations, or not each of
-/// them.
 fn check_representation_name(
     records: &DesignRecords<'_>,
     prototype: Option<&str>,
@@ -405,8 +396,6 @@ fn check_member_rule(
     }
 }
 
-/// An occurrence that replaces a member is out of the product elsewhere: its
-/// base state is suppressed.
 fn check_replacement(
     records: &DesignRecords<'_>,
     id: &str,
@@ -432,8 +421,6 @@ fn check_replacement(
     }
 }
 
-/// A member states its factory, its row, or both, and its row follows the
-/// `ConfigurationRef` rule.
 fn check_generated_from(
     records: &DesignRecords<'_>,
     definition: &ProductDefinition,
@@ -460,8 +447,6 @@ fn check_generated_from(
     }
 }
 
-/// No definition is generated from itself, directly or through other
-/// definitions.
 fn check_generation(ir: &CadIr, findings: &mut Vec<Finding>) {
     let factories = ir
         .model
@@ -486,8 +471,6 @@ fn check_generation(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every placement of an occurrence and every `Link.transform` has a
-/// nonsingular linear part (Warning: a source may store one).
 fn check_placements(ir: &CadIr, findings: &mut Vec<Finding>) {
     let mut placement = |holder: &str, transform: &Transform| {
         if transform.orientation().is_none() {

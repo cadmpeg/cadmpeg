@@ -229,7 +229,6 @@ pub(crate) fn read_string_region(bytes: &[u8], start: usize) -> HeaderRegion {
     HeaderRegion { strings, doubles }
 }
 
-/// Locate tagged header values without materializing a second copy.
 pub(crate) fn scan_string_region(bytes: &[u8], start: usize) -> (usize, usize, usize) {
     let mut cur = start;
     let mut strings = 0;

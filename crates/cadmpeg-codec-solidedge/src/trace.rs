@@ -17,46 +17,27 @@ use cadmpeg_ir::units::FinitePoint3;
 use crate::chart::Chart;
 use crate::geometry::{self, Nodes};
 
-/// Rounds of projection onto both supports applied to one point before the
-/// point counts as off the intersection.
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
 
-/// Points one refined chart may hold, counting the points of the segments not
-/// yet refined. A chart that reaches the limit keeps the segments it has, and
-/// the stated departure covers the rest. A chart that holds the limit before
-/// refinement is not subdivided.
 // resource-cap: MAX_TRACE_POINTS = 4
 const MAX_TRACE_POINTS: usize = 16_384;
 
-/// Midpoint bisections applied to one chart segment.
 // resource-cap: MAX_TRACE_DEPTH = 4
 const MAX_TRACE_DEPTH: u32 = 16;
 
-/// Largest distance, millimetres, from a point on one support to the other
-/// support at which the point counts as on the intersection.
 const EPS_SNAP_MM: f64 = 1.0e-8;
 
-/// Multiple of a chart's stated fit bound that a refined point may move.
 const REACH_PER_FIT: f64 = 4.0;
 
-/// Distance, millimetres, a refined point may move when the chart states no
-/// fit bound.
 const REACH_UNSTATED_MM: f64 = 1.0;
 
-/// A chart curve moved onto its supports.
 pub(crate) struct Traced {
     pub(crate) curve: NurbsCurve,
-    /// Largest distance, millimetres, from a vertex or segment midpoint of the
-    /// curve to either support.
     pub(crate) departure: f64,
-    /// Parameter interval of the curve.
     pub(crate) range: [f64; 2],
 }
 
-/// The point of `surface` nearest to `point`. Absent for a surface without
-/// one: a kind that has no projection, and a point on the axis of a surface of
-/// revolution.
 fn project(
     ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,
@@ -80,17 +61,8 @@ fn project(
     )
 }
 
-/// Seeds of the two projections.
 type Seeds = [Option<Point2>; 2];
 
-/// The point on both supports that alternating projection reaches from
-/// `point`, when it does so within `reach` of `point`.
-///
-/// One round shortens the way to the intersection by the squared cosine of the
-/// angle between the supports, and the gap between the two feet by the same
-/// share. The gaps of two rounds therefore state how far the way still goes, so
-/// supports at a small angle take few rounds too. Supports that only touch have
-/// no crossing to solve for, but the rounds end where their gap closes.
 fn snap(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],
@@ -126,7 +98,6 @@ fn snap(
     Ok(None)
 }
 
-/// The curve's points and the parameters its knots state for them.
 fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> {
     if curve.degree() != 1 || curve.weights().is_some() {
         return None;
@@ -153,16 +124,6 @@ fn rebuild(curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Optio
     NurbsCurve::from_lanes(1, knots, points, None, closed).ok()
 }
 
-/// Moves the points of the degree-one `chart` onto both `supports` and
-/// bisects each segment until its chord midpoint lies within `target`
-/// millimetres of the supports. Every point stays within `reach` of its chart
-/// position; parameters of chart points are kept, and a new point takes the
-/// mean parameter of its segment. A chart that stops short of an edge vertex
-/// in `ends` continues along the supports to that vertex at the chart's
-/// parameter gauge. The end points of the result are the chart's own end
-/// points, or the vertex positions where the chart continues. Absent when the
-/// chart is not a polyline, a point does not reach both supports, or a new
-/// point leaves its segment.
 pub(crate) fn refine(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],
@@ -205,7 +166,6 @@ pub(crate) fn refine(
             if snapped.iter().any(|point| point.distance(moved) <= target) {
                 continue;
             }
-            // The chord whose interior holds the vertex, nearest first.
             let mut best: Option<(usize, f64, f64)> = None;
             for index in 0..count - 1 {
                 let span = snapped[index + 1].vector_from(snapped[index]);
@@ -228,7 +188,6 @@ pub(crate) fn refine(
                 vertex_gap = vertex_gap.max(vertex.distance(moved));
                 continue;
             }
-            // A vertex beyond a chart end continues the chart to it.
             let beyond = |end: usize, inner: usize| {
                 moved
                     .vector_from(snapped[end])
@@ -295,8 +254,6 @@ pub(crate) fn refine(
             refined_parameters.push(end);
         }
     }
-    // The end points stay at positions the document states; the measured
-    // departure covers their distance to the supports.
     let range = [
         refined_parameters[0],
         refined_parameters[refined_parameters.len() - 1],
@@ -363,9 +320,6 @@ pub(crate) fn conform(
         .map(|measured| (measured, false)))
 }
 
-/// Largest distance, millimetres, from the vertices and segment midpoints of
-/// the degree-one `curve` to either support. Absent when a support does not
-/// project or the curve is not a polyline.
 pub(crate) fn departure(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],

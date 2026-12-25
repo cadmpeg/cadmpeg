@@ -10,7 +10,6 @@ const META_STREAM: &str = "f3d:Design/MetaStream.dat";
 
 #[test]
 fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
-    // An origin run from 40 states its axes at 40 to 42 and its planes at 43 to 45.
     for (components, identity, assumed) in [
         (vec![1], 44, false),
         (vec![1, 2], 44, true),

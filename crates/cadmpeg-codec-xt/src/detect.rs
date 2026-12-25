@@ -16,7 +16,6 @@ use crate::dialect::StreamForm;
 use crate::loss::XtLossCode;
 use crate::open::open;
 
-/// The detection confidence of a byte prefix.
 pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
     if file::has_banner(prefix) {
         Confidence::High
@@ -25,13 +24,6 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
     }
 }
 
-/// The preamble entries as source attributes, keyed
-/// `preamble.<part>.<KEY>` by the number of their `**PART<n>;` section, and the
-/// losses of the preamble text that they do not state.
-///
-/// A key that repeats in one section keeps each value: the `k`-th entry with
-/// that key, from the second on, takes the first free key
-/// `preamble.<part>.<KEY>#<k>`.
 pub(crate) fn preamble_metadata(
     preamble: &TransmitFile<'_>,
 ) -> (BTreeMap<String, String>, Vec<LossNote>) {
@@ -63,8 +55,6 @@ pub(crate) fn preamble_metadata(
     (attributes, losses)
 }
 
-/// Puts the header text `stored` into `attributes` under `name`, and charges
-/// what the attribute does not keep of it.
 pub(crate) fn insert_text(
     attributes: &mut BTreeMap<String, String>,
     name: &str,
@@ -86,7 +76,6 @@ pub(crate) fn insert_text(
     }
 }
 
-/// Inspect one transmit file.
 pub(crate) fn inspect(
     _ctx: &DecodeContext<'_>,
     root: View<'_>,

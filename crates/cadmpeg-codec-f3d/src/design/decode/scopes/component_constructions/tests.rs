@@ -22,9 +22,6 @@ fn tested_component_insert_construction(
     exact_component_insert_construction(bytes, records, scope).unwrap()
 }
 
-/// The payload that follows the header of a grouped component-insert carrier.
-/// `role_form` is the second byte behind the first role and `join` is the
-/// identity between the two metadata GUIDs and the repeated component GUID.
 fn push_identity_carrier(bytes: &mut Vec<u8>, role: &str, role_form: u8, join: u64) {
     let component_guid = "11111111-2222-3333-4444-555555555555";
     let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -54,8 +51,6 @@ fn push_identity_carrier(bytes: &mut Vec<u8>, role: &str, role_form: u8, join: u
     bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 }
 
-/// Append the 57-byte relation record of a component insert. Each of its three
-/// marked members ends in one zero byte fewer than the one before it.
 fn push_insert_relation(
     bytes: &mut Vec<u8>,
     class_tag: [u8; 3],
@@ -100,9 +95,6 @@ fn assert_state_flags_keep_the_construction(
     }
 }
 
-/// Append a 261-byte identity-form `Component Insert` scope record that names
-/// `relation_record_index`, close it with its paired header, and return its
-/// decoded scope and its offset.
 fn push_identity_insert_scope(
     bytes: &mut Vec<u8>,
     class_tag: &str,
@@ -170,8 +162,6 @@ fn push_identity_insert_scope(
     (scope, scope_at)
 }
 
-/// An identity-form insert of occurrence 17 whose role starts at offset 159
-/// and which stores no matrix.
 #[track_caller]
 fn assert_identity_insert(
     construction: &crate::records::feature::assembly_features::DesignComponentInsertConstruction,
@@ -1124,22 +1114,15 @@ fn localized_insert_scopes_join_an_attributed_placement_carrier() {
         assert!(tested_component_insert_construction(&bytes, &records, &scope).is_none());
         scope.source_kind = Some(localized.to_owned());
         if frame == 400 {
-            // The occurrence moves after its insertion: the carrier's own matrix
-            // changes and the scope keeps the insertion matrix.
             let at = usize::try_from(carrier_matrix.expect("carrier matrix")).unwrap() + 8 * 3;
             bytes[at..at + 8].copy_from_slice(&3.5_f64.to_le_bytes());
             let moved = tested_component_insert_construction(&bytes, &records, &scope);
             if leading {
-                // The carrier stores the insertion matrix ahead of the current
-                // one, and the relation names the carrier and the scope both
-                // ways: the carrier's matrix is the current pose.
                 let moved = moved.expect("400-byte insert with a moved carrier");
                 assert!(moved.carrier_moved());
                 assert_eq!(moved.carrier_record_index, 10);
                 assert_eq!(moved.carrier_transform_offset(), None);
             } else {
-                // Without the insertion matrix in the carrier a different matrix
-                // is no evidence of a move.
                 assert!(moved.is_none());
             }
         } else if with_matrix {

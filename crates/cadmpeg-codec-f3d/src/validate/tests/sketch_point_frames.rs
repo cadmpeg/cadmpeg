@@ -38,7 +38,6 @@ fn group(role: DesignOperandRole) -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
-/// The compact sketch-point selection of group 100's member.
 fn sketch_point_selection() -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
         id: format!("{STREAM}:design-entity-selection-operand#1000"),
@@ -79,8 +78,6 @@ fn sketch_point_selection() -> DesignEntitySelectionOperand {
     .unwrap()
 }
 
-/// Whether validation reports the sketch-point selection of a group with
-/// `role` under the scopes `kinds`, all with record index 10.
 fn reports_the_selection(role: DesignOperandRole, kinds: &[DesignFeatureKind]) -> bool {
     let operand = sketch_point_selection();
     assert!(operand.sketch_point().is_some());

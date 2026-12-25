@@ -39,8 +39,6 @@ use crate::test_support::test_bytes::FIXED_LANE_BYTES;
 use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 
-/// A container whose feature-history links exceed what the stable sort sorts
-/// without scratch, so a scoped limit of zero refuses at the link sort.
 fn reference_container(
     label: &'static str,
     payload: Vec<u8>,
@@ -237,8 +235,6 @@ fn swp104_branch_admits_fixture() {
 
 #[test]
 fn swp104_branch_names_its_parameter_class_by_operation() {
-    // The fixture section declares the parameter class third and the profile
-    // class fourth.
     let mut payload = vec![3, 0, 0, 1, 0];
     for _ in 0..4 {
         payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
@@ -257,7 +253,6 @@ fn swp104_branch_names_its_parameter_class_by_operation() {
         classes.into_iter().collect::<Vec<_>>(),
         [(sweep.id.clone(), "UGS::SWEEP_revolved_parms_mbf".to_owned())]
     );
-    // A profile index that names another class leaves the family unnamed.
     payload[37] = 1;
     let container = reference_container("SWP104", payload);
     assert!(feature_swp104_parameter_classes(&container)
@@ -598,7 +593,6 @@ fn swp104_class_needs_the_profile_class_and_names_declared_once() {
     assert_eq!(swp104_parameter_class(&classes, index(1), index(1)), None);
     assert_eq!(swp104_parameter_class(&classes, index(3), index(2)), None);
     assert_eq!(swp104_parameter_class(&classes, index(1), index(3)), None);
-    // A fallback scan that keeps a reference-list run declares the names twice.
     let shifted = type_definitions([
         "UGS::SWEEP_revolved_parms_mbf",
         "UGS::CM_profile",
