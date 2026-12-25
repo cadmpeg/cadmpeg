@@ -44,7 +44,6 @@ impl StructuralOrd for f64 {
 }
 
 impl StructuralOrd for str {
-    /// By code point, which UTF-8 byte order follows.
     fn structural_cmp(&self, other: &Self) -> Ordering {
         self.cmp(other)
     }

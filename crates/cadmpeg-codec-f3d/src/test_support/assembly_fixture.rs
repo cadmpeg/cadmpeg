@@ -239,17 +239,6 @@ pub(crate) fn f3d_with_reference_entries(
     ])
 }
 
-pub(crate) fn f3d_with_empty_properties_slot(own_name: &str, targets: &[(&str, &str)]) -> Vec<u8> {
-    manifest_archive(&[
-        ("Properties.dat", &0_u32.to_le_bytes()),
-        ("ComponentReferenceData.json", b"{}"),
-        (
-            "RedirectionsStream.dat",
-            redirections_json(own_name, targets).as_bytes(),
-        ),
-    ])
-}
-
 fn synthetic_asm_text_stream() -> Vec<u8> {
     let mut text = String::new();
     text.push_str("21800 0 1 12           \n");
@@ -293,9 +282,6 @@ pub(crate) fn f3z_archive(root_name: &str, members: &[(&str, &[u8])]) -> Vec<u8>
     )
 }
 
-/// An archive whose root places two parents, `first.f3d` and `second.f3d`,
-/// that each place `component.f3d`. That member passes the archive scan and
-/// fails inside its decode: no body map names one of its B-rep entries.
 pub(crate) fn f3z_with_shared_failing_member() -> Vec<u8> {
     let geometry = synthetic_geometry_smbh();
     let model = ModelBlob {

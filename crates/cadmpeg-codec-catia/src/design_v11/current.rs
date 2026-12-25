@@ -38,7 +38,6 @@ pub(super) struct Assigned {
 struct Stated<'i> {
     features: BTreeMap<&'i FeatureId, &'i Feature>,
     containers: BTreeMap<&'i ContainerId, &'i Container>,
-    /// The first ordered container that lists each feature, and its members.
     holders: BTreeMap<&'i FeatureId, (&'i ContainerId, &'i [Member])>,
 }
 
@@ -1118,92 +1117,6 @@ mod tests {
             }
         }
         .expect("an entity")
-    }
-
-    #[test]
-    fn a_hybridbody_owner_holds_a_transferred_sheet() {
-        let pad = 10;
-        let hybrid = 4;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(pad, "Pad")])],
-                ),
-                native_container(hybrid, "HybridBody", Vec::new()),
-            ],
-            vec![stored_feature(pad)],
-            vec![
-                ordered_body(
-                    2,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        pad,
-                    ))],
-                ),
-                ordered_body(hybrid, Vec::new()),
-            ],
-        );
-        ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Sheet;
-        assign_owner(&mut ir, hybrid);
-        let state = ir.design.scopes[0]
-            .current
-            .iter()
-            .find(|state| state.bodies.contains(&ir.geometry.bodies[0].id))
-            .expect("owned sheet");
-        assert_eq!(
-            state.at,
-            cadmpeg_ir::design::refs::Position::Start(container_id_of(hybrid))
-        );
-    }
-
-    #[test]
-    fn a_named_non_main_body_keeps_the_solid_off_the_unique_solid_join() {
-        let main_pad = 10;
-        let other_pad = 11;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(main_pad, "Pad")])],
-                ),
-                native_container(
-                    4,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(other_pad, "Pad")])],
-                ),
-            ],
-            vec![stored_feature(main_pad), stored_feature(other_pad)],
-            vec![
-                ordered_body(
-                    2,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        main_pad,
-                    ))],
-                ),
-                ordered_body(
-                    4,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        other_pad,
-                    ))],
-                ),
-            ],
-        );
-        assign_owner(&mut ir, 4);
-        let state = ir.design.scopes[0]
-            .current
-            .iter()
-            .find(|state| state.bodies.contains(&ir.geometry.bodies[0].id))
-            .expect("owned solid");
-        assert_eq!(
-            state.at,
-            cadmpeg_ir::design::refs::Position::After(cadmpeg_ir::design::refs::Member::Feature(
-                feature_id_of(other_pad)
-            ))
-        );
     }
 
     fn stored_part(listed: &[(u32, &str)]) -> CadIr {

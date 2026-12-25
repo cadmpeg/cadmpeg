@@ -53,7 +53,6 @@ fn use_over(range: Option<[f64; 2]>) -> PcurveUse {
     }
 }
 
-/// The sense and the range of an edge that a coedge runs through as `directed`.
 fn rising(directed: Option<[f64; 2]>) -> (Sense, Option<[f64; 2]>) {
     match directed {
         Some([start, end]) if end < start => (Sense::Reversed, Some([end, start])),
@@ -61,8 +60,6 @@ fn rising(directed: Option<[f64; 2]>) -> (Sense, Option<[f64; 2]>) {
     }
 }
 
-/// The control points of the curve that a use of `geometry` over `stated`, or
-/// over the directed edge range `edge`, is written as.
 fn written(
     geometry: &PcurveGeometry,
     stated: Option<[f64; 2]>,
@@ -72,7 +69,6 @@ fn written(
     written_with_record_range(geometry, None, stated, sense, edge)
 }
 
-/// [`written`] for a pcurve that states the range `record`.
 fn written_with_record_range(
     geometry: &PcurveGeometry,
     record: Option<[f64; 2]>,

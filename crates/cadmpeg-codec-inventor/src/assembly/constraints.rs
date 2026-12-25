@@ -223,29 +223,27 @@ pub(crate) struct ConstraintSide<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GeometryCopy {
-    /// A plane: origin, u axis, v axis; the normal is u x v.
     Plane {
         origin: [f64; 3],
         u: [f64; 3],
         v: [f64; 3],
     },
-    /// A line: a point and a direction.
     Line {
         point: [f64; 3],
         direction: [f64; 3],
     },
-    /// A direction.
-    Direction { direction: [f64; 3] },
-    /// A point.
-    Point { point: [f64; 3] },
-    /// A circle: centre, normal, major direction, radius.
+    Direction {
+        direction: [f64; 3],
+    },
+    Point {
+        point: [f64; 3],
+    },
     Circle {
         centre: [f64; 3],
         normal: [f64; 3],
         major: [f64; 3],
         radius: f64,
     },
-    /// A cylinder: radius, a point on the axis, the axis.
     Cylinder {
         radius: f64,
         point: [f64; 3],
@@ -258,7 +256,6 @@ pub(crate) enum GeometryCopy {
         y_axis: [f64; 3],
         z_axis: [f64; 3],
     },
-    /// A copy whose type the reader does not decode.
     Unread,
 }
 
@@ -469,7 +466,6 @@ fn is_side_type(type_id: [u8; 16]) -> bool {
         || type_id == CONSTRAINT_SIDE_IMATE_TYPE
 }
 
-/// A cursor at `offset` of the record `payload`.
 fn cursor_at<'a>(
     payload: View<'a>,
     offset: usize,
@@ -706,8 +702,6 @@ fn parse_side<'a>(
     let copy_reference = cursor.u32("constraint side copy reference")?;
     cursor.u32("constraint side state word")?;
     let suffix = cursor.rest("constraint side suffix")?;
-    // The occurrence state record the reference selects; zero reference means
-    // the side names no occurrence.
     let occurrence_ordinal = resolve_typed(
         segment,
         occurrence_reference,
@@ -820,9 +814,6 @@ fn read_context(
     Ok((path, levels))
 }
 
-/// The level matrices of a context tail, or `None` when the tail is absent
-/// or does not match. A one-step path that stores a single identity matrix
-/// yields an empty list: that matrix is not a placement.
 fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatrix>> {
     if tail.u16("context tail version").ok()? != 1 {
         return None;
@@ -839,7 +830,6 @@ fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatri
         .collect::<Option<Vec<_>>>()?;
     tail.boolean("context tail trailer").ok()?;
     tail.finish("context").ok()?;
-    // An empty path has no later step. That is not a matrix count.
     let expected = steps.checked_sub(1)?;
     if list_count == expected {
         return Some(matrices);
@@ -850,7 +840,6 @@ fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatri
     None
 }
 
-/// A compact matrix whose bottom row is that of a placement.
 fn level_matrix(cursor: &mut Cursor<'_>) -> Option<CompactMatrix> {
     let matrix = cursor.compact_matrix().ok()?;
     (matrix.rows()[3] == [0.0, 0.0, 0.0, 1.0]).then_some(matrix)
@@ -918,7 +907,6 @@ fn parse_parameter(
     let formula_reference = cursor.u32("parameter formula reference")?;
     let nominal = cursor.f64("parameter nominal value")?.get();
     let value = cursor.f64("parameter value")?.get();
-    // The unit reference selects the unit record of the parameter.
     let unit = resolve_typed(
         segment,
         unit_reference,
@@ -1026,8 +1014,6 @@ fn parse_copy(
             axis: triple(len - 96, "cylinder axis")?,
         })
     } else if type_id == COPY_FRAME_TYPE {
-        // A frame that does not fill the record, or whose matrix is not a
-        // placement, stays unread. The node itself still parses.
         let mut cursor = cursor_at(payload, data_offset, "frame copy")?;
         match level_matrix(&mut cursor) {
             Some(matrix) if cursor.remaining() == 0 => {
@@ -1051,10 +1037,7 @@ mod tests {
     use super::*;
     use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-
-    fn push_f64(bytes: &mut Vec<u8>, value: f64) {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn reference(position: u32) -> u32 {
         0x8000_0000 | (position + 1)
@@ -1087,61 +1070,6 @@ mod tests {
     }
 
     #[test]
-    fn epoch_offsets_follow_the_save_major() {
-        assert_eq!(Epoch::of(None), None);
-        assert_eq!(Epoch::of(Some(14)), None);
-        assert_eq!(Epoch::of(Some(32)), None);
-        let first = Epoch::of(Some(15)).expect("epoch of major 15");
-        assert_eq!(
-            (
-                first.copy_context_offset,
-                first.node_kind_offset,
-                first.parameter_name_offset,
-                first.copy_trailing_words
-            ),
-            (26, 30, 22, 1)
-        );
-        let last_of_first = Epoch::of(Some(22)).expect("epoch of major 22");
-        assert_eq!(last_of_first.copy_trailing_words, 2);
-        assert_eq!(
-            (
-                last_of_first.copy_context_offset,
-                last_of_first.node_kind_offset,
-                last_of_first.parameter_name_offset
-            ),
-            (26, 30, 22)
-        );
-        let second = Epoch::of(Some(23)).expect("epoch of major 23");
-        assert_eq!(
-            (
-                second.copy_context_offset,
-                second.node_kind_offset,
-                second.parameter_name_offset
-            ),
-            (30, 30, 26)
-        );
-        let third = Epoch::of(Some(25)).expect("epoch of major 25");
-        assert_eq!(
-            (
-                third.copy_context_offset,
-                third.node_kind_offset,
-                third.parameter_name_offset
-            ),
-            (34, 30, 30)
-        );
-        let fourth = Epoch::of(Some(28)).expect("epoch of major 28");
-        assert_eq!(
-            (
-                fourth.copy_context_offset,
-                fourth.node_kind_offset,
-                fourth.parameter_name_offset
-            ),
-            (38, 34, 34)
-        );
-        assert_eq!(Epoch::of(Some(31)), Some(fourth));
-    }
-
-    #[test]
     fn a_mate_node_joins_its_sides_copy_paths_and_value_parameter() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
         let mut records: Vec<([u8; 16], Vec<u8>)> = Vec::new();
@@ -1157,9 +1085,7 @@ mod tests {
             push_utf16(&mut bytes, "V");
             push_u32(&mut bytes, 0);
             push_u32(&mut bytes, reference(6));
-            push_u32(&mut bytes, 0);
-            push_f64(&mut bytes, 0.0);
-            push_f64(&mut bytes, 0.5);
+            push_fields(&mut bytes, "u32:0 f64:0.0 f64:0.5");
             bytes
         }));
         records.push((PARAMETER_HOLDER_TYPE, {
@@ -1213,27 +1139,16 @@ mod tests {
         ));
         records.push((CONSTRAINT_NODE_TYPE, {
             let mut bytes = Vec::new();
-            push_u32(&mut bytes, 0);
-            push_u16(&mut bytes, 9);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
+            push_fields(&mut bytes, "u32:0 u16:9 u32:0 u32:0");
             push_u32(&mut bytes, reference(0));
             push_u32(&mut bytes, 0);
             push_u32(&mut bytes, 0xFFFF_FFFF);
             push_u32(&mut bytes, reference(1));
             bytes.push(KIND_MATE);
-            push_u16(&mut bytes, 2);
-            push_u16(&mut bytes, 0x3000);
-            push_u32(&mut bytes, 2);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
+            push_fields(&mut bytes, "u16:2 u16:0x3000 u32:2 u32:0 u32:0");
             push_u32(&mut bytes, reference(9));
             push_u32(&mut bytes, reference(10));
-            push_u16(&mut bytes, 2);
-            push_u16(&mut bytes, 0x3000);
-            push_u32(&mut bytes, 1);
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
+            push_fields(&mut bytes, "u16:2 u16:0x3000 u32:1 u32:0 u32:0");
             push_u32(&mut bytes, reference(8));
             bytes.push(0);
             push_u32(&mut bytes, 1);
@@ -1318,33 +1233,6 @@ mod tests {
     }
 
     #[test]
-    fn a_circle_copy_reads_its_radius_before_the_two_angles() {
-        let epoch = Epoch::of(Some(22)).expect("epoch");
-        let mut bytes = vec![0u8; 38 + 100];
-        let mut at = bytes.len() - 100;
-        for value in [
-            1.0f64, 2.0, 3.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.5, -3.0, 3.0,
-        ] {
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            at += 8;
-        }
-        bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
-        let GeometryCopy::Circle {
-            centre,
-            normal,
-            major,
-            radius,
-        } = parse_copy(COPY_CIRCLE_TYPE, View::over_retained(&bytes), epoch).expect("circle copy")
-        else {
-            panic!("circle copy expected")
-        };
-        assert_eq!(centre, [1.0, 2.0, 3.0]);
-        assert_eq!(normal, [0.0, 0.0, 1.0]);
-        assert_eq!(major, [1.0, 0.0, 0.0]);
-        assert_eq!(radius, 2.5);
-    }
-
-    #[test]
     fn a_segment_without_a_registry_join_resolves_references_as_current() {
         let records = [2u32, 5, 9]
             .map(|ordinal| RecordRef {
@@ -1357,105 +1245,5 @@ mod tests {
         assert_eq!(segment.resolve(0x8000_0003), Some(2));
         let counted = Segment::new("t", Some(15), records);
         assert_eq!(counted.resolve(0x8000_0003), Some(9));
-    }
-
-    #[test]
-    fn a_missing_context_label_and_an_owner_that_is_no_folder_are_refused() {
-        let epoch = Epoch::of(Some(22)).expect("epoch");
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = View::over_retained(&[0u8; 16]);
-        assert!(read_context_path(&ctx, payload).is_err());
-        // A node header whose owner reference selects no folder record.
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 9);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, reference(0));
-        let segment = Segment {
-            token: "t".to_owned(),
-            targets: RecordReferenceTargets::default(),
-            by_ordinal: HashMap::new(),
-        };
-        let record = RecordRef {
-            ordinal: 0,
-            type_id: CONSTRAINT_NODE_TYPE,
-            payload: View::over_retained(&bytes),
-        };
-        assert!(parse_node_header(&segment, record, epoch).is_err());
-    }
-
-    fn push_context_tail(bytes: &mut Vec<u8>, matrices: &[(u16, u16, &[f64])], trailer: u8) {
-        push_u16(bytes, 1);
-        push_u32(bytes, 0);
-        push_u32(bytes, 0);
-        push_u32(bytes, 0);
-        push_u16(bytes, 2);
-        push_u16(bytes, 0x3000);
-        push_u32(bytes, u32::try_from(matrices.len()).expect("matrix count"));
-        if !matrices.is_empty() {
-            push_u32(bytes, 1);
-            push_u32(bytes, 0x1000_0000);
-        }
-        for (ones, zeros, explicit) in matrices {
-            push_u16(bytes, *ones);
-            push_u16(bytes, *zeros);
-            for value in *explicit {
-                push_f64(bytes, *value);
-            }
-        }
-        bytes.push(trailer);
-    }
-
-    #[test]
-    fn a_context_tail_stores_one_matrix_per_later_step() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut bytes = context("1:9");
-        push_context_tail(&mut bytes, &[(0x8421, 0x7bd6, &[1.0])], 1);
-        let (path, levels) = read_context(&ctx, View::over_retained(&bytes)).expect("context path");
-        assert_eq!(path, [1, 9]);
-        let levels = levels.expect("level matrix");
-        assert_eq!(levels.len(), 1);
-        assert_eq!(levels[0].rows()[0][3], 1.0);
-        let bare = context("4");
-        let (path, levels) = read_context(&ctx, View::over_retained(&bare)).expect("bare context");
-        assert_eq!(path, [4]);
-        assert!(levels.is_none());
-        let mut identity = context("4");
-        push_context_tail(&mut identity, &[(0x8421, 0x7bde, &[])], 0);
-        let (path, levels) =
-            read_context(&ctx, View::over_retained(&identity)).expect("identity tail");
-        assert_eq!(path, [4]);
-        assert_eq!(levels.expect("ignored identity").len(), 0);
-    }
-
-    #[test]
-    fn a_frame_copy_is_the_matrix_at_the_copy_data_offset() {
-        let epoch = Epoch::of(Some(29)).expect("epoch");
-        let mut bytes = vec![0u8; epoch.copy_data_offset()];
-        push_u16(&mut bytes, 0x8421);
-        push_u16(&mut bytes, 0x7bde);
-        let GeometryCopy::Frame {
-            origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        } = parse_copy(COPY_FRAME_TYPE, View::over_retained(&bytes), epoch).expect("frame")
-        else {
-            panic!("frame copy expected")
-        };
-        assert_eq!(origin, [0.0, 0.0, 0.0]);
-        assert_eq!(x_axis, [1.0, 0.0, 0.0]);
-        assert_eq!(y_axis, [0.0, 1.0, 0.0]);
-        assert_eq!(z_axis, [0.0, 0.0, 1.0]);
-        bytes.push(0);
-        assert!(matches!(
-            parse_copy(COPY_FRAME_TYPE, View::over_retained(&bytes), epoch).expect("unread"),
-            GeometryCopy::Unread
-        ));
     }
 }

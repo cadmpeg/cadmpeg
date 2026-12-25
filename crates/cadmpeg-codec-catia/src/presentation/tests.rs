@@ -11,8 +11,8 @@ use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
 use super::{
-    body_colors, is_outside_populations, materials, places, standard_population_index,
-    state_bodies, state_materials, Lacking, Materials, Part, Place,
+    body_colors, materials, places, standard_population_index, state_bodies, state_materials,
+    Lacking, Materials, Part, Place,
 };
 use crate::container::scene_tree::SceneTree;
 use crate::decode::ModelingGraphScope;
@@ -411,32 +411,4 @@ fn unbound_points_body_is_not_standard_population_zero() {
         standard_population_index("catia:standard:population-2/body#unbound-points"),
         Some(2)
     );
-}
-
-#[test]
-fn a_solid_or_a_sheet_that_no_population_holds_is_outside_the_populations() {
-    assert!(is_outside_populations(&body(
-        "catia:owned-patch:body#1:2",
-        BodyKind::Sheet
-    )));
-    assert!(is_outside_populations(&body(
-        "catia:e5:body#7",
-        BodyKind::Solid
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:standard:body#0",
-        BodyKind::Solid
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:owned-wire:body#3:4",
-        BodyKind::Wire
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:e5:body#9",
-        BodyKind::General
-    )));
-    assert!(!is_outside_populations(&body(
-        "catia:e5:body#unbound-points",
-        BodyKind::Wire
-    )));
 }

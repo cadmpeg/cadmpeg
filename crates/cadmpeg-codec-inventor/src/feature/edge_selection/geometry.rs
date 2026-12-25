@@ -361,8 +361,6 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     })
 }
 
-/// The straight edge of each selector that `names` joins to one generated
-/// name, when every matched owner has the same line.
 pub(super) fn selected(
     records: &[Record],
     selectors: &[Selector],

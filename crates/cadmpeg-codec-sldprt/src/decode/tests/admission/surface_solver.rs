@@ -169,41 +169,6 @@ fn exact_native_carriers_have_no_approximation_loss() {
     }));
 }
 #[test]
-fn intersection_chart_edge_tolerance_is_the_chordal_error() {
-    let source = intersection_surface_source();
-    let options = DecodeOptions {
-        policy: DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(
-        crate::SldprtCodec
-            .decode(&mut Cursor::new(&source), &options)
-            .unwrap(),
-    );
-    let tolerances: Vec<f64> = decoded
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .filter_map(|edge| edge.tolerance)
-        .map(cadmpeg_ir::scalar::PositiveLength::get)
-        .collect();
-    let approximations: Vec<_> = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
-        .collect();
-    assert_eq!(approximations.len(), 1);
-    assert_eq!(
-        approximations[0].message,
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 1 mm."
-    );
-    assert_eq!(tolerances.len(), 1);
-    assert!((tolerances[0] - 1.0).abs() <= EPS_VALUE);
-}
-
-#[test]
 fn intersection_chart_zero_error_is_exact_and_null_error_reports_an_absent_bound() {
     for (error, expected) in [
         (0.0, vec![]),

@@ -24,7 +24,6 @@ impl ContactTrack {
         self.support.point.get()
     }
 
-    /// The support's unit normal: a degenerate normal has no direction.
     pub(super) fn normal(&self) -> Result<Vector3, EvaluationFailure<()>> {
         let [du, dv] = self.support.first?;
         let cross = du.get().cross(dv.get());
@@ -117,10 +116,6 @@ pub(super) fn variable_blend_contact_track(
     })
 }
 
-/// The derivative of the unit normal of `support` along `direction` of its
-/// parameters. `base` is the surface that `support` is an offset of, whose
-/// normal turns with that of `support`. Past the center of its curvature an
-/// offset has the opposite normal.
 fn unit_normal_derivative(
     support: SurfaceFirstOrder,
     base: SurfaceJet,

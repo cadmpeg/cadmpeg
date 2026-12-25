@@ -34,20 +34,14 @@ const NO_SCALE: &str = "its camera; the document does not state its scale";
 const NO_PLANE: &str = "its camera; the document does not state the plane of its section";
 
 enum Shown<'a> {
-    /// All that a product, or a document with none, holds.
     Whole(Option<&'a ProductDefinition>),
-    /// Some of the bodies of a product.
     Bodies(BTreeSet<&'a str>),
 }
 
 struct Window {
-    /// The model point at the origin of the view frame.
     origin: Point3,
-    /// Whether the document does not state `origin`.
     assumed: bool,
-    /// Half the extent along each axis of the view plane.
     half: [f64; 2],
-    /// The least and the greatest height over the view plane.
     heights: Option<[f64; 2]>,
 }
 

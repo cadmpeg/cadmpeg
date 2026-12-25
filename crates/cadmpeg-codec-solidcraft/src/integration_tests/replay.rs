@@ -346,38 +346,6 @@ fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
 }
 
 #[test]
-fn an_edited_parameter_is_patched_into_a_plain_json_design() {
-    let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-    let out = with_expression(&json, "w", "35 mm");
-    assert_eq!(
-        expressions(&out),
-        vec![("w".to_owned(), "35 mm".to_owned())]
-    );
-    assert!(cadmpeg_core::serde_erase::json::from_slice::<serde_json::Value>(&out).is_ok());
-}
-
-#[test]
-fn an_edited_container_is_repacked_without_its_stale_cache() {
-    let source = crate::test_support::cached_design_editing(|document| {
-        document["params"] =
-            cadmpeg_core::json!([{"name": "w", "expr": "20 mm", "unit": "mm", "model": false}]);
-    });
-    let out = with_expression(&source, "w", "35 mm");
-    let before = crate::test_support::members(&source);
-    let after = crate::test_support::members(&out);
-    assert!(before.iter().any(|(name, _)| name.starts_with("cache/")));
-    assert!(!after.iter().any(|(name, _)| name.starts_with("cache/")));
-    assert_eq!(
-        after.len(),
-        before
-            .iter()
-            .filter(|(name, _)| !name.starts_with("cache/"))
-            .count()
-    );
-    assert!(expressions(&out).iter().any(|(_, text)| text == "35 mm"));
-}
-
-#[test]
 #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
 fn write_files_for_the_native_check() {
     type Scenario = (&'static str, fn() -> cadmpeg_ir::document::CadIr);

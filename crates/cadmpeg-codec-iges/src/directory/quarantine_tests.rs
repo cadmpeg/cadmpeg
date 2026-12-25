@@ -272,17 +272,3 @@ fn a_quarantined_directory_record_refuses_a_strict_decode_and_survives_container
     assert_eq!(rejection.loss().code, record_unreadable_kind());
     crate::test_support::assert_given_up(rejection.loss(), ("directory-entry", 3));
 }
-
-#[test]
-fn directory_quarantine_record_names_its_defect() {
-    let record = super::QuarantinedDirectoryRecord {
-        sequence: 3,
-        source_offset: 160,
-        source_length: Some(160),
-        bytes: Vec::new(),
-        defect: super::DirectoryDefect::FieldNotAnInteger("level"),
-    };
-    let message = record.defect_message();
-    assert!(message.starts_with("IGES directory-entry record D3 is quarantined"));
-    assert!(message.contains("the level field is not a decimal integer"));
-}

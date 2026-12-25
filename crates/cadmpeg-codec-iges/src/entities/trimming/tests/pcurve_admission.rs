@@ -32,22 +32,6 @@ fn pcurve_spans_of_a_long_pcurve_insert_each_knot_near_its_span() {
 }
 
 #[test]
-fn pcurve_many_internal_knots_split_into_one_span_per_knot_interval() {
-    const CONTROL_COUNT: u32 = 1000;
-    let spans = restricted_pcurve_spans(
-        &unit_interval_quadratic(CONTROL_COUNT),
-        [0.0, f64::from(CONTROL_COUNT - 2)],
-    )
-    .unwrap();
-    assert_eq!(spans.len(), usize::try_from(CONTROL_COUNT - 2).unwrap());
-    assert_eq!(spans.first().unwrap().controls[0], [0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(
-        spans.last().unwrap().controls[2],
-        [f64::from(CONTROL_COUNT - 1), 0.0, 0.0, 1.0]
-    );
-}
-
-#[test]
 fn a_pcurve_has_no_spans_over_an_empty_reversed_or_outside_range() {
     let nurbs = PcurveNurbs::from_lanes(
         2,

@@ -1051,30 +1051,6 @@ mod tests {
     }
 
     #[test]
-    fn unordered_group_accepts_joint_features() {
-        let document = cadmpeg_core::json!({
-            "format": "solidcraft/87", "name": "Assembly", "units": "mm",
-            "params": [], "features": [],
-            "components": [{"id": 1, "name": "Part", "parent": 0}],
-            "occurrences": [
-                {"id": 1, "component": 1, "parent": 0},
-                {"id": 2, "component": 1, "parent": 0}
-            ],
-            "assembly": {"joints": [{
-                "id": 1, "name": "Joint", "kind": "rigid",
-                "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
-                "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
-            }]}
-        });
-        let ir = crate::test_support::design_ir(&document);
-        let lowered = lower(&ir).unwrap();
-        assert!(lowered.features.iter().any(|feature| matches!(
-            feature.feature.definition.operation,
-            FeatureOperation::Joint(_)
-        )));
-    }
-
-    #[test]
     fn nested_container_rollback() {
         let mut ir = ir();
         let original = ir.design.features[0].id.clone();

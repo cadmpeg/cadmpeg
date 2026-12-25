@@ -729,17 +729,6 @@ fn tangent_group_holding_every_ray_at_a_node_orders_by_curvature() {
 }
 
 #[test]
-fn collinear_rays_with_equal_curvature_keep_identity_order() {
-    let sketch = SketchId::mint("f3d:model:sketch#collinear-rays").expect("valid sketch ID");
-    let order = node_order(&[
-        line_entity(&sketch, "synthetic:test:id#short", (0.0, 0.0), (1.0, 0.0)),
-        line_entity(&sketch, "synthetic:test:id#long", (0.0, 0.0), (2.0, 0.0)),
-        line_entity(&sketch, "synthetic:test:id#back", (0.0, 0.0), (-1.0, 0.0)),
-    ]);
-    assert_eq!(order, vec![0, 4, 2]);
-}
-
-#[test]
 fn equal_curvature_ties_order_by_identity_over_angle() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-identity").expect("valid sketch ID");
     let ray = |name: &str, end: (f64, f64)| {

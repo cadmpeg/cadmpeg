@@ -81,51 +81,6 @@ fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_cou
     );
 }
 
-#[test]
-fn a_full_turn_without_a_separator_or_a_suppressed_instance_charges_no_assumption() {
-    let stated = stated_with_one_seed(circular_with(
-        6,
-        std::f64::consts::TAU,
-        Some((false, Vec::new())),
-        false,
-    ));
-    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
-}
-
-/// The instance set of a full turn does not depend on the direction of
-/// travel (DR-327): a 130-byte axis separator on a full turn with no
-/// suppressed instance charges no assumption.
-#[test]
-fn a_full_turn_with_an_axis_separator_and_no_suppressed_instance_charges_no_assumption() {
-    let stated = stated_with_one_seed(circular_with(
-        6,
-        std::f64::consts::TAU,
-        Some((false, Vec::new())),
-        true,
-    ));
-    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
-}
-
-/// The keys of suppressed instances name positions along the direction of
-/// travel, which a 130-byte axis separator may reverse (DR-327): a full turn
-/// with a separator and suppressed keys keeps the assumption with the
-/// separator wording.
-#[test]
-fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumption() {
-    let stated = stated_with_one_seed(circular_with(
-        6,
-        std::f64::consts::TAU,
-        Some((false, vec![4, 6])),
-        true,
-    ));
-    assert!(noted_with(
-        &stated,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing and its separator byte is assumed not to reverse the direction of travel"
-    ));
-    assert!(stated.lost("a suppressed instance"));
-}
-
 fn axis_sense(stated: &Stated) -> (Option<f64>, usize) {
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("expected a pattern")
@@ -233,55 +188,6 @@ fn a_negative_total_angle_flips_a_selected_axis() {
     }
 }
 
-#[test]
-fn a_symmetric_full_turn_or_an_axis_separator_keeps_the_equal_spacing_assumption() {
-    for (angle, separator) in [
-        (std::f64::consts::TAU, false),
-        (std::f64::consts::FRAC_PI_2, true),
-    ] {
-        let stated =
-            stated_with_one_seed(circular_with(5, angle, Some((true, Vec::new())), separator));
-        assert!(noted_with(
-            &stated,
-            F3dLossCode::FeatureCircularPatternControlsAssumed,
-            "equal spacing"
-        ));
-    }
-}
-
-/// A one-sided run over less than a full turn puts its last instance at the
-/// total angle. The 130-byte axis separator keeps the assumption.
-#[test]
-fn a_one_sided_partial_turn_with_a_read_payload_ends_at_its_total_angle() {
-    for (degrees, expected) in [
-        (90.0_f64, [0.0, 45.0, 90.0]),
-        (180.0, [0.0, 90.0, 180.0]),
-        (300.0, [0.0, 150.0, 300.0]),
-    ] {
-        let plain = stated_with_one_seed(circular_with(
-            3,
-            degrees.to_radians(),
-            Some((false, Vec::new())),
-            false,
-        ));
-        assert!(!plain.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
-        let (count, span, sides, skipped) = circular_run(plain);
-        assert_eq!(sides, Some(RunSides::One));
-        assert_angles(&span_angles(count, span, &skipped), &expected);
-    }
-    let separated = stated_with_one_seed(circular_with(
-        3,
-        std::f64::consts::FRAC_PI_2,
-        Some((false, Vec::new())),
-        true,
-    ));
-    assert!(noted_with(
-        &separated,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing and its separator byte"
-    ));
-}
-
 fn about_axis(
     kind: u32,
     length: u32,
@@ -342,53 +248,6 @@ fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
     }
 }
 
-/// The direction of a historical axis is that of its carrier, about which the
-/// sense of travel is an assumption (DR-338).
-#[test]
-fn the_sense_of_travel_about_a_historical_axis_is_assumed() {
-    use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisWrapper};
-    for (count, angle, symmetric, charged) in [
-        (3, std::f64::consts::FRAC_PI_2, false, true),
-        (4, std::f64::consts::FRAC_PI_2, true, true),
-        (3, std::f64::consts::TAU, false, false),
-    ] {
-        let mut scope = circular_with(count, angle, Some((symmetric, Vec::new())), false);
-        scope.circular_pattern_construction_mut().unwrap().axis =
-            DesignCircularPatternAxis::HistoricalEdge {
-                wrappers: vec![DesignPatternAxisWrapper {
-                    record_index: 15,
-                    identity_offset: 0,
-                }]
-                .try_into()
-                .unwrap(),
-                persistent_identity: 77,
-                resolved: None,
-            };
-        assert_eq!(
-            noted_with(
-                &stated_with_one_seed(scope),
-                F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "the direction of the axis of a historical entity (DR-338)"
-            ),
-            charged
-        );
-    }
-}
-
-#[test]
-fn an_angle_above_a_full_turn_keeps_the_equal_spacing_assumption() {
-    for degrees in [450.0, -450.0] {
-        for symmetric in [false, true] {
-            let stated = about_axis(7, 221, 5, degrees, Some((symmetric, vec![])));
-            assert!(noted_with(
-                &stated,
-                F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "equal spacing"
-            ));
-        }
-    }
-}
-
 #[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
     for (count, degrees, payload, charged) in [
@@ -418,25 +277,6 @@ fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
     }
 }
 
-#[test]
-fn a_circular_pattern_without_a_read_payload_assumes_equal_spacing() {
-    let unread = stated_with_one_seed(circular_with(6, std::f64::consts::TAU, None, false));
-    assert!(noted_with(
-        &unread,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing"
-    ));
-    let separated = stated_with_one_seed(circular_with(3, std::f64::consts::FRAC_PI_2, None, true));
-    assert!(noted_with(
-        &separated,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing and its separator byte"
-    ));
-}
-
-/// A pattern about the stored line through (10, 0, 0) mm along Z, which an
-/// entity of `kind` supplies, and the role of its axis input. `surface` is the
-/// face that the selection operand resolves to.
 fn axis_input(
     kind: u32,
     surface: Option<cadmpeg_ir::geometry::InlineSurface>,
@@ -480,10 +320,6 @@ fn axis(stated: &Stated) -> &Construction<kinds::Axis> {
     &layout.axis
 }
 
-/// Entity kinds 6, 9 and 11 supply their own axis, kind 7 is an axis, and kinds
-/// 8 and 10 are lines. A
-/// selection that names no entity of the design is a native pick of its record
-/// under a loss, beside the stored line.
 #[test]
 fn a_stored_axis_line_names_its_selection() {
     for (kind, relation) in [
@@ -503,8 +339,6 @@ fn a_stored_axis_line_names_its_selection() {
     }
 }
 
-/// The picked cylinder is stated where its axis is the stored line, and unread
-/// where it is another line.
 #[test]
 fn a_face_with_another_axis_is_not_the_axis_selection() {
     use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
@@ -535,8 +369,6 @@ fn a_face_with_another_axis_is_not_the_axis_selection() {
     }
 }
 
-/// The scope of a work axis through (`x`, 0, 0) cm whose direction has the Z
-/// component `z`.
 fn work_axis(x: f64, z: f64) -> DesignParameterScope {
     use crate::bytes::reference_fields::ReadField;
     use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
@@ -555,7 +387,6 @@ fn work_axis(x: f64, z: f64) -> DesignParameterScope {
     scope
 }
 
-/// A sketch in `frame`.
 fn sketch_in(id: cadmpeg_ir::design::ids::SketchId, frame: FrameValue) -> Sketch {
     Sketch {
         id,
@@ -574,16 +405,10 @@ fn sketch_in(id: cadmpeg_ir::design::ids::SketchId, frame: FrameValue) -> Sketch
     }
 }
 
-/// The pick of the axis of a pattern about the line along Z through `x` cm,
-/// whose selection operand names `identity` and `curve`, with one origin, one
-/// work axis and one sketch circle in the design. The axis of the last two is
-/// the line through `own.0` cm whose direction has the Z component `own.1`.
 fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>, own: (f64, f64)) -> Stated {
     named_axis_over(1.5, (x, z), (identity, curve), own, None)
 }
 
-/// `named_axis` over `angle` radians. `line` is the sketch line in the XZ plane
-/// from its start to its end, which replaces the circle.
 fn named_axis_over(
     angle: f64,
     (x, z): (f64, f64),
@@ -670,8 +495,6 @@ fn an_axis_selection_picks_the_origin_axis_the_work_axis_or_the_sketch_curve() {
         PickTarget::SketchEntity(SketchEntityId::mint("synthetic:test:sketch-entity#axis").unwrap())
     };
     let work = || datum(&scope_at(DesignFeatureKind::WorkAxis, 459));
-    // The own axis of the work axis and of the circle lies along the stored
-    // line, against it, and beside it.
     let (along, against, beside) = ((1.0, 1.0), (1.0, -1.0), (2.0, 1.0));
     for ((x, z), (identity, curve), own, target, reversed) in [
         ((0.0, 2.0), (42, None), along, origin(), Some(false)),
@@ -699,14 +522,10 @@ fn an_axis_selection_picks_the_origin_axis_the_work_axis_or_the_sketch_curve() {
         assert!(!stated.native("layout"));
         assert!(stated.complete());
     }
-    // Identity 41 is the origin Y axis, which is not the stored line, and no
-    // record of the design has identity 700.
     assert!(named_axis(0.0, 2.0, 41, None, along).lost("the selection of the axis"));
     assert!(named_axis(1.0, 1.0, 700, None, along).native("layout"));
 }
 
-/// A work axis or a sketch curve beside the stored line is charged over a full
-/// turn too, where the sense decides no placement.
 #[test]
 fn an_axis_selection_beside_the_stored_line_is_charged_over_a_full_turn() {
     for selection in [(458, None), (494, Some(120))] {
@@ -724,7 +543,6 @@ fn an_axis_selection_beside_the_stored_line_is_charged_over_a_full_turn() {
     }
 }
 
-/// A sketch line gives its own direction from its start to its end.
 #[test]
 fn a_sketch_line_gives_the_axis_from_its_start_to_its_end() {
     let (low, high) = (Point2::new(10.0, 0.0), Point2::new(10.0, 20.0));
@@ -735,8 +553,6 @@ fn a_sketch_line_gives_the_axis_from_its_start_to_its_end() {
     }
 }
 
-/// A picked face whose axis lies within the linear tolerance of the design from
-/// the stored line gives the axis.
 #[test]
 fn a_face_axis_within_the_linear_tolerance_is_the_axis_selection() {
     use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};

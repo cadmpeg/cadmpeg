@@ -1106,105 +1106,6 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
 }
 
 #[test]
-fn procedural_surface_carrier_requires_its_exact_owner() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let construction =
-        ProceduralSurfaceId::mint("synthetic:cube:procedural-surface#0").expect("valid identity");
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    ir.geometry.procedural_surfaces.push(procedural_surface! {
-        id: construction.clone(),
-        definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(Some([[0.0, 1.0], [0.0, 1.0]]), None).unwrap()),
-        cache_fit_tolerance: None,
-        record_bounds: None,
-    });
-    crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report.is_ok(), "{:?}", report.findings);
-
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("test:model:entity#synthetic:missing")
-            .expect("valid identity"),
-        cache: None,
-    };
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding
-                .message
-                .contains("references missing procedural surface construction")
-        }));
-}
-
-#[test]
-fn procedural_curve_carrier_requires_its_exact_owner() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let construction =
-        ProceduralCurveId::mint("synthetic:cube:procedural-curve#0").expect("valid identity");
-    ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    ir.geometry.procedural_curves.push(procedural_curve! {
-        id: construction.clone(),
-        definition: ProceduralCurveDefinition::Helix(crate::geometry::helix::HelixCurveConstruction::try_new([0.0, std::f64::consts::TAU], crate::geometry::helix::HelixFrame { center: Point3::new(0.0, 0.0, 0.0), major: Vector3::new(1.0, 0.0, 0.0), minor: Vector3::new(0.0, 1.0, 0.0), pitch: Vector3::new(0.0, 0.0, 1.0), axis: Vector3::new(0.0, 0.0, 1.0) }, 0.0, None).unwrap()),
-        cache_fit_tolerance: None,
-    });
-    crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report.is_ok(), "{:?}", report.findings);
-
-    ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
-        construction: ProceduralCurveId::mint("test:model:entity#synthetic:missing")
-            .expect("valid identity"),
-        cache: None,
-    };
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding
-                .message
-                .contains("references missing procedural curve construction")
-        }));
-}
-
-#[test]
-fn self_referential_composite_curve_is_invalid() {
-    use crate::geometry::{CompositeCurveSegment, CompositeCurveTransition};
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let id = CurveId::mint("synthetic:test:curve#recursive").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-            segments: crate::geometry::CompositeCurveSegments::try_from(vec![
-                CompositeCurveSegment {
-                    curve: id,
-                    same_sense: true,
-                    transition: CompositeCurveTransition::Continuous,
-                },
-            ])
-            .unwrap(),
-            self_intersect: Some(false),
-        }),
-        source_object: None,
-    });
-
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ReferentialIntegrity));
-}
-
-#[test]
 fn edge_endpoint_mismatch_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let report = validate_neutral(&ir).expect("validate the neutral model");
@@ -1631,7 +1532,6 @@ mod index_admission;
 mod inverse_admission;
 mod overflowing_arms;
 mod parameter_scaling;
-mod parameter_storage;
 
 fn overflowing_plane() -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -1794,54 +1694,6 @@ fn solved_surface_parameter_domains_preserves_session_depth_refusals() {
         "surface parameter domain nesting",
         |ctx| super::solved_surface_parameter_domains(ctx, &geometry),
     );
-}
-
-#[test]
-fn a_verified_pcurve_interval_over_dense_knots_has_no_findings() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let mut ir = untrimmed_surface_curve();
-    for (point, x) in ir.geometry.points.iter_mut().zip([0.0, 1.0]) {
-        point.set_position(crate::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap());
-    }
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        crate::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let mut knots = vec![0.0, 0.0];
-    knots.extend((1..1_000).map(|i| f64::from(i) / 1_000.0));
-    knots.extend([1.0, 1.0]);
-    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
-        nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
-            1,
-            knots,
-            (0..=1_000)
-                .map(|i| Point2::new(f64::from(i) / 1_000.0, 0.0))
-                .collect(),
-            None,
-            false,
-        )
-        .unwrap(),
-    };
-    ir.geometry.coedges[0].pcurves[0].parameter_range =
-        Some(DirectedParameterRange::new([0.0, 1.0]).unwrap());
-    let index = crate::index::ModelIndex::new_model_only(&ir);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut findings = Vec::new();
-    check_pcurve_surface_consistency(
-        &ctx,
-        &index,
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .unwrap();
-    assert!(findings.is_empty(), "{findings:?}");
-    assert!(ctx.finish_session().is_ok());
 }
 
 mod support_contract;

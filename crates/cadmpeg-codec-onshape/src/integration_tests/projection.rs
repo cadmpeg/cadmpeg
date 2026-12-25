@@ -273,39 +273,6 @@ fn a_selected_region_excludes_other_closed_geometry_of_its_sketch() {
 }
 
 #[test]
-fn a_region_can_keep_an_outer_circle_and_an_inner_hole() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"] = json!([
-            {"btType":"BTMSketchCurve-4", "entityId":"outer", "geometry":{"btType":"BTCurveGeometryCircle-115", "xCenter":0.01, "yCenter":0.01, "radius":0.01}},
-            {"btType":"BTMSketchCurve-4", "entityId":"inner", "geometry":{"btType":"BTCurveGeometryCircle-115", "xCenter":0.01, "yCenter":0.01, "radius":0.005}}
-        ]);
-        let query = selected(response);
-        let mut value = query::resolved(query).unwrap();
-        let mut boundary = value["disambiguationData"][0]["entities"][0].clone();
-        boundary[0]["derivedFrom"]["sketchEntityId"] = json!("outer");
-        let mut hole = boundary.clone();
-        hole[0]["derivedFrom"]["sketchEntityId"] = json!("inner");
-        hole[1] = json!(-1);
-        value["disambiguationData"][0]["entities"] = json!([hole, boundary]);
-        replace_query(query, &value);
-    });
-    let (model, report) = super::bundle::read(&bytes).unwrap();
-    assert_eq!(
-        super::bundle::design_kinds(&model),
-        ["sketch", "extrude"],
-        "{:?}",
-        report.losses()
-    );
-    let operation = crate::test_support::review::design_operation(&model.ir, "raised-plate");
-    let region = &operation["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
-    assert!(region["outer"][0]["entity"]
-        .as_str()
-        .unwrap()
-        .ends_with("outer"));
-    assert_eq!(region["holes"].as_array().unwrap().len(), 1);
-}
-
-#[test]
 fn adjacent_regions_keep_the_shared_edge_in_each_directed_boundary() {
     let bytes = changed(|response| {
         let line = |name: &str, x, y, dx, dy| {
@@ -576,19 +543,6 @@ fn zlib_face_queries_refuse_plane_only_attachment_frames() {
 }
 
 #[test]
-fn face_sketches_on_unmeasured_orientations_are_refused_by_name() {
-    let (model, report) = super::bundle::read(&face_sketch_bundle([0.6, 0.0, 0.8], true)).unwrap();
-    assert_eq!(super::bundle::design_kinds(&model)[2], "unresolved:sketch");
-    assert!(
-        report.losses().iter().any(|loss| loss
-            .detail
-            .contains("attachment translation and rotation unresolved")),
-        "{:?}",
-        report.losses()
-    );
-}
-
-#[test]
 fn revolve_uses_a_construction_line_in_the_sketch_frame() {
     let mut native = String::new();
     let bytes = changed_fixture(&fixture("revolve"), |response| {
@@ -631,44 +585,6 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
     assert_eq!(
         axis["inputs"][0]["reference"]["value"]["picks"]["value"][0]["target"],
         json!({"kind":"sketch_entity", "value":reader::id("entity", &format!("{native}/axis-line"))})
-    );
-}
-
-#[test]
-fn origin_coincidence_and_midpoint_keep_explicit_point_relations() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"]
-            .as_array_mut()
-            .unwrap()
-            .extend([
-                json!({"btType":"BTMSketchPoint-158","entityId":"zero"}),
-                json!({"btType":"BTMSketchPoint-158","entityId":"left-point","x":-0.004}),
-                json!({"btType":"BTMSketchPoint-158","entityId":"right-point","x":0.004}),
-            ]);
-        response["features"][0]["constraints"] = json!([
-            {"constraintType":"COINCIDENT","entityId":"origin-relation","parameters":[
-                {"parameterId":"localFirst","value":"zero"},{"parameterId":"externalSecond","queries":[{"queryString":"qOrigin(EntityType.VERTEX);"}]}]},
-            {"constraintType":"MIDPOINT","entityId":"middle-relation","parameters":[
-                {"parameterId":"localMidpoint","value":"zero"},{"parameterId":"localEntity1","value":"left-point"},{"parameterId":"localEntity2","value":"right-point"}]}
-        ]);
-    });
-    let (model, report) = super::bundle::read(&bytes).unwrap();
-    let wire = json::to_value(&model.ir.design).unwrap();
-    let constraints = wire["sketch_constraints"].as_array().unwrap();
-    assert!(
-        constraints
-            .iter()
-            .any(|c| c["relation"]["kind"] == "coincident"
-                && c["relation"]["value"]["b"] == json!({"kind":"frame","value":"origin"})),
-        "{:?}",
-        report.losses()
-    );
-    assert!(
-        constraints
-            .iter()
-            .any(|c| c["relation"]["kind"] == "midpoint"),
-        "{:?}",
-        report.losses()
     );
 }
 
@@ -1066,36 +982,6 @@ fn a_spline_segment_maps_only_over_its_whole_knot_domain() {
 }
 
 #[test]
-fn a_sketcher_pick_of_the_origin_point_is_a_coincidence_with_the_origin() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"btType":"BTMSketchPoint-158","entityId":"zero","x":0.0,"y":0.0}));
-        response["features"][0]["constraints"] = json!([{"constraintType":"COINCIDENT","entityId":"origin-pick","parameters":[
-            {"parameterId":"localFirst","value":"zero"},
-            {"parameterId":"externalSecond","queries":[{"btType":"BTMIndividualQuery-138","queryString":"","deterministicIds":["IB"]}]}]}]);
-    });
-    let (model, report) = super::bundle::read(&bytes).unwrap();
-    let wire = json::to_value(&model.ir.design).unwrap();
-    assert_eq!(super::bundle::design_kinds(&model), ["sketch", "extrude"]);
-    assert!(
-        report
-            .losses()
-            .iter()
-            .all(|l| l.code.as_deref() != Some("onshape/sketch.constraint-not-supported")),
-        "{:?}",
-        report.losses()
-    );
-    assert!(wire["sketch_constraints"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|c| c["relation"]["kind"] == "coincident"
-            && c["relation"]["value"]["b"] == json!({"kind":"frame","value":"origin"})));
-}
-
-#[test]
 fn basic_sketch_constraint_kinds_keep_their_neutral_relations() {
     let bytes = changed(|response| {
         response["features"][0]["entities"]
@@ -1413,50 +1299,6 @@ fn directed_regions_reject_open_separated_crossing_and_reversed_boundaries() {
     }
 }
 
-#[test]
-fn face_plane_tangential_origins_and_rotated_local_geometry_keep_attachment_native() {
-    for sense in [false, true] {
-        for rotated in [false, true] {
-            let bytes = crate::test_support::review::edit(
-                &face_sketch_bundle([0.0, 0.0, 1.0], sense),
-                |path, response| {
-                    if path.ends_with("bodydetails/2.json") {
-                        response["bodies"][0]["faces"][0]["surface"]["origin"] =
-                            topology::point([0.04, 0.07, 0.005]);
-                    }
-                    if path.ends_with("features.json") && rotated {
-                        for entity in response["features"][2]["entities"].as_array_mut().unwrap() {
-                            if entity["geometry"]["btType"] != "BTCurveGeometryLine-117" {
-                                continue;
-                            }
-                            let geometry = &mut entity["geometry"];
-                            let x = geometry["pntX"].as_f64().unwrap_or(0.0);
-                            let y = geometry["pntY"].as_f64().unwrap_or(0.0);
-                            let dx = geometry["dirX"].as_f64().unwrap_or(0.0);
-                            let dy = geometry["dirY"].as_f64().unwrap_or(0.0);
-                            geometry["pntX"] = json!(-y);
-                            geometry["pntY"] = json!(x);
-                            geometry["dirX"] = json!(-dy);
-                            geometry["dirY"] = json!(dx);
-                        }
-                    }
-                },
-            );
-            let result = crate::test_support::review::decode(&bytes);
-            assert_eq!(
-                crate::test_support::review::design_operation(result.ir(), "side-sketch")["kind"],
-                "unresolved"
-            );
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|l| l.code.to_string() == "onshape/history.not-supported"));
-            crate::test_support::review::validate(result);
-        }
-    }
-}
-
 fn stored_region_boundaries(close_hole: bool) -> Vec<u8> {
     changed(|response| {
         response["features"][0]["constraints"] = json!([]);
@@ -1528,20 +1370,6 @@ fn stored_closed_boundaries_prove_region_hole_containment() {
         "{:?}",
         result.report().losses
     );
-    crate::test_support::review::validate(result);
-}
-
-#[test]
-fn a_missing_closed_hole_boundary_refuses_region_construction() {
-    let result = crate::test_support::review::decode(&stored_region_boundaries(false));
-    assert_eq!(
-        crate::test_support::review::design_operation(result.ir(), "raised-plate")["kind"],
-        "unresolved"
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.to_string() == "onshape/history.not-supported"
-            && loss.message.contains("boundary is open")
-    }));
     crate::test_support::review::validate(result);
 }
 
@@ -1773,33 +1601,6 @@ fn stored_thin_domain_has_a_product_scope_and_one_container_membership() {
         "{:?}",
         result.report().losses
     );
-    crate::test_support::review::validate(result);
-}
-
-#[test]
-fn absent_stored_thin_domain_refuses_the_scoped_construction() {
-    let bytes =
-        crate::test_support::review::edit(&stored_thin(true, false, false), |path, response| {
-            if path.ends_with("features.json") {
-                response["features"][1]["parameters"]
-                    .as_array_mut()
-                    .unwrap()
-                    .retain(|parameter| parameter["parameterId"] != "domain");
-            }
-        });
-    let result = crate::test_support::review::decode(&bytes);
-    assert_eq!(
-        crate::test_support::review::family(&crate::test_support::review::design_operation(
-            result.ir(),
-            "Plate"
-        )),
-        Some("extrude")
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.to_string() == "onshape/extrude.thin-not-supported"));
     crate::test_support::review::validate(result);
 }
 

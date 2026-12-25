@@ -47,7 +47,6 @@ const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
-/// Largest deviation in radians of an angle that closes a full turn.
 const EPS_FULL_TURN: f64 = 1e-9;
 
 pub(super) fn pattern(
@@ -65,8 +64,6 @@ pub(super) fn pattern(
     }))
 }
 
-/// The seeds of a rectangular pattern, a circular pattern or a mirror: the one group of a body role,
-/// else the one face seed group.
 pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     let groups = source.read.groups(source.scope);
     let sole = |roles: &[DesignOperandRole]| {
@@ -231,7 +228,6 @@ fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
     }
 }
 
-/// A circular pattern of the component occurrences of `run`.
 fn circular_components(
     stored: Option<&DesignCircularPatternConstruction>,
     run: &DesignComponentPatternRun,
@@ -252,7 +248,6 @@ fn circular_components(
     let symmetric = stored
         .and_then(|stored| stored.symmetric.as_ref())
         .is_some_and(|symmetric| symmetric.value);
-    // The layout charges the same assumption for a skipped instance.
     if symmetric && skipped.is_empty() && !instances.is_empty() {
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
@@ -347,10 +342,6 @@ fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str
     (!settled).then_some("the axis of this record form")
 }
 
-/// Whether the reversed sense of travel places other instances. It places the
-/// same ones where no instance is suppressed, the instances close a full turn or
-/// lie evenly on both sides of the seed, and it moves none of `occurrences`,
-/// which the pattern tells apart.
 fn sense_decides(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -382,8 +373,6 @@ fn sense_decides(
     !(full || closed || balanced || seed_alone)
 }
 
-/// Whether the reversed sense of travel moves the instance at `index`. The seed
-/// and an instance half a turn from it keep their places.
 fn moves_with_sense(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -398,14 +387,12 @@ fn moves_with_sense(
     };
     let step = angle / gaps;
     index.0.iter().any(|steps| {
-        // The angle between the places of the instance in the two senses.
         let between = 2.0 * step * f64::from(*steps);
         let turns = (between / std::f64::consts::TAU).round();
         (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * count
     })
 }
 
-/// Whether a symmetric pattern has a negative total angle.
 fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
     stored.angle.get() < 0.0
         && stored
@@ -414,9 +401,6 @@ fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
             .is_some_and(|symmetric| symmetric.value)
 }
 
-/// Whether the read payload settles equal spacing: a one-sided run or a
-/// symmetric partial turn of a positive angle whose placements do not depend on
-/// the axis separator byte. An angle above a full turn is neither.
 fn equal_spacing_stated(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -451,11 +435,6 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
     })
 }
 
-/// The input that gives a pattern the axis `line` of its axis record: the
-/// entity that the selection operand names, or else the operand itself. An
-/// origin axis, a face or an edge whose own axis is another line is not
-/// selected. A work axis or a sketch curve is selected by its identity alone.
-/// `decides` states whether the sense of the axis decides a placement.
 fn axis_input(
     stored: &DesignCircularPatternConstruction,
     line: Option<&AxisValue>,
@@ -530,7 +509,6 @@ fn axis_input(
     }
 }
 
-/// The line of an origin axis.
 fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
     let PickTarget::Principal { entity, .. } = target else {
         return None;
@@ -547,7 +525,6 @@ fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
     })
 }
 
-/// The axis of a face of revolution.
 fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
     let (origin, direction) = match surface {
         InlineSurface::Cylinder(surface) => (surface.origin(), *surface.frame().axis()),
@@ -558,15 +535,10 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
     Some(AxisValue { origin, direction })
 }
 
-/// Whether the angle closes a full turn.
 fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
     (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN
 }
 
-/// Whether the axis of the layout points against the direction of travel. A
-/// symmetric partial turn of an even count has one more instance against its
-/// direction of travel, and a run with `SymmetricMeasure::Total` has it along
-/// its axis.
 fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
     stored
         .symmetric
@@ -576,7 +548,6 @@ fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
         && stored.count.get().is_multiple_of(2)
 }
 
-/// The instance of the layout that the stored `key` names.
 fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<InstanceIndex> {
     let step = travelled(stored, full_turn(stored), key)?;
     Some(InstanceIndex(vec![if against_travel(stored) {
@@ -586,8 +557,6 @@ fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<In
     }]))
 }
 
-/// The layout of `stored`, which places the component instances `occurrences`.
-/// The suppressed instances go to `instances`.
 fn circle(
     stored: &DesignCircularPatternConstruction,
     occurrences: &[ComponentInstance],
@@ -857,9 +826,7 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
 
 struct PickedPath {
     length: f64,
-    /// The path is one line.
     line: bool,
-    /// An end of a curve meets no other end.
     open: bool,
 }
 
@@ -916,9 +883,7 @@ struct StartRun {
 
 #[derive(Clone, Copy, Default)]
 struct StartPlacement {
-    /// The step and its side place the instances.
     placed: bool,
-    /// The step reading is settled for this form.
     settled: bool,
 }
 

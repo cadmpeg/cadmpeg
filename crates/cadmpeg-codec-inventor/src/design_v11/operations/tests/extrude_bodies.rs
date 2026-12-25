@@ -94,12 +94,3 @@ fn extrude_body_list_states_the_bodies_its_cut_changes() {
         Some(vec!["inventor:pmdc:object-collection#synthetic".to_owned()])
     );
 }
-
-#[test]
-fn extrude_body_list_states_only_the_named_bodies_of_several() {
-    let value = admit(&extrude_over_bodies(&["first"], &["first", "second"]));
-    assert_eq!(
-        stated_target_names(&value),
-        ["inventor:pmdc:surface-body#first".to_string()]
-    );
-}

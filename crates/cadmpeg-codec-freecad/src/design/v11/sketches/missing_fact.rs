@@ -7,11 +7,8 @@ use cadmpeg_ir::design::ops::sketch::DefiningRole;
 
 use super::{quantity, OperandTarget, StoredConstraint, View};
 
-/// The type codes that name a constraint family.
 const FAMILIES: std::ops::RangeInclusive<i64> = 0..=21;
 
-/// What `stored`, a constraint that no typed relation states, lacks for one.
-/// The text completes a sentence whose subject is the constraint.
 pub(super) fn missing_fact(view: &View<'_>, stored: &StoredConstraint) -> Cow<'static, str> {
     let Some(code) = stored.code else {
         return Cow::Borrowed(if stored.type_malformed {
@@ -64,7 +61,6 @@ pub(super) fn missing_fact(view: &View<'_>, stored: &StoredConstraint) -> Cow<'s
     })
 }
 
-/// What an internal alignment that gives its helper no role lacks.
 fn alignment(stored: &StoredConstraint) -> Cow<'static, str> {
     let element = match stored.alignment_type {
         None => return Cow::Borrowed("stores no readable InternalAlignmentType"),

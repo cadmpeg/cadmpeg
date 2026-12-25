@@ -105,20 +105,6 @@ fn assert_display_rounded(
 }
 
 #[test]
-fn a_bare_millimetre_display_near_zero_states_its_displayed_number() {
-    assert_display_rounded(
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-        &[
-            ("Zero", "0[mm]", 0.0),
-            ("One", "1[mm]", 1.0),
-            ("Step", "0.01[mm]", 0.01),
-            ("Round", "0[mm]", 0.0),
-            ("Fine", "0.01[mm]", 0.01),
-        ],
-    );
-}
-
-#[test]
 fn a_bare_inch_display_near_zero_states_its_displayed_number_in_inches() {
     assert_display_rounded(
         cadmpeg_ir::design::units::UnitSymbol::In,

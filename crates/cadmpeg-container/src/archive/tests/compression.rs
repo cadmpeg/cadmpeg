@@ -573,7 +573,6 @@ fn assert_local_headers_agree(bytes: &[u8]) {
     );
 }
 
-/// Wraps `frame` as the sole Zstandard entry of a ZIP declaring `plain`, and opens it.
 fn open_one_zstd_entry(frame: &[u8], plain: &[u8]) -> Result<Vec<u8>, CodecError> {
     open_one_zstd_entry_with(frame, plain, &DecodePolicy::default())
 }

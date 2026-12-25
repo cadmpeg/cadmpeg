@@ -21,8 +21,6 @@ pub(super) struct PendingSettings {
     path: String,
     solver: &'static str,
     schema: String,
-    /// `None` where the settings' holder is a joint with no design joint
-    /// feature.
     target: Option<SolverTarget>,
     values: Vec<(String, Read)>,
 }

@@ -48,9 +48,7 @@ const DISPLAY_UNIT: &str = "displayUnit";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum List {
-    /// The object's property list.
     Properties,
-    /// A sketch's constraint list.
     Constraints,
 }
 
@@ -258,30 +256,19 @@ fn holder<'a>(
 struct Catalog<'a> {
     parameters: &'a BTreeMap<&'a ParameterId, &'a StoredParameter>,
     names: Names<'a>,
-    /// Each object by its feature.
     objects: HashMap<FeatureId, &'a ObjectRecord>,
-    /// The feature of each object, by the object's id.
     features: HashMap<&'a str, FeatureId>,
-    /// Each parameter by its owner and a name a path gives it: a
-    /// property's name, `Constraints.<name>`, and a cell's alias and
-    /// address. A name that two parameters share names neither.
     named: HashMap<(FeatureId, String), Option<&'a ParameterId>>,
-    /// The cells of each sheet, with their addresses.
     cells: HashMap<FeatureId, Vec<(CellAddress, &'a ParameterId)>>,
 }
 
 enum Target<'a> {
     Parameter {
         id: &'a ParameterId,
-        /// The Python type of the parameter's property, where the property has
-        /// a stated type.
         python: Option<Python>,
-        /// The path names the `Value` of the parameter.
         value: bool,
     },
-    /// A property that is no parameter, with its value.
     Property(Value),
-    /// A property of another document or of a sub-object.
     Outside,
     Unresolved,
 }
@@ -596,8 +583,6 @@ struct Lookup<'c, 'a> {
     catalog: &'c Catalog<'a>,
     values: &'c HashMap<&'a ParameterId, Value>,
     owner: Option<&'c FeatureId>,
-    /// The formula's kind takes a plain number of unstated value as an
-    /// `int`.
     assumed: bool,
 }
 
@@ -651,8 +636,6 @@ impl Scope for Lookup<'_, '_> {
 struct Context<'c, 'a> {
     catalog: &'c Catalog<'a>,
     values: &'c HashMap<&'a ParameterId, Value>,
-    /// The formula cells whose kind takes a plain number of unstated value
-    /// as an `int`.
     assumed: &'c BTreeSet<&'a ParameterId>,
 }
 

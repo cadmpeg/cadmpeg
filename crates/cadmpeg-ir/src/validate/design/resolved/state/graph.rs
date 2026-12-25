@@ -22,27 +22,16 @@ use crate::index::{FastBuildHasher, ModelIndex};
 const BLOCK: usize = 4096;
 
 pub(in crate::validate::design::resolved) struct RefGraph<'a> {
-    /// The record ids, in id order.
     records: Vec<&'a str>,
-    /// The ids that records reference and no record holds.
     others: Vec<Box<str>>,
     index: FlatStrMap<'a, u32>,
-    /// The first slot of each `Topology`, by its address.
     starts: HashMap<usize, u32, FastBuildHasher>,
-    /// The record of each slot, and the index of its id.
     located: Vec<Located<'a>>,
     own: Vec<u32>,
-    /// The ids each slot references, in the order the record names them:
-    /// `targets[ends[slot - 1]..ends[slot]]`.
     ends: Vec<u32>,
     targets: Vec<u32>,
-    /// The slots that reference each id, once per reference, in slot order:
-    /// `referrers[referrer_ends[id - 1]..referrer_ends[id]]`.
     referrer_ends: Vec<u32>,
     referrers: Vec<u32>,
-    /// Whether a reference to each id leaves a state that does not hold it:
-    /// the id is a record of a `Topology` of the document or no record of
-    /// it. Empty without the document's identities.
     leaves: Vec<bool>,
 }
 
@@ -198,7 +187,6 @@ impl<'a> RefGraph<'a> {
         self.records.len() + self.others.len()
     }
 
-    /// The index of the record id `id`.
     pub(in crate::validate::design::resolved) fn id(&self, id: &str) -> Option<u32> {
         self.index.get(id).copied()
     }
@@ -211,7 +199,6 @@ impl<'a> RefGraph<'a> {
         }
     }
 
-    /// The record id of index `id`, where `id` indexes a record id.
     pub(in crate::validate::design::resolved) fn record_name(&self, id: u32) -> Option<&'a str> {
         self.records.get(index_from_u32(id)).copied()
     }
@@ -255,42 +242,6 @@ impl<'a> RefGraph<'a> {
             .copied()
             .unwrap_or(false)
     }
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_sort_dedup_strs(
-    records: &mut Vec<&str>,
-    workers: usize,
-) {
-    parallel_sort_dedup_strs(records, workers);
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_map_own(
-    names: &[&str],
-    index: &FlatStrMap<'_, u32>,
-    workers: usize,
-) -> Vec<u32> {
-    parallel_map_own(names, index, workers)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_merge_dedup_strs<'a>(
-    left: &[&'a str],
-    right: &[&'a str],
-) -> Vec<&'a str> {
-    merge_dedup_strs(left, right)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_build_csr_referrers(
-    slot_count: usize,
-    num_ids: usize,
-    ends: &[u32],
-    targets: &[u32],
-    workers: usize,
-) -> Result<(Vec<u32>, Vec<u32>), CodecError> {
-    build_csr_referrers(slot_count, num_ids, ends, targets, workers)
 }
 
 fn parallel_sort_dedup_strs<'a>(records: &mut Vec<&'a str>, workers: usize) {
@@ -508,7 +459,6 @@ const PAGE: usize = 256;
 
 #[derive(Clone, Default)]
 pub(super) struct Slots {
-    /// Each id's slot plus one, zero for none.
     pages: Vec<Option<Box<[u32; PAGE]>>>,
 }
 

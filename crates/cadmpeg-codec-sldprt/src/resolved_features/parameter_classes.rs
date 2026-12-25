@@ -34,13 +34,10 @@ const COUNT_OBJECT_ID_BOUND: u32 = 1 << 24;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StatedParameter {
-    /// `moLengthParameter_c`: metres.
     Length(f64),
-    /// `moAngleParameter_c`: radians.
     Angle(f64),
     /// `moIntegerParameter_c`: a count, from its four-byte cell.
     Count(i32),
-    /// `moScalerParameter_c`: a plain real.
     Scaler(f64),
 }
 
@@ -57,15 +54,12 @@ impl StatedParameter {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Statement {
-    /// The parameter, in the class its record states.
     Parameter(StatedParameter),
     /// The parameter, in the class a compound-file lane's own declarations
     /// alone give its class token. The stream does not state the index at
     /// which `Config-N` ends (§2.2), so reading the token as the lane's own is
     /// an assumption (open item EV-05).
     Assumed(StatedParameter),
-    /// A class token whose class the decoder's sources name differently
-    /// (see [`token_classes`]), so the record states no class it reads.
     Contested,
 }
 
@@ -88,7 +82,6 @@ impl Statement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConfigurationMap {
     classes: BTreeMap<u16, Option<ArchiveParameterClass>>,
-    /// The map count at which `Config-N` ends.
     end: u32,
 }
 
@@ -112,7 +105,6 @@ impl ConfigurationMap {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum TokenClass {
     Parameter(ArchiveParameterClass),
-    /// A class only a compound-file lane's own declarations give the token.
     Assumed(ArchiveParameterClass),
     Contested,
 }

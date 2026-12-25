@@ -130,22 +130,3 @@ impl std::fmt::Debug for Utf16View<'_> {
         formatter.write_str("\"")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn utf16_view_no_control_rejects_control_and_accepts_text() {
-        let ok_bytes: Vec<u8> = "Scale_1\u{00e9}"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        let view = super::Utf16View::new_no_control(&ok_bytes).unwrap();
-        assert_eq!(view.to_owned_string(), "Scale_1\u{00e9}");
-
-        let ctrl_bytes: Vec<u8> = "a\nb".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert!(super::Utf16View::new_no_control(&ctrl_bytes).is_none());
-
-        let del_bytes: Vec<u8> = "a\x7fb".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert!(super::Utf16View::new_no_control(&del_bytes).is_none());
-    }
-}

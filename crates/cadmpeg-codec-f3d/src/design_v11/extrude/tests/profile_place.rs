@@ -20,7 +20,6 @@ pub(in crate::design_v11) fn component(name: &str) -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap()
 }
 
-/// The component at the end of `keys`, `z` centimetres above the root.
 pub(in crate::design_v11) fn place(keys: &[&str], z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[2][3] = z;
@@ -44,8 +43,6 @@ pub(in crate::design_v11) fn path(keys: &[&str]) -> OccurrencePath {
     )
 }
 
-/// An Extrude in the component `n`, whose occurrence 1 was 10 mm above the root
-/// at the pick and is `z` above it now, of a sketch in the root component.
 fn of_root_sketch(z: f64) -> Document {
     let mut document = over_face(DISTANCE, UP, false).occurrences(&["1"]);
     document.occurrences[0].prototype = component("n");
@@ -95,7 +92,6 @@ fn height(stated: &Stated) -> Option<f64> {
     Some(frame.origin.get().z)
 }
 
-/// Whether `stated` reaches the root component from the occurrences `own`.
 fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
     let Some(PickContext::InContext {
         assembly,
@@ -108,7 +104,6 @@ fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
     assembly.definition == crate::tree::file_root_id() && *held == path(own)
 }
 
-/// Whether `stated` states and charges nothing of another component.
 fn silent(stated: &Stated) -> bool {
     context(stated).is_none()
         && height(stated).is_none()
@@ -116,8 +111,6 @@ fn silent(stated: &Stated) -> bool {
         && !stated.lost(STORED)
 }
 
-/// Assert that `stated` states no other component, and charges that the profile
-/// can lie in one where `charged`.
 fn assert_charged_alone(stated: &Stated, charged: bool) {
     let picks = picks(&extrude(stated).profile);
     assert!(picks.iter().all(|pick| pick.context.is_none()), "{picks:?}");
@@ -126,7 +119,6 @@ fn assert_charged_alone(stated: &Stated, charged: bool) {
     assert_eq!(stated.lost(HOLDER), charged, "{:?}", stated.losses);
 }
 
-/// Put occurrence 1 below occurrence 2 of another component of the root.
 fn paste(document: &mut Document) {
     let mut holder = ProductDefinition::new(component("holder"), Storage::Embedded);
     holder.occurrences = std::mem::replace(

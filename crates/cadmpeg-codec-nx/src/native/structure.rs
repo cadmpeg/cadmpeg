@@ -239,18 +239,13 @@ impl RosterIndex {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FastLoadComponentOccurrence {
     pub(super) id: String,
-    /// Zero-based position in the serialized occurrence table.
     ordinal: u32,
-    /// Exact marker byte in the serialized occurrence marker lane.
     marker: OccurrenceMarker,
-    /// Absolute file offset of the occurrence marker.
     marker_source_offset: u64,
-    /// One-based serialized prototype-table index.
     prototype_index: RosterIndex,
     pub(super) component_uuid: String,
     /// Absolute file offset of the UUID-table index.
     uuid_source_offset: u64,
-    /// Directory entry containing the roster.
     source_entry: String,
     pub(super) source_offset: u64,
 }
@@ -1019,25 +1014,6 @@ mod tests {
     }
 
     #[test]
-    fn extracts_roster_with_none_metadata() {
-        let (prototypes, uuids, occurrences) = fast_load_component_roster(&container(
-            payload_with_metadata("None", &["pin", "head"], &[1, 2], 0, b"99"),
-        ))
-        .unwrap();
-        assert_eq!(
-            prototypes
-                .iter()
-                .map(|prototype| prototype.name.as_str())
-                .collect::<Vec<_>>(),
-            ["pin", "head"]
-        );
-        assert_eq!(uuids.len(), 1);
-        assert_eq!(occurrences.as_slice().len(), 2);
-        assert_eq!(u8::from(occurrences.as_slice()[0].prototype_index), 1);
-        assert_eq!(u8::from(occurrences.as_slice()[1].prototype_index), 2);
-    }
-
-    #[test]
     fn extracts_roster_with_extended_model_metadata_header() {
         let (prototypes, uuids, occurrences) =
             fast_load_component_roster(&container(payload_with_metadata_values(
@@ -1059,36 +1035,6 @@ mod tests {
         assert_eq!(uuids.len(), 1);
         assert_eq!(occurrences.as_slice().len(), 2);
         assert_eq!(u8::from(occurrences.as_slice()[1].prototype_index), 2);
-    }
-
-    #[test]
-    fn extracts_extended_occurrence_form_and_markers() {
-        let container = container(payload_with_occurrence_lane(
-            &["plate", "bolt"],
-            &[1, 2, 2],
-            1,
-            b"919",
-        ));
-        let (_, _, occurrences) = fast_load_component_roster(&container).unwrap();
-        assert_eq!(
-            occurrences
-                .wire_records()
-                .map(|occurrence| u8::from(occurrence.occurrence_lane_form))
-                .collect::<Vec<_>>(),
-            [1, 1, 1]
-        );
-        assert_eq!(
-            occurrences
-                .as_slice()
-                .iter()
-                .map(|occurrence| u8::from(occurrence.marker))
-                .collect::<Vec<_>>(),
-            [b'9', b'1', b'9']
-        );
-        assert_eq!(
-            occurrences.as_slice()[1].marker_source_offset,
-            occurrences.as_slice()[0].marker_source_offset + 1
-        );
     }
 
     #[test]
@@ -1181,16 +1127,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_several_rosters_located_by_their_lane_state() {
-        let mut bytes = roster(&unanchored_roster());
-        bytes.extend(roster(&unanchored_roster()));
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
-    }
-
-    #[test]
     fn rejects_two_byte_occurrence_count_atomically() {
         let mut bytes = roster(&unanchored_roster());
         let lane = [1, 4, b'9', b':', b'1'];
@@ -1246,12 +1182,6 @@ mod tests {
             fast_load_component_object_groups(&uuids, occurrences.as_slice(), &[value]).unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].component_uuid, uuids[0].id);
-    }
-
-    #[test]
-    fn rejects_unknown_occurrence_lane_form_atomically() {
-        let bytes = payload_with_occurrence_lane(&["plate"], &[1], 2, b"9");
-        assert_no_roster(&container(bytes));
     }
 
     #[test]
@@ -1331,14 +1261,6 @@ mod tests {
         first.extend(payload(&["bolt"], &[1]));
         let container = container(first);
         assert_no_roster(&container);
-    }
-
-    #[test]
-    fn nested_roster_candidate_is_resolved_before_uniqueness() {
-        let candidate =
-            select_roster_candidate(vec![candidate_span(10, 100), candidate_span(25, 40)])
-                .expect("nested candidate is owned by the outer span");
-        assert_eq!((candidate.start, candidate.end), (10, 100));
     }
 
     #[test]

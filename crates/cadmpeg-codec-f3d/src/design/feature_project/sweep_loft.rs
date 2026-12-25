@@ -33,11 +33,6 @@ pub(crate) struct LoftGroups<'a> {
     pub(crate) centerline: Option<&'a DesignConstructionOperandGroup>,
 }
 
-/// The groups that the section list, the rail list and the centerline
-/// reference of a Loft name. Each list entry names one group, and the groups
-/// that no entry names are the existing-body group of a Boolean operation. A
-/// record of `unclosed` is a group of the scope whose frame does not close. It
-/// can stand for any group, and the result omits it.
 pub(crate) fn loft_groups<'a>(
     construction: &crate::records::feature::path_features::DesignLoftConstruction,
     groups: &[&'a DesignConstructionOperandGroup],

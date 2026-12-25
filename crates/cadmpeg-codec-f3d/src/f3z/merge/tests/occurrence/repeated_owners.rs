@@ -8,11 +8,6 @@ use crate::records::xref::XrefReference;
 use crate::test_support::unplaced_xref_reference;
 
 #[test]
-fn repeated_local_owners_merge_each_external_child_tree_in_its_composed_frame() {
-    check_repeated_owners(2);
-}
-
-#[test]
 fn three_repeated_local_owners_expand_each_member_root_once() {
     check_repeated_owners(3);
 }

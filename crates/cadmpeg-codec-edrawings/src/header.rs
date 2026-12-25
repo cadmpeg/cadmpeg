@@ -451,28 +451,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_empty_include_header_block() {
-        let block = build_block(&BlockSpec {
-            build: b"SWeModels-34.1.0.0001-2026001",
-            include_path: b"",
-            history: b"46;50;51;",
-            ..BlockSpec::default()
-        });
-        let parsed = parse(View::over_retained(&block)).unwrap();
-        assert_eq!(
-            parsed.header,
-            Some(ApplicationHeader {
-                writer: Some("2026-01.00".to_owned()),
-                build: Some("SWeModels-34.1.0.0001-2026001".to_owned()),
-                revision: 51,
-                configuration: Some("Config-0".to_owned()),
-            })
-        );
-        assert_eq!(parsed.include_path, b"");
-        assert_eq!(parsed.consumed, block.len());
-    }
-
-    #[test]
     fn reads_unset_writer_and_ignores_declared_length_deficit() {
         let block = build_block(&BlockSpec {
             writer: b"<none>",

@@ -481,8 +481,6 @@ fn preset_may_cut_by_jet(records: &ProcessRecords<'_>, preset: &Preset) -> bool 
     }
 }
 
-/// A profile curve whose carrier is a line, a parabola, or a hyperbola, or a
-/// placement of one, states its `range` (part 10).
 fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
     let curves = operation
         .geometry

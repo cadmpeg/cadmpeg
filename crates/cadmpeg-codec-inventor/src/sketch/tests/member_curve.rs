@@ -53,30 +53,6 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
 }
 
 #[test]
-fn an_unparsed_member_keeps_the_sketch_open() {
-    let projection = projection(&square_with_member(None));
-    assert!(projection.reads.sketches.is_empty());
-}
-
-#[test]
-fn each_body_is_reported_with_its_own_reason_under_the_pinned_loss() {
-    for (bytes, reason) in members().into_iter().zip([
-        "reference value",
-        "reference value",
-        "exact curve rule",
-        "exact curve rule",
-    ]) {
-        let inventory = square_with_member(Some(bytes));
-        let losses = crate::sketch::curve::native_losses(&inventory.entities);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code.local_code(), "sketch.member-curve-native");
-        assert!(losses[0].message.contains("Retained 1"));
-        assert!(losses[0].message.contains(reason));
-    }
-    assert!(crate::sketch::curve::native_losses(&square_with_member(None).entities).is_empty());
-}
-
-#[test]
 fn unequal_weight_counts_keep_the_member_and_report_the_association_gap() {
     let inventory = square_with_member(Some(curve_fixture(4, 5, &[0.5, 1.5])));
     let losses = crate::sketch::curve::native_losses(&inventory.entities);

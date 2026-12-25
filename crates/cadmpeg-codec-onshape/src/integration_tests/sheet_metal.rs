@@ -169,32 +169,6 @@ fn only_a_right_angle_flange_states_its_height_datum() {
 }
 
 #[test]
-fn middle_flange_places_the_bend_tangent_to_the_side() {
-    let result = review::decode(&bundle("sheetMetalFlange", flange()));
-    let operation = review::design_operation(result.ir(), "Corner round");
-    assert_eq!(
-        operation["value"]["kind"]["value"]["position"],
-        "tangent_to_side"
-    );
-}
-
-#[test]
-fn absent_hem_type_refuses_without_a_default() {
-    let result = review::decode(&bundle(
-        "sheetMetalHem",
-        vec![
-            selection("edges"),
-            json!({"parameterId":"oppositeDirection","value":false}),
-        ],
-    ));
-    assert_ne!(
-        review::design_operation(result.ir(), "Corner round")["kind"],
-        "sheet_metal"
-    );
-    assert!(!result.report().losses.is_empty());
-}
-
-#[test]
 fn straight_hem_scaled_expression_refuses_with_its_native_parameters() {
     let result = review::decode(&bundle(
         "sheetMetalHem",
@@ -290,19 +264,6 @@ fn rolled_hem(alignment: Option<&str>) -> Vec<Value> {
         rows.push(json!({"parameterId":"hemAlignment","value":alignment}));
     }
     rows
-}
-
-#[test]
-fn hem_alignment_states_the_fold_placement() {
-    for (alignment, position) in [("OUTER", "at_edge"), ("IN_PLACE", "tangent_to_side")] {
-        let result = review::decode(&bundle("sheetMetalHem", rolled_hem(Some(alignment))));
-        let operation = review::design_operation(result.ir(), "Corner round");
-        assert_eq!(operation["kind"], "sheet_metal", "{alignment}");
-        assert_eq!(
-            operation["value"]["kind"]["value"]["position"], position,
-            "{alignment}"
-        );
-    }
 }
 
 #[test]

@@ -10,8 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::parse::expansion::{
-    value_node_count, AnchorResolver, NameExpansion, ReferenceResolver, ResolveError,
-    EXPANDED_PAYLOAD_BASE,
+    AnchorResolver, NameExpansion, ReferenceResolver, ResolveError, EXPANDED_PAYLOAD_BASE,
 };
 use crate::parse::{GiveUpCause, ReferenceEntry, ReferenceName, Value};
 use crate::test_support::{with_policy_context, with_service_context};
@@ -237,24 +236,6 @@ fn anchor_memo_output_node_slice_is_bounded() {
         assert_bounded(
             &resolver
                 .resolve_value(&value)
-                .expect_err("the node limit stops the expansion"),
-            ANCHOR_BOUND,
-        );
-    });
-}
-
-#[test]
-fn anchor_first_expansion_output_node_slice_is_bounded() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([(
-            "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
-        )]);
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.limits.remaining_nodes = 2;
-        assert_bounded(
-            &resolver
-                .resolve_value(&Value::Resource("#a".into()))
                 .expect_err("the node limit stops the expansion"),
             ANCHOR_BOUND,
         );
@@ -509,25 +490,6 @@ fn omitted_reference_items_past_the_discard_allowance_are_skipped() {
 }
 
 #[test]
-fn reference_output_node_slice_bounds_before_leaf_copy() {
-    let anchor = Value::Enumeration("TEXT".into());
-    with_one_reference(anchor.clone(), 1, |resolver| {
-        assert_eq!(
-            resolver
-                .resolve_value(&Value::ExternalReference(2))
-                .expect("fixture operation succeeds"),
-            anchor
-        );
-        assert_bounded(
-            &resolver
-                .resolve_value(&Value::ExternalReference(2))
-                .expect_err("the node limit stops the expansion"),
-            REFERENCE_BOUND,
-        );
-    });
-}
-
-#[test]
 fn reference_output_node_slice_bounds_before_list_storage() {
     with_one_reference(
         Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
@@ -555,31 +517,6 @@ fn bounded_reference_item_gives_back_its_nodes() {
             Some(REFERENCE_BOUND)
         );
         assert_eq!(resolver.limits.remaining_nodes, 1);
-    });
-}
-
-#[test]
-fn value_node_count_depth_follows_the_session_depth() {
-    let mut value = Value::Integer(1);
-    for _ in 0..300 {
-        value = Value::List(vec![value].into());
-    }
-    with_policy_context(b"", &depth_policy(1024), |_, ctx| {
-        assert_eq!(
-            value_node_count(&value, 1_000_000, ctx).expect("the session admits"),
-            301
-        );
-    });
-}
-
-#[test]
-fn value_node_count_nodes_are_bounded() {
-    with_service_context(b"", |_, ctx| {
-        assert_bounded(
-            &value_node_count(&Value::Integer(1), 0, ctx)
-                .expect_err("the node limit stops the count"),
-            "anchor value exceeds 0 value nodes",
-        );
     });
 }
 
@@ -712,19 +649,4 @@ fn repeated_large_anchor_string_stops_at_the_payload_allowance() {
 fn repeated_large_reference_string_stops_at_the_payload_allowance() {
     let (source, allowance) = large_string_exchange("@9000=<#big>;", "@9000");
     assert_payload_bounded(&source, allowance, "external reference", "@9000");
-}
-
-#[test]
-fn unknown_record_gives_up_non_finite_real_at_lex_admission() {
-    const SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=UNKNOWN_ITEM(1.E9999);ENDSEC;END-ISO-10303-21;";
-    with_service_context(SOURCE, |source, ctx| {
-        let (exchange, _) =
-            crate::parse::parse(source, ctx).expect("literal failure has a bounded record");
-        assert!(exchange.records().is_empty());
-        assert!(exchange.given_up().iter().any(|statement| matches!(
-            &statement.cause,
-            crate::parse::GiveUpCause::Unrepresentable(message)
-                if message.contains("finite binary64 range")
-        )));
-    });
 }

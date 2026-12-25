@@ -5,8 +5,6 @@ use crate::test_support::test_archive::decode_shape;
 
 #[test]
 fn a_face_without_surface_or_mesh_marks_its_shell() {
-    // Two triangles share an edge, and the second states a surface or none. The
-    // third face shares nothing with them and states no surface.
     let brep = |second: &str| {
         format!(
             "CASCADE Topology V1, (c) Matra-Datavision

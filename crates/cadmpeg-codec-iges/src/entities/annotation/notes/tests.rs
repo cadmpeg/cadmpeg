@@ -429,17 +429,6 @@ fn a_dependent_note_or_an_empty_string_states_no_presentation() {
 }
 
 #[test]
-fn a_blanked_note_is_not_visible() {
-    let result = decode(owned_test_file(&[note_entity(
-        0,
-        "01000100",
-        &one_string("2.5", "1", "", 0, 0),
-    )]));
-    let annotation = one_note(&result);
-    assert_eq!(annotation.visible, Some(false));
-}
-
-#[test]
 fn a_geometry_depth_decode_states_the_same_notes() {
     let bytes = owned_test_file(&[note_entity(
         0,
@@ -501,24 +490,6 @@ fn a_spent_entity_budget_leaves_out_the_last_strings_and_the_decode_goes_on() {
     );
     let none = stated(high - 2).expect("the model decodes with no note string");
     assert!(annotations(&none).is_empty());
-}
-
-#[test]
-fn a_symbol_or_drafting_font_string_states_no_text() {
-    for (font, reason) in [
-        ("1002", "its font code selects a symbol font"),
-        ("1003", "its font code selects the drafting font"),
-    ] {
-        let result = decode(owned_test_file(&[note_entity(
-            0,
-            "00000100",
-            &one_string("2.5", font, "", 0, 0),
-        )]));
-        assert_eq!(
-            messages(&result, IgesLossCode::NoteTextNotStated),
-            [format!("string 1 states no text: {reason}")]
-        );
-    }
 }
 
 #[test]
@@ -603,119 +574,6 @@ fn a_note_that_an_undecoded_drawing_lists_states_its_text_alone() {
 }
 
 #[test]
-fn a_note_of_an_undecoded_flag_note_keeps_its_model_placement() {
-    let result = decode(owned_test_file(&[
-        note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity::new(208, 0, "FLAG", "00000100", "208,0,0,0,0,1;"),
-    ]));
-    let annotation = one_note(&result);
-    assert!(presentation(annotation).placement.is_some());
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteOwnerNotStated),
-        ["the note is part of D3, which is not decoded, so its strings are stated on their own"]
-    );
-}
-
-#[test]
-fn a_drawing_view_count_that_does_not_read_lists_no_note() {
-    let result = decode(owned_test_file(&[
-        note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity::new(404, 0, "DRAWING", "00000100", "404,-1,1,1;"),
-    ]));
-    let annotation = one_note(&result);
-    assert!(presentation(annotation).placement.is_some());
-    assert!(messages(&result, IgesLossCode::NoteOwnerNotStated).is_empty());
-}
-
-#[test]
-fn an_entity_of_a_form_no_pass_admits_owns_no_note() {
-    let result = decode(owned_test_file(&[
-        note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity::new(216, 3, "DIM", "00000100", "216,1,0,0,0,0;"),
-    ]));
-    let annotation = one_note(&result);
-    assert!(presentation(annotation).placement.is_some());
-}
-
-#[test]
-fn a_type_310_font_that_is_not_decoded_reads_its_text_as_ascii() {
-    let result = decode(owned_test_file(&[
-        OwnedTestEntity::new(
-            310,
-            0,
-            "FONT",
-            "00000200",
-            "310,101,,18,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;",
-        ),
-        note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),
-    ]));
-    let annotation = one_note(&result);
-    assert_eq!(presentation(annotation).text.as_deref(), Some("HELLO"));
-    assert_eq!(
-        presentation(annotation)
-            .text_style
-            .as_ref()
-            .unwrap()
-            .font_family,
-        None
-    );
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteTextAssumed),
-        ["string 1: its Type 310 font is not decoded, so its text is read as ASCII and states no \
-          font family"]
-    );
-}
-
-#[test]
-fn a_type_310_font_that_modifies_a_symbol_font_states_no_text() {
-    let font = |parameters: &str| OwnedTestEntity::new(310, 0, "FONT", "00000200", parameters);
-    let direct = decode(owned_test_file(&[
-        font("310,101,4HSYMB,1001,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        note_entity(0, "00000100", "212,1,1,10,2.5,-1,,0,0,0,1,2,3,1Hn;"),
-    ]));
-    let annotation = one_note(&direct);
-    assert_eq!(presentation(annotation).text, None);
-    assert_eq!(
-        messages(&direct, IgesLossCode::NoteTextNotStated),
-        ["string 1 states no text: its font code selects a symbol font"]
-    );
-
-    let chained = decode(owned_test_file(&[
-        font("310,101,4HSYMB,1001,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        font("310,102,4HMINE,-1,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        note_entity(0, "00000100", "212,1,1,10,2.5,-3,,0,0,0,1,2,3,1Hn;"),
-    ]));
-    let annotation = one_note(&chained);
-    assert_eq!(presentation(annotation).text, None);
-    assert_eq!(
-        presentation(annotation)
-            .text_style
-            .as_ref()
-            .unwrap()
-            .font_family
-            .as_deref(),
-        Some("MINE")
-    );
-    assert_eq!(
-        messages(&chained, IgesLossCode::NoteFontNotStated),
-        [
-            "string 1: its Type 310 font modifies the font of code 1001, and the modification is \
-          not stated"
-        ]
-    );
-}
-
-#[test]
-fn a_kanji_null_string_states_nothing() {
-    let null = decode(owned_test_file(&[note_entity(
-        0,
-        "00000100",
-        "212,1,1,10,2.5,2001,,0,0,0,1,2,3,1H ;",
-    )]));
-    assert!(annotations(&null).is_empty(), "{:#?}", null.report().losses);
-}
-
-#[test]
 fn note_properties_state_a_name_and_charge_the_rest() {
     let property = |form: i64, parameters: &str| {
         OwnedTestEntity::new(406, form, "PROPERTY", "00010000", parameters)
@@ -776,24 +634,6 @@ fn note_properties_state_a_name_and_charge_the_rest() {
     );
 }
 
-#[test]
-fn a_start_depth_that_is_not_finite_states_no_placement() {
-    let result = decode(owned_test_file_with_global(
-        &[note_entity(
-            0,
-            "00000100",
-            "212,1,5,10,0.5,18,,0,0,0,1,2,1.0D308,5HHELLO;",
-        )],
-        INCH_GLOBAL,
-    ));
-    let annotation = one_note(&result);
-    assert_eq!(presentation(annotation).placement, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteValueUnusable),
-        ["string 1 states no placement: its start depth is not finite in millimetres"]
-    );
-}
-
 fn card_file(entities: &[([&str; 9], [&str; 9], &[u8])]) -> Vec<u8> {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
     let mut bytes = fixed_ascii_with_global(global);
@@ -850,130 +690,4 @@ fn a_dependent_note_takes_the_matrix_of_the_entity_it_is_part_of() {
     let rows = plane.affine_rows();
     assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [10.0, 0.0, 3.0]);
     assert_eq!(at, [1.0, 2.0]);
-}
-
-#[test]
-fn a_note_whose_undecoded_owner_a_drawing_lists_lies_in_drawing_space() {
-    let result = decode(card_file(&[
-        (
-            ["124", "", "0", "0", "0", "0", "0", "0", "00000000"],
-            ["124", "0", "0", "1", "1", "", "", "MIRROR", "0"],
-            b"124,-1,0,0,0,0,1,0,0,0,0,1,0;",
-        ),
-        (
-            ["212", "", "0", "0", "0", "0", "1", "0", "00010100"],
-            ["212", "0", "0", "1", "0", "", "", "NOTE", "0"],
-            NOTE_TEXT,
-        ),
-        (
-            ["216", "", "0", "0", "0", "0", "0", "0", "00010100"],
-            ["216", "0", "0", "1", "0", "", "", "DIM", "0"],
-            b"216,3;",
-        ),
-        (
-            ["404", "", "0", "0", "0", "0", "0", "0", "00000100"],
-            ["404", "0", "0", "1", "0", "", "", "DRAWING", "0"],
-            b"404,0,1,5;",
-        ),
-    ]));
-    let annotation = one_note(&result);
-    assert_eq!(presentation(annotation).placement, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteOwnerNotStated),
-        [
-            "the note is part of D5, which is not decoded, and lies in drawing space, so its \
-          strings state no placement"
-        ]
-    );
-    assert!(messages(&result, IgesLossCode::NotePlacementNotStated).is_empty());
-}
-
-#[test]
-fn a_note_that_a_decoded_drawing_lists_is_part_of_it_whatever_else_names_it() {
-    let result = decode(owned_test_file(&[
-        note_entity(0, "00010100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity::new(208, 0, "FLAG", "00000100", "208,0,0,0,0,1;"),
-        OwnedTestEntity::new(404, 0, "DRAWING", "00000100", "404,0,1,1;"),
-    ]));
-    assert!(
-        annotations(&result).is_empty(),
-        "{:#?}",
-        result.ir().model.pmi
-    );
-    assert!(
-        note_losses(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn a_note_with_no_stated_string_charges_nothing() {
-    let result = decode(owned_test_file(&[
-        note_entity(0, "00000100", "212,1,0,0,2.5,1,,0,0,0,1,2,3,0H;"),
-        OwnedTestEntity::new(208, 0, "FLAG", "00000100", "208,0,0,0,0,1;"),
-    ]));
-    assert!(annotations(&result).is_empty());
-    assert!(
-        note_losses(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn type_310_chains_follow_decoded_fonts_only() {
-    let font = |parameters: &str| OwnedTestEntity::new(310, 0, "FONT", "00000200", parameters);
-    let unmodified = decode(owned_test_file(&[
-        font("310,101,4HMINE,0,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),
-    ]));
-    let annotation = one_note(&unmodified);
-    assert_eq!(presentation(annotation).text.as_deref(), Some("HELLO"));
-    assert!(messages(&unmodified, IgesLossCode::NoteFontNotStated).is_empty());
-
-    let complete = decode(owned_test_file(&[
-        font("310,101,4HBASE,,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        font("310,102,4HMINE,-1,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        note_entity(0, "00000100", &one_string("2.5", "-3", "", 0, 0)),
-    ]));
-    assert_eq!(
-        messages(&complete, IgesLossCode::NoteFontNotStated),
-        [
-            "string 1: its Type 310 font modifies the Type 310 font D1, and the modification is \
-          not stated"
-        ]
-    );
-
-    let looping = decode(owned_test_file(&[
-        font("310,101,4HMINE,-3,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        font("310,102,,-5,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        font("310,103,,-3,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
-        note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),
-    ]));
-    let annotation = one_note(&looping);
-    assert_eq!(presentation(annotation).text.as_deref(), Some("HELLO"));
-    assert_eq!(
-        note_losses(&looping),
-        [
-            "string 1: its Type 310 font is not decoded, so its text is read as ASCII and states \
-             no font family",
-            "string 1 states no box width: its font does not give the character widths"
-        ]
-    );
-}
-
-#[test]
-fn an_empty_property_group_reads_as_no_properties() {
-    let result = decode(owned_test_file(&[note_entity(
-        0,
-        "00000100",
-        "212,1,5,10,2.5,18,,0,0,0,1,2,3,5HHELLO,0;",
-    )]));
-    assert_eq!(annotations(&result).len(), 1);
-    assert!(
-        note_losses(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
 }

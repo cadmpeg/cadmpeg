@@ -21,7 +21,6 @@ use std::f64::consts::TAU;
 
 type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
 
-/// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
 const MIN_PARAMETER_SPAN_TOLERANCE: f64 = 1.0e-9;
@@ -30,12 +29,6 @@ const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
-/// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
-/// with its curve and direction, and that fragment is piece `k` of the `n`
-/// pieces into which the other curves of the ring cut the curve. An end point
-/// of one curve on another curve cuts that curve. Pieces
-/// follow the curve's parameter direction. The first piece of a circle
-/// holds angle zero, or ends there.
 pub(super) fn ring_holds(
     ring: &ArrangementRing,
     members: &[(SketchEntityUse, [u32; 2])],
@@ -47,11 +40,6 @@ pub(super) fn ring_holds(
     ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
 }
 
-/// Whether the other curves of a ring cut one of its curves into the pieces
-/// that the ring counts, and the ring names only some of them. Such a ring runs
-/// around a part of each loop that uses the whole curve. A count that differs
-/// from the pieces of today is older than the curves and states no part. The
-/// pieces of a curve whose crossings are not read are taken as counted.
 pub(in crate::design) fn leaves_out_pieces(
     ring: &[(&SketchEntityId, [u32; 2])],
     entities: &[SketchEntity],
@@ -68,8 +56,6 @@ pub(in crate::design) fn leaves_out_pieces(
         })
 }
 
-/// The number of pieces into which the other curves of `ring` cut `curve`.
-/// `None` when the crossings of one of them are not read.
 fn pieces_in_ring(
     curve: &SketchEntityId,
     ring: &[(&SketchEntityId, [u32; 2])],
@@ -367,13 +353,6 @@ fn ring_holds_with_seams(
             .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE)))
 }
 
-/// `ring` with its members restated in the partition that its curves have now,
-/// where a line of the ring was lengthened after its pieces were counted.
-///
-/// Such a line ended at a corner of the ring. Now it has a free end, which no
-/// other curve of the ring touches, and one more piece at that end. `None`
-/// when no line of the ring has another number of pieces than its members
-/// count, or when the free ends of a line do not account for the difference.
 pub(in crate::design) fn members_of_lengthened_lines(
     ring: &[(SketchEntityUse, [u32; 2])],
     entities: &[SketchEntity],
@@ -512,7 +491,6 @@ fn collect_touching_ends(
     }
 }
 
-/// The whole line, arc, or circle of `entity`. `None` for any other curve.
 fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
     if matches!(
         entity.geometry,
@@ -526,8 +504,6 @@ fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
     }
 }
 
-/// The end points of `other` that lie on `curve` within `tolerance`. A full
-/// circle has no end point.
 fn end_points_on(
     curve: &PlanarSegment,
     other: &PlanarSegment,

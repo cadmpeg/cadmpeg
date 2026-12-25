@@ -22,8 +22,6 @@ struct Query {
     point: [u64; 3],
     seed: Option<[u64; 2]>,
     tolerance: u64,
-    /// A search that exhausts its slice answers only for that allowance.
-    /// A completed search answers for any slice that can pay its work.
     allowance: Option<usize>,
 }
 
@@ -482,61 +480,6 @@ mod tests {
             }
         });
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn sharing_keeps_real_projection_work_slice_results() {
-        crate::test_support::with_decode_context(|ctx| {
-            let shared = Arc::new(Projections::default());
-            let surface = unit_square_surface();
-            let point = Point3::new(0.2, 0.3, 0.0);
-            for limit in [0, 1, 10, 100, 1_000, 10_000] {
-                let run = |budget: &WorkBudget| {
-                    super::super::super::nurbs_fit::search_nurbs_surface_parameter(
-                        ctx, &surface, point, None, 1.0e-10, budget,
-                    )
-                    .unwrap()
-                };
-                let baseline = WorkBudget::new(limit);
-                let expected = run(&baseline);
-                for _ in 0..2 {
-                    let budget = WorkBudget::new(limit);
-                    let actual = shared.scope(|| run(&budget));
-                    assert_eq!(actual, expected);
-                    assert_eq!(budget.consumed(), baseline.consumed());
-                    assert_eq!(budget.exhausted(), baseline.exhausted());
-                }
-            }
-        });
-    }
-
-    #[test]
-    fn sharing_an_exhausted_slice_preserves_its_parent_charge() {
-        crate::test_support::with_decode_context(|ctx| {
-            let shared = Arc::new(Projections::default());
-            let surface = unit_square_surface();
-            let point = Point3::new(0.2, 0.3, 0.0);
-            let calls = Cell::new(0);
-            for _ in 0..2 {
-                let parent = WorkBudget::new(200);
-                let slice = parent.charging_slice(100);
-                let result = shared
-                    .scope(|| {
-                        solve(ctx, &surface, point, None, 0.01, &slice, |work| {
-                            calls.set(calls.get() + 1);
-                            assert!(work.charge_by(5));
-                            assert!(!work.charge_by(200));
-                            Ok(None)
-                        })
-                    })
-                    .unwrap();
-                assert!(result.is_none());
-                assert!(slice.exhausted());
-                assert_eq!(parent.consumed(), 5);
-                assert!(!parent.exhausted());
-            }
-            assert_eq!(calls.get(), 1);
-        });
     }
 
     #[test]

@@ -13,7 +13,6 @@ use cadmpeg_ir::transform::Transform;
 
 struct SolvedFrame {
     frame: Located<SketchPlacementMatrix>,
-    /// The placement stores a nonzero inferred-axis byte.
     inferred_axis: bool,
 }
 

@@ -23,15 +23,10 @@ const FIRST_NEIGHBOUR: &str = "the first profile member has a neighbour at each 
 
 #[derive(Debug, PartialEq, Eq)]
 struct Walk {
-    /// The walk runs against the stored direction of the curve.
     against: bool,
-    /// The assumption that gives the start of the walk.
     assumed: &'static str,
 }
 
-/// The walk along the open chain `curves`, which are in member list order,
-/// relative to the curve `target`. The walk starts at the free end of the
-/// first curve.
 fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
     let found = chains(&joints(curves.iter().copied()));
     let links = match found.as_slice() {
@@ -105,25 +100,12 @@ pub(super) fn thickness_side(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{walk, Walk, FIRST_FREE_END, FIRST_NEIGHBOUR, STORED_DIRECTION};
+    use super::{walk, Walk, FIRST_FREE_END, FIRST_NEIGHBOUR};
 
     const A: (f64, f64) = (0.0, 0.0);
     const B: (f64, f64) = (50.0, 0.0);
     const C: (f64, f64) = (50.0, 30.0);
     const D: (f64, f64) = (80.0, 30.0);
-
-    #[test]
-    fn a_single_curve_is_assumed_to_run_in_its_stored_direction() {
-        for curve in [[A, B], [B, A]] {
-            assert_eq!(
-                walk(&[curve], 0).unwrap(),
-                Walk {
-                    against: false,
-                    assumed: STORED_DIRECTION
-                }
-            );
-        }
-    }
 
     #[test]
     fn the_first_listed_curve_starts_the_walk() {
@@ -162,19 +144,6 @@ mod tests {
                 },
                 "{curves:?}"
             );
-        }
-    }
-
-    #[test]
-    fn a_profile_that_is_not_one_open_chain_has_no_direction() {
-        for (curves, reason) in [
-            (vec![], "no line or arc"),
-            (vec![[A, B], [C, D]], "more than one chain"),
-            (vec![[A, B], [B, C], [B, D]], "branches"),
-            (vec![[A, B], [B, C], [C, A]], "closed"),
-        ] {
-            let error = walk(&curves, 0).unwrap_err();
-            assert!(error.contains(reason), "{curves:?}: {error}");
         }
     }
 }

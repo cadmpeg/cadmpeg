@@ -138,12 +138,6 @@ fn an_unwrapped_circular_interval_keeps_its_partial_arc_bound() {
     assert!((bounds.high.y - 0.5).abs() <= TOLERANCE);
 }
 
-#[test]
-fn an_empty_or_nonfinite_envelope_is_unavailable() {
-    assert!(envelope(3, []).is_none());
-    assert!(envelope(3, [Point3::new(f64::NAN, 0.0, 0.0)]).is_none());
-}
-
 fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
     cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),

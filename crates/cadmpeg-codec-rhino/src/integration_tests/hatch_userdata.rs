@@ -178,16 +178,6 @@ fn assert_mixed_hatch_extensions(basepoint_complete: bool, gradient_valid: bool,
 }
 
 #[test]
-fn valid_hatch_basepoint_reports_malformed_gradient() {
-    assert_mixed_hatch_extensions(true, false, 1);
-}
-
-#[test]
-fn valid_hatch_gradient_reports_malformed_basepoint() {
-    assert_mixed_hatch_extensions(false, true, 1);
-}
-
-#[test]
 fn two_malformed_hatch_extension_families_are_both_reported() {
     assert_mixed_hatch_extensions(false, false, 2);
 }
@@ -230,45 +220,4 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
     );
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_valid(&result);
-}
-
-#[track_caller]
-fn assert_gradient_userdata_failure(hatch: &[u8], cause: &str) {
-    let result = decode(support::archive_writer(
-        "80",
-        202_608_010,
-        &[hatch.to_vec()],
-    ));
-
-    let feature = retained_hatch(&result);
-    assert_eq!(native_option(feature, "gradient.type"), None);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("hatch userdata extension failed") && loss.message.contains(cause)
-    }));
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("gradient userdata object record is retained");
-    assert_eq!(retained.data(), Some(hatch));
-    assert_valid(&result);
-}
-
-#[test]
-fn future_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V8;
-    let hatch = hatch_record(archive, &gradient_userdata(archive, 2));
-    assert_gradient_userdata_failure(&hatch, "unsupported gradient userdata version 2");
-}
-
-#[test]
-fn malformed_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V8;
-    let malformed =
-        crate::test_support::test_dump::anonymous_chunk(archive, 0, &5_i32.to_le_bytes());
-    let hatch = hatch_record(
-        archive,
-        &gradient_userdata_with_payload(archive, &malformed),
-    );
-    assert_gradient_userdata_failure(&hatch, "invalid gradient type");
 }

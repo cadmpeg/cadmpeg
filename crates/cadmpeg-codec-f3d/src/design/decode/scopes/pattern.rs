@@ -460,8 +460,6 @@ fn exact_pattern_direction_frame(
 
 #[derive(Clone, Copy)]
 struct PayloadForm {
-    /// The older form, without the sentinels of the prefix and of the
-    /// distribution block.
     older: bool,
     /// Each reference is a 51-byte typed local reference.
     typed: bool,
@@ -730,8 +728,6 @@ fn instance_references_omit_only_the_seed(
     })
 }
 
-/// The distribution bytes of the one pattern payload linked to `scope`. The
-/// block reads only when its entry and instance runs end at the suffix.
 fn exact_rectangular_pattern_distribution(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -915,11 +911,8 @@ fn exact_rectangular_pattern_distribution(
 
 #[derive(Debug, PartialEq)]
 enum InstanceSearch {
-    /// One exact instance run.
     Resolved(Box<DesignRectangularPatternInstances>),
-    /// No unique exact instance run.
     Unresolved,
-    /// The search stopped at a local cap.
     Capped(RectangularPatternSearchCap),
 }
 
@@ -1339,8 +1332,6 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
     parsed.transpose()
 }
 
-/// The entity that the entity selection at `record` names by its persistent
-/// identity.
 fn exact_axis_entity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1364,7 +1355,6 @@ fn exact_axis_entity(
     })
 }
 
-/// Circular pattern axis with its carrier and selection record indices.
 struct CircularPatternAxisCandidate {
     axis: patterns::DesignCircularPatternAxis,
     axis_record_index: u32,
@@ -1424,10 +1414,6 @@ fn exact_legacy_circular_pattern_axis(
         {
             return None;
         }
-        // The earlier axis record stores a list of marked wrapper references,
-        // then a list of seed-member entries (a marked seed-member reference
-        // and a list of marked wrapper references), then the marked scope
-        // reference. Each list starts with its u32 length.
         let marked_at = |at: usize| -> Option<u32> {
             let index = marked_record_reference(bytes, at)?;
             (bytes.get(at + 5..at + 11) == Some(&[0; 6])).then_some(index)
@@ -1611,7 +1597,6 @@ fn exact_circular_pattern_axis(
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_plain;
 
-    // The linked form stores two references where the plain form stores two
     // zero bytes. A typed form widens each reference of its plain spelling.
     let (link_shift, typed) = match paired_at.checked_sub(start)? {
         plain::LEN => (0, false),
@@ -1766,11 +1751,6 @@ fn circular_distribution_entries(bytes: &[u8], at: usize) -> Option<(usize, usiz
     Some((at + len, entries))
 }
 
-/// The symmetric byte and the suppressed-instance keys of the one pattern
-/// payload that names the count owner, the total-angle owner, and the axis
-/// record of `scope`. The payload reads only when its reference, entry, and
-/// instance runs end at the suffix, and each key is distinct and names an
-/// instance other than the seed.
 fn exact_circular_pattern_symmetric(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1791,7 +1771,6 @@ fn exact_circular_pattern_symmetric(
             if bytes.get(start + prefix::ZERO_RUN..start + prefix::SYMMETRIC) != Some(&[0; 10]) {
                 continue;
             }
-            // One payload spells each of its references the same way.
             let typed =
                 crate::bytes::typed_local_reference_target(bytes, start + prefix::ANGLE_OWNER)
                     .is_some();

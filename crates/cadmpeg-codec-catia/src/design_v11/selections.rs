@@ -21,16 +21,14 @@ use crate::operation::{Pick, Record, Selected, SketchPick, Target};
 
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
-    /// A member of a body, after the members `before` in stored order.
     Body {
         container: &'a ContainerId,
         before: &'a [Member],
-        /// The feature is the first to build material in the body.
         first: bool,
     },
-    /// A member of an unordered container: a set, or the part's group where
-    /// it is `None`.
-    Unordered { container: Option<&'a ContainerId> },
+    Unordered {
+        container: Option<&'a ContainerId>,
+    },
 }
 
 impl Place<'_> {
@@ -45,8 +43,6 @@ impl Place<'_> {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Home {
     Body(ContainerId),
-    /// An unordered container: a set, or the part's group where it is
-    /// `None`.
     Unordered(Option<ContainerId>),
 }
 
@@ -59,23 +55,16 @@ pub(super) struct Homes {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
     Any,
-    /// Topology, a sketch or an element of it, or the result of a feature.
     Geometry,
-    /// What a feature sweeps: geometry other than a vertex or a body.
     Profile,
-    /// A curve.
     Path,
-    /// A point or a plane that ends a path.
     Limit,
     Edge,
     Face,
-    /// A curve of a sketch, or an edge.
     BendLine,
-    /// A curve of a sketch.
     SketchCurve,
     Body,
     BodyOrFace,
-    /// The result of the feature that the record is.
     Result,
 }
 

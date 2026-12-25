@@ -3,8 +3,6 @@
 //! each restate a few records of one of them: a stored history of one
 //! design.
 
-use std::time::Instant;
-
 use cadmpeg_core::decode::DecodePolicy;
 
 use super::super::{widen_measuring, Measured};
@@ -69,9 +67,6 @@ pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     ir
 }
 
-/// The document, annotations, and losses of the pass on `ir`, each vertex
-/// of its current geometry annotated as read from offset 11 of a stream,
-/// measuring each resolved state as `measured`.
 fn widened(mut ir: CadIr, measured: Measured) -> (CadIr, Annotations, Vec<LossNote>) {
     let stream = StreamHandle::new(crate::stream_name!("source"));
     let mut builder = AnnotationBuilder::new();
@@ -318,37 +313,4 @@ fn measuring_the_changed_vertices_of_each_state_of_one_body_widens_as_measuring_
         whole.2
     );
     assert_eq!(region, whole);
-}
-
-#[test]
-#[ignore = "timing probe: cargo test -p cadmpeg-ir --lib -- --ignored --nocapture stored_history_widening_cost"]
-fn stored_history_widening_cost() {
-    for bodies in [16, 64] {
-        for evaluations in [16, 64] {
-            let mut times = Vec::new();
-            for measured in [Measured::Region, Measured::Whole] {
-                let mut ir = history(bodies, evaluations);
-                let mut annotations = Annotations::default();
-                let started = Instant::now();
-                let losses = widen_measuring(
-                    &mut ir,
-                    &mut annotations,
-                    &DecodePolicy::default(),
-                    measured,
-                );
-                times.push(started.elapsed().as_secs_f64() * 1e3);
-                assert!(!losses.is_empty());
-            }
-            let ir = history(bodies, evaluations);
-            let started = Instant::now();
-            let index = crate::index::ModelIndex::build(&ir);
-            crate::index::identities::IdentitySet::contains(&index, "");
-            let index = started.elapsed().as_secs_f64() * 1e3;
-            eprintln!(
-                "bodies {bodies:>3} evaluations {evaluations:>3}: region {:>9.1} ms, whole {:>9.1} \
-                 ms, of which the model index {index:>7.1} ms",
-                times[0], times[1]
-            );
-        }
-    }
 }

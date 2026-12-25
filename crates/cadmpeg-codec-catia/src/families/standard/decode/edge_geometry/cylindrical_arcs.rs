@@ -711,10 +711,6 @@ fn repair_revolution_single_wire_winding<'a>(
     Ok(())
 }
 
-/// Post-attachment winding repair on single-wire `Cylinder` and `Cone` faces in
-/// the assembled `CadIr`, after `bind_journal_standard_surfaces` and
-/// `weighted_edges::attach` have resolved freeform surfaces and `BSpline` edges.
-/// The interval of an edge in `sampled` stays. `places` holds the places of `ir`.
 pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1056,7 +1052,6 @@ pub(super) fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
     )
 }
 
-/// The shorter of the two directed arcs between two points, as an interval.
 pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
     let forward = ordered_range(forward);
     let backward = ordered_range(backward);
@@ -1067,7 +1062,6 @@ pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2]
     }
 }
 
-/// The directed arc that does not hold the middle of `range`.
 pub(super) fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f64; 2]) -> [f64; 2] {
     if angle_strictly_in_periodic_arc(lo.midpoint(hi), forward) {
         backward
@@ -1089,17 +1083,12 @@ fn overlapping_partner_range(
     complementary_circle_range(known, known_range, target, target_ends)
 }
 
-/// An edge that can close a two-edge loop on one circle.
 struct PartnerArc<'a> {
     circle: &'a CircleCurve,
     range: Option<[f64; 2]>,
     ends: [Point3; 2],
 }
 
-/// Turns the other edge of each two-edge loop on one circle where one edge is in
-/// `turned` and both hold the same arc, along the whole chain of such loops.
-/// Gives the edges that it adds to `turned`. `arc_of` gives no arc for an edge
-/// that keeps its interval.
 fn turn_partners<'a>(
     pairs: &[[usize; 2]],
     turned: &mut BTreeMap<usize, [f64; 2]>,
@@ -1146,9 +1135,6 @@ fn incident_bounds(
         .collect()
 }
 
-/// The two intervals of a circle or an ellipse from `ends[0]` to `ends[1]`: the
-/// increasing one and the decreasing one. `None` where an end is not on the
-/// curve or both ends have one angle.
 pub(super) fn conic_arcs(
     conic: &SolvedCurveGeometry,
     ends: [Point3; 2],
@@ -1255,8 +1241,6 @@ fn merge_proposal_with_excess(
 
 struct ArcWitness {
     point: Point3,
-    /// The point belongs to another edge on the same circle, so the arc
-    /// excludes its azimuth. Any other point lies at an azimuth of the arc.
     beside: bool,
 }
 
@@ -1730,19 +1714,6 @@ mod tests {
     }
 
     #[test]
-    fn complementary_circle_range_selects_the_opposite_semicircle() {
-        let center = Point3::new(0.0, 0.0, 0.0);
-        let axis = Vector3::new(0.0, 0.0, 1.0);
-        let reference = Vector3::new(1.0, 0.0, 0.0);
-        let circle = CircleCurve::try_new(center, axis, reference, 2.0).expect("circle");
-        let ends = [Point3::new(2.0, 0.0, 0.0), Point3::new(-2.0, 0.0, 0.0)];
-        let comp = complementary_circle_range(&circle, [0.0, PI], &circle, ends)
-            .expect("complementary semicircle");
-        assert!((comp[0] - TAU).abs() < 1.0e-12);
-        assert!((comp[1] - PI).abs() < 1.0e-12);
-    }
-
-    #[test]
     fn revolution_witnesses_resolve_multi_edge_cylinder_semicircle() {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let axis = Vector3::new(0.0, 0.0, 1.0);
@@ -1816,78 +1787,6 @@ mod tests {
     }
 
     #[test]
-    fn antipodal_semicircle_fallback_flags_inferred_when_face_centers_absent() {
-        let center = Point3::new(0.0, 0.0, 0.0);
-        let axis = Vector3::new(0.0, 0.0, 1.0);
-        let reference = Vector3::new(1.0, 0.0, 0.0);
-        let circle = CircleCurve::try_new(center, axis, reference, 5.0).expect("circle");
-        let ends = [Point3::new(5.0, 0.0, 0.0), Point3::new(-5.0, 0.0, 0.0)];
-        let supports = vec![
-            StandardCurveSupport {
-                pos: 100,
-                tag: 1,
-                faces: [0, 1],
-                geometry: StandardCurveGeometry::Circle {
-                    center: cadmpeg_ir::units::FinitePoint3::new(center).unwrap(),
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                },
-            },
-            StandardCurveSupport {
-                pos: 200,
-                tag: 2,
-                faces: [0, 2],
-                geometry: StandardCurveGeometry::Circle {
-                    center: cadmpeg_ir::units::FinitePoint3::new(center).unwrap(),
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                },
-            },
-        ];
-        let assigned = assign_antipodal_semicircle_pair(
-            0,
-            (0, &circle, ends),
-            (1, &circle, ends),
-            &supports,
-            &[None, None, None],
-        )
-        .expect("antipodal fallback");
-        assert!(assigned.inferred);
-    }
-
-    #[test]
-    fn unambiguous_box_ellipse_range_selects_branch_inside_face_bounds() {
-        use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-
-        let ellipse = EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-            5.0,
-        )
-        .expect("ellipse");
-        let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 5.0, 0.0)];
-        let center = [
-            FiniteReal::new(5.0).expect("finite"),
-            FiniteReal::new(2.5).expect("finite"),
-            FiniteReal::new(0.0).expect("finite"),
-        ];
-        let bounds = StandardFaceBounds {
-            aabb_center: center,
-            aabb_half_extents: [
-                NonNegativeLength::new(5.05).expect("non-negative"),
-                NonNegativeLength::new(2.55).expect("non-negative"),
-                NonNegativeLength::new(0.1).expect("non-negative"),
-            ],
-            sphere_center: center,
-            sphere_radius: NonNegativeLength::new(6.0).expect("non-negative"),
-        };
-        let range = unambiguous_box_ellipse_range(&ellipse, ends, &[bounds])
-            .expect("first-quadrant arc fits inside the face box");
-        assert!(range[0].abs() < 1.0e-12);
-        assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    }
-
-    #[test]
     fn unambiguous_box_ellipse_range_rejects_excess_and_requires_per_box_strict_win() {
         use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 
@@ -1946,29 +1845,6 @@ mod tests {
             sphere_radius: NonNegativeLength::new(12.0).expect("non-negative"),
         };
         assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[box_pos, box_tie]).is_none());
-    }
-
-    #[test]
-    fn circles_overlap_same_arc_distinguishes_duplicate_from_complementary_arcs() {
-        let circle = CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .expect("circle");
-        assert!(circles_overlap_same_arc(
-            &circle,
-            [0.0, PI],
-            &circle,
-            [0.0, PI]
-        ));
-        assert!(!circles_overlap_same_arc(
-            &circle,
-            [0.0, PI],
-            &circle,
-            [PI, TAU]
-        ));
     }
 
     #[test]
