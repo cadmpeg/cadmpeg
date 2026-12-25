@@ -1012,9 +1012,12 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(selection);
                                 *inferred |= !selection_losses.is_empty();
                                 for code in selection_losses {
-                                    losses.push(code.note(format!(
-                                            "{feature_id}: stored profile entries use their participating intervals on the certified cap boundary"
-)));
+                                    let reading = if code == crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed {
+                                        "the certified cap lacks a stored part that closes, which is added, or a stored part cannot be compared with it (DR-4294)"
+                                    } else {
+                                        "stored profile entries use their participating intervals on the certified cap boundary"
+                                    };
+                                    losses.push(code.note(format!("{feature_id}: {reading}")));
                                 }
                                 break 'feature_edit;
                             }

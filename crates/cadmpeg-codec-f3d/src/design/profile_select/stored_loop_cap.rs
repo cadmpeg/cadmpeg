@@ -2,8 +2,9 @@
 //! Resolve a typed curve-loop selection through its certified Extrude transition.
 
 use super::{
-    cap_regions, profile_curve_selection_candidates, EntitySelectionPathResolution,
-    ScopedExtrudeProfileResolution,
+    cap_regions, own_rings, profile_curve_selection_candidates,
+    transition_check::{covers, same_area},
+    EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
@@ -44,9 +45,21 @@ pub(super) fn resolve(
     else {
         return Ok(None);
     };
-    let candidate = certified_regions_bounded_by(source, &curves, scoped, states, sweep)?;
-    if candidate.is_some() {
-        return Ok(candidate);
+    if let Some((certified, mut losses)) =
+        certified_regions_bounded_by(source, &curves, scoped, states, sweep)?
+    {
+        let profile = match with_closed_parts(&certified, group, resolution, source, scoped)? {
+            Parts::Shown => certified,
+            Parts::Unread => {
+                losses.push(F3dLossCode::FeatureProfileTransitionRegionAssumed);
+                certified
+            }
+            Parts::Added(profile) => {
+                losses.push(F3dLossCode::FeatureProfileTransitionRegionAssumed);
+                profile
+            }
+        };
+        return Ok(Some((profile, losses)));
     }
     let mut selections = resolution.profile_curves.iter().filter(|selection| {
         native_stream(&selection.id) == Some(stream)
@@ -79,6 +92,74 @@ pub(super) fn resolve(
         cap_regions::joined::candidate(source, scoped, states, sweep, &named)?
             .map(|profile| (profile, Vec::new())),
     )
+}
+
+enum Parts {
+    Shown,
+    Added(PlanarProfileRef),
+    Unread,
+}
+
+/// Compares the regions that `certified` shows with each stored part that
+/// closes with its stored pieces. A part that they do not cover replaces those
+/// inside it.
+fn with_closed_parts(
+    certified: &PlanarProfileRef,
+    group: &DesignConstructionOperandGroup,
+    path: &EntitySelectionPathResolution<'_>,
+    sketch: &Sketch,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Parts, CodecError> {
+    let PlanarProfileRef::SketchRegions { regions, .. } = certified else {
+        return Ok(Parts::Shown);
+    };
+    let work = scoped.profile_work.with_isolated_flags();
+    let isolated = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..scoped
+    };
+    let closed = own_rings::closed_regions(group, path, sketch, isolated)?;
+    scoped.profile_work.note_skips_of(&work);
+    if work.skipped() {
+        return Ok(Parts::Unread);
+    }
+    let mut regions = regions.as_slice().to_vec();
+    let mut added = false;
+    for part in closed {
+        let mut inside = Vec::new();
+        let mut beside = Vec::new();
+        for region in &regions {
+            match covers(std::slice::from_ref(&part), region, sketch, scoped)? {
+                Some(true) => inside.push(region.clone()),
+                Some(false) => beside.push(region.clone()),
+                None => return Ok(Parts::Unread),
+            }
+        }
+        let shown = if inside.is_empty() {
+            covers(&regions, &part, sketch, scoped)?
+        } else {
+            Some(same_area(
+                &inside,
+                std::slice::from_ref(&part),
+                sketch,
+                scoped,
+            ))
+        };
+        match shown {
+            Some(true) => {}
+            Some(false) => {
+                beside.push(part);
+                regions = beside;
+                added = true;
+            }
+            None => return Ok(Parts::Unread),
+        }
+    }
+    if !added {
+        return Ok(Parts::Shown);
+    }
+    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
+        .map_or(Parts::Unread, Parts::Added))
 }
 
 pub(super) fn resolve_stale(
