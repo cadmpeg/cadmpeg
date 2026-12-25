@@ -128,7 +128,7 @@ fn missing_compound_member_message(snapshot: &CompoundSnapshot<'_>, name: &str) 
     format!(
         "no stream is named exactly {}; {}; run `cadmpeg inspect FILE` for the full list",
         shell_quote(name),
-        suggestions(streams, name, "close stream names", "streams include")
+        suggestions(streams, name, ["close stream names", "streams include"])
     )
 }
 
@@ -139,38 +139,25 @@ fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String 
         "no entry is named exactly {}; {}; run `cadmpeg inspect container FILE` \
          for the full list",
         shell_quote(name),
-        suggestions(entries, name, "close names", "entries include")
+        suggestions(entries, name, ["close names", "entries include"])
     )
 }
 
-/// The member names to suggest for the absent `name`, after their label.
-///
-/// Names that contain the request case-insensitively, or whose final path
-/// component equals it, are suggested first; with no near-miss the first
-/// names are listed instead. Every name is shell-quoted the way the listing
-/// prints it.
+/// The member names to suggest for the absent `name`: those near it and those
+/// whose final path component it is, or all. Every name is shell-quoted the way
+/// the listing prints it.
 fn suggestions<'a>(
     members: impl Iterator<Item = &'a str> + Clone,
     name: &str,
-    close: &str,
-    any: &str,
+    labels: [&str; 2],
 ) -> String {
-    const SHOWN: usize = 10;
-    let lower = name.to_lowercase();
-    let mut label = close;
-    let mut names: Vec<String> = members
-        .clone()
-        .filter(|member| {
-            member.to_lowercase().contains(&lower) || member.rsplit('/').next() == Some(name)
-        })
-        .take(SHOWN)
-        .map(shell_quote)
-        .collect();
-    if names.is_empty() {
-        label = any;
-        names = members.take(SHOWN).map(shell_quote).collect();
-    }
-    format!("{label}: {}", names.join(", "))
+    let is_near = crate::selection::near(name);
+    crate::selection::suggestions(
+        members,
+        |member| is_near(member) || member.rsplit('/').next() == Some(name),
+        shell_quote,
+        labels,
+    )
 }
 
 /// Quotes an entry name so it survives a POSIX shell verbatim.
