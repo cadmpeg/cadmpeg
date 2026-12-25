@@ -41,7 +41,7 @@ const AGREEMENT_PARAMETERS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 struct RecoveryEvaluation<'c> {
     context: &'c DecodeContext<'c>,
-    work: WorkBudget,
+    work: &'c WorkBudget,
     refusal: Cell<Option<ResourceLimit>>,
 }
 
@@ -56,7 +56,7 @@ impl RecoveryEvaluation<'_> {
             return None;
         }
         match finite_or_refusal(
-            EvaluationAdmission::Write(self.context).within_work_slice(&self.work, run),
+            EvaluationAdmission::Write(self.context).within_work_slice(self.work, run),
         ) {
             Ok(value) => value,
             Err(limit) => {
@@ -180,9 +180,10 @@ fn recover_with_workers<'a>(
         });
     }
     let index = ModelIndex::build(ir);
+    let budget = WorkBudget::new(MAX_RECOVERY_WORK);
     let work = RecoveryEvaluation {
         context,
-        work: WorkBudget::new(MAX_RECOVERY_WORK),
+        work: &budget,
         refusal: Cell::new(None),
     };
     let mut uses: HashMap<&str, Vec<&Coedge>, FastBuildHasher> = HashMap::default();
@@ -232,39 +233,28 @@ fn recover_with_workers<'a>(
         };
         Some((sampled, recovery))
     };
-    let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
-        MAX_RECOVERY_WORK,
-        workers,
-    ));
-    let forks = context.fork_each(workers, &candidates, |ctx, &(_, edge)| {
-        let local = RecoveryEvaluation {
-            context: ctx,
-            work: WorkBudget::drawing_from(&pool, MAX_RECOVERY_WORK),
-            refusal: Cell::new(None),
-        };
-        let result = recover(edge, &local);
-        (!local.work.exhausted() && local.refusal.get().is_none())
-            .then(|| (local.work.consumed(), result))
-    });
-    let mut recovered = Vec::new();
-    let mut committed = 0;
-    for (&(ordinal, _), fork) in candidates.iter().zip(forks) {
-        let (cost, _) = &fork.value;
-        if *cost > work.work.remaining() || !context.commit_fork(&fork) {
-            break;
-        }
-        let charged = work.work.charge_by(*cost);
-        debug_assert!(charged);
-        if let (_, Some((sampled, recovery))) = fork.value {
-            recovered.push((ordinal, sampled, recovery));
-        }
-        committed += 1;
-    }
-    for &(ordinal, edge) in &candidates[committed..] {
-        if let Some((sampled, recovery)) = recover(edge, &work) {
-            recovered.push((ordinal, sampled, recovery));
-        }
-    }
+    let committed =
+        context.fork_prefix_with_work(workers, &candidates, &budget, |ctx, budget, &(_, edge)| {
+            let local = RecoveryEvaluation {
+                context: ctx,
+                work: budget,
+                refusal: Cell::new(None),
+            };
+            let result = recover(edge, &local);
+            local.refusal.get().is_none().then_some(result)
+        });
+    let rest = &candidates[committed.len()..];
+    let recovered = candidates
+        .iter()
+        .zip(committed)
+        .chain(
+            rest.iter()
+                .map(|candidate| (candidate, recover(candidate.1, &work))),
+        )
+        .filter_map(|(&(ordinal, _), recovery)| {
+            recovery.map(|(sampled, recovery)| (ordinal, sampled, recovery))
+        })
+        .collect::<Vec<_>>();
     if let Some(limit) = work.refusal.get() {
         return Err(limit);
     }
@@ -760,7 +750,7 @@ fn certified_composition(
     let bound = if segment.is_some() {
         None
     } else {
-        match CompositionBound::new(candidate.geometry, surface, candidate.range, &work.work) {
+        match CompositionBound::new(candidate.geometry, surface, candidate.range, work.work) {
             Some(bound) => Some(bound),
             None if work.work.exhausted() => return Composition::Refused,
             None => return Composition::Unbounded,
@@ -809,7 +799,7 @@ fn certified_composition(
                 let Some(middle) = uv(f64::midpoint(a, b)) else {
                     return Composition::Refused;
                 };
-                bound.chord_bound([parameter(a), parameter(b)], middle, &work.work)
+                bound.chord_bound([parameter(a), parameter(b)], middle, work.work)
             }
             (None, Some((line, nurbs))) => {
                 let origin = line.origin().as_raw();
@@ -826,7 +816,7 @@ fn certified_composition(
                     nurbs,
                     [at(a), at(b)],
                     [first, last],
-                    &work.work,
+                    work.work,
                 )
                 .ok()
                 .flatten()

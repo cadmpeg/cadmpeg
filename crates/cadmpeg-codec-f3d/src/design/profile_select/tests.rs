@@ -36,6 +36,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{HashMap, HashSet};
 
+use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
+
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
@@ -44,14 +46,12 @@ mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod only_profile;
-mod resolution_rules;
+pub(super) mod resolution_rules;
 mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
 mod unnamed_split;
 mod unprofiled_curves;
-
-use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(

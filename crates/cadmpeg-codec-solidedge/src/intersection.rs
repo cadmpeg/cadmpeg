@@ -379,7 +379,7 @@ fn section(
 #[cfg(test)]
 mod tests {
     use super::{planar_poles, plane_support, section, solve_supports};
-    use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface};
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -388,15 +388,7 @@ mod tests {
     const EPS_SECTION_LOCATION: f64 = 1.0e-12;
 
     fn cylinder() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("cylinder"),
-        )
+        cadmpeg_test_support::model::z_cylinder(2.0)
     }
 
     #[test]

@@ -915,3 +915,149 @@ fn an_envelope_replay_with_two_qualifying_prototypes_stays_native() {
     assert_eq!(refused.len(), 1);
     assert!(refused[0].contains("has 2 qualifying first-instance prototypes"));
 }
+
+#[test]
+fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mismatch() {
+    use cadmpeg_ir::geometry::{analytic::ConeSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            0.0,
+            1.0,
+            std::f64::consts::FRAC_PI_4,
+        )
+        .expect("apex cone"),
+    ));
+    let plane = SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let circle = cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 3.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                3.0,
+            )
+            .expect("circle on cone at z=3"),
+        ),
+    );
+    let surfaces = vec![
+        cadmpeg_ir::geometry::Surface {
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#11"),
+            geometry: cone,
+            source_object: None,
+        },
+        cadmpeg_ir::geometry::Surface {
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#12"),
+            geometry: plane,
+            source_object: None,
+        },
+    ];
+    let make_scan = |class, samples: Vec<[[f64; 2]; 2]>| {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.features.rows.push(crate::feature::rows::FeatureRow {
+            feature_id: 50,
+            root_schema_class: Some(class),
+            stream_offset: 0,
+            body: vec![0; 2].try_into().expect("row body"),
+            body_offset: 0,
+            offset: 0,
+        });
+        scan.surfaces
+            .rows
+            .push(surface_row(11, crate::surface::SurfaceKind::Cone, 50, 0));
+        scan.surfaces
+            .rows
+            .push(surface_row(12, crate::surface::SurfaceKind::Plane, 50, 0));
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                id: 19,
+                type_byte: 0,
+                feature_id: 50,
+                directions: [0x01, 0xf6],
+                faces: [std::num::NonZeroU32::new(11), std::num::NonZeroU32::new(12)],
+                next_edges: [19, 19],
+                offset: 0,
+            });
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 19,
+                faces: [11, 12],
+                samples,
+                offset: 0,
+            });
+        scan
+    };
+    let good_samples = vec![
+        [[0.0, 3.0], [3.0, 0.0]],
+        [[std::f64::consts::FRAC_PI_2, 3.0], [0.0, 3.0]],
+        [[std::f64::consts::PI, 3.0], [-3.0, 0.0]],
+    ];
+    let hole_scan = make_scan(
+        crate::feature::schema::SchemaClass::Hole,
+        good_samples.clone(),
+    );
+    let endpoints = [[3.0, 0.0, 3.0], [-3.0, 0.0, 3.0]];
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    crate::decode::with_service_context(|ctx| {
+        let mut admitted_circle = circle.clone();
+        let admitted = super::sampled_hole_circle_range(
+            ctx,
+            &hole_scan,
+            &mut admitted_circle,
+            (19, [11, 12]),
+            &surfaces,
+            endpoints,
+            &carriers,
+        )?;
+        match admitted {
+            super::SampledCircleRange::Admitted(range) => {
+                assert!((range[0] - 0.0).abs() < 1.0e-12);
+                assert!((range[1] - std::f64::consts::PI).abs() < 1.0e-12);
+            }
+            _ => panic!("expected matching hole cone circle interval to be admitted"),
+        }
+
+        let mut mismatched = good_samples.clone();
+        mismatched[1][1] = [0.0, 4.0];
+        let bad_scan = make_scan(crate::feature::schema::SchemaClass::Hole, mismatched);
+        let mut bad_circle = circle.clone();
+        let refused = super::sampled_hole_circle_range(
+            ctx,
+            &bad_scan,
+            &mut bad_circle,
+            (19, [11, 12]),
+            &surfaces,
+            endpoints,
+            &carriers,
+        )?;
+        assert!(matches!(refused, super::SampledCircleRange::Refused(_)));
+
+        let protrusion_scan = make_scan(
+            crate::feature::schema::SchemaClass::Protrusion,
+            good_samples,
+        );
+        let mut unrelated_circle = circle.clone();
+        let unrelated = super::sampled_hole_circle_range(
+            ctx,
+            &protrusion_scan,
+            &mut unrelated_circle,
+            (19, [11, 12]),
+            &surfaces,
+            endpoints,
+            &carriers,
+        )?;
+        assert!(matches!(unrelated, super::SampledCircleRange::Unrelated));
+        Ok::<(), cadmpeg_core::CodecError>(())
+    })
+    .expect("hole cone circle range evaluation");
+}

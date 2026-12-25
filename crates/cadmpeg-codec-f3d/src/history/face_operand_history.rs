@@ -900,6 +900,11 @@ impl FaceOperandPlan<'_> {
                 }
                 drop_unmoved_face(operand, &transition, &mut caches.topology_queries);
                 bind_offset_face_motion(operand, &transition, self.operand_groups);
+                if let Some(loss) =
+                    super::full_round_center::bind_full_round_center(operand, &transition)
+                {
+                    batch.withdrawals.losses.push(loss);
+                }
             }
         }
     }

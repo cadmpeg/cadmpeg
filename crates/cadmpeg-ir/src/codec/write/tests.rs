@@ -347,6 +347,48 @@ fn a_dialect_free_encoder_refuses_an_explicit_target() {
     assert!(refusal.available().is_empty());
 }
 
+pub(super) struct CadirBackend<const PER_FILE: bool, F>(F);
+
+pub(super) fn cadir_backend<const PER_FILE: bool, F>(f: F) -> CadirBackend<PER_FILE, F>
+where
+    F: Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+{
+    CadirBackend(f)
+}
+
+impl<const PER_FILE: bool, F> EncoderBackend for CadirBackend<PER_FILE, F>
+where
+    F: Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+{
+    const FORMAT: FormatId = crate::format_id!("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const DEFINITION_PER_FILE: bool = PER_FILE;
+    type Target = DialectFree;
+    const TARGET: DialectFree = DialectFree;
+
+    fn plan_resolved(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _: crate::native::NativeToken,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
+        (self.0)(ctx, input)
+    }
+}
+
+pub(super) fn synthesized_body(ir: &CadIr) -> ExportBody {
+    ExportBody::synthesized(
+        Vec::new(),
+        ir,
+        ArenaCoverage::Complete,
+        NativeDispositions::written(),
+    )
+}
+
 struct CatalogEncoder;
 
 impl EncoderBackend for CatalogEncoder {
@@ -365,12 +407,7 @@ impl EncoderBackend for CatalogEncoder {
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        let mut body = ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        );
+        let mut body = synthesized_body(input.ir);
         body.notes
             .push(format!("resolved {}", target.target_id().as_str()));
         body.write_path = WritePath::Synthesized {
@@ -1041,37 +1078,24 @@ fn cadir_encoder_writes_a_name_past_the_document_bound_by_its_native_name() {
     assert_eq!(written.geometry.faces.len(), ir.geometry.faces.len());
 }
 
-struct LossyEncoder(Vec<crate::report::loss::LossNote>);
-
-impl EncoderBackend for LossyEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        let mut body = ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        );
-        body.losses.clone_from(&self.0);
+fn lossy_encoder(
+    losses: Vec<crate::report::loss::LossNote>,
+) -> CadirBackend<
+    false,
+    impl Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+> {
+    cadir_backend(move |_, input| {
+        let mut body = synthesized_body(input.ir);
+        body.losses.clone_from(&losses);
         Ok(body)
-    }
+    })
 }
 
-fn empty_output() -> LossyEncoder {
-    LossyEncoder(vec![super::output_empty("the test output holds nothing")])
+fn empty_output() -> CadirBackend<
+    false,
+    impl Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+> {
+    lossy_encoder(vec![super::output_empty("the test output holds nothing")])
 }
 
 fn refused_write(error: EncodeError) -> super::StrictWriteRejection {
@@ -1127,7 +1151,7 @@ fn a_pinned_strictness_refuses_a_loss_that_reaches_its_strict_floor() {
     )
     .with_strict_floor(Some(crate::report::Severity::Warning))
     .into();
-    let encoder = LossyEncoder(vec![crate::report::loss::LossNote::new(
+    let encoder = lossy_encoder(vec![crate::report::loss::LossNote::new(
         kind.clone(),
         "synthetic reject floor",
     )]);
@@ -1146,7 +1170,7 @@ fn a_pinned_strictness_refuses_a_loss_that_reaches_its_strict_floor() {
         crate::report::loss::LossTaxonomy::ParametricRecordOmitted,
     );
     assert_eq!(unpinned.strict_floor(), None);
-    LossyEncoder(vec![crate::report::loss::LossNote::new(
+    lossy_encoder(vec![crate::report::loss::LossNote::new(
         unpinned,
         "a loss with no strict floor",
     )])
@@ -1161,7 +1185,7 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
         finding(None, "warning", Severity::Warning),
         finding(None, "error", Severity::Error),
     ]);
-    let plan = LossyEncoder(Vec::new())
+    let plan = lossy_encoder(Vec::new())
         .plan(EncodeInput::new(&ir, None).with_validation(&validation))
         .unwrap();
     let charged = plan
@@ -1174,7 +1198,7 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
 
     let refusing = Strictness::default().with_code("export:record.invalid");
     let rejection = refused_write(
-        LossyEncoder(Vec::new())
+        lossy_encoder(Vec::new())
             .plan(
                 EncodeInput::new(&ir, None)
                     .with_validation(&validation)
@@ -1185,34 +1209,6 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
     assert!(rejection.loss().message.contains("error"));
 }
 
-struct NestingEncoder;
-
-impl EncoderBackend for NestingEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        ctx: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        let _level = ctx.enter_nested("test nesting")?;
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        ))
-    }
-}
-
 /// The depth ceiling bounds one part of a decode, but a write gives up no
 /// part: its refusal has session scope (§2.5).
 #[test]
@@ -1220,8 +1216,12 @@ fn a_write_refusal_has_session_scope() {
     let ir = CadIr::empty();
     let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
     limits.max_recursion_depth = 0;
+    let nesting = cadir_backend::<false, _>(|ctx, input| {
+        let _level = ctx.enter_nested("test nesting")?;
+        Ok(synthesized_body(input.ir))
+    });
     let Err(EncodeError::ResourceLimit(limit)) =
-        NestingEncoder.plan(EncodeInput::new(&ir, None).with_limits(limits))
+        nesting.plan(EncodeInput::new(&ir, None).with_limits(limits))
     else {
         panic!("the depth ceiling refuses the write");
     };
@@ -1253,12 +1253,7 @@ impl EncoderBackend for ReusingEncoder {
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        let mut body = ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        );
+        let mut body = synthesized_body(input.ir);
         if self.patch {
             body.write_path = WritePath::Patched {
                 consumption: PatchConsumption::Replayed,
@@ -1333,12 +1328,7 @@ impl EncoderBackend for ReusingCatalogEncoder {
         input: EncodeInput<'_>,
         _: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        ))
+        Ok(synthesized_body(input.ir))
     }
 }
 
@@ -1359,34 +1349,14 @@ fn a_synthesis_that_displaces_the_source_dialect_records_the_displacement() {
     );
 }
 
-struct ScratchFailureEncoder;
-
-impl EncoderBackend for ScratchFailureEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        _: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        Err(CodecError::Io(std::io::Error::other("scratch file")))
-    }
-}
-
 #[test]
 fn an_io_failure_before_the_destination_is_written_is_no_destination_io() {
     let ir = CadIr::empty();
-    let error = ScratchFailureEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .unwrap_err();
+    let error = cadir_backend::<false, _>(|_, _| {
+        Err(CodecError::Io(std::io::Error::other("scratch file")))
+    })
+    .plan(EncodeInput::new(&ir, None))
+    .unwrap_err();
     assert!(!matches!(error, EncodeError::Io(_)), "got {error:?}");
 }
 

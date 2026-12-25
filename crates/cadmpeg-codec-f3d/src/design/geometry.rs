@@ -4059,15 +4059,8 @@ fn sketch_arrangement_faces_with_nodes(
         {
             continue;
         }
-        if !certified_pieces_separated(&edge_pieces[left_index], &edge_pieces[right_index])
-            && !arrangement_edges_meet_only_at_nodes(
-                left,
-                right,
-                &entity_map,
-                nodes,
-                &[],
-                tolerance,
-            )
+        if !arrangement_edges_meet_only_at_nodes(left, right, &entity_map, nodes, &[], tolerance)
+            && !certified_pieces_separated(&edge_pieces[left_index], &edge_pieces[right_index])
         {
             return Ok(None);
         }

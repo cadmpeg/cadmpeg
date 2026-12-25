@@ -187,8 +187,10 @@ fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<
 
 pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
-    let sets = match full_round(source) {
-        Some(set) => vec![set],
+    let sets = match listed_full_rounds(stored, source)
+        .or_else(|| full_round(source).map(|set| vec![set]))
+    {
+        Some(sets) => sets,
         None => {
             let rounds = treatment_sets::rounds(stored, source);
             assume_weights(&rounds, source);
@@ -264,6 +266,49 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
     if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
         source.unstated("a tangency weight");
     }
+}
+
+/// The full rounds that the prefix of the scope lists, in list order.
+fn listed_full_rounds(
+    stored: &DesignFilletScope,
+    source: &mut Source<'_>,
+) -> Option<Vec<FilletSet>> {
+    let list = stored.full_rounds.as_ref()?;
+    let scope = source.scope;
+    if scope
+        .reference_members()
+        .values()
+        .any(|record| source.read.scalar_owner(scope, *record).is_some())
+    {
+        source.unstated("a parameter of a full round");
+    }
+    let unlisted = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| list.round(group.record_index).is_none())
+        .count();
+    if unlisted > 0 {
+        source.assume(
+            F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed,
+            format_args!(
+                "{unlisted} groups of the reference table are superseded picks: the full-round list does not name them"
+            ),
+        );
+    }
+    Some(
+        list.rounds
+            .iter()
+            .map(|round| {
+                let group = source.read.group_at(source.scope, round.group_record_index);
+                FilletSet::FullRound {
+                    first: RoundSide::Automatic {},
+                    center: source.members(group, "the center face"),
+                    second: RoundSide::Automatic {},
+                }
+            })
+            .collect(),
+    )
 }
 
 fn full_round(source: &mut Source<'_>) -> Option<FilletSet> {

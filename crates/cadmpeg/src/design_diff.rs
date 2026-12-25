@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::expr::format_unit;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Unit, ValueKind};
@@ -328,15 +329,8 @@ impl DesignDiff {
     }
 }
 
-fn shown(names: &[String]) -> String {
-    const SHOWN: usize = 10;
-    let mut text: Vec<&str> = names.iter().take(SHOWN).map(String::as_str).collect();
-    let more = names.get(SHOWN..).map_or(0, <[String]>::len);
-    let tail = format!("and {more} more");
-    if more > 0 {
-        text.push(&tail);
-    }
-    text.join(", ")
+fn shown(names: &[String]) -> NamedCount {
+    NamedCount::showing(crate::selection::SHOWN).with(names)
 }
 
 fn write_parameter_rows(out: &mut impl Write, report: &DesignReport) -> io::Result<()> {

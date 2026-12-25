@@ -46,6 +46,33 @@ Parsed by:
 | 24 | 32 | `fill_00` | `bytes[32]` | little | spec | 0x18..0x37 fill_00 = 00 * 32 |
 | 56 | 8 | `hdr_flags` | `bytes[8]` | little | spec | 0x38..0x3F hdr_flags = 8 raw bytes (not constant) |
 
+## `preview_stream_prefix`
+
+Spec §3.3 · layout: byte offsets · size: 4 B
+
+Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reserved` | `bytes[4]` | little | spec | four-byte zero prefix (`00 00 00 00`) · value `[0, 0, 0, 0]` |
+
+## `property_sets_header`
+
+Spec §3.3 · layout: byte offsets · size: 7 B
+
+Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/property_sets.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `byte_order` | `bytes[3]` | little | spec | a three-byte byte-order marker (`01 01 00` for little-endian or `00 00 01` for big-endian) |
+| 3 | 4 | `set_count` | `u32` | unstated | spec | Byte order is selected by `byte_order`: `01 01 00` is little-endian and `00 00 01` is big-endian. |
+
 ## `container_declaration_header`
 
 Spec §3.1 · layout: byte offsets · size: 40 B
@@ -2257,6 +2284,21 @@ Parsed by:
 | 0 | 2 | `marker` | `bytes[2]` | little | spec | definition := 7C 06 <definition_len:u32le> · value `[124, 6]` |
 | 2 | 4 | `definition_len` | `u32` | little | spec | definition := 7C 06 <definition_len:u32le> |
 
+## `compact_definition_prefix_header`
+
+Spec §7.3.2 · layout: byte offsets · size: 2 B
+
+First two bytes of a compact `7C06` definition prefix before the class and second field tokens.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/tokens.rs`
+- `crates/cadmpeg-codec-catia/src/native/entity_record.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | \| `lead` \| 0 \| a value below `20` \| |
+| 1 | 1 | `flags` | `u8` | little | spec | bit `04` marks a record that waits for an update |
+
 ## `entity_value_7c07_header`
 
 Spec §7.3 · layout: byte offsets · size: 6 B
@@ -2679,20 +2721,6 @@ Parsed by:
 | 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 e8 1d` stores origin XYZ · value `[8, 232, 29]` |
 | 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
 
-## `constraint_type_name`
-
-Spec §3.7.7 · layout: byte offsets · size: 18 B
-
-The record is the name of a stored identity (section 7.3.4).
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/product/constraints.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 16 | `prefix` | `bytes[16]` | little | spec | \| `+0` \| `02 10 80 94 19 D2 00 00 42 8A 37 80 BB 56 00 04` \| type prefix \| · value `[2, 16, 128, 148, 25, 210, 0, 0, 66, 138, 55, 128, 187, 86, 0, 4]` |
-| 16 | 2 | `type` | `bytes[2]` | little | spec | \| `+16` \| 2 bytes \| constraint type \| |
-
 ## `connector_proxy_point`
 
 Spec §3.7.8 · layout: byte offsets · size: 38 B
@@ -2746,20 +2774,6 @@ Parsed by:
 | 21 | 4 | `proxy` | `u32` | little | spec | \| `+21` \| `u32le` \| entity identity of the proxy \| |
 | 25 | 1 | `cell_list` | `bytes[1]` | little | spec | \| `+25` \| `01` \| opening of the cell list \| · value `[1]` |
 
-## `sketch_constraint_type_name`
-
-Spec §7.3 · layout: byte offsets · size: 18 B
-
-The record is the name of a stored identity (section 7.3.4).
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/sketch/constraints.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 14 | `prefix` | `bytes[14]` | little | spec | \| `+0` \| `02 10 09 DC 64 11 00 00 01 1E 35 DC 47 A9` \| type prefix \| · value `[2, 16, 9, 220, 100, 17, 0, 0, 1, 30, 53, 220, 71, 169]` |
-| 14 | 4 | `number` | `u32` | big | spec | \| `+14` \| `u32be` \| number of the constraint type plus three \| |
-
 ## `stored_identity_header`
 
 Spec §7.3.4 · layout: byte offsets · size: 24 B
@@ -2787,6 +2801,21 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 12 | `opening` | `bytes[12]` | little | spec | \| `+0` \| `0C`, ten zero bytes, and `04` \| opening \| · value `[12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]` |
 | 12 | 4 | `time` | `u32` | little | spec | \| `+12` \| `u32le` \| time of the document, in seconds since 1970-01-01 \| |
+
+## `stored_identity_prefixed_name`
+
+Spec §7.3.4 · layout: byte offsets · size: 18 B
+
+The record is the name of a stored identity (section 7.3.4).
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/stored_identity.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `opening` | `bytes[2]` | big | spec | \| `+0` \| `02 10` \| opening \| · value `[2, 16]` |
+| 2 | 12 | `prefix` | `bytes[12]` | big | spec | \| `+2` \| 12 bytes \| prefix of the number sequence \| |
+| 14 | 4 | `number` | `u32` | big | spec | \| `+14` \| `u32be` \| number \| |
 
 ## `naming_report_row`
 

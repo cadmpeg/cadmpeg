@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -22,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
-use super::super::typed::{listed, profile_unchecked, sketch_empty};
+use super::super::typed::{profile_unchecked, sketch_empty};
 use super::offset_witness;
 use super::picks::{coincident, named, text};
 use super::sizes::{Value, ANGLE, LENGTH};
@@ -72,7 +73,7 @@ impl Losses {
                 notes.push(code.note(format!(
                     "{} extrudes retain their {what}: {}",
                     features.len(),
-                    listed(features.iter().map(|id| id.as_str().to_owned()))
+                    NamedCount::of(features)
                 )));
             }
         };
@@ -92,7 +93,7 @@ impl Losses {
                 "{} extrudes store a blind second direction and no dimension of it, and are read \
                  as starting on their start plane: {}",
                 self.second_depth.len(),
-                listed(self.second_depth.iter().map(|id| id.as_str().to_owned()))
+                NamedCount::of(&self.second_depth)
             )),
             );
         }
@@ -103,11 +104,7 @@ impl Losses {
                  their reversal flag; the travel outranks the flag and the solid outranks the \
                  travel: {}",
                     self.travel_flag_differs.len(),
-                    listed(
-                        self.travel_flag_differs
-                            .iter()
-                            .map(|id| id.as_str().to_owned())
-                    ),
+                    NamedCount::of(&self.travel_flag_differs),
                 )),
             );
         }
@@ -115,7 +112,7 @@ impl Losses {
             notes.push(SldprtLossCode::DesignExtrudeTerminationUnread.note(format!(
                 "{} extrudes have no resolved end condition or terminating operand: {}",
                 self.termination_unread.len(),
-                listed(self.termination_unread.iter().map(|id| id.as_str().to_owned()))
+                NamedCount::of(&self.termination_unread)
             )));
         }
         if !self.assumed.is_empty() {
@@ -123,7 +120,7 @@ impl Losses {
                 "{} extrudes bind their blind depth to their record's only dimension, which is \
                  named neither Depth nor D1: {}",
                 self.assumed.len(),
-                listed(self.assumed.iter().map(|(feature, parameter)| {
+                NamedCount::of(self.assumed.iter().map(|(feature, parameter)| {
                     format!("{} ({})", feature.as_str(), parameter.as_str())
                 })),
             )));
@@ -152,7 +149,7 @@ impl Losses {
                  side: {}. Assumed: they travel along the vector of the reference, or against it \
                  where their reversal word is 1.",
                     self.direction_side.len(),
-                    listed(self.direction_side.iter().map(|id| id.as_str().to_owned())),
+                    NamedCount::of(&self.direction_side),
                 )),
             );
         }
@@ -162,7 +159,7 @@ impl Losses {
                  along the profile normal: {}. Their origins state that length as the offset \
                  along the direction.",
                 self.start_normal.len(),
-                listed(self.start_normal.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.start_normal),
             )));
         }
         if !self.reversal_assumed.is_empty() {
@@ -171,7 +168,7 @@ impl Losses {
                  records state alone, as the solid neither holds nor contradicts that travel: \
                  {}. Assumed: the flag gives the side of the first direction.",
                 self.reversal_assumed.len(),
-                listed(self.reversal_assumed.iter().cloned()),
+                NamedCount::of(self.reversal_assumed.iter().cloned()),
             )));
         }
         if !self.operation_assumed.is_empty() {
@@ -179,7 +176,7 @@ impl Losses {
                 "{} extrudes subtract on form code 1 or 5 of their moICE_c object, which \
                  objects that add material can also store: {}",
                 self.operation_assumed.len(),
-                listed(self.operation_assumed.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.operation_assumed),
             )));
         }
         if !self.thin_cuts.is_empty() {
@@ -187,7 +184,7 @@ impl Losses {
                 "{} extrudes of the class of a thin cut write no operation, or that of a join: \
                  {}. Assumed: they subtract, as their class says.",
                 self.thin_cuts.len(),
-                listed(self.thin_cuts.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.thin_cuts),
             )));
         }
         if !self.start_assumed.is_empty() {
@@ -195,7 +192,7 @@ impl Losses {
                 "{} extrudes start on their profile plane, which no start object of their \
                  feature-input object states: {}",
                 self.start_assumed.len(),
-                listed(self.start_assumed.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.start_assumed),
             )));
         }
         if !self.cut_assumed.is_empty() {
@@ -204,7 +201,7 @@ impl Losses {
                  Boolean operation by no type token or trailer: {}. Assumed: they subtract, \
                  as most moICE_c form codes that state an operation do.",
                 self.cut_assumed.len(),
-                listed(self.cut_assumed.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.cut_assumed),
             )));
         }
         let (empty, unchecked): (Vec<_>, Vec<_>) = self

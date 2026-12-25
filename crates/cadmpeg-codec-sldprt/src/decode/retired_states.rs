@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
@@ -36,7 +37,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::states::{remove_records, topology_ids, unstated_records};
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 fn annotate_state_records(ir: &CadIr, annotations: &mut Annotations) {
     for evaluation in &ir.design.evaluations {
@@ -139,7 +140,7 @@ pub(super) fn drop_unstated(
     let mut named = NamedCount::default();
     for (body, owner) in &leaving {
         if let Owner::Partition(partition) = owner {
-            named.push(&format!("{} (Config-{partition}-Partition)", body.as_str()));
+            named.push(format!("{} (Config-{partition}-Partition)", body.as_str()));
         }
     }
     if !named.is_empty() {

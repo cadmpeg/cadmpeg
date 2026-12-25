@@ -51,3 +51,24 @@ fn bytes_after_the_last_block_are_counted_and_the_payload_is_kept() {
     assert_eq!(frame.payload.window(), b"abc");
     assert_eq!(frame.trailing, 4);
 }
+
+#[test]
+fn legacy_block_frame_stops_cleanly_at_block_boundary_before_declared_length() {
+    use crate::test_support::framed_with;
+    let data = pattern(0x10000);
+    let stream = framed_with(&data, super::LEGACY_BLOCK_SIZE, 0x3_0000);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&stream, &arena, &policy).unwrap();
+    let frame = payload(&ctx, root).unwrap();
+    assert_eq!(frame.block_size, super::LEGACY_BLOCK_SIZE);
+    assert_eq!(frame.payload.window(), data.as_slice());
+    assert_eq!(frame.trailing, 0);
+}
+
+#[test]
+fn modern_block_frame_rejects_missing_blocks() {
+    use crate::test_support::framed_with;
+    let stream = framed_with(b"abc", BLOCK_SIZE, u64::from(BLOCK_SIZE) * 2);
+    assert!(read(&stream).is_err());
+}
