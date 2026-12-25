@@ -1417,14 +1417,6 @@ pub(crate) mod consolidated_vertex_wide_roster {
     pub(crate) const TERMINAL_VALUE: u8 = 0;
 }
 
-/// Byte offsets for the `sheet_plane_implicit_v_payload` record.
-///
-/// Spec §6.4. Record length 74 B.
-pub(crate) mod sheet_plane_implicit_v_payload {
-    /// Record length in bytes. Spec §6.4.
-    pub(crate) const LEN: usize = 74;
-}
-
 /// Byte offsets for the `sheet_plane_explicit_v_a0_payload` record.
 ///
 /// Spec §6.4. Record length 82 B.

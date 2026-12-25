@@ -31,7 +31,7 @@ use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
 use crate::edge_sections::first_by_id;
 use crate::edge_sections::support::Support;
-use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL_RADIUS;
+use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::{identity_statement, CatiaLossCode};
 
 /// Intervals between the points of an edge that bound the used domain.
@@ -537,7 +537,7 @@ fn is_variable_radius(definition: &ProceduralSurfaceDefinition) -> bool {
     let base = first.site.first_limit.distance(first.site.center.get());
     jet.stations().iter().any(|station| {
         let radius = station.site.first_limit.distance(station.site.center.get());
-        (radius - base).abs() > EPS_OWNED_ROLLING_BALL_RADIUS * radius.abs().max(base.abs())
+        (radius - base).abs() > EPS_OWNED_ROLLING_BALL * radius.abs().max(base.abs())
     })
 }
 
