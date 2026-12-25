@@ -29,6 +29,7 @@ use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::history_records::AsmHistory;
+use crate::loss::named_records::NamedRecords;
 use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::{
@@ -441,7 +442,8 @@ fn decode_asm_history(
 struct Histories {
     decoded: Vec<AsmHistory>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    unbound: usize,
+    /// The BREP streams whose history binding exceeded its work cap.
+    unbound: NamedRecords,
 }
 
 #[derive(Clone, Copy)]
@@ -469,7 +471,9 @@ impl Histories {
             }
             self.decoded.push(history);
         }
-        self.unbound += usize::from(budget.work.exhausted());
+        if budget.work.exhausted() {
+            self.unbound.push(&brep.name);
+        }
         Ok(())
     }
 
@@ -500,6 +504,18 @@ impl Histories {
         }
         Ok(())
     }
+}
+
+/// The loss of the BREP streams whose history binding exceeded its work cap.
+fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
+    (!streams.is_empty()).then(|| {
+        F3dLossCode::HistoryBindingWorkExceeded.note_records(
+            streams,
+            &format!(
+                "ASM history stream(s) keep their bulletin boards and history records without historical topology because binding exceeded the local work cap MAX_HISTORY_BINDING_WORK ({MAX_HISTORY_BINDING_WORK} decoded history records)."
+            ),
+        )
+    })
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
@@ -586,7 +602,7 @@ fn decode_histories(
                     &snapshots,
                 );
                 result.ok()?;
-                if run.unbound != 0
+                if !run.unbound.is_empty()
                     || run
                         .decoded
                         .iter()
@@ -626,7 +642,10 @@ fn decode_histories(
 
 #[cfg(test)]
 mod tests {
-    use super::{container, decode_histories, Histories, HistoryBudget, MAX_HISTORY_BINDING_WORK};
+    use super::{
+        container, decode_histories, unbound_histories_loss, Histories, HistoryBudget,
+        MAX_HISTORY_BINDING_WORK,
+    };
     use crate::test_support::{
         body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
         with_decode_context, zip_fixture::with_scan,
@@ -705,7 +724,18 @@ mod tests {
                 ..full
             };
             let short = read(1, short_work);
-            assert_eq!(short.1, 1);
+            assert_eq!(short.1.count(), 1);
+            let loss = unbound_histories_loss(&short.1).expect("one unbound history");
+            assert_eq!(
+                loss.code,
+                crate::loss::F3dLossCode::HistoryBindingWorkExceeded.kind()
+            );
+            assert!(
+                loss.message.starts_with("1 ") && loss.message.contains("BREP.third.smbh"),
+                "{}",
+                loss.message
+            );
+            assert!(unbound_histories_loss(&serial.1).is_none());
             let short_bytes = HistoryBudget {
                 retained: exact.retained - 1,
                 ..full
@@ -717,7 +747,7 @@ mod tests {
             assert!(at_limit.0[1].binding_budget_exceeded);
             let no_work = HistoryBudget { work: 0, ..full };
             let limited = read(1, no_work);
-            assert_eq!(limited.1, 3);
+            assert_eq!(limited.1.count(), 3);
             let no_bytes = HistoryBudget {
                 retained: 0,
                 ..full
@@ -941,15 +971,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     };
     let mut given_up = given_up_res?;
     given_up.extend(history_given_up);
-    if unbound_histories != 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::HistoryBindingWorkExceeded,
-            format_args!(
-                "{unbound_histories} ASM history stream(s) keep their bulletin boards and history records without historical topology because binding exceeded the local work cap MAX_HISTORY_BINDING_WORK ({MAX_HISTORY_BINDING_WORK} decoded history records)."
-            ),
-        );
-    }
+    losses.extend(unbound_histories_loss(&unbound_histories));
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
@@ -1173,8 +1195,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let tails_res = crate::design::decode::body_reference_tails::decode(ctx, scan);
         let forms_res = (|| -> Result<_, CodecError> {
             let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
-            let mut form_cages = std::collections::HashMap::new();
-            let mut form_evidence = std::collections::HashMap::new();
+            let mut form_cages = crate::history_records::fast_map::FastMap::default();
+            let mut form_evidence = crate::history_records::fast_map::FastMap::default();
             let mut form_losses = Vec::new();
             for scope in scopes {
                 if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Form
@@ -1388,22 +1410,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &prereqs.design_parameter_owners,
         ),
     );
+    let untyped_tails = tails.untyped_loss();
     design.design_body_reference_tails = tails.records;
     given_up.extend(crate::design::decode::record::give_up_frames(
         ctx,
         scan,
         tails.given_up,
     )?);
-    if tails.unparsed != 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::BodyReferenceTailUntyped,
-            format_args!(
-                "{} whole-body reference tail(s) remain source-only because no complete standard reference-run frame was admitted.",
-                tails.unparsed
-            ),
-        );
-    }
+    losses.extend(untyped_tails);
 
     let indices = crate::design::decode::sheet_metal_settings::linked_record_indices(
         &design.design_sheet_metal_settings,
@@ -1685,43 +1699,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let mut bound_profiles = HashMap::new();
-    let mut bound_loft_sections = HashMap::new();
-    for bound in [
-        crate::design::profile_select::bind_loft_and_revolve_sketch_selections(
-            ctx,
-            &profile_work,
-            scan,
+    let bound = crate::design::profile_select::bind_sketch_selections_parallel(
+        ctx,
+        &profile_work,
+        scan,
+        (
             &mut design.design_construction_operand_groups,
             &design.design_record_headers,
-            &sketch_resolution,
-            (&design.design_parameter_scopes, &mut revolutions),
-        )?,
-        crate::design::profile_select::bind_face_source_profiles(
-            ctx,
-            &profile_work,
             &design.design_face_source_groups,
-            &sketch_resolution,
-        )?,
-        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
-            ctx,
-            &profile_work,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &sketch_resolution,
-        )?,
-        crate::design::profile_select::bind_sweep_sketch_profiles(
-            ctx,
-            &profile_work,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &sketch_resolution,
-        )?,
-    ] {
-        losses.extend(bound.losses);
-        bound_profiles.extend(bound.profiles);
-        bound_loft_sections.extend(bound.loft_sections);
-    }
+        ),
+        &sketch_resolution,
+        (&design.design_parameter_scopes, &mut revolutions),
+    )?;
+    losses.extend(bound.losses);
+    let bound_profiles = bound.profiles;
+    let bound_loft_sections = bound.loft_sections;
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
         &design.design_construction_operand_groups,
@@ -2055,15 +2047,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let mut sources = mesh_records
         .sources
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let mut tessellations = mesh_records
         .tessellations
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let mut operations = mesh_records
         .operations
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
         scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
@@ -2688,7 +2680,8 @@ fn extend_related_design_records(
         crate::design::decode::operands::face_operand_frames::construction_operand_group_is_retained(
             scope,
             identified_groups.contains(&(stream, group.record_index))
-                || identity_member_groups.contains(&(stream, group.record_index)),
+                || identity_member_groups.contains(&(stream, group.record_index))
+                || scope.is_some_and(|scope| scope.full_rounds().is_some()),
         )
     });
     design.design_fillet_radius_groups =
@@ -3225,7 +3218,7 @@ fn extend_related_design_records(
     profile_losses.extend(placement_losses);
     post_swept.sketch_derivations?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
-    let mut stream_lengths = std::collections::HashMap::new();
+    let mut stream_lengths = crate::history_records::fast_map::FastMap::default();
     for entry in scan
         .entries
         .iter()

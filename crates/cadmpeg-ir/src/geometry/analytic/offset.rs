@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact offsets of analytic surfaces.
+//! Exact offsets of analytic surfaces, and the distance between two of them.
 
 use super::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
+use crate::math::Vector3;
 use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength};
 use crate::units::{FinitePoint3, OrthonormalFrame3};
+
+/// Rounding steps of the largest term within which an origin lies on the
+/// offset construction.
+const OFFSET_ROUNDING_STEPS: f64 = 64.0;
 
 impl SolvedSurfaceGeometry {
     /// The analytic surface at the signed `distance` along the oriented
@@ -30,7 +35,7 @@ impl SolvedSurfaceGeometry {
             )),
             Self::Cone(cone) if cone.ratio().get() == 1.0 => {
                 let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
-                let outward = if cosine < 0.0 { -distance } else { distance };
+                let outward = turned(distance, cosine < 0.0);
                 Self::Cone(ConeSurface::new(
                     along_axis(cone.origin(), cone.frame(), -outward * sine)?,
                     *cone.frame(),
@@ -46,12 +51,12 @@ impl SolvedSurfaceGeometry {
             )),
             Self::Torus(torus) => {
                 let radius = torus.minor_radius();
-                let inward = (radius.get() < 0.0) != torus.parameter_frame_reversed();
+                let growth = turned(distance, normal_opposes_tube(torus));
                 Self::Torus(TorusSurface::with_parameter_frame_reversed(
                     torus.center(),
                     *torus.frame(),
                     torus.major_radius(),
-                    offset_radius(radius, if inward { -distance } else { distance })?,
+                    offset_radius(radius, growth)?,
                     torus.parameter_frame_reversed(),
                 ))
             }
@@ -61,6 +66,107 @@ impl SolvedSurfaceGeometry {
             | Self::Transformed(_)
             | Self::Unknown { .. } => return None,
         })
+    }
+
+    /// The signed distance along the oriented normal of this surface at which
+    /// `offset` is its [`Self::analytic_offset`].
+    ///
+    /// None where the two are not such a pair with equal parameters: the
+    /// frames, half angles, major radii and handedness are equal, and the
+    /// origins differ along the axis as the distance states. A torus whose tube
+    /// reaches its axis has none, because its offset passes through itself.
+    #[must_use]
+    pub fn analytic_offset_distance(&self, offset: &Self) -> Option<f64> {
+        match (self, offset) {
+            (Self::Plane(from), Self::Plane(to)) if from.frame() == to.frame() => {
+                let (distance, lateral) = axial_parts(from.frame(), from.origin(), to.origin());
+                let scale = largest_term([from.origin(), to.origin()], &[distance]);
+                (lateral.norm() <= OFFSET_ROUNDING_STEPS * f64::EPSILON * scale).then_some(distance)
+            }
+            (Self::Cylinder(from), Self::Cylinder(to))
+                if from.origin() == to.origin() && from.frame() == to.frame() =>
+            {
+                Some(to.radius().get() - from.radius().get())
+            }
+            (Self::Cone(from), Self::Cone(to))
+                if from.frame() == to.frame()
+                    && from.ratio().get() == 1.0
+                    && to.ratio().get() == 1.0
+                    && from.half_angle() == to.half_angle() =>
+            {
+                let (sine, cosine) = from.half_angle().get().portable_sin_cos();
+                let (axial, lateral) = axial_parts(from.frame(), from.origin(), to.origin());
+                let (start, end) = (from.radius().get(), to.radius().get());
+                let radial = end - start;
+                let outward = radial * cosine - axial * sine;
+                let along_ruling = radial * sine + axial * cosine;
+                let scale = largest_term(
+                    [from.origin(), to.origin()],
+                    &[start, end, axial, outward, along_ruling],
+                );
+                let tolerance = OFFSET_ROUNDING_STEPS * f64::EPSILON * scale;
+                (outward.is_finite()
+                    && lateral.norm() <= tolerance
+                    && along_ruling.abs() <= tolerance)
+                    .then_some(turned(outward, cosine < 0.0))
+            }
+            (Self::Sphere(from), Self::Sphere(to))
+                if from.center() == to.center() && from.frame() == to.frame() =>
+            {
+                radius_difference(from.radius(), to.radius())
+            }
+            (Self::Torus(from), Self::Torus(to))
+                if from.center() == to.center()
+                    && from.frame() == to.frame()
+                    && from.parameter_frame_reversed() == to.parameter_frame_reversed()
+                    && from.major_radius() == to.major_radius()
+                    && [from, to].into_iter().all(|torus| {
+                        torus.major_radius().get() > torus.minor_radius().get().abs()
+                    }) =>
+            {
+                let growth = radius_difference(from.minor_radius(), to.minor_radius())?;
+                Some(turned(growth, normal_opposes_tube(from)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The way from `from` to `to` along the axis of `frame`, and the rest of it.
+fn axial_parts(frame: &OrthonormalFrame3, from: FinitePoint3, to: FinitePoint3) -> (f64, Vector3) {
+    let axis = *frame.axis().as_raw();
+    let way = to.get().vector_from(from.get());
+    let axial = way.dot(axis);
+    (axial, way - axis.scale(axial))
+}
+
+/// The largest magnitude of the terms, at least one millimetre.
+fn largest_term(origins: [FinitePoint3; 2], terms: &[f64]) -> f64 {
+    origins
+        .iter()
+        .flat_map(|origin| [origin.x, origin.y, origin.z])
+        .chain(terms.iter().copied())
+        .fold(1.0, |largest, term| largest.max(term.abs()))
+}
+
+/// The difference of two signed radii with one sign.
+fn radius_difference(from: NonZeroLength, to: NonZeroLength) -> Option<f64> {
+    let (from, to) = (from.get(), to.get());
+    ((from < 0.0) == (to < 0.0)).then_some(to - from)
+}
+
+/// Whether the oriented normal of a torus is opposite to the direction of its tube
+/// radius: it turns with the sign of the radius and with the handedness of the
+/// parameters.
+fn normal_opposes_tube(torus: &TorusSurface) -> bool {
+    (torus.minor_radius().get() < 0.0) != torus.parameter_frame_reversed()
+}
+
+fn turned(distance: f64, opposite: bool) -> f64 {
+    if opposite {
+        -distance
+    } else {
+        distance
     }
 }
 
@@ -152,6 +258,11 @@ mod tests {
                 let offset = source
                     .analytic_offset(distance)
                     .expect("an analytic offset");
+                let back = source.analytic_offset_distance(&offset);
+                assert!(
+                    back.is_some_and(|back| (back - distance).abs() < 1.0e-13),
+                    "{source:?} at {distance} gives {back:?}"
+                );
                 for (u, v) in [(0.0, 0.0), (0.7, 0.4), (2.5, -0.9)] {
                     let standard = EvaluationAdmission::Standard;
                     let support = surface_second_partials_solved(standard, &source, u, v).unwrap();
@@ -181,6 +292,39 @@ mod tests {
             (SolvedSurfaceGeometry::Unknown { record: None }, 1.0),
         ] {
             assert_eq!(source.analytic_offset(distance), None, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_surface_with_other_parameters_is_no_offset() {
+        let half_angle = std::f64::consts::FRAC_PI_6;
+        let source = cone(4.0, 1.0, half_angle);
+        let offset = source.analytic_offset(2.0).expect("an analytic offset");
+        assert_ne!(offset, source);
+        let SolvedSurfaceGeometry::Cone(offset) = offset else {
+            panic!("a cone has a conical offset");
+        };
+        let moved = |way: Vector3| {
+            SolvedSurfaceGeometry::Cone(ConeSurface::new(
+                FinitePoint3::new(offset.origin().get().translated(way, 1.0)).unwrap(),
+                *offset.frame(),
+                offset.radius(),
+                offset.ratio(),
+                offset.half_angle(),
+            ))
+        };
+        for (source, other) in [
+            (source.clone(), moved(Vector3::new(0.1, 0.0, 0.0))),
+            (source, moved(Vector3::new(0.0, 0.0, 0.1))),
+            (cone(4.0, 1.0, half_angle), cone(4.0, 0.5, half_angle)),
+            (cone(4.0, 1.0, half_angle), cone(4.0, 1.0, 0.4)),
+            (sphere(4.0), sphere(-6.5)),
+            (torus(2.0, false), torus(-3.5, false)),
+            (torus(2.0, false), torus(3.5, true)),
+            (torus(2.0, false), torus(20.0, false)),
+            (sphere(4.0), cylinder(5.0)),
+        ] {
+            assert_eq!(source.analytic_offset_distance(&other), None, "{other:?}");
         }
     }
 

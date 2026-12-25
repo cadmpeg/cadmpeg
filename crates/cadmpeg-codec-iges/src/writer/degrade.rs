@@ -114,13 +114,13 @@ pub(super) fn synthesize_dropping(
             document = Cow::Owned(smaller);
             continue;
         }
-        let mut smaller = culprits.dropped_from(&document, &mut outside)?;
+        let mut smaller = culprits.dropped_from(ctx, &document, &mut outside)?;
         // The trimmed surfaces of a document without B-rep topology pass other
         // checks, so no face that is checked there goes with the others here.
         while !unwritten.unjoined && further > 0 && !super::has_brep_topology(&smaller) {
             further /= 2;
             (culprits, notes) = Culprits::of(&document, &unwritten, further);
-            smaller = culprits.dropped_from(&document, &mut outside)?;
+            smaller = culprits.dropped_from(ctx, &document, &mut outside)?;
         }
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
@@ -255,10 +255,12 @@ impl Culprits {
 
     fn dropped_from(
         &self,
+        ctx: &DecodeContext<'_>,
         ir: &CadIr,
         outside: &mut Option<NamedOutside>,
     ) -> Result<CadIr, CodecError> {
         without_faces_and_bodies(
+            ctx,
             ir,
             &self.faces.iter().map(String::as_str).collect(),
             &self.bodies.iter().map(String::as_str).collect(),

@@ -36,31 +36,24 @@ fn face_operand_group(
     role: crate::records::topology::extrude_selection::DesignOperandRole,
     ordinal: u32,
 ) -> crate::records::topology::construction::DesignConstructionOperandGroup {
-    use crate::records::{
-        identity::Located,
-        topology::construction::{
-            DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-            DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
-        },
+    use crate::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
     };
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:design-construction-operand-group#1".into(),
-        scope_record_index: 10,
         scope_reference_ordinal: ordinal,
-        record_index: 1,
         byte_offset: 800,
-        class_tag: "277".to_owned().try_into().unwrap(),
-        members: vec![Located {
-            value: 100,
-            offset: 826,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(821, 858))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 840,
-        paired_class_tag: "258".to_owned().try_into().unwrap(),
         paired_byte_offset: 880,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:design-construction-operand-group#1".into(),
+            10,
+            1,
+            crate::design::test_support::located_members(&[100], 826),
+            DesignConstructionOperandRole::Other(role),
+        )
     })
     .unwrap()
 }

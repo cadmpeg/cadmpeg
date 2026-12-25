@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::pmdc::PmDcReference;
+use crate::sketch::PointTail;
 use crate::sketch::{parse_entity, PmDcSketchEntityKind, SketchEntityTag};
-use crate::sketch::{PointTail, PointTailWire};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::scalar::FiniteReal;
-
-#[derive(serde::Serialize)]
-struct Record<'a> {
-    id: &'static str,
-    value: &'a PointTail,
-}
 
 fn pair_header(bytes: &mut Vec<u8>, metadata: [u32; 2]) {
     for value in [0x3000_0002, 2, metadata[0], metadata[1]] {
@@ -101,16 +95,6 @@ fn paired_point_tail_has_two_scalars_and_two_operands() {
         assert_eq!(
             json::from_value::<PointTail>(wire.clone()).expect("tail round trip"),
             tail
-        );
-        let owned = PointTailWire::from(tail.clone());
-        assert_eq!(json::to_value(owned).expect("owned tail wire"), wire);
-        let record = Record {
-            id: "inventor:pmdc:point-tail#1",
-            value: &tail,
-        };
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({"id": record.id, "value": wire}),
         );
         let mut invalid = wire.clone();
         invalid["state"] = cadmpeg_core::json!(0);

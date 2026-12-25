@@ -122,26 +122,11 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
 }
 
 fn floor() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane())
 }
 
 fn tube() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(10.0))
 }
 
 fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3; 2] {
@@ -277,8 +262,8 @@ fn a_nurbs_and_plane_intersection_refines_onto_both() {
 
 mod ribbon {
     use super::{
-        CurveGeometry, NurbsCurve, NurbsPoles3, PlaneSurface, Point3, SolvedCurveGeometry,
-        SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
+        CurveGeometry, NurbsCurve, NurbsPoles3, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
     };
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
@@ -333,14 +318,9 @@ mod ribbon {
     }
 
     pub(super) fn plane() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, HEIGHT),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ))
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane_at(Point3::new(
+            0.0, 0.0, HEIGHT,
+        )))
     }
 
     pub(super) fn chart() -> CurveGeometry {
@@ -357,6 +337,46 @@ mod ribbon {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
         ))
+    }
+}
+
+#[test]
+fn a_point_far_from_the_origin_converges_to_its_rounding() {
+    let center = Point3::new(1.0e5, -2.0e5, 3.0e5);
+    let axis = Vector3::new(2.0 / 7.0, 3.0 / 7.0, 6.0 / 7.0);
+    let reference = Vector3::new(6.0 / 7.0, 2.0 / 7.0, -3.0 / 7.0);
+    let across = axis.cross(reference);
+    let slope = 0.75;
+    let normal = reference.scale(0.6) + axis.scale(0.8);
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(center, normal, across).unwrap(),
+    ));
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(center, axis, reference, 10.0).unwrap(),
+    ));
+    let supports = [Support::Analytic(&cylinder), Support::Analytic(&plane)];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: std::cell::RefCell::new([None, None]),
+        span_hints: std::cell::RefCell::new([None, None]),
+        refusal: std::cell::RefCell::new(None),
+    };
+    for index in 0..720_u16 {
+        let angle = 0.5 * f64::from(index).to_radians();
+        let radial = reference.scale(angle.cos()) + across.scale(angle.sin());
+        let on = center.translated(radial + axis.scale(-slope * angle.cos()), 10.0);
+        let (found, _) = super::project(&refiner, on.translated(axis, 1.0e-3))
+            .unwrap_or_else(|| panic!("the point at half degree {index} converges"));
+        assert!(found.distance(on) < 1.0e-2, "{index}: {found:?}");
+        for (slot, support) in supports.into_iter().enumerate() {
+            let (foot, _) = super::support_foot(&refiner, slot, support, found).unwrap();
+            assert!(foot.distance(found) < 1.0e-8, "{index}: {found:?}");
+        }
     }
 }
 
@@ -408,8 +428,7 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
 }
 
 mod flank {
-    use super::{Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3};
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use super::{Point3, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
@@ -483,15 +502,7 @@ mod flank {
     }
 
     pub(super) fn cylinder() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                9.0,
-            )
-            .unwrap(),
-        ))
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(9.0))
     }
 }
 

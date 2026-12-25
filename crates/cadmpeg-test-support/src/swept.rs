@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -296,13 +296,7 @@ impl RevolvedSheet {
 }
 
 fn circle(height: f64, radius: f64) -> SolvedCurveGeometry {
-    let circle = CircleCurve::try_new(
-        Point3::new(0.0, 0.0, height),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        radius,
-    );
-    SolvedCurveGeometry::Circle(circle.expect("a circle"))
+    crate::model::xy_circle_at(Point3::new(0.0, 0.0, height), radius)
 }
 
 fn line_use(key: &str, range: [f64; 2]) -> PcurveUse {

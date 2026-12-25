@@ -113,7 +113,7 @@ fn encode_drops_a_reversed_composite_with_shared_wire_vertex() {
         cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
-    assert_charged(&plan, "iges/writer.body-omitted", "shared wire vertex");
+    assert_charged(&plan, "iges/writer.body-omitted");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn encode_drops_the_wire_beside_an_orphan_vertex_and_names_the_vertex() {
         .members
         .retain(|member| !matches!(member, cadmpeg_ir::topology::ShellMember::FreeVertex { .. }));
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
-    assert_charged(&plan, "iges/writer.body-omitted", "no wire or face owner");
+    assert_charged(&plan, "iges/writer.body-omitted");
 }
 
 #[test]

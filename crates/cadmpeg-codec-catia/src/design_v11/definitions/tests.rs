@@ -539,3 +539,109 @@ fn an_axis_system_lists_the_elements_of_its_mode() {
     assert!(frame(1, &[40, XY_PLANE]).1);
     assert!(frame(3, &[40]).1);
 }
+
+/// Each settled form of a definition, and the forms of its class that keep an
+/// assumed reading.
+#[test]
+fn a_settled_definition_has_only_the_form_that_its_rule_states() {
+    let direction = |kind: u8| {
+        let (ratios, mut records) = coordinates(50, "Real", &[0.0, 0.0, 1.0]);
+        records.push(
+            NamedEntity::new(9, "GSMDirection")
+                .one("RatioX", ratios[0])
+                .one("RatioY", ratios[1])
+                .one("RatioZ", ratios[2])
+                .property("DirType", Property::Integer(kind)),
+        );
+        records
+    };
+    let is_assumed = |class: &'static str, definition: NamedEntity, kind: u8, ratio: f64| {
+        let mut records = two_points();
+        records.extend(direction(kind));
+        records.extend([
+            definition,
+            scalar(8, "Real", ratio),
+            scalar(10, "LENGTH", 2.0),
+            scalar(11, "LENGTH", 5.0),
+            NamedEntity::new(44, "GSMCurve"),
+            NamedEntity::new(45, "GSMCurve"),
+        ]);
+        if class != "GSMExtremum" {
+            records.push(element(class));
+        }
+        assumed(&part(&[40, 41, ELEMENT], records))
+    };
+
+    let normal = || {
+        NamedEntity::new(DEFINITION, "GSMPlaneNormal")
+            .one("Curve", 44)
+            .one("RefPoint", 40)
+    };
+    assert!(!is_assumed("GSMPlane", normal(), 1, 0.0));
+    assert!(!is_assumed("GSMPlane", normal().one("Ratio", 8), 1, 0.0));
+    assert!(is_assumed("GSMPlane", normal().one("Ratio", 8), 1, 0.5));
+    let at_ratio = NamedEntity::new(DEFINITION, "GSMPlaneNormal")
+        .one("Curve", 44)
+        .one("Ratio", 8);
+    assert!(is_assumed("GSMPlane", at_ratio, 1, 0.0));
+
+    let lines = NamedEntity::new(DEFINITION, "GSMPlane2Lines")
+        .one("Element1", 44)
+        .one("Element2", 45);
+    assert!(!is_assumed("GSMPlane", lines, 1, 0.0));
+
+    let line = || {
+        NamedEntity::new(DEFINITION, "GSMLinePtDir")
+            .one("RefPoint", 40)
+            .one("Direction", 9)
+            .list("Values", &[10, 11])
+    };
+    assert!(!is_assumed("GSMLine", line(), 1, 0.0));
+    assert!(is_assumed("GSMLine", line(), 0, 0.0));
+    let reversed = line().property("Orientation", Property::Integer(1));
+    assert!(is_assumed("GSMLine", reversed, 1, 0.0));
+
+    let extremum = |kind: Property| {
+        NamedEntity::new(ELEMENT, "GSMExtremum")
+            .one("Reference", 44)
+            .one("Direction", 9)
+            .property("ExtremumType", kind)
+    };
+    let maximum = || extremum(Property::Integer(1));
+    assert!(!is_assumed("GSMExtremum", maximum(), 1, 0.0));
+    assert!(is_assumed(
+        "GSMExtremum",
+        extremum(Property::Integer(0)),
+        1,
+        0.0
+    ));
+    assert!(is_assumed("GSMExtremum", maximum(), 0, 0.0));
+    let second = maximum().one("Direction2", 9);
+    assert!(is_assumed("GSMExtremum", second, 1, 0.0));
+}
+
+/// The ends of a settled line lie at its two lengths from its point.
+#[test]
+fn a_line_along_components_has_its_two_lengths() {
+    let (ratios, mut records) = coordinates(50, "Real", &[0.0, 0.0, 2.0]);
+    records.extend(two_points());
+    records.extend([
+        element("GSMLine"),
+        NamedEntity::new(DEFINITION, "GSMLinePtDir")
+            .one("RefPoint", 40)
+            .one("Direction", 9)
+            .list("Values", &[10, 11]),
+        NamedEntity::new(9, "GSMDirection")
+            .one("RatioX", ratios[0])
+            .one("RatioY", ratios[1])
+            .one("RatioZ", ratios[2])
+            .property("DirType", Property::Integer(1)),
+        scalar(10, "LENGTH", 2.0),
+        scalar(11, "LENGTH", 5.0),
+    ]);
+    let result = part(&[40, 41, ELEMENT], records);
+    let line = feature(&result, ELEMENT).0["definition"]["value"].clone();
+    near(vector(&line["resolved"]["start"]), [1.0, 0.0, 2.0]);
+    near(vector(&line["resolved"]["end"]), [1.0, 0.0, 5.0]);
+    assert!(!assumed(&result) && !unplaced(&result));
+}

@@ -613,7 +613,7 @@ pub(in super::super) struct NativeBrepTransferSummary {
     pub(in super::super) diagnostics: BrepTransferDiagnostics,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct FaceRegionKey {
     source: u32,
     outer: Option<HalfEdgeId>,
@@ -3505,12 +3505,14 @@ fn one_coedge_pcurve_use(value: Option<PcurveUse>) -> Vec<PcurveUse> {
     pcurves
 }
 
+/// Withdraw the unresolved-carrier losses of `curve_id`: a carrier that every
+/// stored sample of its chart paths agrees with is now transferred.
 fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, curve_id: u32) {
-    let prefix = format!("Curve {curve_id} chart on face ");
-    losses.retain(|loss| {
-        loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
-            || !loss.message.starts_with(&prefix)
-    });
+    cadmpeg_ir::report::loss::withdraw(
+        losses,
+        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        curve_id,
+    );
 }
 
 pub(in super::super) fn transfer_native_brep(
@@ -4503,7 +4505,7 @@ pub(in super::super) fn transfer_native_brep(
                                 range = Some(sampled_range);
                                 sampled_sweep_circles.insert(*curve_id);
                             }
-                            SampledCircleRange::Refused(loss) => losses.push(loss),
+                            SampledCircleRange::Refused(loss) => losses.push(*loss),
                             SampledCircleRange::Unrelated => {}
                         }
                         if unrelated {
@@ -4540,7 +4542,7 @@ pub(in super::super) fn transfer_native_brep(
                                     range = Some(hole_range);
                                     sampled_hole_circles.insert(*curve_id);
                                 }
-                                SampledCircleRange::Refused(loss) => losses.push(loss),
+                                SampledCircleRange::Refused(loss) => losses.push(*loss),
                                 SampledCircleRange::Unrelated => {}
                             }
                         }

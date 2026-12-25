@@ -3916,10 +3916,16 @@ fn off_spl_sur(
         );
         let support = match support {
             SupportSlot::Surface(surface) => OffsetSupport::Surface(surface),
-            SupportSlot::HelixLine(construction) if forward_sense => {
+            SupportSlot::Helix(construction)
+                if forward_sense
+                    && matches!(
+                        construction.profile(),
+                        cadmpeg_ir::geometry::helix::HelixSurfaceProfile::Line(_)
+                    ) =>
+            {
                 OffsetSupport::Helix(construction)
             }
-            SupportSlot::Absent | SupportSlot::DeclaredOnly | SupportSlot::HelixLine(_) => {
+            SupportSlot::Absent | SupportSlot::DeclaredOnly | SupportSlot::Helix(_) => {
                 return None;
             }
         };

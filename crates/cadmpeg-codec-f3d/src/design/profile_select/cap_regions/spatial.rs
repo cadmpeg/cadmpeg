@@ -10,16 +10,17 @@
 //! union of the profiles and the outline of the union of the far faces cover
 //! each other, carrier by carrier over their whole intervals.
 
-use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
-use std::f64::consts::TAU;
-
-use cadmpeg_ir::math::{Point2, Vector3};
-
 use super::{
-    face_outlines_cover_caps, far_caps, polygon_area, Cap, CapPlane, Piece, PlaneFrame, Step,
-    PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, polygon_area, push_polyline, Cap, CapPlane, PlaneFrame,
+    Step, PARALLEL_CAP,
 };
+use crate::design::geometry::loop_nesting::loops_lie_apart;
+use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use crate::history_records::AsmHistory;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::PositiveLength;
+use std::f64::consts::TAU;
 
 pub(in crate::design::profile_select) fn profiles_agree(
     sketch: &SpatialSketch,
@@ -29,33 +30,9 @@ pub(in crate::design::profile_select) fn profiles_agree(
     state_ids: (i64, i64),
     tolerance: f64,
 ) -> bool {
-    let Some(first) = selected
-        .first()
-        .and_then(|index| sketch.profiles.get(usize::try_from(*index).ok()?))
-    else {
+    let Some((frame, caps)) = profile_caps(sketch, entities, selected, tolerance) else {
         return false;
     };
-    let Some(frame) = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal)) else {
-        return false;
-    };
-    let mut caps = Vec::new();
-    for index in selected {
-        let Some(profile) = usize::try_from(*index)
-            .ok()
-            .and_then(|index| sketch.profiles.get(index))
-        else {
-            return false;
-        };
-        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
-            || frame.height(profile.origin.get()).abs() > tolerance
-        {
-            return false;
-        }
-        let Some(cap) = profile_cap(&frame, sketch, profile, entities, tolerance) else {
-            return false;
-        };
-        caps.push(cap);
-    }
     let Some(step) = Step::of(histories, state_ids) else {
         return false;
     };
@@ -67,6 +44,43 @@ pub(in crate::design::profile_select) fn profiles_agree(
     far.abs() > tolerance
         && !faces.iter().any(Cap::assumed)
         && face_outlines_cover_caps(&caps, &faces, tolerance)
+}
+
+/// Whether the `selected` profiles of `sketch` lie on one plane and every two
+/// of them provably lie apart there, so that their curves close into the loops
+/// of these profiles and each loop bounds a region of its own.
+pub(in crate::design::profile_select) fn profiles_lie_apart(
+    sketch: &SpatialSketch,
+    entities: &[SpatialSketchEntity],
+    selected: &[u32],
+    tolerance: f64,
+) -> bool {
+    profile_caps(sketch, entities, selected, tolerance)
+        .is_some_and(|(_, caps)| loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect()))
+}
+
+/// The plane of the `selected` profiles of `sketch` and their boundaries on
+/// it. `None` when the profiles do not lie on one plane or a boundary is no cap.
+fn profile_caps(
+    sketch: &SpatialSketch,
+    entities: &[SpatialSketchEntity],
+    selected: &[u32],
+    tolerance: f64,
+) -> Option<(PlaneFrame, Vec<Cap>)> {
+    let profile = |index: &u32| sketch.profiles.get(usize::try_from(*index).ok()?);
+    let first = selected.first().and_then(profile)?;
+    let frame = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal))?;
+    let mut caps = Vec::new();
+    for index in selected {
+        let profile = profile(index)?;
+        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
+            || frame.height(profile.origin.get()).abs() > tolerance
+        {
+            return None;
+        }
+        caps.push(profile_cap(&frame, sketch, profile, entities, tolerance)?);
+    }
+    Some((frame, caps))
 }
 
 fn profile_cap(
@@ -95,13 +109,13 @@ fn profile_cap(
     let mut ring = Vec::new();
     let mut corners = Vec::new();
     for (index, piece) in pieces.iter().enumerate() {
-        let [start, _, end] = piece.points();
-        let [next, _, _] = pieces[(index + 1) % pieces.len()].points();
+        let (start, end) = piece.ends();
+        let (next, _) = pieces[(index + 1) % pieces.len()].ends();
         if super::distance(end, next) > tolerance {
             return None;
         }
         corners.push(start);
-        piece.push(&mut ring);
+        push_polyline(piece, &mut ring);
     }
     if ring.len() < 3 {
         return None;
@@ -118,7 +132,7 @@ fn boundary_piece(
     geometry: &SpatialSketchGeometry,
     reversed: bool,
     tolerance: f64,
-) -> Option<Piece> {
+) -> Option<PlanarSegment> {
     let on_plane = |height: f64| height.abs() <= tolerance;
     match geometry {
         SpatialSketchGeometry::Line { start, end } => {
@@ -127,11 +141,8 @@ fn boundary_piece(
                 return None;
             }
             let (start, end) = (frame.project(start), frame.project(end));
-            Some(if reversed {
-                Piece::Line(end, start)
-            } else {
-                Piece::Line(start, end)
-            })
+            let line = PlanarSegment::Line { start, end };
+            Some(if reversed { line.reversed() } else { line })
         }
         SpatialSketchGeometry::Circle {
             center,
@@ -144,7 +155,7 @@ fn boundary_piece(
                 center: center.get(),
                 normal: Vector3::from(*normal),
                 reference: Vector3::from(*reference_direction),
-                radius: radius.get(),
+                radius: *radius,
                 start: 0.0,
                 end: TAU,
             },
@@ -164,7 +175,7 @@ fn boundary_piece(
                 center: center.get(),
                 normal: Vector3::from(*normal),
                 reference: Vector3::from(*reference_direction),
-                radius: radius.get(),
+                radius: *radius,
                 start: start_angle.get(),
                 end: end_angle.get(),
             },
@@ -180,17 +191,22 @@ struct ArcCurve {
     center: cadmpeg_ir::math::Point3,
     normal: Vector3,
     reference: Vector3,
-    radius: f64,
+    radius: PositiveLength,
     start: f64,
     end: f64,
 }
 
-fn arc_piece(frame: &PlaneFrame, arc: ArcCurve, reversed: bool, tolerance: f64) -> Option<Piece> {
+fn arc_piece(
+    frame: &PlaneFrame,
+    arc: ArcCurve,
+    reversed: bool,
+    tolerance: f64,
+) -> Option<PlanarSegment> {
     let normal = arc.normal.unit()?;
     let alignment = normal.dot(frame.normal());
     if (alignment.abs() - 1.0).abs() > PARALLEL_CAP
         || frame.height(arc.center).abs() > tolerance
-        || arc.radius.partial_cmp(&tolerance) != Some(std::cmp::Ordering::Greater)
+        || arc.radius.get().partial_cmp(&tolerance) != Some(std::cmp::Ordering::Greater)
         || arc.end.partial_cmp(&arc.start) != Some(std::cmp::Ordering::Greater)
     {
         return None;
@@ -200,22 +216,13 @@ fn arc_piece(frame: &PlaneFrame, arc: ArcCurve, reversed: bool, tolerance: f64) 
     let base = (reference.v - center.v).atan2(reference.u - center.u);
     let turn = alignment.signum();
     let start = base + turn * arc.start;
-    let sweep = turn * (arc.end - arc.start);
-    Some(if reversed {
-        Piece::Arc {
-            center: Point2::new(center.u, center.v),
-            radius: arc.radius,
-            start: start + sweep,
-            sweep: -sweep,
-        }
-    } else {
-        Piece::Arc {
-            center: Point2::new(center.u, center.v),
-            radius: arc.radius,
-            start,
-            sweep,
-        }
-    })
+    let piece = PlanarSegment::Arc {
+        center,
+        radius: arc.radius,
+        start_angle: start,
+        end_angle: start + turn * (arc.end - arc.start),
+    };
+    Some(if reversed { piece.reversed() } else { piece })
 }
 
 #[cfg(test)]

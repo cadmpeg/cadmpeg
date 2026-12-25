@@ -574,15 +574,33 @@ fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Append `body` under `key`, joining repeated bodies with a single space.
+fn append_section(bodies: &mut BTreeMap<String, String>, key: String, body: &str) {
+    if body.is_empty() {
+        return;
+    }
+    bodies
+        .entry(key)
+        .and_modify(|existing| {
+            if !existing.is_empty() {
+                existing.push(' ');
+            }
+            existing.push_str(body);
+        })
+        .or_insert_with(|| body.to_string());
+}
+
 /// Map each section of a markdown document to its normalized body.
 ///
 /// A numbered heading (`## 7.` / `### 7.6 Title`, the convention
 /// `scripts/check-doc-anchors.py` already depends on) is keyed by its number.
 /// Every heading is additionally keyed by its full title text, because some
 /// specifications — `iges.md` — use unnumbered headings.
+/// Each heading spans through deeper subheadings until the next heading of the
+/// same or shallower level. Repeated keys append in source order.
 fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
     let lines: Vec<&str> = markdown.lines().collect();
-    let mut starts: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut starts: Vec<(usize, usize, Vec<String>)> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let hashes = line.len() - line.trim_start_matches('#').len();
         if !(2..=6).contains(&hashes) {
@@ -600,19 +618,55 @@ fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
         if !number.is_empty() && rest[number.len()..].starts_with(char::is_whitespace) {
             keys.push(number.trim_end_matches('.').to_string());
         }
-        starts.push((index, keys));
+        starts.push((index, hashes, keys));
     }
     let mut bodies = BTreeMap::new();
-    for (position, (index, keys)) in starts.iter().enumerate() {
-        let end = starts
-            .get(position + 1)
-            .map_or(lines.len(), |(next, _)| *next);
+    for (position, (index, hashes, keys)) in starts.iter().enumerate() {
+        let end = starts[position + 1..]
+            .iter()
+            .find(|(_, next_hashes, _)| *next_hashes <= *hashes)
+            .map_or(lines.len(), |(next, _, _)| *next);
         let body = normalize(&lines[*index..end].join(" "));
         for key in keys {
-            bodies.insert(key.clone(), body.clone());
+            append_section(&mut bodies, key.clone(), &body);
         }
     }
     bodies
+}
+
+/// Return `path` followed by sorted direct `*.md` fragments in its sibling stem folder.
+fn spec_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = vec![path.to_path_buf()];
+    if path.extension().is_some_and(|e| e == "md") {
+        let folder = path.with_extension("");
+        let is_open_items = folder
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with("-open-items"));
+        if !is_open_items && folder.is_dir() {
+            let mut fragments = Vec::new();
+            for entry in std::fs::read_dir(&folder)? {
+                let entry_path = entry?.path();
+                if entry_path.is_file() && entry_path.extension().is_some_and(|e| e == "md") {
+                    fragments.push(entry_path);
+                }
+            }
+            fragments.sort();
+            files.extend(fragments);
+        }
+    }
+    Ok(files)
+}
+
+/// Load section bodies from a spec file and merge any direct sibling fragment files in order.
+fn load_spec_sections(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    let mut bodies = BTreeMap::new();
+    for part in spec_files(path)? {
+        let text = read_text(&part)?;
+        for (key, body) in section_bodies(&text) {
+            append_section(&mut bodies, key, &body);
+        }
+    }
+    Ok(bodies)
 }
 
 struct Context {
@@ -655,8 +709,9 @@ impl Context {
     fn sections(&mut self, spec: &str) -> Result<&BTreeMap<String, String>, String> {
         if !self.specs.contains_key(spec) {
             let path = self.root.join(spec);
-            let text = read_text(&path).map_err(|e| format!("cannot read spec `{spec}`: {e}"))?;
-            self.specs.insert(spec.to_string(), section_bodies(&text));
+            let bodies =
+                load_spec_sections(&path).map_err(|e| format!("cannot read spec `{spec}`: {e}"))?;
+            self.specs.insert(spec.to_string(), bodies);
         }
         Ok(&self.specs[spec])
     }
@@ -1393,18 +1448,18 @@ fn every_byte_layout_table_has_a_generated_file() {
     }
 }
 
-#[test]
-fn generated_layout_code_matches_the_tables() {
-    let root = repo_root();
-    let update = std::env::var_os("UPDATE_LAYOUT_CODE").is_some();
+fn emit_layout_outputs(
+    root: &Path,
+    mappings: &[(&str, &str)],
+    tables: &[(PathBuf, LayoutFile)],
+) -> (Vec<(PathBuf, String)>, Vec<String>) {
     let results = std::thread::scope(|scope| {
-        GENERATED_LAYOUT_RS
+        mappings
             .iter()
             .map(|(format, relative)| {
-                let root = &root;
                 scope.spawn(move || {
                     let table = root.join("docs/layouts").join(format!("{format}.toml"));
-                    let (_, file) = LAYOUT_TABLES
+                    let (_, file) = tables
                         .iter()
                         .find(|(path, _)| *path == table)
                         .unwrap_or_else(|| panic!("{}: no layout table", table.display()));
@@ -1431,7 +1486,7 @@ fn generated_layout_code_matches_the_tables() {
                             "asm layout.rs must not emit constants for a discrepant record"
                         );
                     }
-                    let external = external_layout_files(format, &mut rendered)
+                    let external = external_layout_files(relative, &mut rendered)
                         .map_err(|error| vec![error])?;
                     let target = root.join(relative);
                     let mut outputs = vec![(target.clone(), rendered)];
@@ -1456,6 +1511,15 @@ fn generated_layout_code_matches_the_tables() {
             Err(errors) => emit_errors.extend(errors),
         }
     }
+    (outputs, emit_errors)
+}
+
+#[test]
+fn generated_layout_code_matches_the_tables() {
+    let root = repo_root();
+    let update = std::env::var_os("UPDATE_LAYOUT_CODE").is_some();
+    let (mut outputs, emit_errors) =
+        emit_layout_outputs(&root, GENERATED_LAYOUT_RS, &LAYOUT_TABLES);
     format_outputs(&mut outputs);
     let mut stale = Vec::new();
     for (target, rendered) in outputs {
@@ -1509,4 +1573,252 @@ fn unchanged_layout_outputs_keep_their_modified_time() {
     assert_eq!(std::fs::read(&target).unwrap(), b"first");
     write_if_changed(&target, "second").unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"second");
+}
+
+#[test]
+fn section_bodies_preserves_parent_section_and_subheadings() {
+    let md = "\
+### 3.1 Design metadata
+
+Intro paragraph.
+
+#### Captured component positions
+
+Position body.
+
+#### Assembly operands
+
+Operand body.
+
+### 3.1 Design metadata addendum
+
+Addendum body.
+
+### 3.2 Materials
+
+Material body.
+";
+    let bodies = section_bodies(md);
+    let s31 = bodies.get("3.1").expect("section 3.1 present");
+    assert!(s31.contains("Intro paragraph."));
+    assert!(s31.contains("Position body."));
+    assert!(s31.contains("Operand body."));
+    assert!(s31.contains("Addendum body."));
+    assert!(!s31.contains("Material body."));
+
+    let captured = bodies
+        .get("Captured component positions")
+        .expect("Captured component positions present");
+    assert!(captured.contains("Position body."));
+    assert!(!captured.contains("Operand body."));
+
+    let operands = bodies
+        .get("Assembly operands")
+        .expect("Assembly operands present");
+    assert!(operands.contains("Operand body."));
+    assert!(!operands.contains("Addendum body."));
+}
+
+#[test]
+fn load_spec_sections_merges_ordered_fragments() {
+    let dir = tempfile::tempdir().unwrap();
+    let formats = dir.path().join("docs/formats");
+    let fragments = formats.join("sample");
+    let nested = fragments.join("nested");
+    let open_items = formats.join("sample-open-items");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&open_items).unwrap();
+
+    std::fs::write(
+        formats.join("sample.md"),
+        "### 3.1 Index\n\nParent marker.\n\n### 3.2 Tail\n\nTail marker.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fragments.join("a-first.md"),
+        "### 3.1 First\n\nFirst marker.\n\n#### First family\n\nFamily alpha.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fragments.join("b-second.md"),
+        "### 3.1 Second\n\nSecond marker.\n\n#### Second family\n\nFamily beta.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        nested.join("ignored.md"),
+        "### 3.1 Nested\n\nNested marker.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        formats.join("sample-open-items.md"),
+        "### 3.1 Open items\n\nOpen items marker.\n",
+    )
+    .unwrap();
+    std::fs::write(open_items.join("DR-1.md"), "### 3.1 Item\n\nItem marker.\n").unwrap();
+
+    let mut ctx = Context::new(dir.path().to_path_buf());
+    let sections = ctx.sections("docs/formats/sample.md").unwrap();
+    let s31 = sections.get("3.1").expect("merged section 3.1");
+    let parent_pos = s31.find("Parent marker.").expect("parent in 3.1");
+    let first_pos = s31.find("First marker.").expect("first fragment in 3.1");
+    let alpha_pos = s31.find("Family alpha.").expect("first subheading in 3.1");
+    let second_pos = s31.find("Second marker.").expect("second fragment in 3.1");
+    let beta_pos = s31.find("Family beta.").expect("second subheading in 3.1");
+    assert!(parent_pos < first_pos);
+    assert!(first_pos < alpha_pos);
+    assert!(alpha_pos < second_pos);
+    assert!(second_pos < beta_pos);
+    assert!(!s31.contains("Nested marker."));
+    assert!(!s31.contains("Tail marker."));
+    assert!(!s31.contains("Item marker."));
+
+    let mut errors = Vec::new();
+    check_anchor(
+        &mut ctx,
+        "docs/formats/sample.md",
+        "3.1",
+        "Family alpha.",
+        "test",
+        &mut errors,
+    );
+    check_anchor(
+        &mut ctx,
+        "docs/formats/sample.md",
+        "First family",
+        "Family alpha.",
+        "test",
+        &mut errors,
+    );
+    check_anchor(
+        &mut ctx,
+        "docs/formats/sample.md",
+        "Second family",
+        "Family beta.",
+        "test",
+        &mut errors,
+    );
+    check_anchor(
+        &mut ctx,
+        "docs/formats/sample.md",
+        "3.2",
+        "Tail marker.",
+        "test",
+        &mut errors,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+    let open_items_sections = ctx.sections("docs/formats/sample-open-items.md").unwrap();
+    assert!(!open_items_sections["3.1"].contains("Item marker."));
+}
+
+#[test]
+fn emits_independent_private_layouts_for_two_consumers_of_one_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let facade_src = dir.path().join("crates/cadmpeg-codec-f3d/src");
+    let helper_src = dir.path().join("crates/cadmpeg-f3d-native/src");
+    std::fs::create_dir_all(&facade_src).unwrap();
+    std::fs::create_dir_all(&helper_src).unwrap();
+    std::fs::write(
+        facade_src.join("lib.rs"),
+        "mod layout;\n\
+         fn read() -> usize {\n\
+             crate::layout::header::MAGIC + crate::layout::base_feature_class_452_262_compact::LEN\n\
+         }\n\
+         #[cfg(test)]\n\
+         mod tests {\n\
+             fn check() -> usize { crate::layout::header::VERSION }\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        helper_src.join("lib.rs"),
+        "mod layout;\n\
+         fn read() -> usize { crate::layout::header::VERSION }\n",
+    )
+    .unwrap();
+    let table: LayoutFile = toml::from_str(
+        r#"
+schema = 1
+format = "f3d"
+spec = "docs/formats/f3d.md"
+endianness = "little"
+
+[[record]]
+name = "header"
+kind = "byte"
+section = "3.1"
+anchor = "Header"
+size = 8
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Magic"
+
+[[record.field]]
+name = "version"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "Version"
+
+[[record]]
+name = "base_feature_class_452_262_compact"
+kind = "byte"
+section = "3.1"
+anchor = "Compact"
+size = 4
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Tag"
+"#,
+    )
+    .unwrap();
+    let table_path = dir.path().join("docs/layouts/f3d.toml");
+    let mappings = &[
+        ("f3d", "crates/cadmpeg-codec-f3d/src/layout.rs"),
+        ("f3d", "crates/cadmpeg-f3d-native/src/layout.rs"),
+    ];
+    let (outputs, errors) = emit_layout_outputs(dir.path(), mappings, &[(table_path, table)]);
+    assert!(errors.is_empty(), "unexpected emit errors: {errors:?}");
+    let by_path: BTreeMap<_, _> = outputs
+        .into_iter()
+        .map(|(path, body)| {
+            (
+                path.strip_prefix(dir.path())
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                body,
+            )
+        })
+        .collect();
+    let facade = by_path
+        .get("crates/cadmpeg-codec-f3d/src/layout.rs")
+        .expect("facade layout.rs emitted");
+    assert!(facade.contains("pub(crate) const MAGIC: usize = 0;"));
+    assert!(facade.contains("#[cfg(test)]\n    pub(crate) const VERSION: usize = 4;"));
+    assert!(facade.contains("pub(crate) mod base_feature_class_452_262_compact;"));
+    assert!(by_path
+        .contains_key("crates/cadmpeg-codec-f3d/src/layout/base_feature_class_452_262_compact.rs"));
+    assert!(!by_path.contains_key(
+        "crates/cadmpeg-codec-f3d/src/layout/base_feature_class_452_262_expanded.rs"
+    ));
+
+    let helper = by_path
+        .get("crates/cadmpeg-f3d-native/src/layout.rs")
+        .expect("helper layout.rs emitted");
+    assert!(helper.contains("pub(crate) const VERSION: usize = 4;"));
+    assert!(!helper.contains("#[cfg(test)]"));
+    assert!(!helper.contains("MAGIC"));
+    assert!(!helper.contains("base_feature_class_452_262"));
+    assert!(!by_path.contains_key(
+        "crates/cadmpeg-f3d-native/src/layout/base_feature_class_452_262_compact.rs"
+    ));
 }

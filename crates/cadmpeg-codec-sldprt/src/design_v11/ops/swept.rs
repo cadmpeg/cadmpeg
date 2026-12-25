@@ -249,6 +249,18 @@ impl Reader<'_> {
             return None;
         }
         let chain = context.read.sweep_chain(self.record, record)?;
+        self.curves_of(record, chain)
+    }
+
+    /// The curves of the sketch `record`, planar or spatial, that the curve
+    /// records `chain` give, in their order.
+    fn curves_of(
+        &mut self,
+        record: &records::Feature,
+        chain: Vec<&str>,
+    ) -> Option<OrderedSelection> {
+        let context = self.context;
+        let feature = context.features.get(&record.id)?;
         let sketch = self.sketch_of(&record.id);
         let planar = |curve: &str| {
             let mut entities = context.entities.iter();
@@ -670,9 +682,15 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     let guides = match &stored.guides {
         Ok(records) => {
             let mut named_profile = false;
+            let mut contours = reader
+                .context
+                .read
+                .guide_contours(reader.record)
+                .into_iter();
             let guides = records
                 .iter()
                 .map(|record| {
+                    let contour = contours.next().flatten().filter(|_| record.is_none());
                     let path = match record {
                         Some(Ok(sketch)) => match reader.chain(sketch) {
                             Some(path) if names_a_sketch(&path) => {
@@ -681,7 +699,10 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
                             }
                             _ => reader.unread_picks("the guide curves of a loft"),
                         },
-                        Some(Err(_)) | None => reader.unread_picks("the guide curves of a loft"),
+                        // A group can be one contour of a sketch.
+                        Some(Err(_)) | None => contour
+                            .and_then(|(sketch, curves)| reader.curves_of(sketch, curves))
+                            .unwrap_or_else(|| reader.unread_picks("the guide curves of a loft")),
                     };
                     Guide {
                         path,

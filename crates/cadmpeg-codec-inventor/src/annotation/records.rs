@@ -37,6 +37,12 @@ pub(super) const HOLE_NOTE_OWNER: [u8; 16] = [
 pub(super) const LEADER_OWNER: [u8; 16] = [
     0xa7, 0xd4, 0xb0, 0x6f, 0x6d, 0x47, 0x2b, 0xf6, 0x57, 0xd3, 0x8b, 0xab, 0x5c, 0xe5, 0x90, 0x50,
 ];
+pub(super) const LEADER_BOX: [u8; 16] = [
+    0x35, 0xdb, 0x12, 0x73, 0xd4, 0x11, 0x8c, 0xf8, 0x10, 0x00, 0xcd, 0xab, 0x7d, 0xd2, 0x47, 0xb5,
+];
+pub(super) const TEXT_TYPE: [u8; 16] = [
+    0x01, 0x3c, 0xbb, 0x1f, 0xd2, 0x11, 0x4d, 0x68, 0xa0, 0x00, 0x9e, 0x9a, 0x3c, 0x3a, 0xa0, 0x76,
+];
 pub(super) const VALUE: [u8; 16] = [
     0x1f, 0x02, 0xe7, 0x8b, 0x32, 0x45, 0x48, 0xa6, 0xbd, 0x6d, 0x4c, 0x90, 0x71, 0x1d, 0xb6, 0xd0,
 ];
@@ -58,6 +64,9 @@ pub(super) const FRAME_ROW: [u8; 16] = [
 ];
 pub(super) const DATUM_FRAME: [u8; 16] = [
     0x11, 0x84, 0x70, 0x5b, 0xe7, 0x40, 0xb0, 0xfa, 0x1b, 0x2f, 0xce, 0xb7, 0x09, 0x8a, 0xf8, 0x7d,
+];
+pub(super) const DATUM_FRAME_ENTRY: [u8; 16] = [
+    0x7e, 0xd8, 0x4d, 0x53, 0x5d, 0x45, 0x1a, 0x94, 0xbf, 0x08, 0x07, 0xa4, 0x1d, 0x7d, 0x96, 0x66,
 ];
 pub(super) const TOLERANCE_FEATURE: [u8; 16] = [
     0xcf, 0x2b, 0x17, 0xde, 0x9c, 0x46, 0xa8, 0x94, 0xe0, 0x64, 0x59, 0xa7, 0x05, 0x46, 0xaa, 0x94,
@@ -646,8 +655,10 @@ pub(super) struct FrameRow {
     pub(super) characteristic: u32,
     pub(super) magnitude: u32,
     pub(super) secondary: [u32; 2],
+    pub(super) zone_modifiers: [u32; 3],
     pub(super) datums: Vec<u32>,
-    pub(super) plain: bool,
+    pub(super) datum_modifiers: [u32; 3],
+    pub(super) compound_plain: bool,
     pub(super) frame_reference: Option<u32>,
 }
 
@@ -688,6 +699,8 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         )?,
     ];
     let mut datums = Vec::new();
+    let mut saw_null_datum = false;
+    let mut datum_slots_valid = true;
     for slot in 0..3 {
         if let Some(datum) = expect_optional(
             segment,
@@ -695,7 +708,12 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
             &[DATUM_FEATURE],
             "frame datum",
         )? {
+            if saw_null_datum {
+                datum_slots_valid = false;
+            }
             datums.push(datum);
+        } else {
+            saw_null_datum = true;
         }
     }
     let zone_modifiers = [
@@ -703,9 +721,20 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         word(row_v25::ZONE_MODIFIERS + 4)?,
         word(row_v25::ZONE_MODIFIERS + 8)?,
     ];
-    let datum_modifiers = bytes
-        .get(row_v25::DATUM_MODIFIERS..row_v25::LEN)
+    let datum_modifiers = [
+        word(row_v25::DATUM_MODIFIERS)?,
+        word(row_v25::DATUM_MODIFIERS + 4)?,
+        word(row_v25::DATUM_MODIFIERS + 8)?,
+    ];
+    let compound_tail = bytes
+        .get(row_v25::DATUM_MODIFIERS + 12..row_v25::LEN)
         .unwrap_or_default();
+    let modifiers_within_datums = datum_modifiers
+        .iter()
+        .enumerate()
+        .all(|(slot, &code)| code == 0 || slot < datums.len());
+    let compound_plain =
+        datum_slots_valid && modifiers_within_datums && compound_tail.iter().all(|byte| *byte == 0);
     let frame_reference = if segment.version >= 28 {
         expect_optional(
             segment,
@@ -720,10 +749,165 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         characteristic: word(row_v25::CHARACTERISTIC)?,
         magnitude,
         secondary,
+        zone_modifiers,
         datums,
-        plain: zone_modifiers == [0; 3] && datum_modifiers.iter().all(|byte| *byte == 0),
+        datum_modifiers,
+        compound_plain,
         frame_reference,
     })
+}
+
+pub(super) fn datum_frame(
+    ctx: &DecodeContext<'_>,
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<Vec<(u32, u32)>, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    header(&mut cursor, segment.version)?;
+    cursor.u32("datum-frame index")?;
+    cursor.utf16(ctx, "datum-frame identifier")?;
+    let mut slots = Vec::new();
+    let mut saw_null = false;
+    for _ in 0..3 {
+        let entry_ref = cursor.reference("datum-frame entry")?;
+        let entry_ordinal = expect_type(
+            segment,
+            entry_ref,
+            &[DATUM_FRAME_ENTRY],
+            "datum-frame entry",
+        )?;
+        let entry_payload = segment
+            .record(entry_ordinal, DATUM_FRAME_ENTRY)
+            .ok_or_else(|| CodecError::malformed("datum-frame entry missing"))?;
+        let mut entry = Cursor::new(entry_payload);
+        entry.u32("datum-frame entry header value")?;
+        entry.u16("datum-frame entry header id")?;
+        let definition = entry.reference("datum-frame entry definition")?;
+        let definition = expect_optional(
+            segment,
+            definition,
+            &[DATUM_DEFINITION],
+            "datum-frame entry definition",
+        )?;
+        let prefix = entry.u32("datum-frame entry prefix")?;
+        let material_condition = entry.u32("datum-frame entry material condition")?;
+        let suffix = entry.u32("datum-frame entry suffix")?;
+        entry.finish("datum-frame entry")?;
+        if prefix != 0 || suffix != 0 {
+            return Err(CodecError::malformed(
+                "Inventor datum-frame entry carries non-zero reserved words",
+            ));
+        }
+        match definition {
+            None => {
+                if material_condition != 0 {
+                    return Err(CodecError::malformed(
+                        "Inventor null datum-frame entry carries a material condition",
+                    ));
+                }
+                saw_null = true;
+            }
+            Some(def_ordinal) => {
+                if saw_null {
+                    return Err(CodecError::malformed(
+                        "Inventor datum-frame entry follows a null slot",
+                    ));
+                }
+                let def_payload = segment
+                    .record(def_ordinal, DATUM_DEFINITION)
+                    .ok_or_else(|| CodecError::malformed("datum definition missing"))?;
+                let feature = datum_definition(segment, def_payload)?;
+                slots.push((feature, material_condition));
+            }
+        }
+    }
+    Ok(slots)
+}
+
+fn datum_definition(segment: &Segment<'_>, payload: View<'_>) -> Result<u32, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    header(&mut cursor, segment.version)?;
+    let owner = cursor.reference("datum-definition owner")?;
+    if !owner.qualified() && owner.record_ordinal().is_some() {
+        return Err(CodecError::malformed(
+            "Inventor datum-definition owner reference is unqualified",
+        ));
+    }
+    let feature = cursor.reference("datum-definition feature")?;
+    let feature = expect_type(
+        segment,
+        feature,
+        &[DATUM_FEATURE],
+        "datum-definition feature",
+    )?;
+    if cursor.u32_array::<2>("datum-definition tail")? != [0, 0] {
+        return Err(CodecError::malformed(
+            "Inventor datum-definition tail is non-zero",
+        ));
+    }
+    cursor.finish("datum definition")?;
+    Ok(feature)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LeaderOwner {
+    pub(super) attached: Option<u32>,
+    pub(super) intent: Option<u32>,
+    pub(super) leader_box: u32,
+}
+
+const LEADER_BOX_PREFIX_LEN: usize = 95;
+const LEADER_TEXT_STYLE_LEN: usize = 73;
+
+pub(super) fn leader_owner(
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<LeaderOwner, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    header(&mut cursor, segment.version)?;
+    let first = cursor.reference("leader first reference")?;
+    let attached = if first.record_ordinal().is_none() {
+        None
+    } else if first.qualified() {
+        first.record_ordinal()
+    } else {
+        return Err(CodecError::malformed(
+            "Inventor leader first reference is unqualified",
+        ));
+    };
+    let plane = cursor.reference("leader work plane")?;
+    expect_type(segment, plane, &[PLANE], "leader work plane")?;
+    cursor.u32("leader value")?;
+    let intent = cursor.reference("leader intent")?;
+    let intent = expect_optional(segment, intent, &[INTENT], "leader intent")?;
+    let leader_box = cursor.reference("leader box")?;
+    let leader_box = expect_type(segment, leader_box, &[LEADER_BOX], "leader box")?;
+    Ok(LeaderOwner {
+        attached,
+        intent,
+        leader_box,
+    })
+}
+
+pub(super) fn leader_box(segment: &Segment<'_>, payload: View<'_>) -> Result<u32, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    content_header(&mut cursor, segment.version)?;
+    cursor.array::<LEADER_BOX_PREFIX_LEN>("leader box prefix")?;
+    let text = cursor.reference("leader box text")?;
+    cursor.u32("leader box tail")?;
+    cursor.finish("leader box")?;
+    expect_type(segment, text, &[TEXT_TYPE], "leader text")
+}
+
+pub(super) fn leader_text(
+    ctx: &DecodeContext<'_>,
+    segment: &Segment<'_>,
+    payload: View<'_>,
+) -> Result<String, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    content_header(&mut cursor, segment.version)?;
+    cursor.array::<LEADER_TEXT_STYLE_LEN>("leader text style")?;
+    cursor.utf16(ctx, "leader text")
 }
 
 #[derive(Debug, PartialEq, Eq)]

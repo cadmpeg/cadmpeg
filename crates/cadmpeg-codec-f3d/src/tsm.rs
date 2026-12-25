@@ -168,13 +168,16 @@ pub(crate) fn decode(
         match parse(ctx, &entry.name, scan.entry_bytes(&entry.name)?) {
             Ok(parsed) => {
                 if !parsed.unknown_record_kinds.is_empty() {
-                    let message = format!("{}", UntypedRecords(&parsed.unknown_record_kinds));
-                    losses.push(F3dLossCode::TsplineRecordUntyped.note(message));
+                    losses.push(F3dLossCode::TsplineRecordUntyped.note(format!(
+                        "T-spline cage {}: {}",
+                        entry.name,
+                        UntypedRecords(&parsed.unknown_record_kinds)
+                    )));
                 }
                 if parsed.unresolved_radial_pairs != 0 {
                     losses.push(F3dLossCode::TsplineRadialMapUnresolved.note(format!(
-                        "{} radial symmetry pair(s) retain native identifiers without an unambiguous topology correspondence.",
-                        parsed.unresolved_radial_pairs
+                        "T-spline cage {}: {} radial symmetry pair(s) retain native identifiers without an unambiguous topology correspondence.",
+                        entry.name, parsed.unresolved_radial_pairs
                     )));
                 }
                 if parsed.assumed_crease_edges != 0 || parsed.assumed_corner_vertices != 0 {

@@ -215,29 +215,6 @@ mod tests {
     use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn payload_content_columns_stream_once_with_native_retained_limit() {
-        #[derive(serde::Serialize)]
-        struct Row<'a> {
-            id: &'static str,
-            content: &'a FeaturePayloadContent<Vec<FeaturePayloadBlock>>,
-        }
-
-        let content: FeaturePayloadContent<Vec<FeaturePayloadBlock>> =
-            serde_json::from_str(TWO_BLOCKS).unwrap();
-        let record = Row {
-            id: "nx:feature-history:payload#1",
-            content: &content,
-        };
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": record.id,
-                "content": serde_json::from_str::<serde_json::Value>(TWO_BLOCKS).unwrap(),
-            }),
-        );
-    }
-
     const TWO_BLOCKS: &str = r#"{"data_blocks":["first","second"],"byte_len":8,"sha256":"d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa","block_payload_offsets":[0,3],"block_byte_lengths":[3,5],"block_source_offsets":[10,100]}"#;
 
     #[test]

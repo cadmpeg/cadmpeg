@@ -62,31 +62,6 @@ pub(crate) fn point_box(points: &[Point3]) -> Option<[f64; 6]> {
     Some(boxed)
 }
 
-pub(crate) fn pole_box(surface: &NurbsSurface) -> Option<[f64; 6]> {
-    let positive = surface
-        .pole_weights()
-        .is_none_or(|weights| weights.iter().all(|weight| weight.get() > 0.0));
-    let poles: Vec<Point3> = surface
-        .poles()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect();
-    positive.then(|| point_box(&poles)).flatten()
-}
-
-/// Whether a surface inside `bounds` can pass within `reach` of `point`. The
-/// margin covers the rounding of an evaluated surface point.
-pub(crate) fn box_reaches(bounds: [f64; 6], point: Point3, reach: f64) -> bool {
-    let widest = bounds
-        .iter()
-        .fold(0.0_f64, |most, value| most.max(value.abs()));
-    let reach = reach + vertex_rounding(point) + widest * f64::EPSILON.sqrt();
-    [point.x, point.y, point.z]
-        .into_iter()
-        .enumerate()
-        .all(|(axis, value)| value >= bounds[axis] - reach && value <= bounds[axis + 3] + reach)
-}
-
 pub(crate) fn vertex_rounding(point: Point3) -> f64 {
     let x = binary32_spacing(point.x);
     let y = binary32_spacing(point.y);

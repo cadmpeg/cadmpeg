@@ -99,14 +99,7 @@ fn on_surface<R>(
 }
 
 fn level_plane(origin: Point3) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            origin,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(crate::test_support::xy_plane_at(origin))
 }
 
 fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
@@ -628,7 +621,10 @@ fn procedural_support_endpoints_honor_the_per_side_parameter_mapping() {
 
     check_support(&mapped_surface_curve([3.0, 2.0]), &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("support side 0"));
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "geometry_consistency.procedural-support-side-misses-endpoint-distance"
+    );
 }
 
 #[test]
@@ -656,9 +652,8 @@ fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
     };
     let alone = check();
     for findings in &alone {
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains("support side 0")));
+        assert!(findings.iter().any(|finding| finding.rule.as_str()
+            == "geometry_consistency.procedural-support-side-misses-endpoint-distance"));
     }
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let _outer = Running::enter(Some((decided, 1)));
@@ -727,12 +722,10 @@ fn surface_offset_support_constrains_the_embedded_base_curve() {
     *line_curve = crate::geometry::analytic::LineCurve::new(origin, direction);
     check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 2);
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("base offset distance")));
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("support side 0")));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "geometry_consistency.surface-offset-solved-curve-misses-base"));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "geometry_consistency.procedural-support-side-misses-endpoint-distance"));
 }
 
 #[test]
@@ -758,7 +751,10 @@ fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
     .unwrap();
     check_pcurves(&mismatched, &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("pcurve mapped through"));
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "geometry_consistency.pcurve-mapped-through-face-surface-misses"
+    );
 }
 
 #[test]
@@ -1477,26 +1473,18 @@ fn pcurve_surface_mismatch_is_flagged() {
     let invalid_range =
         validate_neutral(&negative_parameterization).expect("validate the neutral model");
     assert!(invalid_range.findings.iter().any(|finding| {
-        finding.check == Check::ParameterDomain && finding.message.contains("coedge pcurve range")
+        finding.check == Check::ParameterDomain
+            && finding.rule.as_str()
+                == "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain"
     }));
 }
 
 fn nurbs_surface_leaf() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .unwrap(),
-    )
+    SolvedSurfaceGeometry::Nurbs(crate::test_support::nurbs::bilinear_surface(
+        [0.0, 0.0, 1.0, 1.0],
+        1.0,
+        1.0,
+    ))
 }
 
 fn placed_nurbs_surface(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str> {
@@ -1534,14 +1522,11 @@ mod overflowing_arms;
 mod parameter_scaling;
 
 fn overflowing_plane() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(crate::test_support::xy_plane_at(Point3::new(
+        f64::MAX,
+        0.0,
+        0.0,
+    )))
 }
 
 #[test]

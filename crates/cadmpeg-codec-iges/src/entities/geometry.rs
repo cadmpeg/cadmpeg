@@ -1251,7 +1251,11 @@ pub(crate) fn resolve_transform(
             let value_index = row * 4 + column;
             DeclaredInterval::around(
                 values[value_index],
-                record.number_uncertainty(value_index + 1, values[value_index], matrices.precision),
+                record.unit_component_uncertainty(
+                    value_index + 1,
+                    values[value_index],
+                    matrices.precision,
+                ),
             )
         });
         let expected_determinant = if entry.form == 0 { 1.0 } else { -1.0 };
@@ -2055,12 +2059,7 @@ fn stage_type126_entry(
     {
         parameter_range[1] = domain_end;
     }
-    let parameter_interval =
-        IncreasingParameterInterval::between(parameter_range[0], parameter_range[1]).filter(|_| {
-            parameter_range[0].get() >= domain_start.get()
-                && parameter_range[1].get() <= domain_end.get()
-        });
-    let Some(parameter_interval) = parameter_interval else {
+    if IncreasingParameterInterval::between(parameter_range[0], parameter_range[1]).is_none() {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2068,7 +2067,7 @@ fn stage_type126_entry(
             format_args!("parameter range lies outside the spline knot domain"),
         );
         return Ok((losses, None));
-    };
+    }
     let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(transform) => transform,
         Err(error) => {
@@ -2182,6 +2181,54 @@ fn stage_type126_entry(
             );
             return Ok((losses, None));
         }
+    };
+    let within_resolution = |bound: f64, excess: f64, inner: f64| -> Result<bool, CodecError> {
+        if !(excess > 0.0
+            && inner >= domain_start.get()
+            && inner <= domain_end.get()
+            && global.minimum_resolution_mm() > 0.0)
+        {
+            return Ok(false);
+        }
+        let Some(at_bound) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, bound),
+        )?)?
+        else {
+            return Ok(false);
+        };
+        let Some(at_inner) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, inner),
+        )?)?
+        else {
+            return Ok(false);
+        };
+        Ok(at_bound.get().distance(at_inner.get()) < global.minimum_resolution_mm())
+    };
+    if parameter_range[0].get() < domain_start.get() {
+        let excess = domain_start.get() - parameter_range[0].get();
+        if within_resolution(domain_start.get(), excess, domain_start.get() + excess)? {
+            parameter_range[0] = domain_start;
+        }
+    }
+    if parameter_range[1].get() > domain_end.get() {
+        let excess = parameter_range[1].get() - domain_end.get();
+        if within_resolution(domain_end.get(), excess, domain_end.get() - excess)? {
+            parameter_range[1] = domain_end;
+        }
+    }
+    let Some(parameter_interval) =
+        IncreasingParameterInterval::between(parameter_range[0], parameter_range[1]).filter(|_| {
+            parameter_range[0].get() >= domain_start.get()
+                && parameter_range[1].get() <= domain_end.get()
+        })
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("parameter range lies outside the spline knot domain"),
+        );
+        return Ok((losses, None));
     };
     let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
         cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, parameter_range[0].get()),

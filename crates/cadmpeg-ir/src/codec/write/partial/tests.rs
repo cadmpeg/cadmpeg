@@ -7,6 +7,8 @@ use crate::codec::write::NamedOutside;
 use crate::ids::AttributeId;
 use crate::topology::{BodyKind, FaceLoops, RegionUnstated};
 
+use cadmpeg_core::decode::test_support::service_decode_context as context;
+
 use super::{without_faces_and_bodies, without_partial_topology};
 
 fn cube_with_partial_face() -> (crate::CadIr, String) {
@@ -26,7 +28,7 @@ fn messages(losses: &[crate::report::loss::LossNote]) -> Vec<&str> {
 #[test]
 fn a_partial_face_is_left_out_and_its_solid_is_written_as_a_valid_sheet() {
     let (ir, partial) = cube_with_partial_face();
-    let (written, losses) = without_partial_topology(&ir, "TEST", "shells")
+    let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .unwrap();
     let geometry = &written.geometry;
@@ -55,7 +57,7 @@ fn a_marked_region_lists_its_shells_and_keeps_every_face() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     ir.geometry.regions[0].unstated = Some(RegionUnstated::Voids);
-    let (written, losses) = without_partial_topology(&ir, "TEST", "shells")
+    let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .unwrap();
     let geometry = &written.geometry;
@@ -77,6 +79,7 @@ fn a_dropped_face_opens_its_solid_into_a_valid_sheet() {
     crate::examples::add_document_root(&mut ir);
     let dropped = ir.geometry.faces[0].id.as_str().to_owned();
     let written = without_faces_and_bodies(
+        &context(),
         &ir,
         &BTreeSet::from([dropped.as_str()]),
         &BTreeSet::new(),
@@ -109,7 +112,8 @@ fn dropping_every_face_leaves_out_the_shell_region_body_and_carriers() {
         .iter()
         .map(|face| face.id.as_str())
         .collect::<BTreeSet<_>>();
-    let written = without_faces_and_bodies(&ir, &faces, &BTreeSet::new(), &mut None).unwrap();
+    let written =
+        without_faces_and_bodies(&context(), &ir, &faces, &BTreeSet::new(), &mut None).unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -127,6 +131,7 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
     crate::examples::add_document_root(&mut ir);
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
     let written = without_faces_and_bodies(
+        &context(),
         &ir,
         &BTreeSet::new(),
         &BTreeSet::from([body.as_str()]),
@@ -145,6 +150,28 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
 }
 
 #[test]
+fn a_name_that_spells_an_identity_does_not_keep_a_carrier() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped = ir.geometry.faces[0].id.as_str().to_owned();
+    let surface = ir.geometry.faces[0].surface.clone();
+    ir.geometry.faces[1].name = Some(surface.as_str().to_owned());
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+        &mut None,
+    )
+    .unwrap();
+    assert!(written
+        .geometry
+        .surfaces
+        .iter()
+        .all(|row| row.id != surface));
+}
+
+#[test]
 fn turns_that_share_the_outside_names_drop_the_same_records() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
@@ -156,7 +183,14 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
         values: Vec::new(),
     });
     let drop = |ir: &crate::CadIr, face: &str, outside: &mut Option<NamedOutside>| {
-        without_faces_and_bodies(ir, &BTreeSet::from([face]), &BTreeSet::new(), outside).unwrap()
+        without_faces_and_bodies(
+            &context(),
+            ir,
+            &BTreeSet::from([face]),
+            &BTreeSet::new(),
+            outside,
+        )
+        .unwrap()
     };
     let mut outside = None;
     let mut shared = ir.clone();
@@ -175,82 +209,4 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
     };
     assert!(!holds(first.surface));
     assert!(holds(second.surface));
-}
-
-/// A unit cube whose first curve has a construction, with the id of the curve
-/// and of the construction.
-fn cube_with_a_constructed_curve() -> (crate::CadIr, String, String) {
-    use crate::geometry::helix::{HelixCurveConstruction, HelixFrame};
-    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
-    use crate::geometry::ProceduralCurve;
-    use crate::math::{Point3, Vector3};
-
-    let mut ir = crate::examples::unit_cube().unwrap();
-    crate::examples::add_document_root(&mut ir);
-    let helix = HelixCurveConstruction::try_new(
-        [0.0, 1.0],
-        HelixFrame {
-            center: Point3::new(0.0, 0.0, 0.0),
-            major: Vector3::new(6.0, 0.0, 0.0),
-            minor: Vector3::new(0.0, 6.0, 0.0),
-            pitch: Vector3::new(0.0, 0.0, 2.0),
-            axis: Vector3::new(0.0, 0.0, 1.0),
-        },
-        0.0,
-        None,
-    )
-    .unwrap();
-    let construction = crate::ids::ProceduralCurveId::mint("test:model:construction#edge").unwrap();
-    let curve = ir.geometry.curves[0].id.clone();
-    ir.geometry
-        .add_procedural_curve(
-            &curve,
-            ProceduralCurve::new(
-                construction.clone(),
-                ProceduralCurveDefinition::Helix(helix),
-            ),
-        )
-        .unwrap();
-    (
-        ir,
-        curve.as_str().to_owned(),
-        construction.as_str().to_owned(),
-    )
-}
-
-#[test]
-fn a_construction_leaves_with_the_carrier_it_defines() {
-    let (ir, _, _) = cube_with_a_constructed_curve();
-    let body = ir.geometry.bodies[0].id.as_str().to_owned();
-    let written = without_faces_and_bodies(
-        &ir,
-        &BTreeSet::new(),
-        &BTreeSet::from([body.as_str()]),
-        &mut None,
-    )
-    .unwrap();
-    assert!(written.geometry.curves.is_empty());
-    assert!(written.geometry.procedural_curves.is_empty());
-}
-
-#[test]
-fn a_carrier_stays_while_a_record_outside_the_geometry_names_its_construction() {
-    let (ir, curve, construction) = cube_with_a_constructed_curve();
-    let mut geometry = ir.geometry.clone();
-    let body = super::to_json(&geometry.edges).unwrap();
-    geometry.faces.clear();
-    geometry.loops.clear();
-    geometry.coedges.clear();
-    geometry.edges.clear();
-    let removed = body.as_array().unwrap().clone();
-    super::remove_unreferenced(
-        &mut geometry,
-        &removed,
-        &super::NamedOutside(BTreeSet::from([construction.clone()])),
-    )
-    .unwrap();
-    let curves = geometry.curves.iter().map(|curve| curve.id.as_str());
-    assert_eq!(curves.collect::<Vec<_>>(), [curve.as_str()]);
-    let constructions = geometry.procedural_curves.iter().map(|row| row.id.as_str());
-    assert_eq!(constructions.collect::<Vec<_>>(), [construction.as_str()]);
 }

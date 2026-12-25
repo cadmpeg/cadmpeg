@@ -4,7 +4,7 @@ use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus}
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use crate::records::entity_header::{SegmentType, SegmentTypeData};
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -58,16 +58,11 @@ fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentT
         format!("{stream}:design-type#{byte_offset}"),
         SegmentTypeData {
             byte_offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 3,
-            version_offset: 0,
-            module: "Fusion".to_owned(),
             entities: ReferenceRun::located(vec![Located {
                 value: u64::from(record),
                 offset: 0,
             }]),
+            ..crate::design::test_support::design_type(guid, None, 3, "Fusion", Vec::new())
         },
     )
     .unwrap()

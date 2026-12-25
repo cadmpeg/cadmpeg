@@ -11,7 +11,7 @@ use crate::test_support::end_spec::dimensioned_end_spec;
 use crate::test_support::history::with_history;
 use cadmpeg_test_support::ids::mint;
 
-use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -67,18 +67,7 @@ fn decoded(source: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     (result.ir().clone(), result.report().losses.clone())
 }
 
-fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
-    ir.design
-        .configurations
-        .iter()
-        .find(|configuration| {
-            configuration
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored == name)
-        })
-        .unwrap()
-}
+use cadmpeg_test_support::design::configuration_named as named;
 
 #[test]
 fn the_configurations_of_a_part_with_no_feature_are_those_of_its_scope() {
@@ -289,12 +278,9 @@ fn project_samples(
         &mut ir.design.parameters,
         Some(UnitSymbol::Mm),
     );
-    let alternate = configurations
-        .records
-        .into_iter()
-        .find(|record| record.name.as_ref().is_some_and(|name| name == "Large"))
-        .unwrap();
-    (alternate, losses)
+    ir.design.configurations = configurations.records;
+    super::super::state_samples(ir, &read, &samples);
+    (named(ir, "Large").clone(), losses)
 }
 
 #[test]
@@ -382,11 +368,79 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
             ("Large", &[("D1", length(20.0)), ("C", length(41.0))]),
         ],
     );
-    assert_eq!(large.overrides.parameters.len(), 1);
-    assert!(large
-        .overrides
-        .parameters
-        .contains_key(&parameter_named(&ir, "D1").id));
+    let overrides = &large.overrides.parameters;
+    assert_eq!(overrides.len(), 2, "{overrides:#?}");
+    assert!(overrides.contains_key(&parameter_named(&ir, "D1").id));
+    assert_eq!(
+        overrides[&parameter_named(&ir, "C").id],
+        ParameterOverride {
+            expression: None,
+            value: Some(number(41.0)),
+        }
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+/// `D2` is driven geometry and `C` is `D2` and 1 mm. A configuration that
+/// stores no `D2` can still have another one.
+#[test]
+fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression() {
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    let part = || {
+        let mut ir = with_configured_radius("10mm", &[0.010, 0.010]);
+        let id = parameter_named(&ir, "D2").id.clone();
+        let mut after = parameter_named(&ir, "D2").clone();
+        after.id =
+            cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#after-D2").unwrap();
+        after.name = Some(cadmpeg_core::nonblank_literal!("C"));
+        after.definition =
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
+                Node::Reference(cadmpeg_ir::design::dimension::ParameterRef {
+                    target: cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
+                    through: None,
+                }),
+                cadmpeg_ir::design::expr::AddOp::Add,
+                Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
+            ))));
+        after.value = Some(number(21.0));
+        let parameters = &mut ir.design.parameters;
+        let measured = parameters.iter_mut().find(|record| record.id == id);
+        let measured = measured.unwrap();
+        measured.definition = ParameterDefinition::Driven;
+        measured.value = Some(number(20.0));
+        parameters.push(after);
+        ir
+    };
+    let base = ("Default", &[("D2", length(20.0)), ("C", length(21.0))][..]);
+    let value = |value: f64| ParameterOverride {
+        expression: None,
+        value: Some(number(value)),
+    };
+
+    let mut ir = part();
+    let (large, losses) = project_samples(&mut ir, &[base, ("Large", &[("C", length(31.0))])]);
+    let after = parameter_named(&ir, "C").id.clone();
+    assert_eq!(
+        large.overrides.parameters,
+        [(after.clone(), value(31.0))].into()
+    );
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+
+    let mut ir = part();
+    let stored = [("D2", length(30.0)), ("C", length(31.0))];
+    let (large, losses) = project_samples(&mut ir, &[base, ("Large", &stored)]);
+    let measured = parameter_named(&ir, "D2").id.clone();
+    assert_eq!(
+        large.overrides.parameters,
+        [(measured, value(30.0)), (after, value(31.0))].into()
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+
+    let mut ir = part();
+    let stored = [("D2", length(20.0)), ("C", length(21.0))];
+    let (large, losses) = project_samples(&mut ir, &[base, ("Large", &stored)]);
+    assert_eq!(large.overrides.parameters, [].into());
     assert!(losses.is_empty(), "{losses:#?}");
 }
 

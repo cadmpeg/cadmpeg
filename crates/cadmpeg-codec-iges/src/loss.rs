@@ -77,6 +77,9 @@ cadmpeg_ir::loss_codes! {
     NoteNotStated => "annotation.note-not-stated",
     RuledDevelopabilityRecovered => "geometry.ruled-developability-recovered",
     RuledDevelopabilityNotTransferred => "geometry.ruled-developability-not-transferred",
+    /// A Type 140 offset indicator is not the unit normal of its support, so the
+    /// side of the offset is assumed.
+    OffsetSideAssumed => "geometry.offset-side-assumed",
     /// Type 112 or Type 114 header semantics were not transferred to neutral geometry.
     SplineHeaderNotTransferred => "geometry.spline-header-not-transferred",
     CompositeCarrierDegraded => "curve.composite-carrier-degraded",
@@ -189,6 +192,7 @@ impl IgesLossCode {
             | Self::NoteNotStated
             | Self::RuledDevelopabilityRecovered
             | Self::RuledDevelopabilityNotTransferred
+            | Self::OffsetSideAssumed
             | Self::SplineHeaderNotTransferred
             | Self::CompositeCarrierDegraded
             | Self::GlobalMetadataFieldUnusable
@@ -305,6 +309,7 @@ impl IgesLossCode {
             | Self::WriterPcurveOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::SplineClaimRecovered
             | Self::RuledDevelopabilityRecovered
+            | Self::OffsetSideAssumed
             | Self::GlobalSemanticContextSubstituted
             | Self::GlobalSemanticContextInvalid
             | Self::GlobalNumericSyntaxRecovered
@@ -430,6 +435,7 @@ mod tests {
                 "annotation.note-not-stated",
                 "geometry.ruled-developability-recovered",
                 "geometry.ruled-developability-not-transferred",
+                "geometry.offset-side-assumed",
                 "geometry.spline-header-not-transferred",
                 "curve.composite-carrier-degraded",
                 "global.metadata-field-unusable",

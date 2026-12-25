@@ -11,12 +11,7 @@ fn path(ids: &[&str]) -> OccurrencePath {
 }
 
 fn shifted(x: f64) -> Transform {
-    Transform::affine([
-        [0.0, -1.0, 0.0, x],
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    crate::test_support::quarter_turn_z(x, 0.0, 0.0)
 }
 
 #[test]

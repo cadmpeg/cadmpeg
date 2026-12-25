@@ -64,14 +64,3 @@ fn null_arena_rejects_nonnull_form_at_construction_and_deserialization() {
     )
     .is_err());
 }
-
-#[test]
-fn null_locus_borrowed_wire_matches_owned_wire_bytes() {
-    let pair = pair(true);
-    let owned = crate::records::dimension_null_locus_wire::Wire::from(&pair);
-    let borrowed = crate::records::dimension_null_locus_wire::BorrowedWire::from(&pair);
-    assert_eq!(
-        json::to_vec(&borrowed).unwrap(),
-        json::to_vec(&owned).unwrap()
-    );
-}

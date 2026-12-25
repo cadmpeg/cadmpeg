@@ -21,7 +21,7 @@ const END: usize = 800;
 const FILLER: u8 = 0x11;
 const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
-fn feature(source: u32, class: &str) -> Feature {
+pub(super) fn feature(source: u32, class: &str) -> Feature {
     Feature {
         source_id: Some(FeatureSource::try_from(source.to_string().as_str()).unwrap()),
         name: format!("Feature{source}"),

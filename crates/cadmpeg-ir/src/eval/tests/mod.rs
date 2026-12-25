@@ -124,19 +124,7 @@ fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSwe
 }
 
 fn bilinear_surface() -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap()
+    crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0)
 }
 
 #[test]
@@ -1925,8 +1913,6 @@ mod analytic_ranges;
 mod analytic_points;
 
 mod surface_inversion;
-
-mod offset_frames;
 
 mod isocurves;
 

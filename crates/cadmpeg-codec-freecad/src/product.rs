@@ -7,6 +7,7 @@ use crate::native::joint::JointRecord;
 use crate::placement::{placement_components, placement_matrix};
 use crate::real_list;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -38,9 +39,6 @@ pub(crate) mod copies;
 
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
-
-// resource-cap: MAX_NAMED_RECORDS = 4
-const MAX_NAMED_RECORDS: usize = 8;
 
 pub(crate) struct ProductNodes {
     pub(crate) records: Vec<ProductNodeRecord>,
@@ -287,7 +285,7 @@ pub(crate) fn transfer(
             let listed = if listed.is_empty() {
                 String::new()
             } else {
-                format!(" ({})", bounded_names(listed.iter().map(String::as_str)))
+                format!(" ({})", NamedCount::of(&listed))
             };
             let consequence = if kind == ProductKind::Group {
                 format!(
@@ -594,15 +592,6 @@ fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
         })
 }
 
-fn bounded_names<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
-    let count = names.len();
-    let named = names.take(MAX_NAMED_RECORDS).collect::<Vec<_>>().join(", ");
-    match count.checked_sub(MAX_NAMED_RECORDS) {
-        Some(rest) if rest > 0 => format!("{named} and {rest} more"),
-        _ => named,
-    }
-}
-
 fn placement_value<T>(
     value: Stored<'_, T>,
     placeable: &mut bool,
@@ -746,7 +735,7 @@ pub(crate) fn transfer_neutral(
 }
 
 fn no_transform(occurrences: &[OccurrenceId]) -> String {
-    let named = bounded_names(occurrences.iter().map(OccurrenceId::as_str));
+    let named = NamedCount::of(occurrences);
     if occurrences.len() == 1 {
         format!("occurrence {named} states no transform")
     } else {

@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -170,7 +171,7 @@ fn charge_rejections(
     let mut node = 0usize;
     let mut participants = 0usize;
     let mut occurrence = 0usize;
-    let mut examples: Vec<String> = Vec::new();
+    let mut items = NamedCount::showing(MAX_LOSS_EXAMPLES);
     for (identity, reason) in rejected {
         match reason {
             Rejection::Holder => holder += 1,
@@ -178,20 +179,18 @@ fn charge_rejections(
             Rejection::Participants => participants += 1,
             Rejection::Occurrence => occurrence += 1,
         }
-        if examples.len() < MAX_LOSS_EXAMPLES {
-            examples.push(format!(
-                "inventor:pmdc:assembly-feature-item#{}-{}",
-                identity.segment_token, identity.record_ordinal
-            ));
-        }
+        items.push(format_args!(
+            "inventor:pmdc:assembly-feature-item#{}-{}",
+            identity.segment_token, identity.record_ordinal
+        ));
     }
     losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
         "Retained {} Inventor assembly feature item record(s) as native records: {holder} \
          item(s) whose holder node did not join, {node} whose feature nodes did not join or \
          classify to one kind, {participants} whose participants did not join, and {occurrence} \
-         whose participants name an occurrence the decode does not transfer; first: {}",
-        rejected.len(),
-        examples.join("; ")
+         whose participants name an occurrence the decode does not transfer: {}",
+        items.count(),
+        items.separated("; ")
     )));
 }
 

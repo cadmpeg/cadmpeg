@@ -67,13 +67,13 @@ from a conformant file.
 
 **Need.** Producer documentation or controlled files must establish whether an unreadable field means a default, a null, or a refusal.
 
-### DIR-4065. Type 314 color definitions with noncanonical Directory fields
+### DIR-4065. Type 314 color definitions with out-of-range fallback color
 
-**Question.** Should a Type 314 Form 0 color definition remain usable when its Directory subordinate status is not `Independent`, its entity-use flag is not `Definition`, or its Directory color field lies outside `0..=8`?
+**Question.** Should a Type 314 Form 0 color definition remain usable when its Directory color field lies outside `0..=8`?
 
-**Known.** IGES 5.3 §4.76 defines Type 314 Form 0 RGB percentages in Parameter Data. `crates/cadmpeg-codec-iges/src/entities/presentation.rs:499-510` refuses a Type 314 entry with `record.unreadable` and `iges/presentation.display-data-not-projected` when subordinate status differs from `Independent`, entity-use flag differs from `Definition`, or Directory color is outside `0..=8`. Some producers emit valid RGB Parameter Data under noncanonical Directory status fields, leaving every referencing entity without its resolved color.
+**Known.** IGES 5.3 §4.76 defines Type 314 Form 0 RGB percentages in Parameter Data. `iges.md` retains Type 314 entries with valid RGB percentages, valid optional name, valid fallback color in `0..=8`, and valid-but-noncanonical subordinate switch or entity-use flag under `iges/directory.metadata-noncanonical`. `crates/cadmpeg-codec-iges/src/entities/presentation.rs` still refuses a Type 314 entry with `record.unreadable` and `iges/presentation.display-data-not-projected` when its Directory color field lies outside `0..=8` or its status code is undefined.
 
-**Need.** Controlled saves from systems that emit noncanonical Type 314 Directory fields, compared against how receiving CAD tools resolve the referencing entities' colors.
+**Need.** Controlled saves from systems that emit a Type 314 Directory color field outside `0..=8`, compared against how receiving CAD tools resolve the referencing entities' colors.
 
 ### DIR-4065A. Noncanonical Line Font, Entity Use Flag, and dependency fields on Type 102 and Type 142
 
@@ -145,19 +145,11 @@ from a conformant file.
 
 ### BND-4065A. Winding of Type 144 boundaries with open or zero-area images
 
-**Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image and no planar model-space image, or encloses zero area at the sampling resolution?
+**Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image, no verified closed curved-surface preimage, and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, and turning boundaries on single-periodic supports. For any remaining open, seam-crossing, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, verified curved-surface model-space preimages, and turning boundaries on single-periodic supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
-**Need.** Controlled Type 144 faces with seam-crossing or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
-
-### OFF-01. Parameter curves on an offset without a solved carrier
-
-**Question.** Which parameter values do boundary parameter curves on a Type 140 surface carry when its support is a Type 118, 120, 122, or 128 surface?
-
-**Known.** The decoder keeps such an offset as a construction without a solved carrier and reads no parameter curve on it (`procedural_source_parameter_map` in `trimming.rs`). A Type 143 or Type 144 face that needs the parameter curve is given up with `iges/geometry.not-projected`. A face that prefers its model-space curve stays without parameter curves.
-
-**Need.** Exports with trimmed Type 140 surfaces must establish that the parameters of the offset are the source parameters of its support, also through a chain of offsets.
+**Need.** Controlled Type 144 faces with open, single-turning, or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
 ## 6. Product structure, annotation, and presentation
 

@@ -12,9 +12,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
-use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
 
+use crate::decode::SectionOutcome;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 use crate::points::base64;
@@ -47,17 +47,15 @@ pub(crate) fn canvases<'a>(
     package: Option<&Package<'a>>,
     document: &serde_json::Map<String, Value>,
     ir: &mut CadIr,
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::new();
-    let Some(records) = document.get("canvases").and_then(Value::as_array) else {
-        return Ok(losses);
-    };
+) -> Result<SectionOutcome, CodecError> {
+    let (mut outcome, records) = SectionOutcome::of(document, "canvases");
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "canvas");
     let section = Identity::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "native", "section"),
         IdentityKey::encode_segment("canvases"),
     );
     for (index, record) in records.iter().enumerate() {
+        outcome.expect_fields(record, &["id", "name", "format", "image_blob", "data"]);
         let key = record
             .get("id")
             .and_then(Value::as_u64)
@@ -80,7 +78,10 @@ pub(crate) fn canvases<'a>(
             _ => None,
         };
         let Some(mut asset) = asset else {
-            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
+            outcome.unread = true;
+            outcome
+                .losses
+                .push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(
                 "the image of canvas {key} does not decode, so it stays in the retained section"
             )));
             continue;
@@ -88,8 +89,9 @@ pub(crate) fn canvases<'a>(
         ctx.charge_entities(1, "decode canvas image")?;
         asset.native_ref = Some(section.clone());
         ir.model.assets.push(asset);
+        outcome.read_blob(record, "image_blob");
     }
-    Ok(losses)
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -109,7 +111,7 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let losses = super::canvases(&ctx, None, document.as_object().unwrap(), &mut ir)
-            .map(|losses| losses.len());
+            .map(|outcome| outcome.losses.len());
         (ir, losses)
     }
 

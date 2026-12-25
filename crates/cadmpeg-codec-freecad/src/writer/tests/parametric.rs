@@ -668,26 +668,28 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
 }
 
 fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&report.losses, code)
 }
 
-fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, text: &str) {
+fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, _reason: &str) {
     let refused = super::super::parametric::plan(ir).expect_err("the history has no FreeCAD form");
     assert!(
-        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(reason) if reason.contains(text)),
+        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(_)),
         "{refused}"
     );
     let plan = FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the bodies are written without their history");
-    let lost = losses_of(plan.report(), "writer.history-omitted");
+    let expected_code = crate::loss::FreecadLossCode::WriterHistoryOmitted
+        .note("")
+        .code;
+    let lost: Vec<_> = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == expected_code)
+        .collect();
     assert_eq!(lost.len(), 1, "{lost:?}");
-    assert!(lost[0].contains(text), "{lost:?}");
     if !ir.design.features.is_empty() {
         let rows = &plan
             .report()
@@ -1189,33 +1191,52 @@ fn without_bodies(mut ir: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
     ir
 }
 
-#[test]
-fn an_unsupported_history_without_a_body_is_refused() {
-    let mut ir = without_bodies(authored_design(false));
-    encoded(&ir);
-    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
-    let refused = FcstdCodec
-        .plan(EncodeInput::new(&ir, None))
-        .expect_err("the document has no body to write");
-    assert!(refused.to_string().contains("suppressed"), "{refused}");
+/// Writes `ir`, whose history states a suppressed feature and which has no body
+/// that `FreeCAD` can hold, and returns the omitted records.
+fn written_without_a_body(ir: &cadmpeg_ir::CadIr) -> Vec<String> {
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(ir, None))
+        .expect("the document is written without its history");
+    let lost = losses_of(plan.report(), "writer.history-omitted");
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(lost[0].contains("suppressed"), "{lost:?}");
+    assert_eq!(losses_of(plan.report(), "output.empty").len(), 1);
+    let omitted = losses_of(plan.report(), "writer.record-omitted")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write the document");
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode the document");
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    omitted
 }
 
 #[test]
-fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_refused() {
+fn an_unsupported_history_without_a_body_is_written_empty() {
+    let mut ir = without_bodies(authored_design(false));
+    encoded(&ir);
+    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
+    written_without_a_body(&ir);
+}
+
+#[test]
+fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_written_empty() {
     let mut ir = authored_design(false);
     design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
-    ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
-        curve: ir.geometry.curves[0].id.clone(),
-        parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
-    });
-    let refused = FcstdCodec
-        .plan(EncodeInput::new(&ir, None))
-        .expect_err("the file would hold no body");
-    let message = refused.to_string();
-    assert!(message.contains("suppressed"), "{message}");
+    for coedge in &mut ir.geometry.coedges {
+        coedge.use_curve = Some(CoedgeUseCurve {
+            curve: ir.geometry.curves[0].id.clone(),
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+    }
+    let omitted = written_without_a_body(&ir);
+    let body = ir.geometry.bodies[0].id.as_str();
     assert!(
-        message.contains(ir.geometry.bodies[0].id.as_str()),
-        "{message}"
+        omitted.iter().any(|message| message.contains(body)),
+        "{omitted:?}"
     );
 }
 

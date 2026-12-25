@@ -606,15 +606,15 @@ fn principal_locus(principal: PrincipalEntity) -> Locus {
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     ];
+    if let Some(normal) = principal.plane_normal() {
+        return Locus::Plane(origin, normal.into());
+    }
     match principal {
         PrincipalEntity::Origin => Locus::Point(origin),
         PrincipalEntity::XAxis => Locus::Line(origin, x),
         PrincipalEntity::YAxis => Locus::Line(origin, y),
         PrincipalEntity::ZAxis => Locus::Line(origin, z),
-        PrincipalEntity::XyPlane => Locus::Plane(origin, z),
-        PrincipalEntity::XzPlane => Locus::Plane(origin, y),
-        PrincipalEntity::YzPlane => Locus::Plane(origin, x),
-        PrincipalEntity::Frame => Locus::Frame(origin, [x, y, z]),
+        _ => Locus::Frame(origin, [x, y, z]),
     }
 }
 
