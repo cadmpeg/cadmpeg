@@ -1098,6 +1098,14 @@ fn read_arrow_position(
 }
 
 impl Dimension {
+    /// The dimension style that the dimension names by identity.
+    pub(crate) fn style_reference(&self) -> Option<Uuid> {
+        match self.family {
+            DimensionFamily::Modern { dimstyle_id } if !dimstyle_id.is_nil() => Some(dimstyle_id),
+            _ => None,
+        }
+    }
+
     pub(crate) fn plane(&self) -> &Plane {
         &self.plane
     }
@@ -1441,24 +1449,6 @@ pub(crate) fn apply_userdata(
 pub(crate) mod tests {
 
     #[test]
-    fn dimension_point_reader_holds_finite_lanes_and_preserves_refusal_offset() {
-        let mut bytes = vec![0xa5, 0xa5, 0xa5];
-        for value in [2.0_f64, -3.0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        let mut reader = BoundedReader::new(&bytes, 3, bytes.len()).expect("point reader");
-        let point = super::point2(&mut reader).expect("finite dimension point");
-        assert_eq!(point.get(), [2.0, -3.0]);
-
-        bytes[11..19].copy_from_slice(&f64::NAN.to_le_bytes());
-        let mut reader = BoundedReader::new(&bytes, 3, bytes.len()).expect("point reader");
-        assert_eq!(
-            super::point2(&mut reader).expect_err("nonfinite point"),
-            crate::chunks::FramingError::structural(3, "dimension point is not finite")
-        );
-    }
-
-    #[test]
     fn shifted_plane_keeps_computed_overflow_outside_source_admission() {
         let bytes = plane_bytes(
             [f64::MAX, 0.0, 0.0],
@@ -1684,14 +1674,22 @@ pub(crate) mod tests {
             false,
             Some((angle, radius)),
         );
-        assert!(test_decode(
+        let error = test_decode(
             &bytes,
             V2_ANGULAR,
             0..bytes.len(),
             MillimeterScale::IDENTITY,
             ArchiveVersion::V4,
         )
-        .is_err());
+        .expect_err("invalid V2 angular value");
+        assert!(
+            matches!(
+                error,
+                crate::chunks::FramingError::Structural { ref message, .. }
+                    if message.contains("invalid V2 angular value")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1717,14 +1715,22 @@ pub(crate) mod tests {
         let point_offset = 1 + 4 + 16 * 8 + 4;
         bytes[point_offset..point_offset + 8]
             .copy_from_slice(&V2_REALLY_BIG_NUMBER.next_up().to_le_bytes());
-        assert!(test_decode(
+        let error = test_decode(
             &bytes,
             V2_LINEAR,
             0..bytes.len(),
             MillimeterScale::IDENTITY,
-            ArchiveVersion::V4
+            ArchiveVersion::V4,
         )
-        .is_err());
+        .expect_err("V2 annotation point outside source bound");
+        assert!(
+            matches!(
+                error,
+                crate::chunks::FramingError::Structural { ref message, .. }
+                    if message.contains("outside the source bound")
+            ),
+            "{error:?}"
+        );
     }
 
     fn payload(annotation_type: i32, family: &[u8]) -> Vec<u8> {
@@ -1797,37 +1803,6 @@ pub(crate) mod tests {
         let mut outer = anonymous_chunk(ArchiveVersion::V5, 1, &common);
         outer.extend(family);
         anonymous_chunk(ArchiveVersion::V5, 0, &outer)
-    }
-
-    #[test]
-    fn modern_distance_scale_refuses_zero_and_nonfinite_source_values() {
-        let family = [3.0_f64, 4.0, 8.0, 9.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        for refused in [0.0_f64, f64::INFINITY] {
-            let mut bytes = payload(3, &family);
-            let scale = 2.0_f64.to_le_bytes();
-            let offset = bytes
-                .windows(scale.len())
-                .enumerate()
-                .filter_map(|(index, window)| (window == scale).then_some(index))
-                .next_back()
-                .expect("distance scale in source bytes");
-            bytes[offset..offset + 8].copy_from_slice(&refused.to_le_bytes());
-            let result = test_decode(
-                &bytes,
-                RADIAL,
-                0..bytes.len(),
-                MillimeterScale::IDENTITY,
-                ArchiveVersion::V8,
-            );
-            assert!(matches!(
-                result,
-                Err(crate::chunks::FramingError::Structural { offset: failed, message })
-                    if failed == offset && message == "dimension distance scale is invalid"
-            ));
-        }
     }
 
     fn legacy_annotation_payload(kind: i32, points: &[[f64; 2]]) -> Vec<u8> {

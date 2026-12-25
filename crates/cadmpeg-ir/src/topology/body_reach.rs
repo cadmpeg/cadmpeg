@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records that a body uses, and the part of a topology that holds them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::{ChildLists, Coedge, Edge, Face, Loop, Region, Shell, ShellMember, Vertex};
+use super::ShellMember;
 use crate::document::Topology;
 use crate::geometry::pcurve::{Pcurve, PcurveMetadata};
 use crate::geometry::{CompositeCurveSegments, CurveGeometry, SolvedCurveGeometry};
@@ -14,6 +14,7 @@ use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SubdId, SurfaceId, VertexId,
 };
+use crate::index::records::TopologyRecords;
 use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
 
@@ -94,10 +95,7 @@ impl<'a> UsedRecord<'a> {
     }
 }
 
-type Records<'a, Id, T> = HashMap<&'a Id, T, FastBuildHasher>;
-
-/// One index of a topology, shared by every body walked in it. Where two
-/// records have one identity, the index holds the first.
+/// One index of a topology, shared by every body walked in it.
 ///
 /// A body uses its stated regions, their shells, faces, wire edges, free
 /// vertices and subdivision surfaces, the loops, coedges, edges and vertices
@@ -105,82 +103,39 @@ type Records<'a, Id, T> = HashMap<&'a Id, T, FastBuildHasher>;
 /// curve of an edge, the use curve of a coedge, the parameter curves of a
 /// coedge and of a vertex in a loop, the support that a parameter curve
 /// states, the segments of a composite curve and the point of a vertex. The
-/// walk follows neither a parent pointer nor [`Coedge::radial_next`], which can
-/// lead to another body, nor a procedural construction.
-pub struct BodyIndex<'a> {
-    children: ChildLists<'a>,
-    regions: Records<'a, RegionId, &'a Region>,
-    shells: Records<'a, ShellId, &'a Shell>,
-    faces: Records<'a, FaceId, &'a Face>,
-    loops: Records<'a, LoopId, &'a Loop>,
-    coedges: Records<'a, CoedgeId, &'a Coedge>,
-    edges: Records<'a, EdgeId, &'a Edge>,
-    vertices: Records<'a, VertexId, &'a Vertex>,
-    composites: Records<'a, CurveId, &'a CompositeCurveSegments>,
-    supports: Records<'a, PcurveId, &'a SurfaceId>,
-}
+/// walk follows neither a parent pointer nor the radial link of a coedge, which
+/// can lead to another body, nor a procedural construction.
+pub struct BodyIndex<'a>(TopologyRecords<'a>);
 
 impl<'a> BodyIndex<'a> {
     /// Indexes the records of `geometry`.
     #[must_use]
-    pub fn new(geometry: &'a Topology) -> Self {
-        fn first<'a, Id: Eq + std::hash::Hash, T>(
-            records: impl Iterator<Item = (&'a Id, T)>,
-        ) -> Records<'a, Id, T> {
-            let mut index = Records::with_capacity_and_hasher(
-                records.size_hint().0,
-                FastBuildHasher::default(),
-            );
-            for (id, record) in records {
-                index.entry(id).or_insert(record);
-            }
-            index
-        }
-        Self {
-            children: geometry.child_lists(),
-            regions: first(geometry.regions.iter().map(|record| (&record.id, record))),
-            shells: first(geometry.shells.iter().map(|record| (&record.id, record))),
-            faces: first(geometry.faces.iter().map(|record| (&record.id, record))),
-            loops: first(geometry.loops.iter().map(|record| (&record.id, record))),
-            coedges: first(geometry.coedges.iter().map(|record| (&record.id, record))),
-            edges: first(geometry.edges.iter().map(|record| (&record.id, record))),
-            vertices: first(geometry.vertices.iter().map(|record| (&record.id, record))),
-            composites: first(
-                geometry
-                    .curves
-                    .iter()
-                    .filter_map(|curve| Some((&curve.id, composite_segments(&curve.geometry)?))),
-            ),
-            supports: first(
-                geometry
-                    .pcurves
-                    .iter()
-                    .filter_map(|pcurve| Some((&pcurve.id, stated_support(pcurve)?))),
-            ),
-        }
+    pub const fn new(geometry: &'a Topology) -> Self {
+        Self(TopologyRecords::new(geometry))
     }
 
     /// Visits each record that `record` names below it. A record that names
     /// another one twice visits it twice.
     pub fn names(&self, record: UsedRecord<'a>, mut visit: impl FnMut(UsedRecord<'a>)) {
+        let Self(records) = self;
         match record {
             UsedRecord::Body(id) => {
-                for region in self.children.stated_body_regions(id) {
+                for region in records.children().stated_body_regions(id) {
                     visit(UsedRecord::Region(&region.id));
                 }
             }
             UsedRecord::Region(id) => {
-                if let Some(region) = self.regions.get(id) {
+                if let Some(region) = records.regions(id.as_str()) {
                     region
                         .stated_shells()
                         .for_each(|id| visit(UsedRecord::Shell(id)));
                 }
             }
             UsedRecord::Shell(id) => {
-                for face in self.children.stated_shell_faces(id) {
+                for face in records.children().stated_shell_faces(id) {
                     visit(UsedRecord::Face(&face.id));
                 }
-                if let Some(shell) = self.shells.get(id) {
+                if let Some(shell) = records.shells(id.as_str()) {
                     for member in &shell.members {
                         visit(match member {
                             ShellMember::WireEdge { id } => UsedRecord::Edge(id),
@@ -191,7 +146,7 @@ impl<'a> BodyIndex<'a> {
                 }
             }
             UsedRecord::Face(id) => {
-                if let Some(face) = self.faces.get(id) {
+                if let Some(face) = records.faces(id.as_str()) {
                     visit(UsedRecord::Surface(&face.surface));
                     face.loops
                         .stated()
@@ -199,7 +154,7 @@ impl<'a> BodyIndex<'a> {
                 }
             }
             UsedRecord::Loop(id) => {
-                if let Some(loop_) = self.loops.get(id) {
+                if let Some(loop_) = records.loops(id.as_str()) {
                     for id in loop_.coedges() {
                         visit(UsedRecord::Coedge(id));
                     }
@@ -212,7 +167,7 @@ impl<'a> BodyIndex<'a> {
                 }
             }
             UsedRecord::Coedge(id) => {
-                if let Some(coedge) = self.coedges.get(id) {
+                if let Some(coedge) = records.coedges(id.as_str()) {
                     visit(UsedRecord::Edge(&coedge.edge));
                     for use_ in &coedge.pcurves {
                         visit(UsedRecord::Pcurve(&use_.pcurve));
@@ -223,7 +178,7 @@ impl<'a> BodyIndex<'a> {
                 }
             }
             UsedRecord::Edge(id) => {
-                if let Some(edge) = self.edges.get(id) {
+                if let Some(edge) = records.edges(id.as_str()) {
                     edge.curve()
                         .into_iter()
                         .for_each(|id| visit(UsedRecord::Curve(id)));
@@ -231,19 +186,21 @@ impl<'a> BodyIndex<'a> {
                 }
             }
             UsedRecord::Vertex(id) => {
-                if let Some(vertex) = self.vertices.get(id) {
+                if let Some(vertex) = records.vertices(id.as_str()) {
                     visit(UsedRecord::Point(&vertex.point));
                 }
             }
             UsedRecord::Curve(id) => {
-                if let Some(segments) = self.composites.get(id) {
-                    for segment in *segments {
+                let curve = records.curves(id.as_str());
+                if let Some(segments) = curve.and_then(|curve| composite_segments(&curve.geometry))
+                {
+                    for segment in segments {
                         visit(UsedRecord::Curve(&segment.curve));
                     }
                 }
             }
             UsedRecord::Pcurve(id) => {
-                if let Some(support) = self.supports.get(id) {
+                if let Some(support) = records.pcurves(id.as_str()).and_then(stated_support) {
                     visit(UsedRecord::Surface(support));
                 }
             }
@@ -358,7 +315,24 @@ impl Topology {
         }
         subset
     }
+
+    /// [`Self::subset`] in place, without copies of the records that stay.
+    pub fn cut_to(&mut self, keep: impl Fn(&str) -> bool) {
+        let left_out: Vec<_> = self
+            .coedges
+            .iter()
+            .filter(|coedge| !keep(coedge.id.as_str()))
+            .map(|coedge| (coedge.id.clone(), coedge.radial_next.clone()))
+            .collect();
+        self.retain_records(&keep);
+        if !left_out.is_empty() {
+            super::radial_rings::close(
+                &mut self.coedges,
+                left_out.iter().map(|(id, next)| (id.as_str(), next)),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

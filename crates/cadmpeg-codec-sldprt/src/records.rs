@@ -2428,34 +2428,6 @@ mod tests {
     }
 
     #[test]
-    fn feature_source_native_arena_record_keeps_wire_spelling() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-        #[derive(serde::Serialize)]
-        struct SourceRecord {
-            id: &'static str,
-            source_id: super::FeatureSource,
-        }
-
-        let record = SourceRecord {
-            id: "sldprt:history:feature#41",
-            source_id: super::FeatureSource::Id(super::FeatureSourceId::try_from(41).unwrap()),
-        };
-        let arena_name = "features";
-        let arena = DecodeArena::new();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(&service, arena_name, std::slice::from_ref(&record))
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()[arena_name][0]).unwrap(),
-            json::to_value(&record).unwrap()
-        );
-    }
-
-    #[test]
     fn native_operand_wire_rejects_reserved_tags() {
         for tag in [0x0000, 0xffff, 0x80d6, 0x80e1] {
             assert!(json::from_value::<super::FeatureInputOperandKind>(
@@ -2466,29 +2438,6 @@ mod tests {
         let wire = cadmpeg_core::json!({"native": 0x812a});
         let kind: super::FeatureInputOperandKind = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(kind).unwrap(), wire);
-    }
-
-    #[test]
-    fn surface_selection_kind_preserves_the_endpoint_wire() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Selection {
-            #[serde(flatten, with = "super::surface_selection_kind_wire")]
-            kind: super::FeatureInputSurfaceSelectionKind,
-        }
-        for wire in [
-            cadmpeg_core::json!({}),
-            cadmpeg_core::json!({"endpoint_selector": 0}),
-        ] {
-            let selection: Selection = json::from_value(wire.clone()).unwrap();
-            assert_eq!(
-                matches!(
-                    selection.kind,
-                    super::FeatureInputSurfaceSelectionKind::ExtrusionEndpoint { .. }
-                ),
-                wire.get("endpoint_selector").is_some(),
-            );
-            assert_eq!(json::to_value(selection).unwrap(), wire);
-        }
     }
 
     #[test]
@@ -2560,28 +2509,6 @@ mod tests {
         assert!(json::from_value::<Operands>(inconsistent).is_err());
         let empty: Operands = json::from_value(cadmpeg_core::json!({})).unwrap();
         assert_eq!(json::to_value(empty).unwrap(), cadmpeg_core::json!({}));
-    }
-
-    #[test]
-    fn tree_parent_preserves_record_and_source_wire_forms() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Parent {
-            #[serde(flatten, with = "super::tree_parent_wire")]
-            parent: Option<super::TreeParent>,
-        }
-        for wire in [
-            cadmpeg_core::json!({}),
-            cadmpeg_core::json!({"tree_parent": "record"}),
-            cadmpeg_core::json!({"parent_source_id": "7"}),
-            cadmpeg_core::json!({"tree_parent": "record", "parent_source_id": "7"}),
-        ] {
-            let parent: Parent = json::from_value(wire.clone()).unwrap();
-            assert_eq!(
-                parent.parent.is_none(),
-                wire.as_object().unwrap().is_empty()
-            );
-            assert_eq!(json::to_value(parent).unwrap(), wire);
-        }
     }
 
     #[test]

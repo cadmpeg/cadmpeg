@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{withdraw, LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 use cadmpeg_core::serde_erase::json;
@@ -224,4 +224,22 @@ fn a_loss_writes_its_entity_only_when_it_names_one() {
     let wire = json::to_value(&named).unwrap();
     assert_eq!(wire["entity"], "test:model:region#0001");
     assert_eq!(json::from_value::<LossNote>(wire).unwrap(), named);
+}
+
+#[test]
+fn withdraw_takes_back_the_notes_of_one_kind_and_one_subject() {
+    let missing = |subject: u32| {
+        LossNote::new(LossTaxonomy::GeometryNotTransferred, "curve 1 is missing").about(subject)
+    };
+    let mut losses = vec![
+        missing(1),
+        missing(12),
+        missing(1),
+        LossNote::new(LossTaxonomy::TopologyNotTransferred, "a solid was reduced").about(1),
+        LossNote::new(LossTaxonomy::GeometryNotTransferred, "curve 1 is missing"),
+    ];
+    withdraw(&mut losses, &LossTaxonomy::GeometryNotTransferred.into(), 1);
+    assert_eq!(losses.len(), 3);
+    assert_eq!(losses[0], missing(12));
+    assert!(json::to_value(&losses[0]).unwrap().get("subject").is_none());
 }

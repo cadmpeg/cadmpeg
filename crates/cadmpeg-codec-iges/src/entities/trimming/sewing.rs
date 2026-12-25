@@ -28,7 +28,7 @@ use cadmpeg_ir::topology::{
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::sync::OnceLock;
 
@@ -1464,45 +1464,13 @@ fn points_on_edge<'a, 'ir: 'a>(
     Ok(true)
 }
 
+/// The faces that chains of shared edges join, by the slot of each face.
 fn connected_face_components(ws: &SewingWorkspace<'_>) -> Vec<Vec<usize>> {
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); ws.face_slots.len()];
-    let mut faces_by_edge: HashMap<&EdgeId, Vec<usize>> = HashMap::new();
-    for ce in ws.coedges.values() {
-        if let Some(&f_idx) = ws.face_by_loop.get(&ce.owner_loop) {
-            faces_by_edge.entry(&ce.edge).or_default().push(f_idx);
-        }
-    }
-    for inc in faces_by_edge.values() {
-        for w in inc.windows(2) {
-            if w[0] != w[1] {
-                adj[w[0]].push(w[1]);
-                adj[w[1]].push(w[0]);
-            }
-        }
-    }
-    let mut visited = vec![false; ws.face_slots.len()];
-    let mut comps = Vec::new();
-    for start in 0..ws.face_slots.len() {
-        if visited[start] {
-            continue;
-        }
-        let mut comp = Vec::new();
-        let mut queue = VecDeque::new();
-        visited[start] = true;
-        queue.push_back(start);
-        while let Some(u) = queue.pop_front() {
-            comp.push(u);
-            for &v in &adj[u] {
-                if !visited[v] {
-                    visited[v] = true;
-                    queue.push_back(v);
-                }
-            }
-        }
-        comp.sort_unstable();
-        comps.push(comp);
-    }
-    comps
+    let uses = ws.coedges.values().filter_map(|coedge| {
+        let face = *ws.face_by_loop.get(&coedge.owner_loop)?;
+        Some((face, &coedge.edge))
+    });
+    disjoint_set::groups(&disjoint_set::labels(ws.face_slots.len(), uses))
 }
 
 fn face_has_sewn_edge(ws: &SewingWorkspace<'_>, face_idx: usize) -> bool {

@@ -46,8 +46,14 @@ fn resolves_archive_relative_uris_and_fragments() {
 
 #[test]
 fn rejects_archive_relative_traversal() {
-    assert!(resolve_uri(ROOT_NAME, "../outside.p21").is_err());
-    assert!(resolve_uri(ROOT_NAME, "parts//child.p21").is_err());
+    assert_eq!(
+        resolve_uri(ROOT_NAME, "../outside.p21"),
+        Err("its path leaves the archive root")
+    );
+    assert_eq!(
+        resolve_uri(ROOT_NAME, "parts//child.p21"),
+        Err("its path has an empty component")
+    );
 }
 
 use std::io::{Cursor, Read as _};

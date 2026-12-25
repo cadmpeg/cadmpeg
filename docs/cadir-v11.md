@@ -5984,7 +5984,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - A `Tangent` or `Curvature` operand, each member of `SketchOffset.pairs`, and `TextLayout::Path.curve` is a curve: no point, no `Text`, and no `BlockInstance`. `TextLayout::Frame` names no `Text`.
 - `SketchOffset.pairs` is nonempty; no entity is a result in two pairs; results are not sources of the same offset.
 - `SketchPolygon.edges` has at least 3 lines; `SketchSlot.centers` are point entities.
-- `SketchPattern.seeds` is nonempty; each non-suppressed instance has as many entities as `seeds`; no entity appears in two instances or as both seed and instance; `Linear` has one or two directions; a sketch pattern's spacing is not `UpTo`; a literal count is at least 1; instance indices are distinct and within the counts.
+- `SketchPattern.seeds` is nonempty; each non-suppressed instance has as many entities as `seeds`; no entity appears in two instances or as both seed and instance; `Linear` has one or two directions; a sketch pattern's spacing is not `UpTo`; a literal count is at least 1; instance indices are distinct, are not all zeros, and lie within the counts.
 - `SketchRegion.outer` and each of its `holes` are nonempty; every boundary use names a non-construction curve; `fragment.index < fragment.count`.
 - A `SketchLoop::Boundary` of a sketch's `loops` is nonempty; each of its boundary uses names a non-construction curve of the sketch and has `fragment.index < fragment.count`.
 - Each index of a `SketchLoopRegion` is below the length of its sketch's `loops`, and no index occurs twice among `outer` and `holes`.

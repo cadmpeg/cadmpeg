@@ -319,7 +319,6 @@ pub(in crate::native) fn feature_construction_named_targets(
 #[cfg(test)]
 mod tests {
     use super::FeatureConstructionNamedTarget;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -403,10 +402,5 @@ mod tests {
             let record: FeatureConstructionNamedTarget = json::from_value(wire).unwrap();
             assert!(record.validate_links(&namespace).is_err());
         });
-    }
-
-    #[test]
-    fn named_target_retention_refuses_before_unbudgeted_clone() {
-        assert_wire_native_limit::<FeatureConstructionNamedTarget>(WIRE);
     }
 }

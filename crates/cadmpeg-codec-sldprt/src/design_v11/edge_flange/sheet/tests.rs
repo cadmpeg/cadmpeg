@@ -90,16 +90,8 @@ fn cube_with_cylinders(axis: Vector3, cylinders: [(f64, Point3); 2]) -> cadmpeg_
     ir
 }
 
-fn brep(ir: &cadmpeg_ir::CadIr) -> Brep<'_> {
-    Brep {
-        surfaces: &ir.geometry.surfaces,
-        faces: &ir.geometry.faces,
-        loops: &ir.geometry.loops,
-        coedges: &ir.geometry.coedges,
-        edges: &ir.geometry.edges,
-        vertices: &ir.geometry.vertices,
-        points: &ir.geometry.points,
-    }
+fn brep(ir: &cadmpeg_ir::CadIr) -> TopologyRecords<'_> {
+    TopologyRecords::new(&ir.geometry)
 }
 
 const EDGE_START: Vec3 = [0.0, 0.0, 0.0];

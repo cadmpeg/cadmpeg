@@ -23,7 +23,7 @@ fn toolpath_keys_are_unique_and_keyed_one_way_per_operation() {
     ir.process.toolpaths.push(twin);
     assert_error(
         &ir,
-        "toolpath repeats the operation, feature, and configuration",
+        "process.toolpath-repeats-operation-feature-configuration-toolpath",
     );
 
     let mut ir = document();
@@ -33,12 +33,12 @@ fn toolpath_keys_are_unique_and_keyed_one_way_per_operation() {
     ir.process.toolpaths.insert(0, keyed);
     assert_error(
         &ir,
-        "toolpaths keyed by no configuration and toolpaths keyed by one",
+        "process.operation-toolpaths-keyed-no-configuration-toolpaths",
     );
 
     let mut ir = document();
     ir.process.toolpaths[0].configuration = Some(design::id("configuration", "missing"));
-    assert_error(&ir, "which is no configuration of its setup's scope");
+    assert_error(&ir, "process.toolpath-names-no-configuration-setup-scope");
 }
 
 #[test]
@@ -51,7 +51,10 @@ fn configuration_states_name_configurations_of_the_scope() {
     ir.process.operations[2]
         .configuration_states
         .insert(design::id("configuration", "missing"), true);
-    assert_error(&ir, "which is no configuration of its setup's scope");
+    assert_error(
+        &ir,
+        "process.operation-configuration-state-names-no-configuration",
+    );
 
     let mut ir = document();
     ir.process.operations[2]
@@ -63,7 +66,7 @@ fn configuration_states_name_configurations_of_the_scope() {
     ))));
     assert_error(
         &ir,
-        "binds a parameter, so it states no configuration state",
+        "process.operation-suppressed-binds-parameter-states-no",
     );
 }
 
@@ -73,21 +76,21 @@ fn process_state_keys_are_unique_and_keyed_one_way_per_of() {
     let mut twin = ir.process.states[1].clone();
     twin.id = id("state", "twin");
     ir.process.states.push(twin);
-    assert_error(&ir, "repeats the `of` and configuration of process state");
+    assert_error(
+        &ir,
+        "process.process-state-repeats-configuration-process-state",
+    );
 
     let mut ir = document();
     let mut keyed = ir.process.states[1].clone();
     keyed.id = id("state", "stock-base");
     keyed.configuration = Some(design::id("configuration", "base"));
     ir.process.states.insert(1, keyed);
-    assert_error(&ir, "are keyed by no configuration and by one");
+    assert_error(&ir, "process.process-states-one-keyed-no-configuration");
 
     let mut ir = document();
     ir.process.states[1].of = ProcessStateOf::Stock(id("setup", "missing"));
-    assert_error(
-        &ir,
-        "process state is of test:process:setup#missing, which is no setup",
-    );
+    assert_error(&ir, "process.process-state-no");
 }
 
 #[test]
@@ -98,31 +101,22 @@ fn process_bases_resolve_to_states_with_content() {
         ProcessStateOf::After(id("operation", "mill")),
         ProcessBase::State(id("state", "missing")),
     );
-    assert_error(
-        &ir,
-        "state base test:process:state#missing is no process state",
-    );
+    assert_error(&ir, "process.state-base-no-process-state");
 
     let mut ir = document();
     ir.process.states[1].content = None;
     ir.process.states[1].status = EvaluationStatus::Stale;
-    assert_error(&ir, "is a process state with no content");
+    assert_error(&ir, "process.state-base-process-state-no-content");
 
     let mut ir = document();
     ir.process.states[1].content = None;
-    assert_error(
-        &ir,
-        "process state with no content and no feature has status `current`",
-    );
+    assert_error(&ir, "process.process-state-no-content-no-feature");
 
     let mut ir = document();
     if let Some(content) = &mut ir.process.states[1].content {
         content.base = ProcessBase::Design(StateBase::Current(design::after("extrude")));
     }
-    assert_error(
-        &ir,
-        "which is the position of no current state of the setup's scope",
-    );
+    assert_error(&ir, "process.state-base-names-position-no-current");
 
     let mut ir = document();
     if let Some(content) = &mut ir.process.states[1].content {
@@ -138,7 +132,7 @@ fn process_bases_resolve_to_states_with_content() {
             "large-after-fillet",
         )));
     }
-    assert_error(&ir, "is an evaluation with no content");
+    assert_error(&ir, "process.state-base-evaluation-no-content");
 }
 
 #[test]
@@ -147,10 +141,7 @@ fn process_bases_form_a_forest_within_the_reader_ceiling() {
     if let Some(content) = &mut ir.process.states[1].content {
         content.base = ProcessBase::State(id("state", "after-mill"));
     }
-    assert_error(
-        &ir,
-        "process state is its own ancestor through its state bases",
-    );
+    assert_error(&ir, "process.process-state-own-ancestor-through-state");
 
     let mut policy = DecodePolicy::default();
     policy.limits.max_state_chain_depth = 8;
@@ -188,7 +179,7 @@ fn process_bases_form_a_forest_within_the_reader_ceiling() {
 fn a_state_feature_is_a_removal_states_feature_of_the_scope() {
     let mut ir = document();
     ir.process.states[0].feature = Some(design::feature("extrude"));
-    assert_error(&ir, "but only a `removal` state names one");
+    assert_error(&ir, "process.process-state-names-feature-only-removal");
 
     let mut ir = document();
     ir.process.states.insert(
@@ -204,7 +195,7 @@ fn a_state_feature_is_a_removal_states_feature_of_the_scope() {
     ir.design.features[0].definition.operation = FeatureOperation::MaterialRemoval;
     assert_no_process_finding(&ir);
     ir.process.states[1].feature = Some(design::feature("missing"));
-    assert_error(&ir, "which is no feature of its setup's scope");
+    assert_error(&ir, "process.process-state-names-no-feature-setup");
 }
 
 #[test]
@@ -224,10 +215,7 @@ fn a_material_removal_feature_is_named_by_removal_states_of_one_operation() {
     ir.process
         .states
         .sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-    assert_error(
-        &ir,
-        "material-removal feature is named by removal states of 2 operations: test:process:operation#drill, test:process:operation#mill",
-    );
+    assert_error(&ir, "process.material-removal-feature-named-removal-states");
 }
 
 #[test]
@@ -260,10 +248,7 @@ fn a_resolved_process_state_names_what_it_holds() {
             Some(design::id("definition", "part")),
         );
     }
-    assert_error(
-        &ir,
-        "owner entry names test:design:body#missing, which is no body of the resolved state",
-    );
+    assert_error(&ir, "design.owner-entry-names-no-body-resolved");
 }
 
 #[test]
@@ -289,13 +274,12 @@ fn a_process_state_meets_the_rules_of_one_topology() {
     if let Some(content) = &mut ir.process.states[stock].content {
         content.delta.records.coedges.push(crossing);
     }
-    let message = format!(
-        "resolved state: record {}: radial ring crosses edges",
-        first.id.as_str()
-    );
     let found: Vec<_> = process_findings(&ir)
         .into_iter()
-        .filter(|finding| finding.message == message)
+        .filter(|finding| {
+            finding.rule.as_str() == "topology.radial-ring-crosses-edges"
+                && finding.related.iter().any(|id| id == first.id.as_str())
+        })
         .collect();
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].severity, Severity::Error);
@@ -303,6 +287,7 @@ fn a_process_state_meets_the_rules_of_one_topology() {
         found[0].entity.as_deref(),
         Some(ir.process.states[stock].id.as_str())
     );
+    assert_eq!(found[0].related, [first.id.as_str()]);
 }
 
 #[test]
@@ -328,7 +313,7 @@ fn a_removal_states_feature_is_a_material_removal_feature() {
             native_options: crate::design::options::NativeOptions::new(),
             source_settings: crate::design::options::NativeOptions::new(),
         }),
-        "which is no `MaterialRemoval` feature",
+        "process.process-state-names-no-materialremoval-feature",
     );
     assert_no_process_finding(&removal(FeatureOperation::MaterialRemoval));
 }

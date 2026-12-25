@@ -123,6 +123,12 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             continue;
         };
         let [profile] = profiles.as_mut_slice() else {
+            push_revolution_loss(
+                losses,
+                feature_id,
+                "has a section of several closed profiles; its B-rep was skipped",
+                &[],
+            );
             continue;
         };
         let Some(area) = extrusion_profile_signed_area(profile) else {

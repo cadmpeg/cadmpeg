@@ -354,3 +354,105 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
     assert!(linear_record.ruled_arc_z_frame().is_none());
     assert!(linear_record.tabulated_cylinder_frame().is_some());
 }
+
+#[test]
+fn positional_torus_cone_and_cylinder_decode_general_orthonormal_local_systems() {
+    let push_f64 = |out: &mut Vec<u8>, value: f64| {
+        if value == 0.0 && !value.is_sign_negative() {
+            out.push(0x18);
+        } else if value == 0.5 {
+            out.push(0x0e);
+        } else if value == 1.0 {
+            out.push(0x0f);
+        } else if value == -1.0 {
+            out.push(0x10);
+        } else {
+            let bytes = value.to_be_bytes();
+            let prefix = match bytes[0] {
+                0x3f => 0x28,
+                0x40 => 0x2d,
+                0xbf => 0x41,
+                0xc0 => 0x46,
+                other => panic!("unexpected test float high byte {other:#x}"),
+            };
+            out.push(prefix);
+            out.extend_from_slice(&bytes[1..]);
+        }
+    };
+    let cos_a = 0.6_f64;
+    let sin_a = 0.8_f64;
+
+    // 1. Positional 0x26 torus using 0x52 positive dictionary head, 0x19 signed exponent,
+    //    and 00 04 fe near-unit literal in its 12-slot column-major local_sys.
+    let small_angle = f64::from_be_bytes([0x3f, 0xc4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    let cos_s = (1.0 - small_angle * small_angle).sqrt();
+    let tiny_zero = f64::from_be_bytes([0x3c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    let mut torus_payload = vec![11, 0x26, 4, 0x01, 0, 0];
+    // Envelope prefix then 0xe3
+    torus_payload.extend_from_slice(&[0x18, 0x18, 0x0f, 0x0f, 0xe3]);
+    // 12-slot column-major orthonormal local_sys:
+    // col 0 (ref) = [cos_s, small_angle, 0], col 1 (y) = [-small_angle, cos_s, 0],
+    // col 2 (axis) = [tiny_zero, 0, ~1.0 (00 04 fe)]
+    push_f64(&mut torus_payload, cos_s);
+    push_f64(&mut torus_payload, -small_angle);
+    torus_payload.extend_from_slice(&[0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    torus_payload.extend_from_slice(&[0x52, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    push_f64(&mut torus_payload, cos_s);
+    torus_payload.push(0x18);
+    torus_payload.extend_from_slice(&[0x18, 0x18, 0x00, 0x04, 0xfe]);
+    // row 3 (origin): [1.0, 2.0, 3.0]
+    push_f64(&mut torus_payload, 1.0);
+    push_f64(&mut torus_payload, 2.0);
+    push_f64(&mut torus_payload, 3.0);
+    // major_radius = 4.0, minor_radius = 0.25 (0x0d), compound close
+    push_f64(&mut torus_payload, 4.0);
+    torus_payload.push(0x0d);
+    torus_payload.push(0xe3);
+
+    let torus_records = parameter_records(&torus_payload);
+    let torus = torus_records[0]
+        .positional_torus_frame()
+        .expect("positional torus with dict-head and tiny literal");
+    assert_eq!(torus.frame().origin(), [1.0, 2.0, 3.0]);
+    assert!((torus.frame().ref_direction()[1] - small_angle).abs() < 1.0e-12);
+    assert!((torus.frame().axis()[0] - tiny_zero).abs() < 1.0e-12);
+    assert!((torus.major_radius.get() - 4.0).abs() < 1.0e-12);
+    assert!((torus.minor_radius.get() - 0.25).abs() < 1.0e-12);
+
+    // 2. Positional 0x25 cone with tilted orthonormal local_sys and negative half_angle (-0.5 via dict_head 0xb3 -> 0xbfe0).
+    let mut cone_payload = vec![12, 0x25, 4, 0x01, 0, 0];
+    cone_payload.extend_from_slice(&[0x18, 0x18, 0x0f, 0x0f, 0xe3]);
+    for v in [
+        cos_a, -sin_a, 0.0, sin_a, cos_a, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0,
+    ] {
+        push_f64(&mut cone_payload, v);
+    }
+    cone_payload.extend_from_slice(&[0xb3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    cone_payload.push(0xe3);
+    let cone_records = parameter_records(&cone_payload);
+    let cone = cone_records[0]
+        .positional_cone_frame()
+        .expect("positional cone with orthonormal local_sys and negative half_angle");
+    assert_eq!(cone.frame().origin(), [2.0, 3.0, 4.0]);
+    assert_eq!(cone.frame().axis(), [0.0, 0.0, 1.0]);
+    assert!((cone.frame().ref_direction()[0] + cos_a).abs() < 1.0e-12);
+    assert!((cone.half_angle.get().get() - 0.5).abs() < 1.0e-12);
+
+    // 3. Positional 0x24 oblique cylinder with 12-slot column-major orthonormal local_sys + radius.
+    let mut cyl_payload = vec![13, 0x24, 4, 0x01, 0, 0];
+    cyl_payload.extend_from_slice(&[0x18, 0x18, 0x0f, 0x0f, 0xe3]);
+    for v in [
+        cos_a, 0.0, -sin_a, 0.0, 1.0, 0.0, sin_a, 0.0, cos_a, 5.0, 6.0, 7.0, 2.5,
+    ] {
+        push_f64(&mut cyl_payload, v);
+    }
+    cyl_payload.push(0xe3);
+    let cyl_records = parameter_records(&cyl_payload);
+    let cyl = cyl_records[0]
+        .positional_cylinder_frame()
+        .expect("positional oblique orthonormal cylinder");
+    assert_eq!(cyl.frame().origin(), [5.0, 6.0, 7.0]);
+    assert!((cyl.frame().axis()[0] + sin_a).abs() < 1.0e-12);
+    assert!((cyl.frame().axis()[2] - cos_a).abs() < 1.0e-12);
+    assert!((cyl.radius.get() - 2.5).abs() < 1.0e-12);
+}
