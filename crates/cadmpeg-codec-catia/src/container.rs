@@ -41,6 +41,7 @@ use crate::wire::records::SourceExtent;
 
 mod declared_contents;
 pub(crate) mod nested_store;
+pub(crate) mod property_sets;
 
 /// The outer and inner container magic.
 pub(crate) const OUTER_MAGIC: &[u8; 8] = &outer_hdr::MAGIC_VALUE;
@@ -83,32 +84,19 @@ impl FinjplSegment {
     }
 }
 
-/// One complete JPEG preview embedded in a summary-information segment.
+/// One complete JPEG preview extracted from the outer `CATPreview` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreviewImage {
-    /// Exact file range from JPEG SOI through EOI.
-    pub(crate) range: Range<usize>,
+    /// File offset of JPEG SOI when stored contiguously.
+    pub(crate) file_offset: Option<u64>,
     /// Pixel width from the JPEG start-of-frame segment.
     pub(crate) width: u16,
     /// Pixel height from the JPEG start-of-frame segment.
     pub(crate) height: u16,
     /// Component count from the JPEG start-of-frame segment.
     pub(crate) components: u8,
-}
-
-/// CATIA application version stored by the summary-information record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LastSaveVersion {
-    /// CATIA generation number.
-    pub(crate) version: u16,
-    /// CATIA release number.
-    pub(crate) release: u16,
-    /// Installed service-pack number.
-    pub(crate) service_pack: u16,
-    /// Installed hot-fix number.
-    pub(crate) hot_fix: u16,
-    /// Source build-date string.
-    pub(crate) build_date: String,
+    /// Exact encoded JPEG bytes from SOI through EOI.
+    pub(crate) data: Vec<u8>,
 }
 
 /// One external CATIA document named by a storage-property record.
@@ -243,75 +231,63 @@ fn finjpl_primary_name(data: &[u8], pos: usize, end: usize) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Extract length-closed JPEG previews from `CATSummaryInformation` FINJPL
-/// segments. JPEG marker framing supplies both dimensions and the exact image
-/// boundary; incidental JPEG signatures outside this segment family are ignored.
-pub(crate) fn preview_images(data: &[u8]) -> Vec<PreviewImage> {
-    let segments = finjpl_segments(&BodyExtent::whole(data));
-    preview_images_in_segments(data, &segments)
+/// Extract the length-closed JPEG preview from the outer directory's
+/// `CATPreview` stream, if present and valid. A four-byte zero prefix before
+/// the JPEG stream is stripped; a stream without a valid JPEG yields no preview.
+pub(crate) fn preview_images_in_outer(data: &[u8], outer: Option<&InnerDir>) -> Vec<PreviewImage> {
+    let Some(outer) = outer else {
+        return Vec::new();
+    };
+    let Some(descriptor) =
+        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == "CATPreview"))
+    else {
+        return Vec::new();
+    };
+    let Some((bytes, base_offset)) = descriptor_bytes(data, descriptor, outer.inner) else {
+        return Vec::new();
+    };
+    let prefix = crate::layout::preview_stream_prefix::RESERVED_VALUE;
+    let (skip, body) = match bytes.strip_prefix(&prefix) {
+        Some(rest) => (prefix.len(), rest),
+        None => (0, bytes.as_ref()),
+    };
+    let Some((end, frame)) = jpeg_extent(body) else {
+        return Vec::new();
+    };
+    let file_offset = base_offset.and_then(|base| base.checked_add(u64_from_index(skip)));
+    vec![PreviewImage {
+        file_offset,
+        width: frame.width,
+        height: frame.height,
+        components: frame.components,
+        data: body[..end].to_vec(),
+    }]
 }
 
-fn preview_images_in_segments(data: &[u8], segments: &[FinjplSegment]) -> Vec<PreviewImage> {
-    let mut previews = Vec::new();
-    for segment in segments
-        .iter()
-        .filter(|segment| segment.type_word == 0x0101_0003)
-    {
-        let bytes = &data[segment.range.clone()];
-
-        let mut walk = JpegCandidateWalk::new(bytes);
-        let mut selected = None;
-        let mut ambiguous = false;
-        for (start, signature) in bytes.windows(3).enumerate() {
-            if signature != [0xff, 0xd8, 0xff] {
-                continue;
-            }
-            if let Some((end, frame)) = walk.extent(start) {
-                if selected.is_some() {
-                    ambiguous = true;
-                    break;
-                }
-                selected = Some(PreviewImage {
-                    range: segment.range.start + start..segment.range.start + end,
-                    width: frame.width,
-                    height: frame.height,
-                    components: frame.components,
-                });
-            }
-        }
-        if !ambiguous {
-            if let Some(preview) = selected {
-                previews.push(preview);
-            }
-        }
-    }
-    previews
-}
-
-/// Decode the unique `LastSaveVersion` tuple from summary-information segments.
-/// Repeated identical copies collapse to one value; conflicting copies reject
-/// the version instead of selecting by position.
-#[cfg(test)]
-fn last_save_version(data: &[u8]) -> Option<LastSaveVersion> {
-    let segments = finjpl_segments(&BodyExtent::whole(data));
-    last_save_version_in_segments(data, &segments)
-}
-
-fn last_save_version_in_segments(
+/// Decode the unique document-level summary information from the outer
+/// directory's `CATPropertySets` streams. Repeated identical summaries collapse
+/// to one value; conflicting summaries yield `None`.
+pub(crate) fn summary_information(
     data: &[u8],
-    segments: &[FinjplSegment],
-) -> Option<LastSaveVersion> {
-    let mut versions = Vec::new();
-    for segment in segments
+    outer: Option<&InnerDir>,
+) -> Option<property_sets::SummaryInformation> {
+    let outer = outer?;
+    let mut summaries = Vec::new();
+    for descriptor in outer
+        .descriptors
         .iter()
-        .filter(|segment| segment.type_word == 0x0101_0003)
+        .filter(|descriptor| descriptor.name == "CATPropertySets")
     {
-        if let Some(version) = parse_last_save_version(&data[segment.range.clone()]) {
-            versions.push(version);
+        let Some((bytes, _)) = descriptor_bytes(data, descriptor, outer.inner) else {
+            continue;
+        };
+        if let Some(summary) = property_sets::parse_summary(&bytes) {
+            if !summaries.contains(&summary) {
+                summaries.push(summary);
+            }
         }
     }
-    versions.dedup();
-    (versions.len() == 1).then(|| versions.remove(0))
+    (summaries.len() == 1).then(|| summaries.remove(0))
 }
 
 struct StorageProperties {
@@ -450,159 +426,57 @@ fn is_catia_document_name(value: &str) -> bool {
         })
 }
 
-fn parse_last_save_version(data: &[u8]) -> Option<LastSaveVersion> {
-    let parsed = (|| {
-        Some((
-            tagged_ascii(data, b"<Version>", b"/<Version>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<Release>", b"/<Release>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<ServicePack>", b"/<ServicePack>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<HotFix>", b"/<HotFix>")?
-                .parse()
-                .ok()?,
-            tagged_ascii(data, b"<BuildDate>", b"/<BuildDate>")?,
-        ))
-    })();
-    let (version, release, service_pack, hot_fix, build_date) = parsed?;
-    let build_date = build_date.to_owned();
-    Some(LastSaveVersion {
-        version,
-        release,
-        service_pack,
-        hot_fix,
-        build_date,
-    })
-}
-
-fn tagged_ascii<'a>(data: &'a [u8], open: &[u8], close: &[u8]) -> Option<&'a str> {
-    let start = find(data, open)? + open.len();
-    let relative_end = find(&data[start..], close)?;
-    let value = data.get(start..start + relative_end)?;
-    value
-        .is_ascii()
-        .then(|| std::str::from_utf8(value).ok())
-        .flatten()
-}
-
-/// Marker walks over every JPEG candidate of one segment in linear total work.
-///
-/// A walk's outcome depends only on its position, its phase (at a marker
-/// prefix or inside a fill-byte run), whether it is in entropy-coded data and
-/// whether it has seen a frame header. Positions strictly increase, so every
-/// state a failed walk passed through is recorded and later walks stop on
-/// reaching one. Successful walks record nothing; the caller stops at the
-/// second.
-struct JpegCandidateWalk<'a> {
-    data: &'a [u8],
-    failed: Vec<u8>,
-    trail: Vec<(usize, u8)>,
-    #[cfg(test)]
-    steps: usize,
-}
-
-impl<'a> JpegCandidateWalk<'a> {
-    const MARKER_PREFIX: u8 = 0;
-    const FILL_RUN: u8 = 4;
-
-    fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            failed: Vec::new(),
-            trail: Vec::new(),
-            #[cfg(test)]
-            steps: 0,
-        }
+/// Validate a single JPEG stream starting at offset 0 and return its exact
+/// length through `FF D9` EOI together with its start-of-frame header.
+pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
+    if data.get(..2) != Some(&[0xff, 0xd8]) {
+        return None;
     }
-
-    fn extent(&mut self, start: usize) -> Option<(usize, JpegFrame)> {
-        self.trail.clear();
-        let extent = self.walk(start);
-        if extent.is_none() && !self.trail.is_empty() {
-            if self.failed.is_empty() {
-                self.failed = vec![0; self.data.len()];
-            }
-            for &(at, state) in &self.trail {
-                self.failed[at] |= state;
-            }
-        }
-        extent
-    }
-
-    fn visit(&mut self, at: usize, phase: u8, in_entropy: bool, has_frame: bool) -> Option<()> {
-        #[cfg(test)]
-        {
-            self.steps += 1;
-        }
-        let state = 1u8 << (phase + u8::from(in_entropy) + 2 * u8::from(has_frame));
-        if self
-            .failed
-            .get(at)
-            .is_some_and(|failed| failed & state != 0)
-        {
-            return None;
-        }
-        self.trail.push((at, state));
-        Some(())
-    }
-
-    fn walk(&mut self, start: usize) -> Option<(usize, JpegFrame)> {
-        let data = self.data;
-        if data.get(start..start + 2) != Some(&[0xff, 0xd8]) {
-            return None;
-        }
-        let mut at = start + 2;
-        let mut frame = None;
-        let mut in_entropy = false;
-        while at + 1 < data.len() {
-            self.visit(at, Self::MARKER_PREFIX, in_entropy, frame.is_some())?;
-            if data[at] != 0xff {
-                if in_entropy {
-                    at += 1;
-                    continue;
-                }
-                return None;
-            }
-            at += 1;
-            while data.get(at) == Some(&0xff) {
-                self.visit(at, Self::FILL_RUN, in_entropy, frame.is_some())?;
+    let mut at = 2;
+    let mut frame = None;
+    let mut in_entropy = false;
+    while at + 1 < data.len() {
+        if data[at] != 0xff {
+            if in_entropy {
                 at += 1;
-            }
-            let marker = *data.get(at)?;
-            at += 1;
-            if in_entropy && marker == 0x00 {
                 continue;
             }
-            if marker == 0xd9 {
-                return Some((at, frame?));
-            }
-            if matches!(marker, 0x01 | 0xd0..=0xd8) {
-                continue;
-            }
-            let length = usize::from(View::u16_be_at(data, at)?);
-            if length < 2 {
-                return None;
-            }
-            let payload = at + 2;
-            let end = at.checked_add(length)?;
-            if end > data.len() {
-                return None;
-            }
-            if JpegFrame::is_marker(marker) {
-                let read = JpegFrame::from_segment(&data[payload..end])?;
-                if frame.replace(read).is_some() {
-                    return None;
-                }
-            }
-            in_entropy = marker == 0xda;
-            at = end;
+            return None;
         }
-        None
+        at += 1;
+        while data.get(at) == Some(&0xff) {
+            at += 1;
+        }
+        let marker = *data.get(at)?;
+        at += 1;
+        if in_entropy && marker == 0x00 {
+            continue;
+        }
+        if marker == 0xd9 {
+            return Some((at, frame?));
+        }
+        if matches!(marker, 0x01 | 0xd0..=0xd8) {
+            continue;
+        }
+        let length = usize::from(View::u16_be_at(data, at)?);
+        if length < 2 {
+            return None;
+        }
+        let payload = at + 2;
+        let end = at.checked_add(length)?;
+        if end > data.len() {
+            return None;
+        }
+        if JpegFrame::is_marker(marker) {
+            let read = JpegFrame::from_segment(&data[payload..end])?;
+            if frame.replace(read).is_some() {
+                return None;
+            }
+        }
+        in_entropy = marker == 0xda;
+        at = end;
     }
+    None
 }
 
 /// Locate the coherent E5 record stream in the outer-body preamble or a FINJPL segment.
@@ -1010,10 +884,10 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) brep: Option<Vec<u8>>,
     /// Reconstructed canonical `MainDataStream`, which owns the standard FBB spine.
     main_data_stream: Option<MainDataStream>,
-    /// Exact JPEG previews extracted from summary-information framing.
+    /// Exact JPEG previews extracted from the outer `CATPreview` stream.
     pub(crate) previews: Vec<PreviewImage>,
-    /// Unique saved-by application version from summary information.
-    pub(crate) last_save_version: Option<LastSaveVersion>,
+    /// Unique document summary information from outer `CATPropertySets`.
+    pub(crate) summary: Option<property_sets::SummaryInformation>,
     /// External CATIA documents named by storage properties.
     pub(crate) external_references: Vec<ExternalReference>,
     /// Save-time name from the single zero-identifier document block.
@@ -1676,17 +1550,27 @@ impl<'a> V5OuterStreamView<'a> {
     }
 
     /// Decoded `LastSaveVersion` summary string (e.g. `V5R27 SP2 HF0`), when unique
-    /// inside the outer body.
+    /// in the outer `CATPropertySets` stream.
     #[must_use]
     pub fn last_save_version(&self) -> Option<String> {
-        let body = outer_body_range(self.data)?;
-        let segments = finjpl_segments(&body);
-        let version = last_save_version_in_segments(self.data, &segments)?;
-        Some(format!(
-            "V{}R{} SP{} HF{}",
-            version.version, version.release, version.service_pack, version.hot_fix
-        ))
+        let summary = summary_information(self.data, self.outer.as_ref())?;
+        Some(summary.last_save_version?.summary())
     }
+}
+
+fn descriptor_bytes<'a>(
+    data: &'a [u8],
+    descriptor: &Descriptor,
+    inner: usize,
+) -> Option<(Cow<'a, [u8]>, Option<u64>)> {
+    if let Some(range) = contiguous_descriptor_range(descriptor, inner, data.len()) {
+        return Some((
+            Cow::Borrowed(&data[range.clone()]),
+            Some(u64_from_index(range.start)),
+        ));
+    }
+    let bytes = reconstruct_logical_stream(data, descriptor, inner);
+    (!bytes.is_empty()).then_some((Cow::Owned(bytes), None))
 }
 
 fn stream_bytes_from_outer<'a>(
@@ -1696,11 +1580,7 @@ fn stream_bytes_from_outer<'a>(
 ) -> Option<Cow<'a, [u8]>> {
     let descriptor =
         unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == name))?;
-    if let Some(range) = contiguous_descriptor_range(descriptor, outer.inner, data.len()) {
-        return Some(Cow::Borrowed(&data[range]));
-    }
-    let bytes = reconstruct_logical_stream(data, descriptor, outer.inner);
-    (!bytes.is_empty()).then_some(Cow::Owned(bytes))
+    descriptor_bytes(data, descriptor, outer.inner).map(|(bytes, _)| bytes)
 }
 
 /// Library-facing classification of a byte slice or prefix into a [`V5DocumentKind`]
@@ -2767,8 +2647,8 @@ pub(crate) fn scan_bytes<'a>(
         Some(body) => finjpl_segments(body),
         None => Vec::new(),
     };
-    let previews = preview_images_in_segments(&data, &finjpl_segments);
-    let last_save_version = last_save_version_in_segments(&data, &finjpl_segments);
+    let previews = preview_images_in_outer(&data, outer.as_ref());
+    let summary = summary_information(&data, outer.as_ref());
     let outer_container_inventory = match outer.as_ref() {
         Some(directory) => outer_container_inventory(&data, directory),
         None => OuterContainerInventory::default(),
@@ -2831,7 +2711,7 @@ pub(crate) fn scan_bytes<'a>(
         brep,
         main_data_stream,
         previews,
-        last_save_version,
+        summary,
         external_references: storage.external_references,
         document_name: storage.document_name,
         finjpl_segments,
@@ -2930,7 +2810,9 @@ pub(crate) fn summarize(
     }
     for (index, preview) in scan.previews.iter().enumerate() {
         let mut attributes = BTreeMap::new();
-        attributes.insert("file_offset".to_owned(), format!("{}", preview.range.start));
+        if let Some(offset) = preview.file_offset {
+            attributes.insert("file_offset".to_owned(), format!("{offset}"));
+        }
         attributes.insert("width".to_owned(), format!("{}", preview.width));
         attributes.insert("height".to_owned(), format!("{}", preview.height));
         attributes.insert("components".to_owned(), format!("{}", preview.components));
@@ -2940,7 +2822,7 @@ pub(crate) fn summarize(
             role: ContainerRole::Preview,
             storage: EntryStorage::Compressed {
                 method: CompressionMethod::Jpeg,
-                stored: Some(u64_from_index(preview.range.end - preview.range.start)),
+                stored: Some(u64_from_index(preview.data.len())),
                 expanded: None,
             },
             attributes,
@@ -3075,15 +2957,17 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
         );
         notes.push(note);
     }
-    if let Some(version) = &scan.last_save_version {
-        let note = format!(
-            "last saved by CATIA V{}R{} SP{} HF{} ({})",
-            version.version,
-            version.release,
-            version.service_pack,
-            version.hot_fix,
-            version.build_date
-        );
+    if let Some(version) = scan
+        .summary
+        .as_ref()
+        .and_then(|summary| summary.last_save_version.as_ref())
+    {
+        let note = match version {
+            property_sets::SaveVersion::Tagged { build_date, .. } if !build_date.is_empty() => {
+                format!("last saved by CATIA {} ({build_date})", version.summary())
+            }
+            _ => format!("last saved by CATIA {}", version.summary()),
+        };
         notes.push(note);
     }
     let note = "container-level enumeration; `decode` applies the identified storage family's \
