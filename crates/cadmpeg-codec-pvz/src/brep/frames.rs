@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::analytic::{
     PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+    index_knots, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, LinePcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -447,23 +447,14 @@ pub(crate) fn edge_curve(curve: &CurveGeometry<3>) -> Result<CurveChart, Carrier
     }
 }
 
+/// The knots that parameterise a polyline of `count` points by point index.
 fn polyline_knots(count: usize) -> Result<Vec<f64>, CarrierRefusal> {
-    let last = count
-        .checked_sub(1)
-        .filter(|last| *last > 0)
-        .ok_or(CarrierRefusal::Frame(
+    if count < 2 {
+        return Err(CarrierRefusal::Frame(
             "a polyline has fewer than two points",
-        ))?;
-    let mut knots = Vec::new();
-    knots.push(0.0);
-    for index in 0..=last {
-        knots.push(
-            cadmpeg_core::convert::f64_from_index(index)
-                .ok_or(CarrierRefusal::Admission("polyline knot"))?,
-        );
+        ));
     }
-    knots.push(*knots.last().unwrap_or(&0.0));
-    Ok(knots)
+    Ok(index_knots(count))
 }
 
 fn nurbs_curve(spline: &BsplineCurve<3>) -> Result<NurbsCurve, CarrierRefusal> {

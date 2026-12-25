@@ -41,9 +41,11 @@ fn planar_line_and_circle_offsets() {
 fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
     use crate::geometry::analytic::ConeSurface;
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::geometry::surface_curves::ProjectionTail;
-    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use crate::ids::SurfaceId;
+    use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use crate::ids::{ProceduralSurfaceId, SurfaceId};
 
     let mut ir = CadIr::empty();
     let source = CurveId::mint("test:projection:curve#source").unwrap();
@@ -92,6 +94,50 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
     close(projected(1.0).ok(), Point3::new(2.0, 0.0, 2.0));
     close(projected(0.0).ok(), Point3::new(1.5, 0.0, 1.5));
     assert!(matches!(projected(-1.0), Err(EvaluationFailure::NoValue)));
+
+    // A surface that sweeps the projection has the points of that curve.
+    let projection = CurveId::mint("test:projection:curve#projection").unwrap();
+    let construction = ProceduralCurveId::mint("test:projection:construction#projection").unwrap();
+    ir.geometry.curves.push(Curve {
+        id: projection.clone(),
+        source_object: None,
+        parameter_range: None,
+        geometry: CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    });
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::Projection(payload),
+    ));
+    let swept = SurfaceId::mint("test:projection:surface#swept").unwrap();
+    let construction = ProceduralSurfaceId::mint("test:projection:construction#swept").unwrap();
+    let across = Vector3::new(0.0, 1.0, 0.0);
+    let extrusion =
+        ExtrusionSurfaceConstruction::try_new(projection, None, across, None, None).unwrap();
+    ir.geometry.surfaces.push(Surface {
+        id: swept.clone(),
+        source_object: None,
+        geometry: SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    });
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Extrusion(extrusion),
+        None,
+    ));
+    let index = ModelIndex::build(&ir);
+    let point = crate::eval::model_surface_point_by_id(
+        EvaluationAdmission::Standard,
+        &index,
+        &swept,
+        1.0,
+        5.0,
+    );
+    close(point.ok(), Point3::new(2.0, 5.0, 2.0));
 }
 
 #[test]
