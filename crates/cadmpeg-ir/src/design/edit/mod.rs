@@ -41,6 +41,7 @@ mod caches;
 mod configuration;
 mod configured;
 mod eval;
+mod formulas;
 pub(crate) mod history;
 mod install;
 pub(crate) mod listed;
@@ -75,6 +76,7 @@ pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParamete
 pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
 pub(crate) use eval::{check_types, kind_type, ExpressionSite, Type};
+pub use formulas::Formulas;
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};

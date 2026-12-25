@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    after, cache, configuration, definition, feature, id, length, length_override, measure, mm,
-    neutral, parameter_id, real, reference, timeline,
+    after, arrangement, cache, configuration, definition, feature, id, length, length_override,
+    measure, mm, neutral, parameter_id, real, reference, timeline,
 };
 use crate::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
@@ -266,4 +266,34 @@ fn an_edit_clears_a_cache_that_reads_through_an_occurrence() {
         Some(ParameterValue::Number(real(24.0)))
     );
     assert_eq!(cache(&document, 3), None);
+}
+
+/// A dimension reads what the arrangement in force states before what the
+/// configuration states (§5.11), and turns its sign.
+#[test]
+fn a_dimension_reads_the_arrangement_in_force_first() {
+    let mut document = timeline();
+    let stated = |value: f64| {
+        BTreeMap::from([(
+            parameter_id(1),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(real(value))),
+            },
+        )])
+    };
+    let mut configured = configuration_with(1, stated(7.0), BTreeMap::new());
+    document.design.configurations.push(configured.clone());
+    document.design.scopes[0].active_configuration = Some(configuration(1));
+    document.design.arrangements =
+        vec![arrangement(1, stated(5.0)), arrangement(2, BTreeMap::new())];
+    let value =
+        |document: &CadIr| document.dimension_value(&Dimension::<Length>::Negated(parameter_id(1)));
+    let length = |value: f64| Ok(Some(Length::new(value).unwrap()));
+    assert_eq!(value(&document), length(-7.0));
+    document.design.scopes[0].active_arrangements = BTreeSet::from([id("arrangement", 1)]);
+    assert_eq!(value(&document), length(-5.0));
+    configured.active_arrangements = BTreeSet::from([id("arrangement", 2)]);
+    document.design.configurations = vec![configured];
+    assert_eq!(value(&document), length(-7.0));
 }

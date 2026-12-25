@@ -86,11 +86,11 @@ pub struct ConfiguredOccurrence {
 }
 
 /// The levels a configuration of a scope resolves through.
-struct Levels<'a> {
+pub(super) struct Levels<'a> {
     /// The arrangements in force.
-    arrangements: Vec<&'a Arrangement>,
+    pub(super) arrangements: Vec<&'a Arrangement>,
     /// The configuration and its ancestors, nearest first.
-    chain: Vec<&'a DesignConfiguration>,
+    pub(super) chain: Vec<&'a DesignConfiguration>,
 }
 
 /// The records of a scope that an override can state.
@@ -103,12 +103,12 @@ struct Held<'a> {
 
 impl<'a> Levels<'a> {
     /// The overrides of each level, nearest first.
-    fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
+    pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
         let arranged = self.arrangements.iter().map(|level| &level.overrides);
         arranged.chain(self.chain.iter().map(|level| &level.overrides))
     }
 
-    fn stated(&self) -> Stated {
+    pub(super) fn stated(&self) -> Stated {
         Stated {
             anything: self.overrides().any(|level| *level != Overrides::default())
                 || self.chain.iter().any(|level| !level.states_nothing()),

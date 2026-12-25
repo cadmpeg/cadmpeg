@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
+use super::configured::Levels;
 use super::EditError;
 use crate::design::configuration::{
     Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride,
@@ -203,12 +204,25 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        Ok(ParameterCaches::new(
-            Stated::of(&chain),
+        let levels = Levels {
+            arrangements: Vec::new(),
+            chain,
+        };
+        Ok(self.cache_under(record, &levels))
+    }
+
+    /// The cache of the parameter `record` under the overrides of `levels`.
+    fn cache_under<'a>(
+        &'a self,
+        record: &'a DesignParameter,
+        levels: &Levels<'a>,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            levels.stated(),
             &|target| {
-                chain
-                    .iter()
-                    .find_map(|level| level.overrides.parameters.get(target))
+                levels
+                    .overrides()
+                    .find_map(|level| level.parameters.get(target))
             },
             &|target| self.design_parameter(target).ok(),
             &|program| {
@@ -218,7 +232,7 @@ impl CadIr {
                     .find(|candidate| &candidate.id == program)
             },
         )
-        .of(record))
+        .of(record)
     }
 
     /// The configuration that the current geometry holds for a definition's
@@ -282,8 +296,9 @@ impl CadIr {
 
     /// Resolves a dimension: a literal is its own value, and a bound
     /// dimension takes its parameter's cache in the active configuration of
-    /// the parameter's scope (§5.14), negated for `Negated`. `None` is a
-    /// bound dimension whose parameter holds no cache there.
+    /// the parameter's scope and the arrangements in force there (§5.11,
+    /// §5.14), negated for `Negated`. `None` is a bound dimension whose
+    /// parameter holds no cache there.
     ///
     /// # Errors
     ///
@@ -313,13 +328,32 @@ impl CadIr {
             Dimension::Parameter(parameter) => (parameter, false),
             Dimension::Negated(parameter) => (parameter, true),
         };
-        let scope = &self.design_parameter(parameter)?.scope;
+        let record = self.design_parameter(parameter)?;
+        let scope = &record.scope;
         let resolved_cfg = if use_active_fallback {
             self.active_configuration_of(scope)?
         } else {
             configuration
         };
-        let Some(cache) = self.parameter_cache(parameter, resolved_cfg)? else {
+        let chain = match resolved_cfg {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        // A marked scope does not say which arrangements are in force. That
+        // matters only where one of them states something.
+        let arranged = self.design.arrangements.iter().any(|arrangement| {
+            &arrangement.scope == scope && arrangement.overrides != Overrides::default()
+        });
+        let arrangements = if arranged {
+            self.design.arrangements_in_force(scope, resolved_cfg)?
+        } else {
+            Vec::new()
+        };
+        let levels = Levels {
+            arrangements,
+            chain,
+        };
+        let Some(cache) = self.cache_under(record, &levels) else {
             return Ok(None);
         };
         cache_as(parameter, cache, negated).map(Some)
