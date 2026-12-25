@@ -1245,7 +1245,8 @@ surviving segment body bindings only when their participant body sets are
 pairwise disjoint. When the operation selects one offset store, the primary
 body retains its exact local data-block identity. Every tool also retains its
 exact local data-block identity when the target and ordered tool indices are
-distinct. Mixed or ambiguous segment/offset namespaces retain both complete
+distinct and every tool addresses a distinct block in that store. Otherwise the
+tools retain the complete ordered native object-index selection. Mixed or ambiguous segment/offset namespaces retain both complete
 native selections atomically. The body clauses do not assign which side is
 retained, so the neutral retained side is unresolved.
 
@@ -2552,9 +2553,9 @@ A topology record that depends on a given-up record is dropped alongside it and 
 
 When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
 
-When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
 When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
 
+When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
 
 ### Given-up part causes and strict floors
 
@@ -2571,6 +2572,6 @@ Each given-up part produces one entry with the cause listed below:
 | `parasolid-unframed` | A span past a primary framing stop not covered by any decoded record. | `record.undecoded` |
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
-
 | `arrangements` | A `/Root/part/arrangements` entry whose table breaks a rule of its grammar. | `record.unreadable` |
+
 The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

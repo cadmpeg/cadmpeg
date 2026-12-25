@@ -1224,7 +1224,6 @@ impl NativeModel {
         )?;
         let feature_pattern_construction_binary64_lanes =
             feature_pattern_construction_binary64_lanes(
-                ctx,
                 container,
                 &feature_pattern_construction_payloads,
             )?;
@@ -1805,8 +1804,8 @@ impl NativeModel {
                 object_uuid_values,
                 object_references,
                 object_record_handle_pairs,
-                arrangements_refusal,
                 configurations,
+                arrangements_refusal,
                 part_attributes,
                 configuration_attribute_uses,
                 external_references,
