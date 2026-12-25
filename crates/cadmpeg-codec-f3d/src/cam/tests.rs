@@ -280,6 +280,30 @@ fn cam_notes_name_the_document_and_the_element() {
 }
 
 #[test]
+fn cam_each_operation_without_a_setup_names_the_assumed_setup() {
+    let text = r#"<document><object id="a" parent="none" strategy="face"/><object id="b" parent="none" strategy="face"/></document>"#;
+    let (target, losses) = parse_text(text);
+    assert_eq!(target.setups.len(), 1);
+    assert_eq!(target.operations.len(), 2);
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::CamSetupAssumed.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    let second = text.rfind("<object").unwrap();
+    let starts = [text.find("<object").unwrap(), second]
+        .map(|start| format!("CAM document synthetic, <object> at offset {start}: "));
+    assert_eq!(assumed.len(), starts.len(), "{assumed:?}");
+    for (message, start) in assumed.iter().zip(&starts) {
+        assert!(message.starts_with(start), "{message}");
+    }
+    assert!(target
+        .operations
+        .iter()
+        .all(|operation| operation.setup == target.setups[0].id));
+}
+
+#[test]
 fn cam_toolpath_of_an_operation_object_is_not_an_operation() {
     let (target, losses) = parse_text(
         r#"<document><object id="job" strategy="setup"/><object id="o" parent="job" strategy="face"><toolpath valid="true"/></object></document>"#,

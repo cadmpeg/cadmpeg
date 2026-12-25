@@ -618,6 +618,10 @@ fn parse(
         {
             setup
         } else {
+            losses.push(F3dLossCode::CamSetupAssumed.note(format!(
+                "{}: the operation has no enclosing setup; a setup of the document is assumed",
+                index.place(node)
+            )));
             let root = document.root_element();
             if let Some(setup) = setups.get(&root.range().start) {
                 setup.clone()
@@ -625,10 +629,6 @@ fn parse(
                 let id = NativeId::new(identity(member, root, "cam_setup")).map_err(|error| {
                     CodecError::malformed(format_args!("CAM setup identity: {error}"))
                 })?;
-                losses.push(F3dLossCode::CamSetupAssumed.note(format!(
-                    "{}: the operation has no enclosing setup; a setup of the document is assumed",
-                    index.place(node)
-                )));
                 let mut inferred_source = source(ctx, root, member, &document)?;
                 inferred_source.exactness = cadmpeg_ir::Exactness::Inferred;
                 target.setups.push(ManufacturingSetup {
