@@ -373,6 +373,25 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         if !is_fillet {
             continue;
         }
+        if let Some(list) = scope.and_then(|scope| scope.full_rounds()) {
+            let valid = list.round(group.record_index).is_none_or(|round| {
+                group.role() == DesignOperandRole::BODIES_A
+                    && group
+                        .members()
+                        .iter()
+                        .map(|member| member.value)
+                        .eq([round.selection.record_index])
+            });
+            if !valid {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design Fillet full round does not match its operand group",
+                    Some(group.id.clone()),
+                );
+            }
+            continue;
+        }
         let key = (native_stream, group.scope_record_index);
         let (group_count, fixed_edge_group_count) = counts[&key];
         let is_fixed_edge_group = fixed.contains(&(key, group.record_index));
