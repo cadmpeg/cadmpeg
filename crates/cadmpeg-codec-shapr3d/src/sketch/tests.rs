@@ -1648,6 +1648,147 @@ fn splits_auxiliary_table_losses_and_skips_display_caches() {
 }
 
 #[test]
+fn decodes_bare_sqlite_legacy_sketch_without_zip_wrapper() {
+    let db = sqlite_db_with_options(
+        8192,
+        0,
+        &[
+            TableData {
+                name: "Settings",
+                sql: "CREATE TABLE Settings(SettingName TEXT PRIMARY KEY, SettingValue TEXT)",
+                without_rowid: false,
+                rows: vec![(1, vec![Field::Text("SchemaVersion"), Field::Text("3")])],
+            },
+            TableData {
+                name: "SketchControllers",
+                sql: CTRL_SQL,
+                without_rowid: false,
+                rows: vec![controller_row(1, Field::Blob(b"sk0"), "Bare", 0, 0.0)],
+            },
+            TableData {
+                name: "SketchCurves",
+                sql: "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, CurveType INT)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Blob(b"l1"), Field::Blob(b"sk0"), Field::Int(0)]),
+                    (2, vec![Field::Blob(b"c1"), Field::Blob(b"sk0"), Field::Int(2)]),
+                    (3, vec![Field::Blob(b"c2"), Field::Blob(b"sk0"), Field::Int(2)]),
+                ],
+            },
+            TableData {
+                name: "ConstraintPoints",
+                sql: "CREATE TABLE ConstraintPoints(PointID BLOB PRIMARY KEY, SketchID BLOB, XPosition DOUBLE, YPosition DOUBLE, Type INT)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Blob(b"p0"), Field::Blob(b"sk0"), Field::Float(0.0), Field::Float(0.0), Field::Int(0)]),
+                    (2, vec![Field::Blob(b"p1"), Field::Blob(b"sk0"), Field::Float(0.02), Field::Float(0.0), Field::Int(0)]),
+                    (3, vec![Field::Blob(b"p2"), Field::Blob(b"sk0"), Field::Float(0.01), Field::Float(0.0), Field::Int(0)]),
+                ],
+            },
+            TableData {
+                name: "SketchLines",
+                sql: "CREATE TABLE SketchLines(LineID BLOB PRIMARY KEY, StartPointID BLOB, EndPointID BLOB)",
+                without_rowid: false,
+                rows: vec![(1, vec![Field::Blob(b"l1"), Field::Blob(b"p0"), Field::Blob(b"p1")])],
+            },
+            TableData {
+                name: "SketchCircles",
+                sql: "CREATE TABLE SketchCircles(CircleID BLOB PRIMARY KEY, CenterPointID BLOB, StartPointID BLOB)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Blob(b"c1"), Field::Blob(b"p0"), Field::Blob(b"p2")]),
+                    (2, vec![Field::Blob(b"c2"), Field::Blob(b"p0"), Field::Blob(b"p1")]),
+                ],
+            },
+            TableData {
+                name: "ConstraintCircleRadius",
+                sql: "CREATE TABLE ConstraintCircleRadius(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, CircleID BLOB, Radius DOUBLE)",
+                without_rowid: false,
+                rows: vec![(1, vec![Field::Blob(b"r1"), Field::Blob(b"sk0"), Field::Blob(b"c1"), Field::Float(0.01)])],
+            },
+            TableData {
+                name: "ConstraintHorizontalOrVerticalLine",
+                sql: "CREATE TABLE ConstraintHorizontalOrVerticalLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, Type INT)",
+                without_rowid: false,
+                rows: vec![(1, vec![Field::Blob(b"h1"), Field::Blob(b"sk0"), Field::Blob(b"l1"), Field::Int(0)])],
+            },
+            TableData {
+                name: "ConstraintConcentricCirclesOrArcs",
+                sql: "CREATE TABLE ConstraintConcentricCirclesOrArcs(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Circle1ID BLOB, Arc1ID BLOB, Circle2ID BLOB, Arc2ID BLOB)",
+                without_rowid: false,
+                rows: vec![(1, vec![Field::Blob(b"cc1"), Field::Blob(b"sk0"), Field::Blob(b"c1"), Field::Null, Field::Blob(b"c2"), Field::Null])],
+            },
+            TableData {
+                name: "ConstructionGeometryPlanes",
+                sql: "CREATE TABLE ConstructionGeometryPlanes(GeometryID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, CenterXPosition DOUBLE, CenterYPosition DOUBLE, CenterZPosition DOUBLE, NormalXValue DOUBLE, NormalYValue DOUBLE, NormalZValue DOUBLE, Size DOUBLE, OrderInList INT)",
+                without_rowid: false,
+                rows: vec![(1, vec![
+                    Field::Blob(b"pl0"), Field::Text("Plane"), Field::Int(0),
+                    Field::Float(0.0), Field::Float(0.0), Field::Float(0.005),
+                    Field::Float(0.0), Field::Float(0.0), Field::Float(1.0),
+                    Field::Float(0.05), Field::Int(0),
+                ])],
+            },
+        ],
+    );
+
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&db), &options)
+        .expect("decode bare sqlite shapr database");
+    let findings = validate_neutral(decoded.ir()).expect("validate neutral IR");
+    let errors: Vec<_> = findings
+        .findings
+        .iter()
+        .filter(|f| f.severity == cadmpeg_ir::report::Severity::Error)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "unexpected validation errors: {errors:?}"
+    );
+
+    let ir = decoded.ir();
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert_eq!(ir.design.sketch_constraints.len(), 3);
+    assert!(ir.design.sketch_constraints.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Radial {
+            measure: RadialMeasure::Radius,
+            ..
+        }
+    )));
+    assert!(ir
+        .design
+        .sketch_constraints
+        .iter()
+        .any(|c| matches!(c.relation, SketchRelation::Horizontal { .. })));
+    assert!(ir
+        .design
+        .sketch_constraints
+        .iter()
+        .any(|c| matches!(c.relation, SketchRelation::Native { .. })));
+    assert!(ir.design.features.iter().any(|f| matches!(
+        &f.definition.operation,
+        FeatureOperation::Datum(d) if matches!(d.element, DatumElement::Plane(_))
+    )));
+    let native_losses = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| Shapr3dLossCode::SketchConstraintNative.matches(l))
+        .count();
+    assert_eq!(native_losses, 1);
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
+}
+
+#[test]
 fn emits_sketch_scan_capped_when_sketch_table_exceeds_btree_depth() {
     let page_size = 512_usize;
     let page_count = 36_u32;

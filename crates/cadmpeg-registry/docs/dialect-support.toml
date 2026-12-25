@@ -1526,7 +1526,7 @@ scored = ["shapr3d:workspace"]
 dialect = "shapr3d:workspace"
 read = "detected"
 write = "none"
-reason = "Content detection (ZIP and raw SQLite 3), container inspection, streaming SQLite 3 table reader, Settings and .metadata extraction, Parasolid body decoding across BodyRevisionBlocks, BodyRevisionPartitions, Shapes, and HistoryImportedBodies/Prototypes with root ProductDefinition, sketch/constraint/legacy construction geometry decoding, and explicit losses for unreadable bodies, unverified deltas, history, and unmapped sketch items."
+reason = "Content detection (ZIP and raw SQLite 3), container inspection, streaming SQLite 3 table reader, Settings and .metadata extraction, Parasolid body decoding across BodyRevisionBlocks, BodyRevisionPartitions, Shapes, and HistoryImportedBodies/Prototypes with root ProductDefinition, sketch, JSON and legacy typed constraint, and legacy construction geometry decoding, and explicit losses for unreadable bodies, unverified deltas, history, and unmapped sketch items."
 
 [[support]]
 dialect = "shapr3d:unknown"
