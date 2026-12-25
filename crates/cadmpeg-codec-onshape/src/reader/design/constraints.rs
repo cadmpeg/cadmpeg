@@ -324,17 +324,11 @@ fn relation<'e>(
             point: points.entity(point)?,
             of: Operand::Model(Box::new(picks::model_edge(edge, maker.as_ref())?)),
         },
-        Relation::CenteredOnOrigin { line } => {
-            let end = |kind| Locus {
-                kind,
-                entity: line.clone(),
-            };
-            SketchRelation::Symmetric {
-                a: points.operand(&end(LocusKind::Start))?,
-                b: points.operand(&end(LocusKind::End))?,
-                about: Operand::Frame(PrincipalEntity::Origin),
-            }
-        }
+        Relation::CenteredOnOrigin { line } => SketchRelation::Symmetric {
+            a: Operand::Entity(points.point(line, CurvePoint::Start)?),
+            b: Operand::Entity(points.point(line, CurvePoint::End)?),
+            about: Operand::Frame(PrincipalEntity::Origin),
+        },
         Relation::Symmetric {
             first,
             second,
