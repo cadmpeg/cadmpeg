@@ -256,9 +256,7 @@ fn resolve(
 
 #[derive(Clone, Copy)]
 enum Code {
-    /// A unit with a neutral symbol.
     Unit(UnitSymbol),
-    /// A settled unit option that has no neutral symbol.
     NotNeutral(&'static str),
 }
 

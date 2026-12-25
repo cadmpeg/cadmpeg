@@ -7,9 +7,6 @@ use crate::records::topology::entity_selection::DesignProfileCurveLoop;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::HashMap;
 
-/// The uses around `regions` in region order. Two uses of one piece in
-/// opposite directions divide two regions, and both go away. `None` when a
-/// region has whole loops.
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],
 ) -> Option<Vec<&SketchProfileBoundaryUse>> {
@@ -35,9 +32,6 @@ pub(super) fn outline_uses(
     Some(remaining.into_iter().flatten().collect())
 }
 
-/// Whether two sets of trimmed regions have one outline. The points that
-/// divide a curve of the outline are free. `false` when a set has whole loops
-/// or an outline that covers a part of a curve twice.
 pub(super) fn boundaries_agree(
     regions: &[SketchProfileRegion],
     others: &[SketchProfileRegion],

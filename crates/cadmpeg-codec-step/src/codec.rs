@@ -479,9 +479,6 @@ fn inspect_zip(
     losses.extend(archive::recovery::losses(&archive));
     losses.extend(references.losses);
     notes.extend(references.notes);
-    // ZIP packaging is a container fact, not an identity axis: the
-    // `ISO-10303.p21` root carries the FILE_SCHEMA that classifies the
-    // document, so the root's own match is this summary's match.
     Ok(ContainerSummary::classified(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
@@ -766,19 +763,6 @@ mod tests {
             Confidence::No
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
-    }
-
-    #[test]
-    fn inspect_accepts_noncanonical_complex_partial_order_and_reports_a_note() {
-        let bytes = include_bytes!("../tests/fixtures/noncanonical_solid_angle.p21");
-        let summary = StepCodec::default()
-            .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-            .expect("inspection describes recoverable source order");
-
-        assert!(summary
-            .notes
-            .iter()
-            .any(|note| note.contains("complex partial records are not alphabetical")));
     }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {

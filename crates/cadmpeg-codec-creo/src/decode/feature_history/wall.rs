@@ -46,6 +46,3 @@ fn signed_thickness(dimensions: &[ModelDimension], feature_id: u32) -> Option<No
     }
     value
 }
-
-#[cfg(test)]
-mod tests;

@@ -29,8 +29,6 @@ pub(super) struct NurbsSurfaceLocal<'a> {
 
 enum LocalBase {
     Exact(Box<ExactLocal>),
-    /// The first exact derivative reconstructs the paid base. The second
-    /// derivative reads the same spans, bases and homogeneous sum.
     Fast(OnceCell<Box<ExactLocal>>),
 }
 

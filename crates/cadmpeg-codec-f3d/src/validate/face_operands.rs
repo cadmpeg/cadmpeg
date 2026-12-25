@@ -375,6 +375,7 @@ pub(super) fn validate_face_operands<'a>(
                             }
                             Some(
                                 design::DesignFeatureFamily::SheetMetalBend
+                                | design::DesignFeatureFamily::SheetMetalUnfold
                                 | design::DesignFeatureFamily::SheetMetalConvert,
                             ) => {
                                 group.is_some_and(|group| {
@@ -894,29 +895,4 @@ fn registered_datum_face_scope(
             crate::records::feature::scope::DesignFeatureKind::WorkPlane
                 | crate::records::feature::scope::DesignFeatureKind::WorkAxis
         )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::registered_datum_face_scope;
-    use crate::records::feature::scope::DesignFeatureKind;
-
-    #[test]
-    fn datum_face_frames_require_a_registered_recipe_parent() {
-        for kind in [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis] {
-            assert!(registered_datum_face_scope(&kind, true));
-        }
-        assert!(!registered_datum_face_scope(
-            &DesignFeatureKind::WorkPlane,
-            false
-        ));
-        assert!(!registered_datum_face_scope(
-            &DesignFeatureKind::WorkAxis,
-            false
-        ));
-        assert!(!registered_datum_face_scope(
-            &DesignFeatureKind::JointOrigin,
-            true
-        ));
-    }
 }

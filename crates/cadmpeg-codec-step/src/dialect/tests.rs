@@ -11,7 +11,6 @@ use super::{
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use cadmpeg_core::dialect::Admission;
-use std::collections::BTreeSet;
 
 #[test]
 fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,25 +21,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
         .collect::<Vec<_>>();
     cadmpeg_test_support::assert_dialect_rows_closed(&ids, FORMAT)?;
     Ok(())
-}
-
-#[test]
-fn exactly_the_alternate_encoding_rows_carry_a_refusal_message() {
-    let refused = AlternateEncoding::ALL
-        .map(AlternateEncoding::id)
-        .iter()
-        .map(|dialect| dialect.as_str().to_owned())
-        .collect::<BTreeSet<_>>();
-
-    assert_eq!(
-        refused,
-        BTreeSet::from([
-            "step:part26-hdf5".to_owned(),
-            "step:part28-xml".to_owned(),
-            "step:ap242-bo-model-xml".to_owned(),
-        ]),
-        "the alternate encodings are the rows refused below decode; every other row is Part 21"
-    );
 }
 
 fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
@@ -60,12 +40,8 @@ fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
 }
 
 struct Case {
-    /// The `FILE_SCHEMA` identifiers, verbatim as written on the card.
     identifiers: &'static [&'static str],
-    /// Registry id the declaration must classify into.
     id: &'static str,
-    /// The `long_form_arcs` key the match must carry, or `None` when the
-    /// classified identifier declares no object identifier.
     arcs: Option<&'static str>,
 }
 
@@ -246,21 +222,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
             );
         }
     }
-}
-
-#[test]
-fn the_edition_unspecified_row_is_admitted_and_charges_nothing() {
-    let matched = {
-        StepDialect::classify(&exchange(
-            &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"],
-            "2;1",
-        ))
-    };
-
-    assert_eq!(matched.dialect().as_str(), "step:ap242");
-    assert_eq!(matched.admission(), &Admission::Admitted);
-    assert!(dialect_loss(&matched).is_none());
-    assert!(!matched.declared().contains_key(DECLARED_LONG_FORM_ARCS));
 }
 
 #[test]

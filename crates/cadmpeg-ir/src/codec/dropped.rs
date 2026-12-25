@@ -10,14 +10,11 @@ use super::DecodeResult;
 use crate::unknown::part::{charged, name_released, needs, Cause, GivenUpRecord};
 
 struct Charge {
-    /// The loss's index in the report.
     at: usize,
-    /// The record or stub the loss names.
     named: String,
     dropped: BTreeSet<String>,
     marked: BTreeSet<String>,
     stated: Vec<String>,
-    /// Whether the wrapper adds to the loss's tail.
     changed: bool,
 }
 

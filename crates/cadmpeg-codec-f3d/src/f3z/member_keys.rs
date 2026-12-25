@@ -28,10 +28,7 @@ use crate::records::feature::scope_joint::ScopeJoint;
 
 pub(super) struct MemberKeys {
     keys: HashMap<String, String, FastBuildHasher>,
-    /// The scopes the merge read a member at.
     read: HashSet<String, FastBuildHasher>,
-    /// The key of the member whose record each member's `File` definition
-    /// is, by the scope the member was read at; `None` for the root file.
     placers: HashMap<String, Option<String>, FastBuildHasher>,
 }
 

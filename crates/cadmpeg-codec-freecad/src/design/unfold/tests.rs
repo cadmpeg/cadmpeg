@@ -19,22 +19,13 @@ use crate::topology_transfer::TopologyOccurrence;
 
 const WIDTH: f64 = 12.0;
 const K_FACTOR: f64 = 0.44;
-/// The index of the face, on the side of the fixed face, that is the second
-/// bend, and of the face at the other side of the sheet.
 const SECOND_BEND: [usize; 2] = [3, 8];
 
-/// A strip of thickness 2: a plate 50 long, a bend, a leg 10 long, a bend, and
-/// an end 20 long. A point is `[x, z]`.
 struct Strip {
-    /// The points of the section on the side of the fixed face, then those at
-    /// the other side, both from the free end of the plate.
     section: [[f64; 2]; 12],
-    /// Each cylindrical face: its index, a point of its axis, and its radius.
     cylinders: [(usize, [f64; 2], f64); 4],
 }
 
-/// The second bend turns back, so the end is parallel to the plate and points
-/// away from it.
 const STEP: Strip = Strip {
     section: [
         [0.0, 0.0],
@@ -58,7 +49,6 @@ const STEP: Strip = Strip {
     ],
 };
 
-/// The second bend turns on, so the end lies over the plate.
 const CHANNEL: Strip = Strip {
     section: [
         [0.0, 0.0],
@@ -82,8 +72,6 @@ const CHANNEL: Strip = Strip {
     ],
 };
 
-/// The length of both strips in the flat state: the straight lengths and two
-/// bends of 90 degrees with an inside radius of 1.
 fn flat_length() -> f64 {
     50.0 + 10.0 + 20.0 + 2.0 * FRAC_PI_2 * (1.0 + K_FACTOR * 2.0)
 }
@@ -116,8 +104,6 @@ fn occurrence(
     }
 }
 
-/// The folded solid of `strip`. A cylindrical face at an index in `planar`
-/// keeps the plane through its two bend lines.
 fn folded(strip: &Strip, planar: &[usize]) -> CadIr {
     let corners = [0.0, WIDTH]
         .into_iter()
@@ -160,7 +146,6 @@ fn folded(strip: &Strip, planar: &[usize]) -> CadIr {
     ir
 }
 
-/// Compares a flat sheet of `length` with the folded solid of `strip`.
 fn settle(strip: &Strip, planar: &[usize], length: f64) -> Result<(), &'static str> {
     let mut ir = folded(strip, planar);
     let mut occurrences = (0_usize..14)

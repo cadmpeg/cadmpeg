@@ -73,10 +73,6 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
         == Some(suffix::IDENTITY_LENGTH_VALUE)
 }
 
-/// Whether the type table registers each record that a row or a joint of
-/// `positions` names as a record of the type of its slot. A row and the second
-/// reference of a joint name an operand-path locator, and the first reference
-/// of a joint names a joint record.
 fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
     let is = |record: u64, expected: &str| {
         types
@@ -176,8 +172,6 @@ pub(super) fn records_without_scope(
     )))
 }
 
-/// The result of `reading`, whose charges stay only when it reads the rows. A
-/// budget that refuses a charge leaves the Position unread.
 fn attempt(
     ctx: &DecodeContext<'_>,
     reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<DesignCapturedPositions>, CodecError>,

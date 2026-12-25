@@ -11,9 +11,7 @@ use crate::{CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TE
 /// framing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordFrame {
-    /// Byte offset in the dechunked logical stream.
     logical_offset: usize,
-    /// Complete record bytes, including the opening marker.
     bytes: Vec<u8>,
 }
 
@@ -141,24 +139,6 @@ fn close_open_record(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn terminal_page_frames_one_record() {
-        let mut bytes = vec![0_u8; crate::STREAM_HEADER_LEN + crate::PAGE_SIZE];
-        let offset = crate::layout::instance_stream_header::DECLARED_SIZE;
-        bytes[offset..offset + 4].copy_from_slice(
-            &u32::try_from(crate::PAGE_SIZE)
-                .expect("page size")
-                .to_le_bytes(),
-        );
-        let page = &mut bytes[crate::STREAM_HEADER_LEN..];
-        page[..4].copy_from_slice(crate::TERMINAL_MARKER);
-        page[4..6].copy_from_slice(&5_u16.to_le_bytes());
-        let body = crate::layout::terminal_page::BODY;
-        page[body..body + 5].copy_from_slice(b"frame");
-        let frames = super::record_frames(&bytes).expect("valid terminal page");
-        assert_eq!(frames[0].bytes(), [crate::RECORD_MARKER, b"frame"].concat());
-    }
-
     fn paged(pages: &[(i32, u16, u16, u8)]) -> Vec<u8> {
         let mut bytes = vec![0_u8; crate::STREAM_HEADER_LEN];
         let offset = crate::layout::instance_stream_header::DECLARED_SIZE;

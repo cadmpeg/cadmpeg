@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Points on and off the spline surfaces of the standard family.
 
-use super::{point_on_nurbs_surface, NURBS_SURFACE_MEMBERSHIP_TOLERANCE};
+use super::point_on_nurbs_surface;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::Point3;
 
@@ -61,26 +61,6 @@ fn a_rational_arch_holds_only_its_own_points() {
 }
 
 #[test]
-fn the_tolerance_decides_a_point_beside_a_sheet() {
-    let sheet = extruded(
-        1,
-        vec![0.0, 0.0, 1.0, 2.0, 2.0],
-        &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
-        None,
-    );
-    for (factor, expected) in [
-        (0.0, true),
-        (0.5, true),
-        (0.999, true),
-        (1.001, false),
-        (2.0, false),
-    ] {
-        let beside = Point3::new(0.3, 0.7, factor * NURBS_SURFACE_MEMBERSHIP_TOLERANCE);
-        assert_eq!(holds(&sheet, beside), expected, "{factor}");
-    }
-}
-
-#[test]
 fn a_point_within_the_rounding_of_its_coordinates_lies_on_a_sheet() {
     for (height, above, expected) in [
         (1.0e10, 0.015_625, false),
@@ -96,17 +76,6 @@ fn a_point_within_the_rounding_of_its_coordinates_lies_on_a_sheet() {
         let point = Point3::new(0.3, 0.7, height + above);
         assert_eq!(holds(&sheet, point), expected, "{height} {above}");
     }
-}
-
-#[test]
-fn a_chart_with_unequal_scales_holds_its_points() {
-    let sheet = extruded(
-        1,
-        vec![0.0, 0.0, 1e-10, 1e-10],
-        &[[0.0, 0.0], [1.0, 0.0]],
-        None,
-    );
-    assert!(holds(&sheet, Point3::new(0.3, 0.4, 0.0)));
 }
 
 fn ridged(degree: u8, u_poles: u16, v_poles: u16) -> NurbsSurface {

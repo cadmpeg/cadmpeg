@@ -647,7 +647,6 @@ pub(in crate::native) struct OmRecords {
     pub(super) object_references: Vec<ObjectReference>,
     pub(super) object_record_handle_pairs: Vec<ObjectRecordHandlePair>,
     pub(super) configurations: Vec<Configuration>,
-    /// The rule that an arrangement table without a reading breaks.
     pub(super) arrangements_refusal: Option<&'static str>,
     pub(super) part_attributes: Vec<PartAttribute>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,

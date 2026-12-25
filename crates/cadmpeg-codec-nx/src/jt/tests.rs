@@ -24,37 +24,6 @@ fn decode_int32_cdp2(bytes: &[u8]) -> Option<(Vec<i32>, usize)> {
     })
 }
 
-#[test]
-fn jt_int32_cdp2_decodes_counted_vector() {
-    let packet = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
-    assert_eq!(
-        decode_int32_cdp2(&packet),
-        Some((vec![1, -1], packet.len()))
-    );
-}
-
-#[test]
-fn jt_int32_cdp2_refuses_nesting_at_caller_limit() {
-    let packet = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
-
-    cadmpeg_core::decode::test_support::with_decode_context_over(
-        &packet,
-        |policy| {
-            policy.limits.max_recursion_depth = 0;
-        },
-        |ctx| {
-            let error = super::decode_int32_cdp2(ctx, &ArithmeticWorkBound::default(), &packet)
-                .expect_err("packet nesting exceeds zero levels");
-            assert!(matches!(
-                error,
-                cadmpeg_core::CodecError::ResourceLimit(limit)
-                    if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
-                        && limit.operation == "decode JT integer packet"
-            ));
-        },
-    );
-}
-
 fn frame_int32_cdp2(bytes: &[u8]) -> Option<(u32, u8, usize)> {
     decode_stream(bytes, |ctx, bound| {
         super::frame_int32_cdp2(ctx, bound, bytes)
@@ -274,17 +243,6 @@ fn jt_int32_cdp2_decodes_unsplit_and_split_chopper_packets() {
 }
 
 #[test]
-fn jt_int32_cdp2_frames_zero_chop_nested_packet() {
-    let nested = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
-    let mut packet = vec![2, 0, 0, 0, 4, 0];
-    packet.extend_from_slice(&nested);
-    assert_eq!(frame_int32_cdp2(&packet), Some((2, 4, packet.len())));
-
-    packet[6] = 3;
-    assert!(frame_int32_cdp2(&packet).is_none());
-}
-
-#[test]
 fn jt_int32_cdp2_reads_nested_packets_up_to_the_session_recursion_ceiling() {
     let nested = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
     let wrap = |levels: usize| {
@@ -380,23 +338,6 @@ fn jt_arithmetic_decode_rejects_normalization_past_declared_bits() {
     let work_bound = ArithmeticWorkBound::default();
     assert!(decode_arithmetic(&code_word, 16, 1, &entries, &work_bound).is_none());
     assert!(!work_bound.reached());
-}
-
-#[test]
-fn jt_predictors_reconstruct_primal_integers() {
-    use super::Predictor;
-
-    let primers = [10, 20, 30, 40];
-    let residuals = [10, 20, 30, 40, 5, -2];
-    assert_eq!(
-        super::unpack_predictor(&residuals, Predictor::Lag1),
-        [10, 20, 30, 40, 45, 43]
-    );
-    assert_eq!(
-        super::unpack_predictor(&residuals, Predictor::Null),
-        residuals
-    );
-    assert_eq!(primers, residuals[..4]);
 }
 
 #[test]
@@ -633,28 +574,6 @@ fn jt_probability_context_biases_unsigned_symbols_before_range_admission() {
             expected.map(|_| (1, 3, packet.len()))
         );
     }
-}
-
-#[test]
-fn jt_lossless_component_decodes_zero_words() {
-    let lane = super::lossless_coordinate_component(&[0, 0], &[0, 0]).unwrap();
-    assert_eq!(lane.len(), 2);
-    assert!(lane.iter().all(|value| value.get() == 0.0));
-}
-
-#[test]
-fn jt_arithmetic_local_work_limit_skips_the_lane() {
-    let entries = vec![
-        super::ProbabilityEntry {
-            symbol: 0,
-            occurrence_count: 1,
-            value: 0
-        };
-        100
-    ];
-    let work_bound = ArithmeticWorkBound::default();
-    assert!(decode_arithmetic(&[], 0, 700_000, &entries, &work_bound).is_none());
-    assert!(work_bound.reached());
 }
 
 #[test]

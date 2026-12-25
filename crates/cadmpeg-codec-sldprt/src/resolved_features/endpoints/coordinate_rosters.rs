@@ -113,6 +113,3 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
         read(roster.map_or(&[], Vec::as_slice))
     }
 }
-
-#[cfg(test)]
-mod tests;

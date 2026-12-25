@@ -2103,7 +2103,6 @@ impl VertexBlendBoundaryGeometry<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VertexBlendBoundary {
-    /// The boundary with admitted magic direction, fullness and geometry.
     fn admit(self) -> Option<VertexBlendBoundary<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(VertexBlendBoundary {
             boundary_type: self.boundary_type,

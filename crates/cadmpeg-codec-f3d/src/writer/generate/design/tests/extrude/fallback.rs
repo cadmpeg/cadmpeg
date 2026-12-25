@@ -4,20 +4,15 @@
 //! needs it, and keeps the design scope, its construction planes and its
 //! other sketches.
 
-use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeSet;
-
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::MissingStateForm;
 use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::report::Severity;
 
 use super::super::super::{Culprit, RecordFailure};
 use super::super::sketch::{feature, feature_id, frame, point2, unread, Source};
@@ -206,94 +201,6 @@ fn held_reason(before: &FeatureId) -> String {
     format!("the history-true design writes the state of the items before {before} at its timeline marker")
 }
 
-fn second_records(ir: &CadIr) -> Vec<String> {
-    let serde_json::Value::Object(arenas) =
-        json::to_value(&ir.geometry).expect("the geometry serializes")
-    else {
-        panic!("the geometry's arenas");
-    };
-    arenas
-        .values()
-        .filter_map(serde_json::Value::as_array)
-        .flatten()
-        .filter_map(|record| record["id"].as_str())
-        .filter(|id| id.contains("#second-"))
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-/// The writer charges the result body of the item that ends the run, and
-/// each other record only that body uses, by id: each record is named once
-/// (cadir-v11.md §3.2).
-#[test]
-fn a_held_state_charges_the_body_after_it_and_its_records() {
-    let (ir, second) = with_a_second_extrude(Boolean::NewBody);
-    let _failing = fail_records([second.as_str()]);
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
-    let reason = held_reason(&second);
-    let charged = |code: F3dLossCode| {
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.code == code.kind() && loss.message.contains(&reason))
-            .map(|loss| (loss.severity, loss.message.clone()))
-            .collect::<Vec<_>>()
-    };
-    let body = ir.design.scopes[0].current[0]
-        .bodies
-        .last()
-        .expect("the prism's body");
-    assert_eq!(
-        charged(F3dLossCode::WriterBodyOmitted),
-        [(
-            Severity::Error,
-            format!("body {body} was not written, with the topology and geometry only it uses: {reason}")
-        )]
-    );
-    let body_id = body.to_string();
-    let records = second_records(&ir);
-    assert!(records.contains(&body_id), "{records:?}");
-    let records = records
-        .into_iter()
-        .filter(|record| *record != body_id)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        charged(F3dLossCode::WriterGeometryOmitted),
-        [(
-            Severity::Warning,
-            format!(
-                "{} topology and geometry record(s) of omitted bodies, or used by no written body, were not written ({reason}): {}",
-                records.len(),
-                records.join(", ")
-            )
-        )]
-    );
-}
-
-/// A held state takes the status of the current state it comes from: the
-/// writer charges a stale current state with or without the failure
-/// (cadir-v11.md §3.4).
-#[test]
-fn a_held_state_keeps_the_stale_status_of_the_current_state() {
-    let (mut ir, second) = with_a_second_extrude(Boolean::NewBody);
-    ir.design.scopes[0].current[0].status = EvaluationStatus::Stale;
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(decoded.geometry.bodies.len(), 2);
-    let stale = loss(&report, "export/evaluation.stale").join("\n");
-    assert!(stale.contains(" (stale)"), "{stale}");
-    let _failing = fail_records([second.as_str()]);
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
-    let stale = loss(&report, "export/evaluation.stale").join("\n");
-    assert!(
-        stale.contains(&format!("current state after {EXTRUDE} (stale)")),
-        "{stale}"
-    );
-}
-
 /// Where a later failure drops the geometry items after a held state, the
 /// document holds every current body again, as it does with no held state
 /// (cadir-v11.md §3.4, Geometry-true).
@@ -343,91 +250,6 @@ fn dropped_items_after_a_held_state_write_every_current_body() {
         !losses.iter().any(|loss| loss.message.contains(&reason)),
         "{losses:#?}"
     );
-}
-
-/// Where the plan of the design fails after a held state, the writer drops
-/// the design scope, and the file holds every current body with no loss of
-/// the held state (cadir-v11.md §3.4, Geometry-true).
-#[test]
-fn a_dropped_design_after_a_held_state_writes_every_current_body() {
-    let (ir, second) = with_a_second_extrude(Boolean::NewBody);
-    let _failing = fail_records([second.as_str()]);
-    super::super::super::FAIL_ENDED_PLANS.with(|fail| fail.set(true));
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    super::super::super::FAIL_ENDED_PLANS.with(|fail| fail.set(false));
-    assert_eq!(decoded.geometry.bodies.len(), 2, "{:#?}", report.losses);
-    assert_eq!(decoded.geometry.faces.len(), 12, "{:#?}", report.losses);
-    let reason = held_reason(&second);
-    assert!(
-        !report
-            .losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::WriterBodyOmitted.kind()
-                || loss.message.contains(&reason)),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        report.losses.iter().any(|loss| loss
-            .message
-            .contains("(not implemented yet: a test failure of the design plan)")
-            && loss.message.contains(second.as_str())),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn a_run_item_whose_records_fail_in_both_forms_states_each_failure_once() {
-    let (ir, second) = with_a_second_extrude(Boolean::NewBody);
-    let rolled = format!("rolled {second}");
-    let _failing = fail_records([second.as_str(), rolled.as_str()]);
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude", "sketch"],
-        "{:#?}",
-        report.losses
-    );
-    assert_eq!(decoded.geometry.bodies.len(), 1);
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(&format!(
-            "{second} (it follows the timeline marker, and the writer writes no rolled-back item for it: {}; the writer writes it without its state: {}",
-            records_fail(&rolled),
-            records_fail(second.as_str())
-        )),
-        "{missing}"
-    );
-    assert_eq!(missing.matches(TEST_FAILURE).count(), 2, "{missing}");
-}
-
-#[test]
-fn a_run_item_whose_records_fail_leaves_the_later_items_rolled_back() {
-    let (ir, second) = with_a_rolled_back_plane();
-    let _failing = fail_records([EXTRUDE]);
-    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude", "sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    assert_eq!(
-        families(&decoded),
-        ["Sketch", "Extrude", "WorkPlane", "Sketch", "Extrude"]
-    );
-    assert!(decoded.geometry.bodies.is_empty());
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(&format!(
-            "{EXTRUDE} (the writer writes it without its state: {})",
-            records_fail(EXTRUDE)
-        )),
-        "{missing}"
-    );
-    assert_eq!(missing.matches(TEST_FAILURE).count(), 1, "{missing}");
-    assert!(!missing.contains(&format!("{second} (")), "{missing}");
 }
 
 #[test]

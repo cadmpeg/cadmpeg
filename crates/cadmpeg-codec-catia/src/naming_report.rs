@@ -46,7 +46,6 @@ pub(crate) enum ReportKey {
     None,
     Text(String),
     Integer(u32),
-    /// A list of integers.
     Numbers,
 }
 

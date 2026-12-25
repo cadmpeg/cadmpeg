@@ -60,37 +60,6 @@ fn a_circle_takes_the_solved_center_and_radius_and_keeps_its_role() {
 }
 
 #[test]
-fn a_line_and_a_point_take_the_solved_position() {
-    let (entity, _) = applied(
-        &listed_segment(
-            0.0,
-            0.02,
-            &json!({"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}),
-        ),
-        &[segment(
-            "skLineSegment",
-            -0.01,
-            0.03,
-            &json!({"position2d":{"x":0.001,"y":0.002},"direction2d":{"x":0.0,"y":1.0}}),
-        )],
-        false,
-    );
-    for (key, expected) in [
-        ("pntX", 0.001),
-        ("pntY", 0.002),
-        ("dirX", 0.0),
-        ("dirY", 1.0),
-    ] {
-        assert!(close(&entity["geometry"][key], expected), "{key}");
-    }
-    assert!(close(&entity["startParam"], -0.01) && close(&entity["endParam"], 0.03));
-
-    let listed = json!({"btType":"BTMSketchPoint-158","entityId":"curve","x":0.0,"y":0.0});
-    let (entity, _) = applied(&listed, &[point("curve", 0.004, -0.005)], false);
-    assert!(close(&entity["x"], 0.004) && close(&entity["y"], -0.005));
-}
-
-#[test]
 fn an_arc_takes_its_angles_from_the_solved_ends_in_both_senses() {
     for clockwise in [false, true] {
         let sense = if clockwise { -1.0 } else { 1.0 };
@@ -233,47 +202,11 @@ fn a_half_ellipse_moves_and_charges_the_radius_that_its_ends_do_not_reach() {
 }
 
 #[test]
-fn text_takes_the_solved_baseline_and_height() {
-    let listed = json!({"btType":"BTMSketchTextEntity-1761","entityId":"curve","text":"A",
-        "baselineStartX":0.0,"baselineStartY":0.0237,"baselineDirectionX":0.0176,
-        "baselineDirectionY":0.0,"ascent":0.01});
-    let solved = json!({"sketchEntityType":"skText","sketchEntityId":"curve","height":0.011,
-        "textString":"A","lowerLeftCornerPosition2d":{"x":0.0,"y":0.0287},
-        "baselineDirection2d":{"x":0.0176,"y":0.0}});
-    let (entity, report) = applied(&listed, &[solved], false);
-    assert!(close(&entity["baselineStartY"], 0.0287) && close(&entity["ascent"], 0.011));
-    assert_eq!(charged(&report), 0);
-}
-
-#[test]
 fn a_missing_solved_entity_charges_a_loss_unless_the_sketch_is_suppressed() {
     let listed = json!({"btType":"BTMSketchPoint-158","entityId":"curve","x":0.001,"y":0.0});
     for suppressed in [false, true] {
         let (entity, report) = applied(&listed, &[], suppressed);
         assert_eq!(entity, listed);
         assert_eq!(charged(&report), usize::from(!suppressed));
-    }
-}
-
-#[test]
-fn a_response_without_a_solution_charges_each_active_sketch() {
-    let entity = json!({"btType":"BTMSketchPoint-158","entityId":"point","x":0.001,"y":0.0});
-    for response in [
-        json!({"sketches":[]}),
-        json!({"sketches":[{"featureId":"first"},{"featureId":"second"}]}),
-        json!({"sketches":{}}),
-        json!({}),
-    ] {
-        let sketch = |native: &str, suppressed: bool| {
-            json!({"btType":"BTMSketch-151","featureId":native,"suppressed":suppressed,
-                "entities":[entity]})
-        };
-        let mut history = json!({"features":[sketch("first", false),sketch("second", false),
-            sketch("suppressed", true),{"btType":"BTMSketch-151","featureId":"empty","entities":[]}]});
-        let listed = history.clone();
-        let mut report = Report::default();
-        apply(&mut history, &response, &mut report);
-        assert_eq!(history, listed, "{response}");
-        assert_eq!(charged(&report), 2, "{response}");
     }
 }

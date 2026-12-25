@@ -23,17 +23,12 @@ use cadmpeg_ir::units::Tolerances;
 use crate::history::{Parameter, ParameterKind};
 use crate::loss::AlibreLossCode;
 
-/// What the decoder reads of one equation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Equation {
-    /// The tree gives the stored value.
     Translated {
         expression: Expression,
-        /// Whether the text holds more than a name, or a name divided by a
-        /// number.
         assumed: bool,
     },
-    /// The text, with the parameters it names.
     Kept {
         expression: Expression,
         reason: String,
@@ -62,8 +57,6 @@ fn run(text: &str, from: usize, member: impl Fn(char) -> bool) -> usize {
     })
 }
 
-/// The tokens of the text. A character that starts no name and no number is a
-/// mark.
 fn lexemes(text: &str) -> Vec<Lexeme<'_>> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -121,8 +114,6 @@ fn reference(id: &ParameterId) -> ParameterRef {
 
 type Tree = Node<ParameterRef>;
 
-/// The text as ordinary arithmetic over the parameters, or the reason that it
-/// is not.
 fn arithmetic(
     lexemes: &[Lexeme<'_>],
     names: &Names<'_>,
@@ -268,8 +259,6 @@ fn kept(
     })
 }
 
-/// Reads the equation of each parameter: `None` where the record states none.
-/// `ids` holds the design parameter of each record.
 pub(crate) fn read(
     parameters: &[Parameter],
     ids: &[ParameterId],

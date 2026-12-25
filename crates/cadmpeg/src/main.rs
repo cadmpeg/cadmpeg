@@ -89,6 +89,7 @@ struct InputArgs {
     input_format: Option<ForcedInput>,
 }
 
+/// How much of a report the terminal lists.
 #[derive(Debug, Clone, Copy, Args)]
 struct ListingArgs {
     /// List each kind of loss, note, and entity count on the terminal.
@@ -106,6 +107,8 @@ struct DecodeArgs {
     policy: DecodePolicyArgs,
 }
 
+/// The decode policy half of [`DecodeArgs`], without the container-only
+/// depth switch.
 #[derive(Debug, Clone, Args)]
 struct DecodePolicyArgs {
     /// Fail if required content cannot be decoded. Salvage is off.
@@ -120,6 +123,7 @@ struct DecodePolicyArgs {
     max_input_bytes: Option<u64>,
 }
 
+/// The `--missing-states` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum MissingStates {
     /// The current geometry is written exactly.
@@ -140,6 +144,7 @@ impl From<MissingStates> for cadmpeg_ir::codec::write::MissingStateForm {
     }
 }
 
+/// Which caller-owned resource-limit profile a decode runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum LimitProfile {
     /// Generous ceilings for interactive desktop use.
@@ -198,6 +203,7 @@ impl LimitProfile {
     }
 }
 
+/// The target, destination, and write-policy flags of `convert` and `edit`.
 #[derive(Debug, Args)]
 struct WriteArgs {
     /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
@@ -250,6 +256,7 @@ struct WriteArgs {
     missing_states: MissingStates,
 }
 
+/// The check results that refuse a write.
 #[derive(Debug, Args)]
 struct WriteRefusals {
     /// Do not write if the check finds an error in what the output writes

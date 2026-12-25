@@ -64,7 +64,6 @@ fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&
     prefix.is_empty().then_some(result)
 }
 
-/// The class and the one key at the end of the definition.
 fn definition_identity(entity: &CatiaEntityRecord) -> Option<(u32, u32)> {
     match entity.definition_class_and_keys()? {
         (class, [Some(key), None] | [None, Some(key)]) => Some((class, key)),

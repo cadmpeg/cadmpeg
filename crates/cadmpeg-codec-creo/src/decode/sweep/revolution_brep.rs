@@ -363,9 +363,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 geometry: pcurve_geometry,
             } in boundaries
             {
-                // With the material to the left of the profile, the ring at the
-                // start of a segment runs against the section normal and the
-                // ring at its end runs along it.
                 let (vertex_index, along_normal) = match boundary {
                     RevolutionBoundary::Start => (index, area.get() < 0.0),
                     RevolutionBoundary::End => (next, area.get() > 0.0),

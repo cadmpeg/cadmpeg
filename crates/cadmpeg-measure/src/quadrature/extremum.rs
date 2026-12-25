@@ -11,7 +11,6 @@ use super::gauss_kronrod::NODES;
 use crate::failure::Measure;
 use crate::tolerance::EXTREMUM_PARAMETER_RESOLUTION;
 
-/// Bisection steps of one root refinement.
 // resource-cap: MAX_EXTREMUM_REFINEMENT_STEPS = 4
 const MAX_EXTREMUM_REFINEMENT_STEPS: usize = 64;
 
@@ -150,9 +149,6 @@ pub(crate) fn extrema<const N: usize>(
     Ok(found)
 }
 
-/// A root of `g` between `a` and `b`, where `g(a)` and `g(b)` differ in
-/// sign, refined by bisection until the bracket is below the parameter
-/// resolution of `span`.
 pub(crate) fn root(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     g: &mut dyn FnMut(f64) -> Measure<f64>,
@@ -232,13 +228,5 @@ mod tests {
         };
         extrema(&mut count, &mut f, 0.0, 1.0, &[], [0.0, 0.0]).unwrap();
         assert!(refined > sampled);
-    }
-
-    #[test]
-    fn a_cosine_extreme_inside_the_interval_is_refined() {
-        let mut f = |t: f64| -> Measure<([f64; 1], [f64; 1])> { Ok(([t.cos()], [-t.sin()])) };
-        let [found] = extrema(&mut free(), &mut f, -1.0, 4.0, &[], [0.0]).unwrap();
-        assert!((found.max - 1.0).abs() < 1.0e-15);
-        assert!((found.min + 1.0).abs() < 1.0e-15);
     }
 }

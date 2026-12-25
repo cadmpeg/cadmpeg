@@ -29,19 +29,13 @@ use crate::records::feature::sheet_metal::contour::{
 };
 use crate::records::feature::sheet_metal::DesignFlangeSide;
 
-/// The deviation of a stored unit vector from the sketch normal or its
-/// opposite, as the cosine, within which it is parallel to the normal.
 const EPS_TRAVEL_COSINE: f64 = 1.0e-9;
 
-/// The sketch curves of a profile, in picked order.
 struct Profile<'a> {
     selection: Selection<Ordered>,
-    /// Their geometry, where each is a planar curve that reads.
     curves: Option<Vec<&'a PlanarCurve>>,
 }
 
-/// The profile of `current`, where each of its curves is a curve of a sketch
-/// before the feature and the curves form an open chain.
 fn profile<'a>(current: &DesignContourCurrentFrame, source: &Source<'a>) -> Option<Profile<'a>> {
     let picks = current
         .profile_curves
@@ -73,7 +67,6 @@ fn profile<'a>(current: &DesignContourCurrentFrame, source: &Source<'a>) -> Opti
     })
 }
 
-/// The signed value of the length that owner record `record` holds.
 fn stored_length(record: u32, source: &Source<'_>) -> Option<f64> {
     if let Some(owner) = source.read.scalar_owner(source.scope, record) {
         return Some(owner.evaluated_value().get());
@@ -85,8 +78,6 @@ fn stored_length(record: u32, source: &Source<'_>) -> Option<f64> {
     }
 }
 
-/// The magnitude of the length that owner record `record` holds, and its sign.
-/// A length of zero has none.
 fn magnitude(record: u32, source: &mut Source<'_>) -> Option<(Dimension<Length>, f64)> {
     let value = stored_length(record, source).filter(|value| *value != 0.0)?;
     let length = source.scalar(record, Quantity::LENGTH, |value| {
@@ -101,8 +92,6 @@ fn magnitude(record: u32, source: &mut Source<'_>) -> Option<(Dimension<Length>,
     Some((length, value.signum()))
 }
 
-/// Whether the flange travels along the normal of its sketch, `1`, or against
-/// it, `-1`. A stored unit vector states the direction of travel.
 fn sense(
     current: &DesignContourCurrentFrame,
     travel: &DesignContourTravel,
@@ -117,7 +106,6 @@ fn sense(
     ((cosine.abs() - 1.0).abs() <= EPS_TRAVEL_COSINE).then_some(cosine.signum())
 }
 
-/// The extent from the plane of the profile, along its normal.
 fn extent(
     current: &DesignContourCurrentFrame,
     travel: &DesignContourTravel,
@@ -154,10 +142,6 @@ fn extent(
     })
 }
 
-/// The thickness that `settings` gives by its rule. It governs over `copy`,
-/// the copy of the scope in centimetres, and a copy that differs is kept
-/// beside it. Without a readable thickness of the rule the copy is the
-/// thickness.
 fn thickness_value(
     (copy, length): (f64, PositiveLength),
     settings: Option<u32>,
@@ -178,9 +162,6 @@ fn thickness_value(
     Some(Dimension::Literal(ruled))
 }
 
-/// The thickness and where it lies. Side One is the right of the first curve in its
-/// drawn direction, which is the direction of the chain where the picks walk
-/// it in that direction.
 fn thickness(
     stored: &DesignContourFlangeOperation,
     side: DesignFlangeSide,
@@ -215,8 +196,6 @@ fn keep_side(name: NonBlankString, native_options: &mut NativeOptions) {
     );
 }
 
-/// The typed form of `stored`. `None` where its frame is of an earlier
-/// version, or its rule, its profile or its extent does not read.
 pub(super) fn typed(
     stored: &DesignContourFlangeOperation,
     source: &mut Source<'_>,

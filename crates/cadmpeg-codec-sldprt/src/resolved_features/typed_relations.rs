@@ -1619,7 +1619,6 @@ fn coordinate_profile_line_endpoints<'a>(
     (curve.coordinates_m?.get() != point.coordinates_m?.get()).then_some([curve, point])
 }
 
-/// The one point marker in the feature of `curve` at `coordinates`.
 fn point_marker_at<'a>(
     markers: &[&'a SketchInputEntity],
     curve: &SketchInputEntity,

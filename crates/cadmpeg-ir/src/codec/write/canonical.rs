@@ -16,15 +16,6 @@ use crate::document::{ArenaName, CadIr, DifferingCopies, ScopeViolation, Topolog
 use crate::give_up::{Arena, Seed};
 use crate::report::loss::LossNote;
 
-/// A copy of `ir` that states each id of an arena once, holds no record its
-/// scope excludes and no procedural construction without one owning
-/// carrier, and links no record the write leaves out, with the losses of
-/// what the copy leaves out, or `None` where `ir` is already such a
-/// document.
-///
-/// # Errors
-///
-/// A native record whose text no longer reads as an object.
 pub(super) fn canonical_form(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,

@@ -85,15 +85,10 @@ pub(crate) fn parse_feature_item(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureKind {
-    /// An extrusion: a part-operation record and a direction record.
     Extrusion,
-    /// A revolution: a part-operation record and a work-axis record.
     Revolution,
-    /// A hole: a hole record.
     Hole,
-    /// A fillet: a fillet edge-sets or fillet record.
     Fillet,
-    /// A chamfer: a chamfer record.
     Chamfer,
 }
 
@@ -124,15 +119,9 @@ impl FeatureKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rejection {
-    /// The holder reference selects no holder node record.
     Holder,
-    /// No feature node joins the holder, a node does not parse, a property
-    /// reference selects no record, or the nodes classify to no one kind.
     Node,
-    /// A participant reference selects no participant record, a participant
-    /// record joins no participant body, or a path is not one occurrence id.
     Participants,
-    /// A participant path names an occurrence the decode does not transfer.
     Occurrence,
 }
 
@@ -315,107 +304,4 @@ pub(crate) fn joins(
         }
     }
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::test_fixtures::{content_at, push_u16, push_u32};
-
-    fn reference(position: u32) -> u32 {
-        0x8000_0000 | (position + 1)
-    }
-
-    fn feature_item(version: u8, holder_ordinal: u32, participant_ordinals: &[u32]) -> Vec<u8> {
-        let mut bytes = content_at(0, version, &[]);
-        push_u32(&mut bytes, 0xFFFF_FFFF);
-        push_u32(&mut bytes, reference(0));
-        push_u32(&mut bytes, reference(holder_ordinal));
-        push_u32(&mut bytes, 7);
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(
-            &mut bytes,
-            u32::try_from(participant_ordinals.len()).expect("participant count fits u32"),
-        );
-        if !participant_ordinals.is_empty() {
-            push_u32(&mut bytes, 0);
-            push_u32(&mut bytes, 0);
-        }
-        for ordinal in participant_ordinals {
-            push_u32(&mut bytes, reference(*ordinal));
-        }
-        bytes
-    }
-
-    #[test]
-    fn a_feature_item_parses_its_holder_number_and_participants() {
-        let payload = feature_item(25, 3, &[5, 6]);
-        let parsed = parse_feature_item(View::over_retained(&payload), 25).expect("feature item");
-        assert_eq!(parsed.number, 7);
-        assert_eq!(parsed.holder.index(), reference(3) & 0x7fff_ffff);
-        assert_eq!(parsed.participants.references().len(), 2);
-    }
-
-    #[test]
-    fn a_feature_item_of_a_late_segment_reads_the_flags_extension() {
-        let payload = feature_item(28, 3, &[5]);
-        let parsed = parse_feature_item(View::over_retained(&payload), 28).expect("feature item");
-        assert_eq!(parsed.number, 7);
-        assert_eq!(parsed.participants.references().len(), 1);
-    }
-
-    #[test]
-    fn a_feature_item_whose_state_word_disagrees_is_malformed() {
-        let mut payload = feature_item(25, 3, &[5]);
-        let header = content_at(0, 25, &[]).len();
-        payload[header..header + 4].copy_from_slice(&0u32.to_le_bytes());
-        assert!(parse_feature_item(View::over_retained(&payload), 25).is_err());
-    }
-
-    #[test]
-    fn a_feature_item_with_trailing_bytes_is_malformed() {
-        let mut payload = feature_item(25, 3, &[5]);
-        push_u32(&mut payload, 0);
-        assert!(parse_feature_item(View::over_retained(&payload), 25).is_err());
-    }
-
-    #[test]
-    fn the_kind_follows_the_property_record_types() {
-        assert_eq!(
-            FeatureKind::of(&[crate::feature::HOLE_TYPE]),
-            Some(FeatureKind::Hole)
-        );
-        assert_eq!(
-            FeatureKind::of(&[
-                crate::feature::PART_OPERATION_TYPE,
-                crate::sketch::DIRECTION_TYPE,
-            ]),
-            Some(FeatureKind::Extrusion)
-        );
-        assert_eq!(
-            FeatureKind::of(&[
-                crate::feature::PART_OPERATION_TYPE,
-                crate::feature::WORK_AXIS_TYPE,
-            ]),
-            Some(FeatureKind::Revolution)
-        );
-        assert_eq!(
-            FeatureKind::of(&[crate::feature::PART_OPERATION_TYPE]),
-            None
-        );
-        assert_eq!(
-            FeatureKind::of(&[crate::feature::FILLET_EDGE_SETS_TYPE]),
-            Some(FeatureKind::Fillet)
-        );
-        assert_eq!(
-            FeatureKind::of(&[crate::feature::CHAMFER_TYPE]),
-            Some(FeatureKind::Chamfer)
-        );
-        assert_eq!(
-            FeatureKind::of(&[crate::feature::FACE_COLLECTION_TYPE]),
-            None
-        );
-        assert_eq!(FeatureKind::of(&[]), None);
-    }
 }

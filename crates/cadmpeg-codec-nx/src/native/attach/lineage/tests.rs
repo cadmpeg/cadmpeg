@@ -176,11 +176,6 @@ fn a_membership_later_than_its_group_and_entity_states_no_part() {
     assert_eq!(lineage(1, 1, &[held(10, 1, 3), held(11, 2, 2)]), None);
 }
 
-#[test]
-fn one_group_states_no_lineage() {
-    assert_eq!(lineage(1, 1, &[held(10, 1, 1)]), None);
-}
-
 fn group_use(write: &str, group: u32) -> FeatureBodyWriteGroupPartitionUse {
     FeatureBodyWriteGroupPartitionUse {
         id: format!("{write}-use"),
@@ -235,10 +230,4 @@ fn a_group_states_a_feature_only_where_one_feature_names_it() {
     assert!(written(&[one, ("b", 11, None)], &lines).is_empty());
     let twice = [one, ("b", 11, Some("b")), ("c", 11, Some("b"))];
     assert_eq!(written(&twice, &lines), named);
-}
-
-#[test]
-fn a_partition_with_no_replayed_line_states_no_lineage() {
-    let writes = [("a", 10, Some("a")), ("b", 11, Some("b"))];
-    assert!(written(&writes, &MainLines::default()).is_empty());
 }

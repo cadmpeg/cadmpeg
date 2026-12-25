@@ -114,9 +114,7 @@ struct Extent {
     reversed: Option<bool>,
     span: Option<Span<Length>>,
     sides: Sides,
-    /// The side whose limit ends the span.
     last: usize,
-    /// The sides that end at a body.
     at_body: [bool; 2],
 }
 
@@ -286,16 +284,12 @@ fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
     walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
 }
 
-/// The opaque distance word whose meaning is open. In a symmetric distance the
-/// word is the target option of a side that has no target, so it states nothing.
 fn open_distance_word(prologue: DesignExtrudePrologue) -> Option<DesignExtrudeOpaqueDistanceWord> {
     prologue
         .opaque_distance_word()
         .filter(|_| prologue.extent() != Some(DesignExtrudeExtent::SymmetricDistance))
 }
 
-/// Charge the thin-wall block of a scope that stores an opaque distance word:
-/// the assumed place of a thin block, and a block that does not read.
 fn walls_behind_opaque_word(
     prologue: DesignExtrudePrologue,
     walls: Option<&DesignExtrudeWalls>,
@@ -449,12 +443,8 @@ fn thin_wall(
 
 #[derive(Clone)]
 enum ProfileKind {
-    /// Sketch regions, which closed loops bound.
     Regions,
-    /// Sketch lines and arcs that form one open chain in pick order, and
-    /// the sides of the chain that wall locations Side1 and Side2 take.
     Curves([WallSide; 2]),
-    /// Picks of another kind or of mixed kinds.
     Other,
 }
 
@@ -853,9 +843,7 @@ fn amount(measure: Option<&Measure>, sign: f64, source: &mut Source<'_>) -> Limi
 
 #[derive(Clone, Copy)]
 struct Sense {
-    /// The sign of the direction along the profile normal.
     sign: f64,
-    /// Whether the places of the start and the targets settle the direction.
     settled: bool,
 }
 
@@ -981,7 +969,6 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
-/// Whether the start is the profile plane at an offset that is not 0.
 fn starts_at_an_offset(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
@@ -996,7 +983,6 @@ fn starts_at_an_offset(
         }
 }
 
-/// The start of an extrusion whose direction is `reversed`, where it is known.
 fn origin(
     prologue: DesignExtrudePrologue,
     measures: &Measures,

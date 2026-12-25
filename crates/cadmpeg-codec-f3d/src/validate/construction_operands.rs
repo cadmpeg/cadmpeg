@@ -778,9 +778,6 @@ pub(super) fn validate_construction_operand_identities<'a>(
     operand_identity_groups
 }
 
-/// Whether a construction group of the `ContourFlange` scope `scope` has an
-/// admitted role: the profile role, or the role that the profile group of a
-/// version-7 frame has.
 fn contour_flange_group_role_admitted(
     scope: &records::feature::scope::DesignParameterScope,
     group: &records::topology::construction::DesignConstructionOperandGroup,
@@ -795,8 +792,6 @@ fn contour_flange_group_role_admitted(
     }
 }
 
-/// Whether a Thicken scope owns an operand group of this role: a face run, or
-/// the target-body run of its stored Join, Cut, or Intersect operation.
 pub(super) fn thicken_group_role_admitted(
     scope: &records::feature::scope::DesignParameterScope,
     group: &records::topology::construction::DesignConstructionOperandGroup,

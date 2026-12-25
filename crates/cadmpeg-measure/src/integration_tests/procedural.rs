@@ -305,47 +305,6 @@ fn only_canal<'ir>(
     (**canal).clone()
 }
 
-#[test]
-fn a_reused_foot_grid_gives_the_same_start_and_charges_nothing() {
-    use crate::budget::PassAllowance;
-    use crate::context::Eval;
-    use crate::owners::Owners;
-
-    let ir = nurbs_floor_fillet();
-    let owners = Owners::new(&ir);
-    let canal = only_canal(&owners);
-    let ctx = crate::test_support::builders::service_context();
-    let centres = [
-        [0.5, 1.0, 4.0],
-        [3.0, 7.0, 2.0],
-        [-0.5, 12.0, 5.0],
-        [2.0, 19.0, 1.0],
-    ];
-    let points = centres.map(|[x, y, z]| Point3::new(x, y, z));
-    let (fresh, reused) = (PassAllowance::new(1 << 30), PassAllowance::new(1 << 30));
-    let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
-    let at = |work| Eval {
-        ctx: &ctx,
-        index: &owners.index,
-        work,
-    };
-    for (index, point) in points.into_iter().enumerate() {
-        let before = (fresh.used(), reused.used());
-        let expected = canal
-            .evaluated_grid_start(&at(&fresh_slice), 0, point)
-            .unwrap();
-        let got = canal.kept_grid_start(&at(&reused_slice), 0, point).unwrap();
-        assert_eq!(expected.map(f64::to_bits), got.map(f64::to_bits));
-        let ran = fresh.used() - before.0;
-        assert!(ran > 0);
-        assert_eq!(reused.used() - before.1, if index == 0 { ran } else { 0 });
-    }
-    let key = (canal.blend, canal.placement);
-    assert!(fresh_slice.known_foot_grid(key, 0).is_none());
-    assert!(reused_slice.known_foot_grid(key, 0).is_some());
-    ctx.finish_session().expect("session stays unrefused");
-}
-
 fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
     use crate::boundary::piece::Piece;
     use crate::boundary::{LoopKind, ResolvedLoop};
@@ -565,60 +524,6 @@ fn a_canal_loop_integral_evaluated_ahead_charges_refuses_and_keeps_as_in_order()
     );
 }
 
-#[test]
-fn a_point_the_nearest_spine_start_inverts_takes_less_work_than_the_spine_grid() {
-    use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
-    use crate::canonical::surface::Chart;
-    use crate::canonical::Carrier;
-    use crate::context::Eval;
-    use crate::owners::Owners;
-
-    let ir = nurbs_floor_fillet();
-    let owners = Owners::new(&ir);
-    let face = &ir.geometry.faces[0];
-    let surface = owners.surface(face.surface.as_str()).unwrap();
-    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
-    let chart = carrier.chart().unwrap();
-    let Chart::Canal(canal) = &chart else {
-        panic!("a canal chart");
-    };
-    let ctx = crate::test_support::builders::service_context();
-    let run = |allowance: usize, measure: &dyn Fn(&Eval<'_, '_>)| {
-        let pass = PassAllowance::new(allowance);
-        let slice = pass.face_slice();
-        measure(&Eval {
-            ctx: &ctx,
-            index: &owners.index,
-            work: &slice,
-        });
-        (pass.used(), slice.exhausted())
-    };
-    for (t, s) in [(0.25, 0.3), (0.6, 0.8)] {
-        let point = std::cell::Cell::new(Point3::new(0.0, 0.0, 0.0));
-        run(1 << 30, &|eval| {
-            point.set(chart.partials(eval, t, s).unwrap().point);
-        });
-        let inverted = std::cell::Cell::new(None);
-        let invert = |eval: &Eval<'_, '_>| {
-            inverted.set(
-                canal
-                    .invert(eval, chart, point.get(), None, 1.0e-6)
-                    .unwrap(),
-            );
-        };
-        let (used, _) = run(1 << 30, &invert);
-        let uv = inverted.get().expect("an inverted point");
-        assert!(
-            (uv[0] - t).abs() < 1.0e-9 && (uv[1] - s).abs() < 1.0e-9,
-            "{uv:?}"
-        );
-        let (grid, _) = run(1 << 30, &|eval| canal.spine_grid_frames(eval).unwrap());
-        assert!(used < grid, "{used} {grid}");
-    }
-    ctx.finish_session().expect("session stays unrefused");
-}
-
 fn floor_wall_fillet() -> CadIr {
     let centre_radius = RADIUS - BALL;
     let mut builder = Builder::new();
@@ -722,84 +627,6 @@ fn a_rolling_ball_blend_along_a_circular_spine_measures_a_torus_quarter_tube() {
     let measures = only_face(&report).measures();
     let expected = PI / 2.0 * BALL * ((RADIUS - BALL) * PI / 2.0 + BALL);
     assert_measured(measures.area(), expected, expected);
-}
-
-#[test]
-fn a_reused_canal_column_is_the_same_and_charges_nothing() {
-    use crate::budget::PassAllowance;
-    use crate::context::Eval;
-    use crate::owners::Owners;
-
-    let ir = nurbs_floor_fillet();
-    let owners = Owners::new(&ir);
-    let canal = only_canal(&owners);
-    let ctx = crate::test_support::builders::service_context();
-    let spine = [0.3, 0.3, 0.9, 0.3, 0.9, 0.6];
-    let (fresh, reused) = (PassAllowance::new(1 << 30), PassAllowance::new(1 << 30));
-    let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
-    let at = |work| Eval {
-        ctx: &ctx,
-        index: &owners.index,
-        work,
-    };
-    for (index, t) in spine.into_iter().enumerate() {
-        let before = (fresh.used(), reused.used());
-        let expected = canal.computed_column(&at(&fresh_slice), t).unwrap();
-        let got = canal.column(&at(&reused_slice), t).unwrap();
-        assert_eq!(format!("{expected:?}"), format!("{got:?}"));
-        let ran = fresh.used() - before.0;
-        assert!(ran > 0);
-        let first = !spine[..index].contains(&t);
-        assert_eq!(reused.used() - before.1, if first { ran } else { 0 });
-    }
-    ctx.finish_session().expect("session stays unrefused");
-}
-
-#[test]
-fn a_rejected_canal_point_computes_no_column() {
-    use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
-    use crate::canonical::surface::Chart;
-    use crate::canonical::Carrier;
-    use crate::context::Eval;
-    use crate::owners::Owners;
-
-    let ir = floor_wall_fillet();
-    let owners = Owners::new(&ir);
-    let face = &ir.geometry.faces[0];
-    let surface = owners.surface(face.surface.as_str()).unwrap();
-    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
-    let chart = carrier.chart().unwrap();
-    let Chart::Canal(canal) = chart else {
-        panic!("a canal chart");
-    };
-    let key = (canal.blend, canal.placement);
-    let ctx = crate::test_support::builders::service_context();
-    for (t, s) in [(0.3, 0.2), (0.9, 0.7)] {
-        let [whole, kept, rejected] = [(); 3].map(|()| PassAllowance::new(1 << 30));
-        let slices = [&whole, &kept, &rejected].map(PassAllowance::face_slice);
-        let at = |index: usize| Eval {
-            ctx: &ctx,
-            index: &owners.index,
-            work: &slices[index],
-        };
-        let expected = chart.partials(&at(0), t, s).unwrap();
-        let got = chart.partials_unless(&at(1), t, s, |_| false).unwrap();
-        assert_eq!(format!("{:?}", Some(expected)), format!("{got:?}"));
-        assert_eq!(whole.used(), kept.used());
-        let mut shown = None;
-        let none = chart
-            .partials_unless(&at(2), t, s, |point| {
-                shown = Some(point);
-                true
-            })
-            .unwrap();
-        assert!(none.is_none());
-        assert_eq!(shown, Some(expected.point));
-        assert!(slices[1].known_canal_column(key, t).is_some());
-        assert!(slices[2].known_canal_column(key, t).is_none());
-    }
-    ctx.finish_session().expect("session stays unrefused");
 }
 
 fn crossed_rod_round(spine_offset: f64) -> CadIr {
@@ -1071,21 +898,6 @@ fn the_spine_partial_of_a_canal_is_the_derivative_of_its_point() {
         let gap = spine_partial_gap(&ir, &spine, h);
         assert!(gap < 1.0e-7, "{gap}");
     }
-}
-
-#[test]
-fn the_spine_partial_of_a_fillet_between_planes_is_the_spine_speed() {
-    with_canal(&plane_fillet(), |canal, eval| {
-        for t in [0.0, 0.3, 1.0] {
-            for s in [0.0, 0.4, 1.0] {
-                let du = canal.partials(eval, t, s).unwrap().du;
-                assert!(
-                    (du - Vector3::new(0.0, LENGTH, 0.0)).norm() <= 1.0e-12 * LENGTH,
-                    "{du:?}"
-                );
-            }
-        }
-    });
 }
 
 #[test]

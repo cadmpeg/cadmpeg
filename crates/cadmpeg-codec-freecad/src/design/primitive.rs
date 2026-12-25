@@ -33,7 +33,6 @@ pub(super) enum ReadSolid {
     Ellipsoid {
         radius1: Length,
         radius2: Length,
-        /// Zero stands for `radius2`.
         radius3: Length,
         angles: [Angle; 3],
     },

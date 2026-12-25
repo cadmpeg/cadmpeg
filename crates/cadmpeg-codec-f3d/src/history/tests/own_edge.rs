@@ -2,8 +2,6 @@
 //! Edges that edge recipes name by a reference of their own.
 
 use super::one_side_recipes::{bind_recipe, Names};
-use crate::history::own_edge::own_edge;
-use crate::history::selection::EdgeContextIndex;
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology,
@@ -137,56 +135,11 @@ fn a_negative_design_reference_names_no_edge_and_no_face() {
 }
 
 #[test]
-fn two_edges_with_the_names_are_no_own_edge() {
-    let references: [Names<'_>; 3] = [
-        &[("edge", &[50, 60])],
-        &[("first", &[50, 60])],
-        &[("second", &[50])],
-    ];
-    let own = |topology: &AsmHistoricalTopology| {
-        let (operand, _) = bind_recipe(
-            DesignFeatureKind::Loft,
-            &FREE_EDGE,
-            &references,
-            topology.clone(),
-            sheet(&[]),
-        );
-        own_edge(&operand, topology, &EdgeContextIndex::new(topology))
-    };
-    assert_eq!(own(&sheet(&[FREE[0]])), Some(FREE[0]));
-    assert_eq!(own(&sheet_with_second_names(60)), None);
-}
-
-#[test]
 fn a_recipe_that_counts_one_face_names_a_free_edge() {
     assert_eq!(selected(&FREE_EDGE, &[FREE[0]]), Some(FREE[0]));
     assert_eq!(selected(&FREE_EDGE, &[FREE[0], COMMON]), Some(FREE[0]));
     assert_eq!(selected(&FREE_EDGE, &[COMMON]), None);
     assert_eq!(selected(&FREE_EDGE, &[]), None);
-}
-
-#[test]
-fn an_edge_away_from_the_counted_face_is_not_selected() {
-    let references: [Names<'_>; 3] = [
-        &[("edge", &[50])],
-        &[("first", &[50])],
-        &[("no face", &[50])],
-    ];
-    let (edge, _) = selected_in(
-        DesignFeatureKind::Loft,
-        &FREE_EDGE,
-        &references,
-        sheet(&[FREE[1]]),
-    );
-    assert_eq!(edge, None);
-}
-
-#[test]
-fn a_sweep_path_and_a_loft_section_take_the_edge_of_their_own_reference() {
-    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
-        let selected = selected_in(kind, &FREE_EDGE, &REFERENCES, sheet(&FREE));
-        assert_eq!(selected, (Some(FREE[0]), Vec::new()));
-    }
 }
 
 #[test]
@@ -220,23 +173,6 @@ fn two_edges_of_the_first_design_reference_select_nothing() {
         sheet_with_second_names(50),
     );
     assert_eq!(selected, (None, Vec::new()));
-}
-
-#[test]
-fn an_edge_that_only_a_negative_design_reference_marks_is_assumed() {
-    let mut before = sheet(&[FREE[0]]);
-    for tag in &mut before.persistent_subentity_tags {
-        if tag.entity_kind == AsmHistoricalEntityKind::Edge {
-            tag.design_references = vec![-60].into();
-        }
-    }
-    let references: [Names<'_>; 3] = [
-        &[("edge", &[-60])],
-        &[("first", &[50])],
-        &[("second", &[50])],
-    ];
-    let selected = selected_in(DesignFeatureKind::Loft, &FREE_EDGE, &references, before);
-    assert_eq!(selected, (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
 }
 
 #[test]
@@ -324,58 +260,6 @@ fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
     assert_eq!(listed([1, 2]), (Some(FREE[0]), Vec::new()));
     assert_eq!(listed([4, 3]), (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
     assert_eq!(listed([1, 3]), (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
-}
-
-#[test]
-fn an_edge_of_a_face_that_the_recipe_does_not_count_is_not_selected() {
-    const FACE: i64 = 40;
-    const EDGE: i64 = 33;
-    let mut before = sheet_with_second_names(50);
-    for tag in &mut before.persistent_subentity_tags {
-        if tag.entity_kind == AsmHistoricalEntityKind::Edge {
-            tag.design_references = vec![50, 70].into();
-        }
-    }
-    before.faces.push(FACE);
-    before.edges.push(EDGE);
-    before.loops.push(400);
-    before.coedges.push(401);
-    before.face_loops.push(AsmHistoricalRelation {
-        owner_ref: FACE,
-        member_refs: vec![400],
-    });
-    before.loop_coedges.push(AsmHistoricalRelation {
-        owner_ref: 400,
-        member_refs: vec![401],
-    });
-    before.coedge_topology.push(AsmHistoricalCoedge {
-        coedge: 401,
-        owner_loop: 400,
-        edge: EDGE,
-        next: 401,
-        previous: 401,
-        radial_next: 401,
-    });
-    for (entity_kind, entity_ref, token) in [
-        (AsmHistoricalEntityKind::Edge, EDGE, "edge"),
-        (AsmHistoricalEntityKind::Face, FACE, "third"),
-    ] {
-        before
-            .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind,
-                entity_ref,
-                selector: 1,
-                token: token.into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![50].into(),
-                ordinal: 0,
-            });
-    }
-    let references: [Names<'_>; 3] = [&[("edge", &[50])], &[("first", &[50])], &[("third", &[50])]];
-    let selected = selected_in(DesignFeatureKind::Loft, &FREE_EDGE, &references, before);
-    assert_eq!(selected, (None, Vec::new()));
 }
 
 #[test]

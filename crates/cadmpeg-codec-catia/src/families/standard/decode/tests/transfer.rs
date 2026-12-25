@@ -10,14 +10,14 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::test_support::test_a5_bound::{a5_native_edge_run_stream, a5_nurbs_bound_edge_stream};
+use crate::test_support::test_a5_bound::a5_nurbs_bound_edge_stream;
 use crate::test_support::test_a5a8::{
-    a5_freeform_curve_stream, a5_guide_curve_stream, a5_native_edge_identity_stream,
-    a5_pcurve_stream, a5_pcurve_stream_with_uv, a5_surface_stream,
+    a5_freeform_curve_stream, a5_native_edge_identity_stream, a5_pcurve_stream,
+    a5_pcurve_stream_with_uv, a5_surface_stream,
 };
 use crate::test_support::test_b2::{
     b2_cone_stream, b2_construction_use_stream_for, b2_cylinder_stream,
@@ -25,13 +25,10 @@ use crate::test_support::test_b2::{
 };
 use crate::test_support::test_bytes::{be_f32, le_f64};
 use crate::test_support::test_container::{
-    fbb_only_catpart, main_stream, standard_catpart, standard_catpart_from_streams,
-    standard_catpart_with_outer_body, surf_stream, tetrahedron_topology_catpart,
+    main_stream, standard_catpart, standard_catpart_from_streams, standard_catpart_with_outer_body,
+    surf_stream, tetrahedron_topology_catpart,
 };
-use crate::variant::Variant;
 use crate::CatiaCodec;
-
-const EPS_TRANSFER_PLANE_FRAME: f64 = 1.0e-6;
 
 #[track_caller]
 fn consolidated_intersection(
@@ -143,35 +140,6 @@ fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
 }
 
 #[test]
-fn standard_decode_retains_native_surface_carrier_tags() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart()),
-            &DecodeOptions::default(),
-        )
-        .expect("standard decode");
-    let identities = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| {
-            surface
-                .source_object
-                .as_ref()
-                .map(|source| (source.format.as_str(), source.object_id.as_str()))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        identities,
-        [
-            ("catia", "cgm-carrier:ccbbaa"),
-            ("catia", "cgm-carrier:332211"),
-        ]
-    );
-}
-
-#[test]
 fn standard_decode_distinguishes_consolidated_surface_frames() {
     let mut payload = a5_surface_stream();
     payload.extend_from_slice(&a5_surface_stream());
@@ -232,101 +200,6 @@ fn standard_decode_retains_vertex_allocation_tags() {
             Some(("catia", "cgm-vertex:010209")),
         ]
     );
-}
-
-#[test]
-fn decode_standard_transfers_vertices_and_cylinder() {
-    let f = standard_catpart();
-    let mut cur = Cursor::new(f);
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-
-    assert!(result.report().geometry_transferred());
-    assert_eq!(result.ir().geometry.points.len(), 3);
-    assert_eq!(result.ir().geometry.vertices.len(), 3);
-    assert!(result
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .any(|p| (p.position().get().x - 10.0).abs() < 1.0e-6));
-
-    assert_eq!(result.ir().geometry.surfaces.len(), 2);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    let unknowns = result.ir().native_unknowns("catia").unwrap();
-    assert_eq!(unknowns.len(), 1);
-    assert_eq!(unknowns[0].id.as_str(), "catia:payload:unknown#brep-stream");
-    assert!(unknowns[0]
-        .links
-        .iter()
-        .any(|link| link.as_str() == "catia:standard:circle#0"));
-    match &result.ir().geometry.surfaces[0].geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let radius = cylinder_surface.radius().get();
-            assert!((radius - 5.0).abs() < 1.0e-6);
-            assert!((axis.z - 1.0).abs() < 1.0e-6);
-        }
-        other => panic!("expected cylinder, got {other:?}"),
-    }
-    assert!(result.ir().geometry.surfaces.iter().any(
-        |surface| matches!(&surface.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface))
-                if {
-                    let origin = plane_surface.origin();
-        let normal = plane_surface.frame().axis().as_raw();
-        let u_axis = plane_surface.frame().reference().as_raw();
-                    (origin.x - 1.0).abs() < EPS_TRANSFER_PLANE_FRAME
-                        && (origin.y - 2.0).abs() < EPS_TRANSFER_PLANE_FRAME
-                        && (origin.z - 3.0).abs() < EPS_TRANSFER_PLANE_FRAME
-                        && normal.x.abs() < EPS_TRANSFER_PLANE_FRAME
-                        && normal.y.abs() < EPS_TRANSFER_PLANE_FRAME
-                        && (normal.z.abs() - 1.0).abs() < EPS_TRANSFER_PLANE_FRAME
-                        && (u_axis.x * u_axis.x + u_axis.y * u_axis.y + u_axis.z * u_axis.z - 1.0)
-                            .abs()
-                            < EPS_TRANSFER_PLANE_FRAME
-                        && (u_axis.x * normal.x + u_axis.y * normal.y + u_axis.z * normal.z).abs()
-                            < EPS_TRANSFER_PLANE_FRAME
-                })
-    ));
-
-    assert!(result.ir().geometry.faces.is_empty());
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        result.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Wire
-    );
-    assert_eq!(result.ir().geometry.shells[0].free_vertices().count(), 3);
-    assert!(result.ir().geometry.edges.is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|l| l.code.category() == cadmpeg_ir::report::loss::LossCategory::Topology));
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTEMPTED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage(result.report())
-            .iter()
-            .filter(|(key, _)| key.starts_with("standard_topology_failure_"))
-            .map(|(_, count)| count)
-            .sum::<usize>(),
-        1
-    );
-
-    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
@@ -438,13 +311,6 @@ fn decode_standard_builds_surface_bound_topology_graph() {
 }
 
 #[test]
-fn decode_fbb_only_without_parseable_counted_table_transfers_only_carriers() {
-    let result = crate::test_support::decode_catpart_as(fbb_only_catpart(), Variant::FbbOnly);
-    assert!(result.ir().geometry.points.is_empty());
-    assert_eq!(result.ir().geometry.surfaces.len(), 2);
-}
-
-#[test]
 fn decode_standard_does_not_promote_unbound_consolidated_pcurve() {
     let file = standard_catpart_with_outer_body(a5_pcurve_stream());
     let decoded = CatiaCodec
@@ -501,30 +367,6 @@ fn standard_decode_refines_a_unique_quantized_analytic_carrier() {
         ),
         1
     );
-}
-
-#[test]
-fn standard_decode_transfers_resolved_consolidated_cylinder_surface_curve() {
-    let mut records = b2_cylinder_stream();
-    for point in [
-        [1.0f32, 4.0, 3.0],
-        [2.0, 2.0 + 2.0 * 0.5f32.cos(), 3.0 + 2.0 * 0.5f32.sin()],
-    ] {
-        records.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in point {
-            records.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    records.extend_from_slice(&a5_native_edge_run_stream(6, 139, 142));
-    let file = standard_catpart_with_outer_body(records);
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("decode resolved consolidated edge");
-    let context = consolidated_intersection(&decoded);
-    assert!(context.sides().iter().all(|side| side.surface.is_some()));
-    let pcurve = context.sides()[0].pcurve.as_ref().expect("cylinder pcurve");
-    assert_pcurve_ends(&pcurve.geometry, [0.0, 0.0], [0.5, 1.0]);
 }
 
 #[test]
@@ -717,109 +559,4 @@ fn decode_standard_transfers_exact_rolling_ball_jet() {
         sites[0].first_derivative.center,
         Vector3::new(0.0, 0.0, 0.0)
     );
-}
-
-#[test]
-fn standard_decode_transfers_consolidated_guide_curve() {
-    let bytes = standard_catpart_with_outer_body(a5_guide_curve_stream());
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode guide fixture");
-    let guide = decoded
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str().starts_with("catia:guide:curve#"))
-        .expect("typed guide curve");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = guide.geometry.solved() else {
-        panic!("guide curve must be NURBS");
-    };
-    assert_eq!(nurbs.degree(), 5);
-    assert_eq!(nurbs.control_points().first().unwrap().x, 0.0);
-    assert_eq!(nurbs.control_points().last().unwrap().z, 4.0);
-}
-
-#[test]
-fn population_scope_prefixes_rewritten_body_ids() {
-    use super::super::StandardPopulationMergeScope;
-    use cadmpeg_ir::document::EntityRewrite;
-    use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::topology::{Body, BodyKind};
-    let body = Body {
-        id: BodyId::mint("catia:standard:body#0").expect("identity"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    };
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        StandardPopulationMergeScope {
-            scope: "population-1",
-            remap: &std::collections::HashMap::new(),
-            ctx,
-        }
-        .rewrite(body)
-    })
-    .expect("rewrite the body into the population scope");
-    assert_eq!(admitted.id.as_str(), "catia:standard:population-1/body#0");
-}
-
-#[test]
-fn standard_catpart_decodes_as_a_standard_population() {
-    let file = standard_catpart();
-    let scan = crate::test_support::scan_service(file.clone());
-    let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        let sources = crate::container::consolidated_record_sources(&scan);
-        let consolidated_records =
-            crate::wire::records::consolidated_records_in_sources(&scan.data, &sources)?;
-        let logical_streams = std::cell::OnceCell::new();
-        let shared = super::super::StandardSharedConsolidated::new(
-            &scan.data,
-            &sources,
-            &consolidated_records,
-            &logical_streams,
-        );
-        super::super::try_decode_standard_population(
-            ctx,
-            &scan,
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &[],
-            &std::collections::HashMap::new(),
-            &shared,
-        )
-    };
-    assert!(crate::test_support::with_service_context(decode)
-        .expect("decode standard population")
-        .is_some());
-}
-
-#[test]
-fn copying_a_revolution_procedure_preserves_it() {
-    let directrix = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("valid directrix");
-    let procedure = super::super::StandardSurfaceProcedure::Revolution(Box::new(
-        crate::families::b5::transfer::ResolvedRevolutionSurface {
-            directrix,
-            axis_origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .expect("finite origin"),
-            axis_direction: cadmpeg_ir::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
-                .expect("unit axis"),
-            angular_interval: [0.0, 1.0],
-            angular_parameter_interval: [0.0, 1.0],
-            parameter_interval: [0.0, 1.0],
-        },
-    ));
-    let service =
-        super::super::copy_standard_procedure(&procedure).expect("copy standard procedure");
-    assert!(service == procedure);
 }

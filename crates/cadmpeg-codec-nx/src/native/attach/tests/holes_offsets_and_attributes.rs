@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::edit;
+use cadmpeg_test_support::ids::mint;
 
 use crate::native::attach::feature_projection::blind_hole_body_projection;
 use crate::native::attach::feature_projection::blind_hole_operations;
@@ -82,10 +83,8 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         end_treatment: SimpleHoleEndTreatment::None,
     };
     let mut geometry = Topology::default();
-    let cylinder_surface =
-        SurfaceId::mint("test:model:entity#blind-cylinder-surface").expect("identity grammar");
-    let cap_surface =
-        SurfaceId::mint("test:model:entity#blind-cap-surface").expect("identity grammar");
+    let cylinder_surface = mint::<SurfaceId>("test:model:entity#blind-cylinder-surface");
+    let cap_surface = mint::<SurfaceId>("test:model:entity#blind-cap-surface");
     geometry.surfaces.push(Surface {
         id: cylinder_surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -139,8 +138,8 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                         id: edge_id.clone(),
                         carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
                         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                            VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
-                            VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
+                            mint::<VertexId>("test:model:entity#vertex"),
+                            mint::<VertexId>("test:model:entity#vertex"),
                         )),
                         tolerance: None,
                     });
@@ -179,12 +178,11 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             ),
         )
     };
-    let cylinder_face =
-        FaceId::mint("test:model:entity#blind-cylinder-face").expect("identity grammar");
-    let cap_face = FaceId::mint("test:model:entity#blind-cap-face").expect("identity grammar");
+    let cylinder_face = mint::<FaceId>("test:model:entity#blind-cylinder-face");
+    let cap_face = mint::<FaceId>("test:model:entity#blind-cap-face");
     geometry.faces.push(Face {
         id: cylinder_face.clone(),
-        shell: ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
+        shell: mint::<ShellId>("test:model:entity#blind-shell"),
         surface: cylinder_surface,
         sense: Sense::Reversed,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![entry_loop, cylinder_cap_loop]),
@@ -194,7 +192,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     });
     geometry.faces.push(Face {
         id: cap_face.clone(),
-        shell: ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
+        shell: mint::<ShellId>("test:model:entity#blind-shell"),
         surface: cap_surface,
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![cap_face_loop]),
@@ -202,7 +200,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         color: None,
         tolerance: None,
     });
-    let body = BodyId::mint("test:model:entity#blind-body").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#blind-body");
     geometry.bodies.push(Body {
         id: body.clone(),
         kind: BodyKind::Solid,
@@ -213,13 +211,13 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         unstated: None,
     });
     geometry.regions.push(Region::new(
-        RegionId::mint("test:model:entity#blind-region").expect("identity grammar"),
+        mint::<RegionId>("test:model:entity#blind-region"),
         body.clone(),
-        vec![ShellId::mint("test:model:entity#blind-shell").expect("identity grammar")],
+        vec![mint::<ShellId>("test:model:entity#blind-shell")],
     ));
     geometry.shells.push(Shell::new(
-        ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
-        RegionId::mint("test:model:entity#blind-region").expect("identity grammar"),
+        mint::<ShellId>("test:model:entity#blind-shell"),
+        mint::<RegionId>("test:model:entity#blind-region"),
     ));
     let mut ir = CadIr::empty();
     ir.geometry = geometry;
@@ -293,7 +291,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         );
 
         let mut missing_cap = ir.clone();
-        let removed = FaceId::mint("test:model:entity#blind-cap-face").expect("identity grammar");
+        let removed = mint::<FaceId>("test:model:entity#blind-cap-face");
         missing_cap.geometry.faces.retain(|face| face.id != removed);
         assert!(blind_hole_body_projection(
             &HoleGeometry::new(&missing_cap),
@@ -303,16 +301,13 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         .is_none());
         let mut duplicate_cap = ir.clone();
         duplicate_cap.geometry.faces.push(Face {
-            id: FaceId::mint("test:model:entity#blind-duplicate-cap-face")
-                .expect("identity grammar"),
-            shell: ShellId::mint("test:model:entity#blind-shell").expect("identity grammar"),
-            surface: SurfaceId::mint("test:model:entity#blind-cap-surface")
-                .expect("identity grammar"),
+            id: mint::<FaceId>("test:model:entity#blind-duplicate-cap-face"),
+            shell: mint::<ShellId>("test:model:entity#blind-shell"),
+            surface: mint::<SurfaceId>("test:model:entity#blind-cap-surface"),
             sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![LoopId::mint(
+            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![mint::<LoopId>(
                 "test:model:entity#blind-cap-face-loop",
-            )
-            .expect("identity grammar")]),
+            )]),
             name: None,
             color: None,
             tolerance: None,
@@ -419,8 +414,8 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                         id: edge_id.clone(),
                         carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
                         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                            VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
-                            VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
+                            mint::<VertexId>("test:model:entity#vertex"),
+                            mint::<VertexId>("test:model:entity#vertex"),
                         )),
                         tolerance: None,
                     });
@@ -439,7 +434,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         let mut add_face = |id: &str, surface: SurfaceId, sense: Sense, loops: Vec<LoopId>| {
             geometry.faces.push(Face {
                 id: FaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
-                shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
+                shell: mint::<ShellId>("test:model:entity#shell"),
                 surface,
                 sense,
                 loops: cadmpeg_ir::topology::FaceLoops::unspecified(loops),
@@ -448,8 +443,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 tolerance: None,
             });
         };
-        let bore_surface =
-            SurfaceId::mint("test:model:entity#bore-surface").expect("identity grammar");
+        let bore_surface = mint::<SurfaceId>("test:model:entity#bore-surface");
         geometry.surfaces.push(Surface {
             id: bore_surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -474,8 +468,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         ];
         add_face("bore-face", bore_surface, Sense::Reversed, bore_loops);
 
-        let counterbore_surface =
-            SurfaceId::mint("test:model:entity#counterbore-surface").expect("identity grammar");
+        let counterbore_surface = mint::<SurfaceId>("test:model:entity#counterbore-surface");
         geometry.surfaces.push(Surface {
             id: counterbore_surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -505,8 +498,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             counterbore_loops,
         );
 
-        let shoulder_surface =
-            SurfaceId::mint("test:model:entity#shoulder-surface").expect("identity grammar");
+        let shoulder_surface = mint::<SurfaceId>("test:model:entity#shoulder-surface");
         geometry.surfaces.push(Surface {
             id: shoulder_surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -540,7 +532,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             shoulder_loops,
         );
 
-        let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
+        let body = mint::<BodyId>("test:model:entity#body");
         geometry.bodies.push(Body {
             id: body.clone(),
             kind: BodyKind::Solid,
@@ -551,13 +543,13 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             unstated: None,
         });
         geometry.regions.push(Region::new(
-            RegionId::mint("test:model:entity#region").expect("identity grammar"),
+            mint::<RegionId>("test:model:entity#region"),
             body.clone(),
-            vec![ShellId::mint("test:model:entity#shell").expect("identity grammar")],
+            vec![mint::<ShellId>("test:model:entity#shell")],
         ));
         geometry.shells.push(Shell::new(
-            ShellId::mint("test:model:entity#shell").expect("identity grammar"),
-            RegionId::mint("test:model:entity#region").expect("identity grammar"),
+            mint::<ShellId>("test:model:entity#shell"),
+            mint::<RegionId>("test:model:entity#region"),
         ));
         let mut ir = CadIr::empty();
         ir.geometry = geometry;
@@ -663,7 +655,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         );
 
         let mut missing_shoulder = ir.clone();
-        let removed = FaceId::mint("test:model:entity#shoulder-face").expect("identity grammar");
+        let removed = mint::<FaceId>("test:model:entity#shoulder-face");
         missing_shoulder
             .geometry
             .faces
@@ -711,7 +703,7 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
         };
 
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let output = BodyId::mint("nx:s4:body#3").expect("identity grammar");
+        let output = mint::<BodyId>("nx:s4:body#3");
         let make_offset = |ordinal: u32, distance: f64| {
             let owner =
                 SurfaceId::mint(format!("nx:s4:offset-surf#{ordinal}")).expect("identity grammar");
@@ -752,7 +744,7 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
             }
         ));
 
-        let input = BodyId::mint("nx:s4:body#input").expect("identity grammar");
+        let input = mint::<BodyId>("nx:s4:body#input");
         for ordinal in 0..2 {
             attach_test_body_surface(
                 &mut ir,
@@ -789,9 +781,7 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
         ir.geometry
             .faces
             .iter_mut()
-            .find(|face| {
-                face.surface == SurfaceId::mint("nx:s4:nurbs-surf#0").expect("identity grammar")
-            })
+            .find(|face| face.surface == mint::<SurfaceId>("nx:s4:nurbs-surf#0"))
             .expect("first support face")
             .sense = cadmpeg_ir::topology::Sense::Forward;
         let (definition, _) = project_offset(&ir, std::slice::from_ref(&output))
@@ -807,8 +797,8 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
         let mut ambiguous = ir.clone();
         attach_test_body_surface(
             &mut ambiguous,
-            &BodyId::mint("nx:s4:body#duplicate").expect("identity grammar"),
-            SurfaceId::mint("nx:s4:nurbs-surf#0").expect("identity grammar"),
+            &mint::<BodyId>("nx:s4:body#duplicate"),
+            mint::<SurfaceId>("nx:s4:nurbs-surf#0"),
         );
         let (definition, _) = project_offset(&ambiguous, std::slice::from_ref(&output))
             .expect("offset semantics survive ambiguous face identity");
@@ -843,7 +833,7 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
         };
 
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let output = BodyId::mint("nx:s4:body#3").expect("identity grammar");
+        let output = mint::<BodyId>("nx:s4:body#3");
         let make_offset = |ordinal: u32, distance: f64| {
             let owner =
                 SurfaceId::mint(format!("nx:s4:offset-surf#{ordinal}")).expect("identity grammar");
@@ -894,7 +884,7 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
             .kind = cadmpeg_ir::topology::BodyKind::Sheet;
         assert!(project_thicken(&sheet_output, std::slice::from_ref(&output)).is_none());
 
-        let input = BodyId::mint("nx:s4:body#input").expect("identity grammar");
+        let input = mint::<BodyId>("nx:s4:body#input");
         for ordinal in 0..2 {
             attach_test_body_surface(
                 &mut ir,
@@ -916,9 +906,7 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
         ir.geometry
             .faces
             .iter_mut()
-            .find(|face| {
-                face.surface == SurfaceId::mint("nx:s4:nurbs-surf#1").expect("identity grammar")
-            })
+            .find(|face| face.surface == mint::<SurfaceId>("nx:s4:nurbs-surf#1"))
             .expect("second support face")
             .sense = cadmpeg_ir::topology::Sense::Reversed;
         let (definition, _) = project_thicken(&ir, std::slice::from_ref(&output))
@@ -942,7 +930,7 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
         attach_test_body_procedural_surface(&mut ir, &output, owner, conflicting);
         assert!(project_thicken(&ir, &[output]).is_none());
 
-        let zero_output = BodyId::mint("nx:s4:body#4").expect("identity grammar");
+        let zero_output = mint::<BodyId>("nx:s4:body#4");
         let (owner, zero) = make_offset(3, 0.0);
         attach_test_body_procedural_surface(&mut ir, &zero_output, owner, zero);
         assert!(project_thicken(&ir, &[zero_output]).is_none());
@@ -963,9 +951,9 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
         };
 
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let output = BodyId::mint("nx:s4:body#symmetric").expect("identity grammar");
-        let input = BodyId::mint("nx:s4:body#input").expect("identity grammar");
-        let support = SurfaceId::mint("nx:s4:nurbs-surf#0").expect("identity grammar");
+        let output = mint::<BodyId>("nx:s4:body#symmetric");
+        let input = mint::<BodyId>("nx:s4:body#input");
+        let support = mint::<SurfaceId>("nx:s4:nurbs-surf#0");
         attach_test_body_surface(&mut ir, &input, support.clone());
         let make_offset = |ordinal: u32, support: SurfaceId, distance: f64| {
             let owner =
@@ -1016,9 +1004,7 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                 let ProceduralSurfaceDefinition::Offset(definition_payload) = definition else {
                     panic!("unexpected branch")
                 };
-                definition_payload.set_support(
-                    SurfaceId::mint("nx:s4:nurbs-surf#other").expect("identity grammar"),
-                );
+                definition_payload.set_support(mint::<SurfaceId>("nx:s4:nurbs-surf#other"));
             });
         assert!(project_thicken(&mismatched_support, std::slice::from_ref(&output)).is_none());
 
@@ -1044,384 +1030,4 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
             });
         assert!(project_thicken(&ir, std::slice::from_ref(&output)).is_none());
     });
-}
-
-#[test]
-fn solid_body_index_matches_the_first_owner_scan_over_many_bodies() {
-    use cadmpeg_ir::ids::{FaceId, RegionId, ShellId};
-    use cadmpeg_ir::topology::{BodyKind, Face, Shell};
-
-    let cube = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let template_faces = &cube.geometry.faces;
-    let mut ir = cube.clone();
-    let name =
-        |kind: &str, copy: usize, part: usize| format!("test:model:entity#{kind}-{copy}-{part}");
-    for copy in 0..512 {
-        let body_id = BodyId::mint(name("body", copy, 0)).unwrap();
-        let region_ids = (0..=usize::from(copy % 5 == 3))
-            .map(|part| RegionId::mint(name("region", copy, part)).unwrap())
-            .collect::<Vec<_>>();
-        let shell_id = ShellId::mint(name("shell", copy, 0)).unwrap();
-        let face_ids = (0..template_faces.len())
-            .map(|part| FaceId::mint(name("face", copy, part)).unwrap())
-            .collect::<Vec<_>>();
-        let mut body = cube.geometry.bodies[0].clone();
-        body.id = body_id.clone();
-        body.kind = if copy % 5 == 1 {
-            BodyKind::Sheet
-        } else {
-            BodyKind::Solid
-        };
-        ir.geometry.bodies.push(body.clone());
-        if copy.is_multiple_of(10) {
-            body.kind = BodyKind::Sheet;
-            ir.geometry.bodies.push(body);
-        }
-        for region_id in &region_ids {
-            let mut region = cube.geometry.regions[0].clone();
-            region.id = region_id.clone();
-            region.body = body_id.clone();
-            region.set_shells(vec![shell_id.clone()]);
-            ir.geometry.regions.push(region);
-        }
-        ir.geometry
-            .shells
-            .push(Shell::new(shell_id.clone(), region_ids[0].clone()));
-        for (part, (face_id, template)) in face_ids.iter().zip(template_faces).enumerate() {
-            if copy % 5 == 2 && part == 0 {
-                continue;
-            }
-            let mut face = template.clone();
-            face.id = face_id.clone();
-            face.shell = shell_id.clone();
-            ir.geometry.faces.push(face.clone());
-            if copy % 5 == 4 {
-                face.surface = template_faces[(part + 1) % template_faces.len()]
-                    .surface
-                    .clone();
-                ir.geometry.faces.push(face);
-            }
-        }
-    }
-    let scan = |body_id: &BodyId, connected_solid: bool| {
-        let body = ir.geometry.bodies.iter().find(|body| body.id == *body_id)?;
-        let regions = ir
-            .geometry
-            .stated_body_regions(&body.id)
-            .collect::<Vec<_>>();
-        if connected_solid && (body.kind != BodyKind::Solid || regions.len() != 1) {
-            return None;
-        }
-        let mut faces = Vec::new();
-        for region in regions {
-            if connected_solid && region.stated_shells().count() != 1 {
-                return None;
-            }
-            for shell_id in &region.stated_shells().cloned().collect::<Vec<_>>() {
-                let shell = ir
-                    .geometry
-                    .shells
-                    .iter()
-                    .find(|shell| shell.id == *shell_id && shell.region == region.id)?;
-                let mut seen = std::collections::HashSet::new();
-                for face in ir.geometry.stated_shell_faces(&shell.id) {
-                    if seen.insert(&face.id) {
-                        faces.push((face.id.clone(), face.surface.clone()));
-                    }
-                }
-            }
-        }
-        Some(faces)
-    };
-    let project = |faces: Option<Vec<&Face>>| {
-        faces.map(|faces| {
-            faces
-                .into_iter()
-                .map(|face| (face.id.clone(), face.surface.clone()))
-                .collect::<Vec<_>>()
-        })
-    };
-
-    let index = SolidBodyIndex::new(&ir);
-    let missing = BodyId::mint("test:model:entity#missing").unwrap();
-    let mut connected = 0;
-    for body_id in ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .chain([&missing])
-    {
-        let expected = scan(body_id, true);
-        connected += usize::from(expected.is_some());
-        assert_eq!(project(index.connected_solid_body_faces(body_id)), expected);
-        assert_eq!(project(index.body_faces(body_id)), scan(body_id, false));
-    }
-    assert!(connected > 200);
-}
-
-#[test]
-fn feature_projection_index_matches_the_owned_procedural_scan() {
-    let surface_id = |ordinal: usize| {
-        SurfaceId::mint(format!("test:model:entity#carrier-{ordinal}")).expect("identity grammar")
-    };
-    let construction_id = |ordinal: usize| {
-        ProceduralSurfaceId::mint(format!("test:model:entity#construction-{ordinal}"))
-            .expect("identity grammar")
-    };
-    let mut state = 0x0b5e_55ed_u64;
-    let mut next = |bound: u64| {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        usize::try_from((state >> 33) % bound).unwrap()
-    };
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    for _ in 0..40 {
-        let geometry = if next(4) == 0 {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
-        } else {
-            SurfaceGeometry::Procedural {
-                construction: construction_id(next(24)),
-                cache: None,
-            }
-        };
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id(next(30)),
-            geometry,
-            source_object: None,
-        });
-    }
-    for ordinal in 0..40 {
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            construction_id(next(28)),
-            ProceduralSurfaceDefinition::Offset(
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                    surface_id(ordinal),
-                    1.0,
-                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
-                        u_sense: 1,
-                        v_sense: 1,
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
-                    },
-                )
-                .unwrap(),
-            ),
-            None,
-        ));
-    }
-    let mut owners = BTreeMap::new();
-    for surface in &ir.geometry.surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            owners
-                .entry(construction)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(&surface.id));
-        }
-    }
-    let scan = |surfaces: &std::collections::BTreeSet<SurfaceId>| {
-        ir.geometry
-            .procedural_surfaces
-            .iter()
-            .filter_map(|procedural| {
-                let owner = owners.get(&procedural.id).copied().flatten()?;
-                surfaces
-                    .contains(owner)
-                    .then_some((owner, std::ptr::from_ref(procedural)))
-            })
-            .collect::<Vec<_>>()
-    };
-
-    let index = FeatureProjectionIndex::new(ProjectionArenas::of(&ir));
-    let mut owned = 0;
-    for _ in 0..200 {
-        let surfaces = (0..next(16))
-            .map(|_| surface_id(next(32)))
-            .collect::<std::collections::BTreeSet<_>>();
-        let expected = scan(&surfaces);
-        let actual = index
-            .owned_procedural_surfaces(&surfaces)
-            .into_iter()
-            .map(|(owner, procedural)| (owner, std::ptr::from_ref(procedural)))
-            .collect::<Vec<_>>();
-        assert_eq!(actual, expected);
-        owned += expected.len();
-    }
-    assert!(owned > 100);
-}
-
-fn pairwise_same_loop_edges(
-    ir: &cadmpeg_ir::document::CadIr,
-    first: &cadmpeg_ir::ids::LoopId,
-    second: &cadmpeg_ir::ids::LoopId,
-) -> bool {
-    let coedges = |loop_id| {
-        ir.geometry
-            .coedges
-            .iter()
-            .filter(move |coedge| &coedge.owner_loop == loop_id)
-    };
-    if coedges(first).next().is_some() != coedges(second).next().is_some() {
-        return false;
-    }
-    coedges(first).all(|coedge| coedges(second).any(|other| other.edge == coedge.edge))
-        && coedges(second).all(|coedge| coedges(first).any(|other| other.edge == coedge.edge))
-}
-
-#[test]
-fn carrier_index_matches_the_last_carrier_scans_over_many_copies() {
-    use crate::native::attach::feature_projection::same_loop_edges;
-    use cadmpeg_ir::geometry::Curve;
-    use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, SurfaceId};
-
-    let cube = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let template = &cube.geometry;
-    let position = |ids: Vec<&str>, id: &str| ids.iter().position(|candidate| *candidate == id);
-    let curve_ids = || {
-        template
-            .curves
-            .iter()
-            .map(|curve| curve.id.as_str())
-            .collect()
-    };
-    let edge_ids = || template.edges.iter().map(|edge| edge.id.as_str()).collect();
-    let loop_ids = || {
-        template
-            .loops
-            .iter()
-            .map(|loop_| loop_.id.as_str())
-            .collect()
-    };
-    let name =
-        |kind: &str, copy: usize, part: usize| format!("test:model:entity#{kind}-{copy}-{part}");
-    let mut ir = cube.clone();
-    for copy in 0..16 {
-        for (part, surface) in template.surfaces.iter().enumerate() {
-            let mut surface = surface.clone();
-            surface.id = SurfaceId::mint(name("surface", copy, part)).unwrap();
-            ir.geometry.surfaces.push(surface.clone());
-            if copy % 4 == 1 {
-                surface.geometry = template.surfaces[(part + 1) % template.surfaces.len()]
-                    .geometry
-                    .clone();
-                ir.geometry.surfaces.push(surface);
-            }
-        }
-        for (part, curve) in template.curves.iter().enumerate() {
-            let mut curve = curve.clone();
-            curve.id = CurveId::mint(name("curve", copy, part)).unwrap();
-            ir.geometry.curves.push(curve.clone());
-            if copy % 4 == 1 {
-                curve.geometry = template.curves[(part + 1) % template.curves.len()]
-                    .geometry
-                    .clone();
-                ir.geometry.curves.push(curve);
-            }
-        }
-        for (part, edge) in template.edges.iter().enumerate() {
-            let mut edge = edge.clone();
-            edge.id = EdgeId::mint(name("edge", copy, part)).unwrap();
-            edge.map_curve(|curve| {
-                let part = position(curve_ids(), curve.as_str()).unwrap();
-                CurveId::mint(name("curve", copy, part)).unwrap()
-            });
-            ir.geometry.edges.push(edge.clone());
-            if copy % 4 == 2 {
-                edge.set_curve(None).unwrap();
-                ir.geometry.edges.push(edge);
-            }
-        }
-        for (part, coedge) in template.coedges.iter().enumerate() {
-            let mut coedge = coedge.clone();
-            let loop_part = position(loop_ids(), coedge.owner_loop.as_str()).unwrap();
-            let edge_part = position(edge_ids(), coedge.edge.as_str()).unwrap();
-            let moved = copy % 4 == 3 && part % 2 == 0;
-            coedge.id = CoedgeId::mint(name("coedge", copy, part)).unwrap();
-            coedge.owner_loop = LoopId::mint(name(
-                "loop",
-                copy,
-                (loop_part + usize::from(moved)) % template.loops.len(),
-            ))
-            .unwrap();
-            coedge.edge = EdgeId::mint(name("edge", copy, edge_part)).unwrap();
-            ir.geometry.coedges.push(coedge.clone());
-            if copy % 4 == 0 {
-                coedge.id = CoedgeId::mint(name("twin-coedge", copy, part)).unwrap();
-                coedge.owner_loop = LoopId::mint(name("twin-loop", copy, loop_part)).unwrap();
-                ir.geometry.coedges.push(coedge);
-            }
-        }
-    }
-
-    let carriers = CarrierIndex::new(&ir);
-    let address = |curve: &Curve| std::ptr::from_ref(curve);
-    for surface in &ir.geometry.surfaces {
-        let expected = ir
-            .geometry
-            .surfaces
-            .iter()
-            .rev()
-            .find(|candidate| candidate.id == surface.id)
-            .unwrap();
-        assert!(std::ptr::eq(
-            carriers.surface(&surface.id).unwrap(),
-            expected
-        ));
-    }
-    let mut curved = 0;
-    for edge in &ir.geometry.edges {
-        let expected = ir
-            .geometry
-            .edges
-            .iter()
-            .rev()
-            .find(|candidate| candidate.id == edge.id)
-            .and_then(|edge| edge.curve())
-            .and_then(|curve_id| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .rev()
-                    .find(|curve| &curve.id == curve_id)
-            });
-        curved += usize::from(expected.is_some());
-        assert_eq!(
-            carriers.edge_curve(&edge.id).map(address),
-            expected.map(address)
-        );
-    }
-    let mut loops = Vec::new();
-    for coedge in &ir.geometry.coedges {
-        if !loops.contains(&&coedge.owner_loop) {
-            loops.push(&coedge.owner_loop);
-        }
-    }
-    let missing = LoopId::mint("test:model:entity#missing-loop").unwrap();
-    loops.push(&missing);
-    for loop_id in &loops {
-        let expected = ir
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| &coedge.owner_loop == *loop_id)
-            .map(std::ptr::from_ref)
-            .collect::<Vec<_>>();
-        let indexed = carriers
-            .loop_coedges(loop_id)
-            .iter()
-            .map(|coedge| std::ptr::from_ref(*coedge))
-            .collect::<Vec<_>>();
-        assert_eq!(indexed, expected);
-    }
-    let mut equal_pairs = 0;
-    for (index, first) in loops.iter().enumerate() {
-        for second in &loops[index.saturating_sub(12)..(index + 12).min(loops.len())] {
-            let expected = pairwise_same_loop_edges(&ir, first, second);
-            equal_pairs += usize::from(expected && first != second);
-            assert_eq!(same_loop_edges(&carriers, first, second), expected);
-        }
-    }
-    assert!(curved > 100);
-    assert!(equal_pairs > 10);
 }

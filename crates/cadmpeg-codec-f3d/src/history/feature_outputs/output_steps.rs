@@ -48,7 +48,6 @@ impl OutputOrder<'_> {
 struct OutputWalk<'a> {
     states: OutputOrder<'a>,
     closures: WalkedClosures,
-    /// The bodies that lose an entity in the step after the given state.
     losing: Option<(usize, Option<Vec<i64>>)>,
 }
 

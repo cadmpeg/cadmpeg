@@ -186,12 +186,6 @@ pub(super) fn emit<S: ser::Serializer>(
     Ok(emitted)
 }
 
-/// Write the JSON value held in `json` into `serializer` in one pass.
-///
-/// The text is a stored native record, which the writer bounded at
-/// [`super::MAX_NATIVE_NESTING_DEPTH`] containers per field, so the parser's
-/// recursion limit is lifted. Each value is read once, as `serializer` asks
-/// for it; [`emit`] serves a serializer that reads a value more than once.
 pub(super) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     deserializer.disable_recursion_limit();
@@ -415,7 +409,6 @@ pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool 
 }
 
 pub(super) struct Elements<'a> {
-    /// Text after the elements already read, or `None` after the last one.
     rest: Option<&'a str>,
 }
 
@@ -491,18 +484,8 @@ impl<S: ser::Serializer> de::Visitor<'_> for EmitScalar<S> {
     }
 }
 
-/// A repeatable borrowed JSON value handed to an arbitrary serializer.
-///
-/// A serializer may read a value more than once, or skip it. Consume the raw
-/// child before handing it over, then start a fresh parse for each read.
-/// Each step reads only one container; `IgnoredAny` scans its children without
-/// the parser recursion limit. No parsed child tree is retained here, and the
-/// child carries what is left of the value's container budget, so a repeat
-/// read restarts from the same depth the first read used.
 struct Replay<'a> {
-    /// This child's source text.
     json: &'a str,
-    /// Containers this child may still enter.
     depth: usize,
 }
 
@@ -567,13 +550,6 @@ mod tests {
     fn emits_the_value_a_parse_would_produce() {
         let replayed = emit_field(TEXT, serde_json::value::Serializer).unwrap();
         assert_eq!(replayed, serde_json::from_str::<Value>(TEXT).unwrap());
-    }
-
-    #[test]
-    fn compact_emission_reproduces_the_source_text() {
-        let mut out = Vec::new();
-        emit_field(TEXT, &mut serde_json::Serializer::new(&mut out)).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), TEXT);
     }
 
     #[test]

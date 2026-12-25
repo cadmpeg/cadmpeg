@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::test_archive::decode_entries;
+use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
 #[test]
 fn rejects_ambiguous_single_source_design_operands() {

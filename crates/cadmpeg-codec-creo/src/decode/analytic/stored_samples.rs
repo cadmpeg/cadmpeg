@@ -7,7 +7,6 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 
 use crate::curve::TwoChartPcurveSamples;
 
-/// The relative precision of a stored sample.
 pub(in crate::decode) const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 
 pub(in crate::decode) fn chart_point(
@@ -31,9 +30,6 @@ pub(in crate::decode) fn paired_points(
     Ok(second.map(|second| [first, second]))
 }
 
-/// The model points of the stored samples of an edge, or `None` where a sample
-/// has no point. `reconciled` gives the one point for the points that the two
-/// charts give to the sample with this index.
 pub(in crate::decode) fn record_points(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,

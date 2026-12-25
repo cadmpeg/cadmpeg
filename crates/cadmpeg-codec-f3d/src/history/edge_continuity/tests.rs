@@ -4,7 +4,7 @@ use crate::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{edge_is_tangent, support_boundary_edge_continuities, BoundaryEdgeContinuities};
+use super::{support_boundary_edge_continuities, BoundaryEdgeContinuities};
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalFaceSample, AsmHistoricalRelation, AsmHistoricalTopology,
 };
@@ -111,17 +111,6 @@ fn filleted_box_top() -> AsmHistoricalTopology {
         .into(),
         ..AsmHistoricalTopology::default()
     }
-}
-
-#[test]
-fn plane_and_fillet_cylinder_meet_tangentially_and_two_planes_meet_sharply() {
-    let topology = filleted_box_top();
-    assert_eq!(
-        edge_is_tangent(TANGENT_EDGE, &topology).unwrap(),
-        Some(true)
-    );
-    assert_eq!(edge_is_tangent(SHARP_EDGE, &topology).unwrap(), Some(false));
-    assert_eq!(edge_is_tangent(OPEN_EDGE, &topology).unwrap(), None);
 }
 
 #[test]

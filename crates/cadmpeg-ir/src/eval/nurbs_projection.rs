@@ -205,7 +205,6 @@ type SurfaceBucket = Vec<(u32, Box<[u64]>)>;
 #[derive(Default)]
 struct SurfaceRegistry {
     by_hash: HashMap<u64, SurfaceBucket, FastBuildHasher>,
-    /// Monotonic across `by_hash` clears so live [`SurfaceToken`] values never collide.
     next_surface_id: u32,
     bytes: usize,
 }

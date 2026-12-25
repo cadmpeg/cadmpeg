@@ -800,9 +800,6 @@ impl SldprtNative {
     }
 }
 
-/// Refuses a lane with a record that names a missing name, class, scalar, cell
-/// or feature, or with a scalar operand that disagrees with its cell, and gives
-/// its records by id. `feature_ids` holds the ids of the history features.
 fn check_lane<'a>(
     lane: &'a FeatureInputLane,
     feature_ids: &HashSet<&str>,
@@ -1088,8 +1085,6 @@ impl<'a> RecordIds<'a> {
     }
 }
 
-/// Whether `record` names a class of its family and scalars that exist, no
-/// more than three except for a repeated circle display.
 fn relation_members_valid(record: &FeatureInputRelationInstance, ids: &RecordIds<'_>) -> bool {
     let scalars = record.scalar_refs();
     let of_family = ids
@@ -1110,8 +1105,6 @@ fn relation_members_valid(record: &FeatureInputRelationInstance, ids: &RecordIds
         && (scalars.len() <= 3 || repeated_circle_display_shape_valid(record, ids))
 }
 
-/// Whether the scalars of `record`, which [`check_lane`] admits, belong to its
-/// feature, stand in order and have its operands.
 fn relation_instance_shape_valid(
     record: &FeatureInputRelationInstance,
     ids: &RecordIds<'_>,

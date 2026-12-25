@@ -17,19 +17,12 @@ use std::num::NonZeroU32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignConstructionOperandRole {
-    /// A source role without an Extrude classification.
     Other(DesignOperandRole),
-    /// Extrude body operand run A.
     ExtrudeBodiesA,
-    /// Extrude body operand run B.
     ExtrudeBodiesB,
-    /// Extrude profile operand run.
     ExtrudeProfile,
-    /// An ordered Extrude face operand run.
     ExtrudeFaces {
-        /// Source encoding admitted by the Extrude scope.
         encoding: DesignExtrudeFaceEncoding,
-        /// Use assigned by the face run's position in the scope.
         usage: DesignExtrudeFaceRole,
     },
 }

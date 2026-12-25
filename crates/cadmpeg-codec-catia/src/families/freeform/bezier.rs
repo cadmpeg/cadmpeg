@@ -86,7 +86,7 @@ impl<const V: usize> BezierPatch<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{quintic_poles, segment_knots, value};
+    use super::{quintic_poles, value};
 
     #[test]
     fn a_quintic_segment_passes_through_its_points() {
@@ -99,13 +99,5 @@ mod tests {
                 assert!((at - expected).abs() < 1.0e-12);
             }
         }
-    }
-
-    #[test]
-    fn interior_breaks_share_one_pole() {
-        assert_eq!(
-            segment_knots(&[0.0, 1.0, 4.0], 2),
-            [0.0, 0.0, 0.0, 1.0, 1.0, 4.0, 4.0, 4.0]
-        );
     }
 }

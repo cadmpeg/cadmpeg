@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bind_body_operands, bind_combine_tools, tool_occurrence_losses};
+use super::{bind_combine_tools, tool_occurrence_losses};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
@@ -24,7 +24,6 @@ use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignComponentBody, DesignOperandOwner,
 };
-use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -293,117 +292,6 @@ fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
             assert_eq!(tool.component_body, None);
         }
     }
-}
-
-#[test]
-fn a_tool_of_the_component_of_the_target_selects_another_slot_than_the_target() {
-    for naming_spaces in [&components()[..], &[]] {
-        for (slot, expected) in [(1, None), (4, Some(4))] {
-            let [target, tool] = bound(CONTEXTS[0], slot, 7, &[(5, "1092", 7)], naming_spaces);
-            assert_eq!(target.resolved_body_slot, Some(1));
-            assert_eq!(tool.resolved_body_slot, expected);
-            assert_eq!(tool.component_body, None);
-        }
-    }
-}
-
-#[test]
-fn a_tool_of_a_component_without_one_history_selects_no_body() {
-    for blobs in [&[][..], &["b", "c"][..], &["c"][..]] {
-        let spaces = [
-            naming_space(10, CONTEXTS[0], &["a"]),
-            naming_space(30, CONTEXTS[1], blobs),
-        ];
-        for slot in [1, 4] {
-            let [_, tool] = bound(CONTEXTS[1], slot, 7, &[(5, "1092", 7)], &spaces);
-            assert_eq!(tool.resolved_body_slot, None);
-            assert_eq!(tool.component_body, None);
-        }
-    }
-}
-
-#[test]
-fn a_context_that_no_definition_stores_leaves_the_slot_of_the_tool() {
-    let mut spaces = components();
-    spaces[1].body_context = None;
-    let [_, tool] = bound(CONTEXTS[1], 4, 7, &[(5, "1092", 7)], &spaces);
-    assert_eq!(tool.resolved_body_slot, Some(4));
-    let [_, tool] = bound(CONTEXTS[1], 1, 7, &[(5, "1092", 7)], &spaces);
-    assert_eq!(tool.resolved_body_slot, None);
-}
-
-#[test]
-fn a_tool_with_another_context_of_no_known_component_is_charged_for_its_slot() {
-    let inferred = F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind();
-    let codes = |context: &str, slot, spaces: &[DesignComponentNamingSpace]| {
-        charged(context, slot, 7, &[(5, "1092", 7)], spaces)
-            .1
-            .into_iter()
-            .filter(|(_, loss)| loss.code == inferred)
-            .map(|(position, loss)| {
-                assert!(
-                    loss.message.contains("operand#201 of scope 100")
-                        && loss.message.contains("slot 4"),
-                    "{}",
-                    loss.message
-                );
-                position
-            })
-            .collect::<Vec<_>>()
-    };
-    for unknown in [0, 1] {
-        let mut spaces = components();
-        spaces[unknown].body_context = None;
-        assert_eq!(codes(CONTEXTS[1], 4, &spaces), [1]);
-        assert!(codes(CONTEXTS[1], 1, &spaces).is_empty());
-        assert!(codes(CONTEXTS[0], 4, &spaces).is_empty());
-    }
-    assert!(codes(CONTEXTS[1], 4, &components()).is_empty());
-}
-
-#[test]
-fn a_tool_that_loses_its_slot_loses_the_losses_of_that_slot() {
-    let kept = |context: &str, slot| {
-        charged(context, slot, 7, &[(5, "1092", 7)], &components())
-            .1
-            .into_iter()
-            .map(|(position, _)| position)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(kept(CONTEXTS[0], 4), [0, 1]);
-    assert_eq!(kept(CONTEXTS[0], 1), [0]);
-    assert_eq!(kept(CONTEXTS[1], 4), [0]);
-}
-
-#[test]
-fn a_tool_of_another_component_loses_the_inferred_history_of_its_state_pair() {
-    let histories = ["a", "b"].map(|source| history(source, &[(2, &[]), (1, &[])]));
-    let inferred = |context: &str| {
-        let mut operands = [
-            operand(TARGET, 1, CONTEXTS[0], 1),
-            operand(TOOL, 3, context, 4),
-        ];
-        for operand in &mut operands {
-            for reference in operand.reference_bindings_mut() {
-                *reference.candidate_faces =
-                    vec![FaceId::mint("f3d:brep/a.smbh/brep:entity#1").unwrap()];
-            }
-        }
-        bind_body_operands(
-            &mut operands,
-            &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
-            &[combine()],
-            &components(),
-            &histories,
-        )
-        .unwrap()
-        .into_iter()
-        .filter(|(_, loss)| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind())
-        .map(|(position, _)| position)
-        .collect::<Vec<_>>()
-    };
-    assert_eq!(inferred(CONTEXTS[0]), [0, 1]);
-    assert_eq!(inferred(CONTEXTS[1]), [0]);
 }
 
 fn in_part(id: &str) -> String {

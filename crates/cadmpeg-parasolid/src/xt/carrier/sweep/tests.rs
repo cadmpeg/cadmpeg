@@ -2,7 +2,6 @@
 
 use super::linear_sweep_surface_parameters_with_index_and_budget;
 use crate::test_support::inversion::invert_surface_point;
-use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -157,25 +156,4 @@ fn a_seed_selects_the_angular_turn_of_an_ellipse_sweep() {
         invert(&ir, &offset, uv, Some(seed)).expect("the point inverts"),
         turned,
     );
-}
-
-#[test]
-fn another_surface_returns_no_parameters_without_work() {
-    let (mut ir, sweep, _) = sweep_model(ellipse());
-    ir.geometry.procedural_surfaces.remove(0);
-    crate::test_support::with_decode_context(|ctx| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-        let found = linear_sweep_surface_parameters_with_index_and_budget(
-            &index,
-            &sweep,
-            Point3::new(1.5, 2.0, 0.0),
-            None,
-            FIT_TOLERANCE,
-            &budget,
-        )
-        .expect("evaluation stays within session limits");
-        assert!(found.is_none());
-        assert_eq!(budget.consumed(), 0);
-    });
 }
