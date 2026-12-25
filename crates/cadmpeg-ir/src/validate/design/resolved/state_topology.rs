@@ -40,55 +40,26 @@ struct Compared {
 }
 
 impl Compared {
-    /// The rules on `region`: builds only the state topology first and
-    /// materializes the base topology only if the state reports findings.
-    fn of_region(
-        ctx: &DecodeContext<'_>,
-        document: NativeView<'_>,
-        region: &RegionRecords<'_>,
-        caches: bool,
-        schedule: Option<cadmpeg_core::parallelism::Schedule>,
-    ) -> Result<Self, CodecError> {
-        let rules = nested::NestRules::All { caches };
-        let found = nested::check_with_schedule(
-            ctx,
-            document,
-            region.state_topology(),
-            None,
-            rules,
-            schedule,
-        )?;
-        let inherited = if found.is_empty() {
-            Vec::new()
-        } else {
-            nested::check_with_schedule(
-                ctx,
-                document,
-                region.base_topology(),
-                None,
-                rules,
-                schedule,
-            )?
-        };
-        Ok(Self { inherited, found })
-    }
-
-    /// The rules on `base` and on `now`. With `caches`, the state's status
-    /// is `Current` and its procedural curves are compared with their solved
-    /// carriers (Caches, K2).
+    /// The rules on `now`, and on `base` only where the state has findings,
+    /// so a clean state never builds its base. With `caches`, the state's
+    /// status is `Current` and its procedural curves are compared with their
+    /// solved carriers (Caches, K2).
     fn of(
         ctx: &DecodeContext<'_>,
         document: NativeView<'_>,
-        (base, now): (Topology, Topology),
+        base: impl FnOnce() -> Topology,
+        now: Topology,
         caches: bool,
         schedule: Option<cadmpeg_core::parallelism::Schedule>,
     ) -> Result<Self, CodecError> {
         let rules = nested::NestRules::All { caches };
-        let found = nested::check_with_schedule(ctx, document, now, None, rules, schedule)?;
+        let check =
+            |topology| nested::check_with_schedule(ctx, document, topology, None, rules, schedule);
+        let found = check(now)?;
         let inherited = if found.is_empty() {
             Vec::new()
         } else {
-            nested::check_with_schedule(ctx, document, base, None, rules, schedule)?
+            check(base())?
         };
         Ok(Self { inherited, found })
     }
@@ -143,10 +114,11 @@ fn run_job(
         ..cadmpeg_core::parallelism::Schedule::default()
     };
     let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of_region(
+        Compared::of(
             &ctx,
             document,
-            &job.region,
+            || job.region.base_topology(),
+            job.region.state_topology(),
             job.caches,
             Some(serial_schedule),
         )
@@ -277,16 +249,17 @@ impl<'a> Checks<'_, '_, '_, 'a> {
                 workers: 1,
                 ..cadmpeg_core::parallelism::Schedule::default()
             };
-            let mut compared = Compared::of_region(
+            let mut compared = Compared::of(
                 rules.ctx,
                 rules.document,
-                &region,
+                || region.base_topology(),
+                region.state_topology(),
                 caches,
                 Some(serial_schedule),
             )?;
             if compared.limited() {
-                let whole = state.whole_topologies(applied);
-                compared = Compared::of(rules.ctx, rules.document, whole, caches, None)?;
+                let (base, now) = state.whole_topologies(applied);
+                compared = Compared::of(rules.ctx, rules.document, || base, now, caches, None)?;
             }
             compared.report(holder, &mut self.found[at]);
             return Ok(());
