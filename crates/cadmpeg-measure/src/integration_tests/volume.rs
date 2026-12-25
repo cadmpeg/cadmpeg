@@ -8,7 +8,8 @@ use crate::reason::{Category, UnavailableReason};
 use crate::report::BodyMeasures;
 use crate::select::Selection;
 use crate::test_support::builders::{
-    assert_measured, measure, plate_with_hole, Builder, TEST_ABSOLUTE_FLOOR,
+    assert_measured, cuboids_sharing_an_edge, measure, plate_with_hole, Builder,
+    TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading};
 
@@ -122,6 +123,42 @@ fn an_open_sheet_has_no_volume_and_an_area_centroid() {
         [20.0, 20.0, 0.0],
         40.0,
     );
+}
+
+#[test]
+fn a_solid_that_touches_itself_along_an_edge_is_closed() {
+    let mut boxes = cuboids_sharing_an_edge();
+    let report = measure(&boxes, &Selection::default());
+    let body = only_body(&report);
+    assert!(*body.shells()[0].closed());
+    assert_measured(body.volume().as_ref().expect("volume"), 2.0, 2.0);
+    assert_point(
+        body.centroid().as_ref().expect("centroid"),
+        [1.0, 1.0, 0.5],
+        2.0,
+    );
+    // One of its four uses the wrong way round leaves the shell open.
+    let mut uses = std::collections::BTreeMap::<String, usize>::new();
+    for coedge in &boxes.geometry.coedges {
+        *uses.entry(coedge.edge.as_str().to_owned()).or_default() += 1;
+    }
+    let turned = boxes
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| uses.get(coedge.edge.as_str()) == Some(&4))
+        .expect("the shared edge");
+    turned.sense = match turned.sense {
+        Sense::Forward => Sense::Reversed,
+        Sense::Reversed => Sense::Forward,
+    };
+    let report = measure(&boxes, &Selection::default());
+    let body = only_body(&report);
+    assert!(!*body.shells()[0].closed());
+    let Quantity::Unavailable(volume) = body.volume().as_ref().expect("volume") else {
+        panic!("the volume is unavailable");
+    };
+    assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
 }
 
 #[test]

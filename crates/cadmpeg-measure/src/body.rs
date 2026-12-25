@@ -408,6 +408,10 @@ impl Closure<'_> {
     }
 }
 
+/// The closure of a shell: every edge its coedges use, except degenerate
+/// edges, is used by as many of them in each sense, and no face's region
+/// reaches a natural domain edge. A solid that touches itself along an edge
+/// uses it twice in each sense.
 pub(crate) fn closure<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,
@@ -441,9 +445,9 @@ pub(crate) fn closure<'ir>(
     }
     let open = uses
         .iter()
-        .filter(|(edge, count)| {
+        .filter(|(edge, (forward, reversed))| {
             let degenerate = edges.get(*edge).is_some_and(|geometry| geometry.degenerate);
-            !degenerate && **count != (1, 1)
+            !degenerate && forward != reversed
         })
         .map(|(edge, _)| *edge)
         .collect();

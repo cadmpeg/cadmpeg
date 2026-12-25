@@ -968,6 +968,65 @@ fn placed_cuboid(
     turn: impl Fn([f64; 3]) -> [f64; 3],
 ) -> CadIr {
     let mut builder = Builder::new();
+    add_cuboid(&mut builder, &mut Shared::default(), min, max, place, turn);
+    builder.finish(BodyKind::Solid)
+}
+
+/// The vertices and line edges boxes in one shell share, by position.
+#[derive(Default)]
+struct Shared {
+    vertices: Vec<([u64; 3], VertexId)>,
+    edges: Vec<((VertexId, VertexId), EdgeId)>,
+}
+
+impl Shared {
+    fn vertex(&mut self, builder: &mut Builder, position: [f64; 3]) -> VertexId {
+        let key = position.map(f64::to_bits);
+        if let Some((_, vertex)) = self.vertices.iter().find(|(known, _)| *known == key) {
+            return vertex.clone();
+        }
+        let vertex = builder.vertex(position);
+        self.vertices.push((key, vertex.clone()));
+        vertex
+    }
+
+    fn line(&mut self, builder: &mut Builder, start: &VertexId, end: &VertexId) -> EdgeId {
+        let key = (start.clone(), end.clone());
+        if let Some((_, edge)) = self.edges.iter().find(|(known, _)| *known == key) {
+            return edge.clone();
+        }
+        let edge = builder.line(start, end);
+        self.edges.push((key, edge.clone()));
+        edge
+    }
+}
+
+/// The boxes `[0, 1]² × [0, 1]` and `[1, 2]² × [0, 1]` in one shell. They
+/// touch along the line `x = y = 1`, one edge that four faces use.
+pub(crate) fn cuboids_sharing_an_edge() -> CadIr {
+    let mut builder = Builder::new();
+    let mut shared = Shared::default();
+    for (min, max) in [([0.0; 3], [1.0; 3]), ([1.0, 1.0, 0.0], [2.0, 2.0, 1.0])] {
+        add_cuboid(
+            &mut builder,
+            &mut shared,
+            min,
+            max,
+            |point| point,
+            |direction| direction,
+        );
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+fn add_cuboid(
+    builder: &mut Builder,
+    shared: &mut Shared,
+    min: [f64; 3],
+    max: [f64; 3],
+    place: impl Fn([f64; 3]) -> [f64; 3],
+    turn: impl Fn([f64; 3]) -> [f64; 3],
+) {
     let corners: Vec<VertexId> = (0..8)
         .map(|index: usize| {
             let x = if matches!(index % 4, 1 | 2) {
@@ -981,7 +1040,7 @@ fn placed_cuboid(
                 min[1]
             };
             let z = if index < 4 { min[2] } else { max[2] };
-            builder.vertex(place([x, y, z]))
+            shared.vertex(builder, place([x, y, z]))
         })
         .collect();
     let edges: Vec<EdgeId> = [
@@ -999,7 +1058,7 @@ fn placed_cuboid(
         (3, 7),
     ]
     .iter()
-    .map(|(start, end)| builder.line(&corners[*start], &corners[*end]))
+    .map(|(start, end)| shared.line(builder, &corners[*start], &corners[*end]))
     .collect();
     let x_axis = [1.0, 0.0, 0.0];
     let faces: [BoxFace; 6] = [
@@ -1055,7 +1114,6 @@ fn placed_cuboid(
             .collect();
         builder.face(&surface, Sense::Forward, &[ring], true);
     }
-    builder.finish(BodyKind::Solid)
 }
 
 pub(crate) fn prism(sides: usize) -> CadIr {
