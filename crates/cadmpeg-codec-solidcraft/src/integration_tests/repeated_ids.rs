@@ -71,8 +71,9 @@ fn a_cut_after_a_feature_without_an_id_names_no_wrong_body() {
             ]
         });
         let result = decoded(serde_json::to_vec(&document).unwrap());
-        let last = result.ir().design.features.last().unwrap().clone();
-        serde_json::to_value(last).unwrap()["definition"]["operation"]["value"]["bodies"]["picks"]
+        let last = result.ir().design.features.last().unwrap();
+        cadmpeg_core::serde_erase::json::to_value(last).unwrap()["definition"]["operation"]["value"]
+            ["bodies"]["picks"]
             .clone()
     };
     let named = target(Some(2));
