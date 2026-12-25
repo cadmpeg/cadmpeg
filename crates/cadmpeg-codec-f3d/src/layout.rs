@@ -15481,6 +15481,18 @@ pub(crate) mod circular_pattern_linked_axis_record {
     pub(crate) const AUXILIARY_COUNT: usize = 155;
 }
 
+/// Byte offsets for the `circular_pattern_typed_linked_axis_record` record.
+///
+/// Spec §Assembly operands. Record length 495 B.
+///
+/// ```text
+/// The paired header starts at offset 495.
+/// ```
+pub(crate) mod circular_pattern_typed_linked_axis_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 495;
+}
+
 /// Byte offsets for the `assembly_ownerless_as_built_scope` record.
 ///
 /// Spec §Assembly operands. Record length 334 B.

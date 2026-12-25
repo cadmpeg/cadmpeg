@@ -1647,18 +1647,25 @@ fn exact_circular_pattern_axis(
     selection_record_index: u32,
     scope_record_index: u32,
 ) -> Option<patterns::DesignCircularPatternAxis> {
+    use crate::layout::circular_pattern_typed_linked_axis_record as typed_linked;
     use crate::layout::rectangular_pattern_compact_spacing_direction_record as plain;
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_axis;
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_plain;
 
     // The linked form stores two references where the plain form stores two
-    // zero bytes. The typed form widens each reference of the plain form.
+    // zero bytes. A typed form widens each reference of its plain spelling.
     let (link_shift, typed) = match paired_at.checked_sub(start)? {
         plain::LEN => (0, false),
         typed_plain::LEN => (0, true),
         linked_axis::LEN => (linked_axis::LEN - plain::LEN, false),
+        typed_linked::LEN => (typed_linked::LEN - typed_plain::LEN, true),
         _ => return None,
+    };
+    let widening = if typed {
+        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN
+    } else {
+        0
     };
     let at = |offset: usize| {
         let references = [
@@ -1668,11 +1675,6 @@ fn exact_circular_pattern_axis(
             plain::INDEX_PLUS_ONE_REFERENCE,
             plain::SCOPE_REFERENCE,
         ];
-        let widening = if typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN
-        } else {
-            0
-        };
         let before = references.iter().filter(|field| **field < offset).count();
         start + offset + before * widening
     };
@@ -1680,9 +1682,10 @@ fn exact_circular_pattern_axis(
     let links_hold = if link_shift == 0 {
         bytes.get(at(108)..at(110)) == Some(&[0; 2])
     } else {
-        [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
-            .into_iter()
-            .all(|link| marked_record_reference(bytes, start + link).is_some())
+        // The second link follows the first one.
+        let one = at(linked::SELECTION_LINK_ONE);
+        let two = start + linked::SELECTION_LINK_TWO + 2 * widening;
+        reference(one).is_some() && reference(two).is_some()
     };
     let tail = |offset| at(offset) + link_shift;
     let (class_tag, after_tag) =
