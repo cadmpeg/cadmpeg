@@ -1579,7 +1579,6 @@ struct EntityIds<'a> {
     products: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
-    /// Each annotation occurrence and the callout it is part of.
     callouts: &'a BTreeMap<u64, u64>,
     tessellations: BTreeSet<String>,
 }

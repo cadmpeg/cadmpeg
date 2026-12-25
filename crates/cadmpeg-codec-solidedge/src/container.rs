@@ -88,11 +88,7 @@ pub(crate) fn open<'a>(
 
 pub(crate) struct DocStreams<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
-    /// The storage path with its trailing separator; empty at the root. `None`
-    /// when the family names no member storage.
     prefix: Option<String>,
-    /// The occurrences the active family member lists and excludes; `None`
-    /// places every occurrence of the storage and excludes none.
     member: Option<family::Selection>,
 }
 

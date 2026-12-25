@@ -1033,15 +1033,6 @@ fn plane_conic_value(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
         + conic.constant.stated()
 }
 
-/// A refined chart parameter pair beside the last correction the refinement
-/// applied to it.
-///
-/// A Newton step is the distance from the pair to the root of the linearised
-/// system, so once the step is applied and met the refinement's convergence
-/// rule what remains is of that step's own order. That is what the pair is
-/// known to. A pair the refinement left without a converged step — a singular
-/// Jacobian, or twelve steps that never settled — carries `None`, and its only
-/// accuracy is the arithmetic that produced the coefficients.
 #[derive(Clone, Copy)]
 struct RefinedParameters {
     point: [f64; 2],
@@ -1095,22 +1086,6 @@ struct NewtonSystem {
 
 const REFINEMENT_STEPS: usize = 12;
 
-/// Newton's method on a pair of equations that state their own accuracy.
-///
-/// Two decisions are taken each step and both are read against the arithmetic
-/// that formed the quantity they judge.
-///
-/// The determinant of the Jacobian is a difference of two products of entries
-/// that are themselves three-term sums, so it states singular inside
-/// `product_difference_bound`: past that the linearised system has no stated
-/// solution and the iteration stops.
-///
-/// The step is that difference of products over the determinant, so the step
-/// states zero exactly when its numerator does. The numerator's bound comes
-/// from the two residuals' own bounds, which is the floor the iteration can
-/// reach: past it a further step is the rounding of the residuals rather than
-/// a correction. That is convergence, and the step that reached it is what the
-/// pair is known to.
 fn newton_refine(
     system: impl Fn(f64, f64) -> NewtonSystem,
     mut u: f64,
@@ -1157,17 +1132,6 @@ fn newton_refine(
     }
 }
 
-/// The bound on `plane_conic_value` at a refined pair whose exact conic passes
-/// through the pair's own uncertainty.
-///
-/// Three quantities reach the residual and nothing else does. The first two are
-/// the coefficients' own bounds and the evaluation's rounding, which is
-/// `plane_conic_value_bound`. The third is the pair's own uncertainty: the
-/// exact zero of the conic can sit anywhere inside the refinement's correction,
-/// and the conic over that displacement is its gradient times the correction
-/// plus the exact quadratic remainder, both read against the coefficients'
-/// term magnitudes, which bound their values. A pair with no converged
-/// correction carries the first two alone.
 fn plane_conic_residual_bound(conic: PlaneConicEquation, refined: RefinedParameters) -> f64 {
     let [u, v] = refined.point;
     let [correction_u, correction_v] = refined.correction.unwrap_or([0.0, 0.0]);

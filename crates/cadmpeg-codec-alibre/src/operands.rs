@@ -16,9 +16,7 @@ use crate::autograph::{edge, fillet, piece, FaceRecord};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoConnector {
-    /// A later feature split the face, so its record names no single face.
     Split,
-    /// The surface of the face, which is neither a plane nor a cylinder.
     Surface(&'static str),
 }
 
@@ -34,15 +32,10 @@ pub(crate) struct Elements {
 enum Element {
     /// An origin datum, by its GUID in upper case.
     Datum(String),
-    /// A face, by the signature of its face record.
     Face(String),
-    /// An edge between two faces.
     Edge,
-    /// The face that a fillet made on an edge.
     FilletFace,
-    /// A piece of a face that a later feature split.
     Piece,
-    /// A text of no form that a public file shows.
     Unread,
 }
 

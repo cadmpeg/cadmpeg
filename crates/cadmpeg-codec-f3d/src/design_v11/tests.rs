@@ -1678,8 +1678,6 @@ fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> Des
     }
 }
 
-/// The rollback marker, the members and the losses of one timeline of
-/// `items`, whose scope tails carry the rolled-back flags in `flags`.
 fn rollback_of(
     items: &[u64],
     flags: &[(u32, bool)],

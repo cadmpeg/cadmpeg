@@ -12,10 +12,7 @@ pub(super) struct ReferenceLaneFaces {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum NameReferences {
-    /// Every face that one of the name's references joins.
     Union,
-    /// The faces that every reference of the name joins; the union when no
-    /// face carries all of them.
     Common,
 }
 
@@ -87,12 +84,8 @@ type TokenReferences<'a> = FastMap<&'a str, FastMap<NameWords, FastMap<i64, Vec<
 
 #[derive(Clone, Copy)]
 pub(super) enum ReferenceJoin<'r> {
-    /// The faces of every group.
     Every,
-    /// The faces of the attributes whose discriminators are all zero.
     Plain,
-    /// The faces of `Plain`, and the faces of the other attributes that a name
-    /// of this recipe prefix joins.
     Named(&'r [crate::records::dimensions::DesignRecipeReference]),
 }
 

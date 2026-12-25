@@ -69,11 +69,8 @@ pub(crate) type Members = BTreeMap<String, Option<Reached>>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Answer<'k> {
-    /// The component that the member names.
     Component(&'k Reached),
-    /// The file holds the member, but not the component that it names.
     Unreached,
-    /// The file holds no such member.
     Absent,
 }
 

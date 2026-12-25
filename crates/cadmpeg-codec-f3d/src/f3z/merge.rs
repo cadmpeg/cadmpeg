@@ -211,13 +211,9 @@ struct MemberDefinition {
 }
 
 struct MemberNames<'n> {
-    /// The path of the member in the archive.
     path: &'n str,
-    /// The display name of the member's definition.
     label: &'n str,
-    /// The path as a message names it.
     path_name: &'n str,
-    /// The name of the member at the head of its messages.
     message: &'n str,
 }
 
@@ -226,20 +222,13 @@ struct MergeSession<'r, 'a> {
     scan: &'r ContainerScan<'a>,
     archive: &'r super::archive::ArchiveSession,
     session: &'r F3zSession<'a>,
-    /// Whether the archive delivers design.
     design: bool,
     decoded: &'r mut std::collections::BTreeMap<String, F3zDecodedMember>,
     stack: Vec<String>,
     members: std::collections::BTreeMap<String, MemberDefinition>,
-    /// Members given up, by path. A member is given up once, and its one
-    /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
-    /// Documents with a reference that no merged member resolves, by path.
     unresolved: std::collections::BTreeSet<String>,
-    /// The losses that say that a document places designs outside it, with the
-    /// path of the document. They stay where a reference stays unresolved.
     external: Vec<(String, LossNote)>,
-    /// What the pose passes read from the merged documents.
     poses: super::session::MemberPoses,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
@@ -1117,12 +1106,6 @@ fn place_contained_poses_with_protected(
     )
 }
 
-/// Places the occurrences inside each archive member placement by the
-/// component-path carriers of the member's own design (`tables`, each with
-/// the occurrence that places the member). A carrier states its pose in the
-/// frame of that placement. The occurrences of a nested member that several
-/// occurrences place sit in the placement whose instance scope (`scope`) they
-/// are in.
 fn place_member_boundary_poses_cached(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1161,10 +1144,7 @@ struct MemberPoseIndex {
     children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     by_native_ref:
         std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
-    /// The occurrences that their own component paths place with a list of
-    /// every owner.
     own_placed: Vec<OwnPlaced>,
-    /// The occurrences that a component path places.
     posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
 
@@ -1273,9 +1253,7 @@ fn without_superseded(
 struct PoseScope<'a> {
     token: NativeToken,
     pass: ContainedPass,
-    /// The occurrence whose member's own placements the pass reads.
     boundary: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
-    /// The member instance scope each placing occurrence names.
     instance_scopes: &'a InstanceScopes,
 }
 
@@ -1365,8 +1343,6 @@ fn place_contained_poses_in_members_cached(
             })
     });
     let children = &pose_index.children;
-    // The owners below the boundary, by the records of the design that the pass
-    // reads.
     let owners_of = |instance: usize| {
         tree.owner_records(&ir.model.occurrences, instance, boundary_index, |owner| {
             let id = owner.native_ref.as_ref()?.as_str();

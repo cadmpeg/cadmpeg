@@ -66,7 +66,6 @@ pub(crate) fn parse(bytes: &[u8]) -> CatalogScan {
 enum Candidate {
     Catalog(Catalog),
     Rejected,
-    /// The candidate's entries pass the remaining walk allowance.
     Bounded,
 }
 

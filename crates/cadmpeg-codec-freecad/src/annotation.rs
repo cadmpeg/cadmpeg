@@ -469,7 +469,6 @@ pub(crate) enum DimensionType {
     Angle,
     Angle3Pt,
     Area,
-    /// Another selection, by its label or its index.
     Other(NativeNameValue),
 }
 
@@ -552,7 +551,6 @@ pub(crate) mod tests {
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
 
-    /// The stated value of one stored property.
     fn option(annotation: &PmiAnnotation, name: &str) -> serde_json::Value {
         let (_, value) = annotation
             .native_options

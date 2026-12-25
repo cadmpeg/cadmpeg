@@ -83,11 +83,6 @@ impl Stream {
         self
     }
 
-    /// A pattern-count dimension that declares its relation and parameter
-    /// classes in place, named `N9` and holding 3. Its declaration precedes
-    /// a name record, from which the name reader learns the name class; at
-    /// the end of a stream it precedes every token's first use, so it gives
-    /// no token a class.
     fn closing_count(&mut self) -> &mut Self {
         self.declare("sgCircularPattCntDim")
             .zero_word()

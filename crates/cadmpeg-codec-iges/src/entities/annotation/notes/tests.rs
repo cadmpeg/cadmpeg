@@ -634,8 +634,6 @@ fn note_properties_state_a_name_and_charge_the_rest() {
     );
 }
 
-/// A file of the entities `entities`, each its two Directory cards and its
-/// Parameter Data, at D1, D3, and so on.
 fn card_file(entities: &[([&str; 9], [&str; 9], &[u8])]) -> Vec<u8> {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
     let mut bytes = fixed_ascii_with_global(global);

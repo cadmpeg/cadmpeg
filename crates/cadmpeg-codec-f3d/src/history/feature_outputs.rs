@@ -364,7 +364,6 @@ fn holds_snapshot(producer: &Producer<'_>) -> bool {
 
 struct ProducerOutputs {
     bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
-    /// Whether the producer makes or changes bodies of which none is active.
     inactive: bool,
 }
 

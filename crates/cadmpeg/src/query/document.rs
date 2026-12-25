@@ -32,7 +32,6 @@ pub(super) struct RecordRef {
 #[derive(Debug)]
 pub(super) struct CadirDocument {
     arenas: Vec<Arena>,
-    /// Exact ID to each record location that carries it, populated for graph walks.
     by_id: BTreeMap<String, Vec<RecordRef>>,
 }
 

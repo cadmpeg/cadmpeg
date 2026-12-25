@@ -221,8 +221,6 @@ pub(crate) fn descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
     b
 }
 
-/// A nameless descriptor block with one extent for each row of physical
-/// offset, length, logical offset, and trailing word.
 pub(crate) fn extent_descriptor(logical_length: u32, extents: &[[u32; 4]]) -> Vec<u8> {
     let mut block = vec![0u8; 0x50];
     block[0x0c..0x10].copy_from_slice(&be32(logical_length));

@@ -15,16 +15,9 @@ enum References {
     },
 }
 
-/// The reference count a sketch field states.
-///
-/// The field's third payload byte selects the form. Value `0` states no count
-/// and the field carries one implicit terminal reference. Value `1` is followed
-/// by the count byte, which the source states and which is never zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchReferenceCount {
-    /// No count byte; one implicit terminal reference.
     Implicit,
-    /// The count byte the source states.
     Declared(NonZeroU8),
 }
 
@@ -193,7 +186,6 @@ impl TryFrom<PositionWire> for SketchReferencePosition {
 
 #[cfg(test)]
 mod tests {
-    // Source fixtures and wire assertions construct checked positions directly.
     use super::{SketchReferenceCount, SketchReferencePosition};
     use cadmpeg_core::serde_erase::json;
 

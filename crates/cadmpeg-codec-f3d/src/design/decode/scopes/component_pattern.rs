@@ -28,28 +28,19 @@ use crate::records::feature::patterns::{
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::mesh::DesignOccurrenceKey;
 
-/// UTF-16 code units of a hyphenated GUID.
 const GUID_UNITS: usize = 36;
-/// Bytes of a counted hyphenated GUID.
 const GUID_LEN: usize = 4 + 2 * GUID_UNITS;
 
-/// The positions that the prologue lists, before any join.
 struct Listing {
-    /// Occurrence steps of the seeds, then of the copies.
     steps: Vec<u32>,
     entries: Vec<Entry>,
 }
 
 struct Entry {
     key: u32,
-    /// The occurrence of each copy and of its seed.
     pairs: Vec<[DesignOccurrenceKey; 2]>,
 }
 
-/// The seeds and the placed copies of the component pattern `scope`. A copy
-/// is placed where one of the occurrence steps of the scope names its
-/// occurrence: the list also keeps the entries of copies that an edit of the
-/// pattern removed.
 pub(super) fn run(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -118,13 +109,10 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
         }
         entries.push(Entry { key, pairs });
     }
-    // The reference to the pattern payload follows the list.
     take_reference(prologue, &mut at)?.into_local()?;
     (!steps.is_empty()).then_some(Listing { steps, entries })
 }
 
-/// The offset of the step count: after eleven zero bytes, or after nine zero
-/// bytes, the extension flag and five zero bytes.
 fn steps_start(prologue: &[u8]) -> Option<usize> {
     let zero = |from: usize, to: usize| {
         prologue
@@ -142,15 +130,12 @@ fn steps_start(prologue: &[u8]) -> Option<usize> {
     zero(flagged_layout::EXTENSION_FLAG + 1, count).then_some(count)
 }
 
-/// Take a u32 count of elements that each occupy at least `minimum` bytes.
 fn counted(bytes: &[u8], at: &mut usize, minimum: usize) -> Option<usize> {
     let count = View::u32_le_at(bytes, *at)?;
     *at = at.checked_add(4)?;
     bounded_len(u64::from(count), minimum, bytes.len().checked_sub(*at)?)
 }
 
-/// Take a same-segment reference whose inline type, where it has one, is
-/// `type_guid`.
 fn local_target(bytes: &[u8], at: &mut usize, type_guid: &str) -> Option<u32> {
     let (target, stored) = take_reference(bytes, at)?.into_local()?;
     stored
@@ -248,8 +233,6 @@ fn joined(
     })
 }
 
-/// The occurrence carrier that the occurrence step `step` names, where its
-/// frames agree.
 fn step_carrier(bytes: &[u8], records: &IndexedRecordOffsets, step: u32) -> Option<u32> {
     let mut carriers = records.offsets(step).iter().filter_map(|start| {
         let frame = bytes.get(*start..)?;

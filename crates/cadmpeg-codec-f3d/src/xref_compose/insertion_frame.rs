@@ -17,11 +17,8 @@ pub(crate) struct InsertionFrames(Vec<InsertionFrame>);
 
 #[derive(Debug)]
 struct InsertionFrame {
-    /// The native records of the references that it places.
     references: Vec<String>,
-    /// The placement in the words of its loss.
     subject: String,
-    /// Whether a direct operation table or a two-element component path names it.
     named: bool,
 }
 

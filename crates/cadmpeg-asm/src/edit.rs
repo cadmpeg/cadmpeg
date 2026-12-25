@@ -988,13 +988,10 @@ const fn native_bool(value: bool) -> u8 {
     }
 }
 
-/// A length triple in millimetres, in the length unit of a record.
 fn native_lengths(millimetres: impl Into<[f64; 3]>) -> [f64; 3] {
     millimetres.into().map(|value| value / LEN_TO_MM)
 }
 
-/// Writes into the stored fields of one record. A field is named by the
-/// position of its token, which the reading walk of the construction gives.
 struct FieldWriter<'a> {
     bytes: &'a mut [u8],
     record: &'a Record,
@@ -1017,7 +1014,6 @@ impl<'a> FieldWriter<'a> {
         self.payload.tokens()
     }
 
-    /// The stream offset of the tag of the token at `position`.
     fn tag(&self, position: usize) -> Result<usize, CodecError> {
         self.payload
             .offset(position)
@@ -1051,7 +1047,6 @@ impl<'a> FieldWriter<'a> {
         AsmEditSet::patch_tagged_integer_at(self.bytes, tag, self.width, value)
     }
 
-    /// Replace a text with one of the same length.
     fn text(&mut self, position: usize, value: &str) -> Result<(), CodecError> {
         let start = self
             .tag(position + 1)?
@@ -1060,7 +1055,6 @@ impl<'a> FieldWriter<'a> {
         AsmEditSet::patch_bytes_at(self.bytes, start, 0, value.as_bytes())
     }
 
-    /// The error for a record in which the reading walk finds no `what`.
     fn missing(&self, what: &str) -> CodecError {
         CodecError::malformed(format_args!(
             "{what} is malformed in record {}",
@@ -1171,7 +1165,6 @@ fn patch_two_sided_offset_definition(
     )
 }
 
-/// Write the parameter range and the discontinuities of `context`.
 fn patch_intcurve_context(
     fields: &mut FieldWriter<'_>,
     stored: ContextFields,
@@ -1266,7 +1259,6 @@ fn patch_projection_definition(
 ) -> Result<(), CodecError> {
     let (_, stored) = crate::nurbs::proc_curve::embedded_projection(fields.tokens())
         .ok_or_else(|| fields.missing("projection construction"))?;
-    // The forms are compared before the first write.
     let (flag_field, flag, range) = match (stored.tail, tail) {
         (
             ProjectionTailFields::EarlyClose { flag: position },
@@ -2355,8 +2347,6 @@ mod tests {
         }
     }
 
-    /// A record of one polynomial spline block of degree one with the knots
-    /// zero and one in each of its `directions`.
     fn spline_record(directions: u32) -> (Vec<u8>, Vec<crate::sab::Record>) {
         use crate::test_support::carrier::{put_double, put_int, put_name};
         let width = RefWidth::Eight;

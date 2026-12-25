@@ -239,18 +239,13 @@ impl RosterIndex {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FastLoadComponentOccurrence {
     pub(super) id: String,
-    /// Zero-based position in the serialized occurrence table.
     ordinal: u32,
-    /// Exact marker byte in the serialized occurrence marker lane.
     marker: OccurrenceMarker,
-    /// Absolute file offset of the occurrence marker.
     marker_source_offset: u64,
-    /// One-based serialized prototype-table index.
     prototype_index: RosterIndex,
     pub(super) component_uuid: String,
     /// Absolute file offset of the UUID-table index.
     uuid_source_offset: u64,
-    /// Directory entry containing the roster.
     source_entry: String,
     pub(super) source_offset: u64,
 }

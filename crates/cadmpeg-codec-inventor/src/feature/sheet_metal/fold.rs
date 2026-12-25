@@ -55,7 +55,6 @@ impl FoldKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum FoldRefusal {
-    /// The record does not have the eight-property form.
     PropertyCount,
     /// Slot 0 is not a body selection of one body.
     Body,

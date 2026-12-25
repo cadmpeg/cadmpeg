@@ -46,12 +46,8 @@ pub(crate) fn load_artifact(
 /// document (§3.1, Rule B).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DigestReaders {
-    /// Every decode: a reader of the digest can follow the load.
     Any,
-    /// No reader of the document content digest follows the load.
     None,
-    /// Only a decode by the codec of this format, whose writer compares the
-    /// document with the digest. No other reader follows the load.
     Writer(FormatId),
 }
 

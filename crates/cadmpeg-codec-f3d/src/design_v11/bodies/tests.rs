@@ -94,7 +94,6 @@ fn stored_thickness(signed: f64, symmetric: bool) -> DesignThickenOperation {
     }
 }
 
-/// A one-sided thicken whose parameter holds `value` and owns the thickness.
 fn bound_thicken(signed: f64, value: f64) -> Stated {
     use crate::design_v11::body::tests::{SCOPE, STREAM};
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -413,8 +412,6 @@ fn a_modify_with_a_history_state_names_the_state_in_a_loss() {
     );
 }
 
-/// An Align whose constructor at record 806 states the motion, or omits its
-/// matrix.
 fn aligned(matrix_omitted: bool) -> Stated {
     let located = |value| Located { value, offset: 0 };
     let transform = if matrix_omitted {
@@ -576,7 +573,6 @@ fn a_replacement_reads_its_groups_beside_an_unread_prefix_word_and_identity() {
     }
 }
 
-/// A translation by 10, 20 and 30 millimetres.
 fn motion() -> DesignMoveOperation {
     DesignMoveOperation {
         transform: moved(1.0),

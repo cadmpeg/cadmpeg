@@ -74,7 +74,6 @@ impl SpineRows {
 pub(super) struct StoredPositions {
     pub(super) vertices: Vec<Vec<usize>>,
     by_point: HashMap<PointBits, usize>,
-    /// The coordinates, near each other within the relaxed tolerance.
     grid: PointGrid<[f64; 3], 3>,
 }
 

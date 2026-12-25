@@ -26,18 +26,14 @@ use super::assembly::{
 };
 use crate::loss::AlibreLossCode;
 
-/// The GUID of the document `asm_box`.
 const BOX_GUID: &str = "58F88938-2D66-43CA-BFF8-892C49CE60A9";
 
 const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Profile {
-    /// A `PROFILE` that lists nothing, as every real file has.
     Empty,
-    /// A `PROFILE` with a value.
     Filled,
-    /// A `PRODUCT`, which is no profile.
     Product,
 }
 
@@ -52,23 +48,16 @@ struct Inc {
     axes: [[f64; 3]; 3],
     scale: f64,
     origin: [f64; 3],
-    /// Whether the operator is null instead.
     no_operator: bool,
-    /// The hidden flag of the own member; `None` for no own member.
     own: Option<bool>,
-    /// The hidden flag of a member that names a component of a subassembly.
     nested: Option<bool>,
     /// The GUID of the member of the subassembly that the nested member names.
     link: String,
     configuration: String,
-    /// Attributes after the fifteenth.
     extra: usize,
-    /// What attribute 11 references.
     profile: Profile,
-    /// Attribute 9; `None` writes null.
     occurrence_guid: bool,
     anchored: bool,
-    /// Attribute 10: a flexible subassembly.
     flexible: bool,
 }
 
@@ -96,27 +85,18 @@ impl Inc {
 
 struct Config {
     name: String,
-    /// The position written at attribute 1; the list index where `None`.
     position: Option<u32>,
 }
 
 #[derive(Clone)]
 struct Mating {
     name: String,
-    /// The mate operation entity.
     entity: &'static str,
-    /// The inclusion number and the topology signature of each operand.
     first: (usize, String),
     second: (usize, String),
-    /// Whether each operand names the nested member of its inclusion and not
-    /// the own member.
     below: [bool; 2],
-    /// The distance in centimetres, or the angle in radians.
     value: f64,
-    /// The logical at attribute 3, which is true in a concentric and an angle
-    /// mate.
     first_logical: bool,
-    /// The logical at attribute 5, which is true in a concentric mate.
     odd_logical: Option<bool>,
 }
 
@@ -146,32 +126,20 @@ fn odd(state: Option<bool>, usual: bool) -> &'static str {
 struct Synth {
     inclusions: Vec<Inc>,
     configurations: Vec<Config>,
-    /// The index of the active configuration, if any.
     active: Option<usize>,
-    /// Further entity lines.
     entities: Vec<String>,
-    /// Inclusion numbers that the active configuration suppresses.
     suppressed: Vec<usize>,
-    /// Lists an inclusion and a configuration that are not records of their
-    /// kind.
     broken: bool,
-    /// The `Default Units` of the workspace; `None` writes no workspace.
     units: Option<String>,
     datums: Datums,
-    /// The constraints, listed at attribute 21 of the assembly.
     mates: Vec<Mating>,
-    /// The inclusion numbers that attribute 27 of the first configuration
-    /// lists as flexible; `None` writes a configuration without it.
     flexible_listed: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Datums {
-    /// A plane through the origin.
     Origin,
-    /// A plane through (1, 0, 0) cm.
     Off,
-    /// No list.
     Absent,
 }
 
@@ -502,7 +470,6 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
 #[derive(Debug)]
 struct Beside {
     files: Vec<(String, Vec<u8>)>,
-    /// A file that is there and that the source does not read.
     refused: Option<&'static str>,
     asked: std::cell::RefCell<Vec<String>>,
 }
@@ -1392,8 +1359,6 @@ fn a_part_under_several_mates_keeps_what_no_mate_holds() {
     }
 }
 
-/// The member GUID of `asm_cylinder<2>` in `sub3`, which `sub3` places at
-/// (30, 0, 20) mm.
 const SUB3_SECOND_CYLINDER: &str = "C441B953-E343-49AE-B0A8-CF95C40DEE97";
 
 fn mated_below(at: [f64; 3], link: &str) -> Synth {

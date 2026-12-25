@@ -264,7 +264,6 @@ pub(crate) fn project_with_states(
         linked_items::release_parts(&mut ordinals, scope_records, histories);
     }
     let linked_features = features::linked_features(scope_records, &ordinals);
-    // The decode of each document raises the losses of this read.
     let mut stored = features::read(
         scope_records,
         &ordinals,
@@ -1188,8 +1187,6 @@ impl<'a> StateTailsIndex<'a> {
         }
     }
 
-    /// The tail of each scope and derive context, keyed by its stream and
-    /// record index. `history_of` gives the ASM history that a scope id binds.
     pub(crate) fn tails<'h: 'a>(
         &self,
         history_of: impl Fn(&str) -> Option<&'h str>,
@@ -1258,7 +1255,6 @@ fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::T
     }
 }
 
-/// Reports built state-changing features outside the stored-state walk.
 fn unread_scope(
     ir: &CadIr,
     definition: &ProductDefinitionId,

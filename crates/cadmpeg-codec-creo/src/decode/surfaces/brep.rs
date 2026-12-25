@@ -81,21 +81,13 @@ const FACE_REJECTION_OPERAND_SAMPLE_LIMIT: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) enum FaceAdmissionRejection {
-    /// The topology face has no unique transferred neutral surface carrier.
     MissingSurfaceCarrier,
-    /// No unique native orientation exists for the candidate face.
     MissingOrientation,
-    /// More than one typed model surface claims the candidate face identity.
     AmbiguousSurfaceCarrier,
-    /// The topology component names the face but no closed native loop decoded.
     MissingLoops,
-    /// At least one boundary curve lacks a solved endpoint vertex pair.
     UnresolvedBoundaryVertices,
-    /// At least one boundary curve has more than one typed model carrier.
     AmbiguousBoundaryCurve,
-    /// A two-edge loop did not satisfy the strict native parameter proof.
     TwoEdgeParameterProof,
-    /// No deterministic loop order was established from geometry or pcurves.
     LoopOrdering,
 }
 
@@ -827,20 +819,12 @@ fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTr
         .collect()
 }
 
-/// What two faces of one shell share.
 #[derive(PartialEq, Eq, Hash)]
 enum Shared {
     Curve(u32),
     Vertex(u32),
 }
 
-/// Drop admitted faces that form a shell of only non-visible or active-datum
-/// carrier surfaces, with no visible material surface row.
-///
-/// Visible rows can name carrier faces beside a body face loop, so the source
-/// face component still connects them to the body. Their own loops lie outside
-/// every material face loop and would emit open shells. Such carrier-only
-/// shells remain native; the body's material shell stays closed.
 fn exclude_carrier_only_shells(
     namespaces: &NativeSurfaceNamespaces<'_>,
     eligible_faces: &mut BTreeMap<u32, Vec<&crate::topology::Loop>>,
@@ -1269,13 +1253,6 @@ fn legacy_body_ownership_is_unambiguous(scan: &ContainerScan, component_count: u
         || component_count <= 1
 }
 
-/// Partition one native component into valid neutral shells.
-///
-/// Faces that share a vertex, and so also faces that share an edge, are in one
-/// face shell.
-/// Solved curves excluded from a face loop remain wire topology, attached to
-/// a face shell only when exactly one shell touches an endpoint and otherwise
-/// grouped in a wire shell.
 fn split_neutral_component_shells(
     faces: &[FaceRegionKey],
     wire_curves: &BTreeSet<u32>,
@@ -2981,8 +2958,6 @@ impl<'a> BrepFaceCandidateIndexes<'a> {
 
 struct BrepEdgeIndexes {
     edge_vertices: BTreeMap<u32, [u32; 2]>,
-    /// The number of model curves that carry each edge's numbered identity,
-    /// with 2 standing for two or more.
     model_curve_counts: BTreeMap<u32, usize>,
     admitted_edge_curves: BTreeSet<u32>,
 }
@@ -3374,7 +3349,6 @@ struct BrepFaceReferences {
     face: FaceId,
     shell_id: ShellId,
     loop_ids: Vec<LoopId>,
-    /// The classified loops, or `None` when the face has no loop.
     face_loops: Option<cadmpeg_ir::topology::FaceLoops>,
 }
 
@@ -3531,8 +3505,6 @@ fn one_coedge_pcurve_use(value: Option<PcurveUse>) -> Vec<PcurveUse> {
     pcurves
 }
 
-/// Remove the unresolved-carrier losses of `curve_id`: a carrier that every
-/// stored sample of its chart paths agrees with is now transferred.
 fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, curve_id: u32) {
     let prefix = format!("Curve {curve_id} chart on face ");
     losses.retain(|loss| {
@@ -3541,11 +3513,6 @@ fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNot
     });
 }
 
-/// Transfer the native `VisibGeom` B-rep: bodies, faces, loops, and coedges.
-///
-/// A coedge whose projected pcurve lane the IR carrier refuses is emitted
-/// without a pcurve use, which the model carries, so the refusal is a loss
-/// note naming the curve row and the face.
 pub(in super::super) fn transfer_native_brep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

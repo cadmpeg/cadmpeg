@@ -76,24 +76,18 @@ impl Dim {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unit {
-    /// Not a real value.
     None,
     Fixed(Dim),
-    /// By the joint degree of freedom.
     Joint {
         linear: Dim,
         angular: Dim,
     },
-    /// The unit of the mimic joint's degree of freedom over that of its
-    /// reference axis.
     MimicGearing,
-    /// By a boolean attribute of the schema.
     Switched {
         switch: &'static str,
         off: Dim,
         on: Dim,
     },
-    /// By `physxForce:mode`.
     Mode {
         force: Dim,
         acceleration: Dim,

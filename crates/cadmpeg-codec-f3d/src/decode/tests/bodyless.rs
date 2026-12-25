@@ -225,8 +225,6 @@ fn an_undecoded_mesh_only_design_with_a_sketch_names_its_mesh_containers() {
     assert_eq!(report.losses.len(), 5);
 }
 
-/// A decoded container that no Design mesh body joins holds no current mesh
-/// body, so it does not count toward a mesh-only design.
 #[test]
 fn unjoined_mesh_containers_keep_the_sketch_only_classification() {
     let report = classify(
@@ -254,8 +252,6 @@ fn unjoined_mesh_containers_keep_the_sketch_only_classification() {
     ));
 }
 
-/// A mesh-only design whose mesh decodes transfers its geometry as
-/// tessellation.
 #[test]
 fn a_decoded_mesh_only_design_transfers_its_geometry() {
     let report = classify(
@@ -290,8 +286,6 @@ fn explicitly_empty_model_maps_without_carriers_make_an_empty_design() {
     assert!(!has_code(&report, F3dLossCode::BodylessDesignCarrier));
 }
 
-/// A bodyless design reports the body history tails collected for it: a
-/// feature output body that no decoded history holds gets the unread loss.
 #[test]
 fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
@@ -325,8 +319,6 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     });
 }
 
-/// Carriers of a decoded Design whose model-body maps are explicitly empty and
-/// that stores no BREP, mesh, body, sketch, reference image, or Design record.
 fn blank_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,

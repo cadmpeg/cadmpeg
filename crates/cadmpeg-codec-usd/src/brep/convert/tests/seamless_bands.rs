@@ -20,8 +20,6 @@ fn circle(use_: usize, start: [f64; 2], end: [f64; 2]) -> LoopTrace {
     }
 }
 
-/// A loop whose control points start more than the fit before the turn
-/// keeps the pcurve range.
 #[test]
 fn a_hole_that_starts_just_before_the_turn_keeps_its_pcurve_range() {
     let mut hole = circle(1, [0.0, 0.5], [1.0, 0.5]);
@@ -63,7 +61,6 @@ fn a_seamless_cylinder_band_converts_on_one_turn_with_its_trims_in_it() {
     assert_pcurves_within(&converted.brep, 0, u, 1e-12 * TAU);
 }
 
-/// A loop that a face lists twice moves by one turn.
 #[test]
 fn a_loop_listed_twice_moves_once() {
     let loops = [

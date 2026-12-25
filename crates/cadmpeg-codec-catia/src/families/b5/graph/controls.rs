@@ -1,9 +1,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(in crate::families) enum B5FramingControl {
-    /// Control byte `03`.
     Control03 = 0x03,
-    /// Control byte `05`.
     Control05 = 0x05,
 }
 
@@ -20,21 +18,13 @@ impl B5FramingControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(in crate::families) enum B5EdgeTerminalControl {
-    /// Control byte `01`.
     Control01 = 0x01,
-    /// Control byte `02`.
     Control02 = 0x02,
-    /// Control byte `21`.
     Control21 = 0x21,
-    /// Control byte `22`.
     Control22 = 0x22,
-    /// Control byte `25`.
     Control25 = 0x25,
-    /// Control byte `26`.
     Control26 = 0x26,
-    /// Control byte `29`.
     Control29 = 0x29,
-    /// Control byte `2a`.
     Control2A = 0x2a,
 }
 
@@ -57,9 +47,7 @@ impl B5EdgeTerminalControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(in crate::families) enum B5VertexIncidenceControl {
-    /// Control byte `00`.
     Control00 = 0x00,
-    /// Control byte `04`.
     Control04 = 0x04,
 }
 

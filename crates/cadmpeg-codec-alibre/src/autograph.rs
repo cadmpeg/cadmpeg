@@ -31,11 +31,8 @@ const PIECE_KIND: &str = "1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FaceCode {
-    /// `LF`: a lateral face of the feature.
     Lateral,
-    /// `FF`: the front face of the feature.
     Front,
-    /// `BF`: the back face of the feature.
     Back,
 }
 
@@ -61,9 +58,7 @@ pub(crate) struct FilletRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// A face, by its face record.
     Face(u32),
-    /// An edge, by the two face records beside it.
     Edge(u32, u32),
 }
 

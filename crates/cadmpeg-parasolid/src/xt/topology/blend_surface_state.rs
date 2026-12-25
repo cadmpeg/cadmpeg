@@ -226,8 +226,6 @@ mod tests {
         source_interval, BlendOffsets, BlendSurfaceState, EPS_SOURCE_OFFSET_METRES, METRES_TO_MM,
     };
 
-    /// Two zero offsets state the zero-radius canal of an edge. Each zero
-    /// keeps its sign through the model and wire forms.
     #[test]
     fn two_zero_offsets_admit_the_edge_canal_with_their_signs() {
         for source in [[0.0, 0.0], [-0.0, 0.0], [0.0, -0.0]] {

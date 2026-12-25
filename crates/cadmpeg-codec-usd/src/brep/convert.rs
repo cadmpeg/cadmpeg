@@ -70,9 +70,7 @@ fn finite<const N: usize>(point: [f64; N]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ParamMap {
-    /// The NURBS parameter is the record parameter.
     Identity,
-    /// The record parameter states an elliptic or hyperbolic arc.
     Arc(RationalArc),
 }
 
@@ -165,8 +163,6 @@ fn axes(frame: &super::Frame) -> (V3, V3, V3, V3) {
     (frame.position, x, cross(z, x), z)
 }
 
-/// The NURBS form of analytic curve `curve` over `[start, end]`, with the
-/// map from its parameter.
 fn analytic_curve(
     curve: &AnalyticCurve,
     start: f64,
@@ -316,16 +312,10 @@ fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
 type Turns = Vec<(usize, [f64; 2])>;
 
 struct LoopTrace {
-    /// The oriented edges of the loop.
     uses: Vec<usize>,
-    /// The record parameters where the first pcurve starts and the last ends.
     ends: [[f64; 2]; 2],
-    /// The smallest and largest `u` of the control points of the pcurves.
     u_span: [f64; 2],
-    /// The smallest and largest `v` of the control points of the pcurves.
     v_span: [f64; 2],
-    /// Whether the loop has a pole: a vertex loop, a pole of the loop, a
-    /// pcurve that starts on the axis, or a loop with no pcurve.
     pole: bool,
 }
 
@@ -1087,9 +1077,7 @@ const ALONG_SLACK: f64 = 64.0;
 
 #[derive(Debug, Clone, Copy)]
 struct TraceTolerance<'a> {
-    /// The deviation in the surface parameters.
     parameters: f64,
-    /// The surface that carries the pcurve and the deviation on it.
     on: Option<(&'a NurbsSurfaceRecord, f64)>,
 }
 
@@ -2480,10 +2468,6 @@ fn boundary_curve(
     })
 }
 
-/// Gives face `face`, which has no loop, the boundary of its surface domain
-/// as its outer loop: an edge for each side that does not collapse to a
-/// point, one seam edge for two sides that coincide, and, when `trimmed`,
-/// the sides of the domain as pcurves. `grid` holds the vertices of `brep`.
 fn boundary_loop(
     brep: &mut Brep,
     grid: &mut PointGrid<V3, 3>,

@@ -61,8 +61,6 @@ fn parameter(ir: &CadIr, name: &str) -> ParameterId {
         .clone()
 }
 
-/// The unread operand of a marked feature is a loss of the written file. A
-/// Pipe whose records are all read has none.
 #[test]
 fn a_complete_pipe_is_written_without_an_unread_operand() {
     use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
@@ -96,8 +94,6 @@ fn a_complete_pipe_is_written_without_an_unread_operand() {
     }
 }
 
-/// The patch of a geometry edit reads the archive once, so an input ceiling
-/// that admits one decode of it admits the write.
 #[test]
 fn a_saved_design_patches_from_one_read_of_the_archive() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
@@ -239,7 +235,6 @@ fn an_edited_dimension_synthesizes_the_same_file_from_the_decode_and_from_cadir(
     assert_eq!(d1(&bytes), Some(three_millimetres()));
 }
 
-/// Whether a document, the first, states the edit of the second.
 type Stated = Box<dyn Fn(&CadIr, &CadIr) -> bool>;
 
 type Arm<'a> = (

@@ -24,8 +24,6 @@ fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
     ));
 }
 
-/// One edge between a start and an end vertex on one carrier, with its stored
-/// range and tolerance.
 struct PlanarEdge {
     edge: cadmpeg_ir::topology::Edge,
     curve_id: cadmpeg_ir::ids::CurveId,
@@ -236,7 +234,6 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
     assert_eq!(losses.len(), 1);
 }
 
-/// A one-vertex edge on the closed square `(0,0) → (1,0) → (1,1) → (0,1) → (0,0)`.
 fn closed_square_edge(
     param_range: Option<[f64; 2]>,
 ) -> (
@@ -423,8 +420,6 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     assert!((poles[poles.len() - 1].get().u - 2.25).abs() < EPS_PARAMETER_E9);
 }
 
-/// The trim range of an edge between two points on a spline of degree one with
-/// one unit of parameter for each chord.
 fn polyline_trim_range(
     poles: &[[f64; 3]],
     ends: [cadmpeg_ir::math::Point3; 2],
@@ -500,8 +495,6 @@ fn an_edge_takes_its_range_on_a_polyline_with_chords_below_its_tolerance() {
     assert!((end - 80.0).abs() < EPS_PARAMETER_E9);
 }
 
-/// One planar edge between `start` and `end` on `geometry`, with its stored
-/// range and tolerance, projected onto the XY plane.
 fn project_planar_edge(
     geometry: &cadmpeg_ir::geometry::CurveGeometry,
     ends: [cadmpeg_ir::math::Point3; 2],
@@ -555,8 +548,6 @@ fn an_elliptical_edge_about_the_opposite_axis_runs_counterclockwise_from_its_end
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::f64::consts::FRAC_PI_2;
 
-    // About axis -z from reference +x, parameter π/2 is at -y: in the sketch
-    // plane the edge turns clockwise from (2, 0) to (0, -1).
     let ellipse = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
         EllipseCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),

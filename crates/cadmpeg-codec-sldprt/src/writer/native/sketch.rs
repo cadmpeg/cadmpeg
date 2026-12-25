@@ -98,15 +98,10 @@ const DISTANCE_DIMENSION_TAIL: [u8; 34] = {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::writer) enum DimensionClass {
-    /// `sgCircleDim`: a radius or diameter.
     Circle,
-    /// `sgPntPntDist`.
     PointPoint,
-    /// `sgPntLineDist`.
     PointLine,
-    /// `sgLLDist`.
     LineLine,
-    /// `sgPntPntHorDist`.
     Horizontal,
 }
 
@@ -198,7 +193,6 @@ pub(in crate::writer) enum Curve {
         end: usize,
         centre: usize,
     },
-    /// A full circle through `on` about `centre`.
     Circle {
         on: usize,
         centre: usize,
@@ -379,19 +373,12 @@ pub(in crate::writer) fn one_circle_about_origin(sketch: &Sketch) -> bool {
 struct CircleRecord {
     kind: u32,
     locus: [u16; 2],
-    /// The plane-reference identifier, for the origin point's projection.
     projection: Option<u32>,
     at: [f64; 2],
-    /// The u16 after the coordinates.
     word: u16,
-    /// The count of curve uses at the point.
     uses: u16,
-    /// The handle of the curve whose ends meet there.
     curve: Option<Operand>,
-    /// The count of the record array that follows, or the line count after
-    /// the last record.
     next_array: u32,
-    /// The identifier of the next record, `0` after the last.
     next_id: u32,
 }
 

@@ -7,15 +7,10 @@ use cadmpeg_ir::units::FiniteVector;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveArrayField {
-    /// First primitive point.
     P1,
-    /// Second primitive point.
     P2,
-    /// Primitive points.
     Points,
-    /// Consecutive vertex positions.
     VertexPositions,
-    /// Interleaved vertex normals and positions.
     VertexNormalsAndPositions,
 }
 

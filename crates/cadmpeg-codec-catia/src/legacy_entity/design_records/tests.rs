@@ -151,7 +151,6 @@ fn the_last_byte_of_a_value_is_no_head_marker() {
     assert!(records.records[1].field("ResultOUT").is_some());
 }
 
-/// Each production stores a text that a later name selects.
 #[test]
 fn a_qualifier_a_packed_text_and_an_unnamed_type_keep_the_table_order() {
     let mut run = Run::new(&[]);
@@ -240,7 +239,6 @@ fn a_truncated_identity_list_becomes_other_instead_of_a_partial_list() {
     );
 }
 
-/// The marker of a head and the first byte of its class can read as a text.
 #[test]
 fn a_marker_before_a_head_is_no_text() {
     let mut run = Run::new(&["ab"]);

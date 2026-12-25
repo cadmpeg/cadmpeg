@@ -74,7 +74,6 @@ fn scene_rejects_wrong_prologue_markers_counts_indices_and_nonrigid_matrices() {
     }
 }
 
-/// The id of the native record `name`.
 fn record(name: &str) -> String {
     format!("f3d:test:record#{name}")
 }

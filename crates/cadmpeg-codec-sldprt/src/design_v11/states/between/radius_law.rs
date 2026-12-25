@@ -89,10 +89,6 @@ fn unstated<Q>(stations: &Stations<Q>) -> bool {
     stations.law.is_none() && ends(&first.at) == Some(0.0) && ends(&last.at) == Some(1.0)
 }
 
-/// Whether the radii `shown` at the two ends of a blend are the two radii of
-/// `stations`, in either order, because the first edge can be stored against
-/// the direction of the chain. A radius that is not known on one of the two
-/// sides contradicts nothing.
 fn has_radii(
     stations: &Stations<NonNegativeLength>,
     shown: Option<[f64; 2]>,

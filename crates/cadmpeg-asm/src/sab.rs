@@ -33,14 +33,9 @@ pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<
     }
 }
 
-/// The record that closes the solved partition of a binary stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Boundary {
-    /// The first record of the construction history: the
-    /// `Begin-of-ACIS-History-Data` or `Begin-of-ASM-History-Data` preamble, or
-    /// a `delta_state` in a stream that stores no preamble.
     History,
-    /// `End-of-ACIS-data` or `End-of-ASM-data`.
     End,
 }
 
@@ -61,9 +56,7 @@ impl Boundary {
     }
 }
 
-/// The names of the record that starts the construction history.
 const HISTORY_PREAMBLES: [&[u8]; 2] = [b"Begin-of-ACIS-History-Data", b"Begin-of-ASM-History-Data"];
-/// The names of the record that ends the stream.
 const DATA_ENDS: [&[u8]; 2] = [b"End-of-ACIS-data", b"End-of-ASM-data"];
 
 const BOUNDARY_WORDS: usize = 5;
@@ -192,9 +185,6 @@ pub(crate) fn scan_history_boundary(
     None
 }
 
-/// Whether a record name chain is the history-section wrapper of a
-/// construction-history archive: `End-of-ASM-History-Section` on the ASM
-/// branch or `End-of-ACIS-History-Section` on the ACIS branch.
 fn history_section_chain(parts: &[&str]) -> bool {
     matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"])
 }
@@ -1023,7 +1013,6 @@ pub(crate) fn lex_payload(
 /// the offset just past it. Control tags (`0x0d`/`0x0e` name tokens, `0x11`
 /// terminator) are returned via [`Lexed`] so the framer can act on them.
 pub(crate) enum Lexed<'a> {
-    /// A payload token.
     Value(Token),
     /// `0x0d` identifier (name terminator).
     Ident(RawIdent<'a>),
@@ -1046,7 +1035,6 @@ pub(crate) enum Lexed<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RawIdent<'a> {
     bytes: &'a [u8],
-    /// Stream offset of the first identifier byte.
     offset: usize,
     tag: u8,
 }
@@ -1060,13 +1048,10 @@ impl<'a> RawIdent<'a> {
         })
     }
 
-    /// The whole identifier as UTF-8 text.
     pub(crate) fn text(&self) -> Result<&'a str, StreamError> {
         self.utf8(self.bytes)
     }
 
-    /// The identifier split before a trailing `%` and four index bytes, when it
-    /// ends in one. The name part must be UTF-8; the index bytes are raw.
     fn interned(&self) -> Result<Option<(&'a str, u32)>, StreamError> {
         let Some(split) = self.bytes.len().checked_sub(5) else {
             return Ok(None);
@@ -1445,16 +1430,12 @@ pub fn frame(
     .map(|framed| framed.records)
 }
 
-/// Smallest active slice eligible for verified speculative parallel framing.
 const PARALLEL_FRAME_MIN_BYTES: usize = 512 << 10;
 
-/// Maximum forward scan from each partition target to locate a candidate record start.
 const PARALLEL_CANDIDATE_SCAN_BYTES: usize = 64 << 10;
 
-/// Maximum subtype nesting depth accepted inside a speculative chunk before falling back.
 const SPECULATIVE_MAX_DEPTH: usize = 256;
 
-/// Record-count batch each parallel framing worker draws from the shared entity cap.
 const PARALLEL_ENTITY_BATCH: usize = 64;
 
 fn draw_entity_quota(remaining: &AtomicUsize) -> usize {
@@ -1683,24 +1664,19 @@ pub fn frame_history(
 enum Extent {
     /// At the limit, which follows the `0x11` terminator of the last record.
     Exact,
-    /// At the limit, which can end the last record without a terminator.
     OpenEnd,
-    /// Like [`Extent::OpenEnd`], or at the [`Boundary`] of the solved records.
     Solved,
 }
 
 #[derive(Clone, Copy)]
 struct FrameMode {
     extent: Extent,
-    /// Identifiers are resolved through the save format's intern table.
     intern_names: bool,
 }
 
 struct Framed {
     records: Vec<Record>,
-    /// Offset of the first byte that the pass left unread.
     limit: usize,
-    /// The record that stopped the pass before its limit.
     boundary: Option<Boundary>,
 }
 
@@ -3121,7 +3097,6 @@ mod tests {
         let mut idx = 0_i64;
         while bytes.len() < 768 << 10 {
             if idx % 31 == 0 {
-                // Embed bytes that pass candidate head + 3-record probe inside a string token.
                 bytes.extend_from_slice(b"\x0d\x06attrib");
                 bytes.push(0x07);
                 let mut payload = Vec::with_capacity(120);
@@ -3178,8 +3153,6 @@ mod tests {
         let mut inserted_deep = false;
         while bytes.len() < 640 << 10 {
             if !inserted_deep && bytes.len() >= 384 << 10 {
-                // Exceeds SPECULATIVE_MAX_DEPTH (256) inside chunk >= 1 while staying below
-                // policy.limits.max_recursion_depth (512).
                 bytes.extend_from_slice(b"\x0d\x04face");
                 bytes.extend(std::iter::repeat_n(0x0f, 270));
                 bytes.push(0x04);
@@ -3213,7 +3186,6 @@ mod tests {
             assert_eq!(ctx_p.usage(), ctx_s.usage(), "workers={workers}");
         }
 
-        // Also verify malformed token inside chunk >= 1 fails cleanly without hanging.
         let mut bad = bytes;
         let mid = bad.len() / 2;
         let term = bad[mid..].iter().position(|&b| b == 0x11).unwrap() + mid + 1;
@@ -3237,8 +3209,6 @@ mod tests {
 
         let mut bytes = Vec::new();
         let mut idx = 0_i64;
-        // Build a >= 320 KiB stream where early records exceed max_entities (1500)
-        // and a later record exceeds max_recursion_depth (8).
         let mut inserted_deep = false;
         while bytes.len() < 320 << 10 {
             if !inserted_deep && idx > 2_000 {
@@ -3264,7 +3234,6 @@ mod tests {
         policy.limits.max_entities = 1_500;
         policy.limits.max_recursion_depth = 8;
 
-        // 1. declared_entities above max_entities refuses immediately on Entities.
         let arena_d = DecodeArena::new();
         let (ctx_d, _) = DecodeContext::from_root_bytes(&bytes, &arena_d, &policy).unwrap();
         let err_d =
@@ -3276,8 +3245,6 @@ mod tests {
         ));
         assert!(matches!(err_d, super::StreamFailure::Resource(_)));
 
-        // 2. Earlier record exceeds max_entities while later record exceeds max_recursion_depth:
-        //    must fuse Entities (same ResourceDimension as serial frame_stream).
         let arena_s = DecodeArena::new();
         let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
         let _serial_err = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight, None)

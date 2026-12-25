@@ -109,10 +109,6 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("head", head), ("parts", V::List(parts))]))
 }
 
-/// Keep the feature whose mesh the macro feature with the head `head` takes, and the one that holds
-/// a mesh. The first part of the feature names the feature that it takes a mesh from. That
-/// feature holds the ones that take its mesh in its object, so its own part, with the mesh,
-/// follows the parts of the last of them.
 fn note_mesh_sources(r: &mut Reader<'_>, head: &V, parts: &[V]) {
     let number = head.get("oid").as_int();
     let Some(number) = number.and_then(|number| u32::try_from(number).ok()) else {

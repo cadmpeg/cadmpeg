@@ -161,7 +161,6 @@ fn stored_one(
     Some((entity, derived))
 }
 
-/// The faces of the cube with their lists, the top with `top`.
 fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
     FACES
         .map(|(face, local)| match face {
@@ -231,7 +230,6 @@ fn a_hole_start_face_resolves_only_in_a_matching_input_state() {
     assert!(resolved(&hole, &cube(&[])).is_none());
 }
 
-/// The part's lists, as the name table of the current state holds them.
 fn part_names() -> Names<'static> {
     Names::new(
         Persistent {
@@ -252,8 +250,6 @@ fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
         .collect()
 }
 
-/// A face of merged faces is named by each list its native name holds end to
-/// end; a list of a class whose own words the name does not state ends them.
 #[test]
 fn a_stored_state_delimits_the_lists_its_face_names_hold() {
     let (state, _) = merged_cube(&with_top(&[list(2), list(8)]));
@@ -283,7 +279,6 @@ fn a_stored_state_delimits_the_lists_its_face_names_hold() {
     assert_eq!(top(&lists), vec![list(2)]);
 }
 
-/// Edge 4 of the cube lies between its front and its top.
 #[test]
 fn an_edge_is_the_one_between_the_two_faces_its_lists_name() {
     let derived = "definition.operation.value.sets.0.edges.picks.value.0.resolved".to_owned();
@@ -308,7 +303,6 @@ fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     assert_eq!(edge(&[2, 4]), None);
 }
 
-/// A fillet that selects edge 4 of the cube and the edges of its top.
 #[test]
 fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
     let named = |locals: &[u32]| picks(locals)["picks"]["value"].clone();
@@ -346,8 +340,6 @@ fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
     assert_eq!(derived, [FieldName::try_from(path.to_owned()).unwrap()]);
 }
 
-/// A fillet of edge 4 of the cube, from corner 4 at the left to corner 5 at
-/// the right, whose radii start at the vertex that `start` picks.
 fn variable_fillet(start: &Value) -> FeatureOperation {
     let station = |fraction: f64, radius: f64| {
         json!({

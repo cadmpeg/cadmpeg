@@ -49,9 +49,7 @@ pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Status {
-    /// Every top-level object was read to the end of the stream.
     End,
-    /// A rule stopped the walk.
     Stop(reader::Stop),
 }
 
@@ -68,43 +66,27 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
-    /// What the components of each object list of a fillet name, by the tag position of the list.
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
-    /// The radii of single edges of fillets, in stream order.
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
-    /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
-    /// The values of the cosmetic threads read, in stream order.
     pub(crate) thread_values: Vec<reader::ThreadValues>,
-    /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
-    /// Where each end of a revolution starts, and its end condition.
     pub(crate) turn_ends: Vec<(usize, u32)>,
-    /// Where the data of each revolved surface starts, and its reverse byte.
     pub(crate) surface_turns: Vec<(usize, u32)>,
-    /// The counted lists of references read, in stream order.
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
-    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
-    /// object, and none for a display object of another class.
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
-    /// The numbers of the child features that each feature object names, by its own number.
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
-    /// The surface extensions read, in stream order.
     pub(crate) extensions: Vec<reader::WalkedExtension>,
-    /// The curves of the contacts of fill surfaces, in stream order.
     pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
-    /// The name of each solid loft read and the word that states whether it merges its result, in
-    /// stream order.
     pub(crate) loft_merges: Vec<(String, u32)>,
-    /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
@@ -116,10 +98,7 @@ pub(crate) struct Walk {
     pub(crate) jumped: bool,
     pub(crate) native_body_lists: Vec<reader::V>,
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
-    /// The identifiers of the bodies that each named feature makes in its body head.
     pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
-    /// The object identifier of each hole whose scope lists bodies, where the list starts, and
-    /// its count.
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     pub(crate) block_flags: Vec<(u32, usize)>,
@@ -328,13 +307,9 @@ pub(crate) fn walk<'b>(
 }
 
 struct Rest {
-    /// The mate objects read, as [`rules::feature::mate`] summarises them.
     mates: Vec<reader::V>,
-    /// The class map when the walk ended.
     known: HashMap<u32, Arc<str>>,
-    /// The map counter when the walk ended.
     counter: u32,
-    /// The offset and word of the last tag the walk read.
     last_tag: Option<(usize, u16)>,
 }
 
@@ -587,40 +562,23 @@ pub(crate) fn configuration_map(
 /// (§2.2).
 #[derive(Debug)]
 pub(crate) enum CompoundCount {
-    /// A tag of a class the stream declares pins the counter, and the
-    /// class-index scan of `Config-N` reconciles with it.
     Reconciled {
-        /// The counter.
         count: u32,
-        /// The map of the class-index scan bounded at the counter.
         map: crate::archive::ClassIndexMap,
-        /// The offset of the tag that pins the counter on that map.
         tag_at: usize,
     },
-    /// A tag of a class the stream declares pins the counter, and the
-    /// class-index scans of `Config-N` do not reconcile with it.
     Pinned(u32),
-    /// The walk reads no tag of a class the stream declares, so no tag pins
-    /// the counter.
     Unreferenced,
-    /// No counter is pinned, for the reason given.
     Unpinned(Unpinned),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unpinned {
-    /// The class map reaches [`PROBE_COUNTER`].
     MapPastProbe,
-    /// The walk from [`PROBE_COUNTER`] stops before a tag of a class the
-    /// stream declares.
     NoTag,
-    /// The tag gives this many candidates, more than [`PIN_CANDIDATES`].
     Candidates(usize),
-    /// No candidate's walk reads past the tag.
     NoneReadsPast,
-    /// The walks from these two candidates score equally.
     Tie(u32, u32),
-    /// The budget of the walks and scans refuses them.
     Refused,
 }
 
@@ -697,16 +655,12 @@ pub(crate) fn compound_count(
 }
 
 enum Pin {
-    /// The counter whose walk scores highest, the offset of the tag that pins
-    /// it, and the other candidates whose walks read past that tag.
     Pinned {
         count: u32,
         tag_at: usize,
         others: Vec<u32>,
     },
-    /// The walk reads no tag of a class the stream declares.
     Unreferenced,
-    /// No counter is pinned.
     Unpinned(Unpinned),
 }
 
@@ -771,12 +725,8 @@ fn pin(
 }
 
 enum ExactMap {
-    /// The grammar read the whole stream and ended at the expected count.
     Read(BTreeMap<u32, String>),
-    /// The class-map walk from the grammar's last exact position reached the
-    /// expected count.
     Seeded(BTreeMap<u32, String>),
-    /// Neither.
     None,
 }
 

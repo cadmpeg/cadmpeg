@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// The model holds two bodies, and the state 2 of its history, before the one
-/// item `x` that changes it, holds the first of them.
 #[test]
 fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread() {
     let smbh = crate::test_support::history_stream::DesignScale {

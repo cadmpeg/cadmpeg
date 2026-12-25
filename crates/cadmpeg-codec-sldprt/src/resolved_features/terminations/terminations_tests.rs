@@ -139,7 +139,6 @@ fn termination_consensus_uses_stable_reference_identity_across_lanes() {
     assert!(super::consensus_termination_vote(&[Some(first_depth), Some(second_depth)]).is_none());
 }
 
-/// One extrusion record named `extrusion` and one lane that holds `native_payload`.
 fn extrusion_lane(native_payload: Vec<u8>) -> (Vec<FeatureHistory>, FeatureInputLane) {
     let histories = vec![history(vec![Feature {
         source_id: FeatureSource::from_value(10),
@@ -210,8 +209,6 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
     }
 }
 
-/// The lane `id` of a configuration whose combine names the body `target`, then `middle`, then
-/// `tool`, from the byte `start` on.
 fn combine_lane(id: &str, start: usize, bodies: [u32; 3]) -> FeatureInputLane {
     let mut payload = vec![0; start + 320];
     for (index, local_id) in bodies.into_iter().enumerate() {
@@ -232,7 +229,6 @@ fn combine_lane(id: &str, start: usize, bodies: [u32; 3]) -> FeatureInputLane {
     }
 }
 
-/// The object of a combine stands at another place in the lane of each configuration.
 #[test]
 fn a_combine_takes_the_bodies_that_its_lanes_agree_on() {
     let histories = [history(vec![Feature {

@@ -227,9 +227,6 @@ fn an_edge_recipe_selects_the_edge_between_named_faces_on_the_stored_line() {
     );
 }
 
-/// The faces 10, 11 and 12 are pieces of one plane face with the name 6. The
-/// pieces 10 and 12 share an edge, and the piece 11 shares one with the face
-/// 13, which has the name 5.
 #[test]
 fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
     let mut topology = state();

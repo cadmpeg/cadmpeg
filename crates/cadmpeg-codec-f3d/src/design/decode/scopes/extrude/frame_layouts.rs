@@ -68,7 +68,6 @@ enum Frames {
 }
 
 pub(crate) struct FixedLayout {
-    /// The class pairs of the layout. An empty list admits every pair.
     classes: &'static [(&'static str, &'static str)],
     frames: Frames,
     reference_count: usize,
@@ -417,7 +416,6 @@ pub(super) fn compact_distance(
 pub(super) struct Shifted {
     marker: Option<usize>,
     pub(super) origin: usize,
-    /// The reference count, from `origin`.
     reference_count: usize,
 }
 

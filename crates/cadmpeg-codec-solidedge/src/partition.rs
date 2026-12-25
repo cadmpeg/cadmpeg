@@ -86,8 +86,6 @@ pub(crate) fn delta_state_assumption(delta: View<'_>) -> Result<Option<String>, 
     Ok(None)
 }
 
-/// Verify that the main line reads and that the stream holds no mark beside
-/// or after the current one.
 fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     let line = MainLine::read(records)
         .map_err(|error| format!("paired delta stream main line is invalid: {error}"))?;
@@ -176,15 +174,12 @@ fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
 pub(crate) enum Content {
     /// `STREAM<n>`: the body state of the document.
     Primary,
-    /// `CNSTRCT<n>`: construction bodies only.
     Construction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A `.P_B` partition stream.
     Partition,
-    /// A `.X_B` part transmit stream.
     Transmit,
 }
 
@@ -243,19 +238,14 @@ pub(crate) fn content(path: &str) -> Option<Content> {
 /// `PARASOLID/` (§10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OtherKind {
-    /// `SKETCH.P_B`: wire or general-body cache of sketch curves.
     SketchCache,
-    /// `DESIGNREGIONS.P_B`: sheet-body cache of planar sketch and face regions.
     DesignRegionsCache,
     /// `STREAM<n>S<m>.P_B`: simplified body state.
     Simplified,
     /// `STREAM<n>FLAT<m>.P_B`: flat-pattern body state.
     FlatPattern,
-    /// `REFERENCE.P_B`: reference body partition.
     Reference,
-    /// `SVSKETCH.P_B`: section-view sketch wire body.
     SectionViewSketch,
-    /// Any other non-primary `.P_B` or `.X_B` stream.
     Other,
 }
 

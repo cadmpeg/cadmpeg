@@ -15,9 +15,7 @@ fn is_independent(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool 
 
 #[derive(Default)]
 pub(super) struct ConstructionOnly<'a> {
-    /// Owning carrier of each procedural curve or surface that names the key.
     procedural_owners: FastMap<&'a str, Vec<&'a str>>,
-    /// Edge of each coedge that holds the key as its local curve.
     coedge_edges: FastMap<&'a str, Vec<&'a str>>,
 }
 

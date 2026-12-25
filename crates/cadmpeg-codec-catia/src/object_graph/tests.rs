@@ -430,8 +430,6 @@ fn an_object_head_reads_the_slots_after_a_prefixed_one() {
     }
 }
 
-/// The high four bits of the lead state a class from 1 to 15. `FD` and a class
-/// token state a larger one.
 #[test]
 fn a_class_lead_head_states_its_class_owner_and_root() {
     const NULL: [u8; 5] = [0x80, 0xff, 0xff, 0xff, 0xff];

@@ -137,8 +137,6 @@ pub(in crate::families) struct SplineAxis {
     pub(in crate::families) lane: KnotLane,
     pub(in crate::families) knots: Vec<f64>,
     pub(in crate::families) pole_count: usize,
-    /// The degree, when the header has interior knots and no multiplicities and
-    /// the degree gives them by an assumption.
     pub(in crate::families) inferred_degree: Option<u32>,
 }
 

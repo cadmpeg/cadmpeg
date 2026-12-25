@@ -141,7 +141,6 @@ pub(crate) struct DesignChamferSet {
 }
 
 impl DesignChamferSet {
-    /// The edge group, else the face group.
     pub(crate) fn group(&self) -> Option<u32> {
         self.group_record_index.or(self.face_group_record_index)
     }
@@ -181,8 +180,6 @@ pub(crate) enum DesignChamferSetSpec {
     },
 }
 
-/// The parts of a chamfer set frame that the versions of the set class and of
-/// the item base type select.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChamferSetLayout {
     pub(crate) reversal_byte: bool,

@@ -28,24 +28,13 @@ use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveE
 
 #[derive(Debug, Args)]
 pub(crate) struct ItemArgs {
-    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
-    /// Arena address, optional record IDs, `--head`, and `--all`.
     #[command(flatten)]
     selection: ItemSelection,
-    /// Keep records where PATH equals VALUE.
-    ///
-    /// Repeat to require every predicate. `null`, `true`, `false`, and a finite
-    /// JSON number are typed (`1` matches `1.0`). Any other unquoted text is a
-    /// string. A double-quoted value is a JSON string (`"true"`, `"null"`,
-    /// `"42"`, `""`). A missing field matches nothing, including `null`.
-    /// The filter runs before `--head`.
     #[arg(long = "where", value_name = "PATH=VALUE")]
     where_clauses: Vec<WhereClause>,
-    /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
-    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }
@@ -578,8 +567,6 @@ pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> 
     )
 }
 
-/// The start of the message for an arena that no document or schema has, with
-/// the names near it.
 pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
     let hint = did_you_mean(requested, addressable)
         .map(|suggestion| format!(" {suggestion};"))

@@ -127,8 +127,6 @@ fn one_entity_sketches(native: &F3dNative, entity: &SketchEntityId, native_ref: 
     }
 }
 
-/// The sketches, entities, and constraints that the read states have the
-/// provenance of their records. A document whose read states none has none.
 #[test]
 fn the_sketch_read_decides_the_provenance_of_sketches() {
     let native = F3dNative {
@@ -225,8 +223,6 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     assert!(tags(&Sketches::default()).is_empty());
 }
 
-/// Omitting native arenas still preserves the derived exactness marks for
-/// planar sketch lines whose admitted z-noise is read as zero.
 #[test]
 fn derived_only_annotations_keep_planar_z_noise_endpoint_marks() {
     let native = F3dNative {

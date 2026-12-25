@@ -57,9 +57,6 @@ enum Usual {
     EmptyList,
     Null,
     Zero,
-    /// A reference to a `PROFILE` that lists nothing, as every specimen
-    /// inclusion states. A reference to another entity, or to a profile with
-    /// content, is a value the occurrence does not carry.
     EmptyProfile,
 }
 
@@ -215,13 +212,9 @@ pub(crate) struct Configuration {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MateKind {
-    /// `COINCIDENTMATEOPERATION`, the integer 1.
     Coincident,
-    /// `DISTANCEMATEOPERATION`, the integer 2.
     Distance,
-    /// `CONCENTRICMATEOPERATION`, the integer 4.
     Concentric,
-    /// `ANGLEMATEOPERATION`, the integer 8.
     Angle,
 }
 

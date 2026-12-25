@@ -397,9 +397,6 @@ fn a_rolled_back_extrude_follows_the_marker_with_its_definition() {
     assert!(!flags.suppressed() && !flags.unevaluated);
 }
 
-/// `ir` with an `f3d` namespace whose native Design records are a Fusion
-/// Design type row and a record header: the writer writes the Design stream
-/// from its native records.
 fn with_a_native_design(mut ir: CadIr) -> CadIr {
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -990,9 +987,6 @@ fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
     );
 }
 
-/// [`with_a_second_extrude`] whose second extrude joins the cube, with the
-/// state after the first extrude, the cube alone, held by an evaluation
-/// where `held`.
 fn joined_after_the_cube(held: bool) -> (CadIr, FeatureId) {
     let (mut ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
@@ -1168,9 +1162,6 @@ fn a_carrier_that_two_bodies_share_is_in_the_state_of_the_first() {
     }
 }
 
-/// [`with_a_second_extrude`] with new bodies and the aligned distance `Gap`
-/// of 10 mm between the lines `l1` and `l3` of the second square. Returns
-/// the design, the second extrude and its result body.
 fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
     use cadmpeg_ir::design::ops::sketch::{
         DistanceAxis, Operand, SketchConstraint, SketchRelation,

@@ -118,10 +118,6 @@ fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
     );
 }
 
-/// `side` and `piece` are separate keys. Each may be present alone, both may
-/// be present, and neither key is written when absent. An omitted `side`
-/// reads as absence. An explicit null is refused, and under a permissive
-/// read it is repaired to absence, on the same rule as `piece`.
 #[test]
 fn a_split_states_side_and_piece_as_separate_keys() {
     const NULL_RULE: &str = "this key states a value or is left out; it does not state null";
@@ -535,8 +531,6 @@ fn a_native_arm_that_holds_a_codec_name_refuses_other_text() {
     );
 }
 
-/// `Picked.resolution` records alias and structured unresolved evidence, and
-/// rejects null fields or extra payloads.
 #[test]
 fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
     let edge = EntityRef::Edge(id("edge", 1));

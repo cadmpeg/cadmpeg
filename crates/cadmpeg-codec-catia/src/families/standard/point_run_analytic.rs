@@ -76,7 +76,6 @@ pub(super) enum CurveForm {
         curve: CircleCurve,
         range: [f64; 2],
     },
-    /// Points on the edge, whose chords leave the curve by at most `sag`.
     Samples {
         points: Vec<[f64; 3]>,
         sag: f64,
@@ -103,7 +102,6 @@ pub(super) struct ClosedSolid {
     pub(super) mesh_face_start: Option<usize>,
     pub(super) vertices: Vec<[f64; 3]>,
     pub(super) ends: Vec<(usize, usize)>,
-    /// The stored points along each edge.
     pub(super) rows: Vec<Vec<[f64; 3]>>,
     pub(super) curves: Vec<CurveForm>,
     pub(super) faces: Vec<SolidFace>,
@@ -118,7 +116,6 @@ pub(super) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     })
 }
 
-/// The point-run tables and the vertex table that follow `run`.
 pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
     let face_count = run.face_count();
     if face_count == 0 {
@@ -533,7 +530,6 @@ fn reverse_ring(ring: &mut [CoedgeUse]) {
     }
 }
 
-/// The stored points along a closed ring, each vertex once.
 fn loop_samples(ring: &[CoedgeUse], rows: &[Vec<[f64; 3]>]) -> Option<Vec<[f64; 3]>> {
     let mut samples = Vec::new();
     for &(edge, forward) in ring {
@@ -543,8 +539,6 @@ fn loop_samples(ring: &[CoedgeUse], rows: &[Vec<[f64; 3]>]) -> Option<Vec<[f64; 
     (samples.len() >= 3).then_some(samples)
 }
 
-/// The boundary polygon of each ring, on the plane of a planar face. A ring
-/// that leaves the plane, or that has no width, gives an empty polygon.
 fn ring_polygons(
     geometry: &SurfaceGeometry,
     loops: &[FaceRing],
@@ -571,8 +565,6 @@ fn ring_polygons(
         .collect()
 }
 
-/// The ring that gives a face its direction: the outer boundary, or the ring
-/// with the largest box where the boundaries state no outer one.
 fn directing_ring(
     geometry: &SurfaceGeometry,
     loops: &[FaceRing],
@@ -648,7 +640,6 @@ fn orient_shell(faces: &mut [FaceCycles], ends: &[(usize, usize)]) -> Option<()>
             }
         }
     }
-    // Two uses of an edge in one direction ask for a flip of one of the faces.
     let pairs = uses
         .iter()
         .map(|uses| match uses[..] {
@@ -718,7 +709,6 @@ struct Emitted {
     faces: usize,
 }
 
-/// One body per solid. Entity ordinals run through all solids.
 pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<PointRunModel>, CodecError> {
     let mut ir = CadIr::empty();
     let mut refusal = LaneRefusals::new();
@@ -929,7 +919,6 @@ fn emit_faces(
     Ok(Some(()))
 }
 
-/// Whether `point` lies on `geometry` within [`CARRIER_TOL`].
 pub(crate) fn on_surface(point: [f64; 3], geometry: &SurfaceGeometry) -> bool {
     geometry
         .solved()
@@ -955,7 +944,6 @@ mod tests {
         [Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)]
     }
 
-    /// Points on a circle about the z axis, between two angles.
     fn arc(radius: f64, z: f64, from: f64, to: f64) -> Vec<[f64; 3]> {
         (0..=16)
             .map(|step| {
@@ -970,8 +958,6 @@ mod tests {
         vec![arc(radius, z, 0.0, half), arc(radius, z, half, 2.0 * half)]
     }
 
-    /// The places of the outer loop and of the inner loops that one face
-    /// states. Each ring is the point rows of its edges.
     fn roles(
         geometry: SolvedSurfaceGeometry,
         rings: &[Vec<Vec<[f64; 3]>>],

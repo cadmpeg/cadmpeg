@@ -68,10 +68,6 @@ fn sketch_with_line(
     (payload, offset)
 }
 
-/// What `project_marker_backed_sketches` emits for a sketch whose curve
-/// record at `curve` is a marker, its feature bound to `sketch` before the
-/// projection runs: the marker's input kind and reference, the projected
-/// entities, the held geometry, and the projection losses.
 fn projection(
     payload: Vec<u8>,
     curve: usize,
@@ -176,7 +172,6 @@ fn projection(
     (kind, marker_id, entities, held, losses)
 }
 
-/// The losses of `losses` with code `sketch.curve-record-unread`.
 fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
     charged_kind(losses, &SldprtLossCode::SketchCurveRecordUnread.kind())
 }

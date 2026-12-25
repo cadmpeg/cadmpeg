@@ -23,7 +23,6 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
-/// The edges of `selectors` in a stream that holds only `records`.
 fn selected(
     ctx: &DecodeContext<'_>,
     records: &[Record],
@@ -34,7 +33,6 @@ fn selected(
     super::selected(ctx, records, &subtypes, selectors, schema)
 }
 
-/// Join native edge records and return the historical edge groups read.
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
@@ -127,7 +125,6 @@ fn a_direct_selector_that_differs_in_a_control_stays_unparsed() {
     ];
     for version in [16, 19, 23, 29] {
         for (label, edit) in edits {
-            // A qualifier word exists only outside versions 16, 17 and 19 to 21.
             if label == "qualifier" && matches!(version, 16 | 19) {
                 continue;
             }
@@ -410,10 +407,6 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
     }
 }
 
-/// A copy of the fixture edge (records 1 to 6) as record numbers 21 to 26,
-/// matched under the same source index and key as the original. `shift`
-/// moves its start and end points and straight carrier along y; `carrier`
-/// replaces the carrier record name.
 fn second_owner(records: &mut Vec<Record>, schema: u32, shift: f64, carrier: &str) {
     let copies = records
         .iter()

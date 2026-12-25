@@ -17,7 +17,6 @@ use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent}
 
 const SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// The spline of a class-`16` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct SpaceSpline {
     pub(in crate::families) nurbs: NurbsCurve,
@@ -147,13 +146,10 @@ fn scalars<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
 /// The fields of a class-`21` record before its spline axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ChartSplineHead {
-    /// The fields after the poles state the active spans.
     U32,
     Compact {
         form: u8,
-        /// Active spans.
         spans: usize,
-        /// Length of the last active span.
         last_span: f64,
     },
 }

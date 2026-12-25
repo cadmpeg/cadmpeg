@@ -14,8 +14,6 @@ pub(crate) fn push_revision_surface_tail(surface: &mut Vec<u8>) {
     push_solved_revision_surface_tail(surface, &generated_surface_block(), 0.002);
 }
 
-/// The shared revision-gated surface tail in cache form `0` over the surface
-/// block `cache` with `fit_tolerance`.
 pub(crate) fn push_solved_revision_surface_tail(
     surface: &mut Vec<u8>,
     cache: &[u8],
@@ -169,8 +167,6 @@ pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::Cad
     construction_scope(&bytes).to_vec()
 }
 
-/// The construction scope of a spline record: its first subtype opening
-/// through its last subtype close. Only booleans follow that close.
 pub(crate) fn construction_scope(record: &[u8]) -> &[u8] {
     let open = record.iter().position(|&byte| byte == 0x0f);
     let close = record.iter().rposition(|&byte| byte == 0x10);

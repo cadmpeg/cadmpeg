@@ -3,7 +3,6 @@
 use super::super::super::reader::Reader;
 use super::{objat, FFFEFF};
 
-/// The most GUID pairs that lists word counts.
 const GUID_PAIRS: u32 = 8;
 const CLOSE_ZEROS: usize = 14;
 

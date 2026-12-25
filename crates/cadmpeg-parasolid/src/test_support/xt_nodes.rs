@@ -20,7 +20,6 @@ const MAXIMUM_NODE_TYPE: u16 = 250;
 pub struct XtNodes {
     nodes: Vec<u8>,
     declared: BTreeSet<u8>,
-    /// Offsets of the first-use definition bytes in `nodes`.
     definitions: Vec<usize>,
     last: usize,
 }
@@ -695,9 +694,6 @@ impl XtNodes {
         )
     }
 
-    /// The `B_CURVE` `wrapper`, its `NURBS_CURVE` `descriptor` for `poles`
-    /// control values of `dimension` reals, `rational` or polynomial, and the
-    /// control, multiplicity, and knot arrays.
     fn curve_carrier(
         &mut self,
         wrapper: u16,
@@ -778,9 +774,6 @@ impl XtNodes {
         )
     }
 
-    /// The `B_SURFACE` `wrapper`, its `NURBS_SURF` `descriptor`, and the control,
-    /// multiplicity, and knot arrays of a surface of `degrees` and `counts`,
-    /// `rational` or polynomial.
     fn surface_carrier(
         &mut self,
         wrapper: u16,

@@ -193,7 +193,6 @@ fn scoped_relation_binding_does_not_cross_feature_interval() {
     .is_empty());
 }
 
-/// A 3D sketch of lines stored as vertex pairs has them in the lane of each configuration.
 #[test]
 fn spatial_lines_that_the_configurations_agree_on_are_one_sketch() {
     let lane = |number: usize, end: f64| {

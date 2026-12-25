@@ -73,7 +73,6 @@ fn arena_kind<T: ArenaRecord>(_: &[T]) -> EntityKind {
 struct Charge {
     kind: EntityKind,
     label: &'static str,
-    /// The number of records the write omits.
     count: usize,
 }
 

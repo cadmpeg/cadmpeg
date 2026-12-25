@@ -372,8 +372,6 @@ fn has_parameter(decoded: &DecodeResult, stated: &str) -> bool {
     parameters.any(|parameter| name(parameter) == stated)
 }
 
-/// The number after the descriptor is zero, or the identity of a local value
-/// of the same quantity and size.
 #[test]
 fn an_equivalence_with_a_parameter_of_another_document_is_counted() {
     for number in [0, 3] {
@@ -404,8 +402,6 @@ fn an_equivalence_with_a_parameter_of_another_document_is_counted() {
     }
 }
 
-/// A member of a set of external parameters, and a value that has a link to a
-/// parameter in a set of another kind.
 #[test]
 fn a_value_that_repeats_a_parameter_of_another_document_is_counted() {
     for (set, linked, external) in [
