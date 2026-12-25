@@ -654,6 +654,21 @@ fn shell_removed_faces_use_the_affected_surface_producer() {
         feature_face_selection(&scan, 17).expect("selection"),
         Operand::Unread
     );
+    scan.features
+        .replay_affected_ids
+        .push(crate::feature::rows::FeatureReplayAffectedIds {
+            feature_id: 17,
+            geometry_ids: vec![11, 99],
+            edge_ids: Vec::new(),
+            geometry_extent: crate::feature::rows::ReplayExtentSource::Explicit,
+            edge_extent: crate::feature::rows::ReplayExtentSource::Explicit,
+            offset: 0,
+        });
+    assert!(matches!(
+        feature_face_selection(&scan, 17).expect("selection"),
+        Operand::Partial { native, .. }
+            if native.as_str() == "creo:allfeatur:replay_geoms_affected#17:11,99"
+    ));
 }
 
 #[test]
