@@ -58,17 +58,14 @@ fn pipe_with_typed_references_states_its_controls_and_section() {
         let section = pipe.section.expect("the section");
         assert_eq!(section.shape_value, shape);
         assert_eq!(section.shape_offset, prefix + 307);
-        for (id, start) in pipe.record_indexes.iter().zip(fixture.lane_starts) {
+        for (id, (_, start)) in pipe.record_indexes.iter().zip(&fixture.records[1..]) {
             let owner = native
                 .design_parameter_owners
                 .iter()
                 .find(|owner| owner.record_index() == *id)
                 .unwrap();
             assert_eq!(owner.frame_length(), 303);
-            assert_eq!(
-                owner.evaluated_value_offset(),
-                cadmpeg_core::decode::u64_from_index(start + 80)
-            );
+            assert_eq!(owner.evaluated_value_offset(), start + 80);
         }
     }
 }
