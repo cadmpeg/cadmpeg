@@ -5835,11 +5835,10 @@ fn reflected_geometry_matches_at_tolerance(
             linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
                 && mirrors(first_center.get(), second_center.get())
         }
-        (SketchGeometry::Curve(first), SketchGeometry::Curve(second)) => first
+        (first, second) => first
             .segment()
             .zip(second.segment())
             .is_some_and(|(first, second)| first.same_points(&second, mirrors)),
-        _ => false,
     }
 }
 

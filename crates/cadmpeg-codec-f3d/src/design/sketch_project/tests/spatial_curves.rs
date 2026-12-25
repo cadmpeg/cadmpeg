@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::sketches::{SpatialSketchConstraintDefinition, SpatialSketchGeometry};
+use crate::design::sketches::{
+    SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
+};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 fn placement() -> DesignSketchPlacement {

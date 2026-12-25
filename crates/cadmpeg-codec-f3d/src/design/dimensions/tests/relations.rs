@@ -1067,7 +1067,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(0.1).unwrap(),
     )
     .unwrap();
-    let distance = crate::design::dimensions::sketch_curve_offset(&circle, &arc)
+    let distance = crate::design::curve_offset::curve_offset(&circle, &arc, 1.0e-6)
         .expect("concentric circle-to-arc offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
@@ -1078,7 +1078,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(-0.2).unwrap(),
     )
     .unwrap();
-    let distance = crate::design::dimensions::sketch_curve_offset(&clockwise_arc, &circle)
+    let distance = crate::design::curve_offset::curve_offset(&clockwise_arc, &circle, 1.0e-6)
         .expect("concentric arc-to-circle offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
@@ -1089,7 +1089,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(-0.2).unwrap(),
     )
     .unwrap();
-    assert!(crate::design::dimensions::sketch_curve_offset(&circle, &displaced_arc).is_none());
+    assert!(crate::design::curve_offset::curve_offset(&circle, &displaced_arc, 1.0e-6).is_none());
 }
 
 #[test]

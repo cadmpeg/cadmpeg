@@ -1137,7 +1137,9 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
     let id = crate::record_ids::neutral_feature_id(&seed);
-    use cadmpeg_ir::design::container::{Container, ContainerId, Member, OrderedKind};
+    use cadmpeg_ir::design::container::{Container, OrderedKind};
+    use cadmpeg_ir::design::ids::ContainerId;
+    use cadmpeg_ir::design::refs::Member;
     let holder = crate::record_ids::neutral_feature_id(&circular(false));
     let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
     let seeds = |scopes: Vec<DesignParameterScope>,

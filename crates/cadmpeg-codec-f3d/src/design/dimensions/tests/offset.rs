@@ -93,7 +93,7 @@ fn counted_offset_return_run_pairs_sources_and_results() {
         1.0e-6,
     )
     .expect("counted offset graph");
-    let crate::design::dimensions::CountedOffset { pairs, distance } = definition;
+    let crate::design::curve_offset::CurveOffset { pairs, distance } = definition;
     assert_eq!(&pairs[0].source, bottom.id());
     assert_eq!(&pairs[0].result, inset_bottom.id());
     assert_eq!(&pairs[1].source, top.id());
@@ -118,7 +118,7 @@ fn counted_offset_accepts_primary_to_generated_identity_partition() {
 
     assert!(matches!(
         exact_counted_offset(&offset_loci(&[(1, 4, 1), (2, 1, 2)]), &entities, &secondary_ids, 1.0e-6),
-        Some(crate::design::dimensions::CountedOffset {
+        Some(crate::design::curve_offset::CurveOffset {
             pairs,
             distance,
         }) if pairs.len() == 1
@@ -181,7 +181,7 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
     let entities = HashMap::from([(1, &source), (2, &result)]);
     assert!(matches!(
         exact_counted_offset(&offset_loci(&[(1, 3, 1), (2, 0, 2)]), &entities, &HashMap::new(), 1.0e-6),
-        Some(crate::design::dimensions::CountedOffset {
+        Some(crate::design::curve_offset::CurveOffset {
             pairs,
             distance,
         }) if pairs.as_slice() == [crate::design::sketches::SketchOffsetPair {
@@ -250,7 +250,7 @@ fn counted_offset_accepts_trimmed_concentric_arcs() {
     .expect("concentric arc offset");
     assert!(matches!(
         definition,
-        crate::design::dimensions::CountedOffset {
+        crate::design::curve_offset::CurveOffset {
             pairs,
             distance,
         } if pairs.len() == 1
@@ -293,7 +293,7 @@ fn counted_offset_accepts_concentric_full_circles() {
 
     assert!(matches!(
         exact_counted_offset(&offset_loci(&[(1, 7, 1), (2, 0, 2)]), &entities, &HashMap::new(), TEST_LINEAR_TOLERANCE),
-        Some(crate::design::dimensions::CountedOffset {
+        Some(crate::design::curve_offset::CurveOffset {
             pairs,
             distance,
         }) if pairs.as_slice() == [SketchOffsetPair {
@@ -306,7 +306,7 @@ fn counted_offset_accepts_concentric_full_circles() {
     let reversed_entities = HashMap::from([(1, &result), (2, &source)]);
     assert!(matches!(
         exact_counted_offset(&offset_loci(&[(1, 7, 1), (2, 0, 2)]), &reversed_entities, &HashMap::new(), TEST_LINEAR_TOLERANCE),
-        Some(crate::design::dimensions::CountedOffset {
+        Some(crate::design::curve_offset::CurveOffset {
             pairs,
             distance,
         }) if pairs.as_slice() == [SketchOffsetPair {

@@ -7,6 +7,15 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 /// The linear tolerance of these pieces, in centimetres.
 const EPS_SAME_POINT: f64 = 1.0e-7;
 
+fn arc(start_angle: f64, end_angle: f64) -> PlanarSegment {
+    PlanarSegment::Arc {
+        center: Point2::new(1.0, 2.0),
+        radius: PositiveLength::try_from(3.0).unwrap(),
+        start_angle,
+        end_angle,
+    }
+}
+
 #[test]
 fn a_twin_circle_piece_takes_a_node_at_pi() {
     assert_eq!(
