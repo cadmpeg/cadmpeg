@@ -399,21 +399,40 @@ fn a_mirror_plane_is_not_read_from_an_edge() {
 }
 
 #[test]
-fn a_draft_pull_along_a_selected_line_states_that_the_reading_is_assumed() {
-    let case = Case {
-        kind: "PartDesign::Draft",
-        properties: format!(
-            r#"{}{}{}<Property name="Angle" type="App::PropertyAngle"><Float value="5"/></Property>"#,
-            link("Base", "Seed", "Face1"),
-            link("NeutralPlane", "Seed", "Face2"),
-            link("PullDirection", "Sketch", "Axis1")
+fn a_draft_pull_along_a_selected_line_resolves_without_assumption_loss() {
+    for (object, sub, shapes, expected_dir, expected_record) in [
+        ("Sketch", "Axis1", Vec::new(), [1.0, 0.0, 0.0], Some(4)),
+        (
+            "Seed",
+            "Edge1",
+            vec![("Seed", brep(&SEED, EDGE))],
+            [1.0, 0.0, 0.0],
+            None,
         ),
-        shapes: Vec::new(),
-    };
-    let result = case.decode();
-    assert_valid_document(result.ir());
-    let assumed = messages(&result, ASSUMED);
-    assert_eq!(assumed.len(), 1, "{assumed:?}");
+    ] {
+        let case = Case {
+            kind: "PartDesign::Draft",
+            properties: format!(
+                r#"{}{}{}<Property name="Angle" type="App::PropertyAngle"><Float value="5"/></Property>"#,
+                link("Base", "Seed", "Face1"),
+                link("NeutralPlane", "Seed", "Face2"),
+                link("PullDirection", object, sub)
+            ),
+            shapes,
+        };
+        let result = case.decode();
+        assert_valid_document(result.ir());
+        let FeatureOperation::Draft(draft) = operation(&result, "Run") else {
+            panic!("a draft")
+        };
+        let pull = draft.pull.as_ref().expect("a pull direction");
+        assert_eq!(picked_record(&pull.inputs[0], sub), expected_record);
+        assert_vector(
+            *pull.resolved.expect("resolved pull").as_raw(),
+            expected_dir,
+        );
+        assert!(messages(&result, ASSUMED).is_empty(), "{object}.{sub}");
+    }
 }
 
 fn fixture(bytes: &[u8]) -> Arc<DecodeResult> {
