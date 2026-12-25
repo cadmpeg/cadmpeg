@@ -754,6 +754,7 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
                 .map(|entity| entity.id().clone())
                 .collect(),
         },
+        driving: None,
         native_ref: None,
     }];
 
@@ -854,6 +855,108 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
         &losses,
         F3dLossCode::DesignSketchRelationNative,
         &constraint("group")
+    ));
+}
+
+/// A spatial sketch with a line of 7 mm between two points whose records
+/// name the record of the line, and a dimension of its length bound to `gap`.
+fn spatial_length(driving: Option<bool>) -> (Sketches, super::Incidence) {
+    let mut model = model();
+    model.planar.clear();
+    model.entities.clear();
+    model.constraints.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    let id = |key: &str| {
+        SpatialSketchEntityId::mint(format!("f3d:model:spatial-sketch-entity#20:{key}"))
+    };
+    let drawn = |key: &str, geometry: Option<SpatialSketchGeometry>| {
+        SpatialSketchEntity::new(id(key).unwrap(), sketch.clone(), geometry.unwrap())
+            .with_native_ref(Some(format!("{STREAM}:sketch-{key}")))
+    };
+    let [start, end] = [Point3::new(0.0, 0.0, 1.0), Point3::new(0.0, 0.0, 8.0)];
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }];
+    model.spatial_entities = vec![
+        drawn("line", SpatialSketchGeometry::line(start, end)),
+        drawn("end", SpatialSketchGeometry::point(end)),
+        drawn("start", SpatialSketchGeometry::point(start)),
+    ];
+    model.spatial_constraints = vec![SpatialSketchConstraint {
+        id: SketchConstraintId::mint(constraint("length")).unwrap(),
+        sketch,
+        definition: SpatialSketchConstraintDefinition::LineLength {
+            entity: id("line").unwrap(),
+            parameter: bind("gap"),
+        },
+        driving,
+        native_ref: None,
+    }];
+    let [line, start, end] = ["line", "start", "end"].map(|key| format!("{STREAM}:sketch-{key}"));
+    let incidence = super::Incidence::new(
+        [(line.as_str(), 1)],
+        [
+            (start.as_str(), &[1][..], false),
+            (end.as_str(), &[1], false),
+        ],
+    );
+    (model, incidence)
+}
+
+#[test]
+fn a_driven_dimension_of_a_spatial_sketch_binds_a_driven_parameter() {
+    let (model, incidence) = spatial_length(Some(false));
+    let (out, losses) = restated(&model, &incidence);
+    let SketchRelation::Distance { value, .. } = &out.spatial_constraints[0].relation else {
+        panic!("a distance: {:#?}", out.spatial_constraints);
+    };
+    assert_eq!(*value, Dimension::Parameter(bind("gap")));
+    let [parameter] = out.parameters.as_slice() else {
+        panic!("one parameter: {:#?}", out.parameters);
+    };
+    assert_eq!(parameter.id, bind("gap"));
+    assert!(matches!(parameter.definition, ParameterDefinition::Driven));
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchDimensionUnbound,
+        &constraint("length")
+    ));
+}
+
+#[test]
+fn the_length_of_a_spatial_line_is_the_distance_of_the_points_at_its_ends() {
+    let (mut model, incidence) = spatial_length(None);
+    let point = |key: &str| {
+        Operand::Entity(
+            SpatialSketchEntityId::mint(format!("f3d:model:spatial-sketch-entity#20:{key}"))
+                .unwrap(),
+        )
+    };
+    let (out, losses) = restated(&model, &incidence);
+    assert_eq!(
+        out.spatial_constraints[0].relation,
+        SketchRelation::Distance {
+            a: point("start"),
+            b: point("end"),
+            along: Some(DistanceAxis::Aligned),
+            doubled: None,
+            value: Dimension::Literal(Length::new(7.0).unwrap()),
+        }
+    );
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchDimensionUnbound,
+        &constraint("length")
+    ));
+    model.spatial_entities.pop();
+    let (out, _) = restated(&model, &incidence);
+    assert!(matches!(
+        out.spatial_constraints[0].relation,
+        SketchRelation::Length { .. }
     ));
 }
 

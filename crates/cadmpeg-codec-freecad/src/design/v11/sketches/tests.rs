@@ -1891,6 +1891,20 @@ fn a_deactivated_or_named_internal_alignment_is_a_native_relation() {
 }
 
 #[test]
+fn a_distance_of_a_point_and_a_line_is_aligned() {
+    let distance = r#"<Constrain Name="" Type="6" First="2" FirstPos="3" Second="0" SecondPos="0" Value="5"/>"#;
+    let ir = decode(&with_constraint(&[], distance));
+    let aligned = SketchRelation::Distance {
+        a: point("3:center"),
+        b: Operand::Entity(entity_id("1")),
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value: bound(&ir, 8),
+    };
+    assert_eq!(*relations(&ir)[7], aligned);
+}
+
+#[test]
 fn a_dimension_that_stores_no_value_names_the_missing_value() {
     let document = BODY_SKETCH
         .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
