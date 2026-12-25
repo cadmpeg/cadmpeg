@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -460,13 +460,9 @@ fn sample_polyline(
         "sample tolerant edge carrier",
     )?;
     let last = refined_points.len() - 1;
-    let knot_count = refined_points.len() + 2;
-    let mut knot_values = Vec::with_capacity(knot_count);
-    knot_values.push(refined_parameters[0]);
-    knot_values.extend_from_slice(&refined_parameters);
-    knot_values.push(refined_parameters[last]);
+    let knots = linear_knots(refined_parameters);
     let closed = refined_points[0] == refined_points[last];
-    let Ok(curve) = NurbsCurve::from_lanes(1, knot_values, refined_points, None, closed) else {
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, closed) else {
         return Ok(None);
     };
     Ok(Some(Sampled {

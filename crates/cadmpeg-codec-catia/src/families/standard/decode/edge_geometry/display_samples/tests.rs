@@ -83,3 +83,34 @@ fn a_quarter_turn_step_with_rounded_ends_selects_its_arc() {
     let past = [on_circle(0.0), on_circle(FRAC_PI_2 + 2.0 * slack)];
     assert!(sampled_conic_branch(&circle(), past, &[]).is_none());
 }
+
+#[test]
+fn ends_admit_the_edge_tolerance_limit_while_interior_samples_keep_the_endpoint_tolerance() {
+    let off = 0.0035;
+    let beyond = super::EDGE_TOLERANCE_LIMIT_MM + 1.0e-3;
+    let mid = on_circle(FRAC_PI_4);
+    let end_at = |radial: f64, axial: f64| Point3::new(0.0, RADIUS + radial, axial);
+
+    for end in [end_at(off, 0.0), end_at(0.0, off)] {
+        let (_, range) =
+            sampled_conic_branch(&circle(), [on_circle(0.0), end], &[mid]).expect("short arc");
+        assert!((range[1] - range[0] - FRAC_PI_2).abs() < 1.0e-12);
+    }
+
+    for end in [end_at(beyond, 0.0), end_at(0.0, beyond)] {
+        assert!(sampled_conic_branch(&circle(), [on_circle(0.0), end], &[mid]).is_none());
+    }
+
+    let radial_sample = Point3::new(
+        (RADIUS + off) * FRAC_PI_4.cos(),
+        (RADIUS + off) * FRAC_PI_4.sin(),
+        0.0,
+    );
+    let axial_sample = Point3::new(mid.x, mid.y, off);
+    for sample in [radial_sample, axial_sample] {
+        assert!(
+            sampled_conic_branch(&circle(), [on_circle(0.0), on_circle(FRAC_PI_2)], &[sample])
+                .is_none()
+        );
+    }
+}

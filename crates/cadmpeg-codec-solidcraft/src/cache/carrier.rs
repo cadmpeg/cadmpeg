@@ -26,7 +26,7 @@ use cadmpeg_ir::geometry::analytic::{
     SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+    index_knots, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -173,14 +173,8 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
             if count < 2 {
                 return Err("a polyline has fewer than two points");
             }
-            let mut knots = Vec::with_capacity(count + 2);
-            knots.push(0.0);
-            let mut knot = 0.0;
-            for _ in 0..count {
-                knots.push(knot);
-                knot += 1.0;
-            }
-            knots.push(knot - 1.0);
+            // Segment i spans [i, i + 1].
+            let knots = index_knots(count);
             (knots, points.iter().copied().map(point).collect(), None)
         }
         _ => return Err("the curve is not a spline"),

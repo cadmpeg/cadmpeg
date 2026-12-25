@@ -19,7 +19,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-use super::record::{SketchCurve, SketchProjection, SketchRecord, SketchSpline, Unread};
+use super::record::{SketchCurve, SketchProjection, SketchRecord, SketchSpline};
 use super::SketchRecords;
 use crate::checked::RelaxedUnitVector2;
 use crate::design_feature::DesignFeatureTransfer;
@@ -69,13 +69,27 @@ fn read_roster(
             projected.read(ctx, &sketch.id, (record, &mode), named)?;
         } else if record.class() == SPLINE_CLASS {
             splines.push((*record, fit_points(ctx, record, named)?));
-        } else {
-            curves.extend(sketch_curve(&sketch.id, record));
+        } else if let Some(curve) = sketch_curve(&sketch.id, record) {
+            curves.push(curve);
         }
     }
     for record in splines.iter().flat_map(|(_, fits)| fits) {
         if seen.insert(record.entity.id.as_str()) {
-            curves.extend(sketch_curve(&sketch.id, record));
+            if let Some(curve) = sketch_curve(&sketch.id, record) {
+                curves.push(curve);
+            }
+        }
+    }
+    if let Some(center_line) = named.target(record, "CurrentCenterLine") {
+        let target = center_line.entity.id.as_str();
+        if let Some(curve) = curves.iter_mut().find(|curve| {
+            curve.native_ref == target && matches!(curve.curve, PlanarCurve::Line { .. })
+        }) {
+            curve.centerline = Some(true);
+        } else if let Some(element) = projected.elements.iter_mut().find(|element| {
+            element.native_ref == target && matches!(element.curve, Some(PlanarCurve::Line { .. }))
+        }) {
+            element.centerline = Some(true);
         }
     }
     let points = curves
@@ -86,6 +100,17 @@ fn read_roster(
             }
             _ => None,
         })
+        .chain(
+            projected
+                .elements
+                .iter()
+                .filter_map(|element| match element.curve.as_ref()? {
+                    PlanarCurve::Point(position) => {
+                        Some((element.native_ref.as_str(), (&element.id, position.get())))
+                    }
+                    _ => None,
+                }),
+        )
         .collect::<HashMap<_, _>>();
     sketch.splines = splines
         .iter()
@@ -104,11 +129,7 @@ fn read_roster(
     let unread = roster.iter().any(|record| {
         is_element(record.class(), early) && !read.contains(record.entity.id.as_str())
     });
-    sketch.unread = if unread {
-        Unread::Curve
-    } else {
-        projected.unread
-    };
+    sketch.unread_entities = unread || projected.unread;
     sketch.projections = projected.elements;
     sketch.curves = curves;
     Ok(())
@@ -160,7 +181,7 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
 struct Projected {
     elements: Vec<SketchProjection>,
     listed: HashSet<u32>,
-    unread: Unread,
+    unread: bool,
 }
 
 impl Projected {
@@ -181,26 +202,20 @@ impl Projected {
             .filter(|member| PROJECTED_CLASSES.contains(&member.class()))
             .collect::<Vec<_>>();
         if elements.is_empty() {
-            if source.is_some() {
-                self.unread = Unread::Curve;
-            }
+            self.unread |= source.is_some();
             return Ok(());
         }
-        if source.is_none() || matches!(mode, DerivationMode::Native(_)) {
-            self.unread = self.unread.max(Unread::Source);
-        }
+        self.unread |= source.is_none() || matches!(mode, DerivationMode::Native(_));
         for (index, record) in (0_u32..).zip(&elements) {
             if !self.listed.insert(record.entity.entity_id) {
                 continue;
             }
             let Some(id) = entity_identity(sketch, record.entity) else {
-                self.unread = Unread::Curve;
+                self.unread = true;
                 continue;
             };
             let curve = projected_curve(record);
-            if curve.is_none() {
-                self.unread = Unread::Curve;
-            }
+            self.unread |= curve.is_none();
             let (construction, centerline) = curve.as_ref().map_or((None, None), |curve| {
                 marks(record.properties().octets("MngFlgs"), curve)
             });
@@ -213,6 +228,7 @@ impl Projected {
                 mode: mode.clone(),
                 source,
                 piece: (elements.len() > 1).then_some(index),
+                roles: Vec::new(),
             });
         }
         Ok(())
@@ -280,6 +296,7 @@ fn sketch_curve(sketch: &SketchId, record: &NamedRecord<'_>) -> Option<SketchCur
         curve,
         construction,
         centerline,
+        roles: Vec::new(),
     })
 }
 

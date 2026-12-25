@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::eval::decode::pcurve_uv;
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint2;
 use serde::{Deserialize, Serialize};
 
 use super::stored_curve::{stored_curve, width, StoredCurve};
@@ -499,239 +500,29 @@ pub(super) fn native_reason(
         .map(CurveRefusal::message)
 }
 
-const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
-const SPLINE_POINT_DIFFERENCE_FRACTION: f64 = 1.0e-6;
-const SPLINE_POINT_DIFFERENCE_FLOOR: f64 = 1.0e-9;
-
-pub(super) fn point_lies_on_polynomial_spline(curve: &PcurveNurbs, point: Point2) -> bool {
-    if curve.weights().is_some() {
-        return false;
-    }
-    polynomial_distance(curve, point)
-        .is_some_and(|distance| distance <= EPS_SPLINE_POINT_ON_CURVE_MM)
-}
+pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
 
 pub(super) fn point_matches_polynomial_at(
+    ctx: &DecodeContext<'_>,
     curve: &PcurveNurbs,
     parameter: f64,
     point: Point2,
-) -> bool {
-    if curve.weights().is_some() || !parameter.is_finite() {
-        return false;
+) -> Result<bool, ResourceLimit> {
+    let domain =
+        nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_rows().count());
+    if curve.weights().is_some()
+        || !domain.is_some_and(|domain| {
+            let [start, end] = domain.endpoints();
+            (start..=end).contains(&parameter)
+        })
+    {
+        return Ok(false);
     }
-    let Ok(degree) = usize::try_from(curve.degree()) else {
-        return false;
+    let curve = PcurveGeometry::Nurbs {
+        nurbs: curve.clone(),
     };
-    if degree == 0 {
-        return false;
-    }
-    let knots = curve.knots().as_slice();
-    let Some(upper) = knots
-        .len()
-        .checked_sub(degree)
-        .and_then(|n| n.checked_sub(2))
-    else {
-        return false;
-    };
-    if upper < degree {
-        return false;
-    }
-    let lo = knots[degree];
-    let hi = knots[upper + 1];
-    if parameter < lo || parameter > hi {
-        return false;
-    }
-    let poles = curve
-        .control_points()
-        .into_iter()
-        .map(FinitePoint2::get)
-        .collect::<Vec<_>>();
-    let Some(at) = polynomial_at(degree, knots, &poles, parameter) else {
-        return false;
-    };
-    (at.u - point.u).hypot(at.v - point.v) <= EPS_SPLINE_POINT_ON_CURVE_MM
-}
-
-fn polynomial_distance(curve: &PcurveNurbs, point: Point2) -> Option<f64> {
-    let degree = usize::try_from(curve.degree()).ok()?;
-    if degree == 0 {
-        return None;
-    }
-    let knots = curve.knots().as_slice();
-    let poles = curve
-        .control_points()
-        .into_iter()
-        .map(FinitePoint2::get)
-        .collect::<Vec<_>>();
-    let upper = knots.len().checked_sub(degree)?.checked_sub(2)?;
-    if upper < degree || poles.is_empty() {
-        return None;
-    }
-    let lo = *knots.get(degree)?;
-    let hi = *knots.get(upper + 1)?;
-    if !lo.is_finite() || !hi.is_finite() || hi < lo {
-        return None;
-    }
-    let mut best = f64::INFINITY;
-    let mut saw_span = false;
-    for span in degree..=upper {
-        let start = knots[span];
-        let end = knots[span + 1];
-        if end <= start {
-            continue;
-        }
-        saw_span = true;
-        let mut seed = start;
-        let mut seed_distance = f64::INFINITY;
-        for step in 0..=15 {
-            let t = start + (end - start) * f64::from(step) / 15.0;
-            let Some(at) = polynomial_at(degree, knots, &poles, t) else {
-                continue;
-            };
-            let distance = (at.u - point.u).hypot(at.v - point.v);
-            if distance < seed_distance {
-                seed_distance = distance;
-                seed = t;
-            }
-        }
-        if !seed_distance.is_finite() {
-            continue;
-        }
-        let distance = if seed_distance <= EPS_SPLINE_POINT_ON_CURVE_MM {
-            seed_distance
-        } else {
-            refine_distance(degree, knots, &poles, seed, point, (start, end, false))
-                .map_or(seed_distance, |refined| refined.min(seed_distance))
-        };
-        if distance < best {
-            best = distance;
-        }
-    }
-    if !saw_span {
-        let at = polynomial_at(degree, knots, &poles, lo)?;
-        return Some((at.u - point.u).hypot(at.v - point.v));
-    }
-    best.is_finite().then_some(best)
-}
-
-fn polynomial_at(degree: usize, knots: &[f64], points: &[Point2], t: f64) -> Option<Point2> {
-    let upper = knots.len().checked_sub(degree)?.checked_sub(2)?;
-    if upper < degree {
-        return None;
-    }
-    let span = if t >= knots[degree] && t < knots[upper + 1] {
-        degree + knots[degree + 1..=upper].partition_point(|&knot| knot <= t)
-    } else {
-        upper
-    };
-    let mut window = Vec::with_capacity(degree + 1);
-    for index in span - degree..=span {
-        window.push(*points.get(index)?);
-    }
-    for level in 1..=degree {
-        for index in (level..=degree).rev() {
-            let left = *knots.get(span - degree + index)?;
-            let right = *knots.get(span + 1 + index - level)?;
-            let width = right - left;
-            let alpha = if width == 0.0 {
-                0.0
-            } else {
-                (t - left) / width
-            };
-            let previous = window[index - 1];
-            let current = window[index];
-            window[index] = Point2::new(
-                (1.0 - alpha) * previous.u + alpha * current.u,
-                (1.0 - alpha) * previous.v + alpha * current.v,
-            );
-        }
-    }
-    let at = window[degree];
-    (at.u.is_finite() && at.v.is_finite()).then_some(at)
-}
-
-fn refine_distance(
-    degree: usize,
-    knots: &[f64],
-    points: &[Point2],
-    seed: f64,
-    target: Point2,
-    domain: (f64, f64, bool),
-) -> Option<f64> {
-    let (lo, hi, periodic) = domain;
-    let width = hi - lo;
-    if width <= 0.0 {
-        let at = polynomial_at(degree, knots, points, lo)?;
-        return Some((at.u - target.u).hypot(at.v - target.v));
-    }
-    let step = (width * SPLINE_POINT_DIFFERENCE_FRACTION).max(SPLINE_POINT_DIFFERENCE_FLOOR);
-    let mut t = seed;
-    let mut best = None;
-    for _ in 0..10 {
-        let Some(at) = polynomial_at(degree, knots, points, wrap_parameter(t, lo, hi, periodic))
-        else {
-            break;
-        };
-        let distance = (at.u - target.u).hypot(at.v - target.v);
-        best = Some(best.map_or(distance, |prior: f64| prior.min(distance)));
-        let Some(ahead) = polynomial_at(
-            degree,
-            knots,
-            points,
-            wrap_parameter(t + step, lo, hi, periodic),
-        ) else {
-            break;
-        };
-        let Some(behind) = polynomial_at(
-            degree,
-            knots,
-            points,
-            wrap_parameter(t - step, lo, hi, periodic),
-        ) else {
-            break;
-        };
-        let derivative = (
-            (ahead.u - behind.u) / (2.0 * step),
-            (ahead.v - behind.v) / (2.0 * step),
-        );
-        let second = (
-            (ahead.u - 2.0 * at.u + behind.u) / (step * step),
-            (ahead.v - 2.0 * at.v + behind.v) / (step * step),
-        );
-        let residual = (at.u - target.u) * derivative.0 + (at.v - target.v) * derivative.1;
-        let slope = derivative.0 * derivative.0
-            + derivative.1 * derivative.1
-            + (at.u - target.u) * second.0
-            + (at.v - target.v) * second.1;
-        if slope.abs() < 1.0e-18 {
-            break;
-        }
-        let delta = residual / slope;
-        if !delta.is_finite() {
-            break;
-        }
-        if delta.abs() < step {
-            t = wrap_parameter(t - delta, lo, hi, periodic);
-            if let Some(at) = polynomial_at(degree, knots, points, t) {
-                let distance = (at.u - target.u).hypot(at.v - target.v);
-                best = Some(best.map_or(distance, |prior| prior.min(distance)));
-            }
-            break;
-        }
-        t = wrap_parameter(t - delta, lo, hi, periodic);
-    }
-    best
-}
-
-fn wrap_parameter(t: f64, lo: f64, hi: f64, periodic: bool) -> f64 {
-    if !periodic {
-        return t.clamp(lo, hi);
-    }
-    let width = hi - lo;
-    if width <= 0.0 {
-        return lo;
-    }
-    lo + (t - lo).rem_euclid(width)
+    let at = finite_or_refusal(pcurve_uv(ctx, &curve, parameter))?;
+    Ok(at.is_some_and(|at| (at.u - point.u).hypot(at.v - point.v) <= EPS_SPLINE_POINT_ON_CURVE_MM))
 }
 
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
