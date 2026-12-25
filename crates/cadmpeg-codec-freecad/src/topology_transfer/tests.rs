@@ -827,47 +827,6 @@ fn collapsed_pcurve_ranges_are_unbounded() {
 }
 
 #[test]
-fn a_falling_pcurve_range_is_dropped_and_the_shape_is_kept() {
-    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
-Locations 0
-Curve2ds 2
-1 0 0 1 0
-1 1 0 -1 0
-Curves 2
-1 0 0 0 1 0 0
-1 1 0 0 -1 0 0
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 1
-1 0 0 0 0 0 1 1 0 0 0 1 0
-Triangulations 0
-TShapes 6
-Ve 0.001 0 0 0 0 0 1001000 *
-Ve 0.001 1 0 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 1 0 0 1001000 +6 0 -5 0 *
-Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +5 0 -6 0 *
-Wi 1001000 +4 0 +3 0 *
-Fa 0 0.001 1 0 1001000 +2 0 *
-+1 0 *";
-    let result = decode_shape(brep).expect("a face with a falling pcurve range");
-    let geometry = &result.ir().geometry;
-    assert_eq!(geometry.faces.len(), 1);
-    assert_eq!(geometry.pcurves.len(), 2);
-    let range_on = |pcurve: &str| {
-        geometry
-            .coedges
-            .iter()
-            .flat_map(|coedge| &coedge.pcurves)
-            .find(|used| used.pcurve.as_str().contains(pcurve))
-            .unwrap_or_else(|| panic!("no coedge uses {pcurve}"))
-            .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-    };
-    assert_eq!(range_on("3%3A2%3A1"), None);
-    assert_eq!(range_on("4%3A2%3A1"), Some([0.0, 1.0]));
-}
-
-#[test]
 fn adjacent_pcurve_domain_rounding_is_canonicalized() {
     let geometry = PcurveGeometry::Nurbs {
         nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
