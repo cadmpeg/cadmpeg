@@ -8,8 +8,11 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::planar::ellipse;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
@@ -414,38 +417,18 @@ pub(super) fn project_edge(
         let Some(nurbs) = clamped.as_ref().or_else(|| whole.then_some(nurbs)) else {
             return line().map(|geometry| (geometry, true));
         };
-        let knots = nurbs.knots().clone();
-        let mut projected = Vec::new();
-        match nurbs.pole_rows() {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-                projected.extend(
-                    points
-                        .iter()
-                        .map(|point| project_point(point.get(), origin, u_axis, v_axis)),
-                );
-            }
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                projected.extend(
-                    points
-                        .iter()
-                        .map(|point| project_point(point.point.get(), origin, u_axis, v_axis)),
-                );
-            }
-        }
-        let weights = match nurbs.pole_rows() {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { .. } => None,
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                Some(points.iter().map(|point| point.weight).collect())
-            }
-        };
+        let project = |pole: Point3| project_point(pole, origin, u_axis, v_axis);
+        let last_index = nurbs.pole_count().checked_sub(1)?;
+        let [first, last] = [
+            nurbs.pole_rows().point_at(0)?,
+            nurbs.pole_rows().point_at(last_index)?,
+        ]
+        .map(|pole| project(pole.get()));
         let distance = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
         let start_aligned = nurbs_trim.map_or_else(
-            || match (projected.first(), projected.last()) {
-                (Some(first), Some(last)) => {
-                    !(distance(*first, end) < distance(*first, start)
-                        && distance(*last, start) < distance(*last, end))
-                }
-                _ => true,
+            || {
+                !(distance(first, end) < distance(first, start)
+                    && distance(last, start) < distance(last, end))
             },
             |[start, end]| start <= end,
         );
@@ -454,28 +437,27 @@ pub(super) fn project_edge(
         } else {
             (end, start)
         };
-        let snaps = |pole: Point2, target: Point2| {
-            nurbs_trim.is_some()
+        let snapped = |pole: Point2, target: Point2| {
+            let snaps = nurbs_trim.is_some()
                 || (!nurbs.periodic()
-                    && distance(pole, target) <= EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM)
+                    && distance(pole, target) <= EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM);
+            if snaps {
+                target
+            } else {
+                pole
+            }
         };
-        if let Some(first) = projected.first_mut() {
-            if snaps(*first, first_target) {
-                *first = first_target;
-            }
-        }
-        if let Some(last) = projected.last_mut() {
-            if snaps(*last, last_target) {
-                *last = last_target;
-            }
-        }
-        return match cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_checked_lanes(
-            nurbs.degree(),
-            knots,
-            projected,
-            weights,
-            nurbs.periodic(),
-        ) {
+        let mut index = 0;
+        let projected = PcurveNurbs::project(nurbs, |pole| {
+            let pole = match index {
+                0 => snapped(first, first_target),
+                index if index == last_index => snapped(last, last_target),
+                _ => project(pole),
+            };
+            index += 1;
+            pole
+        });
+        return match projected {
             Ok(nurbs) => Some((SketchGeometry::nurbs(nurbs), start_aligned)),
             Err(error) => {
                 refusal.note(
@@ -551,21 +533,20 @@ pub(super) fn project_edge(
             let major_u = major_direction.dot(u_axis);
             let major_v = major_direction.dot(v_axis);
             let major_angle = major_v.atan2(major_u);
-            if !ellipse_contains_point(
-                center,
-                major_angle,
-                ellipse_curve.major_radius(),
-                ellipse_curve.minor_radius(),
-                start,
-                tolerance,
-            ) || !ellipse_contains_point(
-                center,
-                major_angle,
-                ellipse_curve.major_radius(),
-                ellipse_curve.minor_radius(),
-                end,
-                tolerance,
-            ) {
+            let near = tolerance
+                .max(major_radius.max(minor_radius) * EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9);
+            let (sin, cos) = major_angle.portable_sin_cos();
+            let misses = |point: Point2| {
+                ellipse::parameter(
+                    point,
+                    center,
+                    [cos, sin],
+                    [major_radius, minor_radius],
+                    near,
+                )
+                .is_none()
+            };
+            if major_radius.min(minor_radius) <= tolerance || misses(start) || misses(end) {
                 return line();
             }
             let full = (start.u - end.u).hypot(start.v - end.v) <= EPS_SKETCH_EDGES_PROJECT_EDGE_E9;
@@ -634,40 +615,6 @@ fn circle_contains_point(
     distance.is_finite()
         && (distance - radius.abs()).abs()
             <= tolerance.max(radius.abs() * EPS_SKETCH_EDGES_CIRCLE_CONTAINS_POINT_E9)
-}
-
-fn ellipse_contains_point(
-    center: Point2,
-    major_angle: f64,
-    major_radius: cadmpeg_ir::scalar::PositiveLength,
-    minor_radius: cadmpeg_ir::scalar::PositiveLength,
-    point: Point2,
-    tolerance: f64,
-) -> bool {
-    let major_radius = major_radius.get();
-    let minor_radius = minor_radius.get();
-    if major_radius.abs() <= tolerance || minor_radius.abs() <= tolerance {
-        return false;
-    }
-    let du = point.u - center.u;
-    let dv = point.v - center.v;
-    let major = du * major_angle.cos() + dv * major_angle.sin();
-    let minor = -du * major_angle.sin() + dv * major_angle.cos();
-    let parameter = (minor / minor_radius).atan2(major / major_radius);
-    let reconstructed = Point2::new(
-        center.u + major_radius * parameter.cos() * major_angle.cos()
-            - minor_radius * parameter.sin() * major_angle.sin(),
-        center.v
-            + major_radius * parameter.cos() * major_angle.sin()
-            + minor_radius * parameter.sin() * major_angle.cos(),
-    );
-    let distance = (point.u - reconstructed.u).hypot(point.v - reconstructed.v);
-    distance.is_finite()
-        && distance
-            <= tolerance.max(
-                major_radius.abs().max(minor_radius.abs())
-                    * EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9,
-            )
 }
 
 pub(super) fn project_point(
