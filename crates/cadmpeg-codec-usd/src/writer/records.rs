@@ -1044,7 +1044,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = use_range(use_, pcurve, None);
+        let range = use_range(use_, pcurve, Sense::Forward, None);
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1085,14 +1085,8 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-        let edge_range = self.edge_ranges.get(&coedge.edge).map(|[start, end]| {
-            if coedge.sense == Sense::Forward {
-                [*start, *end]
-            } else {
-                [*end, *start]
-            }
-        });
-        let range = use_range(use_, pcurve, edge_range);
+        let edge_range = self.edge_ranges.get(&coedge.edge).copied();
+        let range = use_range(use_, pcurve, coedge.sense, edge_range);
         // On a plane, the edge curve in the plane frame is the trim of a
         // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
@@ -1667,27 +1661,30 @@ fn export_from<'ir>(
 }
 
 /// The directed range on which `use_`, a use of `pcurve`, runs: the range that
-/// the use states, else that of the pcurve, else `edge`, the range of its edge
-/// in the coedge direction. The range of the pcurve turns with the edge range.
-/// The range of an edge that leaves the domain of the pcurve is on another
-/// parameter, and the use has no range.
+/// the use states, else that of the pcurve, else `edge`, the range of its edge.
+/// The last two turn with the `sense` of the coedge. The range of an edge that
+/// leaves the domain of the pcurve is on another parameter, and the use has no
+/// range.
 pub(super) fn use_range(
     use_: &PcurveUse,
     pcurve: &Pcurve,
+    sense: Sense,
     edge: Option<[f64; 2]>,
 ) -> Option<[f64; 2]> {
-    let against = edge.is_some_and(|[start, end]| end < start);
-    if let Some([start, end]) = pcurve.stated_range_of(use_) {
-        return Some(if use_.parameter_range.is_none() && against {
-            [end, start]
-        } else {
-            [start, end]
-        });
+    let stated = pcurve.stated_range_of(use_);
+    if use_.parameter_range.is_some() {
+        return stated;
     }
-    edge.filter(|[start, end]| {
-        bounded_domain(&pcurve.geometry).is_none_or(|[first, last]| {
-            first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
+    let [start, end] = stated.or_else(|| {
+        edge.filter(|[start, end]| {
+            bounded_domain(&pcurve.geometry).is_none_or(|[first, last]| {
+                first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
+            })
         })
+    })?;
+    Some(match sense {
+        Sense::Forward => [start, end],
+        Sense::Reversed => [end, start],
     })
 }
 
