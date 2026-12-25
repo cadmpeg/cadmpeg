@@ -30,7 +30,7 @@ use super::{
     face_vertex_rings, member_order, reaches_a_cap, side_is_stated, CapReading, CapSearch,
     DeletedFaces, FaceProfileSetResolution, PassedOver, SearchLimits,
 };
-use crate::design::profile_select::cap_regions::{face_cap, PlaneFrame};
+use crate::design::profile_select::cap_regions::{face_cap, HistoricalTopologyIndex, PlaneFrame};
 
 const TOLERANCE: f64 = 1e-6;
 const LIMITS: SearchLimits = SearchLimits {
@@ -52,7 +52,7 @@ enum Reading {
 fn read(search: &CapSearch<'_>) -> Reading {
     match cap_profile_faces(search) {
         CapReading::Selected(faces, _) => Reading::Selected(faces),
-        CapReading::Disputed(_) => Reading::Disputed,
+        CapReading::Disputed(_) | CapReading::Different => Reading::Disputed,
         CapReading::Absent(_) => Reading::Absent,
         CapReading::Capped => Reading::Capped,
     }
@@ -1211,7 +1211,7 @@ fn cut_history() -> AsmHistory {
 /// Faces 1 and 2 go without a cap; faces 3 and 4 stay.
 fn through_history() -> AsmHistory {
     history_to(AsmHistoricalTopology {
-        faces: vec![3, 4],
+        faces: vec![3, 4].into(),
         ..AsmHistoricalTopology::default()
     })
 }
@@ -1264,6 +1264,24 @@ fn bind_with(
     features: &mut [Extrude],
     operands: &[DesignFaceOperand],
 ) -> Vec<LossNote> {
+    bind_noting(
+        (scope, groups),
+        history,
+        features,
+        operands,
+        &mut HashSet::new(),
+    )
+}
+
+/// The losses, where `contradicted` takes the groups whose transition states a
+/// face set that they do not take.
+fn bind_noting(
+    (scope, groups): (&DesignParameterScope, &[DesignConstructionOperandGroup]),
+    history: &AsmHistory,
+    features: &mut [Extrude],
+    operands: &[DesignFaceOperand],
+    contradicted: &mut HashSet<String>,
+) -> Vec<LossNote> {
     let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
     let mut extrusions = features
         .iter()
@@ -1280,6 +1298,7 @@ fn bind_with(
                 linear_tolerance: TOLERANCE,
                 ctx,
             },
+            contradicted,
         )
     })
     .unwrap();
@@ -1578,10 +1597,13 @@ fn a_cap_set_that_the_deleted_faces_contradict_stays_native() {
     current.faces.extend([2, 4]);
     current.faces.sort_unstable();
     let mut features = [extrude(blind())];
-    let losses = bind_in(
+    let mut contradicted = HashSet::new();
+    let losses = bind_noting(
+        (&scope(), &[group()]),
         &history_to(current),
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![1])],
+        &mut contradicted,
     );
     assert_eq!(profile_faces(&features[0]), None);
     assert_eq!(
@@ -1589,6 +1611,7 @@ fn a_cap_set_that_the_deleted_faces_contradict_stays_native() {
         [F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.kind()]
     );
     assert!(losses[0].message.contains("[1, 3]"));
+    assert_eq!(contradicted, HashSet::from([GROUP.to_owned()]));
 }
 
 #[test]
@@ -1599,10 +1622,13 @@ fn a_disputed_cap_keeps_the_deleted_faces_from_proving_with_a_loss() {
     current.faces.extend([3, 4]);
     current.faces.sort_unstable();
     let mut features = [extrude(blind())];
-    let losses = bind_in(
+    let mut contradicted = HashSet::new();
+    let losses = bind_noting(
+        (&scope(), &[group()]),
         &history_to(current),
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![1])],
+        &mut contradicted,
     );
     assert_eq!(profile_faces(&features[0]), None);
     assert_eq!(
@@ -1610,6 +1636,7 @@ fn a_disputed_cap_keeps_the_deleted_faces_from_proving_with_a_loss() {
         [F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.kind()]
     );
     assert!(losses[0].message.contains(GROUP));
+    assert!(contradicted.is_empty(), "the caps state no set");
 }
 
 #[test]
@@ -1637,6 +1664,7 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
                 face_edges: 4096,
                 cap_faces: 4096,
             },
+            &mut HashSet::new(),
         )
     })
     .unwrap();
@@ -1801,8 +1829,9 @@ fn an_unreadable_face_with_a_caps_concave_outline_reaches_it() {
         .topology;
     let frame =
         PlaneFrame::of_plane(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let caps = [face_cap(&frame, &topology, 10, TOLERANCE).unwrap()];
-    let rings = |face| face_vertex_rings(&frame, &topology, face).unwrap();
+    let index = HistoricalTopologyIndex::new(&topology);
+    let caps = [face_cap(&frame, &index, 10, TOLERANCE).unwrap()];
+    let rings = |face| face_vertex_rings(&frame, &index, face).unwrap();
     assert!(reaches_a_cap(&rings(11), &caps, TOLERANCE));
     assert!(!reaches_a_cap(&rings(12), &caps, TOLERANCE));
 }
@@ -1882,7 +1911,13 @@ fn a_face_with_a_point_that_is_not_finite_reaches_a_cap() {
     let topology = capped(2.0);
     let frame =
         PlaneFrame::of_plane(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let caps = [face_cap(&frame, &topology, 10, TOLERANCE).unwrap()];
+    let caps = [face_cap(
+        &frame,
+        &HistoricalTopologyIndex::new(&topology),
+        10,
+        TOLERANCE,
+    )
+    .unwrap()];
     let far = cadmpeg_ir::math::Point2::new(9.0, 9.0);
     let rings = vec![vec![
         far,

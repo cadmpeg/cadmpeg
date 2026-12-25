@@ -3,6 +3,7 @@
 //!
 //! Design-intent decoding reads [`ProductPrereqs`] and never writes it.
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use crate::container::{self, BrepFacts, ContainerScan};
@@ -95,6 +96,11 @@ pub(super) struct ProductPrereqs {
     pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     pub(super) design_ungrammatical_motions:
         Vec<crate::design::decode::joint_motion::SkippedMotion>,
+    /// Motion records that bind no joint and that no other record replaces.
+    pub(super) design_unnamed_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
+    /// Motion records that store a state, a limit or a freedom value for a
+    /// joint of another document.
+    pub(super) design_external_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:
         Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
@@ -197,6 +203,8 @@ impl ProductPrereqs {
             design_joint_motions,
             design_unbound_motions: _,
             design_ungrammatical_motions: _,
+            design_unnamed_motions: _,
+            design_external_motions: _,
             design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
@@ -258,22 +266,21 @@ fn decode_history_index(
     scan: &ContainerScan,
 ) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
-    let headers = crate::history::map_headers(&breps, |brep| {
+    let headers = Schedule::default().map(breps.len(), |at| {
+        let brep = &breps[at];
         if let Some(cached) = &brep.cached_history_header {
             return Ok(match cached {
-                container::CachedHistoryHeader::Decoded(header) => Some(
-                    crate::history::history_from_cached_header(header, &brep.name),
-                ),
+                container::CachedHistoryHeader::Decoded(index) => Some(index.history(&brep.name)),
                 container::CachedHistoryHeader::Absent => None,
             });
         }
         scan.with_entry_bytes(&brep.name, |bytes| {
-            Ok(crate::history::decode_header_index_from(
+            Ok(crate::history_records::framing::HistoryHeaderIndex::read(
                 bytes,
-                &brep.name,
                 history_ref_width(brep),
                 brep.history_boundary.unwrap_or(0),
-            ))
+            )
+            .map(|index| index.history(&brep.name)))
         })
     });
     let mut history_index = Vec::new();
@@ -625,6 +632,8 @@ fn read(
         design_joint_motions: joint_motions.motions,
         design_unbound_motions: joint_motions.unbound,
         design_ungrammatical_motions: joint_motions.ungrammatical,
+        design_unnamed_motions: joint_motions.unnamed,
+        design_external_motions: joint_motions.external,
         design_hidden_occurrences,
         design_feature_timelines,
         design_new_components,

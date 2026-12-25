@@ -2,7 +2,7 @@
 //! Coverage-drop and incomplete-feature loss notes.
 
 use cadmpeg_core::text::write_separated;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::{FeatureDefinition, SolverSubtable};
@@ -16,7 +16,8 @@ use super::report_losses::{coverage_count, push_report_loss};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 
 struct CountBreakdown<'a>(&'a [(&'a str, usize)]);
 
@@ -51,12 +52,6 @@ impl UnreadRows {
     }
 }
 
-/// The unread rows of the tables whose first unread row starts at one offset.
-struct UnreadRun<'a> {
-    bytes: &'a [u8],
-    tables: Vec<UnreadRows>,
-}
-
 /// Gives up the rows of each feature table that the reader stops short of
 /// its declared count, as one `feature-table-rows` part per first unread
 /// row. The rows from the first one the grammar refuses have no framed end,
@@ -67,7 +62,7 @@ pub(in crate::decode) fn give_up_unread_section_rows(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
-    let mut runs = BTreeMap::<usize, UnreadRun<'_>>::new();
+    let mut parts = PartsAtOffset::default();
     for definition in &scan.features.definitions {
         let tables = unread_tables(scan, definition)?;
         if tables.is_empty() {
@@ -96,36 +91,19 @@ pub(in crate::decode) fn give_up_unread_section_rows(
                 .zip(end.checked_sub(definition.offset))
                 .and_then(|(from, to)| definition.body.get(from..to))
                 .unwrap_or_default();
-            let run = runs.entry(start).or_insert(UnreadRun {
+            let part = Part::at(
+                "creo",
+                "feature-table-rows",
+                cadmpeg_core::decode::u64_from_index(start),
                 bytes,
-                tables: Vec::new(),
-            });
-            if !run.tables.iter().any(|table| table.code == rows.code) {
-                run.tables.push(rows);
-            }
+                [ArenaClass::Design],
+            );
+            parts.push(part, Cause::Undecoded, rows.cause())?;
         }
     }
-    runs.into_iter()
-        .map(|(start, run)| {
-            let cause = run
-                .tables
-                .iter()
-                .map(UnreadRows::cause)
-                .collect::<Vec<_>>()
-                .join("; ");
-            ctx.give_up_part(
-                Part::at(
-                    "creo",
-                    "feature-table-rows",
-                    cadmpeg_core::decode::u64_from_index(start),
-                    run.bytes,
-                    [ArenaClass::Design],
-                ),
-                Cause::Undecoded,
-                super::super::give_up_error(Cause::Undecoded, cause),
-            )
-        })
-        .collect()
+    let mut parts = parts.give_up(ctx)?;
+    parts.sort_by_key(|part| part.retained().offset());
+    Ok(parts)
 }
 
 /// The tables of `definition` whose decoded rows fall short of their

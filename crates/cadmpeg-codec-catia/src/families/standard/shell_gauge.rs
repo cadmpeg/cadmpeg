@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -11,7 +12,8 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{AnchoredVertexUse, Coedge, Face, LoopBoundary, Sense};
+use cadmpeg_ir::topology::reversal::reverse_uses;
+use cadmpeg_ir::topology::{Coedge, Face, LoopBoundary, PcurveUse, Sense};
 
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
@@ -219,7 +221,7 @@ impl DisplayBoundary {
                 }
             }
         }
-        let next = cadmpeg_core::collections::unique_values(
+        let next = cadmpeg_core::decode::unique_index(
             edges
                 .iter()
                 .copied()
@@ -311,11 +313,7 @@ fn coedge_ends<'ir>(
     coedge: &Coedge,
 ) -> Option<(&'ir VertexId, &'ir VertexId)> {
     let edge = ir.geometry.edges.get(*index.edges.get(&coedge.edge)?)?;
-    let ends = edge.ends.as_ref()?;
-    Some(match coedge.sense {
-        Sense::Forward => (&ends.start, &ends.end),
-        Sense::Reversed => (&ends.end, &ends.start),
-    })
+    Some(edge.ends.as_ref()?.along(coedge.sense))
 }
 
 fn display_loop_votes<'ctx, 'arena: 'ctx>(
@@ -362,34 +360,14 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
 
 /// The loops joined by shared edges, in loop order.
 fn loop_components(ir: &CadIr, index: &IrIndex) -> Vec<Vec<LoopId>> {
-    let mut edge_loops = HashMap::<&EdgeId, Vec<&LoopId>>::new();
-    for coedge in &ir.geometry.coedges {
-        edge_loops
-            .entry(&coedge.edge)
-            .or_default()
-            .push(&coedge.owner_loop);
-    }
-    let mut seen = HashSet::<&LoopId>::new();
-    let mut components = Vec::new();
-    for loop_ in &ir.geometry.loops {
-        if !seen.insert(&loop_.id) {
-            continue;
-        }
-        let mut component = vec![loop_.id.clone()];
-        let mut position = 0;
-        while let Some(loop_id) = component.get(position).cloned() {
-            position += 1;
-            for coedge in loop_coedges(ir, index, &loop_id) {
-                for &neighbor in edge_loops.get(&coedge.edge).into_iter().flatten() {
-                    if seen.insert(neighbor) {
-                        component.push(neighbor.clone());
-                    }
-                }
-            }
-        }
-        components.push(component);
-    }
-    components
+    let loops = &ir.geometry.loops;
+    let uses = loops.iter().enumerate().flat_map(|(position, loop_)| {
+        loop_coedges(ir, index, &loop_.id).map(move |coedge| (position, &coedge.edge))
+    });
+    groups(&labels(loops.len(), uses))
+        .into_iter()
+        .map(|group| group.into_iter().map(|at| loops[at].id.clone()).collect())
+        .collect()
 }
 
 /// The sense that turns the surface normal to the side the display triangles
@@ -610,11 +588,7 @@ fn sample_coedge<'ctx, 'arena: 'ctx>(
     let Some(ends) = edge.ends.as_ref() else {
         return Ok(None);
     };
-    let (start, end) = if reversed {
-        (&ends.end, &ends.start)
-    } else {
-        (&ends.start, &ends.end)
-    };
+    let (start, end) = ends.along(coedge.sense);
     let (Some(start), Some(end)) = (vertex_point(ir, index, start), vertex_point(ir, index, end))
     else {
         return Ok(None);
@@ -703,79 +677,26 @@ fn reverse_loop(ir: &mut CadIr, index: &IrIndex, loop_id: &LoopId) -> Result<(),
     let Some(&loop_index) = index.loops.get(loop_id) else {
         return Ok(());
     };
-    let LoopBoundary::Ring(ring) = &ir.geometry.loops[loop_index].boundary else {
-        return Ok(());
+    let pcurves = &ir.geometry.pcurves;
+    let unstated = |use_: &PcurveUse| -> Result<_, CodecError> {
+        Ok(index
+            .pcurves
+            .get(&use_.pcurve)
+            .and_then(|&at| pcurves[at].parameter_range())
+            .and_then(|range| DirectedParameterRange::new(range.get()).ok()))
     };
-    let mut coedge_ids = ring.coedges().to_vec();
-    let had_vertex_uses = !ring.vertex_uses().is_empty();
-    let previous_uses = ring.vertex_uses().to_vec();
-    coedge_ids.reverse();
-    for coedge_id in &coedge_ids {
+    let loop_ = &mut ir.geometry.loops[loop_index];
+    for coedge_id in loop_.coedges() {
         let Some(&coedge_index) = index.coedges.get(coedge_id) else {
             return Err(CodecError::malformed(
                 "closed-shell loop names a missing coedge",
             ));
         };
         let coedge = &mut ir.geometry.coedges[coedge_index];
-        coedge.sense = match coedge.sense {
-            Sense::Forward => Sense::Reversed,
-            Sense::Reversed => Sense::Forward,
-        };
-        for pcurve in &mut coedge.pcurves {
-            let traversed = pcurve
-                .parameter_range
-                .map(DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    let carrier = ir
-                        .geometry
-                        .pcurves
-                        .get(*index.pcurves.get(&pcurve.pcurve)?)?;
-                    Some(carrier.parameter_range()?.get())
-                });
-            if let Some([start, end]) = traversed {
-                pcurve.parameter_range = DirectedParameterRange::new([end, start]).ok();
-            }
-        }
+        coedge.sense = coedge.sense.reversed();
+        reverse_uses(&mut coedge.pcurves, unstated)?;
     }
-    let vertex_uses = if had_vertex_uses {
-        let mut uses = Vec::new();
-        for coedge_id in &coedge_ids {
-            let Some(&coedge_index) = index.coedges.get(coedge_id) else {
-                return Err(CodecError::malformed(
-                    "closed-shell loop names a missing coedge",
-                ));
-            };
-            let coedge = &ir.geometry.coedges[coedge_index];
-            let vertex = if let Some(&edge_index) = index.edges.get(&coedge.edge) {
-                match (coedge.sense, ir.geometry.edges[edge_index].ends.as_ref()) {
-                    (Sense::Forward, Some(ends)) => ends.end.clone(),
-                    (Sense::Reversed, Some(ends)) => ends.start.clone(),
-                    (_, None) => previous_uses
-                        .iter()
-                        .find(|vertex_use| vertex_use.after == *coedge_id)
-                        .map(|vertex_use| vertex_use.vertex.clone())
-                        .ok_or_else(|| {
-                            CodecError::malformed("closed-shell loop has no vertex for a coedge")
-                        })?,
-                }
-            } else {
-                return Err(CodecError::malformed(
-                    "closed-shell coedge names a missing edge",
-                ));
-            };
-            uses.push(AnchoredVertexUse {
-                vertex,
-                after: coedge_id.clone(),
-                pcurves: Vec::new(),
-            });
-        }
-        uses
-    } else {
-        Vec::new()
-    };
-    ir.geometry.loops[loop_index]
-        .replace_ring(coedge_ids, vertex_uses)
-        .map_err(|error| CodecError::malformed(error.to_string()))
+    loop_.boundary.reverse(unstated)
 }
 
 fn newell(ring: &[[f64; 3]]) -> [f64; 3] {
@@ -814,14 +735,6 @@ fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
     [vector[0] * factor, vector[1] * factor, vector[2] * factor]
 }
 
-fn sub(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
-fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
-
 fn distance(left: [f64; 3], right: [f64; 3]) -> f64 {
     let delta = sub(left, right);
     dot(delta, delta).sqrt()
@@ -841,6 +754,7 @@ fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
     )
 }
 
+use super::point_run::{dot, sub};
 use cadmpeg_ir::math::array::cross;
 
 #[cfg(test)]

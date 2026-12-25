@@ -139,6 +139,7 @@ mod tests {
     use super::*;
 
     fn test_key(words: &[u64]) -> Option<CompactInputKey> {
+        use crate::xt::emitted::replay_solves::KeySink;
         let mut key = CompactInputKey::default();
         key.add(words.iter().copied())?;
         Some(key)

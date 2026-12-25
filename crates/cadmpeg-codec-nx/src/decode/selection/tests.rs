@@ -6,7 +6,7 @@ use crate::test_support::decode_prt;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, LoopId, VertexId};
-use cadmpeg_ir::topology::{Loop, LoopBoundary, Vertex};
+use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, Vertex};
 
 use super::{
     body_preselection, has_plain_beside_partition_streams, plain_history_images,
@@ -34,6 +34,9 @@ fn pruning_keeps_the_vertex_of_a_vertex_loop() {
             pcurves: Vec::new(),
         },
     });
+    let loops = &mut ir.geometry.faces[0].loops;
+    let ids = ir.geometry.loops.last().map(|loop_| loop_.id.clone());
+    *loops = FaceLoops::unspecified(loops.stated().cloned().chain(ids).collect());
     let selected: BTreeSet<_> = ir
         .geometry
         .bodies

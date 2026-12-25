@@ -9,13 +9,14 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::analytic::{
-    aabb_of, carrier_gap, collinear, decode_face, emit, in_aabb, line_form, normal_of,
-    parse_tables, ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, Tables, CARRIER_TOL,
+    aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
+    ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, Tables, CARRIER_TOL,
 };
 use super::freeform::FreeformFace;
 use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel, Triangle};
@@ -200,7 +201,7 @@ fn solid(
     for (mesh, steps) in meshes.iter().zip(&steps) {
         loops.push(face_loops(mesh, steps)?);
     }
-    if !is_one_closed_shell(&loops, tables.rows.len(), meshes) {
+    if !is_one_closed_shell(&loops, meshes) {
         return None;
     }
     let mut carriers = Vec::with_capacity(tables.rows.len());
@@ -320,9 +321,12 @@ fn face_carrier(
             .ok()?,
         ));
     }
-    if !corners()
-        .all(|point| carrier_gap(*point, &face.geometry).is_some_and(|gap| gap <= tolerance))
-    {
+    let carrier = face.geometry.solved()?;
+    if !corners().all(|point| {
+        carrier
+            .signed_distance(Point3::from(*point))
+            .is_some_and(|gap| gap.abs() <= tolerance)
+    }) {
         return None;
     }
     let mut agreement = 0.0;
@@ -375,7 +379,7 @@ fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<Surfa
         .ok()?,
     ));
     corners()
-        .all(|corner| carrier_gap(*corner, &cone).is_some_and(|gap| gap <= CARRIER_TOL))
+        .all(|corner| on_surface(*corner, &cone))
         .then_some(cone)
 }
 
@@ -479,26 +483,12 @@ fn face_loops(mesh: &FaceMesh, steps: &HashMap<Segment, RunStep>) -> Option<Face
 }
 
 /// Whether the edges join all faces and the triangles hold a positive volume.
-fn is_one_closed_shell(loops: &[FaceCycles], edge_count: usize, meshes: &[FaceMesh]) -> bool {
-    let mut faces_of_edge: Vec<Vec<usize>> = (0..edge_count).map(|_| Vec::new()).collect();
-    for (face, rings) in loops.iter().enumerate() {
-        for (edge, _) in rings.iter().flatten() {
-            if let Some(faces) = faces_of_edge.get_mut(*edge) {
-                faces.push(face);
-            }
-        }
-    }
-    let mut reached = HashSet::from([0]);
-    let mut stack = vec![0];
-    while let Some(face) = stack.pop() {
-        for (edge, _) in loops.get(face).into_iter().flatten().flatten() {
-            for next in faces_of_edge.get(*edge).into_iter().flatten() {
-                if reached.insert(*next) {
-                    stack.push(*next);
-                }
-            }
-        }
-    }
+fn is_one_closed_shell(loops: &[FaceCycles], meshes: &[FaceMesh]) -> bool {
+    let uses = loops.iter().enumerate().flat_map(|(face, rings)| {
+        let edges = rings.iter().flatten();
+        edges.map(move |(edge, _)| (face, *edge))
+    });
+    let joined = labels(loops.len(), uses).iter().all(|label| *label == 0);
     let triangles = || meshes.iter().flat_map(|mesh| &mesh.triangles);
     let Some([origin, _, _]) = triangles().next().copied() else {
         return false;
@@ -506,7 +496,7 @@ fn is_one_closed_shell(loops: &[FaceCycles], edge_count: usize, meshes: &[FaceMe
     let volume: f64 = triangles()
         .map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin))))
         .sum();
-    reached.len() == loops.len() && volume > 0.0
+    joined && volume > 0.0
 }
 
 fn edge_curve(row: &[[f64; 3]], curve: &StandardCurveGeometry, sag: f64) -> Option<CurveForm> {

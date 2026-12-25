@@ -7,7 +7,7 @@ use super::{
     TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
-use crate::carchive::reader::{bad, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
@@ -169,7 +169,10 @@ const DISPLAY_VIEW_REACH: usize = 600;
 
 /// The display-dimension classes (`displaydim`).
 pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
+    let at = r.p;
+    let distance = r.last_class().as_deref() == Some(DISPLAY[0]);
     r.favflag = None;
+    r.handle_value = None;
     r.skip(DISPLAY_HEAD);
     let k = r.u32()?;
     if k > 4096 {
@@ -207,6 +210,8 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(132);
     let first = r.ptr(None)?;
+    let shown = r.handle_value.take().filter(|_| distance);
+    r.displayed.push((at, shown));
     if first.class() == Some("moRefDimHandle_c") {
         // A reference dimension's handle is followed by the sketch side's
         // handle before the favourite.
@@ -513,11 +518,27 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     let long = tail + SK_DIM_HANDLE_LONG_TAIL;
     if !objat(r, r.p + tail) && r.eq(r.p + long, &FFFEFF) && objat(r, r.p + long + 4) {
         r.skip(long);
+        note_handle_value(r, r.p)?;
         strs.push(V::from(r.cstring()?));
         return Ok(list(strs));
     }
+    // The empty string of the end block takes four bytes.
+    note_handle_value(r, r.p + tail - FFFEFF.len() - 1)?;
     r.skip(tail);
     Ok(list(strs))
+}
+
+/// Notes the value that a sketch dimension handle holds in the end block whose string starts at `end`:
+/// the end marker, u32 `1`, u32 `1` and the value as an f64.
+fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
+    const BLOCK: usize = 24;
+    let block = end
+        .checked_sub(BLOCK)
+        .filter(|&block| r.eq(end, &FFFEFF) && r.eq(block, &SK_DIM_HANDLE_END_MARK));
+    if let Some(block) = block {
+        r.handle_value = Some(r.pf64(block + BLOCK - 8)?);
+    }
+    Ok(())
 }
 
 /// The most bytes from the four strings of a placement block to the first string of its short form.
@@ -586,8 +607,7 @@ fn feature_dimension_value(r: &mut Reader<'_>) -> Res<V> {
 /// object, the rest of the handle, a back-reference and its placement block.
 /// `None` when the bytes do not take that form.
 pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
-    let saved = r.snapshot();
-    let result = (|| -> Res<V> {
+    let handle = r.attempt(|r| {
         r.ptr(Some(&["moUnitComponent_c"]))?;
         dimhandle_tail(r)?;
         let pointer = r.ptr(None)?;
@@ -607,21 +627,14 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
             return Err(bad("component dimension favourite boundary"));
         }
         Ok(V::from(pointer))
-    })();
-    match result {
-        Ok(value) => {
-            r.layout_assumptions.push(
-                "feature dimension handle: assume the opening unit-component tag names an object"
-                    .to_owned(),
-            );
-            Ok(Some(value))
-        }
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            r.restore(saved);
-            Ok(None)
-        }
+    })?;
+    if handle.is_ok() {
+        r.layout_assumptions.push(
+            "feature dimension handle: assume the opening unit-component tag names an object"
+                .to_owned(),
+        );
     }
+    Ok(handle.ok())
 }
 
 /// The zero bytes that open a sketch dimension handle written among a placement's values.

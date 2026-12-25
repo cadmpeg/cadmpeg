@@ -18,21 +18,34 @@
 
 mod assembly;
 mod autograph;
+mod configurations;
+mod constraint_check;
 mod container;
 mod coverage;
 mod decode;
 mod design;
 mod dialect;
+mod dimension_check;
+mod equation;
 mod expand;
 mod faces;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
+mod loft_shape;
 mod loss;
 mod merge;
+mod nested;
+mod operands;
 mod parameter_stream;
+mod parameters;
 mod part21;
+mod radius_law;
+mod references;
 mod selections;
+mod stored_body;
+mod sweep_shape;
+mod units;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -59,7 +72,7 @@ impl CodecBackend for AlibreCodec {
         let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe else {
             return Ok(Confidence::No);
         };
-        Ok(if container::has_alibre_evidence(&paths) {
+        Ok(if container::has_alibre_evidence(|path| paths.has(path)) {
             Confidence::High
         } else {
             Confidence::No

@@ -14,6 +14,7 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 
 pub(crate) const CARD_WIDTH: usize = 80;
 
@@ -405,15 +406,52 @@ fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&input[..ending_at], &input[ending_at + ending_len..]))
 }
 
-/// Index of the `H` that ends the Hollerith count starting at `start`.
-pub(crate) fn hollerith_marker(bytes: &[u8], start: usize) -> Option<usize> {
-    let digit_count = bytes
+/// A string with its byte count and an `H` before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CountedString {
+    /// The offset after the `H`.
+    pub(crate) header_end: usize,
+    pub(crate) payload: Result<Range<usize>, CountedStringFault>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CountedStringFault {
+    /// The count is not an offset in memory.
+    Count,
+    /// The input ends before the counted bytes.
+    Truncated,
+}
+
+/// The string whose count starts at `start`. Digits without an `H` after them
+/// are no string.
+pub(crate) fn counted_string(bytes: &[u8], start: usize) -> Option<CountedString> {
+    let digits = bytes
         .get(start..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    let marker = start + digit_count;
-    (digit_count > 0 && matches!(bytes.get(marker), Some(b'H' | b'h'))).then_some(marker)
+    let marker = start + digits;
+    if digits == 0 || !matches!(bytes.get(marker), Some(b'H' | b'h')) {
+        return None;
+    }
+    let header_end = marker + 1;
+    let end = bytes[start..marker]
+        .iter()
+        .try_fold(0_usize, |count, digit| {
+            count
+                .checked_mul(10)?
+                .checked_add(usize::from(digit - b'0'))
+        })
+        .and_then(|count| header_end.checked_add(count));
+    let payload = match end {
+        None => Err(CountedStringFault::Count),
+        Some(end) if end > bytes.len() => Err(CountedStringFault::Truncated),
+        Some(end) => Ok(header_end..end),
+    };
+    Some(CountedString {
+        header_end,
+        payload,
+    })
 }
 
 fn sequence(card: &[u8]) -> Option<u32> {
@@ -976,6 +1014,8 @@ impl<'a> CardScan<'a> {
             .map_or(0, |index| self.lines.len() - (index + 1))
     }
 }
+
+pub(crate) mod write;
 
 #[cfg(test)]
 mod quarantine_tests;

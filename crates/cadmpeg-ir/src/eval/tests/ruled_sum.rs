@@ -3,7 +3,7 @@
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::model_surface_second_partials_by_id;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::Curve;
 use crate::geometry::CurveGeometry;

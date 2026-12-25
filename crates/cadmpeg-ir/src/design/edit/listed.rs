@@ -4,10 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::evaluation::{StateBase, StateContent};
-use crate::design::ids::EvaluationId;
+use crate::design::evaluation::{StateBase, StateDelta};
+use crate::design::ids::{EvaluationId, ProcessStateId};
 use crate::design::refs::{Position, RecordRef};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::process::state::ProcessBase;
 use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
 
@@ -28,15 +29,67 @@ pub(crate) fn listed_contents(
         })
 }
 
-/// What a stored state's delta states of the listed bodies.
+/// The definition that lists each body among its bodies.
+fn listings(definitions: &[ProductDefinition]) -> HashMap<&BodyId, &ProductDefinitionId> {
+    definitions
+        .iter()
+        .rev()
+        .flat_map(|definition| definition.bodies.iter().map(|body| (body, &definition.id)))
+        .collect()
+}
+
+/// What a stored state's delta states of some bodies.
 struct Layer<'a> {
-    content: &'a StateContent,
+    delta: &'a StateDelta,
     /// The layer of the state it is based on.
     base: Option<usize>,
-    /// The listed bodies whose records it holds.
+    /// The position of the current state it is based on.
+    current: Option<&'a Position>,
+    /// The bodies whose records it holds.
     records: HashSet<&'a str>,
-    /// The listed bodies it takes out of its base.
+    /// The bodies it takes out of its base.
     removed: HashSet<&'a str>,
+}
+
+impl<'a> Layer<'a> {
+    /// What `delta`, over the layer `base`, states of `bodies`.
+    fn over_layer(delta: &'a StateDelta, base: Option<usize>, bodies: &BTreeSet<&str>) -> Self {
+        let records = delta.records.bodies.iter();
+        Self {
+            delta,
+            base,
+            current: None,
+            records: records
+                .map(|body| body.id.as_str())
+                .filter(|body| bodies.contains(body))
+                .collect(),
+            removed: delta
+                .removed
+                .iter()
+                .map(RecordRef::id)
+                .filter(|body| bodies.contains(body))
+                .collect(),
+        }
+    }
+
+    /// What `delta`, over the design state `base`, states of `bodies`. `at`
+    /// gives the layer of an evaluation.
+    fn over_design(
+        delta: &'a StateDelta,
+        base: &'a StateBase,
+        at: &HashMap<&EvaluationId, usize>,
+        bodies: &BTreeSet<&str>,
+    ) -> Self {
+        let (layer, current) = match base {
+            StateBase::Empty => (None, None),
+            StateBase::Current(position) => (None, Some(position)),
+            StateBase::Evaluation(base) => (at.get(base).copied(), None),
+        };
+        Self {
+            current,
+            ..Self::over_layer(delta, layer, bodies)
+        }
+    }
 }
 
 /// How a stored state holds one body.
@@ -102,14 +155,12 @@ impl<'a> Layers<'a> {
                 Held::Yes
             } else if layer.removed.contains(body.as_str()) {
                 Held::No
-            } else if let StateBase::Current(position) = &layer.content.base {
-                Held::Current(position)
             } else {
-                base.held
+                layer.current.map_or(base.held, Held::Current)
             };
             holdings[at] = Holding {
                 held,
-                entry: layer.content.delta.owners.get(body).or(base.entry),
+                entry: layer.delta.owners.get(body).or(base.entry),
             };
         }
         holdings
@@ -117,6 +168,123 @@ impl<'a> Layers<'a> {
 }
 
 impl CadIr {
+    /// The place of each evaluation with content among them.
+    fn evaluation_places(&self) -> HashMap<&EvaluationId, usize> {
+        self.design
+            .evaluations
+            .iter()
+            .filter(|evaluation| evaluation.content.is_some())
+            .enumerate()
+            .map(|(at, evaluation)| (&evaluation.id, at))
+            .collect()
+    }
+
+    /// The layer of each evaluation with content, at its place in `at`.
+    fn evaluation_layers(
+        &self,
+        at: &HashMap<&EvaluationId, usize>,
+        bodies: &BTreeSet<&str>,
+    ) -> Vec<Layer<'_>> {
+        self.design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| Layer::over_design(&content.delta, &content.base, at, bodies))
+            .collect()
+    }
+
+    /// The definition that lists each of `bodies`.
+    pub(super) fn listings_of<'b>(
+        &self,
+        bodies: impl IntoIterator<Item = &'b BodyId>,
+    ) -> BTreeMap<BodyId, Option<ProductDefinitionId>> {
+        let listings = listings(&self.model.product_definitions);
+        bodies
+            .into_iter()
+            .map(|body| (body.clone(), listings.get(body).copied().cloned()))
+            .collect()
+    }
+
+    /// Gives an owner entry to each stored state that gave a body by default
+    /// to the definition that listed it (§5.4), where the document lists the
+    /// body elsewhere now. `before` holds the listings that the stored states
+    /// were read with. A state without the body takes no entry from its base.
+    /// `scope` is the scope of the process states.
+    pub(super) fn keep_stored_owners(
+        &mut self,
+        scope: &ProductDefinitionId,
+        before: &BTreeMap<BodyId, Option<ProductDefinitionId>>,
+    ) {
+        let listings = listings(&self.model.product_definitions);
+        let moved: Vec<_> = before
+            .iter()
+            .map(|(body, before)| (body, before.as_ref(), listings.get(body).copied()))
+            .filter(|(_, before, after)| before != after)
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let bodies: BTreeSet<&str> = moved.iter().map(|(body, ..)| body.as_str()).collect();
+        let at = self.evaluation_places();
+        let mut layers = self.evaluation_layers(&at, &bodies);
+        let scopes: Vec<&ProductDefinitionId> = self
+            .design
+            .evaluations
+            .iter()
+            .filter(|evaluation| evaluation.content.is_some())
+            .map(|evaluation| &evaluation.scope)
+            .collect();
+        let stored = || {
+            let states = self.process.states.iter();
+            states.filter_map(|state| Some((&state.id, state.content.as_ref()?)))
+        };
+        let states: HashMap<&ProcessStateId, usize> =
+            stored().map(|(id, _)| id).zip(layers.len()..).collect();
+        layers.extend(stored().map(|(_, content)| match &content.base {
+            ProcessBase::Design(base) => Layer::over_design(&content.delta, base, &at, &bodies),
+            ProcessBase::State(base) => {
+                Layer::over_layer(&content.delta, states.get(base).copied(), &bodies)
+            }
+        }));
+        let layers = Layers::new(layers);
+        let mut entries = vec![BTreeMap::new(); layers.layers.len()];
+        for (body, before, after) in moved {
+            let holdings = layers.holdings(body);
+            let mut kept: Vec<Option<&ProductDefinitionId>> = vec![None; holdings.len()];
+            for &at in &layers.order {
+                let layer = &layers.layers[at];
+                let Holding { held, entry } = holdings[at];
+                let scope = scopes.get(at).copied().unwrap_or(scope);
+                let owner = entry.and_then(Option::as_ref).or_else(|| {
+                    let (before, after) = (before.unwrap_or(scope), after.unwrap_or(scope));
+                    (matches!(held, Held::Yes) && before != after).then_some(before)
+                });
+                let stated = match layer.delta.owners.get(body) {
+                    Some(own) => own.as_ref(),
+                    None => layer.base.and_then(|base| kept[base]),
+                };
+                if stated != owner {
+                    entries[at].insert(body.clone(), owner.cloned());
+                }
+                kept[at] = owner;
+            }
+        }
+        let evaluations = self.design.evaluations.iter_mut();
+        let deltas = evaluations
+            .filter_map(|evaluation| evaluation.content.as_mut())
+            .map(|content| &mut content.delta)
+            .chain(
+                self.process
+                    .states
+                    .iter_mut()
+                    .filter_map(|state| state.content.as_mut())
+                    .map(|content| &mut content.delta),
+            );
+        for (delta, entries) in deltas.zip(entries) {
+            delta.owners.extend(entries);
+        }
+    }
+
     /// Whether a representation of a definition lists a body.
     pub(crate) fn lists_bodies(&self) -> bool {
         self.model
@@ -159,45 +327,9 @@ impl CadIr {
             return ListedBodies::new();
         }
         let bodies: BTreeSet<&str> = listed.iter().map(|(_, body)| body.as_str()).collect();
-        let current: HashMap<&BodyId, &ProductDefinitionId> = definitions
-            .iter()
-            .rev()
-            .flat_map(|definition| definition.bodies.iter().map(|body| (body, &definition.id)))
-            .collect();
-        let at: HashMap<&EvaluationId, usize> = self
-            .design
-            .evaluations
-            .iter()
-            .filter(|evaluation| evaluation.content.is_some())
-            .enumerate()
-            .map(|(at, evaluation)| (&evaluation.id, at))
-            .collect();
-        let layers = Layers::new(
-            self.design
-                .evaluations
-                .iter()
-                .filter_map(|evaluation| {
-                    let content = evaluation.content.as_ref()?;
-                    let records = content.delta.records.bodies.iter();
-                    let removed = content.delta.removed.iter();
-                    Some(Layer {
-                        content,
-                        base: match &content.base {
-                            StateBase::Evaluation(base) => at.get(base).copied(),
-                            StateBase::Empty | StateBase::Current(_) => None,
-                        },
-                        records: records
-                            .map(|body| body.id.as_str())
-                            .filter(|body| bodies.contains(body))
-                            .collect(),
-                        removed: removed
-                            .map(RecordRef::id)
-                            .filter(|body| bodies.contains(body))
-                            .collect(),
-                    })
-                })
-                .collect(),
-        );
+        let current = listings(definitions);
+        let at = self.evaluation_places();
+        let layers = Layers::new(self.evaluation_layers(&at, &bodies));
         let mut listing_definitions: BTreeMap<&BodyId, Vec<&ProductDefinitionId>> = BTreeMap::new();
         for (definition, body) in listed {
             listing_definitions

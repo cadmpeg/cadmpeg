@@ -92,6 +92,8 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     let operand = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
@@ -179,7 +181,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 sketches: std::slice::from_ref(&source),
                 spatial_sketches: &[],
                 entities: &sketch_entities,
-                arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+                trimmed: &crate::design::trimmed_regions::TrimmedRegions::within(1.0e-7),
                 linear_tolerance: 1.0e-7,
             },
         );
@@ -244,7 +246,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             sketches: std::slice::from_ref(&source),
             spatial_sketches: &[],
             entities: &sketch_entities,
-            arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+            trimmed: &crate::design::trimmed_regions::TrimmedRegions::within(1.0e-7),
             linear_tolerance: 1.0e-7,
         },
     );
@@ -337,6 +339,8 @@ fn sheet_metal_profile_operand(
     DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
@@ -474,7 +478,7 @@ fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, fe
                 sketches: std::slice::from_ref(&source),
                 spatial_sketches: &[],
                 entities: &entities,
-                arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+                trimmed: &crate::design::trimmed_regions::TrimmedRegions::within(1.0e-7),
                 linear_tolerance: 1.0e-7,
             },
         );

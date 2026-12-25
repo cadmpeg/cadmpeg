@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{Along, FilletSet, FilletSize, HoleShape, StationAt};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Interpolation, Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{SectionForm, SweepSection};
 use cadmpeg_ir::design::parameter::ParameterValue;
@@ -319,7 +319,7 @@ fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
     let Some(FilletSize::Variable(stations)) = &section.size else {
         panic!("variable radius");
     };
-    assert!(stations.law.is_none());
+    assert_eq!(stations.law, Some(Interpolation::Linear));
     assert!(stations.chain_start.is_some());
     stations
         .points
@@ -596,7 +596,6 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
         Some(cadmpeg_ir::design::options::BodyForm::Solid)
     );
     assert!(sweep.guides.is_empty());
-    assert!(sweep.controls.orientation.is_none());
     close(sketch_origin(ir, "Sketch1")[2], 0.0);
     close(sketch_origin(ir, "Sketch2")[2], 0.0);
 }
@@ -730,6 +729,28 @@ fn a_step_data_stream_that_does_not_read_keeps_the_body_and_charges_the_history(
     assert!(result.ir().design.features.is_empty());
     assert!(result.ir().design.scopes.is_empty());
     assert!(has_loss(&result, AlibreLossCode::HistoryStreamUnread));
+}
+
+#[test]
+fn a_record_that_does_not_read_leaves_the_other_records_of_the_history() {
+    let whole = decode(BOX_HOLE);
+    let result = decode(&with_text_replaced(
+        BOX_HOLE,
+        b"#319=REALVALUEPAIR('Text Size',8.25);",
+        b"#319=REALVALUEPAIR('Text Size',8,,5);",
+    ));
+    assert!(!whole.ir().design.features.is_empty());
+    assert_eq!(result.ir().design.features, whole.ir().design.features);
+    assert!(!has_loss(&whole, AlibreLossCode::HistoryRecordUnread));
+    assert!(!has_loss(&result, AlibreLossCode::HistoryStreamUnread));
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == AlibreLossCode::HistoryRecordUnread.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].message.contains(": #319 ("), "{losses:?}");
 }
 
 #[test]
@@ -1015,6 +1036,8 @@ mod synthetic {
             Operation::Sweep {
                 profile: 1,
                 path: vec![4],
+                attributes: Vec::new(),
+                condition: None,
             },
         ));
         let (ir, _) = project_of(&history);
@@ -1246,6 +1269,45 @@ mod synthetic {
         };
         assert_eq!(
             revolve.output.boolean,
+            Some(cadmpeg_ir::design::options::Boolean::NewBody)
+        );
+    }
+
+    #[test]
+    fn a_sweep_after_only_sketches_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.features.push(feature(
+            30,
+            "path",
+            Operation::SpatialSketch(Box::new(crate::history::SpatialSketch {
+                record: 31,
+                name: "path".to_owned(),
+                entities: vec![(
+                    32,
+                    crate::history::SpatialCurve::Line {
+                        start: [0.0, 0.0, 0.0],
+                        end: [0.0, 0.0, 10.0],
+                    },
+                )],
+            })),
+        ));
+        h.features.push(feature(
+            40,
+            "S",
+            Operation::Sweep {
+                profile: 1,
+                path: vec![2],
+                attributes: Vec::new(),
+                condition: None,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Sweep(sweep) = operation(&ir, "S") else {
+            panic!("sweep");
+        };
+        assert_eq!(
+            sweep.output.boolean,
             Some(cadmpeg_ir::design::options::Boolean::NewBody)
         );
     }
@@ -1801,5 +1863,14 @@ fn primary_length_unit_agrees_with_dimension_format() {
         .find_map(|definition| definition.units.as_ref())
         .unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
-    assert!(units.angle.is_none());
+    assert_eq!(
+        units.angle,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg)
+    );
+    assert!(result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .all(|parameter| parameter.unit.is_none()));
 }

@@ -16,44 +16,71 @@ fn extended_fixture(
 ) {
     let (mut bytes, mut scope, mut owners, mut types) =
         fixture(typed, expanded, identity, first_owner);
-    let grammar = parse(&bytes, &scope, &types).unwrap();
-    let width = if typed { 51 } else { 11 };
     if additional != 0 {
-        let count_at = usize::try_from(grammar.additional_owner_count.offset).unwrap();
-        bytes[count_at..count_at + 4].copy_from_slice(&additional.to_le_bytes());
-        let mut run = Vec::new();
-        for index in [112, 115]
-            .into_iter()
-            .take(usize::try_from(additional).unwrap())
-        {
-            reference(&mut run, index, typed);
-        }
-        let shift = u64_from_index(run.len());
-        bytes.splice(
-            grammar.additional_owner_start..grammar.additional_owner_start,
-            run,
+        let run = [112, 115];
+        add_owner_run(
+            &mut bytes,
+            &mut scope,
+            &types,
+            &run[..usize::try_from(additional).unwrap()],
+            typed,
         );
-        let refs = scope
-            .reference_members()
-            .values()
-            .zip(scope.reference_members().offsets())
-            .map(|(value, offset)| Located {
-                value: *value,
-                offset: offset + shift,
-            })
-            .collect();
-        scope
-            .try_edit(|draft| {
-                draft.frame_length += shift;
-                draft.paired_byte_offset += shift;
-                draft.reference_count_offset += shift;
-                draft.kind_offset += shift;
-                draft.feature_ordinal_offset += shift;
-                draft.reference_members = ReferenceRun::located(refs);
-            })
-            .unwrap();
         owners.truncate(usize::try_from(4 + additional).unwrap());
     }
+    add_tail_reference(&mut bytes, &mut scope, &mut types, typed);
+    (bytes, scope, owners, types)
+}
+
+/// Store the counted references of the additional owners `run`.
+pub(super) fn add_owner_run(
+    bytes: &mut Vec<u8>,
+    scope: &mut DesignParameterScope,
+    types: &StreamTypes<'_>,
+    run: &[u32],
+    typed: bool,
+) {
+    let grammar = parse(bytes, scope, types).unwrap();
+    let count_at = usize::try_from(grammar.additional_owner_count.offset).unwrap();
+    bytes[count_at..count_at + 4].copy_from_slice(&u32::try_from(run.len()).unwrap().to_le_bytes());
+    let mut references = Vec::new();
+    for index in run {
+        reference(&mut references, *index, typed);
+    }
+    let shift = u64_from_index(references.len());
+    bytes.splice(
+        grammar.additional_owner_start..grammar.additional_owner_start,
+        references,
+    );
+    let members = scope
+        .reference_members()
+        .values()
+        .zip(scope.reference_members().offsets())
+        .map(|(value, offset)| Located {
+            value: *value,
+            offset: offset + shift,
+        })
+        .collect();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length += shift;
+            draft.paired_byte_offset += shift;
+            draft.reference_count_offset += shift;
+            draft.kind_offset += shift;
+            draft.feature_ordinal_offset += shift;
+            draft.reference_members = ReferenceRun::located(members);
+        })
+        .unwrap();
+}
+
+/// Replace the short version-3 tail with the one that stores an added
+/// reference.
+pub(super) fn add_tail_reference(
+    bytes: &mut Vec<u8>,
+    scope: &mut DesignParameterScope,
+    types: &mut StreamTypes<'static>,
+    typed: bool,
+) {
+    let width = if typed { 51 } else { 11 };
     let at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 19 + width;
     if !typed {
         bytes.remove(at);
@@ -72,7 +99,6 @@ fn extended_fixture(
         })
         .unwrap();
     types.insert(63, (ADDITIONAL_TAIL_TYPE_GUID, 1));
-    (bytes, scope, owners, types)
 }
 
 #[test]
@@ -136,15 +162,11 @@ fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
             let projected = project_alignment(scope, decoded);
             assert_eq!(projected.joints.len(), 1);
             assert_eq!(
-                projected.losses.iter().any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyExtendedTypedTailAssumed.kind()),
-                typed
+                crate::test_support::loss_codes(&projected.losses).contains(
+                    &crate::loss::F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.kind()
+                ),
+                count != 0
             );
-            assert!(projected
-                .losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyExtendedTailAssumed.kind()));
         }
     }
 }

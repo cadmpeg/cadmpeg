@@ -2,13 +2,14 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::feature::definitions::test_support::{append_points, with_points};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use std::collections::BTreeMap;
 
 #[test]
@@ -360,8 +361,8 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         };
         let expected = SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(expected_entity.clone()),
-                SectionLocus::End(expected_entity),
+                SketchLocus::Start(expected_entity.clone()),
+                SketchLocus::End(expected_entity),
                 axis,
             )
             .expect("valid test fixture"),
@@ -682,11 +683,11 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .0
         .kind,
         SectionRelationKind::TangentLoci {
-            first: SectionLocus::End(
+            first: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
@@ -710,11 +711,11 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .0
         .kind,
         SectionRelationKind::TangentLoci {
-            first: SectionLocus::End(
+            first: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),

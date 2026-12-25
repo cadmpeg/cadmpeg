@@ -7,7 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
-use cadmpeg_core::dialect::Admission;
+use cadmpeg_core::dialect::{Admission, DialectId};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::ContainerSummary;
@@ -75,12 +75,15 @@ fn inspect_lists_every_member_with_its_role() {
 }
 
 #[test]
-fn inspect_of_an_unknown_stream_version_is_residual_and_charged() {
+fn inspect_of_an_unknown_stream_version_names_the_rules_it_borrows() {
     let member = emodel_with("20.00", &[], &zlib_stored(b"x"), &[]);
     let summary = inspect(&package_of(&member, &[])).unwrap();
     let primary = summary.dialects().unwrap().primary();
     assert_eq!(primary.dialect().as_str(), "edrawings:unknown");
-    assert_eq!(primary.admission(), &Admission::Residual);
+    assert_eq!(
+        primary.using().as_ref().map(DialectId::as_str),
+        Some("edrawings:hsf-19-10")
+    );
     assert_eq!(
         summary
             .losses
@@ -102,7 +105,7 @@ fn inspect_reports_a_model_member_whose_wrapper_does_not_read() {
 
 #[test]
 fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() {
-    let package = part_package(b"synthetic model stream");
+    let package = part_package(b"synth\x7ftic model stream");
     let result = decode(&package).unwrap();
 
     let source = result.ir().source.as_ref().unwrap();
@@ -129,7 +132,8 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
     );
     let note = result.report().losses.first().unwrap();
     assert!(
-        note.message.contains("unknown opcode at byte 5"),
+        note.message
+            .contains("unknown opcode (opcode 0x7f) at byte 5"),
         "{}",
         note.message
     );
@@ -159,7 +163,7 @@ fn container_depth_decode_skips_the_model_stream() {
 }
 
 #[test]
-fn an_unknown_stream_version_decodes_on_the_residual_path() {
+fn an_unknown_stream_version_decodes_with_the_rules_of_a_known_one() {
     let member = emodel_with("20.00", &[], &zlib_stored(b"z"), &[0]);
     let result = decode(&package_of(&member, &[])).unwrap();
     let primary = result.ir().source.as_ref().unwrap().dialect().unwrap();
@@ -278,4 +282,121 @@ fn members_recovered_from_local_headers_are_charged() {
     );
     let summary = inspect(cut).unwrap();
     assert_eq!(summary.losses.len(), 1);
+}
+
+#[test]
+fn prefixed_package_bare_stream_and_header_attributes_decode() {
+    let mut header = vec![b'['];
+    let mut payload = vec![0xbe];
+    for text in [
+        b"2026-01.00".as_slice(),
+        b"SWeModels-34.1.1.0011-2026013",
+        b"",
+        b"",
+    ] {
+        payload.push(u8::try_from(text.len()).unwrap());
+        payload.extend_from_slice(text);
+    }
+    payload.push(1);
+    payload.extend_from_slice(&[0_u8; 64]);
+    payload.extend_from_slice(&51_u32.to_le_bytes());
+    payload.push(1);
+    payload.extend_from_slice(&[0_u8; 16]);
+    payload.push(0);
+    payload.push(16);
+    payload.extend_from_slice(&[0x11_u8; 16]);
+    payload.push(16);
+    payload.extend_from_slice(&[0x22_u8; 16]);
+    payload.push(8);
+    payload.extend_from_slice(b"Config-0");
+    payload.extend_from_slice(&[1, 0, 3]);
+    payload.extend_from_slice(b"51;");
+    payload.push(0);
+    payload.push(24);
+    payload.extend_from_slice(&[0x33_u8; 24]);
+    payload.extend_from_slice(&[0_u8; 48]);
+    let declared = u32::try_from(payload.len()).unwrap() - 2;
+    header.extend_from_slice(&declared.to_le_bytes());
+    header.extend_from_slice(&payload);
+    header.push(b']');
+    header.push(b'z');
+
+    let mut records = vec![b'I'];
+    records.extend_from_slice(&0x8004_u32.to_le_bytes());
+    records.extend_from_slice(&[b'B', 0, 0]);
+    for value in crate::test_support::DEFAULT_BOUNDS {
+        records.extend_from_slice(&value.to_le_bytes());
+    }
+    let model = emodel_with("20.90", &records, &zlib_stored(&header), &[0]);
+    let pkg = crate::test_support::prefixed(&package_of(
+        &model,
+        &[
+            ("preview.png", b"\x89PNG"),
+            ("attachments.xml", b"<Attachments/>"),
+            ("Attachments.zip", b"zip"),
+            ("AttachmentPreviews\\item.jpg", b"\xff\xd8"),
+            ("allreviews.markup", b"markup"),
+            ("allreviews.markup", b"markup"),
+        ],
+    ));
+
+    let summary = inspect(&pkg).unwrap();
+    assert_eq!(
+        summary.dialects().unwrap().primary().dialect().as_str(),
+        "edrawings:hsf-20-90"
+    );
+    assert!(summary.losses.is_empty());
+    assert!(summary.notes.iter().any(|note| note.contains("92 byte")));
+    assert!(summary
+        .entries
+        .iter()
+        .any(|e| e.name == "preview.png" && e.role == ContainerRole::PreviewImage));
+    assert!(summary
+        .entries
+        .iter()
+        .any(|e| e.name == "attachments.xml" && e.role == ContainerRole::Manifest));
+    assert!(summary
+        .entries
+        .iter()
+        .any(|e| e.name == "Attachments.zip" && e.role == ContainerRole::NestedArchive));
+    assert!(summary
+        .entries
+        .iter()
+        .any(|e| e.name == "AttachmentPreviews\\item.jpg" && e.role == ContainerRole::Thumbnail));
+    assert_eq!(
+        summary
+            .entries
+            .iter()
+            .filter(|e| e.name == "allreviews.markup" && e.role == ContainerRole::Auxiliary)
+            .count(),
+        2
+    );
+
+    let decoded = decode(&pkg).unwrap();
+    let attrs = &decoded.ir().source.as_ref().unwrap().attributes;
+    assert_eq!(
+        attrs.get("hsf_writer").map(String::as_str),
+        Some("2026-01.00")
+    );
+    assert_eq!(
+        attrs.get("hsf_build").map(String::as_str),
+        Some("SWeModels-34.1.1.0011-2026013")
+    );
+    assert_eq!(attrs.get("hsf_revision").map(String::as_str), Some("51"));
+
+    let raw_summary = inspect(&model).unwrap();
+    assert_eq!(raw_summary.container_kind.as_str(), "stream");
+    assert_eq!(raw_summary.entries.len(), 1);
+    let raw_decoded = decode(&model).unwrap();
+    assert_eq!(
+        raw_decoded
+            .ir()
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("hsf_revision")
+            .map(String::as_str),
+        Some("51")
+    );
 }

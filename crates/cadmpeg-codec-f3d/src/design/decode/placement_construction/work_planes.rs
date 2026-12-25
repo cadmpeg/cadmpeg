@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::ids::{document_prefix, native_stream};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
@@ -13,6 +14,9 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 pub(crate) const OFFSET_REF_TYPE: u32 = 2;
 /// Placement `refType` of a plane at an angle to a plane about a line.
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
+/// Placement `refType` of a plane at an angle about a line, with no stored
+/// reference plane.
+pub(crate) const LINE_ANGLE_REF_TYPE: u32 = 4;
 /// Placement `refType` of a plane tangent to a face at a point.
 pub(crate) const TANGENT_REF_TYPE: u32 = 11;
 /// Placement `refType` of a plane through three points.
@@ -256,8 +260,7 @@ fn constructed_plane_scope(
     use crate::layout::constructed_plane_entity_without_id as body;
     match version {
         PLANE_ENTITY_VERSION_WITHOUT_ID => {
-            let mut body_start = prefix::PROPERTY_PRESENCE;
-            crate::design::decode::sketch::read_property_block(framed_bytes, &mut body_start)?;
+            let body_start = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)?.end();
             if framed_bytes.get(body_start.checked_add(body::ZERO_BYTE)?) != Some(&0) {
                 return None;
             }
@@ -278,8 +281,7 @@ fn parse_constructed_plane_display_name(
     use crate::layout::constructed_plane_entity_body as body;
     use crate::layout::constructed_plane_entity_prefix as prefix;
 
-    let mut body_start = prefix::PROPERTY_PRESENCE;
-    crate::design::decode::sketch::read_property_block(framed_bytes, &mut body_start)?;
+    let body_start = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)?.end();
     let (entity_id_str, mut cursor) = crate::bytes::lp_utf16_bounded(
         framed_bytes,
         body_start.checked_add(body::ENTITY_ID_CODE_UNIT_COUNT)?,

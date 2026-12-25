@@ -7,10 +7,11 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -106,6 +107,36 @@ impl<'a> Evidence<'a> {
             entry_work: WorkBudget::new(MAX_WITNESS_WORK),
             witness: OnceCell::new(),
         }
+    }
+
+    /// The ends of the edges around `face`, and the centre of each edge
+    /// without ends that lies on a circle or an ellipse.
+    pub(crate) fn face_points(&self, face: &Face) -> Option<Vec<Point3>> {
+        let geometry = self.geometry;
+        let mut found = Vec::new();
+        for of in face.loops.boundary()? {
+            let own = geometry.loops.iter().find(|row| row.id == *of)?;
+            for coedge in own.coedges() {
+                let coedge = geometry.coedges.iter().find(|row| row.id == *coedge)?;
+                let edge = geometry.edges.iter().find(|row| row.id == coedge.edge)?;
+                if let Some(ends) = &edge.ends {
+                    for vertex in [&ends.start, &ends.end] {
+                        let vertex = geometry.vertices.iter().find(|row| row.id == *vertex)?;
+                        let point = geometry.points.iter().find(|row| row.id == vertex.point)?;
+                        found.push(point.position().get());
+                    }
+                    continue;
+                }
+                let curve = edge.curve()?;
+                let curve = geometry.curves.iter().find(|row| row.id == *curve)?;
+                match curve.geometry.solved()? {
+                    SolvedCurveGeometry::Circle(circle) => found.push(circle.center().get()),
+                    SolvedCurveGeometry::Ellipse(ellipse) => found.push(ellipse.center().get()),
+                    _ => return None,
+                }
+            }
+        }
+        Some(found)
     }
 
     fn witness(&self, swept: &Swept) -> Option<&Witness> {
@@ -630,12 +661,7 @@ fn evidence(
                     }
                     let coedge = coedges.get(cid)?;
                     let edge = edges.get(&coedge.edge)?;
-                    let ends = edge.ends.as_ref()?;
-                    let (a, b) = if coedge.sense == Sense::Reversed {
-                        (&ends.end, &ends.start)
-                    } else {
-                        (&ends.start, &ends.end)
-                    };
+                    let (a, b) = edge.ends.as_ref()?.along(coedge.sense);
                     let ap = transform.apply_point(*points.get(vertices.get(a)?)?)?.get();
                     let bp = transform.apply_point(*points.get(vertices.get(b)?)?)?.get();
                     cap.vertices.extend([ap, bp]);
@@ -814,10 +840,7 @@ impl Cap {
                 {
                     return true;
                 }
-                if (a.v > p.v) != (b.v > p.v) && p.u < (b.u - a.u) * (p.v - a.v) / (b.v - a.v) + a.u
-                {
-                    inside = !inside;
-                }
+                inside ^= ray_crosses(p, a, b);
             }
         }
         inside

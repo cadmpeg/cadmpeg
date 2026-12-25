@@ -22,7 +22,7 @@ use crate::pmdc::{
 };
 use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 use crate::{
     design::{DesignInventory, ReadParameter},
@@ -36,6 +36,7 @@ use sheet_metal::refusal::PlateError;
 pub(crate) mod base;
 mod bend_part;
 pub(crate) mod body_selection;
+pub(crate) mod boundary_patch;
 pub(crate) mod chamfer;
 pub(crate) mod circpat;
 pub(crate) mod coil;
@@ -159,6 +160,12 @@ pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
 ];
 pub(crate) const CIRCULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x31, 0x71, 0x97, 0x06, 0xd2, 0x11, 0x32, 0x32, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
+];
+/// The record types of the pattern features.
+pub(crate) const PATTERN_FEATURE_TYPES: [[u8; 16]; 3] = [
+    RECTANGULAR_PATTERN_FEATURE_TYPE,
+    MIRROR_FEATURE_TYPE,
+    CIRCULAR_PATTERN_FEATURE_TYPE,
 ];
 /// Mode enumeration of a circular pattern, which its tail names.
 const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
@@ -308,6 +315,45 @@ pub(crate) struct PmDcFeaturePropertyPayload {
     pub(crate) save_version_major: u8,
     pub(crate) header: PmDcContentHeader,
     pub(crate) kind: PmDcFeaturePropertyKind,
+}
+
+impl PmDcFeatureProperty {
+    /// The code of a part-operation enumeration.
+    pub(crate) fn part_operation(&self) -> Option<u16> {
+        match self.kind {
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value,
+            } => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The members of a reference list of one family.
+    pub(crate) fn listed(
+        &self,
+        family: PmDcFeatureReferenceFamily,
+    ) -> Option<&crate::pmdc::PmDcReferenceList> {
+        match &self.kind {
+            PmDcFeaturePropertyKind::References {
+                family: stored,
+                items,
+            } if *stored == family => Some(items),
+            _ => None,
+        }
+    }
+
+    /// The one body that an object collection states.
+    pub(crate) fn sole_result(&self) -> Option<crate::pmdc::PmDcReference> {
+        match self
+            .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
+            .references()
+        {
+            [body] if body.index() != 0 => Some(*body),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -784,9 +830,11 @@ pub(crate) struct PmDcFeatureTerminatorPayload {
 pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
+    history: &history_states::History<'_>,
 ) -> Result<FeatureInventory, CodecError> {
+    let mut issues = Vec::new();
     let mut inventory = FeatureInventory {
-        edge_inputs: edge_selection::inventory(ctx, document)?,
+        edge_inputs: edge_selection::inventory(ctx, document, &mut issues)?,
         record_types: HashMap::new(),
         features: Vec::new(),
         pattern_features: Vec::new(),
@@ -798,31 +846,17 @@ pub(crate) fn inventory(
         entity_style_links: Vec::new(),
         kernel_entity_links: Vec::new(),
         work_planes: Vec::new(),
-        issues: Vec::new(),
+        issues,
         ..Default::default()
     };
     for segment in &document.segments {
         if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::PmBRep) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        // The record framing removes the class-offset words of `PmDc` and
-        // `PmBRep` records of the versions that store them. The records of
-        // the other segment kinds of those versions keep their stored bytes
-        // and are not read.
-        if !crate::pmdc::record_version_supported(version)
-            || (segment.kind != SegmentKind::PmDc
-                && segment.kind != SegmentKind::PmBRep
-                && crate::pmdc::class_offsets::stores_class_offsets(version))
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let record_types = inventory
@@ -1058,18 +1092,17 @@ pub(crate) fn inventory(
                     ),
             };
             if let Err(error) = parsed {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
         if has_circular_pattern {
@@ -1098,20 +1131,19 @@ pub(crate) fn inventory(
                     );
                 });
                 if let Err(error) = pairs {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Feature {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc feature issue",
+                        error,
+                    )?;
                 }
             }
         }
@@ -1140,20 +1172,19 @@ pub(crate) fn inventory(
                     record.payload,
                     version,
                 ) {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Feature {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc feature issue",
+                        error,
+                    )?;
                 }
                 continue;
             }
@@ -1169,18 +1200,17 @@ pub(crate) fn inventory(
                 record.payload,
                 version,
             ) {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
         for pattern in inventory.pattern_features.iter().filter(|pattern| {
@@ -1191,15 +1221,17 @@ pub(crate) fn inventory(
                 .pattern_operands
                 .validate_suppression(pattern, &inventory.properties)
             {
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: pattern.identity.type_id.clone(),
                     },
-                    segment_token: pattern.identity.segment_token.clone(),
-                    record_ordinal: pattern.identity.record_ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    &pattern.identity.segment_token,
+                    pattern.identity.record_ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
     }
@@ -1211,8 +1243,8 @@ pub(crate) fn inventory(
         &mut inventory.issues,
     )?;
     mirror::admit_operands(ctx, document, &mut inventory)?;
-    sheet_metal::contour::read_attachments(ctx, document, &mut inventory)?;
-    sheet_metal::plate_inputs::read(ctx, document, &mut inventory)?;
+    sheet_metal::contour::read_attachments(ctx, document, history, &mut inventory)?;
+    sheet_metal::plate_inputs::read(ctx, document, history, &mut inventory)?;
     Ok(inventory)
 }
 
@@ -1372,7 +1404,10 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         }
         FILLET_TYPE => Some(parse_fillet),
         CHAMFER_TYPE => Some(parse_chamfer),
-        FILLET_EDGE_SELECTION_TYPE => Some(parse_fillet_edge_selection),
+        FILLET_EDGE_SELECTION_TYPE
+        | face_draft::CONSTRUCTION_TYPE
+        | face_draft::HOLD_TYPE
+        | face_draft::CONTROL_16_TYPE => Some(parse_wide_enumeration),
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
         BOOLEAN_TYPE => Some(parse_boolean),
@@ -1522,21 +1557,16 @@ fn parse_chamfer(
     })
 }
 
-fn parse_fillet_edge_selection(
+fn parse_wide_enumeration(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(
-        source,
-        version,
-        "fillet edge-selection enumeration",
-        |cursor| {
-            let type_value = cursor.u32("fillet edge-selection type value")?;
-            let value = cursor.u32("fillet edge-selection value")?;
-            Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
-        },
-    )
+    parse_property(source, version, "wide enumeration", |cursor| {
+        let type_value = cursor.u32("wide enumeration type value")?;
+        let value = cursor.u32("wide enumeration value")?;
+        Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
+    })
 }
 
 fn parse_boolean(
@@ -2258,6 +2288,8 @@ pub(crate) enum FeatureFamily {
     Combine,
     Split,
     Stitch,
+    BoundaryPatch,
+    FaceDraft,
 }
 
 impl FeatureFamily {
@@ -2287,6 +2319,8 @@ impl FeatureFamily {
             Self::Combine => &[combine::CLASS_ID],
             Self::Split => &[split::CLASS_ID],
             Self::Stitch => &[stitch::CLASS_ID],
+            Self::BoundaryPatch => &[boundary_patch::CLASS_ID],
+            Self::FaceDraft => &[face_draft::CLASS_ID],
         }
     }
 
@@ -2325,6 +2359,8 @@ impl FeatureFamily {
             Self::Combine => 0,
             Self::Split => 9,
             Self::Stitch => stitch::RESULT_SLOT,
+            Self::BoundaryPatch => boundary_patch::RESULT_SLOT,
+            Self::FaceDraft => face_draft::RESULT_SLOT,
         }
     }
 
@@ -2349,6 +2385,8 @@ impl FeatureFamily {
             Self::Combine,
             Self::Split,
             Self::Stitch,
+            Self::BoundaryPatch,
+            Self::FaceDraft,
         ]
         .into_iter()
         .find(|family| family.class_ids().contains(&class_id))
@@ -2875,6 +2913,10 @@ pub(crate) fn project(
                             &mut split_losses,
                         ),
                         FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
+                        FeatureFamily::BoundaryPatch => {
+                            boundary_patch::project(ctx, feature, label, &index)
+                        }
+                        FeatureFamily::FaceDraft => face_draft::project(ctx, feature, &index),
                     }
                     .transpose()?
                     .map(Some)
@@ -2995,15 +3037,12 @@ pub(crate) fn project(
                     }
                 }
                 charge_history_feature(ctx)?;
-                let mut node = node::Node::feature(
+                let node = node::Node::feature(
                     &feature.identity,
                     feature.id(),
                     feature.header.flags,
                     label,
                 )?;
-                if let Some(kind) = face_draft::node_kind(label, feature) {
-                    node.kind = kind;
-                }
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
 
@@ -3079,6 +3118,7 @@ pub(crate) fn project(
             }),
             PmDcPatternFamily::Rectangular => {
                 pattern::project(ctx, pattern, &index, &inventory.pattern_operands, &history)
+                    .map(|result| result.map(Some))
             }
             PmDcPatternFamily::Circular => circpat::project(
                 ctx,
@@ -3086,7 +3126,8 @@ pub(crate) fn project(
                 &index,
                 &history,
                 &inventory.circular_suppressions,
-            ),
+            )
+            .map(|result| result.map(Some)),
         }
         .transpose()?;
         match value {
@@ -3104,7 +3145,7 @@ pub(crate) fn project(
             )?,
             label,
             neutral: value.is_some(),
-            result: value,
+            result: value.flatten(),
         });
     }
     for record in &sketch.sketches {
@@ -3602,7 +3643,7 @@ pub(crate) fn unrecognized_class_losses(
     let mut classes = BTreeMap::<&str, usize>::new();
     for (_, family) in nodes.native() {
         if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived && family != face_draft::KIND {
+            if family != derived {
                 *classes.entry(class).or_default() += 1;
             }
         }
@@ -3660,6 +3701,8 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
             FeatureFamily::Combine => "Combine".into(),
             FeatureFamily::Split => "Split".into(),
             FeatureFamily::Stitch => "Stitch".into(),
+            FeatureFamily::BoundaryPatch => boundary_patch::KIND.into(),
+            FeatureFamily::FaceDraft => face_draft::KIND.into(),
         };
     }
     NATIVE_CLASSES
@@ -5717,10 +5760,10 @@ pub(crate) mod tests {
     mod thicken;
 
     use super::{
-        inventory, json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
-        parse_entity_style_link, parse_feature, parse_fillet_edge_selection, parse_fillet_edge_set,
-        parse_label, parse_part_operation, parse_pattern_feature, parse_placement,
-        parse_profile_selection, parse_rdx_variable, parse_surface_body, parse_terminator, ClassId,
+        json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
+        parse_entity_style_link, parse_feature, parse_fillet_edge_set, parse_label,
+        parse_part_operation, parse_pattern_feature, parse_placement, parse_profile_selection,
+        parse_rdx_variable, parse_surface_body, parse_terminator, parse_wide_enumeration, ClassId,
         FeatureInventory, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
         PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
         PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
@@ -5987,7 +6030,7 @@ pub(crate) mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<super::FeatureInventory, CodecError> {
-        with_record(type_id, payload, policy, inventory)
+        with_record(type_id, payload, policy, crate::test_support::features)
     }
 
     /// Run `read` over a `PmDc` segment whose first record has `type_id` and
@@ -6436,8 +6479,6 @@ pub(crate) mod tests {
             ))
             .expect("identity grammar"),
             owner: None,
-            source_ordinal: raw.identity.record_ordinal,
-            closure_ordinal: raw.identity.record_ordinal,
             name: raw.name.clone(),
             expression: String::new(),
             dependencies: Vec::new(),
@@ -7107,7 +7148,7 @@ pub(crate) mod tests {
         fillet_selection.extend_from_slice(&4u32.to_le_bytes());
         fillet_selection.extend_from_slice(&0u32.to_le_bytes());
         let parsed = parse(&fillet_selection, |ctx, source| {
-            parse_fillet_edge_selection(ctx, source, 16).expect("fillet edge selection")
+            parse_wide_enumeration(ctx, source, 16).expect("fillet edge selection")
         });
         assert!(matches!(
             parsed.kind,

@@ -5,7 +5,7 @@ use super::extrude::DesignExtrudeOperation;
 use super::work_geometry::DesignWorkPointConstruction;
 use crate::records::identity::Located;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroAngle, PositiveAngle};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -95,6 +95,16 @@ impl DesignRevolveConstruction {
             && matches!(self.travel, DesignRevolveTravel::Angle(angle)
                 if angle == PositiveAngle::FULL_TURN)
     }
+
+    /// The side of the profile plane that the turn, or side one of a turn to
+    /// both sides, starts toward: whether it is the side of the negative
+    /// normal. The records state none for a turn between two targets.
+    pub(crate) const fn starts_against(&self) -> Option<bool> {
+        match self.travel {
+            DesignRevolveTravel::ToTargets(targets) if targets.side_two.is_some() => None,
+            _ => Some(self.reversed),
+        }
+    }
 }
 
 /// Travel of a `Revolve` scope.
@@ -128,8 +138,9 @@ pub(crate) struct DesignRevolveSecondSide {
     /// Whether the scope mirrors the first side (Symmetric) rather than
     /// storing an independent second angle (Two Sides).
     pub(crate) symmetric: bool,
-    /// Positive angular travel opposite the revolution direction, in radians.
-    pub(crate) angle: PositiveAngle,
+    /// Angular travel opposite the revolution direction, in radians. A negative
+    /// travel starts the revolution on the side of the first travel.
+    pub(crate) angle: NonZeroAngle,
     /// Referenced opposite-side angle owner record.
     pub(crate) angle_record_index: u32,
     /// Byte offset of the opposite-side angular travel.
@@ -271,10 +282,14 @@ impl TryFrom<DesignRevolveConstructionWire> for DesignRevolveConstruction {
             second_side: value
                 .second_side
                 .map(|side| {
+                    let angle = NonZeroAngle::new(side.angle)
+                        .ok_or("second-side angle must be nonzero and finite")?;
+                    if side.symmetric && angle.get() < 0.0 {
+                        return Err("a symmetric second-side angle must be positive".to_owned());
+                    }
                     Ok::<_, String>(DesignRevolveSecondSide {
                         symmetric: side.symmetric,
-                        angle: PositiveAngle::new(side.angle)
-                            .ok_or("second-side angle must be positive and finite")?,
+                        angle,
                         angle_record_index: side.angle_record_index,
                         angle_offset: side.angle_offset,
                     })
@@ -510,18 +525,58 @@ impl DesignSweepOrientationKind {
     pub(crate) const fn follows_rail(self) -> bool {
         matches!(self, Self::RailToPathEnd | Self::RailFullExtent)
     }
+}
 
-    /// Bytes from the result-operation u32 of a Sweep scope with `lanes`
-    /// scalar lanes to the orientation u32 that stores `self`.
-    pub(crate) const fn offset_from_operation(self, lanes: usize) -> Option<usize> {
-        use crate::layout::{six_lane_sweep_controls as six, two_lane_sweep_controls as two};
-        /// A non-null reference is ten bytes longer than a null one.
-        const RAIL_REFERENCE_GROWTH: usize = 10;
-        match (lanes, self.follows_rail()) {
-            (6, false) => Some(six::ORIENTATION),
-            (6, true) => Some(six::ORIENTATION + RAIL_REFERENCE_GROWTH),
-            (2, false) => Some(two::ORIENTATION),
-            _ => None,
+/// A non-null guide reference is this many bytes longer than a null one.
+pub(crate) const GUIDE_REFERENCE_GROWTH: usize = 10;
+
+/// The form of the body of a `Sweep` scope after its result-operation u32.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DesignSweepBodyForm {
+    /// Two scalar lanes.
+    Two,
+    /// Six scalar lanes, with a u32 after the lead flag.
+    Six,
+    /// Six scalar lanes, without that u32.
+    ShortSix,
+}
+
+impl DesignSweepBodyForm {
+    /// The forms of a scope body with `lanes` scalar lanes.
+    pub(crate) const fn of_lanes(lanes: usize) -> &'static [Self] {
+        match lanes {
+            2 => &[Self::Two],
+            6 => &[Self::Six, Self::ShortSix],
+            _ => &[],
+        }
+    }
+
+    /// Bytes from the result-operation u32 to the solid flag.
+    pub(crate) const fn solid_flag(self) -> Option<usize> {
+        use crate::layout::{
+            short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
+        };
+        match self {
+            Self::Two => None,
+            Self::Six => Some(six::SOLID_FLAG),
+            Self::ShortSix => Some(short::SOLID_FLAG),
+        }
+    }
+
+    /// Bytes from the result-operation u32 to the orientation u32 that stores
+    /// `kind`.
+    pub(crate) const fn orientation(self, kind: DesignSweepOrientationKind) -> Option<usize> {
+        use crate::layout::{
+            short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
+            two_lane_sweep_controls as two,
+        };
+        match (self, kind.follows_rail()) {
+            (Self::Two, false) => Some(two::ORIENTATION),
+            (Self::Two, true) => None,
+            (Self::Six, false) => Some(six::ORIENTATION),
+            (Self::Six, true) => Some(six::ORIENTATION + GUIDE_REFERENCE_GROWTH),
+            (Self::ShortSix, false) => Some(short::ORIENTATION),
+            (Self::ShortSix, true) => Some(short::ORIENTATION + GUIDE_REFERENCE_GROWTH),
         }
     }
 }

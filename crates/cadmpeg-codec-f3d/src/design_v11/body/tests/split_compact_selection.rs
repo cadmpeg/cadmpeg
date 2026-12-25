@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::scope::DesignSplitScope;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Point2;
@@ -53,6 +55,49 @@ fn sketch_scope(record: u32) -> DesignParameterScope {
     s
 }
 
+/// The line with the persistent identity `primary_id` of the sketch `owner`:
+/// its native record and its entity.
+pub(super) fn sketch_line(
+    owner: u32,
+    primary_id: u64,
+    suffix: &str,
+) -> (SketchCurveIdentity, SketchEntity<Planar>) {
+    let native_id = format!("{STREAM}:sketch-curve#{suffix}");
+    let identity = SketchCurveIdentity {
+        id: native_id.clone(),
+        record_index: 700,
+        owner_reference: Some(owner),
+        geometry_group: None,
+        class_tag: "348".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: primary_id.try_into().unwrap(),
+        secondary_id: 0,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    };
+    let entity = SketchEntity {
+        id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
+        sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
+        definition: EntityDefinition::Free(PlanarCurve::Line {
+            start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+            end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
+        }),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+    };
+    (identity, entity)
+}
+
 fn curve_doc(sketch_first: bool, duplicate_record: bool) -> Document {
     let sketch = sketch_scope(600);
     let split = split_scope(false);
@@ -78,47 +123,11 @@ fn curve_doc(sketch_first: bool, duplicate_record: bool) -> Document {
         rollback: None,
         placement: None,
     }];
-    let make_curve = |owner: u32, primary_id: u64, suffix: &str| {
-        let native_id = format!("{STREAM}:sketch-curve#{suffix}");
-        let identity = SketchCurveIdentity {
-            id: native_id.clone(),
-            record_index: 700,
-            owner_reference: Some(owner),
-            geometry_group: None,
-            class_tag: "348".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: primary_id.try_into().unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: None,
-            construction: None,
-            fixed: None,
-        };
-        let entity = SketchEntity {
-            id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
-                start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-                end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
-            }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: cadmpeg_ir::native::native_record_id(&native_id),
-        };
-        (identity, entity)
-    };
-    let (c1, e1) = make_curve(600, 10, "a");
+    let (c1, e1) = sketch_line(600, 10, "a");
     doc.records.sketch_curve_identities.push(c1);
     doc.sketches.entities.push(e1);
     if duplicate_record {
-        let (c2, e2) = make_curve(600, 11, "b");
+        let (c2, e2) = sketch_line(600, 11, "b");
         doc.records.sketch_curve_identities.push(c2);
         doc.sketches.entities.push(e2);
     }
@@ -208,6 +217,61 @@ fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
             pick.witness.as_ref().and_then(|witness| witness.point),
             witness
         );
+    }
+}
+
+/// The type rows that register the identity record of the first selection of
+/// `document` as a tracked entity identity of each of `versions`.
+fn identity_types(document: &Document, versions: &[u32]) -> Vec<SegmentType> {
+    let identity = document.records.design_entity_selection_operands[0].identity_record_index();
+    versions
+        .iter()
+        .map(|version| {
+            crate::test_support::design_type_row(
+                TRACKED_ENTITY_IDENTITY_TYPE_GUID,
+                *version,
+                "Fusion",
+                &[identity],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_tracked_identity_number_names_the_design_object_alone() {
+    let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
+    // Another version, or two registrations, leave the number open.
+    for (versions, tracked) in [(&[0][..], true), (&[1], false), (&[0, 0], false)] {
+        for mut document in [
+            after_edge(curve_doc(true, false), interior),
+            after_edge(origin_plane_doc(), interior),
+        ] {
+            document.records.design_entity_selection_operands[0].resolved_edge_slot = Some(31);
+            let types = identity_types(&document, versions);
+            document.records.design_types.extend(types);
+            let stated = document.stated();
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed),
+                !tracked,
+                "{versions:?}"
+            );
+            let FeatureOperation::Split(split) = stated.operation else {
+                panic!("expected split");
+            };
+            let SplitMode::ByTools { tools, .. } = &split.mode else {
+                panic!("expected a split by tools");
+            };
+            let [pick] = (match tools {
+                SplitTool::Geometry { tools, .. } => picks(tools),
+                SplitTool::Plane(tool) => picks(reference(&tool.inputs[0])),
+                SplitTool::Silhouette(_) => panic!("expected a curve or a plane tool"),
+            }) else {
+                panic!("expected one tool")
+            };
+            let curve = matches!(pick.target, PickTarget::SketchEntity(_));
+            assert!(curve || matches!(pick.target, PickTarget::Principal { .. }));
+            assert_eq!(pick.witness.is_some(), curve && !tracked, "{versions:?}");
+        }
     }
 }
 

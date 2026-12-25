@@ -56,6 +56,53 @@ fn both_prefixes_preserve_plane_bits_and_distinct_input_output_roles() {
 }
 
 #[test]
+fn a_complete_scope_states_its_source_group_and_settings() {
+    let mut bytes = scope(true);
+    let (source, operation) = read_scope(View::over_retained(&bytes)).operation().unwrap();
+    assert_eq!(source, 81);
+    assert_eq!(operation.prefix_word, Some(43));
+    assert_eq!(operation.output_geometry, Some(84));
+    assert_eq!(operation.input_geometry, Some(85));
+    assert!(operation.deviations.is_empty());
+    let DesignMeshSettings::PlaneCut {
+        cut,
+        matrix,
+        fill,
+        side,
+        plane_group,
+        output_group,
+    } = operation.settings
+    else {
+        panic!("expected a plane cut")
+    };
+    assert_eq!((cut, fill, side), (1, 2, 1));
+    assert_eq!((plane_group, output_group), (Some(83), Some(82)));
+    assert_eq!(matrix[7].get(), -3.25);
+
+    let end = bytes.len();
+    bytes[end - 1] = 5;
+    let (_, operation) = read_scope(View::over_retained(&bytes)).operation().unwrap();
+    assert_eq!(
+        operation.deviations,
+        [("plane-cut-tail-byte".to_owned(), 5)]
+    );
+}
+
+#[test]
+fn a_scope_that_is_not_settled_states_no_operation() {
+    let state = |edit: fn(&mut Vec<u8>)| {
+        let mut bytes = scope(false);
+        edit(&mut bytes);
+        read_scope(View::over_retained(&bytes)).operation()
+    };
+    assert!(state(|_| ()).is_some());
+    assert!(state(|bytes| bytes[11] = 6).is_none());
+    assert!(state(|bytes| bytes.truncate(231)).is_none());
+    assert!(state(|bytes| bytes[222] = 80).is_none());
+    assert!(state(|bytes| bytes[29..37].copy_from_slice(&f64::NAN.to_le_bytes())).is_none());
+}
+
+#[test]
 fn every_truncation_retains_only_complete_preceding_fields() {
     for flagged in [false, true] {
         let bytes = scope(flagged);
@@ -195,8 +242,10 @@ fn admission_checks_guid_base_module_version_identity_bounds_and_uniqueness() {
             8 => meta.records[0].entity_id = 18,
             _ => (),
         }
-        let records =
-            MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+        let records = crate::design::decode::mesh_operations::tests::index_records(
+            &bytes,
+            std::sync::Arc::new(meta),
+        );
         assert_eq!(
             records.plane_cut_scope(17).is_ok(),
             case == 0,

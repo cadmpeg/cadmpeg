@@ -6,10 +6,8 @@
 //! selects the binary row when its stream opens with a neutral-binary transmit
 //! header. The stream schema token classifies a separate `parasolid:` layer.
 
-use cadmpeg_core::decode::View;
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::records::text;
 use cadmpeg_parasolid::xt::file::{TransmitFile, TransmitFileForm};
 use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::{Carrier, OwnedSchemaToken};
@@ -58,21 +56,6 @@ pub(crate) fn classify(form: StreamForm) -> DialectMatch {
     }
 }
 
-/// The view of the transmit stream that starts at `stream_start` in `root`.
-pub(crate) fn stream_view(root: View<'_>, stream_start: usize) -> View<'_> {
-    let mut view = root;
-    if view.seek(stream_start).is_none() {
-        view.seek_to_end();
-    }
-    view
-}
-
-/// The neutral-binary header that the text stream at `stream_start` states,
-/// or no bytes when its header tokens do not frame.
-pub(crate) fn text_binary_header(root: View<'_>, stream_start: usize) -> Vec<u8> {
-    text::binary_header(stream_view(root, stream_start)).unwrap_or_default()
-}
-
 /// The schema token a neutral-binary stream header declares.
 pub(crate) fn stream_schema(stream: &[u8]) -> Option<OwnedSchemaToken> {
     read_transmit_header(stream, TransmitForm::Transmit)
@@ -99,16 +82,16 @@ pub(crate) fn layers(form: StreamForm, stream: &[u8]) -> (DialectLayers, Vec<Los
             .map(|schema| (schema, Carrier::new(STREAM_CARRIER.to_owned())))
             .into_iter()
             .collect();
-        for message in cadmpeg_parasolid::push_extras(
+        let report = cadmpeg_parasolid::add_layers(
             &mut layers,
-            cadmpeg_parasolid::extra_layers(carriers, crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS),
-        ) {
+            carriers,
+            crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
+        );
+        for message in report.collisions {
             losses.push(XtLossCode::SourceDialectLayerCollision.note(message));
         }
-        for layer in layers.iter() {
-            if let Some(message) = cadmpeg_parasolid::unverified_message(layer) {
-                losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
-            }
+        for message in report.unverified {
+            losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
         }
     }
     (layers, losses)

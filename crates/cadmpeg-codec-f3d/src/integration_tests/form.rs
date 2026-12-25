@@ -365,3 +365,45 @@ fn a_repeated_radial_source_over_live_edges_projects_only_pairs_with_an_inverse(
         assert_eq!(ef.pairs, vec![[0, 1], [0, 2]]);
     }
 }
+
+/// The creased edges, and the corner, crease and smooth vertices, of the only
+/// cage of a design.
+fn sharpness(bytes: &[u8]) -> (usize, [usize; 3]) {
+    let decoded = super::decode(bytes.to_vec());
+    let code = crate::loss::F3dLossCode::TsplineSharpListAssumed.kind();
+    assert!(decoded.report().losses.iter().all(|loss| loss.code != code));
+    let [subd] = decoded.ir().geometry.subds.as_slice() else {
+        panic!("one cage");
+    };
+    let edges = subd.cage.edges().iter();
+    let creases = edges.filter(|edge| edge.tag == cadmpeg_ir::SubdEdgeTag::Crease);
+    let tagged = |tag: cadmpeg_ir::SubdVertexTag| {
+        let vertices = subd.cage.vertices().iter();
+        vertices.filter(|vertex| vertex.tag == tag).count()
+    };
+    (
+        creases.count(),
+        [
+            tagged(cadmpeg_ir::SubdVertexTag::Corner),
+            tagged(cadmpeg_ir::SubdVertexTag::Crease),
+            tagged(cadmpeg_ir::SubdVertexTag::Smooth),
+        ],
+    )
+}
+
+/// Fusion evaluates the 40 x 30 mm plane to a rectangle with four sharp
+/// corners, so the corner vertices of its cage are corners.
+#[test]
+fn a_fusion_form_plane_keeps_its_four_corners_sharp() {
+    let bytes = include_bytes!("../../../../corpus/f3d/form_plane.f3d");
+    assert_eq!(sharpness(bytes), (8, [4, 4, 1]));
+}
+
+/// Fusion evaluates the sharp 3 mm thicken of the plane to a block of
+/// 3600 mm3 with twelve straight edges, so the cage edges along them are
+/// creases although no cage face has a free side.
+#[test]
+fn a_fusion_sharp_thicken_creases_the_edges_of_the_block() {
+    let bytes = include_bytes!("../../../../corpus/f3d/form_plane_thickened.f3d");
+    assert_eq!(sharpness(bytes), (20, [8, 8, 2]));
+}

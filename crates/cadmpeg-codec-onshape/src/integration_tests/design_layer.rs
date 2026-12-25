@@ -750,8 +750,14 @@ fn linear_and_circular_pattern_seed_kinds() {
         assert_eq!(op["value"]["seeds"]["kind"], expected);
         if kind == "circularPattern" {
             assert_eq!(
-                op["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
-                "fit"
+                op["value"]["layout"]["value"]["angular"]["spacing"],
+                json!({
+                    "kind":"span",
+                    "value":{
+                        "count":{"kind":"literal","value":3},
+                        "span":{"kind":"literal","value":std::f64::consts::TAU}
+                    }
+                })
             );
         }
         validate(result);

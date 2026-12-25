@@ -436,6 +436,17 @@ impl From<DesignEdgeIdentityOperand> for DesignEdgeIdentityOperandWire {
     }
 }
 
+/// A value that the decode keeps beside a record and does not store. Records
+/// that differ in it alone are equal.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DecodeOnly<T>(pub(crate) T);
+
+impl<T> PartialEq for DecodeOnly<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// Edge-selection operand owned by an edge-selecting parameter scope.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignEdgeOperandDraft")]
@@ -443,6 +454,9 @@ pub(crate) struct DesignEdgeOperand {
     #[cfg(test)]
     clone_probe: EdgeOperandCloneProbe,
     frame: crate::records::frame_chain::RecordFrameChain,
+    /// Distance from the primary record to the recipe record: `3` after a tail
+    /// marker at record `N + 2`, `2` with a separate tail marker.
+    recipe_index_delta: u32,
     /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
     /// Owning parameter-scope record.
@@ -472,12 +486,16 @@ pub(crate) struct DesignEdgeOperand {
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
     /// Decode-only diagnostic, omitted from the wire representation.
     pub(crate) recipe_search_exhausted: bool,
-    /// Edges that the owning transition deletes and that the endpoint clauses
-    /// of the recipe bind, for a treatment operand. Decode-only, omitted from
-    /// the wire representation.
+    /// Edges that the endpoint clauses of the recipe bind: for a treatment
+    /// operand, among the edges that the owning transition deletes, and for an
+    /// edge-flange or hem operand, the one edge among those that it deletes or
+    /// updates. Decode-only, omitted from the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` edge
-    /// recipe program.
+    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
+    /// when the reading of the operand assumes the rule of the tail.
+    pub(crate) two_clause_edge_slot: DecodeOnly<Option<i64>>,
+    /// Alternate two-clause structure decoded from a `SurfacePatch` or
+    /// `SurfaceExtend` edge recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) surface_patch_recipe_structure: Option<DesignSurfacePatchRecipeStructure>,
     /// Ordered local topology references when every nonzero root and side scalar
@@ -725,16 +743,22 @@ impl DesignEdgeOperand {
             .recipe_record_byte_offset
             .checked_add(11)
             .ok_or("recipe_prefix_offset overflows")?;
+        let Some(recipe_index_delta @ (2 | 3)) =
+            draft.recipe_record_index.checked_sub(draft.record_index)
+        else {
+            return Err("recipe_record_index disagrees with frame layout".into());
+        };
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
             draft.byte_offset,
-            3,
+            recipe_index_delta,
             0,
         )?;
         let value = Self {
             #[cfg(test)]
             clone_probe: EdgeOperandCloneProbe,
             frame,
+            recipe_index_delta,
             id: draft.id,
             scope_record_index: draft.scope_record_index,
             scope_reference_ordinal: draft.scope_reference_ordinal,
@@ -750,6 +774,7 @@ impl DesignEdgeOperand {
             recipe_structure: draft.recipe_structure,
             recipe_search_exhausted: false,
             clause_edge_slots: Vec::new(),
+            two_clause_edge_slot: DecodeOnly::default(),
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,
@@ -777,9 +802,6 @@ impl DesignEdgeOperand {
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
         };
-        if value.recipe_record_index() != draft.recipe_record_index {
-            return Err("recipe_record_index disagrees with frame layout".into());
-        }
         if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
             return Err("recipe_prefix_offset disagrees with frame layout".into());
         }
@@ -844,7 +866,7 @@ impl DesignEdgeOperand {
         self.frame.offset(0)
     }
     pub(crate) fn recipe_record_index(&self) -> u32 {
-        self.frame.index(3)
+        self.frame.index(self.recipe_index_delta)
     }
     pub(crate) fn recipe_record_byte_offset(&self) -> u64 {
         self.recipe_record_byte_offset
@@ -900,8 +922,8 @@ pub(crate) struct DesignEdgeOperandDraft {
         deserialize_with = "deserialize_recipe_structure"
     )]
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` edge
-    /// recipe program.
+    /// Alternate two-clause structure decoded from a `SurfacePatch` or
+    /// `SurfaceExtend` edge recipe program.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

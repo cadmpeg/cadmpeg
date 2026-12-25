@@ -1,9 +1,92 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Resolve the common boundary named by a recipe's primary side.
+//! The edge that the faces named by the first side of an edge recipe share.
 
-use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
+use super::edge_operand_history::SideOneEdge;
+use crate::design::edge_resolve::shared_edge::common_edges;
+use crate::records::feature::scope_layout::sole;
+use crate::records::topology::edge_recipe::{
+    DesignEdgeRecipeSelectorContext, DesignEdgeRecipeStructure,
+};
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use std::collections::BTreeSet;
+
+/// The edge of `common` that a first side selects: the only one among
+/// `candidates`, or, when none is among them, the only one, which is inferred
+/// unless `proven` accepts it.
+pub(super) fn side_one_edge(
+    common: &[i64],
+    candidates: &[i64],
+    proven: impl FnOnce(i64) -> bool,
+) -> Option<SideOneEdge> {
+    let mut held = common
+        .iter()
+        .copied()
+        .filter(|edge| candidates.contains(edge));
+    match (held.next(), held.next(), common) {
+        (Some(slot), None, _) => Some(SideOneEdge {
+            slot,
+            inferred: false,
+        }),
+        (None, _, &[slot]) => Some(SideOneEdge {
+            slot,
+            inferred: !proven(slot),
+        }),
+        _ => None,
+    }
+}
+
+/// The one candidate edge that every face set named by the first side of an
+/// edge recipe bounds, where the side names two references or more.
+pub(super) fn side_one_common_edge(
+    structure: Option<&DesignEdgeRecipeStructure>,
+    reference_contexts: &[DesignEdgeRecipeReferenceContext],
+    candidate_edges: &[i64],
+) -> Option<i64> {
+    let ordinals = structure?.sides.first()?.reference_ordinals()?;
+    if ordinals.len() < 2 {
+        return None;
+    }
+    let common = common_edges(
+        ordinals
+            .into_iter()
+            .map(|ordinal| shared_edges(reference_contexts, ordinal)),
+    )?;
+    sole(
+        common
+            .into_iter()
+            .filter(|edge| candidate_edges.contains(edge)),
+    )
+}
+
+/// The one candidate edge that every face set named by the first side of an
+/// edge recipe bounds, or the edge that the selectors and these face sets
+/// agree on. One reference is enough.
+pub(super) fn side_one_recipe_edge(
+    structure: Option<&DesignEdgeRecipeStructure>,
+    reference_contexts: &[DesignEdgeRecipeReferenceContext],
+    selectors: &[DesignEdgeRecipeSelectorContext],
+    candidate_edges: &[i64],
+) -> Option<i64> {
+    let ordinals = structure?.sides.first()?.reference_ordinals()?;
+    let edge_sets = ordinals
+        .into_iter()
+        .map(|ordinal| shared_edges(reference_contexts, ordinal).filter(|edges| !edges.is_empty()))
+        .collect::<Option<Vec<_>>>()?;
+    let common = common_edges(edge_sets.iter().map(Some))?;
+    sole(
+        common
+            .into_iter()
+            .filter(|edge| candidate_edges.contains(edge)),
+    )
+    .or_else(|| {
+        crate::design::edge_resolve::resolved_edge_candidate_intersection(selectors, edge_sets)
+    })
+}
+
+fn shared_edges(contexts: &[DesignEdgeRecipeReferenceContext], ordinal: usize) -> Option<&[i64]> {
+    DesignEdgeRecipeReferenceContext::at(contexts, ordinal)
+        .map(|context| context.shared_edge_slots.as_slice())
+}
 
 /// The edge that a one-side recipe selects. Its one side clause stores two
 /// distinct zero-based prefix-reference ordinals, `[header_value, scalar]`,
@@ -25,65 +108,36 @@ pub(super) fn fan_pair_common_edge(
     if side.header_value == *scalar {
         return None;
     }
-    let mut common: Option<Vec<i64>> = None;
-    for value in [side.header_value, *scalar] {
-        let ordinal = usize::try_from(value).ok()?;
-        let context = reference_contexts.get(ordinal)?;
-        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
-            return None;
-        }
-        match &mut common {
-            None => common = Some(context.shared_edge_slots.clone()),
-            Some(edges) => edges.retain(|edge| context.shared_edge_slots.contains(edge)),
-        }
-    }
-    let mut edges = common?;
-    edges.retain(|edge| transition_deleted_edges.contains(edge));
-    edges.sort_unstable();
-    edges.dedup();
-    match edges.as_slice() {
-        [edge] => Some(*edge),
-        _ => None,
-    }
+    let common = common_edges([side.header_value, *scalar].map(|value| {
+        usize::try_from(value)
+            .ok()
+            .and_then(|ordinal| shared_edges(reference_contexts, ordinal))
+    }))?;
+    sole(
+        common
+            .into_iter()
+            .filter(|edge| transition_deleted_edges.contains(edge)),
+    )
 }
 
+/// The one edge that the first side of a two-sided recipe selects, where the
+/// side names two different faces or more. `boundary` gives the face of a
+/// reference and the edges of its boundary.
 pub(super) fn primary_reference_common_edge(
     structure: &DesignEdgeRecipeStructure,
     mut boundary: impl FnMut(usize) -> Option<(i64, Vec<i64>)>,
 ) -> Option<i64> {
-    if structure.root != 2 || structure.sides.len() != 2 {
-        return None;
-    }
-    let side = structure.sides.first()?;
-    let mut ordinals = BTreeSet::new();
-    for value in std::iter::once(side.header_value).chain(side.scalars.iter().copied()) {
-        if value != 0 {
-            ordinals.insert(usize::try_from(value).ok()?.checked_sub(1)?);
-        }
-    }
-    if ordinals.len() < 2 {
-        return None;
-    }
+    let [side, _] = structure.two_sides()?;
     let mut faces = BTreeSet::new();
-    let mut common: Option<BTreeSet<i64>> = None;
-    for ordinal in ordinals {
+    let common = common_edges(side.reference_ordinals()?.into_iter().map(|ordinal| {
         let (face, edges) = boundary(ordinal)?;
         faces.insert(face);
-        let edges = edges.into_iter().collect::<BTreeSet<_>>();
-        match &mut common {
-            Some(common) => common.retain(|edge| edges.contains(edge)),
-            None => common = Some(edges),
-        }
-    }
+        Some(edges)
+    }))?;
     if faces.len() < 2 {
         return None;
     }
-    let common = common?;
-    if common.len() == 1 {
-        common.into_iter().next()
-    } else {
-        None
-    }
+    sole(common.into_iter())
 }
 
 #[cfg(test)]

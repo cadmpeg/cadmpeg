@@ -185,6 +185,9 @@ fn second_form(bytes: &[u8]) -> bool {
         && View::u32_le_at(bytes, second::ONE) == Some(second::ONE_VALUE)
 }
 
+/// The values of the third control word of a data record.
+const THIRD_WORDS: [u32; 2] = [0, 3];
+
 /// The record whose first parameter name starts at `offset` of `bytes`.
 fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let data_header = bytes.get(offset.checked_sub(header::LEN)?..offset)?;
@@ -200,7 +203,7 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     text(&mut tail)?;
     let hole_type = View::u32_le_at(tail, 0)?;
     let family = View::u32_le_at(tail, 4)?;
-    if View::u32_le_at(tail, 8)? != 0 {
+    if !THIRD_WORDS.contains(&View::u32_le_at(tail, 8)?) {
         return None;
     }
     tail = tail.get(12..)?;

@@ -31,6 +31,8 @@ use super::{offset_steps, OffsetBindings};
 use crate::test_support::test_archive::archive;
 use crate::FcstdCodec;
 
+mod operand_shapes;
+
 const EPS_ANGLE: f64 = 1.0e-12;
 
 /// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
@@ -639,15 +641,15 @@ fn a_body_sketch_attached_to_an_earlier_solid_feature_reads_the_state_after_it()
 }
 
 #[test]
-fn a_body_sketch_reads_an_earlier_stateless_member_at_its_input_and_a_later_one_natively() {
+fn a_body_sketch_reads_each_stateless_member_at_its_input() {
     // A sketch has no state of its own (§5.4). The Body lists `Later` after
-    // the sketch, and `FreeCAD` computes it first; every state that holds
-    // `Later` holds the sketch, so no design pick restates it.
+    // the sketch, and `FreeCAD` computes it first, so the container holds it
+    // before the sketch. The `Tip` is the pad: a `Tip` keeps its place.
     let ir = decode(&document(&[
         (
             "PartDesign::Body",
             "Body",
-            body(&["Base", "Sketch", "Later"]),
+            body(&["Base", "Sketch", "Later", "Pad"]),
         ),
         ("Sketcher::SketchObject", "Base", sketch_on("", 0, &[])),
         (
@@ -656,10 +658,17 @@ fn a_body_sketch_reads_an_earlier_stateless_member_at_its_input_and_a_later_one_
             sketch_on(&link("Later", ""), 5, &[("Base", "Edge1")]),
         ),
         ("Sketcher::SketchObject", "Later", sketch_on("", 0, &[])),
+        ("PartDesign::Pad", "Pad", String::new()),
     ]));
-    assert_eq!(
-        native_paths(&support_selection(&ir, "Sketch").picks),
-        ["Later"]
+    let Picks::Named(members) = &support_selection(&ir, "Sketch").picks else {
+        panic!("{:?}", support_selection(&ir, "Sketch"));
+    };
+    let [picked] = members.as_slice() else {
+        panic!("{members:?}");
+    };
+    assert!(
+        matches!(&picked.target, PickTarget::SketchFrame { sketch, .. } if sketch.as_str().ends_with("#Later")),
+        "{picked:?}"
     );
     assert_eq!(support_anchor(&ir, "Sketch"), Anchor::Input);
     assert_eq!(source_anchor(&ir, "Sketch", 0), Anchor::Input);
@@ -1167,6 +1176,72 @@ fn an_external_geometry_is_a_projection_of_its_linked_subelement() {
     );
 }
 
+/// An external geometry of each source kind keeps its link, and a flag that
+/// no field states stays in the source settings.
+#[test]
+fn external_geometry_keeps_its_source_and_its_unread_flags() {
+    let external = |sub: &str, flags: u32| {
+        format!(
+            r#"<Geometry type="Part::GeomPoint" ref="Source.{sub}"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.{sub}" Flags="{flags}"/></GeoExtensions><GeomPoint X="5" Y="6" Z="0"/></Geometry>"#
+        )
+    };
+    let cases = [
+        ("Edge1", 0, LinkState::Current, true, None),
+        ("Vertex2", 1, LinkState::Current, false, None),
+        ("Face3", 2, LinkState::Locked, true, None),
+        ("Edge4", 8, LinkState::Broken, true, None),
+        ("Edge5", 4, LinkState::Current, true, Some(4)),
+        ("Edge6", 7, LinkState::Locked, false, Some(7)),
+    ];
+    let links = cases
+        .iter()
+        .map(|(sub, ..)| link("Source", sub))
+        .collect::<String>();
+    let cached = cases
+        .iter()
+        .map(|(sub, flags, ..)| external(sub, *flags))
+        .collect::<String>();
+    let sketch = format!(
+        r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property><Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="{}">{links}</LinkSubList></Property><Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="{}"><Geometry type="Part::GeomLineSegment" id="-1"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry><Geometry type="Part::GeomLineSegment" id="-2"><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>{cached}</GeometryList></Property>"#,
+        cases.len(),
+        cases.len() + 2
+    );
+    let ir = decode(&document(&[
+        ("Sketcher::SketchObject", "Sketch", sketch),
+        ("Part::Feature", "Source", String::new()),
+    ]));
+    for (index, (sub, _, state, construction, unread)) in cases.into_iter().enumerate() {
+        let held = entity(&ir, &format!("external:{index}"));
+        let EntityDefinition::Defined { form, solved } = &held.definition else {
+            panic!("{held:?}")
+        };
+        let EntityForm::Derived(derivation) = form.as_ref() else {
+            panic!("{held:?}")
+        };
+        assert!(matches!(solved, Some(PlanarCurve::Point(_))), "{held:?}");
+        assert_eq!(derivation.link, Some(state), "{sub}");
+        assert_eq!(held.construction, Some(construction), "{sub}");
+        let Picks::Named(members) = &derivation.source.picks else {
+            panic!("{derivation:?}")
+        };
+        assert!(
+            matches!(
+                members.as_slice()[0].native.as_ref().map(|name| &name.value),
+                Some(NativeNameValue::Text(name)) if name.as_str() == sub
+            ),
+            "{sub}: {members:?}"
+        );
+        assert_eq!(
+            held.source_settings
+                .get(&cadmpeg_ir::codec_name!("fcstd:external_geometry_flags")),
+            unread
+                .map(|flags| NativeOption::Integer(Dimension::Literal(flags)))
+                .as_ref(),
+            "{sub}"
+        );
+    }
+}
+
 #[test]
 fn an_offset_rotation_is_a_yaw_about_z() {
     let rows = [
@@ -1288,6 +1363,202 @@ fn a_constraint_form_no_typed_relation_holds_stays_native() {
         "{:?}",
         relations(&ir)
     );
+}
+
+/// `BODY_SKETCH` with `geometry` after its three curves and `constraint`
+/// after its seven constraints.
+fn with_constraint(geometry: &[&str], constraint: &str) -> String {
+    BODY_SKETCH
+        .replace(
+            r#"<GeometryList count="3">"#,
+            &format!(r#"<GeometryList count="{}">"#, 3 + geometry.len()),
+        )
+        .replace(
+            "</GeometryList>",
+            &format!("{}</GeometryList>", geometry.concat()),
+        )
+        .replace(
+            r#"<ConstraintList count="7">"#,
+            r#"<ConstraintList count="8">"#,
+        )
+        .replace(
+            "</ConstraintList>",
+            &format!("{constraint}</ConstraintList>"),
+        )
+}
+
+#[test]
+fn a_perpendicularity_at_two_ends_states_the_curves_and_the_shared_point() {
+    let arc = r#"<Geometry type="Part::GeomArcOfCircle"><ArcOfCircle CenterX="10" CenterY="7" Radius="2" StartAngle="4.71238898038469" EndAngle="6.283185307179586"/><Construction value="0"/></Geometry>"#;
+    for (first, first_position, second, second_position, curves, ends) in [
+        (3, 1, 1, 2, ["4", "2"], ["4:start", "2:end"]),
+        (1, 2, 3, 1, ["2", "4"], ["2:end", "4:start"]),
+        (0, 2, 1, 1, ["1", "2"], ["1:end", "2:start"]),
+    ] {
+        let document = with_constraint(
+            &[arc],
+            &format!(
+                r#"<Constrain Name="square" Type="10" First="{first}" FirstPos="{first_position}" Second="{second}" SecondPos="{second_position}" Value="4.71238898038469" IsActive="0"/>"#
+            ),
+        );
+        assert!(!charges(
+            &document,
+            crate::loss::FreecadLossCode::DesignSketchRelationNative,
+            "fcstd:design:sketch-constraint#Sketch:8"
+        ));
+        let ir = decode(&document);
+        let constraint = |id: &str| {
+            ir.design
+                .sketch_constraints
+                .iter()
+                .find(|constraint| constraint.id.as_str() == id)
+                .unwrap_or_else(|| panic!("{id}"))
+        };
+        let perpendicular = constraint("fcstd:design:sketch-constraint#Sketch:8");
+        assert_eq!(
+            perpendicular.relation,
+            SketchRelation::Perpendicular {
+                a: point(curves[0]),
+                b: point(curves[1]),
+            }
+        );
+        assert_eq!(perpendicular.name.as_deref(), Some("square"));
+        assert!(perpendicular
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("fcstd:value")));
+        let shared = constraint("fcstd:design:sketch-constraint#Sketch:8:ends");
+        assert_eq!(
+            shared.relation,
+            SketchRelation::Coincident {
+                a: point(ends[0]),
+                b: point(ends[1]),
+            }
+        );
+        assert_eq!(shared.name, None);
+        for constraint in [perpendicular, shared] {
+            assert_eq!(constraint.active, Some(Dimension::Literal(false)));
+        }
+    }
+}
+
+#[test]
+fn a_native_constraint_names_the_fact_it_lacks() {
+    for (constraint, fact) in [
+        (
+            r#"<Constrain Name="" Type="10" First="0" FirstPos="2" Second="1" SecondPos="0"/>"#,
+            "is a perpendicularity at a point",
+        ),
+        (
+            r#"<Constrain Name="" Type="9" First="0" FirstPos="0" Second="1" SecondPos="0" Third="0" ThirdPos="2" Value="1.5"/>"#,
+            "measures an angle at a point of two curves",
+        ),
+        (
+            r#"<Constrain Name="" Type="4" First="0" FirstPos="0" Second="9" SecondPos="0"/>"#,
+            "names GeoId 9 at PointPos 0",
+        ),
+        (
+            r#"<Constrain Name="" Type="19" First="2" FirstPos="0" Value="1"/>"#,
+            "names a circle that no active alignment makes a spline pole",
+        ),
+        (
+            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0"/>"#,
+            "stores no readable InternalAlignmentType",
+        ),
+        (
+            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0" InternalAlignmentType="77" InternalAlignmentIndex="-1"/>"#,
+            "has InternalAlignmentType 77, which the decoder does not know",
+        ),
+        (
+            r#"<Constrain Name="" Type="99" First="1" FirstPos="0" Second="9" SecondPos="0"/>"#,
+            "has a Type that the decoder does not know",
+        ),
+        (
+            r#"<Constrain Name="" First="1" FirstPos="0"/>"#,
+            "stores no Type",
+        ),
+        (
+            r#"<Constrain Name="" Type="40" First="1" FirstPos="0"/>"#,
+            "has a Type that the decoder does not know",
+        ),
+    ] {
+        assert!(
+            charges(
+                &with_constraint(&[], constraint),
+                crate::loss::FreecadLossCode::DesignSketchRelationNative,
+                &format!("fcstd:design:sketch-constraint#Sketch:8 {fact}")
+            ),
+            "{constraint}"
+        );
+    }
+}
+
+/// The stored geometry of each bounded conic is that of
+/// `corpus/freecad_fcstd/fixtures/sketch_conics.FCStd`.
+#[test]
+fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
+    const EPS_POINT: f64 = 1.0e-9;
+    let rotated = |[x, y]: [f64; 2], angle: f64, origin: [f64; 2]| {
+        [
+            origin[0] + x * angle.cos() - y * angle.sin(),
+            origin[1] + x * angle.sin() + y * angle.cos(),
+        ]
+    };
+    let ellipse = |t: f64| rotated([11.0 * t.cos(), 4.0 * t.sin()], 0.53, [30.0, 0.0]);
+    let hyperbola = |t: f64| rotated([7.0 * t.cosh(), 3.0 * t.sinh()], 0.47, [30.0, 30.0]);
+    let parabola = |t: f64| rotated([t * t / 16.0, t], 0.67, [60.0, 20.0]);
+    for (curve, positions) in [
+        (
+            r#"<Geometry type="Part::GeomArcOfEllipse"><ArcOfEllipse CenterX="30" CenterY="0" NormalX="0" NormalY="0" NormalZ="1" MajorRadius="11" MinorRadius="4" AngleXU="0.53" StartAngle="-0.42" EndAngle="1.37"/><Construction value="0"/></Geometry>"#,
+            [ellipse(-0.42), ellipse(1.37), [30.0, 0.0]],
+        ),
+        (
+            r#"<Geometry type="Part::GeomArcOfHyperbola"><ArcOfHyperbola CenterX="30" CenterY="30" NormalX="0" NormalY="0" NormalZ="1" MajorRadius="7" MinorRadius="3" AngleXU="0.47" StartAngle="-0.63" EndAngle="0.88"/><Construction value="0"/></Geometry>"#,
+            [hyperbola(-0.63), hyperbola(0.88), [30.0, 30.0]],
+        ),
+        (
+            r#"<Geometry type="Part::GeomArcOfParabola"><ArcOfParabola CenterX="60" CenterY="20" NormalX="0" NormalY="0" NormalZ="1" Focal="4" AngleXU="0.67" StartAngle="-2.1" EndAngle="2.4"/><Construction value="0"/></Geometry>"#,
+            [parabola(-2.1), parabola(2.4), [60.0, 20.0]],
+        ),
+    ] {
+        for (position, (name, expected)) in ["start", "end", "center"]
+            .into_iter()
+            .zip(positions)
+            .enumerate()
+        {
+            let document = with_constraint(
+                &[curve],
+                &format!(
+                    r#"<Constrain Name="" Type="14" First="0" FirstPos="1" Second="1" SecondPos="2" Third="3" ThirdPos="{}"/>"#,
+                    position + 1
+                ),
+            );
+            let ir = decode(&document);
+            let held = entity(&ir, &format!("4:{name}"));
+            let EntityDefinition::Free(PlanarCurve::Point(at)) = &held.definition else {
+                panic!("{name}: {held:?}")
+            };
+            assert!((at.get().u - expected[0]).abs() < EPS_POINT, "{held:?}");
+            assert!((at.get().v - expected[1]).abs() < EPS_POINT, "{held:?}");
+            assert!(relations(&ir).iter().any(|relation| matches!(
+                relation,
+                SketchRelation::Symmetric { about, .. } if *about == point(&format!("4:{name}"))
+            )));
+            let vertex = name == "center" && curve.contains("Parabola");
+            assert_eq!(
+                charges(
+                    &document,
+                    crate::loss::FreecadLossCode::DesignSketchLocusAssumed,
+                    "fcstd:design:sketch-constraint#Sketch:8"
+                ),
+                vertex
+            );
+            assert!(!charges(
+                &document,
+                crate::loss::FreecadLossCode::SketchNativeConstraint,
+                ""
+            ));
+        }
+    }
 }
 
 #[test]
@@ -1503,6 +1774,25 @@ fn an_offset_axis_an_expression_binds_stays_its_stored_value() {
         &document,
         crate::loss::FreecadLossCode::DesignSketchOffsetUnbound,
         ".AttachmentOffset.Rotation.Axis.x = 0"
+    ));
+}
+
+#[test]
+fn a_bound_offset_of_a_translate_attachment_is_charged_at_the_identity() {
+    let document = BODY_SKETCH
+        .replace(r#"<Properties Count="7">"#, r#"<Properties Count="8">"#)
+        .replace(r#"<Integer value="5"/>"#, r#"<Integer value="1"/>"#)
+        .replace(
+            r#"Px="1" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#,
+            r#"Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1">
+   <Expression path=".AttachmentOffset.Base.z" expression="0"/>
+  </ExpressionEngine></Property>"#,
+        );
+    assert!(charges(
+        &document,
+        crate::loss::FreecadLossCode::DesignSketchOffsetUnstated,
+        "offsets its Translate attachment"
     ));
 }
 

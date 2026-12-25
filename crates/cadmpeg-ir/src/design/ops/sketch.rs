@@ -42,6 +42,8 @@ use crate::transform::Transform2;
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
+mod planar;
+
 /// A planar sketch: entities in sketch coordinates on a placed plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -645,6 +647,17 @@ impl EllipseAxes {
             angle: self.angle + quarter,
             radii: [self.radii[1], self.radii[0]],
             range: self.range.map(|range| range.map(|end| end - quarter)),
+        }
+    }
+
+    /// The direction of the larger radius when `first` is the direction of
+    /// the first axis.
+    #[must_use]
+    pub fn major_direction(self, first: UnitVector2) -> UnitVector2 {
+        if self.is_minor_first() {
+            first.quarter_turn()
+        } else {
+            first
         }
     }
 }

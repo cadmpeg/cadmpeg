@@ -2,8 +2,11 @@
 //! Record content comparison and compacted tail records for revision checks.
 
 use super::archive::HistoricalRecordArchive;
-use super::fast_map::{FastBuildHasher, FastMap, SlotHasher};
+use super::fast_map::FastMap;
+use cadmpeg_asm::history::content::payload;
 use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::index::{FastBuildHasher, IdentityHasher};
 use std::hash::Hasher;
 
 pub(crate) struct TailRecord {
@@ -27,40 +30,6 @@ impl TailRecord {
             _ => false,
         }
     }
-}
-
-pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
-    if before.name != after.name {
-        return false;
-    }
-    let (before, after) = (payload(before), payload(after));
-    match (before.split_first(), after.split_first()) {
-        (Some((Token::Ref(_), before)), Some((Token::Ref(_), after))) => before == after,
-        _ => before == after,
-    }
-}
-
-/// The payload fields of `record`. The first retained snapshot record keeps
-/// the entity name chain that the `End-of-ASM-History-Section` chain wraps
-/// at the start of its tokens; its fields follow the terminal identifier.
-pub(crate) fn payload(record: &Record) -> &[Token] {
-    let mut rest = record.name.as_str();
-    for (index, token) in record.tokens.iter().enumerate() {
-        match token {
-            Token::SubIdent(part) => {
-                let Some(tail) = rest
-                    .strip_prefix(part.as_str())
-                    .and_then(|suffix| suffix.strip_prefix('-'))
-                else {
-                    break;
-                };
-                rest = tail;
-            }
-            Token::Ident(part) if rest == part => return &record.tokens[index + 1..],
-            _ => break,
-        }
-    }
-    &record.tokens
 }
 
 /// The archive maps each revision to its stable entity index. Tail comparisons
@@ -91,7 +60,7 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
                     revision,
                     TailRecord {
                         tokens: record.tokens.len(),
-                        attribute: record.name.ends_with("-attrib"),
+                        attribute: record.is_attribute(),
                         shape: shape(record).map(Box::new),
                         content,
                     },
@@ -124,7 +93,7 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
                     revision,
                     TailRecord {
                         tokens: record.tokens.len(),
-                        attribute: record.name.ends_with("-attrib"),
+                        attribute: record.is_attribute(),
                         shape: shape(record).map(Box::new),
                         content,
                     },
@@ -147,7 +116,7 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
             ranges.push(&rows[start..end]);
             start = end;
         }
-        let parts = crate::scoped::ordered(ranges.len(), |i| compact_chunk(ranges[i]));
+        let parts = Schedule::at_once(workers).map(ranges.len(), |i| compact_chunk(ranges[i]));
         for part in parts {
             for (rev, rec) in part {
                 out.insert(rev, rec);
@@ -175,7 +144,7 @@ fn same_tail_content(before: &Record, after: &Record) -> bool {
     before.name == after.name && tail_fields(before) == tail_fields(after)
 }
 
-fn hash_f64(hasher: &mut SlotHasher, value: f64) -> Option<()> {
+fn hash_f64(hasher: &mut IdentityHasher, value: f64) -> Option<()> {
     if value.is_nan() {
         return None;
     }
@@ -207,7 +176,7 @@ fn tail_has_nan(tokens: &[Token]) -> bool {
 }
 
 fn tail_content_hash(record: &Record) -> Option<u64> {
-    let mut hasher = SlotHasher::default();
+    let mut hasher = IdentityHasher::default();
     hasher.write(record.name.as_bytes());
     let tokens = tail_fields(record);
     hasher.write_usize(tokens.len());

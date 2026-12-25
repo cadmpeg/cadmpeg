@@ -68,6 +68,36 @@ fn a_pipe_without_a_point_selection_sweeps_its_whole_path_from_a_unit_fraction()
     }
 }
 
+#[test]
+fn a_pipe_that_cuts_states_its_target_bodies() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    // The body group of the fixture is record 300, and its member record 400.
+    for body_role in [4, 8] {
+        let native = Fixture::new(Config {
+            operation: 2,
+            body_role,
+            ..Config::default()
+        })
+        .decode(&ctx)
+        .unwrap();
+        let mut document = Document::new([]);
+        document.records = native.into();
+        let stated = document.stated();
+        assert!(!stated.lost("the target bodies"));
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        let Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(targets)),
+        }) = &sweep.output.boolean
+        else {
+            panic!("expected a cut with targets")
+        };
+        assert_eq!(names(targets), [400]);
+    }
+}
+
 /// A Pipe scope holds no sweep orientation, so a Pipe whose records are all
 /// read holds no operand that its sweep does not state.
 #[test]

@@ -13,12 +13,14 @@ pub(crate) mod write;
 
 use self::classify::classless_builtin_node;
 
+use crate::classification::are_variants;
 use crate::container::{ContainerScan, Section};
 use crate::records::FeatureSource;
 use crate::records::{
     Configuration, Feature, FeatureContent, FeatureHistory, HistoryContent, HistoryElement,
     HistoryElementContent,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -770,11 +772,29 @@ impl DesignClasses {
                 drop_shared_object_classes(&mut history.features);
             }
         };
+        self.correct(histories);
         drop_shared(histories);
         bind(histories, &self.walked);
         enrich_scene_classes(histories, &self.scene);
         bind(histories, &self.configured);
         drop_shared(histories);
+    }
+
+    /// Give each extrusion and each sketch the class that the archive walk gives its object, where
+    /// that is another class of an extrusion or of a sketch than the bound one. A scan reads a class
+    /// token without the class map, so it can take the token of one of these classes for another.
+    fn correct(&self, histories: &mut [FeatureHistory]) {
+        let features = histories.iter_mut();
+        for feature in features.flat_map(|history| &mut history.features) {
+            let walked = feature
+                .source_value()
+                .and_then(|source| self.walked.get(&source));
+            if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
+                if are_variants(bound, walked) {
+                    feature.input_class = Some(walked.clone());
+                }
+            }
+        }
     }
 
     /// Whether these classes leave a record of `histories` with no class and no role.
@@ -803,14 +823,7 @@ pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
             if let Some(class) = feature.input_class.as_ref() {
-                by_token
-                    .entry(feature.kind.clone())
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(class) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(class.clone()));
+                insert_consistent(&mut by_token, feature.kind.clone(), class.clone());
             }
         }
         for feature in history

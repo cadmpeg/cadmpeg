@@ -40,6 +40,18 @@ pub enum OffsetSide<V = Vector3> {
     },
 }
 
+/// A constant offset to the side that the cross product of a normal and the
+/// source tangent gives. It has the parameterization of its source.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneOffset<'a> {
+    /// Curve being offset.
+    pub source: &'a CurveId,
+    /// Unit normal.
+    pub normal: Vector3,
+    /// Signed distance.
+    pub distance: f64,
+}
+
 /// Parameter interval and optional variable-distance law of a curve offset.
 #[derive(
     Debug,
