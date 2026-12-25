@@ -194,6 +194,9 @@ pub(crate) enum CatiaLossCode {
     DesignSketchSplineConditionsUnread,
     DesignProfileUnread,
     DesignProfileIdentityMismatch,
+    /// A feature selects a whole profile sketch that holds a curve with an
+    /// unread `MngFlgs` mark (DI-20).
+    DesignProfileMarksUnread,
     DesignSuppressionAssumed,
     DesignStateStale,
     DesignSketchConstraintsUnstated,
@@ -643,6 +646,7 @@ impl CatiaLossCode {
             Self::DesignSketchSplineConditionsUnread => "design.sketch-spline-conditions-unread",
             Self::DesignProfileUnread => "design.profile-unread",
             Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
+            Self::DesignProfileMarksUnread => "design.profile-marks-unread",
             Self::DesignSuppressionAssumed => "design.suppression-assumed",
             Self::DesignStateStale => "design.state-stale",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
@@ -951,6 +955,7 @@ impl CatiaLossCode {
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
             | Self::DesignProfileIdentityMismatch
+            | Self::DesignProfileMarksUnread
             | Self::DesignBlendSizeUnread
             | Self::DesignOperandsUnread
             | Self::DesignOperandSenseAssumed
@@ -1144,6 +1149,7 @@ mod tests {
                 "design.sketch-spline-conditions-unread",
                 "design.profile-unread",
                 "design.profile-identity-mismatch",
+                "design.profile-marks-unread",
                 "design.suppression-assumed",
                 "design.state-stale",
                 "design.sketch-constraints-unstated",

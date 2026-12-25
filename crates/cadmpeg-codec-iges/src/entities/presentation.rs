@@ -474,6 +474,9 @@ pub(super) fn project(
             {
                 None
             }
+            Some(crate::parameter::TokenValue::Unreadable(
+                crate::parameter::ParameterDefect::HollerithCountZero,
+            )) => None,
             Some(
                 crate::parameter::TokenValue::Integer(_)
                 | crate::parameter::TokenValue::Real(_)
