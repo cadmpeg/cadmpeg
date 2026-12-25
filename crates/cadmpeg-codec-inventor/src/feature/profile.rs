@@ -17,8 +17,10 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -1210,7 +1212,7 @@ fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
             .iter()
             .map(|curve| curve.middle())
             .find(|point| !rings[outer].iter().any(|curve| curve.touches(*point)))
-            .and_then(|point| encloses(&rings[outer], point))
+            .map(|point| encloses(&rings[outer], point))
             .ok_or(())
     })
     .ok()
@@ -1267,7 +1269,7 @@ impl<'a> Piece<'a> {
                 start_angle,
                 sweep,
             } => {
-                let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius;
+                let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius.get();
                 let angle = |point: Point2| {
                     on_circle(point, center, radius)?;
                     let offset = ((point.v - center.v).atan2(point.u - center.u) - start_angle)
@@ -1296,7 +1298,7 @@ impl<'a> Piece<'a> {
             LoopCurve::Circle { center, radius } => {
                 on_circle(start, center, radius)?;
                 on_circle(end, center, radius)?;
-                let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius;
+                let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius.get();
                 let at = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
                 if distance(start, end) <= EPS_PROFILE_WIRE_POINT_MM {
                     ([0.0, TAU], true)
@@ -1410,8 +1412,8 @@ fn ascending(first: f64, second: f64, tolerance: f64) -> Option<[f64; 2]> {
     (range[1] - range[0] > tolerance).then_some(range)
 }
 
-fn on_circle(point: Point2, center: Point2, radius: f64) -> Option<()> {
-    ((distance(point, center) - radius).abs() <= EPS_PROFILE_WIRE_POINT_MM).then_some(())
+fn on_circle(point: Point2, center: Point2, radius: PositiveLength) -> Option<()> {
+    ((distance(point, center) - radius.get()).abs() <= EPS_PROFILE_WIRE_POINT_MM).then_some(())
 }
 
 fn polar_point(curve: LoopCurve, angle: f64) -> Point2 {
@@ -1568,13 +1570,13 @@ enum LoopCurve {
     /// loop runs the arc backwards.
     Arc {
         center: Point2,
-        radius: f64,
+        radius: PositiveLength,
         start_angle: f64,
         sweep: f64,
     },
     Circle {
         center: Point2,
-        radius: f64,
+        radius: PositiveLength,
     },
 }
 
@@ -1606,14 +1608,14 @@ impl LoopCurve {
                 if reversed {
                     Self::Arc {
                         center: center.get(),
-                        radius: radius.get(),
+                        radius,
                         start_angle: end.get(),
                         sweep: -sweep,
                     }
                 } else {
                     Self::Arc {
                         center: center.get(),
-                        radius: radius.get(),
+                        radius,
                         start_angle: start.get(),
                         sweep,
                     }
@@ -1621,29 +1623,38 @@ impl LoopCurve {
             }
             PlanarCurve::Circle { center, radius } => Self::Circle {
                 center: center.get(),
-                radius: radius.get(),
+                radius,
             },
             _ => return None,
         })
     }
 
-    fn ends(self) -> [Point2; 2] {
+    /// The curve as a bounded segment; a circle runs one turn from angle zero.
+    fn segment(self) -> PlanarSegment {
         match self {
-            Self::Line { start, end } => [start, end],
+            Self::Line { start, end } => PlanarSegment::Line { start, end },
             Self::Arc {
                 center,
                 radius,
                 start_angle,
                 sweep,
-            } => [
-                polar(center, radius, start_angle),
-                polar(center, radius, start_angle + sweep),
-            ],
-            Self::Circle { center, radius } => {
-                let point = polar(center, radius, 0.0);
-                [point, point]
-            }
+            } => PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle: start_angle + sweep,
+            },
+            Self::Circle { center, radius } => PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle: 0.0,
+                end_angle: TAU,
+            },
         }
+    }
+
+    fn ends(self) -> [Point2; 2] {
+        self.segment().ends().into()
     }
 
     /// The point halfway along the curve.
@@ -1664,84 +1675,14 @@ impl LoopCurve {
 
     /// Whether `point` lies on the curve.
     fn touches(self, point: Point2) -> bool {
-        match self {
-            Self::Line { start, end } => {
-                let length = distance(start, end);
-                let along = (point.u - start.u)
-                    .mul_add(end.u - start.u, (point.v - start.v) * (end.v - start.v))
-                    / length;
-                let off = ((point.u - start.u) * (end.v - start.v)
-                    - (point.v - start.v) * (end.u - start.u))
-                    .abs()
-                    / length;
-                off <= EPS_PROFILE_WIRE_POINT_MM
-                    && (-EPS_PROFILE_WIRE_POINT_MM..=length + EPS_PROFILE_WIRE_POINT_MM)
-                        .contains(&along)
-            }
-            Self::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            } => {
-                let (low, span) = if sweep < 0.0 {
-                    (start_angle + sweep, -sweep)
-                } else {
-                    (start_angle, sweep)
-                };
-                let offset = ((point.v - center.v).atan2(point.u - center.u) - low).rem_euclid(TAU);
-                let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius;
-                on_circle(point, center, radius).is_some()
-                    && (offset <= span + tolerance || offset >= TAU - tolerance)
-            }
-            Self::Circle { center, radius } => on_circle(point, center, radius).is_some(),
-        }
-    }
-
-    /// The angle this curve turns about `point`, which lies off the curve.
-    fn turn(self, point: Point2) -> f64 {
-        match self {
-            Self::Circle { center, radius } => {
-                if distance(point, center) < radius {
-                    TAU
-                } else {
-                    0.0
-                }
-            }
-            // An arc turns as its chord does, plus one whole turn in the
-            // arc's sense for a point in the circular segment between them.
-            Self::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            } => {
-                let [start, end] = self.ends();
-                let side = |at: Point2| {
-                    (end.u - start.u)
-                        .mul_add(at.v - start.v, -((end.v - start.v) * (at.u - start.u)))
-                };
-                let middle = polar(center, radius, sweep.mul_add(0.5, start_angle));
-                let in_segment =
-                    distance(point, center) < radius && side(point) * side(middle) > 0.0;
-                chord_turn(start, end, point) + if in_segment { TAU.copysign(sweep) } else { 0.0 }
-            }
-            Self::Line { start, end } => chord_turn(start, end, point),
-        }
+        self.segment().distance(point) <= EPS_PROFILE_WIRE_POINT_MM
     }
 }
 
-/// The angle the segment from `start` to `end` turns about `point`.
-fn chord_turn(start: Point2, end: Point2, point: Point2) -> f64 {
-    let (su, sv) = (start.u - point.u, start.v - point.v);
-    let (eu, ev) = (end.u - point.u, end.v - point.v);
-    su.mul_add(ev, -(sv * eu)).atan2(su.mul_add(eu, sv * ev))
-}
-
-fn polar(center: Point2, radius: f64, angle: f64) -> Point2 {
+fn polar(center: Point2, radius: PositiveLength, angle: f64) -> Point2 {
     Point2::new(
-        radius.mul_add(angle.cos(), center.u),
-        radius.mul_add(angle.sin(), center.v),
+        radius.get().mul_add(angle.cos(), center.u),
+        radius.get().mul_add(angle.sin(), center.v),
     )
 }
 
@@ -1750,11 +1691,8 @@ fn distance(left: Point2, right: Point2) -> f64 {
 }
 
 /// Whether a closed loop winds around a point off the loop.
-fn encloses(curves: &[LoopCurve], point: Point2) -> Option<bool> {
-    let turns = curves.iter().map(|curve| curve.turn(point)).sum::<f64>() / TAU;
-    // A closed loop turns a whole number of times; the rounding absorbs only
-    // floating-point error.
-    turns.is_finite().then(|| turns.round() != 0.0)
+fn encloses(curves: &[LoopCurve], point: Point2) -> bool {
+    loop_winding(point, curves.iter().map(|curve| curve.segment())) != 0
 }
 
 #[cfg(test)]

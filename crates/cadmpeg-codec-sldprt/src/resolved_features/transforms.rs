@@ -736,76 +736,27 @@ fn unique_transform_translation(
 pub(super) fn sketch_entity_locus_points(
     entity: &SketchEntity,
 ) -> [Option<(Point2, Option<CurvePoint>)>; 3] {
-    let locus = |point: Point2, role| Some((point, role));
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Point { position } => [locus(position.get(), None), None, None],
-        SketchGeometryDefinition::Line { start, end } => [
-            locus(start.get(), Some(CurvePoint::Start)),
-            locus(end.get(), Some(CurvePoint::End)),
-            None,
-        ],
-        SketchGeometryDefinition::Circle { center, .. } => {
-            [locus(center.get(), Some(CurvePoint::Center)), None, None]
+    let center = match entity.geometry.definition() {
+        SketchGeometryDefinition::Point { position } => {
+            return [Some((position.get(), None)), None, None];
         }
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => {
-            let major_radius = radii.major();
-            let minor_radius = radii.minor();
-            let mut loci = [locus(center.get(), Some(CurvePoint::Center)), None, None];
-            if let Some([start, end]) = bounds {
-                let point = |parameter: f64| {
-                    Point2::new(
-                        center.u + major_angle.get().cos() * major_radius.get() * parameter.cos()
-                            - major_angle.get().sin() * minor_radius.get() * parameter.sin(),
-                        center.v
-                            + major_angle.get().sin() * major_radius.get() * parameter.cos()
-                            + major_angle.get().cos() * minor_radius.get() * parameter.sin(),
-                    )
-                };
-                loci[1] = locus(point(start.get()), Some(CurvePoint::Start));
-                loci[2] = locus(point(end.get()), Some(CurvePoint::End));
-            }
-            loci
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => [
-            locus(center.get(), Some(CurvePoint::Center)),
-            locus(
-                Point2::new(
-                    center.u + radius.get() * start_angle.get().cos(),
-                    center.v + radius.get() * start_angle.get().sin(),
-                ),
-                Some(CurvePoint::Start),
-            ),
-            locus(
-                Point2::new(
-                    center.u + radius.get() * end_angle.get().cos(),
-                    center.v + radius.get() * end_angle.get().sin(),
-                ),
-                Some(CurvePoint::End),
-            ),
-        ],
-        SketchGeometryDefinition::Nurbs { curve } => {
-            let control_points = curve.control_points();
-            [
-                locus(control_points[0].get(), Some(CurvePoint::Start)),
-                locus(
-                    control_points[control_points.len() - 1].get(),
-                    Some(CurvePoint::End),
-                ),
-                None,
-            ]
-        }
-        SketchGeometryDefinition::Native { .. } => [None, None, None],
-    }
+        SketchGeometryDefinition::Circle { center, .. }
+        | SketchGeometryDefinition::Ellipse { center, .. }
+        | SketchGeometryDefinition::Arc { center, .. } => Some(center.get()),
+        SketchGeometryDefinition::Line { .. }
+        | SketchGeometryDefinition::Nurbs { .. }
+        | SketchGeometryDefinition::Native { .. } => None,
+    };
+    let [start, end] = entity
+        .geometry
+        .ends()
+        .map_or([None; 2], |ends| ends.map(Some));
+    [
+        (center, CurvePoint::Center),
+        (start, CurvePoint::Start),
+        (end, CurvePoint::End),
+    ]
+    .map(|(point, role)| Some((point?, Some(role))))
 }
 
 #[derive(Clone, Copy)]

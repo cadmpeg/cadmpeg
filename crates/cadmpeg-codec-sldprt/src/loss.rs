@@ -910,6 +910,9 @@ pub(crate) enum SldprtLossCode {
     /// or 5 of their `moICE_c` object states on most objects; objects that
     /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
+    /// Thin cuts that subtract by their class, where their object writes no
+    /// operation or that of a join.
+    DesignThinCutOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
     DesignExtrudeStartAssumed,
@@ -954,6 +957,9 @@ pub(crate) enum SldprtLossCode {
     /// Sweeps whose section is taken to follow the path without a twist, as no
     /// field that states the law is known.
     DesignSweepLawAssumed,
+    /// Holes whose scope names its bodies by identifiers alone, read as chains
+    /// from the last feature that changed a body back to the one that made it.
+    DesignHoleBodyChainAssumed,
     /// Body deletions without a compact mode field that are taken to delete
     /// their selected bodies, as no other field states whether they keep them.
     DesignBodyRetentionAssumed,
@@ -1068,6 +1074,9 @@ pub(crate) enum SldprtLossCode {
     /// defining component paths supply the boundary, which no stored result
     /// tests.
     DesignPlanarBoundaryDefiningPaths,
+    /// Surface extensions whose method rests on whether they make faces of
+    /// their own.
+    DesignExtensionMethodAssumed,
     /// Scales whose center word the decoder reads as the centroid or the
     /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
@@ -1569,6 +1578,7 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
             Self::DesignExtrudeOperationAssumed => "design.extrude-operation-assumed",
+            Self::DesignThinCutOperationAssumed => "design.thin-cut-operation-assumed",
             Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
@@ -1583,6 +1593,7 @@ impl SldprtLossCode {
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
+            Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
@@ -1617,6 +1628,7 @@ impl SldprtLossCode {
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
+            Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1954,6 +1966,7 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignExtrudeOperationAssumed
+            | Self::DesignThinCutOperationAssumed
             | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
@@ -1967,6 +1980,7 @@ impl SldprtLossCode {
             | Self::DesignBodySelectionAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
+            | Self::DesignHoleBodyChainAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2000,6 +2014,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignExtensionMethodAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -2190,6 +2205,7 @@ impl SldprtLossCode {
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignExtrudeOperationAssumed
+            | Self::DesignThinCutOperationAssumed
             | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
@@ -2203,6 +2219,7 @@ impl SldprtLossCode {
             | Self::DesignBodySelectionAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
+            | Self::DesignHoleBodyChainAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2236,6 +2253,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignExtensionMethodAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2946,6 +2964,7 @@ mod tests {
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
                 "design.extrude-operation-assumed",
+                "design.thin-cut-operation-assumed",
                 "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
                 "design.parameter-class-unread",
@@ -2960,6 +2979,7 @@ mod tests {
                 "design.body-selection-assumed",
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
+                "design.hole-body-chain-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
@@ -2993,6 +3013,7 @@ mod tests {
                 "design.pattern-axis-contradicted",
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
+                "design.extension-method-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
