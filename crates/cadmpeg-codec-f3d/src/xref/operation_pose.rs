@@ -61,11 +61,11 @@ impl OperationPose {
             .map(|record| record.pose)
     }
 
-    /// Whether the table has a form whose final entry is settled as the pose in the root
+    /// Whether the table has a form whose current entry is settled as the pose in the root
     /// component frame (spec §1.4).
     pub(crate) fn has_settled_form(&self) -> bool {
         parse(&self.frame).is_some_and(|table| {
-            table.final_flags == [1, 0]
+            table.current_flags == [1, 0]
                 && matches!(
                     (
                         self.table_version,
@@ -94,7 +94,7 @@ pub(super) struct DirectPose {
     /// Whether a reference to another segment follows the path ordinals.
     crosses_segment: bool,
     entry_count: u32,
-    final_flags: [u8; 2],
+    current_flags: [u8; 2],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -288,22 +288,21 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let header = parse_header(body, form)?;
     let (cursor, entries) = parse_entries(body, header.next_offset)?;
     let entry_count = u32::try_from(entries.len()).ok()?;
-    let Some(last) = entries.last() else {
+    if entries.is_empty() {
         // A table that names an occurrence, by record or by number, and has no entry
         // for it stays native.
         return (header.path_record_indices.is_empty() && header.path_numbers.is_empty())
             .then_some(ParsedTable::Empty);
-    };
-    let target_record_index = *header.path_record_indices.last()?;
-    if cursor != entries.len().checked_sub(1) {
-        return None;
     }
-    Some(if last.removed() {
+    let target_record_index = *header.path_record_indices.last()?;
+    // Entries after the cursor belong to rolled-back items.
+    let current = entries.get(cursor?)?;
+    Some(if current.removed() {
         ParsedTable::Removed
     } else {
         ParsedTable::Pose(DirectPose {
             target_record_index,
-            matrix: last.matrix,
+            matrix: current.matrix,
             source_root_record_index: header.source_root_record_index,
             outer_record_index: (header.path_record_indices.len() >= 2)
                 .then(|| header.path_record_indices[0]),
@@ -311,7 +310,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             path_ordinal: header.path_numbers.first().copied(),
             crosses_segment: header.crosses_segment,
             entry_count,
-            final_flags: last.flags,
+            current_flags: current.flags,
         })
     })
 }
