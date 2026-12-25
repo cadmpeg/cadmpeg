@@ -11,7 +11,7 @@
 )]
 
 use crate::history::discard_projection_caches;
-use crate::history::face_boundaries::{side_one_common_edge, side_one_recipe_edge};
+use crate::history::reference_edge::{side_one_common_edge, side_one_recipe_edge};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_core::serde_erase::json;
 
@@ -67,7 +67,7 @@ fn projection_caches_end_after_history_consumers() {
             transition: None,
         },
         Some(AsmHistoricalTopology {
-            edges: vec![3],
+            edges: vec![3].into(),
             ..Default::default()
         }),
         vec![crate::history_records::AsmEntityVersion {

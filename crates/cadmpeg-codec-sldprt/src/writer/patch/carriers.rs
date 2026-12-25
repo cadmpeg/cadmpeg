@@ -19,14 +19,14 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
 use crate::design_read::configurations::Configuration;
+use crate::design_v11::parameters::typed_cache;
+use crate::equation;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
-use crate::history::parameters::{
-    evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
-};
+use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};
 use crate::native::SldprtNative;
-use crate::records::{FeatureInputScalarRole, FeatureSource};
+use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::suppression;
 
 /// A request to rewrite one serialized object name.
@@ -268,7 +268,8 @@ impl Patcher<'_> {
     }
 
     /// Writes the value of each of `driven`, whose text the decoder's
-    /// evaluation reads and the design's does not.
+    /// evaluation reads and the design's does not. A parameter whose text has
+    /// another kind of value than the parameter keeps its stored value.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
         evaluate_parameters(
             self.ctx,
@@ -281,7 +282,11 @@ impl Patcher<'_> {
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
-                .and_then(|stated| stated.value.clone());
+                .and_then(|stated| stated.value.clone())
+                .filter(|value| {
+                    let kind = parameter.kind.as_ref();
+                    kind.is_none_or(|kind| has_kind(kind, value))
+                });
             if let Some(value) = value {
                 self.write_value(parameter, &value)?;
             }
@@ -384,12 +389,12 @@ impl Patcher<'_> {
             if !refers {
                 continue;
             }
-            let aliases = expression_identifier_tokens(text)
-                .unwrap_or_default()
+            let aliases = equation::names(text)
                 .into_iter()
-                .filter_map(|token| {
-                    let base = token.value().strip_suffix(&format!("@{old}"))?;
-                    Some((token.value().to_owned(), format!("{base}@{new}")))
+                .flatten()
+                .filter_map(|name| {
+                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
+                    Some((name.text.into_owned(), renamed))
                 })
                 .collect::<HashMap<_, _>>();
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
@@ -426,7 +431,7 @@ impl Patcher<'_> {
         let (history, at) = self.feature_record(feature)?;
         let record = &self.native.feature_histories[history].features[at];
         let tree = record.suppressed;
-        let object = record.source_id.and_then(FeatureSource::value);
+        let object = record.source_value();
         let lanes = configuration_lane_assignments(
             self.source.configurations.iter().map(Configuration::slot),
             &self.native.feature_input_lanes,
@@ -539,6 +544,15 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
         HistoryValue::Integer(integer) => exact_integer_f64(*integer),
         HistoryValue::Boolean(flag) => Some(f64::from(*flag)),
         HistoryValue::String(_) => None,
+    }
+}
+
+/// Whether a parameter of the kind `kind` can have `value`. A whole real is an
+/// integer.
+fn has_kind(kind: &ValueKind, value: &HistoryValue) -> bool {
+    match (kind, value) {
+        (ValueKind::Integer, HistoryValue::Real(number)) => number.get().fract() == 0.0,
+        _ => typed_cache(kind, value.clone()).is_some(),
     }
 }
 

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-use cadmpeg_ir::design::selection::{MemberOrder, Selection, Witness};
+use cadmpeg_ir::design::selection::{MemberOrder, Picked, Selection, Witness};
 use serde_json::Value;
 
 use super::make;
@@ -145,7 +145,7 @@ pub(super) fn face_selection(
         .pointer("/anchor/target/name")
         .and_then(Value::as_str)
         .or_else(|| face.get("name").and_then(Value::as_str))?;
-    let mut pick = make::picked(cadmpeg_ir::design::selection::PickTarget::Entity(
+    let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(
         parse_face(name, catalog)?,
     ));
     let point = face
@@ -174,7 +174,7 @@ pub(super) fn face_picks<O: MemberOrder>(
     }
     let mut picks = Vec::new();
     for (name, point) in names.iter().zip(points) {
-        let mut pick = make::picked(cadmpeg_ir::design::selection::PickTarget::Entity(
+        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(
             parse_face(name.as_str()?, catalog)?,
         ));
         let at = sketch::numbers3(Some(point))?;

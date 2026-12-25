@@ -27,8 +27,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    PcurveUse, Region, Sense, Shell,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
@@ -430,17 +430,41 @@ fn a_sphere_lune_under_a_non_uniform_map_closes_its_parameter_loop_at_the_poles(
         let (points, ends) = boundary(&read_back(sphere_lune(SECTOR), stretch));
         assert_parameter_loop_closes(&ends);
         for point in points.into_iter().map(|point| stretch.source(point)) {
-            let radius = point.x.hypot(point.y).hypot(point.z);
-            assert!(
-                (radius - SPHERE_RADIUS).abs() <= ON_SURFACE,
-                "{point:?} lies off the sphere"
-            );
-            assert!(
-                within_sector(point, SECTOR),
-                "{point:?} lies outside the lune"
-            );
+            assert_on_sphere_lune(point);
         }
     }
+}
+
+/// Asserts that `point` lies on [`sphere_lune`] over [`SECTOR`].
+#[track_caller]
+fn assert_on_sphere_lune(point: Point3) {
+    let radius = point.x.hypot(point.y).hypot(point.z);
+    assert!(
+        (radius - SPHERE_RADIUS).abs() <= ON_SURFACE,
+        "{point:?} lies off the sphere"
+    );
+    assert!(
+        within_sector(point, SECTOR),
+        "{point:?} lies outside the lune"
+    );
+}
+
+/// Asserts that `point` lies on [`cone_sector`] over [`SECTOR`].
+#[track_caller]
+fn assert_on_cone_sector(point: Point3) {
+    let rho = CONE_SLOPE.mul_add(point.z, CONE_RADIUS);
+    assert!(
+        (point.x.hypot(point.y) - rho).abs() <= ON_SURFACE,
+        "{point:?} lies off the cone"
+    );
+    assert!(
+        (-CONE_RADIUS / CONE_SLOPE - ON_SURFACE..=ON_SURFACE).contains(&point.z),
+        "{point:?} lies outside the sector heights"
+    );
+    assert!(
+        within_sector(point, SECTOR),
+        "{point:?} lies outside the sector"
+    );
 }
 
 #[test]
@@ -449,19 +473,7 @@ fn a_cone_sector_under_a_non_uniform_map_closes_its_parameter_loop_at_the_apex()
         let (points, ends) = boundary(&read_back(cone_sector(SECTOR), stretch));
         assert_parameter_loop_closes(&ends);
         for point in points.into_iter().map(|point| stretch.source(point)) {
-            let rho = CONE_SLOPE.mul_add(point.z, CONE_RADIUS);
-            assert!(
-                (point.x.hypot(point.y) - rho).abs() <= ON_SURFACE,
-                "{point:?} lies off the cone"
-            );
-            assert!(
-                (-CONE_RADIUS / CONE_SLOPE - ON_SURFACE..=ON_SURFACE).contains(&point.z),
-                "{point:?} lies outside the sector heights"
-            );
-            assert!(
-                within_sector(point, SECTOR),
-                "{point:?} lies outside the sector"
-            );
+            assert_on_cone_sector(point);
         }
     }
 }
@@ -484,40 +496,89 @@ const IDENTITY: Stretch = Stretch {
     shift: [0.0, 0.0, 0.0],
 };
 
-/// [`torus_patch`] on the torus whose parameter frame is reversed. The patch
-/// keeps its model-space boundary, and its face turns to keep its material
-/// side, since the reversed frame reverses the support normal.
-fn reversed_torus_patch(sweeps: [f64; 2]) -> CadIr {
-    let mut ir = torus_patch(sweeps);
-    for surface in &mut ir.geometry.surfaces {
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) = &surface.geometry else {
-            continue;
-        };
-        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            TorusSurface::with_parameter_frame_reversed(
-                torus.center(),
-                *torus.frame(),
-                torus.major_radius(),
-                torus.minor_radius(),
-                true,
-            ),
-        ));
-    }
-    for face in &mut ir.geometry.faces {
-        face.sense = Sense::Reversed;
-    }
+/// `ir` with its one face on `support`, which has the points of the face's own
+/// support. The face has `sense`, which keeps its material side.
+fn supported_by(mut ir: CadIr, support: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(support);
+    ir.geometry.faces[0].sense = sense;
     ir
 }
 
+/// A patch, the surface that states it, the side of the face, and the check of
+/// a point on it.
+type Case<'a> = (CadIr, SolvedSurfaceGeometry, Sense, &'a dyn Fn(Point3));
+
 #[test]
-fn a_torus_patch_with_a_reversed_parameter_frame_writes_a_rational_support_in_its_parameters() {
+fn a_face_on_a_signed_support_writes_a_rational_support_in_its_parameters() {
     let sweeps = [40.0_f64.to_radians(), 60.0_f64.to_radians()];
-    let read = read_back(reversed_torus_patch(sweeps), IDENTITY);
-    let _ = rational_support(&read);
-    let (points, ends) = boundary(&read);
-    assert_parameter_loop_closes(&ends);
-    for point in points {
-        assert_on_torus_patch(point, sweeps);
+    let reference = Vector3::new(1.0, 0.0, 0.0);
+    let torus = |minor| {
+        TorusSurface::try_new(origin(), z_axis(), reference, TORUS_MAJOR, minor).expect("a torus")
+    };
+    let reversed_torus = |minor| {
+        let torus = torus(minor);
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        ))
+    };
+    let on_patch = |point| assert_on_torus_patch(point, sweeps);
+    let cases: [Case<'_>; 5] = [
+        (
+            torus_patch(sweeps),
+            reversed_torus(TORUS_MINOR),
+            Sense::Reversed,
+            &on_patch,
+        ),
+        (
+            torus_patch(sweeps),
+            reversed_torus(-TORUS_MINOR),
+            Sense::Reversed,
+            &on_patch,
+        ),
+        (
+            torus_patch(sweeps),
+            SolvedSurfaceGeometry::Torus(torus(-TORUS_MINOR)),
+            Sense::Forward,
+            &on_patch,
+        ),
+        (
+            sphere_lune(SECTOR),
+            SolvedSurfaceGeometry::Sphere(
+                SphereSurface::try_new(origin(), z_axis(), reference, -SPHERE_RADIUS)
+                    .expect("a sphere"),
+            ),
+            Sense::Reversed,
+            &assert_on_sphere_lune,
+        ),
+        (
+            cone_sector(SECTOR),
+            SolvedSurfaceGeometry::Cone(
+                ConeSurface::try_new(
+                    origin(),
+                    z_axis().scale(-1.0),
+                    reference,
+                    CONE_RADIUS,
+                    1.0,
+                    -CONE_SLOPE.atan(),
+                )
+                .expect("a cone"),
+            ),
+            Sense::Forward,
+            &assert_on_cone_sector,
+        ),
+    ];
+    for (ir, support, sense, assert_on_face) in cases {
+        let read = read_back(supported_by(ir, support, sense), IDENTITY);
+        let _ = rational_support(&read);
+        let (points, ends) = boundary(&read);
+        assert_parameter_loop_closes(&ends);
+        for point in points {
+            assert_on_face(point);
+        }
     }
 }
 
@@ -985,6 +1046,116 @@ fn sphere_lune_with_pole_uses(sweep: f64) -> CadIr {
         LoopBoundary::Ring(LoopRing::new(coedges, vertex_uses).expect("a ring"));
     ir.finalize();
     ir
+}
+
+/// [`sphere_lune_with_pole_uses`] whose loop runs along an edge without a curve
+/// at each pole. The south edge runs against its loop.
+fn sphere_lune_with_pole_edges(sweep: f64) -> CadIr {
+    let mut ir = sphere_lune_with_pole_uses(sweep);
+    let half = PI / 2.0;
+    let against = parameter_line(&mut ir, "against", [sweep, -half], [-1.0, 0.0], sweep);
+    let mut ring = Vec::new();
+    let mut uses = ir.geometry.loops[0].anchored_vertex_uses().to_vec();
+    uses[1].pcurves = vec![against];
+    for (use_, (key, sense)) in uses
+        .into_iter()
+        .zip([("north", Sense::Forward), ("south", Sense::Reversed)])
+    {
+        ir.geometry.edges.push(Edge {
+            id: id(EdgeId::mint, "edge", key),
+            carrier: EdgeCarrier::unbounded(None),
+            ends: Some(EdgeEnds::new(use_.vertex.clone(), use_.vertex)),
+            tolerance: None,
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: id(CoedgeId::mint, "coedge", key),
+            owner_loop: id(LoopId::mint, "loop", "face"),
+            edge: id(EdgeId::mint, "edge", key),
+            radial_next: id(CoedgeId::mint, "coedge", key),
+            sense,
+            pcurves: use_.pcurves,
+            use_curve: None,
+        });
+        ring.extend([use_.after, id(CoedgeId::mint, "coedge", key)]);
+    }
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| pcurve.id != id(PcurveId::mint, "pcurve", "south"));
+    ir.geometry.loops[0]
+        .replace_ring(ring, Vec::new())
+        .expect("a ring");
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn an_edge_without_a_curve_at_a_pole_is_written_as_a_use_of_its_vertex() {
+    for stretch in [MIRROR_STRETCH, UNMOVED] {
+        let read = read_back(sphere_lune_with_pole_edges(SECTOR), stretch);
+        assert_eq!(read.geometry.loops[0].anchored_vertex_uses().len(), 2);
+        assert_lune_boundary(&read, stretch);
+    }
+}
+
+#[test]
+fn a_pole_edge_whose_parameter_curve_states_no_interval_keeps_its_face() {
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    let north = ir
+        .geometry
+        .pcurves
+        .iter_mut()
+        .find(|pcurve| pcurve.id == id(PcurveId::mint, "pcurve", "north"))
+        .expect("the north line");
+    north.metadata = PcurveMetadata::general(None, None, None);
+    let (losses, read) = written_under(ir, UNMOVED, &[]);
+    assert!(charged(&losses, "iges/writer.face-omitted").is_empty());
+    assert_eq!(charged(&losses, "iges/writer.pcurve-omitted").len(), 1);
+    let [loop_] = &read.geometry.loops[..] else {
+        panic!("one loop reads back");
+    };
+    let pcurves = loop_
+        .anchored_vertex_uses()
+        .iter()
+        .map(|use_| use_.pcurves.len())
+        .collect::<Vec<_>>();
+    assert_eq!(pcurves, [0, 1]);
+}
+
+/// A sphere cap whose one edge states no curve and runs around the sphere at the
+/// latitude `latitude`, from its one vertex back to it.
+fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
+    let sphere = SphereSurface::try_new(
+        origin(),
+        z_axis(),
+        Vector3::new(1.0, 0.0, 0.0),
+        SPHERE_RADIUS,
+    );
+    let mut sheet = Sheet::new(SolvedSurfaceGeometry::Sphere(sphere.expect("a sphere")));
+    let [height, radius] = [latitude.sin(), latitude.cos()].map(|share| SPHERE_RADIUS * share);
+    push_vertex(&mut sheet.ir, "rim", Point3::new(radius, 0.0, height));
+    let rim = id(VertexId::mint, "vertex", "rim");
+    sheet.ir.geometry.edges.push(Edge {
+        id: id(EdgeId::mint, "edge", "rim"),
+        carrier: EdgeCarrier::unbounded(None),
+        ends: Some(EdgeEnds::new(rim.clone(), rim)),
+        tolerance: None,
+    });
+    let mut ir = sheet.finished(&[("rim", Sense::Forward)]);
+    let line = parameter_line(&mut ir, "rim", [0.0, latitude], [1.0, 0.0], TAU);
+    ir.geometry.coedges[0].pcurves = vec![line];
+    ir.finalize();
+    ir
+}
+
+/// A closed edge whose curve is not known has the form of a pole edge. Its
+/// parameter curve leaves the vertex, so it is no pole and its face is left out.
+#[test]
+fn a_closed_edge_without_a_curve_away_from_a_pole_leaves_its_face_out() {
+    let (losses, read) = written_under(cap_within_an_edge_without_a_curve(0.5), UNMOVED, &[]);
+    let omitted = charged(&losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 1, "{losses:#?}");
+    assert!(omitted[0].contains("carrier-less edge"), "{omitted:#?}");
+    assert!(read.geometry.faces.is_empty());
 }
 
 /// The parameter-space start and end of each parameter curve use on the

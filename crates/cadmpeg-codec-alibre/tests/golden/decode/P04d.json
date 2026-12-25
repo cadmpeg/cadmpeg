@@ -514,6 +514,9 @@
                               ]
                             }
                           },
+                          "law": {
+                            "kind": "linear"
+                          },
                           "points": [
                             {
                               "at": {
@@ -742,7 +745,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "3[mm]"
+                "text": "0.1181102362204725[in]"
               }
             }
           },
@@ -764,12 +767,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 3.0
@@ -783,7 +780,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "1[mm]"
+                "text": "0.0393700787401575[in]"
               }
             }
           },
@@ -805,12 +802,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.0
@@ -824,7 +815,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -914,12 +905,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -4893,6 +4878,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -5322,7 +5308,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -5334,7 +5320,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -5500,6 +5486,12 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.major_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#199": {
+          "fields": {
+            "definition.operation.value.sets.0.section.size.value.law": "derived"
           },
           "kind": "fields"
         }
@@ -6293,7 +6285,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3c5167336580a951119340b4a22e32c866eb28364eefbbd93894289f055f5b15",
+    "content_digest": "8e8d40569fa5864542e5ac135224b6a0b9ab1b0e1113b53b4ebe911f4c8e7b4f",
     "decode_digest": "d45c82fe6b98c03d63556987ce9e004ff8a38dec913b5c21f88e94e4d13b79f0",
     "file_digests": {},
     "retained_records": {},

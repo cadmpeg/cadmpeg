@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{entity_intersection, reconciled_points, unguessed_row};
+use super::{reconciled_points, trim_vertex_corner, unguessed_row};
 use crate::feature::definitions::order_table;
 use crate::feature::definitions::positional_order_table;
 use crate::feature::definitions::positional_trim_entity_table;
@@ -13,6 +13,8 @@ use crate::feature::definitions::{
     FeatureSegmentTable, FeatureVariableRow, FeatureVariableTable, ScalarLane, TrimEntityKind,
     TrimEntryKind, TrimTableClasses, TrimTableHeader, VariableType,
 };
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FinitePoint2;
 
 /// The class identifiers these payloads give an `ent_tab`.
 const ENTITY_CLASSES: TrimTableClasses = TrimTableClasses {
@@ -252,8 +254,8 @@ fn trim_vertex_uses_unique_shared_point_for_mixed_curves() {
     );
 
     assert_eq!(
-        entity_intersection(&[9, 10], Some(&segments), Some(&variables)),
-        Some([3.0, 4.0])
+        trim_vertex_corner(&[9, 10], Some(&segments), Some(&variables)),
+        FinitePoint2::new(Point2::new(3.0, 4.0))
     );
 
     let mut incomplete_segments = segments.clone();
@@ -265,8 +267,8 @@ fn trim_vertex_uses_unique_shared_point_for_mixed_curves() {
         Some(&segments.rows.ordinary().cloned().collect::<Vec<_>>()[0])
     );
     assert_eq!(
-        entity_intersection(&[9, 10], Some(&incomplete_segments), Some(&variables)),
-        Some([3.0, 4.0])
+        trim_vertex_corner(&[9, 10], Some(&incomplete_segments), Some(&variables)),
+        FinitePoint2::new(Point2::new(3.0, 4.0))
     );
 
     let mut duplicate_segments = segments.clone();
@@ -276,7 +278,7 @@ fn trim_vertex_uses_unique_shared_point_for_mixed_curves() {
             segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].clone(),
         ));
     assert!(duplicate_segments.segment(9).is_none());
-    assert!(entity_intersection(&[9, 10], Some(&duplicate_segments), Some(&variables)).is_none());
+    assert!(trim_vertex_corner(&[9, 10], Some(&duplicate_segments), Some(&variables)).is_none());
 
     let mut duplicate_points = variables.clone();
     duplicate_points.rows.extend(variables.rows.clone());
@@ -286,12 +288,12 @@ fn trim_vertex_uses_unique_shared_point_for_mixed_curves() {
         Some(&[Some(3.0), Some(4.0)])
     );
     assert_eq!(
-        entity_intersection(&[9, 10], Some(&segments), Some(&duplicate_points)),
-        Some([3.0, 4.0])
+        trim_vertex_corner(&[9, 10], Some(&segments), Some(&duplicate_points)),
+        FinitePoint2::new(Point2::new(3.0, 4.0))
     );
     duplicate_points.rows[2].value = ScalarLane::Value(5.0);
     assert!(reconciled_points(&duplicate_points).1.contains(&2));
-    assert!(entity_intersection(&[9, 10], Some(&segments), Some(&duplicate_points)).is_none());
+    assert!(trim_vertex_corner(&[9, 10], Some(&segments), Some(&duplicate_points)).is_none());
     let row = |variable_type, value, offset| unguessed_row(variable_type, 2, value, offset);
     let mut repeated_raw = variables.clone();
     repeated_raw.rows = vec![row(1, 3.0, 30), row(1, 3.0, 31), row(2, 4.0, 32)];
@@ -342,8 +344,8 @@ fn trim_intersection_resolves_the_shared_point() {
         }],
     );
     assert_eq!(
-        entity_intersection(&[9, 10], Some(&segments), Some(&variables)),
-        Some([3.0, 4.0])
+        trim_vertex_corner(&[9, 10], Some(&segments), Some(&variables)),
+        FinitePoint2::new(Point2::new(3.0, 4.0))
     );
 }
 
@@ -416,22 +418,22 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
         vec![radius(6, 1.0)],
     );
     assert_eq!(
-        entity_intersection(
+        trim_vertex_corner(
             &[9, 10],
             Some(&bounded_unique),
             Some(&bounded_unique_variables),
         ),
-        Some([1.0, 0.0])
+        FinitePoint2::new(Point2::new(1.0, 0.0))
     );
     let mut incomplete_bounded_unique = bounded_unique.clone();
     incomplete_bounded_unique.declared_count += 1;
     assert_eq!(
-        entity_intersection(
+        trim_vertex_corner(
             &[9, 10],
             Some(&incomplete_bounded_unique),
             Some(&bounded_unique_variables),
         ),
-        Some([1.0, 0.0])
+        FinitePoint2::new(Point2::new(1.0, 0.0))
     );
     let mut derived_radius = bounded_unique_variables.clone();
     derived_radius
@@ -440,12 +442,12 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
     derived_radius.declared_count =
         u32::try_from(derived_radius.rows.len()).expect("fixture value fits u32");
     assert_eq!(
-        entity_intersection(&[9, 10], Some(&bounded_unique), Some(&derived_radius)),
-        Some([1.0, 0.0])
+        trim_vertex_corner(&[9, 10], Some(&bounded_unique), Some(&derived_radius)),
+        FinitePoint2::new(Point2::new(1.0, 0.0))
     );
     let conflicting_radius = variables(bounded_unique_variables.points(), vec![radius(6, 2.0)]);
     assert!(
-        entity_intersection(&[9, 10], Some(&bounded_unique), Some(&conflicting_radius),).is_none()
+        trim_vertex_corner(&[9, 10], Some(&bounded_unique), Some(&conflicting_radius),).is_none()
     );
 
     let secant = segment_table(vec![
@@ -462,7 +464,7 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
         ],
         vec![radius(6, 1.0)],
     );
-    assert!(entity_intersection(&[9, 10], Some(&secant), Some(&secant_variables)).is_none());
+    assert!(trim_vertex_corner(&[9, 10], Some(&secant), Some(&secant_variables)).is_none());
 
     let tangent_circles = segment_table(vec![
         segment(FeatureSegmentKind::Arc([1, 2]), Some(5), Some(6), 9),
@@ -480,13 +482,27 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
         vec![radius(6, 1.0), radius(8, 1.0)],
     );
     assert_eq!(
-        entity_intersection(
+        trim_vertex_corner(
             &[9, 10],
             Some(&tangent_circles),
             Some(&tangent_circle_variables),
         ),
-        Some([1.0, 0.0])
+        FinitePoint2::new(Point2::new(1.0, 0.0))
     );
+
+    let mut rounded_circle_variables = tangent_circle_variables.clone();
+    for row in &mut rounded_circle_variables.rows {
+        if row.key == 7 && row.value == ScalarLane::Value(2.0) {
+            row.value = ScalarLane::Value(2.0 + 1e-10);
+        }
+    }
+    let corner = trim_vertex_corner(
+        &[9, 10],
+        Some(&tangent_circles),
+        Some(&rounded_circle_variables),
+    )
+    .expect("the arcs touch within the rounding of their coordinates");
+    assert!((corner.u - 1.0).abs() <= 1e-10 && corner.v == 0.0);
 
     let secant_circles = segment_table(vec![
         segment(FeatureSegmentKind::Arc([1, 2]), Some(5), Some(6), 9),
@@ -503,7 +519,7 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
         ],
         vec![radius(6, 1.0), radius(8, 1.0)],
     );
-    assert!(entity_intersection(
+    assert!(trim_vertex_corner(
         &[9, 10],
         Some(&secant_circles),
         Some(&secant_circle_variables),
@@ -577,13 +593,13 @@ fn trim_vertex_intersection_requires_complete_pairwise_junctions() {
         ],
     );
     assert_eq!(
-        entity_intersection(&[9, 10, 11], Some(&segments), Some(&variables)),
-        Some([0.0, 0.0])
+        trim_vertex_corner(&[9, 10, 11], Some(&segments), Some(&variables)),
+        FinitePoint2::new(Point2::new(0.0, 0.0))
     );
 
     let mut incomplete = variables.clone();
     incomplete.declared_count = 1;
-    assert!(entity_intersection(&[9, 10, 11], Some(&segments), Some(&incomplete)).is_none());
+    assert!(trim_vertex_corner(&[9, 10, 11], Some(&segments), Some(&incomplete)).is_none());
 }
 
 #[test]

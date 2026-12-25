@@ -486,9 +486,9 @@ fn operation_enum_selects_body_effect() {
         (3, BodyBoolean::Join),
         (4, BodyBoolean::Intersect),
     ] {
-        assert_eq!(super::output_operation(value), Some(operation));
+        assert_eq!(BodyBoolean::from_code(value), Some(operation));
     }
-    assert!(super::output_operation(0).is_none());
+    assert!(BodyBoolean::from_code(0).is_none());
 }
 
 #[test]

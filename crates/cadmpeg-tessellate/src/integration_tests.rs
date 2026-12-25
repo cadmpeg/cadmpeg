@@ -19,11 +19,13 @@ use face_records::{
     bilinear_patch, push_corners, push_face, push_loop, push_polygon_side, push_side, push_surface,
 };
 
+mod arc_edges;
 mod degenerate_edges;
 mod derived_pcurves;
 mod face_records;
 mod lune;
 mod placed_carriers;
+mod pole_edges;
 
 /// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;

@@ -14,6 +14,7 @@ use super::records::{MeshSurfaceSentinel, WireMembers, WireSide, WireTopology};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs;
 use crate::sab::{Record, Token};
+use cadmpeg_core::graph::follow;
 use cadmpeg_ir::geometry::{
     pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
@@ -23,6 +24,8 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::Sense;
+use std::ops::ControlFlow;
+
 use intcurve_recovery::{
     edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve, EdgeUseContext,
     RecoveredCurve,
@@ -32,8 +35,8 @@ use super::{FastMap, FastSet};
 
 use super::attributes::unknown_record_id;
 use super::geometry::{
-    analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface,
-    pcurve_ranges_on_domain, procedural_surface_definition_is_exact_carrier, record_reversed,
+    analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, decode_curve,
+    decode_surface, procedural_surface_definition_is_exact_carrier, record_reversed,
     reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::{count_kind, AsmBrep, Carriers, DecodePurpose, WireShellTopology};
@@ -176,7 +179,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                     {
                         count_kind(
                             &mut out.stats.other_record_kinds,
-                            "procedural-surface-fields-unprojected",
+                            super::stats::SURFACE_FIELDS_UNPROJECTED,
                         );
                     }
                     procedural_surface_defs.insert(surf_ref, procedural);
@@ -210,7 +213,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                 {
                     count_kind(
                         &mut out.stats.other_record_kinds,
-                        "procedural-surface-fields-unprojected",
+                        super::stats::SURFACE_FIELDS_UNPROJECTED,
                     );
                 }
                 procedural_surface_defs.insert(surf_ref, procedural);
@@ -260,7 +263,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                         );
                         count_kind(
                             &mut out.stats.other_record_kinds,
-                            "cached-procedural-surface-untyped",
+                            super::stats::CACHED_SURFACE_UNTYPED,
                         );
                     }
                     surface_geo.insert(
@@ -516,9 +519,13 @@ fn walk_single_face(
                                     else {
                                         return Ok(None);
                                     };
-                                    Ok(pcurve_ranges_on_domain(&decoded, edge)
-                                        .and_then(|ranges| ranges.into_iter().next())
-                                        .map(|range| (decoded, range)))
+                                    Ok(coedge_pcurve_interval(
+                                        &decoded,
+                                        edge,
+                                        view.sense_at(ce_pos, ce, 7),
+                                        matches!(view.chunk(pc_pos, prec, 4), Some(Token::True)),
+                                    )
+                                    .map(|interval| (decoded, interval)))
                                 })
                                 .transpose()?
                                 .flatten();
@@ -1428,6 +1435,7 @@ fn face_chain_dense(
     );
 }
 
+/// The shell that the owner chain of each subshell reaches.
 pub(super) fn subshell_ancestor_shells_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
@@ -1435,41 +1443,23 @@ pub(super) fn subshell_ancestor_shells_dense(
     if view.subshells.is_empty() {
         return FastMap::default();
     }
-    let mut out = FastMap::default();
-    let mut resolved: FastMap<i64, Option<i64>> = FastMap::default();
-    for &pos in &view.subshells {
-        let index = view.indices[pos];
-        let mut path = vec![index];
-        let mut on_path = FastSet::from_iter([index]);
-        let mut current_pos = pos;
-        let shell = loop {
-            let Some(owner) = view.ref_at(current_pos, records[current_pos].as_ref(), 3) else {
-                break None;
+    let mut known = FastMap::default();
+    let shells = view.subshells.iter().filter_map(|&subshell| {
+        let shell = follow(subshell, &mut known, |pos| {
+            let owner = view.ref_at(pos, records[pos].as_ref(), 3);
+            let Some((owner, parent)) = owner.and_then(|owner| Some((owner, view.pos_of(owner)?)))
+            else {
+                return ControlFlow::Break(None);
             };
-            if let Some(known) = resolved.get(&owner) {
-                break *known;
+            match view.kinds[parent] {
+                RecordKind::Shell => ControlFlow::Break(Some(owner)),
+                RecordKind::Subshell => ControlFlow::Continue(parent),
+                _ => ControlFlow::Break(None),
             }
-            let Some(parent_pos) = view.pos_of(owner) else {
-                break None;
-            };
-            match view.kinds[parent_pos] {
-                RecordKind::Shell => break Some(owner),
-                RecordKind::Subshell => {
-                    if !on_path.insert(owner) {
-                        break None;
-                    }
-                    path.push(owner);
-                    current_pos = parent_pos;
-                }
-                _ => break None,
-            }
-        };
-        resolved.extend(path.into_iter().map(|subshell| (subshell, shell)));
-        if let Some(shell) = shell {
-            out.insert(index, shell);
-        }
-    }
-    out
+        })?;
+        Some((view.indices[subshell], shell))
+    });
+    shells.collect()
 }
 
 pub(super) fn shell_faces_dense(

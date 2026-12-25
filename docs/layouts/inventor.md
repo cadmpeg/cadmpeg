@@ -1835,8 +1835,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `knot_values` | `u32[2]` | little | spec | \| Knot values \| `0, 0` \| |
-| 8 | 4 | `knot_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
+| 0 | 4 | `weight_count` | `u32` | little | spec | \| Weight count and weight value \| `0, 0` \| · value `0` |
+| 4 | 4 | `weight_value` | `u32` | little | spec | \| Weight count and weight value \| `0, 0` \| · value `0` |
+| 8 | 4 | `weight_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
 | 12 | 4 | `pole_count` | `u32` | little | spec | `pole_count:u32` |
 | 16 | 4 | `pole_value` | `u32` | little | spec | \| Pole value \| `8` \| · value `8` |
 | 20 | 4 | `pole_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
@@ -2379,32 +2380,6 @@ Parsed by:
 | 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
 | 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
 | 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
-
-## `ole_typed_property_header`
-
-Spec §6 · layout: byte offsets · size: 4 B
-
-Parsed by:
-- `crates/cadmpeg-codec-inventor/src/property_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `type` | `u16` | little | spec | type u16 |
-| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
-
-## `ole_code_page_property`
-
-Spec §6 · layout: byte offsets · size: 8 B
-
-Parsed by:
-- `crates/cadmpeg-codec-inventor/src/property_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `type` | `u16` | little | spec | type VT_I2 |
-| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
-| 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
-| 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |
 
 ## `meta_reverse_header`
 

@@ -1,14 +1,15 @@
 //! Sketch entity projection from B-rep edges.
 
-use crate::design_read::relations::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
-};
+use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -364,12 +365,9 @@ pub(super) fn project_edge(
         edge.curve().and_then(|id| curves.get(id).copied())
     {
         let clamped = nurbs_trim.and_then(|[start, end]| {
-            cadmpeg_parasolid::xt::emitted::project::nurbs::clamp_nurbs_curve_to_domain(
-                nurbs,
-                [start.min(end), start.max(end)],
-            )
-            .ok()
-            .flatten()
+            nurbs
+                .restricted([start.min(end), start.max(end)], RANGE_ROUNDING)
+                .ok()
         });
         let nurbs_trim = nurbs_trim.filter(|_| clamped.is_some());
         let whole = nurbs.periodic() || ends.start == ends.end;
@@ -505,7 +503,11 @@ pub(super) fn project_edge(
                         };
                         let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
                         let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
-                        let end_nearest = nearest_turn(end_raw, start_angle + signed_sweep.abs());
+                        let end_nearest = nearest_turn(
+                            end_raw,
+                            start_angle + signed_sweep.abs(),
+                            std::f64::consts::TAU,
+                        );
                         let end_angle = if end_nearest > start_angle {
                             end_nearest
                         } else {
@@ -615,6 +617,7 @@ pub(super) fn project_edge(
                                 nearest_turn(
                                     parameter(end),
                                     start_parameter + hand * (range[1] - range[0]),
+                                    std::f64::consts::TAU,
                                 )
                             },
                         );
@@ -635,11 +638,6 @@ pub(super) fn project_edge(
         Some(_) => native,
     })();
     projected.map(|geometry| (geometry, start_aligned))
-}
-
-/// The angle congruent to `angle` modulo a full turn that lies nearest `target`.
-fn nearest_turn(angle: f64, target: f64) -> f64 {
-    angle + std::f64::consts::TAU * ((target - angle) / std::f64::consts::TAU).round()
 }
 
 fn circle_contains_point(

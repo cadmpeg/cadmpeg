@@ -40,6 +40,7 @@ mod scale;
 mod shell_wall_slots;
 mod surface_offset_groups;
 mod surfaces;
+mod symmetric_boolean_revolve;
 mod thicken;
 mod thread;
 mod thread_class;
@@ -66,7 +67,7 @@ fn read_work_axis(
         scope,
         "test/BulkStream.dat",
         super::work_axes::WorkAxisRegistrations {
-            entities: &std::collections::HashMap::new(),
+            entities: &crate::design::decode::meta::StreamTypes::default(),
             classes: &std::collections::HashMap::new(),
         },
         &mut parts,

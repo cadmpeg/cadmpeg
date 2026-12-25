@@ -12,7 +12,6 @@ mod extrude_fallbacks;
 mod loft;
 mod parameter_cycles;
 mod pattern;
-mod reverse_normal;
 mod revolve_axis_candidates;
 mod spatial_profiles;
 mod timeline;

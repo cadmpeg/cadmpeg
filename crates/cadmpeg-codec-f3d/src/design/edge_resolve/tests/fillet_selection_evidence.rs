@@ -9,6 +9,7 @@ use crate::records::topology::construction::{
 };
 use crate::records::topology::fillet::HistoricalBinding;
 use cadmpeg_core::serde_erase::json;
+use std::collections::HashMap;
 
 #[test]
 fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_and_other_evaluation(
@@ -64,26 +65,22 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
     id1.resolved_edge_slot = Some(17);
     let mut bound = [two_member_group()];
     let ids_alias = [id0.clone(), id1];
-    let resolved = crate::test_support::with_decode_context(|ctx| {
-        group_edges::resolve(
-            ctx,
-            group_edges::Sources {
-                scopes: &scopes,
-                groups: &bound,
-                radius_groups: &[],
-                operands: &[],
-                identities: &ids_alias,
-                vertices: &[],
-                owners: &[],
-                parameters: &[],
-                boundaries: &[],
-            },
-            &histories,
-            &mut Vec::new(),
-        )
-        .map(group_edges::Resolved::into_groups)
-    })
-    .unwrap();
+    let resolved = group_edges::resolve(
+        group_edges::Sources {
+            scopes: &scopes,
+            groups: &bound,
+            radius_groups: &[],
+            operands: &[],
+            identities: &ids_alias,
+            vertices: &[],
+            owners: &[],
+            parameters: &[],
+            boundaries: &[],
+        },
+        (&histories, &HashMap::new()),
+        &mut Vec::new(),
+    )
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -115,26 +112,22 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
     });
     let mut bound = [two_member_group()];
     let ids_diff = [id0.clone(), diff_eval_id];
-    let resolved = crate::test_support::with_decode_context(|ctx| {
-        group_edges::resolve(
-            ctx,
-            group_edges::Sources {
-                scopes: &scopes,
-                groups: &bound,
-                radius_groups: &[],
-                operands: &[],
-                identities: &ids_diff,
-                vertices: &[],
-                owners: &[],
-                parameters: &[],
-                boundaries: &[],
-            },
-            &histories,
-            &mut Vec::new(),
-        )
-        .map(group_edges::Resolved::into_groups)
-    })
-    .unwrap();
+    let resolved = group_edges::resolve(
+        group_edges::Sources {
+            scopes: &scopes,
+            groups: &bound,
+            radius_groups: &[],
+            operands: &[],
+            identities: &ids_diff,
+            vertices: &[],
+            owners: &[],
+            parameters: &[],
+            boundaries: &[],
+        },
+        (&histories, &HashMap::new()),
+        &mut Vec::new(),
+    )
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -173,26 +166,22 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
     let mut bound = [two_member_group()];
     let ops_conflict = [op0, op1];
     let ids_conflict = [id0, id1_conflict];
-    let resolved = crate::test_support::with_decode_context(|ctx| {
-        group_edges::resolve(
-            ctx,
-            group_edges::Sources {
-                scopes: &scopes,
-                groups: &bound,
-                radius_groups: &[],
-                operands: &ops_conflict,
-                identities: &ids_conflict,
-                vertices: &[],
-                owners: &[],
-                parameters: &[],
-                boundaries: &[],
-            },
-            &histories,
-            &mut Vec::new(),
-        )
-        .map(group_edges::Resolved::into_groups)
-    })
-    .unwrap();
+    let resolved = group_edges::resolve(
+        group_edges::Sources {
+            scopes: &scopes,
+            groups: &bound,
+            radius_groups: &[],
+            operands: &ops_conflict,
+            identities: &ids_conflict,
+            vertices: &[],
+            owners: &[],
+            parameters: &[],
+            boundaries: &[],
+        },
+        (&histories, &HashMap::new()),
+        &mut Vec::new(),
+    )
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -234,26 +223,22 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
     op1_ambig.recipe_references = vec![recipe_reference(&[21, 22, 23])];
     let mut bound = [two_member_group()];
     let ops_ambig = [op0_missing, op1_ambig];
-    let resolved = crate::test_support::with_decode_context(|ctx| {
-        group_edges::resolve(
-            ctx,
-            group_edges::Sources {
-                scopes: &scopes,
-                groups: &bound,
-                radius_groups: &[],
-                operands: &ops_ambig,
-                identities: &[],
-                vertices: &[],
-                owners: &[],
-                parameters: &[],
-                boundaries: &[],
-            },
-            &histories,
-            &mut Vec::new(),
-        )
-        .map(group_edges::Resolved::into_groups)
-    })
-    .unwrap();
+    let resolved = group_edges::resolve(
+        group_edges::Sources {
+            scopes: &scopes,
+            groups: &bound,
+            radius_groups: &[],
+            operands: &ops_ambig,
+            identities: &[],
+            vertices: &[],
+            owners: &[],
+            parameters: &[],
+            boundaries: &[],
+        },
+        (&histories, &HashMap::new()),
+        &mut Vec::new(),
+    )
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -283,4 +268,47 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             })),
         ]
     );
+}
+
+#[test]
+fn a_partial_fillet_group_leaves_a_free_edge_without_a_member() {
+    let mut members = group(2, 10);
+    members
+        .try_set_members(
+            [10, 11, 12]
+                .map(|value| crate::records::identity::Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .to_vec(),
+        )
+        .unwrap();
+    // The identity of the member 11 names the edge 21. No member states 25.
+    let mut identified = identity(11, &[]);
+    identified.resolved_edge_slot = Some(21);
+    let operands = [10, 11, 12].map(|record_index| recipe_edge_operand(record_index, &[], &[]));
+    let selected = std::collections::HashMap::from([(
+        members.id.clone(),
+        group_edges::GroupEdges::State {
+            state_id: 7,
+            slots: vec![21, 25],
+            unresolved: vec![operands[2].id.clone()],
+            inferred: false,
+        },
+    )]);
+    group_edges::bind(
+        std::slice::from_mut(&mut members),
+        &group_edges::BindInputs {
+            scopes: &[fixed_scope()],
+            histories: &[],
+            scope_histories: &std::collections::HashMap::new(),
+            selected: &selected,
+            operands: &operands,
+            identities: &[identified],
+            equal_radius_blend_groups: &std::collections::HashSet::new(),
+        },
+        &mut Vec::new(),
+    );
+    let selected = members.selected.expect("partial selection");
+    assert_eq!(selected.member_slots, [None, Some(21), None]);
 }

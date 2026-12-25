@@ -6,18 +6,22 @@
 //! scope, and binds the `SolidWorks` attribute families and node sequences
 //! the rest of the codec reads.
 
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
+use cadmpeg_parasolid::xt::attribute::{
+    attribute_facts_with_primary, entity_51_records, entity_51_records_in,
+};
 use cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections;
 use cadmpeg_parasolid::xt::driver::{BlendBoundaries, XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
@@ -28,7 +32,7 @@ use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::transfer::attribute::{
-    attach_attributes, stream_attributes_with_preparsed, StreamAttributes,
+    attach_attributes, stream_attributes, StreamAttributes,
 };
 use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
@@ -317,8 +321,7 @@ fn decode_site_prefix<'a>(
         inputs: bodies
             .iter()
             .map(|body| StreamInput {
-                body_offset: body.header.body_offset,
-                deltas: crate::parasolid::is_deltas_stream(body.header),
+                deltas: crate::parasolid::stream_kind(body.header) == DescriptionKind::Deltas,
                 part_stream: body.stream.clone(),
             })
             .collect(),
@@ -349,12 +352,7 @@ fn decode_site_prefix<'a>(
             if host.extras.stats.source_entity_records == 0 {
                 host.extras.stats.source_entity_records = bodies
                     .iter()
-                    .map(|body| {
-                        let records =
-                            cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(body.bytes);
-                        stream_entity_facts(body.bytes, body.header.body_offset, records.as_ref())
-                            .entity_count
-                    })
+                    .map(|body| entity_51_records(body.bytes).len())
                     .sum();
             }
             return Ok(Err(Brep {
@@ -405,7 +403,7 @@ fn decode_site_suffix(
     } = prefix;
     let body_linear_precision = held_body_linear_precision(&decode);
     release_retained_streams(&mut decode);
-    prune_unreferenced_carriers(ctx, &mut decode, &mut extras)?;
+    drop_carriers_nothing_uses(ctx, &mut decode, &mut extras)?;
     derive_boundaries(ctx, solves, &mut decode, stream, &mut extras)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decode.ir,
@@ -433,7 +431,7 @@ fn decode_site_suffix(
         ctx,
         &mut decode.ir,
         &mut extras.losses,
-        |ordinal| {
+        |_, ordinal| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "brep", "torus-sheet"),
                 ordinal,
@@ -465,7 +463,7 @@ fn decode_site_suffix(
     extras.losses.append(&mut notes);
     extras
         .losses
-        .extend(super::xt_loss::budget_loss(&decode.stats));
+        .extend(super::xt_loss::completion_losses(&decode.ir, &decode.stats));
     extras
         .losses
         .extend(super::xt_loss::intersection_rejection_loss(&decode.stats));
@@ -518,6 +516,7 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         parts: None,
         chart_edges: std::collections::BTreeMap::new(),
         blend_boundaries: BlendBoundaries::default(),
+        bounded_charts: std::collections::BTreeMap::new(),
         completed_rail_orders: cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(
         ),
     }
@@ -529,22 +528,31 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
 /// # Errors
 ///
 /// Propagates the nesting refusal of the reference walk.
-fn prune_unreferenced_carriers(
+fn drop_carriers_nothing_uses(
     ctx: &DecodeContext<'_>,
     decode: &mut cadmpeg_parasolid::xt::XtDecode,
     extras: &mut HostExtras,
 ) -> Result<(), CodecError> {
-    use cadmpeg_parasolid::xt::project::{prune_unreferenced_carriers, retain_live_annotations};
-    let pruned = prune_unreferenced_carriers(ctx, &mut decode.ir, &decode.unknowns)?;
-    if pruned.surfaces == 0 && pruned.curves == 0 {
+    let dropped = drop_unused_carriers(ctx, &mut decode.ir, &decode.unknowns, |_| true)?;
+    let count = |arena| {
+        dropped
+            .iter()
+            .filter(|carrier| carrier.arena == arena)
+            .count()
+    };
+    let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
+    if surfaces == 0 && curves == 0 {
         return Ok(());
     }
-    retain_live_annotations(&decode.ir, &decode.unknowns, &mut decode.annotations);
+    cadmpeg_parasolid::xt::project::retain_live_annotations(
+        &decode.ir,
+        &decode.unknowns,
+        &mut decode.annotations,
+    );
     extras.losses.push(
         crate::loss::SldprtLossCode::GeometryCarrierNotTransferred.note(format!(
-            "{} surface carrier(s) and {} curve carrier(s) that no emitted face, edge, or \
-             construction references are not transferred.",
-            pruned.surfaces, pruned.curves
+            "{surfaces} surface carrier(s) and {curves} curve carrier(s) that no emitted face, \
+             edge, or construction references are not transferred."
         )),
     );
     Ok(())
@@ -596,8 +604,6 @@ fn count_untyped_carriers(model: &cadmpeg_ir::document::Topology, extras: &mut H
 
 /// The header facts of one offered stream.
 struct StreamInput {
-    /// Offset of the node sequence after the transmit header.
-    body_offset: usize,
     /// The stream is a deltas overlay.
     deltas: bool,
     /// The name of the stream alone that its given-up parts name.
@@ -637,12 +643,8 @@ impl XtHostHooks for SldprtXtHost {
         ))
     }
 
-    fn admit_entities(&mut self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError> {
-        ctx.admit_entities(
-            u64_from_index(ir.entity_count()),
-            &mut self.admitted_entities,
-            "admit SLDPRT B-rep entity",
-        )
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+        (&mut self.admitted_entities, "admit SLDPRT B-rep entity")
     }
 
     fn extract_native(
@@ -650,52 +652,20 @@ impl XtHostHooks for SldprtXtHost {
         _ctx: &DecodeContext<'_>,
         parsed: &mut ParsedStreams<'_>,
     ) -> Result<(), CodecError> {
-        let mut preparse = if self.read == SiteRead::Current {
-            let sources: Vec<(usize, &[u8])> = parsed
-                .iter()
-                .map(|(index, stream)| (index, stream.source))
-                .collect();
-            if sources.len() > 1 {
-                let parse_one = |pos: usize| {
-                    let (_, bytes) = sources[pos];
-                    Ok::<_, CodecError>((
-                        cadmpeg_parasolid::xt::attribute::attribute_facts(bytes)?,
-                        cadmpeg_parasolid::xt::attribute::omitted_entity_51_xmts(bytes),
-                    ))
-                };
-                let ordered = cadmpeg_core::parallelism::Schedule {
-                    serial_span: std::time::Duration::ZERO,
-                    ..cadmpeg_core::parallelism::Schedule::default()
-                }
-                .ordered(
-                    sources.len(),
-                    parse_one,
-                    || Some(()),
-                    |(), pos| parse_one(pos),
-                );
-                ordered
-                    .serial
-                    .into_iter()
-                    .chain(ordered.parallel)
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
-        preparse.reverse();
         for (index, stream) in parsed.iter() {
             let graph = &stream.graph;
             self.extras.stats.source_entity_records += graph.nodes().count();
+            let primary = parsed.primary(index);
+            let partition = self.inputs.get(index).is_some_and(|input| !input.deltas);
             if self.read == SiteRead::StoredState {
-                if let Some(input) = self.inputs.get(index).filter(|input| !input.deltas) {
-                    let facts = stream_identity_facts(
-                        stream.source,
-                        input.body_offset,
-                        parsed.primary(index),
-                    );
-                    super::site::append_entity_facts(&mut self.facts, facts);
+                if partition {
+                    let facts = attribute_facts_with_primary(stream.source, primary)?;
+                    self.facts
+                        .face_payloads
+                        .append(&mut attrib::face_payloads(&facts));
+                    self.facts
+                        .body_payloads
+                        .append(&mut attrib::body_payloads(&facts));
                 }
                 continue;
             }
@@ -718,37 +688,21 @@ impl XtHostHooks for SldprtXtHost {
                     self.face_heads.entry(head).or_default().insert(face.xmt());
                 }
             }
-            if let Some(input) = self.inputs.get(index).filter(|input| !input.deltas) {
-                let mut facts =
-                    stream_entity_facts(stream.source, input.body_offset, parsed.primary(index));
+            let attributes = attribute_facts_with_primary(stream.source, primary)?;
+            if partition {
+                let records = entity_51_records_in(stream.source, primary);
+                let mut facts = entity::metadata(stream.source, &records, &attributes);
                 for color in &mut facts.face_colors {
                     color.stream_order = index;
                 }
                 super::site::append_entity_facts(&mut self.facts, facts);
             }
-            if self.read != SiteRead::Current {
-                continue;
-            }
-            let extras = parsed
-                .primary(index)
-                .map(extras_from_records)
-                .unwrap_or_default();
+            let extras = primary.map(extras_from_records).unwrap_or_default();
             if !extras.groups.is_empty() {
                 self.groups.push(stream_groups(graph, index, &extras));
             }
-            let (facts, omitted) = match preparse.pop() {
-                Some(pre) => pre,
-                None => (
-                    cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary(
-                        stream.source,
-                        parsed.primary(index).filter(|r| r.is_terminated()),
-                    )?,
-                    cadmpeg_parasolid::xt::attribute::omitted_entity_51_xmts(stream.source),
-                ),
-            };
-            self.attributes.push(stream_attributes_with_preparsed(
-                graph, index, facts, &omitted,
-            )?);
+            self.attributes
+                .push(stream_attributes(graph, index, attributes));
         }
         if self.read == SiteRead::Current {
             for sequences in [
@@ -921,21 +875,15 @@ impl XtHostHooks for SldprtXtHost {
         &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
+    /// Keeps no bytes: `release_retained_streams` drops the record, and the container section holds
+    /// the stream.
     fn retain_stream_data(
         &mut self,
-        ctx: &DecodeContext<'_>,
+        _ctx: &DecodeContext<'_>,
         _stream_index: usize,
-        stream: &XtStream<'_>,
-        unknown: &mut UnknownRecord,
+        _stream: &XtStream<'_>,
+        _unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
-            "retain SLDPRT Parasolid stream bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
         Ok(())
     }
 
@@ -1004,40 +952,6 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
     decode.annotations = annotations.build();
     drop(retained);
     decode.unknowns.clear();
-}
-
-/// Face and body persistent-identity payloads of one stored-state stream.
-fn stream_identity_facts(
-    payload: &[u8],
-    body_offset: usize,
-    records: Option<&cadmpeg_parasolid::records::PrimaryRecords<'_>>,
-) -> entity::Facts {
-    let body = payload.get(body_offset..).unwrap_or_default();
-    let records = records.filter(|records| records.is_terminated());
-    let attributes = records
-        .and_then(attrib::Records::from_nodes)
-        .unwrap_or_else(|| attrib::Records::scan(body));
-    entity::Facts {
-        face_payloads: attrib::face_payloads(&attributes),
-        body_payloads: attrib::body_payloads(&attributes),
-        ..entity::Facts::default()
-    }
-}
-
-/// The `SolidWorks` attribute facts of one partition or plain stream.
-fn stream_entity_facts(
-    payload: &[u8],
-    body_offset: usize,
-    records: Option<&cadmpeg_parasolid::records::PrimaryRecords<'_>>,
-) -> entity::Facts {
-    let body = payload.get(body_offset..).unwrap_or_default();
-    let records = records.filter(|records| records.is_terminated());
-    let attributes = records
-        .and_then(attrib::Records::from_nodes)
-        .unwrap_or_else(|| attrib::Records::scan(body));
-    let entities =
-        records.and_then(|records| entity::NodeEntities::from_nodes(records, body_offset));
-    entity::metadata(body, false, &attributes, entities)
 }
 
 /// Bind the site's colour, identity, key, and modifier facts to the decoded
@@ -1212,58 +1126,13 @@ fn blend_cache_loss(
     issue: &cadmpeg_parasolid::xt::emitted::project::site::BlendCacheIssue,
 ) -> LossNote {
     use cadmpeg_parasolid::xt::emitted::project::site::BlendCacheIssue;
-    match issue {
-        BlendCacheIssue::Approximate {
-            face,
-            radius,
-            miss,
-            at_vertex,
-            allowed,
-        } => {
-            let at = if *at_vertex {
-                "a face vertex"
-            } else {
-                "a point sampled on the face's edges"
-            };
-            crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{face}: the cache of the rolling-ball blend of radius {radius} mm misses {at} by \
-                 {miss} mm, more than the {allowed} mm boundary check tolerance; the face keeps the cache and its procedural construction."
-            ))
+    let code = match issue {
+        BlendCacheIssue::Approximate { .. } => {
+            crate::loss::SldprtLossCode::GeometryCarrierApproximated
         }
-        BlendCacheIssue::Unsolved { face, radius, why } => {
-            let why = blend_unsolved_reason(why);
-            crate::loss::SldprtLossCode::GeometryBlendCacheUnsolved.note(format!(
-                "{face}: the rolling-ball blend of radius {radius} mm has no solved cache and \
-                 keeps its construction alone; section solve: {why}"
-            ))
-        }
-    }
-}
-
-/// Why the section solve, and the rolling-ball fit after it, give a blend
-/// face no cache.
-fn blend_unsolved_reason(
-    why: &cadmpeg_parasolid::xt::emitted::project::site::BlendUnsolved,
-) -> String {
-    use cadmpeg_parasolid::xt::emitted::project::site::BlendUnsolved;
-    match why {
-        BlendUnsolved::SupportUnresolved(side) => {
-            format!("support {side} is not a solved surface or a linear sweep that a face carries")
-        }
-        BlendUnsolved::NoSpine => "the blend states no spine curve".to_owned(),
-        BlendUnsolved::NoCache => "no section solve converges".to_owned(),
-        BlendUnsolved::RollingFit { sections, rolling } => format!(
-            "{}; rolling-ball fit: {rolling}",
-            blend_unsolved_reason(sections)
-        ),
-        BlendUnsolved::VerticesOffSpine => {
-            "the face's vertices do not invert onto the spine".to_owned()
-        }
-        BlendUnsolved::Missed { miss, allowed } => format!(
-            "its cache misses a face vertex by {miss} mm, more than the {allowed} mm a quarter \
-             of the radius allows"
-        ),
-    }
+        BlendCacheIssue::Unsolved { .. } => crate::loss::SldprtLossCode::GeometryBlendCacheUnsolved,
+    };
+    code.note(issue.to_string())
 }
 
 #[cfg(test)]

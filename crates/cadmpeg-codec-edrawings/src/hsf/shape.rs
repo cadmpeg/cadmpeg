@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Shell decoding: vertices, triangle strips, and instance affines.
+//! Shell decoding into millimetres, with instance affines and optional vertex
+//! normals.
 //!
-//! A shell carries `f32` vertices in metres and a face list of triangle
-//! strips. Strip triangle `i` is `(s[i], s[i+1], s[i+2])` for even `i` and
-//! `(s[i+1], s[i], s[i+2])` for odd `i`, which makes every triangle
-//! counter-clockwise seen from outside. A shell instance applies an affine
-//! to the points of a source shell and reuses its strips unchanged. Lengths
-//! leave this module in millimetres.
+//! A shell carries vertices in metres, a face list of unsigned triangle strips
+//! (8, 16, or 32 bits wide), and optional vertex normals. Strip triangle `i` is
+//! `(s[i], s[i+1], s[i+2])` for even `i` and `(s[i+1], s[i], s[i+2])` for odd
+//! `i`, which makes every triangle counter-clockwise seen from outside. A
+//! shell instance applies an affine to the points and normals of a source
+//! shell and reuses its strips unchanged. Lengths leave this module in
+//! millimetres.
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::scene::{Object, Scene};
+use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_normal};
+use super::tree::{Object, SegmentTree};
 use super::walk::Shell;
 
 /// Millimetres per metre.
@@ -19,18 +21,21 @@ pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// Deepest chain of shell instances followed to a source shell.
 // resource-cap: MAX_INSTANCE_CHAIN = 4
 const MAX_INSTANCE_CHAIN: usize = 8;
-/// Index width marker of an 8-bit face list.
-const WIDTH_8: u8 = 8;
-/// Index width marker of a 16-bit face list.
-const WIDTH_16: u8 = 16;
 
-/// A point set with triangles.
+/// A point set with triangles and optional aligned vertex normals.
 #[derive(Debug, Default)]
 pub(super) struct MeshData {
     /// Positions in millimetres.
     pub(super) positions: Vec<[f64; 3]>,
     /// Counter-clockwise triangles.
     pub(super) triangles: Vec<[u32; 3]>,
+    /// Unit vertex normals aligned with `positions` when every appended shell
+    /// carries usable stored normals.
+    pub(super) normals: Option<Vec<[f64; 3]>>,
+    /// Shells whose stored normals failed to decode and were discarded.
+    pub(super) dropped_normal_shells: usize,
+    /// First normal-decoding error recorded on this body.
+    pub(super) dropped_normals_error: Option<ShellError>,
 }
 
 /// Why a shell could not be decoded.
@@ -40,10 +45,20 @@ pub(super) enum ShellError {
     Missing,
     /// The object is not a shell and not an instance of one.
     NotShell,
+    /// The point array length does not match the vertex count.
+    Points,
+    /// Quantized point encoding is not supported.
+    QuantizedPoints,
     /// The face list is malformed.
     FaceList,
+    /// Connectivity-compressed face streams are not supported.
+    ConnectivityStream,
     /// A strip index lies outside the shell.
     Index,
+    /// The normal array is malformed.
+    Normals,
+    /// The normal compression scheme or bit width is not supported.
+    UnsupportedNormals,
     /// The mesh would exceed the caps.
     TooLarge,
 }
@@ -54,8 +69,13 @@ impl ShellError {
         match self {
             Self::Missing => "object is missing from the store",
             Self::NotShell => "object is not a shell",
+            Self::Points => "point array is malformed",
+            Self::QuantizedPoints => "quantized points are not supported",
             Self::FaceList => "face list is malformed",
+            Self::ConnectivityStream => "connectivity stream is not supported",
             Self::Index => "strip index lies outside the shell",
+            Self::Normals => "vertex normal array is malformed",
+            Self::UnsupportedNormals => "vertex normal encoding is not supported",
             Self::TooLarge => "mesh exceeds the size caps",
         }
     }
@@ -63,8 +83,16 @@ impl ShellError {
     /// How the shell record is charged when it is given up.
     pub(super) const fn cause(self) -> Cause {
         match self {
-            Self::TooLarge => Cause::Undecoded,
-            Self::Missing | Self::NotShell | Self::FaceList | Self::Index => Cause::Unreadable,
+            Self::TooLarge
+            | Self::UnsupportedNormals
+            | Self::QuantizedPoints
+            | Self::ConnectivityStream => Cause::Undecoded,
+            Self::Missing
+            | Self::NotShell
+            | Self::Points
+            | Self::FaceList
+            | Self::Index
+            | Self::Normals => Cause::Unreadable,
         }
     }
 }
@@ -87,46 +115,6 @@ pub(super) fn determinant(matrix: &[f32; 12]) -> f64 {
     r0 * (r4 * r8 - r5 * r7) - r1 * (r3 * r8 - r5 * r6) + r2 * (r3 * r7 - r4 * r6)
 }
 
-/// The vertices of `shell` in metres.
-fn vertices(shell: &Shell<'_>) -> Vec<[f64; 3]> {
-    let mut view = View::over_retained(shell.points);
-    let mut points = Vec::new();
-    while let (Some(x), Some(y), Some(z)) = (view.f32_le(), view.f32_le(), view.f32_le()) {
-        points.push([f64::from(x), f64::from(y), f64::from(z)]);
-    }
-    points
-}
-
-/// The strips of a face list as index lists.
-fn strips(shell: &Shell<'_>) -> Result<Vec<Vec<u32>>, ShellError> {
-    let Some((&width, body)) = shell.facelist.split_first() else {
-        return Err(ShellError::FaceList);
-    };
-    let values: Vec<u32> = match width {
-        WIDTH_8 => body.iter().map(|&b| u32::from(b)).collect(),
-        WIDTH_16 => {
-            if body.len() % 2 != 0 {
-                return Err(ShellError::FaceList);
-            }
-            let mut view = View::over_retained(body);
-            std::iter::from_fn(|| view.u16_le().map(u32::from)).collect()
-        }
-        _ => return Err(ShellError::FaceList),
-    };
-    let mut out = Vec::new();
-    let mut rest: &[u32] = &values;
-    while let Some((&count, tail)) = rest.split_first() {
-        let count = usize::try_from(count).map_err(|_| ShellError::FaceList)?;
-        if count > tail.len() {
-            return Err(ShellError::FaceList);
-        }
-        let (strip, after) = tail.split_at(count);
-        out.push(strip.to_vec());
-        rest = after;
-    }
-    Ok(out)
-}
-
 /// The triangles of one strip, counter-clockwise.
 pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
     for (i, window) in strip.windows(3).enumerate() {
@@ -136,14 +124,27 @@ pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
     }
 }
 
-/// Resolves object `id` to its source shell and the affine to apply.
-fn resolve<'a>(scene: &Scene<'a>, id: u32) -> Result<(Shell<'a>, Option<[f32; 12]>), ShellError> {
+/// Source shell resolved through at most one repeat-object instance.
+struct ResolvedShell<'a> {
+    shell: Shell<'a>,
+    attributes: &'a [u8],
+    affine: Option<[f32; 12]>,
+}
+
+/// Resolves object `id` to its source shell, attribute bytes, and the affine to apply.
+fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, ShellError> {
     let mut current = id;
     let mut affine: Option<[f32; 12]> = None;
     for _ in 0..MAX_INSTANCE_CHAIN {
-        match scene.objects.get(&current).map(|stored| stored.object) {
+        match tree.objects.get(&current).map(|stored| stored.object) {
             None => return Err(ShellError::Missing),
-            Some(Object::Shell(shell)) => return Ok((shell, affine)),
+            Some(Object::Shell(stored)) => {
+                return Ok(ResolvedShell {
+                    shell: stored.shell,
+                    attributes: stored.attributes,
+                    affine,
+                });
+            }
             Some(Object::Instance(instance)) => {
                 if affine.is_some() {
                     // A chained instance would need a composed affine; the
@@ -158,29 +159,50 @@ fn resolve<'a>(scene: &Scene<'a>, id: u32) -> Result<(Shell<'a>, Option<[f32; 12
     Err(ShellError::NotShell)
 }
 
-/// Appends the shell of object `id` to `mesh`. `world` is applied after the
-/// instance affine. Triangles flip when `world` mirrors.
-pub(super) fn append_shell(
-    scene: &Scene<'_>,
+/// Resolves and appends the shell of object `id` to `mesh`, multiplying
+/// coordinates by `unit_scale` (millimetres per stored length unit), and
+/// returns its raw attribute bytes. `world` is applied after the instance
+/// affine. Triangles and normals flip when `world` mirrors.
+pub(super) fn append_shell_with_attrs<'a>(
+    tree: &SegmentTree<'a>,
     id: u32,
     world: Option<&[f32; 12]>,
+    unit_scale: f64,
+    limits: (usize, usize),
+    mesh: &mut MeshData,
+) -> Result<&'a [u8], ShellError> {
+    let ResolvedShell {
+        shell,
+        attributes,
+        affine,
+    } = resolve(tree, id)?;
+    append_shell_data(&shell, affine.as_ref(), world, unit_scale, limits, mesh)?;
+    Ok(attributes)
+}
+
+#[derive(Clone, Copy)]
+struct Placement<'a> {
+    affine: Option<&'a [f32; 12]>,
+    world: Option<&'a [f32; 12]>,
+    unit_scale: f64,
+}
+
+/// Appends transformed points, triangles, and optional normals to `mesh`,
+/// multiplying coordinates by `placement.unit_scale` (millimetres per stored
+/// length unit).
+fn append_decoded(
+    points: Vec<[f64; 3]>,
+    triangles: Vec<[u32; 3]>,
+    normals: Option<Vec<[f64; 3]>>,
+    placement: Placement<'_>,
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
-    let (shell, affine) = resolve(scene, id)?;
-    let strips = strips(&shell)?;
-    let points = vertices(&shell);
-    let mut triangles = Vec::new();
-    for strip in &strips {
-        strip_triangles(strip, &mut triangles);
-    }
-    if triangles
-        .iter()
-        .flatten()
-        .any(|&index| usize::try_from(index).map_or(true, |i| i >= points.len()))
-    {
-        return Err(ShellError::Index);
-    }
+    let Placement {
+        affine,
+        world,
+        unit_scale,
+    } = placement;
     let (max_positions, max_triangles) = limits;
     let positions_fit = mesh
         .positions
@@ -197,8 +219,9 @@ pub(super) fn append_shell(
     }
     let base = u32::try_from(mesh.positions.len()).map_err(|_| ShellError::TooLarge)?;
     let flip = world.is_some_and(|matrix| determinant(matrix) < 0.0);
+    let was_empty = mesh.positions.is_empty();
     for point in points {
-        let local = match &affine {
+        let local = match affine {
             Some(matrix) => apply(matrix, point),
             None => point,
         };
@@ -206,8 +229,25 @@ pub(super) fn append_shell(
             Some(matrix) => apply(matrix, local),
             None => local,
         };
-        mesh.positions
-            .push(placed.map(|v| v * MILLIMETRES_PER_METRE));
+        mesh.positions.push(placed.map(|v| v * unit_scale));
+    }
+    match (normals, mesh.dropped_normals_error) {
+        (Some(values), None) if was_empty || mesh.normals.is_some() => {
+            let target = mesh.normals.get_or_insert_with(Vec::new);
+            target.reserve(values.len());
+            for normal in values {
+                let local = match affine {
+                    Some(matrix) => transform_normal(matrix, normal, false),
+                    None => normal,
+                };
+                let placed = match world {
+                    Some(matrix) => transform_normal(matrix, local, flip),
+                    None => local,
+                };
+                target.push(placed);
+            }
+        }
+        _ => mesh.normals = None,
     }
     for [a, b, c] in triangles {
         let shifted = |index: u32| base.checked_add(index).ok_or(ShellError::TooLarge);
@@ -216,6 +256,66 @@ pub(super) fn append_shell(
             .push(if flip { [a, c, b] } else { [a, b, c] });
     }
     Ok(())
+}
+
+/// Appends a decoded `shell` record to `mesh`, multiplying coordinates by
+/// `unit_scale` (millimetres per stored length unit). `world` is applied after
+/// the instance `affine`. Triangles and normals flip when `world` mirrors.
+pub(super) fn append_shell_data(
+    shell: &Shell<'_>,
+    affine: Option<&[f32; 12]>,
+    world: Option<&[f32; 12]>,
+    unit_scale: f64,
+    limits: (usize, usize),
+    mesh: &mut MeshData,
+) -> Result<(), ShellError> {
+    let remaining_tris = limits
+        .1
+        .checked_sub(mesh.triangles.len())
+        .ok_or(ShellError::TooLarge)?;
+    let triangles = decode_faces(shell.vertex_count, shell.faces, remaining_tris)?;
+    let points = decode_points(shell.vertex_count, shell.points)?;
+    let (normals, dropped_normal) = match shell.normals {
+        Some(record) => match decode_normals(shell.vertex_count, record) {
+            Ok(values) => (Some(values), None),
+            Err(error) => (None, Some(error)),
+        },
+        None => (None, None),
+    };
+    append_decoded(
+        points,
+        triangles,
+        normals,
+        Placement {
+            affine,
+            world,
+            unit_scale,
+        },
+        limits,
+        mesh,
+    )?;
+    if let Some(error) = dropped_normal {
+        mesh.normals = None;
+        mesh.dropped_normal_shells += 1;
+        mesh.dropped_normals_error.get_or_insert(error);
+    }
+    Ok(())
+}
+
+/// Appends the shell of object `id` to `mesh`, multiplying coordinates by
+/// `unit_scale` (millimetres per stored length unit). `world` is applied after
+/// the instance affine. Triangles flip when `world` mirrors.
+#[cfg(test)]
+pub(super) fn append_shell(
+    tree: &SegmentTree<'_>,
+    id: u32,
+    world: Option<&[f32; 12]>,
+    unit_scale: f64,
+    limits: (usize, usize),
+    mesh: &mut MeshData,
+) -> Result<(), ShellError> {
+    let ResolvedShell { shell, affine, .. } = resolve(tree, id)?;
+    append_shell_data(&shell, affine.as_ref(), world, unit_scale, limits, mesh)
 }
 
 #[cfg(test)]

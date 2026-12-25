@@ -23,10 +23,11 @@ use cadmpeg_ir::pmi::{
     PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::container::ContainerScan;
+use crate::container::{ContainerScan, UnitHeapConflict};
 use crate::loss::CreoLossCode;
 
 use self::attributes::{Attribute, Value};
@@ -140,7 +141,10 @@ pub(super) fn transfer(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            crate::insert_unique(&mut owners, key, (element, name));
+            owners
+                .entry(key)
+                .and_modify(|held| *held = None)
+                .or_insert(Some((element, name)));
         }
         element_tables.push((name, elements));
     }
@@ -148,6 +152,7 @@ pub(super) fn transfer(
         .framing
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
+    let unit_conflict = scan.framing.unit_heap_conflict.as_ref();
     let dimension_targets = targets::dimension_targets(scan, &element_tables, ir, losses);
     let ownerless_dimensions = dimensions::transfer(
         ctx,
@@ -158,6 +163,7 @@ pub(super) fn transfer(
         },
         &dimensions::DimensionSource {
             length_scale_mm: scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+            length_unit_conflict: unit_conflict.map(UnitHeapConflict::disagreement),
             release_major: crate::container::banner_release_major(&scan.framing.data),
         },
         ir,
@@ -373,7 +379,12 @@ pub(super) fn transfer(
         losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
             "{emitted} geometric tolerance(s) retain unresolved modifiers and zone constraints."
         )));
-        if scale.is_none() {
+        if let Some(conflict) = unit_conflict {
+            losses.push(CreoLossCode::PmiLengthUnitAssumed.note(format!(
+                "Geometric-tolerance values use the stored scale while {}",
+                conflict.disagreement()
+            )));
+        } else if scale.is_none() {
             losses.push(
                 CreoLossCode::PmiLengthUnitAssumed
                     .note("Geometric-tolerance values use the default millimetre unit."),
@@ -444,7 +455,7 @@ fn give_up_neutral(
             .contained_in(cadmpeg_ir::ids::Identity::from(section))
             .digest_only(),
         cause,
-        super::give_up_error(cause, why),
+        cause.error(why),
     )
 }
 
@@ -531,6 +542,10 @@ fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
+/// The datum system of one tolerance segment, or that its tolerance names a
+/// datum that is not read.
+type SegmentDatums = (Option<PmiId>, Option<Unstated>);
+
 fn datum_system(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -538,26 +553,23 @@ fn datum_system(
     state: &mut DatumState,
     labels: &[Option<DatumLabel<'_>>; 3],
     key: &str,
-) -> Result<Option<PmiId>, CodecError> {
+) -> Result<SegmentDatums, CodecError> {
     let mut references = Vec::new();
     let mut offset = None;
+    let mut unstated = None;
     for (index, field) in labels.iter().enumerate() {
         let Some(field) = field else { continue };
         if field.text.is_empty() {
             continue;
         }
-        let Some(text) = std::str::from_utf8(field.text).ok() else {
+        let parts = std::str::from_utf8(field.text)
+            .ok()
+            .map(|text| text.split('-'))
+            .filter(|parts| parts.clone().all(|part| datum_part(part).is_some()));
+        let precedence = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
+        let (Some(parts), Some(precedence)) = (parts, precedence) else {
             state.unresolved += 1;
-            continue;
-        };
-        let parts = text.split('-');
-        let count = parts.clone().count();
-        if count == 0 || !parts.clone().all(|part| datum_part(part).is_some()) {
-            state.unresolved += 1;
-            continue;
-        }
-        let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
-            state.unresolved += 1;
+            unstated = Some(Unstated::Members);
             continue;
         };
         offset.get_or_insert(field.offset);
@@ -602,8 +614,8 @@ fn datum_system(
             });
         }
     }
-    let Some(offset) = offset else {
-        return Ok(None);
+    let (Some(offset), None) = (offset, unstated) else {
+        return Ok((None, unstated));
     };
     let id = PmiId::try_from(format!("creo:annotation:pmi#system:{key}"))
         .map_err(|_| CodecError::malformed("invalid Creo datum-system identity"))?;
@@ -627,7 +639,7 @@ fn datum_system(
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     });
-    Ok(Some(id))
+    Ok((Some(id), None))
 }
 
 fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
@@ -669,7 +681,7 @@ fn push_tolerance(
     annotations: &mut AnnotationBuilder,
     source: (&str, usize),
     definition: (GeometricToleranceKind, PmiMagnitude, bool),
-    datum_system: Option<PmiId>,
+    (datum_system, unstated): SegmentDatums,
     targets: Vec<PmiTarget>,
 ) -> Result<PmiId, CodecError> {
     let (key, offset) = source;
@@ -685,7 +697,7 @@ fn push_tolerance(
         Exactness::Derived,
     )?;
     ir.model.pmi.push(PmiAnnotation {
-        unstated: None,
+        unstated,
         id: id.clone(),
         name: None,
         visible: None,

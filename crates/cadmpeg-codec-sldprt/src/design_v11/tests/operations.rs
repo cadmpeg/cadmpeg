@@ -32,6 +32,8 @@ use crate::resolved_features::terminations::CombineSelection;
 
 mod class_operations;
 mod helix;
+mod sweep_paths;
+mod thread_ends;
 
 /// The operation that a record of `class` alone, with the dimensions
 /// `dimensions`, states beside operands that the loss names.
@@ -548,7 +550,11 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
     use cadmpeg_ir::design::ops::body::Retention;
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
-    for duplicate in [false, true] {
+    for (duplicate, mode) in [
+        (false, Some(BodyRetention::KeepSelected)),
+        (true, Some(BodyRetention::KeepSelected)),
+        (false, None),
+    ] {
         dressed(
             ("Feature", "moDeleteBody_c"),
             &[],
@@ -563,15 +569,26 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
                     feature_ref: record.into(),
                     local_body_ids: if duplicate { vec![3, 3] } else { vec![3, 4] },
                     body_state_ids: Vec::new(),
-                    mode: Some(BodyRetention::KeepSelected),
+                    mode,
                 });
                 vec![lane]
             },
-            |feature, _, _| {
+            |feature, _, typed| {
                 let Operation::DeleteBodies(delete) = &feature.definition.operation else {
                     panic!("expected body deletion")
                 };
-                assert_eq!(delete.retain, Some(Retention::KeepSelected));
+                let assumed = mode.is_none();
+                let retain = if assumed {
+                    Retention::DeleteSelected
+                } else {
+                    Retention::KeepSelected
+                };
+                assert_eq!(delete.retain, Some(retain));
+                let note = noted(
+                    &typed.operations,
+                    SldprtLossCode::DesignBodyRetentionAssumed,
+                );
+                assert_eq!(note.is_some(), assumed);
                 if duplicate {
                     assert!(matches!(&delete.bodies.picks, Picks::Unread));
                 } else {
@@ -585,6 +602,53 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
                         .all(|pick| matches!(&pick.target, PickTarget::Native { .. })
                             && pick.native.is_some()));
                 }
+            },
+        );
+    }
+}
+
+/// Two lanes of one body deletion store its mode each.
+#[test]
+fn a_body_deletion_keeps_the_mode_of_its_lanes() {
+    use crate::records::{BodyRetention, FeatureInputBodySelection};
+    use crate::test_support::hops::EdgeLane;
+    use cadmpeg_ir::design::ops::body::Retention;
+
+    let keep = BodyRetention::KeepSelected;
+    let delete = BodyRetention::DeleteSelected;
+    for (modes, retain) in [
+        ([keep, keep], Some(Retention::KeepSelected)),
+        ([delete, delete], Some(Retention::DeleteSelected)),
+        ([keep, delete], None),
+    ] {
+        dressed(
+            ("Feature", "moDeleteBody_c"),
+            &[],
+            |record| {
+                let lanes = modes.iter().map(|mode| {
+                    let mut lane = EdgeLane::new().lane();
+                    lane.body_selections.push(FeatureInputBodySelection {
+                        id: "bodies".into(),
+                        parent: "lane".into(),
+                        ordinal: 0,
+                        offset: 0,
+                        object_name_ref: "name".into(),
+                        feature_ref: record.into(),
+                        local_body_ids: vec![3, 4],
+                        body_state_ids: Vec::new(),
+                        mode: Some(*mode),
+                    });
+                    lane
+                });
+                lanes.collect()
+            },
+            |feature, _, typed| {
+                let Operation::DeleteBodies(deletion) = &feature.definition.operation else {
+                    panic!("expected body deletion")
+                };
+                assert_eq!(deletion.retain, retain);
+                let code = SldprtLossCode::DesignBodyRetentionAssumed;
+                assert!(noted(&typed.operations, code).is_none());
             },
         );
     }
@@ -1091,8 +1155,13 @@ fn an_expression_is_the_size_that_its_dimension_names() {
             let PatternLayout::Circular(layout) = &pattern.layout else {
                 panic!("expected a circular layout")
             };
-            let count = Some(Dimension::Parameter(id("D1")));
-            assert_eq!(layout.angular.spacing, Spacing::Fit { count });
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Span {
+                    count: Some(Dimension::Parameter(id("D1"))),
+                    span: Some(Dimension::Parameter(id("D3"))),
+                }
+            );
         },
     );
     bare(
@@ -1320,6 +1389,89 @@ fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
     assert!(
         matches!(picks.as_slice(), [pick] if pick.target == PickTarget::SketchEntity(selected))
     );
+}
+
+/// The path that the archive walk reads is a sketch. Its curves are the path
+/// where they make one chain.
+#[test]
+fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
+    use crate::design_read::sketches::SketchGeometryDefinition;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part">
+            <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+            <Feature Name="Sweep1" Type="Sweep" id="9"/>
+        </Keywords>"#,
+        &[("moProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7), ("moSweep_c", "Sweep1", 9)],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let sweep = crate::carchive::reader::WalkedSweep {
+        name: "Sweep1".to_owned(),
+        section: None,
+        path: Some(8),
+        options: None,
+        curve: crate::carchive::reader::WalkedSweepCurve::Unread,
+        chain: None,
+    };
+    exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+    // The sketch is a rectangle with a circle in it.
+    let sides = read.sketch_entities.iter().filter(|entity| {
+        matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Line { .. }
+        )
+    });
+    let sides = sides.map(|entity| entity.id().clone()).collect::<Vec<_>>();
+    assert_eq!(sides.len(), 4);
+    for chain in [true, false] {
+        let mut read = read.clone();
+        if chain {
+            read.sketch_entities
+                .retain(|entity| sides.contains(entity.id()));
+        }
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) =
+            super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Sweep1").definition.operation
+        else {
+            panic!("sweep")
+        };
+        // The rectangle is closed, so the sketch does not state the start of the path.
+        let assumed = SldprtLossCode::FeatureSweepPathOrientationAssumed;
+        assert_eq!(noted(&typed.operations, assumed).is_some(), chain);
+        if !chain {
+            assert!(is_unread(&sweep.path));
+            continue;
+        }
+        let Picks::Named(picks) = &sweep.path.picks else {
+            panic!("a named path")
+        };
+        assert_eq!(picks.as_slice().len(), sides.len());
+        assert!(picks.as_slice().iter().all(|pick| matches!(
+            &pick.target,
+            PickTarget::SketchEntity(entity) if sides.contains(entity)
+        )));
+
+        // A path that the scans of the lane settle leaves the closed sketch without a loss.
+        let settled = crate::design_read::SweepPath::Planar(vec![sides[0].clone()]);
+        read.sweep_paths
+            .insert(record_id(&native, "Sweep1"), settled);
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        objects.sweeps.insert(
+            record_id(&native, "Sweep1"),
+            SweepOperands {
+                path: Some(record_id(&native, "Sketch1")),
+                radius: None,
+            },
+        );
+        let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        assert!(noted(&typed.operations, assumed).is_none());
+    }
 }
 
 #[test]

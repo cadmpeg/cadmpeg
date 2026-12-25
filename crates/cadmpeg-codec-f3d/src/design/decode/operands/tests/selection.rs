@@ -154,24 +154,22 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
     legacy_bytes.extend_from_slice(&[0; 18]);
     indexed_header(&mut legacy_bytes, *b"256", 181);
 
-    let parse_legacy = |bytes: &[u8], owner| {
-        super::super::sketch_profiles::parse_sketch_profile_frame(
+    let parse_legacy = |bytes: &[u8]| {
+        parse_sketch_profile(
             bytes,
             "f3d:Design/BulkStream.dat",
             1,
             &legacy_header,
             std::slice::from_ref(&entity),
-            Some((owner, &std::cell::OnceCell::new())),
         )
     };
-    let legacy = parse_legacy(&legacy_bytes, 777).expect("legacy Sketch-profile operand");
+    let legacy = parse_legacy(&legacy_bytes).expect("legacy Sketch-profile operand");
     assert_eq!(legacy.entity_id, entity.entity_id);
     let selection = legacy.region_selection.expect("nested selected region");
     assert_eq!(selection.record_index, 102);
     assert_eq!(selection.regions[0].members[0].curve_primary_id.get(), 81);
-    assert!(parse_legacy(&legacy_bytes, 778).is_none());
     legacy_bytes[marker_payload] = 1;
-    assert!(parse_legacy(&legacy_bytes, 777).is_none());
+    assert!(parse_legacy(&legacy_bytes).is_none());
 
     bytes.truncate(tail_at);
     let mut omitted_ordinal_tail = vec![0; 89];
@@ -995,6 +993,7 @@ fn sketch_profile_region_selection_derives_companion_after_header_shaped_member(
 }
 
 mod counted_frames;
+mod short_members;
 
 /// A loop of curves `ids` followed by its exterior byte.
 fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
@@ -1440,8 +1439,12 @@ fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
         construction: None,
         fixed: None,
     };
-    assert!(!super::super::entity_selections::entity_selection_matches_curve(&point, &curve));
-    assert!(super::super::entity_selections::entity_selection_matches_curve(&pair, &curve));
+    let names_curve = |operand: &DesignEntitySelectionOperand| {
+        crate::design::sketch_curves::CurveName::of_selection("f3d:Design/BulkStream.dat", operand)
+            .is_some_and(|name| name.names(&curve))
+    };
+    assert!(!names_curve(&point));
+    assert!(names_curve(&pair));
 }
 
 #[test]
@@ -1560,15 +1563,22 @@ fn a_typed_reference_selection_reads_its_prefix_and_curve_identity() {
 }
 
 #[test]
-fn sketch_profile_region_member_accepts_kind_two_and_rejects_other_kinds() {
+fn sketch_profile_region_member_accepts_the_known_kinds_and_rejects_others() {
     let (bytes, selection_at, _, _) = region_selection_frame();
     let kind_at = selection_at + crate::layout::sketch_profile_region_selection_prefix::LEN + 4;
-    let mut kind_two = bytes.clone();
-    kind_two[kind_at..kind_at + 4].copy_from_slice(&2u32.to_le_bytes());
-    let parsed =
-        parse_sketch_profile_region_selection(&kind_two, 100, 0).expect("kind-2 region member");
-    assert_eq!(parsed.regions[0].members[0].kind, 2);
-    for invalid_kind in [0u32, 1, 4] {
+    for kind in [0u32, 2, 3] {
+        let mut stored = bytes.clone();
+        stored[kind_at..kind_at + 4].copy_from_slice(&kind.to_le_bytes());
+        let mut parsed =
+            parse_sketch_profile_region_selection(&stored, 100, 0).expect("region member");
+        assert_eq!(parsed.regions[0].members[0].kind, kind);
+        parsed.regions[0].members[0].kind = 3;
+        assert_eq!(
+            Some(parsed),
+            parse_sketch_profile_region_selection(&bytes, 100, 0)
+        );
+    }
+    for invalid_kind in [1u32, 4] {
         let mut invalid = bytes.clone();
         invalid[kind_at..kind_at + 4].copy_from_slice(&invalid_kind.to_le_bytes());
         assert_eq!(

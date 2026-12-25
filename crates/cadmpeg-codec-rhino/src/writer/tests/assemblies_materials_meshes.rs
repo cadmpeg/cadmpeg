@@ -485,6 +485,49 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
 }
 
 #[test]
+fn an_occurrence_placed_after_the_rollback_is_not_written() {
+    for built in [false, true] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        clear_face_names(&mut ir);
+        let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+        let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+        let mut part = empty_definition(part_id.clone(), "Part");
+        part.bodies = vec![ir.geometry.bodies[0].id.clone()];
+        let placed = ["first", "second"]
+            .map(|key| OccurrenceId::mint(format!("cadir:model:occurrence#{key}")).expect("id"));
+        let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+        root.occurrences = placed.to_vec();
+        ir.model.product_definitions = vec![part, root];
+        ir.model.occurrences = placed
+            .iter()
+            .map(|id| Occurrence::new(id.clone(), part_id.clone(), None))
+            .collect();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &placed[1], built);
+        ir.finalize();
+        let plan = RhinoCodec
+            .plan(
+                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                    RhinoArchiveVersion::V8.descriptor().id.as_str(),
+                )),
+            )
+            .expect("plan");
+        let omitted = plan
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(placed[1].as_str()));
+        assert_eq!(omitted, !built);
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).expect("write 3DM");
+        let decoded = RhinoCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode written 3DM");
+        let bodies = decoded.ir().geometry.bodies.len();
+        assert_eq!(bodies, 1 + usize::from(built));
+    }
+}
+
+#[test]
 fn materials_pbr_face_channels_and_face_colors_round_trip() {
     let mut base = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     clear_face_names(&mut base);

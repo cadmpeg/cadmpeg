@@ -106,6 +106,38 @@ fn schema_44_tag_lists_every_source_of_its_pairs() {
 }
 
 #[test]
+fn a_tag_that_the_history_section_name_wraps_has_the_form_of_its_own_name() {
+    let wrapped = |mut record: Record| {
+        let chain = record
+            .name
+            .split('-')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (leaf, classes) = chain.split_last().expect("name chain");
+        let mut tokens: Vec<_> = classes
+            .iter()
+            .map(|class| Token::SubIdent(class.clone().into()))
+            .collect();
+        tokens.push(Token::Ident(leaf.clone().into()));
+        tokens.extend(record.tokens.iter().cloned());
+        record.name = "End-of-ASM-History-Section".into();
+        record.tokens = tokens.into();
+        record
+    };
+    let values = [38, 1, 24, -1, 3, 0, 1];
+    assert_eq!(
+        naming_tag(&wrapped(custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60, -1]))),
+        Some((44, vec![60]))
+    );
+    assert_eq!(
+        naming_tag(&wrapped(tagged(FAMILY_TAG, &longs(&values)))),
+        Some((38, vec![24]))
+    );
+    let other = "NMx_Matched_Entity-NamingMatching-attrib";
+    assert_eq!(naming_tag(&wrapped(tagged(other, &longs(&values)))), None);
+}
+
+#[test]
 fn schema_44_tag_refuses_other_families_and_forms() {
     let body = [1, 44, 1, 60, -1];
     for family in [
@@ -279,6 +311,46 @@ fn the_state_index_gives_the_oldest_state_of_each_source_in_both_reference_width
         // The fixture reads as a schema-44 carrier, and the tag of source 5 stores 38.
         assert_eq!(index.schema_mismatch, BTreeSet::from([5]));
     }
+}
+
+#[test]
+fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() {
+    let width = RefWidth::Eight;
+    let bytes = carrier(width, Break::default());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+    let Framing::Framed(framed) = frame_chain(&ctx, &bytes, width).expect("frame") else {
+        panic!("the chain frames");
+    };
+    let Prepared::Ready(chain) = prepare(&ctx, &framed, &bytes, width, None).expect("prepare")
+    else {
+        panic!("the chain closes");
+    };
+    let Reading::Read(index) = index_chain(&chain, 44, MAX_STATE_SCAN_WORK) else {
+        panic!("the chain reads");
+    };
+    let closed = Closed::new(*chain, index, None);
+    let visited = |oldest| {
+        let mut states = Vec::new();
+        let walked = closed.walk_back_to(oldest, |state| {
+            states.push((state.ordinal, state.view.state_id));
+            Ok(())
+        });
+        assert_eq!(walked.expect("walk"), Walked::All);
+        states
+    };
+    assert_eq!(visited(0), [(2, 13), (1, 12), (0, 11)]);
+    assert_eq!(visited(1), [(2, 13), (1, 12)]);
+
+    let mut seen = 0;
+    let walked = closed.walk_back_to(0, |_| {
+        seen += 1;
+        Err(Cut::Bounded)
+    });
+    assert_eq!((walked.expect("walk"), seen), (Walked::Bounded, 1));
+    let refused = closed.walk_back_to(0, |_| Err(CodecError::malformed("a state").into()));
+    assert!(matches!(refused, Err(CodecError::Malformed(_))));
 }
 
 /// The fixture of [`carrier`] where the tag of source 6 leaves the middle

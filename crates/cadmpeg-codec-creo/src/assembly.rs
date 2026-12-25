@@ -6,7 +6,37 @@
 //! source order; the first row the grammar does not admit ends the table and
 //! is recorded as its stop.
 
+pub(crate) mod features;
+
 use cadmpeg_core::decode::View;
+
+use features::ComponentFeatures;
+
+/// The component records of an assembly file.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Components {
+    /// The `members` table of a `NeuAsmSld` section.
+    Table(MemberTable),
+    /// The component features of a legacy ASCII file.
+    Features(ComponentFeatures),
+}
+
+impl Components {
+    /// The components that read, in source order.
+    pub(crate) fn members(&self) -> &[Member] {
+        match self {
+            Self::Table(table) => &table.members,
+            Self::Features(features) => &features.members,
+        }
+    }
+
+    pub(crate) fn table(&self) -> Option<&MemberTable> {
+        match self {
+            Self::Table(table) => Some(table),
+            Self::Features(_) => None,
+        }
+    }
+}
 
 /// Named field that opens the component table.
 const MEMBERS_FIELD: &[u8] = b"\xe0\x00members\0";
@@ -62,8 +92,14 @@ pub(crate) struct Member {
     pub(crate) name: String,
     pub(crate) family_name: String,
     /// `e1`, `e2`, `e3`, then `origin`: the child x, y, and z axes and its
-    /// origin in assembly coordinates.
-    pub(crate) frame: [f64; 12],
+    /// origin in assembly coordinates. `None` where the file states that the
+    /// component is not placed.
+    pub(crate) frame: Option<[f64; 12]>,
+    /// Whether the file suppresses the component, where it states so.
+    pub(crate) suppressed: Option<bool>,
+    /// Family-table configuration of the referenced model that the assembly
+    /// states for this member.
+    pub(crate) config_name: Option<String>,
 }
 
 /// The `type` field of a component row.
@@ -107,6 +143,48 @@ impl MemberTable {
     }
 }
 
+/// Attribute owner type stored by component-owned `ConfigName` rows in saved
+/// assemblies; its general meaning is open item AS-06.
+const COMPONENT_ATTRIBUTE_REF_TYPE: u32 = 0x027b;
+
+/// Family-table configuration names from the `attributes` object array of a
+/// `NeuAsmSld` section, keyed by the member identifier in `ref_id` when
+/// `ref_type` names a component.
+fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
+    use cadmpeg_core::bytes::find_from;
+    const MARKER: &[u8] = b"\xe3ConfigName\0\xe2\x33";
+    let mut names = std::collections::BTreeMap::new();
+    let mut from = 0usize;
+    while let Some(at) = find_from(payload, MARKER, from) {
+        let start = at + MARKER.len();
+        let Some(length) = payload
+            .get(start..)
+            .and_then(|rest| rest.iter().position(|&byte| byte == 0))
+        else {
+            break;
+        };
+        let value = &payload[start..start + length];
+        let after = start + length + 1;
+        let Some((id, after_id)) = crate::psb::complete_compact_int(payload, after) else {
+            from = at + 1;
+            continue;
+        };
+        let Some((ref_type, end)) = crate::psb::complete_compact_int(payload, after_id) else {
+            from = after_id.max(at + 1);
+            continue;
+        };
+        if ref_type == COMPONENT_ATTRIBUTE_REF_TYPE {
+            if let Ok(text) = std::str::from_utf8(value) {
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    names.insert(id, text.to_owned());
+                }
+            }
+        }
+        from = end.max(at + 1);
+    }
+    names
+}
+
 /// Read the unique `members` table in `payload`.
 ///
 /// `None` means `payload` holds no `members` field, more than one, or an
@@ -120,6 +198,7 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     expect(&mut view, &[0xf7])?;
     let element = complete_compact(&mut view)?;
     expect(&mut view, &[0xfb, 0xe3])?;
+    let configs = config_names(payload);
     let mut table = MemberTable {
         offset: start,
         declared,
@@ -132,10 +211,12 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     let mut row_start = view.position();
     let mut terminator = match schema_row(&mut view, element) {
         Ok((member, terminator)) => {
-            table.members.push(Member {
+            let mut member = Member {
                 offset: row_start,
                 ..member
-            });
+            };
+            member.config_name = configs.get(&member.id).cloned();
+            table.members.push(member);
             terminator
         }
         Err(fault) => {
@@ -156,10 +237,12 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
         row_start = view.position();
         match positional_row(&mut view, element) {
             Ok((member, next)) => {
-                table.members.push(Member {
+                let mut member = Member {
                     offset: row_start,
                     ..member
-                });
+                };
+                member.config_name = configs.get(&member.id).cloned();
+                table.members.push(member);
                 terminator = next;
             }
             Err(fault) => {
@@ -310,7 +393,9 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
             kind,
             name: child,
             family_name,
-            frame,
+            frame: Some(frame),
+            suppressed: None,
+            config_name: None,
         },
         terminator,
     ))
@@ -336,7 +421,9 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
             kind,
             name: child,
             family_name,
-            frame,
+            frame: Some(frame),
+            suppressed: None,
+            config_name: None,
         },
         terminator,
     ))

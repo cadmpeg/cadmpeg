@@ -7,13 +7,13 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::brep::attrib::NativeIdentity;
-use crate::design_v11::ops::axis_of_surface;
 
 #[cfg(test)]
 mod tests;
@@ -221,8 +221,8 @@ pub(super) fn unstated_axis(
         let Some(lines) = members
             .iter()
             .map(|face| {
-                let (point, axis) = axis_of_surface(groups.surface_of.get(face)?)?;
-                Some((point, *axis.as_raw()))
+                let (point, axis) = groups.surface_of.get(face)?.revolution_axis()?;
+                Some((point.get(), *axis.as_raw()))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -297,20 +297,11 @@ fn turn_sense(
 /// around that line: the axis point of a cylinder, cone or torus whose axis
 /// is parallel to the direction, or the centre of a sphere.
 fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3> {
-    let parallel = |axis: Vector3| axis.cross(direction).norm() < EPS_PARALLEL_SINE;
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            parallel(*cylinder.frame().axis().as_raw()).then(|| cylinder.origin().get())
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            parallel(*cone.frame().axis().as_raw()).then(|| cone.origin().get())
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            parallel(*torus.frame().axis().as_raw()).then(|| torus.center().get())
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => Some(sphere.center().get()),
-        _ => None,
+    if let SolvedSurfaceGeometry::Sphere(sphere) = surface {
+        return Some(sphere.center().get());
     }
+    let (point, axis) = surface.revolution_axis()?;
+    (axis.as_raw().cross(direction).norm() < EPS_PARALLEL_SINE).then(|| point.get())
 }
 
 /// The centre of the circle that `points`, seen along the unit `direction`,
@@ -325,13 +316,13 @@ fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Optio
     };
     let u = first.cross(direction).unit()?;
     let v = direction.cross(u);
-    let mut planar: Vec<(f64, f64)> = Vec::new();
+    let mut planar: Vec<Point2> = Vec::new();
     for point in points {
         let offset = point.vector_from(origin);
-        let at = (offset.dot(u), offset.dot(v));
+        let at = Point2::new(offset.dot(u), offset.dot(v));
         if planar
             .iter()
-            .all(|seen| (seen.0 - at.0).hypot(seen.1 - at.1) > LINEAR_RESOLUTION_MM)
+            .all(|seen| (seen.u - at.u).hypot(seen.v - at.v) > LINEAR_RESOLUTION_MM)
         {
             planar.push(at);
         }
@@ -339,51 +330,16 @@ fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Optio
     if planar.len() < 3 {
         return None;
     }
-    let (centre_u, centre_v, radius) = fit_circle(&planar)?;
+    let (centre, radius) = circle::fitted(&planar)?;
+    let centre = centre.get();
     if radius <= LINEAR_RESOLUTION_MM
-        || planar.iter().any(|(a, b)| {
-            ((a - centre_u).hypot(b - centre_v) - radius).abs() > LINEAR_RESOLUTION_MM
+        || planar.iter().any(|at| {
+            ((at.u - centre.u).hypot(at.v - centre.v) - radius).abs() > LINEAR_RESOLUTION_MM
         })
     {
         return None;
     }
-    Some(origin.translated(u, centre_u).translated(v, centre_v))
-}
-
-/// The least-squares circle `(u, v, radius)` through the planar points: the
-/// solution of `2 u x + 2 v y + c = x² + y²` with `radius² = c + u² + v²`.
-fn fit_circle(points: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
-    let mut normal = [[0.0; 3]; 3];
-    let mut right = [0.0; 3];
-    for &(x, y) in points {
-        let row = [2.0 * x, 2.0 * y, 1.0];
-        let value = x * x + y * y;
-        for i in 0..3 {
-            for j in 0..3 {
-                normal[i][j] += row[i] * row[j];
-            }
-            right[i] += row[i] * value;
-        }
-    }
-    let det = |m: [[f64; 3]; 3]| {
-        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-    };
-    let whole = det(normal);
-    if !whole.is_finite() || whole.abs() <= f64::MIN_POSITIVE {
-        return None;
-    }
-    let solve = |column: usize| {
-        let mut m = normal;
-        for (row, value) in m.iter_mut().zip(right) {
-            row[column] = value;
-        }
-        det(m) / whole
-    };
-    let (u, v, c) = (solve(0), solve(1), solve(2));
-    let squared = c + u * u + v * v;
-    (squared.is_finite() && squared > 0.0).then(|| (u, v, squared.sqrt()))
+    Some(origin.translated(u, centre.u).translated(v, centre.v))
 }
 
 /// The list of the seed face of a copy whose stored list `values` starts

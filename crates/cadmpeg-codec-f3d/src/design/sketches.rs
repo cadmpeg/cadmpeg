@@ -11,6 +11,9 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::regions::ArrangedEntity;
+use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
+use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
+use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -52,6 +55,24 @@ impl SketchFrame {
         let [normal, u_axis] = [frame.normal.unit_nonzero()?, frame.u_axis.unit_nonzero()?];
         (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
+
+    /// The `v` axis, at the length that the two stated axes give it.
+    fn v_axis(&self) -> Vector3 {
+        self.normal.cross(self.u_axis.get())
+    }
+
+    /// The sketch coordinates of the projection of `point` onto the plane.
+    pub(crate) fn project(&self, point: Point3) -> Point2 {
+        let offset = point.vector_from(self.origin.get());
+        Point2::new(offset.dot(self.u_axis.get()), offset.dot(self.v_axis()))
+    }
+
+    /// The model-space point at the sketch coordinates `point`.
+    pub(crate) fn place(&self, point: Point2) -> Point3 {
+        self.origin
+            .translated(self.u_axis.get(), point.u)
+            .translated(self.v_axis(), point.v)
+    }
 }
 
 /// A planar sketch.
@@ -84,6 +105,21 @@ pub(crate) enum SketchGeometry {
 }
 
 impl SketchGeometry {
+    /// The line between the two ends of a line.
+    pub(crate) fn straight(&self) -> Option<Straight> {
+        match self.point_or_line()? {
+            Shape::Line(line) => Some(line),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn point_or_line(&self) -> Option<Shape> {
+        match self.curve()? {
+            curve @ (PlanarCurve::Point(_) | PlanarCurve::Line { .. }) => Shape::of_planar(curve),
+            _ => None,
+        }
+    }
+
     pub(crate) fn curve(&self) -> Option<&PlanarCurve> {
         match self {
             Self::Curve(curve) => Some(curve),
@@ -118,6 +154,30 @@ impl SketchGeometry {
             start,
             end,
         }))
+    }
+}
+
+/// Whether `curve` is an arc that runs clockwise: its record states it about
+/// the normal opposite to that of the sketch.
+pub(crate) fn runs_clockwise(curve: &PlanarCurve) -> bool {
+    matches!(curve, PlanarCurve::Arc { start, end, .. } if end.get() < start.get())
+}
+
+/// `curve` in the neutral model, where every arc runs counterclockwise.
+pub(crate) fn neutral_curve(curve: &PlanarCurve) -> Cow<'_, PlanarCurve> {
+    match curve {
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } if runs_clockwise(curve) => Cow::Owned(PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *end,
+            end: *start,
+        }),
+        _ => Cow::Borrowed(curve),
     }
 }
 
@@ -163,7 +223,7 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction,
-            curve: entity.geometry.curve().map(Cow::Borrowed),
+            curve: entity.geometry.curve().map(neutral_curve),
         }
     }
 }
@@ -177,24 +237,6 @@ pub(crate) struct SketchConstraint {
     /// Whether a dimension drives the sketch, where its records say so.
     pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
-}
-
-/// A point of a sketch: an entity, or a point of one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum SketchLocus {
-    Entity(SketchEntityId),
-    Start(SketchEntityId),
-    End(SketchEntityId),
-    Center(SketchEntityId),
-}
-
-impl SketchLocus {
-    /// The entity that the point lies on.
-    pub(crate) fn entity(&self) -> &SketchEntityId {
-        match self {
-            Self::Entity(id) | Self::Start(id) | Self::End(id) | Self::Center(id) => id,
-        }
-    }
 }
 
 /// An axis of the plane of a sketch.
@@ -360,6 +402,19 @@ pub(crate) struct SketchNativeOperand {
     pub(crate) field: Option<NativeOperandField>,
     pub(crate) object_index: Option<u32>,
     pub(crate) native_ref: Option<String>,
+}
+
+impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
+    fn from(operand: &'a SketchNativeOperand) -> Self {
+        let field = operand.field.as_ref();
+        Self {
+            kind: &operand.native_kind,
+            field: field.map(|field| &field.name),
+            role: field.and_then(|field| field.role),
+            index: operand.object_index,
+            record: operand.native_ref.as_deref(),
+        }
+    }
 }
 
 /// A relation or a dimension, of its operands.
@@ -686,15 +741,50 @@ pub(crate) enum SpatialSketchGeometry {
         start_angle: Angle,
         end_angle: Angle,
     },
+    /// The point at the parameter `t` is `center + major cos t
+    /// reference_direction + minor sin t (normal x reference_direction)`.
+    Ellipse {
+        center: FinitePoint3,
+        normal: UnitVector3,
+        reference_direction: UnitVector3,
+        radii: OrderedMajorRadius,
+        /// The start and end parameters of an elliptical arc. `None` is the
+        /// full ellipse.
+        range: Option<[Angle; 2]>,
+    },
     Nurbs {
         curve: NurbsCurve,
     },
     NurbsSurface {
         surface: BsplineSurface,
     },
+    /// A curve that has no solved geometry. `kind` names its source form.
+    Native {
+        kind: &'static str,
+    },
 }
 
 impl SpatialSketchGeometry {
+    /// The line between the two ends of a line.
+    pub(crate) fn straight(&self) -> Option<Straight> {
+        match self.point_or_line()? {
+            Shape::Line(line) => Some(line),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn point_or_line(&self) -> Option<Shape> {
+        let at = |point: &FinitePoint3| {
+            let point = point.get();
+            Vector3::new(point.x, point.y, point.z)
+        };
+        match self {
+            Self::Point { position } => Some(Shape::Point(at(position))),
+            Self::Line { start, end } => Straight::segment(at(start), at(end)).map(Shape::Line),
+            _ => None,
+        }
+    }
+
     pub(crate) fn point(position: Point3) -> Option<Self> {
         Some(Self::Point {
             position: FinitePoint3::new(position)?,
@@ -757,6 +847,40 @@ impl SpatialSketchGeometry {
             start_angle,
             end_angle,
         })
+    }
+
+    /// The ellipse about `center` of the perpendicular major and minor axes,
+    /// or its arc over `range`.
+    pub(crate) fn ellipse(
+        center: Point3,
+        [major, minor]: [Vector3; 2],
+        [major_radius, minor_radius]: [PositiveLength; 2],
+        range: Option<[Angle; 2]>,
+    ) -> Option<Self> {
+        let normal =
+            FiniteVector3::new(major.cross(minor)).and_then(UnitVector3::normalized_nonzero)?;
+        let reference_direction = UnitVector3::new(major)?;
+        let dot = normal.as_raw().dot(*reference_direction.as_raw());
+        (dot.abs() <= EPS_FRAME_ORTHOGONALITY).then_some(Self::Ellipse {
+            center: FinitePoint3::new(center)?,
+            normal,
+            reference_direction,
+            radii: OrderedMajorRadius::new(major_radius, minor_radius)?,
+            range,
+        })
+    }
+
+    /// Whether the entity is a curve: it is no point and no surface.
+    pub(crate) fn is_curve(&self) -> bool {
+        matches!(
+            self,
+            Self::Line { .. }
+                | Self::Circle { .. }
+                | Self::Arc { .. }
+                | Self::Ellipse { .. }
+                | Self::Nurbs { .. }
+                | Self::Native { .. }
+        )
     }
 
     /// The NURBS curve of a degree of at least one and of positive weights.
@@ -981,4 +1105,24 @@ pub(crate) fn text_admits(text: &SketchText) -> bool {
     NonBlankString::new(text.text.clone()).is_some()
         && NonBlankString::new(text.font_family.clone()).is_some()
         && matches!(text.font_weight, 400 | 500 | 750)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SketchFrame;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    #[test]
+    fn a_placed_point_projects_to_its_sketch_coordinates() {
+        let frame = SketchFrame::new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap();
+        let placed = frame.place(Point2::new(4.0, 5.0));
+        assert_eq!(placed, Point3::new(-4.0, 6.0, 3.0));
+        let above = placed.translated(Vector3::new(0.0, 0.0, 1.0), 7.0);
+        assert_eq!(frame.project(above), Point2::new(4.0, 5.0));
+    }
 }

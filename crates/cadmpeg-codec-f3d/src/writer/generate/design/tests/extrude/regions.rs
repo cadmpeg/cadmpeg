@@ -83,21 +83,7 @@ fn entities(names: &[&str]) -> Vec<PickTarget> {
 
 fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Ordered> {
     Picks::Named(
-        Members::new(
-            targets
-                .into_iter()
-                .map(|target| Picked {
-                    target,
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                })
-                .collect(),
-        )
-        .expect("distinct picks"),
+        Members::new(targets.into_iter().map(Picked::new).collect()).expect("distinct picks"),
     )
 }
 
@@ -336,7 +322,7 @@ fn ellipse(center: (f64, f64)) -> PlanarCurve {
 
 #[test]
 fn a_picked_region_is_written_whatever_curve_its_sketch_does_not_write() {
-    const UNREAD: &str = "the sketch holds a curve that is not a line, arc, circle, or ellipse";
+    const UNREAD: &str = "the sketch holds a curve whose crossings are not read";
     let whole = [PickTarget::Sketch(sketch_id("profile"))];
     // An unread curve beside the square and inside it.
     for center in [(3.0 * SIDE, 0.0), (SIDE / 2.0, SIDE / 2.0)] {

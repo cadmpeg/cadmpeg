@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{DesignSketchPlacement, DesignSketchPlacementWire, SKETCH_PLACEMENT_CLONE_COUNT};
+use crate::records::identity::DesignEntityId;
 use cadmpeg_core::serde_erase::json;
 
 fn placement(member: bool) -> DesignSketchPlacement {
@@ -123,4 +124,23 @@ fn sketch_placement_display_name_wire_validates_non_blank_non_control_bounds() {
         invalid["display_name"] = cadmpeg_core::json!(bad);
         assert!(json::from_value::<DesignSketchPlacement>(invalid).is_err());
     }
+}
+
+#[test]
+fn a_repeated_sketch_has_no_sole_placement() {
+    let at = |stream: &str, prefix: &str| DesignSketchPlacement {
+        id: format!("f3d:{stream}:placement#1"),
+        entity_id: DesignEntityId::from_parts(prefix, 42),
+        ..placement(false)
+    };
+    let placements = [at("A", "0"), at("A", "1"), at("B", "0")];
+    let entity = DesignEntityId::from_parts("0", 42);
+    let of_sketch = |placements| {
+        DesignSketchPlacement::sole_of_sketch(placements, "f3d:A", &entity)
+            .map(|placement| placement.id.as_str())
+    };
+    assert_eq!(of_sketch(&placements), Some("f3d:A:placement#1"));
+    assert!(DesignSketchPlacement::sole_of_suffix(&placements, "f3d:A", 42).is_none());
+    assert!(DesignSketchPlacement::sole_of_suffix(&placements, "f3d:B", 42).is_some());
+    assert_eq!(of_sketch(&[at("A", "0"), at("A", "0")]), None);
 }

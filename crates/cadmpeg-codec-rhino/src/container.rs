@@ -256,9 +256,8 @@ pub(crate) fn commit_given_up(
     data: &[u8],
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-    given_up: Vec<GivenUpPart>,
+    mut given_up: Vec<GivenUpPart>,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::with_capacity(given_up.len());
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -287,7 +286,7 @@ pub(crate) fn commit_given_up(
             cover(kept.stream(), kept.offset(), kept.end_offset(), true);
         }
     }
-    for mut part in given_up {
+    for part in &mut given_up {
         let record = part.retained();
         let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
         let covered = cover(record.stream(), start, end, false);
@@ -313,9 +312,8 @@ pub(crate) fn commit_given_up(
         if part.retained().data().is_some() {
             cover(part.retained().stream(), start, end, true);
         }
-        losses.push(part.commit(ctx, ir, fidelity)?);
     }
-    Ok(losses)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity)
 }
 
 /// Gives up the framed object record at `source_order`, spanning `range`,
@@ -1586,25 +1584,8 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
             attributes,
         });
     }
-    let mut notes = Vec::new();
-    push_container_note(
-        &mut notes,
-        format_args!("archive version {}", scan.archive.value()),
-    );
-    for warning in scan.warnings.messages() {
-        push_container_note(&mut notes, format_args!("{warning}"));
-    }
-    for diagnostic in scan.definitions.diagnostics() {
-        push_container_note(
-            &mut notes,
-            format_args!("{}", diagnostic.diagnostic.message),
-        );
-    }
     let matched = dialect_match(scan);
-    let mut losses = Vec::new();
-    if let Some(loss) = crate::dialect::admission_loss(&matched) {
-        losses.push(loss);
-    }
+    let ScanFindings { losses, notes } = scan_findings(scan, &matched);
     ContainerSummary::classified(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::ThreeDmChunks,
@@ -1622,6 +1603,45 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
 pub(crate) fn dialect_match(scan: &Scan<'_>) -> DialectMatch {
     scan.archive
         .classify(scan.metadata.properties.writer_version)
+}
+
+/// What the container scan states of the file before any record is decoded.
+struct ScanFindings {
+    losses: Vec<LossNote>,
+    notes: Vec<String>,
+}
+
+/// The findings that inspection and a container-only decode both report.
+fn scan_findings(scan: &Scan<'_>, matched: &DialectMatch) -> ScanFindings {
+    let mut notes = Vec::new();
+    push_container_note(
+        &mut notes,
+        format_args!("archive version {}", scan.archive.value()),
+    );
+    let mut losses = Vec::new();
+    for warning in scan.warnings.messages() {
+        push_container_note(&mut notes, format_args!("{warning}"));
+    }
+    losses.extend(warning_losses(scan));
+    for diagnostic in scan.definitions.diagnostics() {
+        push_container_note(
+            &mut notes,
+            format_args!("{}", diagnostic.diagnostic.message),
+        );
+        losses.push(diagnostic.to_loss());
+    }
+    losses.extend(crate::dialect::admission_loss(matched));
+    ScanFindings { losses, notes }
+}
+
+/// The losses of the irregularities that the container scan passed over.
+pub(crate) fn warning_losses<'s>(scan: &'s Scan<'_>) -> impl Iterator<Item = LossNote> + 's {
+    scan.warnings.iter().map(|diagnostic| {
+        diagnostic
+            .code
+            .unwrap_or(crate::loss::RhinoLossCode::ContainerScanDiagnostic)
+            .note(&diagnostic.message)
+    })
 }
 
 /// Path-specific source attributes supplied to the single metadata builder.
@@ -1695,36 +1715,8 @@ fn chunked_source_attributes(
 
 /// Build an empty current-version IR and a container-only report.
 pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecError> {
-    let mut notes = Vec::new();
-    push_container_note(
-        &mut notes,
-        format_args!("archive version {}", scan.archive.value()),
-    );
-    for warning in scan.warnings.messages() {
-        push_container_note(&mut notes, format_args!("{warning}"));
-    }
-    for diagnostic in scan.definitions.diagnostics() {
-        push_container_note(
-            &mut notes,
-            format_args!("{}", diagnostic.diagnostic.message),
-        );
-    }
-    let mut losses = Vec::new();
-    for diagnostic in &scan.warnings {
-        losses.push(
-            diagnostic
-                .code
-                .unwrap_or(crate::loss::RhinoLossCode::ContainerScanDiagnostic)
-                .note(&diagnostic.message),
-        );
-    }
-    for diagnostic in scan.definitions.diagnostics() {
-        losses.push(diagnostic.to_loss());
-    }
     let primary = dialect_match(scan);
-    if let Some(loss) = crate::dialect::admission_loss(&primary) {
-        losses.push(loss);
-    }
+    let ScanFindings { losses, notes } = scan_findings(scan, &primary);
     let ir = CadIr::decoded(source_meta(primary, SourceMetaDetail::ContainerOnly(scan))?);
     Ok(Decoded {
         ir,

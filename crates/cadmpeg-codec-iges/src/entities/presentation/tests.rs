@@ -5,6 +5,7 @@ use crate::test_support::{
     assert_lossless, code_count, code_has_text, decode, directory_target, iges_arena, record_where,
     reports_text, source_tag,
 };
+use cadmpeg_test_support::appearance::shown_color;
 use std::collections::BTreeMap;
 
 use crate::global::GlobalTable;
@@ -393,8 +394,8 @@ fn decode_applies_standard_body_color_and_face_color_override() {
         .find(|body| body.id.as_str() == "iges:model:body#D11")
         .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
     assert_eq!(
-        body.color,
-        Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color"))
+        shown_color(result.ir(), &body.id),
+        cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0)
     );
     assert_eq!(body.visible, Some(true));
     let face = result
@@ -405,8 +406,8 @@ fn decode_applies_standard_body_color_and_face_color_override() {
         .find(|face| face.id.as_str() == "iges:model:face#D11:D9")
         .unwrap();
     assert_eq!(
-        face.color,
-        Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0).expect("valid color"))
+        shown_color(result.ir(), &face.id),
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
     );
     assert!(result
         .ir()
@@ -806,6 +807,29 @@ fn decode_reports_conflicting_body_name_properties() {
             .len(),
         2
     );
+}
+
+/// IGES 4.0 admits every ASCII character in a string.
+#[test]
+fn a_v4_body_name_keeps_its_control_character() {
+    let square = "106,1,5,0,0,0,1,0,1,1,0,1,0,0;";
+    let entities = [
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(106, 63, "MODEL", "00010000", square),
+        OwnedTestEntity::new(106, 63, "PCURVE", "00010500", square),
+        OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,1,5,3,3;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,7,0,1,11;"),
+        OwnedTestEntity::new(406, 15, "NAME", "00010000", "406,1,3HA\tB;"),
+    ];
+    let decoded = decode(owned_test_file_with_global(&entities, GLOBAL_V4));
+    let names: Vec<_> = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|body| body.name.as_deref())
+        .collect();
+    assert_eq!(names, ["A\tB"]);
 }
 
 #[test]

@@ -570,7 +570,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "0.1[mm]"
+                "text": "0.00393700787401575[in]"
               }
             }
           },
@@ -588,12 +588,6 @@
           "native_options": {},
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 0.1
@@ -632,12 +626,6 @@
           "native_options": {},
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.0
@@ -676,12 +664,6 @@
           "native_options": {},
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 0.5
@@ -720,12 +702,6 @@
           "native_options": {},
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 0.5
@@ -764,12 +740,6 @@
           "native_options": {},
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 0.5
@@ -783,7 +753,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "1[mm]"
+                "text": "0.0393700787401575[in]"
               }
             }
           },
@@ -801,12 +771,6 @@
           "native_options": {},
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.0
@@ -820,7 +784,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "1.5[mm]"
+                "text": "0.0590551181102362[in]"
               }
             }
           },
@@ -910,12 +874,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.5
@@ -4336,6 +4294,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -4714,7 +4673,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -4726,7 +4685,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -5513,7 +5472,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3063f3a773437121e00e5393d0d43121764c1110da4bc36a3f7417fddd93855f",
+    "content_digest": "3b49dc9bbe1bf093fd47f0e5acc4a7bc7a35f05812b96d778d787b727064acc8",
     "decode_digest": "2c59fb42c87dfd04875a8ad95fa7a20d0594d308525482bbba21893a894b7d2e",
     "file_digests": {},
     "retained_records": {},

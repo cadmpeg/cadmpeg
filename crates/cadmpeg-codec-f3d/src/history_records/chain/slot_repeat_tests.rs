@@ -18,12 +18,24 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             return Ok(());
         }
         if rows.is_empty() && !family.windows(2).any(|pair| pair[0] == pair[1]) {
-            return apply_membership_inner(membership, family, updated_records, trusted_sorted);
+            let mut paged = crate::history_records::PagedSlots::from(std::mem::take(family));
+            let res =
+                apply_membership_paged(membership, &mut paged, updated_records, trusted_sorted);
+            *family = paged.to_vec();
+            return res;
         }
-        let mut repeats = slot_repeats(family).ok_or(AsmTransitionError::UnsortedFamily)?;
+        let mut repeats = {
+            let paged = crate::history_records::PagedSlots::from(family.clone());
+            slot_repeats(&paged).ok_or(AsmTransitionError::UnsortedFamily)?
+        };
         let mut slots = family.clone();
         slots.dedup();
-        apply_membership_inner(membership, &mut slots, updated_records, true)?;
+        {
+            let mut paged_slots =
+                crate::history_records::PagedSlots::from(std::mem::take(&mut slots));
+            apply_membership_paged(membership, &mut paged_slots, updated_records, true)?;
+            slots = paged_slots.to_vec();
+        }
         rows.apply_inner(&mut repeats, true)?;
         if repeats
             .iter()

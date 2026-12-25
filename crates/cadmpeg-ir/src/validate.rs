@@ -26,7 +26,6 @@ pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
-mod cycles;
 pub(crate) mod design;
 mod drawings;
 pub(crate) mod evaluation_cycles;
@@ -109,28 +108,6 @@ fn record_related_finding(
         }
     }
     findings.push(finding);
-}
-
-/// The refusal of a chain of state bases `depth` states long where it is
-/// past the caller's ceiling `limit`: a refusal of the session, and no
-/// finding on the document (§2.5).
-pub(crate) fn state_chain_refusal(
-    limit: u64,
-    depth: u64,
-) -> Option<cadmpeg_core::decode::ResourceLimit> {
-    let additional = depth
-        .checked_sub(limit)
-        .filter(|additional| *additional > 0)?;
-    Some(
-        cadmpeg_core::decode::ResourceLimit::budget_exceeded(
-            cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-            limit,
-            limit,
-            additional,
-            "CADIR state base chain depth",
-        )
-        .with_scope(cadmpeg_core::decode::LimitScope::Session),
-    )
 }
 
 /// The findings a validation run produces.
@@ -642,8 +619,8 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["topology"], |findings| {
             check_procedural_owners(ir, findings);
         }),
-        Pass::new(&["evaluation_cycles"], |ctx, findings| {
-            check_evaluation_cycles(ctx, ir, ids, findings)
+        Pass::plain(&["evaluation_cycles"], |findings| {
+            check_evaluation_cycles(ir, ids, findings);
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
@@ -676,8 +653,8 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["geometry_payloads"], |findings| {
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
-        Pass::new(&["products"], |ctx, findings| {
-            products::check_products_with(ctx, ir, &design_records, findings)
+        Pass::plain(&["products"], |findings| {
+            products::check_products_with(ir, &design_records, findings);
         }),
         Pass::plain(&["physics"], |findings| {
             physics::check_physics(ir, findings);
@@ -695,7 +672,7 @@ fn validate_model_with_index<'ir>(
             native_links::check_native_links(ir, ids, findings);
         }),
         Pass::plain(&["drawings"], |findings| {
-            drawings::check_drawings(ir, ids, findings);
+            drawings::check_drawings(ir, findings);
         }),
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
@@ -912,11 +889,11 @@ fn standalone_validation(
 /// start at once on a worker thread, on a context resumed from a checkpoint
 /// of `ctx`, and `ctx` accepts their charges after `model`'s. Where it
 /// refuses them, or the checks failed, they run again on `ctx`.
-fn validate_with_annotations<'a>(
+fn validate_with_annotations<'a, 's>(
     ctx: &DecodeContext<'_>,
     ids: &crate::index::ModelIndex<'a>,
     annotations: &crate::annotations::Annotations,
-    additional: impl IntoIterator<Item = &'a str>,
+    additional: impl IntoIterator<Item = &'s str>,
     model: impl FnOnce(&DecodeContext<'_>) -> Result<ValidationReport, CodecError>,
 ) -> Result<ValidationReport, CodecError> {
     let mut staged: Vec<&str> = additional.into_iter().collect();
@@ -974,11 +951,11 @@ fn validate_with_annotations<'a>(
     Ok(report)
 }
 
-fn validate_annotations<'a>(
+fn validate_annotations<'a, 's>(
     ctx: &DecodeContext<'_>,
     ids: &crate::index::ModelIndex<'a>,
     annotations: &crate::annotations::Annotations,
-    additional: impl IntoIterator<Item = &'a str>,
+    additional: impl IntoIterator<Item = &'s str>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut staged: Vec<&str> = additional.into_iter().collect();
@@ -988,12 +965,12 @@ fn validate_annotations<'a>(
 }
 
 /// A model index together with identities staged outside the document, sorted.
-struct IndexWithStaged<'i, 'a> {
+struct IndexWithStaged<'i, 'a, 's> {
     index: &'i crate::index::ModelIndex<'a>,
-    staged: Vec<&'a str>,
+    staged: Vec<&'s str>,
 }
 
-impl IdentitySet for IndexWithStaged<'_, '_> {
+impl IdentitySet for IndexWithStaged<'_, '_, '_> {
     fn contains(&self, id: &str) -> bool {
         IdentitySet::contains(self.index, id) || self.staged.binary_search(&id).is_ok()
     }
@@ -1033,7 +1010,17 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    validate_model_with_index(ctx, ir, &index, Scope::All)
+    validate_neutral_with_index_for_decode(ctx, ir, &index)
+}
+
+/// Validate a neutral model using the caller's resource policy and a prebuilt
+/// index constructed with [`crate::index::ModelIndex::build`] for `ir`.
+pub fn validate_neutral_with_index_for_decode<'a>(
+    ctx: &DecodeContext<'_>,
+    ir: &'a CadIr,
+    index: &crate::index::ModelIndex<'a>,
+) -> Result<ValidationReport, CodecError> {
+    validate_model_with_index(ctx, ir, index, Scope::All)
 }
 
 /// Validate an application-owned model together with borrowed annotations.
@@ -1061,15 +1048,27 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     source_fidelity: &SourceFidelity,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
+    validate_neutral_with_source_fidelity_and_index_for_decode(ctx, ir, source_fidelity, &index)
+}
+
+/// Validate a model and its source sidecar using the caller's resource policy
+/// and a prebuilt index constructed with [`crate::index::ModelIndex::build`]
+/// for `ir`.
+pub fn validate_neutral_with_source_fidelity_and_index_for_decode<'a>(
+    ctx: &DecodeContext<'_>,
+    ir: &'a CadIr,
+    source_fidelity: &SourceFidelity,
+    index: &crate::index::ModelIndex<'a>,
+) -> Result<ValidationReport, CodecError> {
     let mut report = validate_with_annotations(
         ctx,
-        &index,
+        index,
         &source_fidelity.annotations,
         source_fidelity
             .retained_records()
             .keys()
             .map(crate::ids::UnknownId::as_str),
-        |ctx| validate_model_with_index(ctx, ir, &index, Scope::All),
+        |ctx| validate_model_with_index(ctx, ir, index, Scope::All),
     )?;
     products::decode_set::check_file_digests(ir, source_fidelity, &mut report.findings);
     Ok(report)

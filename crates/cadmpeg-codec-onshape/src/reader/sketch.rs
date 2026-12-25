@@ -7,7 +7,7 @@ const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::math::Point2;
 use serde_json::Value;
@@ -26,8 +26,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, spline, Aligned, Locus, LocusKind, Operand, Relation, SketchFrame,
-    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, spline, Aligned, Locus, LocusKind, ModelVertex, Operand, Relation,
+    SketchFrame, SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -713,6 +713,9 @@ pub(super) fn map(
         unread: false,
     };
     let scope = DimensionScope {
+        feature,
+        inputs,
+        state: std::cell::OnceCell::new(),
         native,
         ordinal,
         history,
@@ -775,11 +778,61 @@ struct StatedConstraint {
 }
 
 /// The sketch feature whose dimensions are read.
-struct DimensionScope<'a> {
+struct DimensionScope<'a, 'b> {
+    feature: &'a Value,
+    inputs: &'a topology::Inputs<'b>,
+    /// The model before the sketch, once a constraint has named a part of it.
+    state: std::cell::OnceCell<Mapping<topology::State>>,
     native: &'a str,
     /// Its position in the history.
     ordinal: usize,
     history: &'a History,
+}
+
+impl DimensionScope<'_, '_> {
+    /// The model before the sketch.
+    fn state(&self) -> Mapping<&topology::State> {
+        self.state
+            .get_or_init(|| self.inputs.load(self.ordinal, self.feature))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The feature that made the body holding the vertex or edge `id`, where the stored states
+    /// show it.
+    fn maker(&self, id: &str) -> Option<FeatureId> {
+        let body = self.state().ok()?.owner(id)?;
+        let native = self
+            .inputs
+            .producer(self.ordinal, body, topology::OperandKind::Body)
+            .ok()?;
+        FeatureId::mint(super::id("feature", &native)).ok()
+    }
+}
+
+/// The one id that `query` names without a query string of its own.
+fn stored_id(query: &Value) -> Mapping<&str> {
+    let ids = optional_rows(query, "deterministicIds")?;
+    match ids {
+        [id] if !super::query::needs_deterministic_ids(query) => id
+            .as_str()
+            .ok_or_else(|| "a selected id is not a string".into()),
+        _ => Err("the external reference does not name one stored part of the model".into()),
+    }
+}
+
+/// Refuses the relation unless the model point `at`, projected onto the sketch
+/// plane, is where the solved sketch has `point`.
+fn solved_at(point: &Locus, at: [f64; 3], plane: &Value, entities: &[SolvedEntity]) -> Mapping<()> {
+    let [u, v] = projected(at, plane)?;
+    let solved = locus_position(point, entities)?;
+    if (solved.u - u).abs() > POINT_U_TOLERANCE || (solved.v - v).abs() > POINT_V_TOLERANCE {
+        return Err(
+            "the solved sketch does not hold the point at the model geometry the constraint names"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// The relation of a constraint the reader does not read.
@@ -847,6 +900,13 @@ fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
     };
     entity.geometry.at(key)
 }
+/// Whether the solved sketch holds `id` as a line.
+fn is_line(id: &SketchEntityId, entities: &[SolvedEntity]) -> bool {
+    entities
+        .iter()
+        .any(|e| e.id == *id && matches!(e.geometry, SolvedGeometry::Line { .. }))
+}
+
 fn names_origin(query: &Value) -> bool {
     let source = query
         .get("queryString")
@@ -868,6 +928,11 @@ fn names_origin(query: &Value) -> bool {
                 == Some("BTMIndividualCreatedByQuery-137"))
 }
 fn projected_origin(plane: &Value) -> Mapping<[f64; 2]> {
+    projected([0.0; 3], plane)
+}
+
+/// The model point `at` in the coordinates of the sketch plane, along its normal.
+fn projected(at: [f64; 3], plane: &Value) -> Mapping<[f64; 2]> {
     let origin = topology::vector(
         plane.get("origin").ok_or("the sketch frame is missing")?,
         1.0,
@@ -882,7 +947,7 @@ fn projected_origin(plane: &Value) -> Mapping<[f64; 2]> {
     )?)?;
     let v = topology::cross(normal, u);
     let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    Ok([0.0 - dot(origin, u), 0.0 - dot(origin, v)])
+    Ok([dot(at, u) - dot(origin, u), dot(at, v) - dot(origin, v)])
 }
 
 pub(super) struct ConstraintOutput {
@@ -896,7 +961,7 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
         "MIDPOINT" => (1, 3, 0),
         "LENGTH" | "DISTANCE" | "RADIUS" | "DIAMETER" | "ANGLE" => (0, 1, 1),
         "HORIZONTAL" | "VERTICAL" | "FIX" | "PARALLEL" | "PERPENDICULAR" | "TANGENT" | "EQUAL"
-        | "CONCENTRIC" | "COINCIDENT" => (0, 1, 0),
+        | "CONCENTRIC" | "COINCIDENT" | "MIRROR" => (0, 1, 0),
         kind => return Err(format!("{kind} sketch constraints are not supported yet")),
     };
     Ok(ConstraintOutput {
@@ -912,7 +977,7 @@ fn dimension_record(
     dimension: &Value,
     angular: bool,
     (constraint, index): (&str, usize),
-    scope: &DimensionScope<'_>,
+    scope: &DimensionScope<'_, '_>,
     staged: &Staged,
 ) -> Reading<Parameter> {
     let history = scope.history;
@@ -942,7 +1007,7 @@ fn dimension_record(
 
 fn constraint_row(
     (constraint, index): (&Value, usize),
-    scope: &DimensionScope<'_>,
+    scope: &DimensionScope<'_, '_>,
     plane: &Value,
     loci: &BTreeMap<String, Locus>,
     entities: &[SolvedEntity],
@@ -1038,24 +1103,117 @@ fn constraint_row(
             let [query] = queries(constraint, external)? else {
                 return Err("multiple external constraint references are not supported yet".into());
             };
-            if !names_origin(query) {
-                return Err("the external coincident reference does not identify the sketch origin; this constraint is not supported yet".into());
-            }
             let point = locus(local)?;
-            let [u, v] = projected_origin(plane)?;
-            let at = locus_position(&point, entities)?;
-            if (at.u - u).abs() > POINT_U_TOLERANCE || (at.v - v).abs() > POINT_V_TOLERANCE {
-                return Err("the point coincident with the origin is not at the origin in the solved sketch; this constraint is not supported yet".into());
-            }
-            Relation::OnOrigin {
-                point,
-                origin: [u, v],
+            if names_origin(query) {
+                let [u, v] = projected_origin(plane)?;
+                let at = locus_position(&point, entities)?;
+                if (at.u - u).abs() > POINT_U_TOLERANCE || (at.v - v).abs() > POINT_V_TOLERANCE {
+                    return Err("the point coincident with the origin is not at the origin in the solved sketch; this constraint is not supported yet".into());
+                }
+                Relation::OnOrigin {
+                    point,
+                    origin: [u, v],
+                }
+            } else {
+                let id = stored_id(query)?;
+                let at = scope
+                    .state()
+                    .and_then(|state| {
+                        state
+                            .vertex(id)
+                            .ok_or_else(|| "it is not a vertex of the model before the sketch".into())
+                    })
+                    .map_err(|reason| {
+                        format!("the external coincident reference does not identify the sketch origin; other references are model vertices: {reason}")
+                    })?;
+                solved_at(&point, at, plane, entities)?;
+                Relation::OnModelVertex {
+                    point,
+                    vertex: ModelVertex {
+                        id: id.to_owned(),
+                        at,
+                    },
+                    maker: scope.maker(id),
+                }
             }
         }
         "COINCIDENT" => Relation::Coincident {
             first: locus("localFirst")?,
             second: locus("localSecond")?,
         },
+        "MIRROR" => {
+            let axis = entity("localMirror")?;
+            if !is_line(&axis, entities) {
+                return Err("a mirror constraint needs a line to mirror about".into());
+            }
+            let (first, second) = (locus("localFirst")?, locus("localSecond")?);
+            if first == second {
+                return Err("a mirror constraint needs two distinct operands".into());
+            }
+            Relation::Symmetric {
+                first,
+                second,
+                axis,
+            }
+        }
+        "MIDPOINT"
+            if parameter(constraint, "localMidpoint").is_err()
+                && (parameter(constraint, "externalEntity1").is_ok()
+                    || parameter(constraint, "externalEntity2").is_ok()) =>
+        {
+            let (external, local) = if parameter(constraint, "externalEntity1").is_ok() {
+                ("externalEntity1", "localEntity2")
+            } else {
+                ("externalEntity2", "localEntity1")
+            };
+            let [query] = queries(constraint, external)? else {
+                return Err("multiple external constraint references are not supported yet".into());
+            };
+            if !names_origin(query) {
+                let point = locus(local)?;
+                let edge = scope.state()?.straight_edge(stored_id(query)?).ok_or(
+                    "the external reference of a midpoint is neither the sketch origin nor a straight edge of the model; this constraint is not supported yet",
+                )?;
+                solved_at(&point, edge.interior, plane, entities)?;
+                relations.push(SolvedRelation {
+                    id: cid,
+                    constraint_type: kind.to_owned(),
+                    relation: Relation::AtModelMidpoint {
+                        point,
+                        edge: edge.clone(),
+                        maker: scope.maker(&edge.edge),
+                    },
+                    operands: operands(constraint, loci, None)?,
+                });
+                return Ok(StatedConstraint {
+                    carrier,
+                    relations,
+                    parameter: None,
+                });
+            }
+            let line = entity(local)?;
+            if !is_line(&line, entities) {
+                return Err("a midpoint carrier must be a line".into());
+            }
+            let end = |kind| {
+                let entity = line.clone();
+                locus_position(&Locus { kind, entity }, entities)
+            };
+            let (a, b) = (end(LocusKind::Start)?, end(LocusKind::End)?);
+            let [u, v] = projected_origin(plane)?;
+            // The relation names the sketch origin, so the model origin must be there.
+            if u != 0.0 || v != 0.0 {
+                return Err("the model origin lies off the sketch origin".into());
+            }
+            if f64::midpoint(a.u, b.u).abs() > POINT_U_TOLERANCE
+                || f64::midpoint(a.v, b.v).abs() > POINT_V_TOLERANCE
+            {
+                return Err(
+                    "the line centered on the origin is not centered in the solved sketch".into(),
+                );
+            }
+            Relation::CenteredOnOrigin { line }
+        }
         "MIDPOINT" => {
             if parameter(constraint, "localMidpoint").is_err() {
                 let first = locus("localEntity1")?;
@@ -1066,11 +1224,7 @@ fn constraint_row(
                     (second, first)
                 };
                 locus_position(&point, entities)?;
-                if line.kind != LocusKind::Entity
-                    || !entities.iter().any(|e| {
-                        e.id == line.entity && matches!(e.geometry, SolvedGeometry::Line { .. })
-                    })
-                {
+                if line.kind != LocusKind::Entity || !is_line(&line.entity, entities) {
                     return Err("a midpoint carrier must be a line".into());
                 }
                 relations.push(SolvedRelation {

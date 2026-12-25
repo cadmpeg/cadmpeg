@@ -5328,14 +5328,23 @@ parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/spline.rs"
 note = "Offsets are relative to the byte after the counted knot lane of the endpoint-bound open cubic form."
 
 [[record.field]]
-name = "knot_values"
+name = "weight_count"
 offset = 0
-type = "u32[2]"
+type = "u32"
 source = "spec"
-anchor = "| Knot values | `0, 0` |"
+anchor = "| Weight count and weight value | `0, 0` |"
+value = 0
 
 [[record.field]]
-name = "knot_scalar_width"
+name = "weight_value"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| Weight count and weight value | `0, 0` |"
+value = 0
+
+[[record.field]]
+name = "weight_scalar_width"
 offset = 8
 type = "u32"
 source = "spec"
@@ -6741,65 +6750,6 @@ name = "weights"
 type = "array"
 source = "spec"
 anchor = "`weight_count` f64 values"
-
-[[record]]
-name = "ole_typed_property_header"
-kind = "byte"
-section = "6"
-anchor = "A typed-property header"
-size = 4
-parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
-
-[[record.field]]
-name = "type"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "type u16"
-
-[[record.field]]
-name = "padding"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "zero padding u16"
-
-[[record]]
-name = "ole_code_page_property"
-kind = "byte"
-section = "6"
-anchor = "A code-page property"
-size = 8
-parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
-
-[[record.field]]
-name = "type"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "type VT_I2"
-
-[[record.field]]
-name = "padding"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "zero padding u16"
-
-[[record.field]]
-name = "code_page"
-offset = 4
-type = "u16"
-source = "spec"
-anchor = "code-page u16"
-
-[[record.field]]
-name = "value_padding"
-offset = 6
-type = "u16"
-source = "spec"
-anchor = "zero value-padding u16"
-
 
 [[record]]
 name = "meta_reverse_header"

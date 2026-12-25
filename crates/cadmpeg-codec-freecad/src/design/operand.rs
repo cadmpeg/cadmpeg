@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
 use super::shape_copy::ReadMirror;
@@ -131,6 +131,35 @@ pub(super) struct ReadLink {
     /// `None` where the object is no design object.
     pub(super) target: Option<ReadTarget>,
     pub(super) subelements: Vec<String>,
+    pub(super) line: ReadLinePick,
+}
+
+/// The line that the only sub-element of an axis link selects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReadLinePick {
+    /// The link is no axis link, or selects no line.
+    None,
+    Read {
+        /// The sketch line. `None` is an edge that is no single sketch line.
+        entity: Option<SketchEntityId>,
+        /// The axis points from the stored end of the line to its start.
+        opposite: bool,
+    },
+    /// A circle edge, whose axis is the line.
+    Circle {
+        /// The axis points against the stored normal of the circle.
+        opposite: bool,
+    },
+    /// The sub-element can name no line that the owner can use.
+    Unread,
+}
+
+impl ReadLinePick {
+    pub(super) fn reverse(&mut self) {
+        if let Self::Read { opposite, .. } | Self::Circle { opposite } = self {
+            *opposite = !*opposite;
+        }
+    }
 }
 
 /// A selection property: its links in stored order.
@@ -190,6 +219,44 @@ pub(super) enum ReadEdges {
         /// Empty where an edge is no edge of the current model.
         resolved: Vec<EdgeId>,
     },
+}
+
+impl ReadEdges {
+    /// The edges whose place in stored order `keep` holds for. `None` where
+    /// the file does not name each edge.
+    pub(super) fn filtered(&self, keep: impl Fn(usize) -> bool) -> Option<Self> {
+        let Self::Named {
+            base,
+            numbers,
+            resolved,
+        } = self
+        else {
+            return None;
+        };
+        let (mut base, mut numbers) = (base.clone(), numbers.clone());
+        let mut places = 0..;
+        if let Some((_, numbers)) = &mut numbers {
+            numbers.retain(|_| places.next().is_some_and(&keep));
+        } else {
+            for link in base.links.iter_mut().flatten() {
+                link.subelements
+                    .retain(|_| places.next().is_some_and(&keep));
+            }
+            base.links
+                .retain(|link| !matches!(link, Some(link) if link.subelements.is_empty()));
+        }
+        let resolved = resolved
+            .iter()
+            .enumerate()
+            .filter(|(place, _)| keep(*place))
+            .map(|(_, edge)| edge.clone())
+            .collect();
+        Some(Self::Named {
+            base,
+            numbers,
+            resolved,
+        })
+    }
 }
 
 /// A selection of a record whose members the current model can hold.
@@ -271,6 +338,7 @@ impl Links<'_> {
                     object: object.to_owned(),
                     target: Some(target),
                     subelements,
+                    line: ReadLinePick::None,
                 })],
             },
         }
@@ -295,6 +363,7 @@ impl Links<'_> {
                             .filter(|name| !name.is_empty())
                             .cloned()
                             .collect(),
+                        line: ReadLinePick::None,
                     })
                 })
                 .collect(),

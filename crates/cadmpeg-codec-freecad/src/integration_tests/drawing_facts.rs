@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the views of a committed page store beyond their base view, and what
+//! stays of a page with a missing or unreadable part.
+
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::drawings::Drawing;
+use cadmpeg_ir::topology::Unstated;
+
+use super::decode;
+use crate::loss::FreecadLossCode;
+use crate::test_support::test_archive::{
+    archive_entries, assert_valid_document, entry_payloads, rewrite_entry,
+};
+
+const VIEWS: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-views.FCStd");
+
+const COSMETIC: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-cosmetic.FCStd");
+
+/// The archive with `from` replaced by `to` in each named property, given as
+/// object and property name.
+#[track_caller]
+fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
+    rewrite_entry(archive, "Document.xml", |bytes| {
+        let mut document = std::str::from_utf8(bytes).expect("XML text").to_owned();
+        for (object, property, from, to) in edits {
+            let mut start = 0;
+            for opening in [
+                "<ObjectData".to_owned(),
+                format!("<Object name=\"{object}\""),
+                format!("<Property name=\"{property}\""),
+            ] {
+                start += document[start..].find(&opening).expect("the property");
+            }
+            let end = start + document[start..].find("</Property>").expect("its end");
+            assert!(document[start..end].contains(from), "{object}.{property}");
+            let edited = document[start..end].replace(from, to);
+            document.replace_range(start..end, &edited);
+        }
+        document.into_bytes()
+    })
+}
+
+/// Decodes the views fixture with `edits` applied.
+#[track_caller]
+fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
+    let result = decode(edited(VIEWS, edits));
+    assert_valid_document(result.ir());
+    result
+}
+
+fn drawing<'a>(result: &'a DecodeResult, name: &str) -> &'a Drawing {
+    let mut drawings = result.ir().model.drawings.iter();
+    drawings
+        .find(|drawing| drawing.id.as_str().ends_with(&format!("#{name}:entity")))
+        .unwrap_or_else(|| panic!("{name}"))
+}
+
+fn definition(result: &DecodeResult, name: &str) -> serde_json::Value {
+    json::to_value(&drawing(result, name).definition).expect("definition")
+}
+
+/// The option or the setting that states the stored property `property`.
+fn stated(result: &DecodeResult, name: &str, property: &str) -> serde_json::Value {
+    let drawing = drawing(result, name);
+    let key = format!("fcstd:{property}");
+    let maps = [&drawing.native_options, &drawing.source_settings]
+        .map(|map| json::to_value(map).expect("options"));
+    maps.iter()
+        .find_map(|map| map.get(key.as_str()))
+        .unwrap_or_else(|| panic!("{name} does not state {property}"))
+        .clone()
+}
+
+fn literal(kind: &str, value: impl Into<serde_json::Value>) -> serde_json::Value {
+    let value = value.into();
+    cadmpeg_core::json!({"kind": kind, "value": {"kind": "literal", "value": value}})
+}
+
+#[track_caller]
+fn assert_loss(result: &DecodeResult, code: FreecadLossCode, text: &str) {
+    let code = code.note(String::new()).code;
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code && loss.message.contains(text)),
+        "{text}: {:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn a_section_a_detail_and_a_projection_group_state_what_they_add_to_their_base() {
+    let result = decode(VIEWS.to_vec());
+    assert_eq!(
+        definition(&result, "Section")["derivation"],
+        cadmpeg_core::json!({
+            "kind": "section",
+            "of": "fcstd:model:drawing#Front:entity",
+            "origin": {"x": 15.0, "y": 10.0, "z": 5.0},
+            "normal": [1.0, 0.0, 0.0]
+        })
+    );
+    for (property, value) in [
+        ("CutSurfaceDisplay", literal("integer", 2)),
+        ("FuseBeforeCut", literal("bool", false)),
+        ("HatchRotation", literal("real", 0.0)),
+        ("HatchScale", literal("real", 1.0)),
+        ("NameGeomPattern", literal("text", "Diamond")),
+        ("SectionDirection", literal("integer", 0)),
+        ("SectionLineStretch", literal("real", 1.0)),
+        ("TrimAfterCut", literal("bool", false)),
+        ("UsePreviousCut", literal("bool", false)),
+        ("FileHatchPattern", literal("text", "techdraw-template.svg")),
+    ] {
+        assert_eq!(stated(&result, "Section", property), value, "{property}");
+    }
+    let [hatch] = drawing(&result, "Section").assets.as_slice() else {
+        panic!("the section includes one hatch file")
+    };
+    assert!(hatch.as_str().contains("techdraw-template1.svg"));
+
+    assert_eq!(
+        definition(&result, "Detail")["derivation"],
+        cadmpeg_core::json!({
+            "kind": "detail",
+            "of": "fcstd:model:drawing#Front:entity",
+            "mark": "1",
+            "center": [0.0, 0.0],
+            "radius": 5.0
+        })
+    );
+
+    let group = definition(&result, "Projection");
+    assert_eq!(group["anchor"], "fcstd:model:drawing#ProjItem:entity");
+    assert_eq!(
+        group["items"],
+        cadmpeg_core::json!([{
+            "drawing": "fcstd:model:drawing#ProjItem:entity",
+            "position": [0.0, 0.0],
+            "rotation": 0.0
+        }])
+    );
+    for (property, value) in [
+        ("AutoDistribute", literal("bool", true)),
+        ("spacingX", literal("length", 15.0)),
+        ("spacingY", literal("length", 15.0)),
+    ] {
+        assert_eq!(stated(&result, "Projection", property), value, "{property}");
+    }
+    assert_eq!(stated(&result, "ProjItem", "Type"), literal("integer", 0));
+}
+
+#[test]
+fn a_page_whose_template_is_gone_keeps_its_views_and_names_the_template() {
+    let result = decode_edited(&[("Page", "Template", "\"Template\"/>", "\"Gone\"/>")]);
+    let whole = decode(VIEWS.to_vec());
+    let page = definition(&result, "Page");
+    assert_eq!(page.get("template"), None);
+    assert_eq!(page["items"], definition(&whole, "Page")["items"]);
+    assert_eq!(drawing(&result, "Page").unstated, Some(Unstated::Members));
+    assert_loss(
+        &result,
+        FreecadLossCode::DrawingFactUnstated,
+        "#Page:entity does not state Template Gone",
+    );
+}
+
+#[test]
+fn a_template_whose_file_is_gone_keeps_its_stored_size_and_fields() {
+    let mut payloads = entry_payloads(VIEWS);
+    payloads
+        .remove("techdraw-template.svg")
+        .expect("the template file");
+    let document = payloads.remove("Document.xml").expect("the document");
+    let mut entries = vec![("Document.xml", document.as_slice())];
+    entries.extend(
+        payloads
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+    );
+    let result = decode(archive_entries(&entries));
+    assert_valid_document(result.ir());
+    assert_eq!(
+        definition(&result, "Template"),
+        cadmpeg_core::json!({
+            "kind": "template",
+            "size": {"width": 210.0, "height": 297.0},
+            "fields": [{"name": "Title", "value": "Edited title"}]
+        })
+    );
+    assert!(drawing(&result, "Template").assets.is_empty());
+    assert_loss(
+        &result,
+        FreecadLossCode::PersistenceSideEntryUnresolved,
+        "techdraw-template.svg",
+    );
+    assert_loss(
+        &result,
+        FreecadLossCode::TemplateNotTransferred,
+        "#Template",
+    );
+}
+
+#[test]
+fn a_view_whose_base_view_is_gone_keeps_its_own_values_and_names_the_base() {
+    let result = decode_edited(&[
+        ("Section", "BaseView", "\"Front\"", "\"Gone\""),
+        ("Detail", "BaseView", "\"Front\"", "\"Gone\""),
+    ]);
+    assert_eq!(
+        definition(&result, "Section")["derivation"],
+        cadmpeg_core::json!({
+            "kind": "section",
+            "origin": {"x": 15.0, "y": 10.0, "z": 5.0},
+            "normal": [1.0, 0.0, 0.0]
+        })
+    );
+    assert_eq!(
+        definition(&result, "Detail")["derivation"],
+        cadmpeg_core::json!({
+            "kind": "detail",
+            "mark": "1",
+            "center": [0.0, 0.0],
+            "radius": 5.0
+        })
+    );
+    for name in ["Section", "Detail"] {
+        assert_eq!(drawing(&result, name).unstated, Some(Unstated::Members));
+        assert_loss(
+            &result,
+            FreecadLossCode::DrawingFactUnstated,
+            &format!("#{name}:entity does not state BaseView Gone"),
+        );
+    }
+}
+
+#[test]
+fn a_view_with_a_value_that_is_not_finite_keeps_the_rest_and_names_the_property() {
+    let result = decode_edited(&[
+        (
+            "Section",
+            "SectionOrigin",
+            "valueX=\"15.0000000000000000\"",
+            "valueX=\"nan\"",
+        ),
+        (
+            "Detail",
+            "Radius",
+            "value=\"5.0000000000000000\"",
+            "value=\"inf\"",
+        ),
+    ]);
+    assert_eq!(
+        definition(&result, "Section")["derivation"],
+        cadmpeg_core::json!({
+            "kind": "section",
+            "of": "fcstd:model:drawing#Front:entity",
+            "normal": [1.0, 0.0, 0.0]
+        })
+    );
+    assert_eq!(
+        definition(&result, "Detail")["derivation"],
+        cadmpeg_core::json!({
+            "kind": "detail",
+            "of": "fcstd:model:drawing#Front:entity",
+            "mark": "1",
+            "center": [0.0, 0.0]
+        })
+    );
+    for (name, property) in [("Section", "SectionOrigin"), ("Detail", "Radius")] {
+        assert_loss(
+            &result,
+            FreecadLossCode::DrawingFactUnstated,
+            &format!("#{name}:entity does not state {property}"),
+        );
+    }
+}
+
+#[test]
+fn a_symbol_text_without_markup_is_an_option_and_a_picture_stays_a_loss() {
+    let fixture =
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw_annotations.FCStd");
+    let markup = edited(
+        fixture,
+        &[("Symbol", "Symbol", "cc0_template.svg", "&lt;svg/&gt;")],
+    );
+    for (bytes, option) in [
+        (fixture.to_vec(), Some(literal("text", "cc0_template.svg"))),
+        (markup, None),
+    ] {
+        let result = decode(bytes);
+        assert_valid_document(result.ir());
+        let (annotation, _) = crate::test_support::presentation(result.ir(), "Symbol");
+        let options = json::to_value(&annotation.native_options).expect("options");
+        assert_eq!(options.get("fcstd:Symbol"), option.as_ref());
+        let named = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.ends_with("does not state Symbol"));
+        assert_eq!(named, option.is_none());
+    }
+}
+
+/// The curves of the cosmetic page's view, as JSON.
+fn cosmetic_curves(result: &DecodeResult) -> Vec<serde_json::Value> {
+    definition(result, "View")["curves"]
+        .as_array()
+        .expect("curves")
+        .clone()
+}
+
+#[track_caller]
+fn assert_point(value: &serde_json::Value, expected: [f64; 2], label: &str) {
+    for (axis, expected) in expected.into_iter().enumerate() {
+        let stated = value[axis].as_f64().expect("a coordinate");
+        assert!(
+            (stated - expected).abs() < 1e-9,
+            "{label}: {value:?} is not {expected} on axis {axis}"
+        );
+    }
+}
+
+/// The lines the view shows at scale 2. The leg of the plate has its middle
+/// line from (-20, 20) to (-20, -15), and the two vertices are at (5, -45) and
+/// (-5, 15).
+#[test]
+fn center_lines_have_their_adjustment_and_y_up() {
+    let result = decode(COSMETIC.to_vec());
+    assert_valid_document(result.ir());
+    let curves = cosmetic_curves(&result);
+    let lines = curves
+        .iter()
+        .filter(|curve| curve["source"] == "center_line")
+        .collect::<Vec<_>>();
+    // The middle of each line, half its length, and its direction in degrees.
+    let leg = -90.0;
+    let corners = 60.0_f64.atan2(-10.0).to_degrees();
+    let half_corners = 925.0_f64.sqrt();
+    let expected = [
+        ([-20.0, 2.5], 17.5, leg),
+        ([-20.0, 2.5], 17.5, leg),
+        ([-17.0, 2.5], 17.5, leg),
+        ([-20.0, 4.5], 17.5, leg),
+        ([-20.0, 2.5], 17.5, leg + 30.0),
+        ([-20.0, 2.5], 19.5, leg),
+        ([-17.0, 4.5], 19.5, leg + 30.0),
+        ([-20.0, 2.5], 17.5, leg + 30.0),
+        ([0.0, -15.0], half_corners, corners),
+        ([3.0, -15.0], half_corners - 2.0, corners + 30.0 + 180.0),
+        ([0.0, -1.5], 30.0, -20.0),
+    ];
+    assert_eq!(lines.len(), expected.len());
+    for (index, (line, (middle, half, degrees))) in lines.iter().zip(expected).enumerate() {
+        let (sin, cos) = f64::to_radians(degrees).sin_cos();
+        let label = format!("line {index}");
+        let geometry = &line["geometry"];
+        assert_eq!(geometry["kind"], "line", "{label}");
+        assert_point(
+            &geometry["start"],
+            [middle[0] - half * cos, middle[1] - half * sin],
+            &label,
+        );
+        assert_point(
+            &geometry["end"],
+            [middle[0] + half * cos, middle[1] + half * sin],
+            &label,
+        );
+    }
+}
+
+#[test]
+fn cosmetic_lines_circles_and_arcs_have_y_up() {
+    let result = decode(COSMETIC.to_vec());
+    let curves = cosmetic_curves(&result);
+    let geometry = curves
+        .iter()
+        .filter(|curve| curve["source"] == "cosmetic")
+        .map(|curve| &curve["geometry"])
+        .collect::<Vec<_>>();
+    let [line, circle, small, large] = geometry.as_slice() else {
+        panic!("four cosmetic curves, not {}", geometry.len());
+    };
+    assert_point(&line["start"], [-10.0, -12.0], "line");
+    assert_point(&line["end"], [4.0, 8.0], "line");
+    assert_eq!(circle["kind"], "circle");
+    assert_point(&circle["center"], [5.0, -6.0], "circle");
+    assert_eq!(circle["radius"].as_f64(), Some(3.0));
+    for (arc, center, [start, middle, end]) in [
+        (small, [5.0, -6.0], [10.0, 45.0, 80.0]),
+        (large, [-5.0, -6.0], [10.0, 145.0, 280.0]),
+    ] {
+        assert_eq!(arc["kind"], "arc");
+        assert_point(&arc["center"], center, "arc");
+        for (name, degrees) in [("start", start), ("middle", middle), ("end", end)] {
+            let (sin, cos) = f64::to_radians(degrees).sin_cos();
+            assert_point(
+                &arc[name],
+                [center[0] + 4.0 * cos, center[1] + 4.0 * sin],
+                name,
+            );
+        }
+    }
+    for code in [
+        FreecadLossCode::DrawingCosmeticEdgeNotTransferred,
+        FreecadLossCode::DrawingCenterLineNotTransferred,
+    ] {
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.note(String::new()).code));
+    }
+}
+
+#[test]
+fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
+    // The flipped line through two vertices becomes shorter by its extension.
+    let inverted = edited(
+        COSMETIC,
+        &[(
+            "View",
+            "CenterLines",
+            "<Extend value=\"4.0000000000000000\"/>",
+            "<Extend value=\"70.0000000000000000\"/>",
+        )],
+    );
+    let result = decode(inverted);
+    assert_valid_document(result.ir());
+    assert_eq!(cosmetic_curves(&result).len(), 14);
+    assert_loss(
+        &result,
+        FreecadLossCode::DrawingCenterLineNotTransferred,
+        "CenterLine 9 is not transferred",
+    );
+}

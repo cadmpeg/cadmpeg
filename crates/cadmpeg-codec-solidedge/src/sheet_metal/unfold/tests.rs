@@ -189,18 +189,6 @@ fn a_bends_proxy_with_different_arc_spans_states_no_bend() {
 }
 
 #[test]
-fn the_flat_length_of_a_bend_follows_the_neutral_factor_and_setback() {
-    // Section 15.6: L1 + L2 - 2 (r + t) tan(a / 2) + (r + K t) a.
-    let developed = |l1: f64, l2: f64, r: f64, t: f64, k: f64, a: f64| {
-        l1 + l2 - 2.0 * (r + t) * (a / 2.0).tan() + (r + k * t) * a
-    };
-    let quarter = developed(40.0, 15.0, 1.0, 2.0, 0.44, std::f64::consts::FRAC_PI_2);
-    assert!((quarter - (55.0 - 6.0 + 1.88 * std::f64::consts::FRAC_PI_2)).abs() <= EPS_VALUE);
-    // A straight sheet (a = 0) keeps the sum of the lengths.
-    assert!((developed(40.0, 15.0, 1.0, 2.0, 0.44, 0.0) - 55.0).abs() <= EPS_VALUE);
-}
-
-#[test]
 fn the_radii_of_the_two_groups_may_come_in_either_order() {
     let proxy = bends_proxy(&BendSpec {
         radii: [0.001, 0.003],

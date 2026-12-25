@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{InputRole, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
     StandardSize, ThreadLength, ThreadSpec,
@@ -127,11 +127,7 @@ pub(super) fn state(
                 value: None,
                 reversed: None,
             }],
-            after: if read.reversed {
-                Vec::new()
-            } else {
-                vec![PostStep::Flip(Dimension::Literal(true))]
-            },
+            after: stating.flips("Reversed", !read.reversed),
             solution: None,
             mode: None,
             resolved: Some(resolved),

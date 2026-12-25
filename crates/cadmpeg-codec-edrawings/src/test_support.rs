@@ -102,6 +102,16 @@ pub(crate) fn emodel_of(version: &str, body: &[u8]) -> Vec<u8> {
     emodel_with(version, &records, &zlib_stored(body), &[0])
 }
 
+/// The fixed 92-byte archive prefix that precedes some eDrawings ZIP packages.
+pub(crate) fn prefixed(archive: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(92 + archive.len());
+    out.extend_from_slice(b"[\x01\x00\x00\x00\xbe\r2008+ archive");
+    out.extend_from_slice(&[0_u8; 68]);
+    out.extend_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+    out.extend_from_slice(archive);
+    out
+}
+
 /// A part package: `eModel` first, then the members of an `.eprt`.
 pub(crate) fn part_package(body: &[u8]) -> Vec<u8> {
     package_of(&emodel(body), &[])

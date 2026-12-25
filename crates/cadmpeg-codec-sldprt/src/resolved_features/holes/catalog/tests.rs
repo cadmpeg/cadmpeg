@@ -232,3 +232,25 @@ fn a_complete_record_states_what_its_leading_fields_state() {
         "ANSI Metric"
     );
 }
+
+/// The third control word is `0` or `3`, and the record states its fields with either.
+#[test]
+fn a_record_with_the_third_control_word_three_states_its_fields() {
+    let with = |third: u32| {
+        let mut bytes = vec![0; 8];
+        header(&mut bytes, 0, 0.012);
+        put_cstring(&mut bytes, "Hole Dia.");
+        put_cstring(&mut bytes, "Hole Depth");
+        for word in [200, 1, third] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for value in ["ANSI Inch", "Binding Head Screw", "#00"] {
+            put_cstring(&mut bytes, value);
+        }
+        read(&bytes)
+    };
+    assert_eq!(with(3), with(0));
+    assert_eq!(with(3).end, Field::Stated(EndCondition::Blind));
+    assert_eq!(with(3).designation.value().unwrap().size, Some(size("#00")));
+    assert_eq!(with(7), HoleData::UNSTATED);
+}

@@ -695,6 +695,21 @@ fn side_zero(curve_id: u32) -> crate::topology::HalfEdgeId {
     }
 }
 
+#[test]
+fn a_curve_with_no_proved_interval_withholds_only_the_faces_it_bounds() {
+    let (first, second) = (side_zero_loop([10, 11]), side_zero_loop([11, 12]));
+    let mut eligible = BTreeMap::from([(1, vec![&first]), (2, vec![&second])]);
+    let mut losses = Vec::new();
+    crate::decode::sweep::revolution_carriers::retain_proved_boundaries(
+        &mut eligible,
+        &BTreeSet::from([10]),
+        &mut losses,
+    );
+    // Face 2 shares curve 11 with face 1, and none of its curves is refused.
+    assert_eq!(eligible.keys().copied().collect::<Vec<_>>(), [2]);
+    assert_eq!(losses.len(), 1);
+}
+
 /// A loop on face 5 that traverses side zero of each curve.
 fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::Loop {
     crate::test_support::closed_loop(
@@ -1580,44 +1595,73 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         companion.extend(frame);
         companion.extend([0x2f, 0, 0, 0xe3]);
         companion.extend(b"crv_array\0\xf3\xf8\0");
-        let companion = crate::decode::with_service_context(|ctx| {
-            crate::surface::parameter_records_with_losses(ctx, &companion, &mut losses)
-        })
-        .expect("companion cylinder");
-        let companion = companion[0]
+        scan.surfaces.rows.extend(crate::surface::rows(&companion));
+        scan.surfaces.parameters.extend(
+            crate::decode::with_service_context(|ctx| {
+                crate::surface::parameter_records_with_losses(ctx, &companion, &mut losses)
+            })
+            .expect("companion cylinder"),
+        );
+        let companion = scan.surfaces.parameters[1]
             .positional_cylinder_frame()
             .expect("complementary angular bounds");
+        let patches =
+            [cylinder, companion].map(|frame| crate::decode::sweep::generator::CylinderPatch {
+                frame,
+                bounds: frame.parameter_bounds().expect("patch bounds"),
+            });
         let points = [[2.0, 3.0, 4.0], [2.0, 3.0, -2.0]];
         let residual = f64::from_bits(0x3c80_0000_0000_0000);
         let paths = [[[0.0, 0.0], [residual, 6.0]], [[0.0, 0.0], [0.0, 6.0]]];
         assert!(matches!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                paths
-            ),
+            crate::decode::sweep::generator::shared_generator(&patches, paths, points),
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
         ));
         let mut full_turn = paths;
         full_turn[0][1][0] = std::f64::consts::TAU;
         assert!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                full_turn
-            )
-            .is_none()
+            crate::decode::sweep::generator::shared_generator(&patches, full_turn, points)
+                .is_none()
         );
-        let mut without_constant_path = paths;
-        without_constant_path[1][1][0] = residual;
-        assert!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                without_constant_path
-            )
-            .is_none()
-        );
+        let edge = crate::curve::CurveTopologyRow {
+            id: 9,
+            type_byte: 8,
+            feature_id: 4,
+            directions: [0x01, 0xf6],
+            faces: [11, 12].map(std::num::NonZeroU32::new),
+            next_edges: [9, 9],
+            offset: 11,
+        };
+        let residual = [0x19, 0x80, 0, 0, 0, 0, 0, 0];
+        for (last_angle, constant) in [(&[0x18_u8][..], true), (&residual[..], false)] {
+            let mut body = vec![0x18; 4];
+            body.extend(residual);
+            body.extend([0x2f, 0x18, 0]);
+            body.extend(last_angle);
+            body.extend([0x2f, 0x18, 0]);
+            scan.curves.parameters = vec![crate::curve::CurveParameterRecord {
+                curve_id: 9,
+                type_byte: 8,
+                body,
+                scalar_tokens: Vec::new(),
+                references: Vec::new(),
+                opaque_spans: Vec::new(),
+                reference_geometry: [0; 2],
+                offset: 0,
+                body_offset: 0,
+                suffix_offset: 0,
+                count_framed: false,
+            }];
+            assert_eq!(
+                matches!(
+                    crate::decode::sweep::revolution_carriers::generator_carrier(
+                        &scan, &edge, points
+                    ),
+                    Some(Ok(_))
+                ),
+                constant
+            );
+        }
         let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 3.0, 4.0),
@@ -1670,37 +1714,17 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     }
 }
 
-#[test]
-fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+/// Transfer curve 7, whose chart paths `samples` lie on faces 10 and 11, with
+/// both paths charged as unresolved before the transfer. The curve must get a
+/// solved spline carrier that withdraws both losses.
+fn assert_sampled_curve_transfer_withdraws_losses(
+    surfaces: [(crate::surface::SurfaceKind, SolvedSurfaceGeometry); 2],
+    samples: Vec<[[f64; 2]; 2]>,
+) {
     let mut scan = crate::test_support::empty_container_scan();
-    for id in [10_u32, 11] {
-        scan.surfaces
-            .rows
-            .push(surface_row(id, crate::surface::SurfaceKind::Cylinder, 0, 0));
+    for (id, (kind, _)) in [10_u32, 11].into_iter().zip(&surfaces) {
+        scan.surfaces.rows.push(surface_row(id, *kind, 0, 0));
     }
-    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        10.0,
-    )
-    .expect("large cylinder");
-    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(2.5, 8.0, -1.5),
-        Vector3::new(0.0, -1.0, 0.0),
-        Vector3::new(-1.0, 0.0, 0.0),
-        1.2,
-    )
-    .expect("small cylinder");
-    let samples = (0..24)
-        .map(|index| {
-            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
-            let x = 2.5 - 1.2 * u.cos();
-            let z = -1.5 - 1.2 * u.sin();
-            let y = -(100.0 - x * x).sqrt();
-            [[y.atan2(x), z], [u, 8.0 - y]]
-        })
-        .collect::<Vec<_>>();
     scan.curves
         .two_chart_pcurves
         .push(crate::curve::TwoChartPcurveSamples {
@@ -1761,19 +1785,15 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
         source_object: None,
     };
     let mut ir = CadIr::empty();
-    ir.geometry
-        .surfaces
-        .push(surface(10, SolvedSurfaceGeometry::Cylinder(large)));
-    ir.geometry
-        .surfaces
-        .push(surface(11, SolvedSurfaceGeometry::Cylinder(small)));
-    let losses = vec![
+    for (id, (_, geometry)) in [10, 11].into_iter().zip(surfaces) {
+        ir.geometry.surfaces.push(surface(id, geometry));
+    }
+    let mut losses = vec![
         crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
             .note("Curve 7 chart on face 10 has samples outside its analytic candidate; its sampled path remains native".to_string()),
         crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
             .note("Curve 7 chart on face 11 has samples outside its analytic candidate; its sampled path remains native".to_string()),
     ];
-    let mut losses = losses;
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
@@ -1788,7 +1808,7 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
-    .expect("transfer paired cylinder curve");
+    .expect("transfer sampled curve");
     assert!(ir.geometry.curves.iter().any(|curve| {
         curve.id.as_str() == "creo:visibgeom:curve#7"
             && matches!(
@@ -1799,6 +1819,82 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
     assert!(losses.iter().all(|loss| {
         loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
     }));
+}
+
+#[test]
+fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("large cylinder");
+    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(2.5, 8.0, -1.5),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+        1.2,
+    )
+    .expect("small cylinder");
+    let samples = (0..24)
+        .map(|index| {
+            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
+            let x = 2.5 - 1.2 * u.cos();
+            let z = -1.5 - 1.2 * u.sin();
+            let y = -(100.0 - x * x).sqrt();
+            [[y.atan2(x), z], [u, 8.0 - y]]
+        })
+        .collect();
+    assert_sampled_curve_transfer_withdraws_losses(
+        [
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(large),
+            ),
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(small),
+            ),
+        ],
+        samples,
+    );
+}
+
+#[test]
+fn sampled_curve_admission_withdraws_sampled_carrier_loss() {
+    let cylinder = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("cylinder");
+    let slope = 1.25_f64.sqrt();
+    let plane = crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [-0.5 / slope, 0.0, 1.0 / slope],
+        [1.0 / slope, 0.0, 0.5 / slope],
+    );
+    let samples = (0..24)
+        .map(|index| {
+            let (sin, cos) = (std::f64::consts::FRAC_PI_2 * f64::from(index) / 23.0).sin_cos();
+            [
+                [sin.atan2(cos), 5.0 * cos],
+                [10.0 * cos * slope, 10.0 * sin],
+            ]
+        })
+        .collect();
+    assert_sampled_curve_transfer_withdraws_losses(
+        [
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(cylinder),
+            ),
+            (crate::surface::SurfaceKind::Plane, plane),
+        ],
+        samples,
+    );
 }
 
 #[test]

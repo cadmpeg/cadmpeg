@@ -71,9 +71,10 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::InventorContainer;
 use crate::database::RseSchema;
-use crate::kernel::{ActiveCarrierState, KernelFamily};
+use crate::kernel::ActiveCarrierState;
 use crate::loss::InventorLossCode;
 use crate::rse::{DatabaseDescriptor, DatabaseState, MetaStreamDeclaration};
+use cadmpeg_asm::dialect::KernelHeaderRef;
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
@@ -356,23 +357,6 @@ pub(crate) fn dialect_loss(matched: &DialectMatch, recovery: &DialectRecovery) -
     }
 }
 
-/// The `acis:` kernel-layer match for one parsed active carrier.
-fn kernel_layer(
-    family: KernelFamily,
-    header: &cadmpeg_asm::kernel_header::BinaryHeader,
-) -> DialectMatch {
-    let header = match family {
-        KernelFamily::Asm => cadmpeg_asm::dialect::KernelHeaderRef::Asm(header),
-        KernelFamily::Acis => cadmpeg_asm::dialect::KernelHeaderRef::Acis(header),
-    };
-    cadmpeg_asm::dialect::classify(header)
-}
-
-/// The total kernel-layer row when the active carrier header does not parse.
-fn unknown_kernel_layer() -> DialectMatch {
-    cadmpeg_asm::dialect::classify(cadmpeg_asm::dialect::KernelHeaderRef::Unknown)
-}
-
 /// Classifies a kernel layer only when the active carrier provides kernel
 /// evidence.
 ///
@@ -384,10 +368,12 @@ fn unknown_kernel_layer() -> DialectMatch {
 /// function and therefore make the same distinction.
 fn kernel_layer_for_state(state: &ActiveCarrierState<'_>) -> Option<DialectMatch> {
     match state {
-        ActiveCarrierState::Selected(carrier) => match carrier.header.as_ref() {
-            Ok(header) => Some(kernel_layer(carrier.family, header)),
-            Err(_) => Some(unknown_kernel_layer()),
-        },
+        ActiveCarrierState::Selected(carrier) => Some(cadmpeg_asm::dialect::classify(
+            match carrier.header.as_ref() {
+                Ok(header) => KernelHeaderRef::Binary(header),
+                Err(_) => KernelHeaderRef::Unknown,
+            },
+        )),
         ActiveCarrierState::NotApplicable
         | ActiveCarrierState::Unavailable(_)
         | ActiveCarrierState::Unreadable { .. } => None,
@@ -402,47 +388,26 @@ pub(crate) fn layers(
 ) -> Result<DialectLayers, CodecError> {
     let mut layers = DialectLayers::of(primary.clone());
     if let Some(kernel) = kernel_layer_for_state(carrier) {
-        layers.insert(kernel).map_err(
-            |cadmpeg_core::dialect::DuplicateDialectLayer(rejected)| {
-                CodecError::malformed(format_args!(
-                    "duplicate Inventor dialect layer: {rejected:?}"
-                ))
-            },
-        )?;
+        layers.insert(kernel)?;
     }
     Ok(layers)
 }
 
 /// The recovery loss the kernel layer charges, if it recovered.
 pub(crate) fn kernel_dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
-    match matched.admission() {
-        cadmpeg_core::dialect::Admission::Refused
-            if matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT =>
-        {
-            Some(InventorLossCode::KernelCarrierUnparseable.note(
-                "the selected kernel carrier did not expose a parseable ACIS or ASM header; its native records remain retained",
-            ))
-        }
-        cadmpeg_core::dialect::Admission::Unverified { .. }
-        | cadmpeg_core::dialect::Admission::Residual
-            if matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT =>
-        {
-            let declared = match (
-                matched.declared().get("save_format_major"),
-                matched.declared().get("save_format_minor"),
-            ) {
-                (Some(major), Some(minor)) => format!("save format {major}.{minor}"),
-                (Some(major), None) => format!("save format major {major}"),
-                (None, _) => "no save format".to_owned(),
-            };
-            let message = match matched.using() {
-                Some(using) => format!("the active kernel carrier declares {declared}, which no verified Spatial ACIS band declares; its records were read with the grammar `{using}` declares, and what they decoded is reported as it decoded"),
-                None => format!("the active kernel carrier declares {declared}; its recovery names no declared save-band grammar as a substitute"),
-            };
-            Some(InventorLossCode::KernelDialectUnverified.note(message))
-        }
-        _ => None,
+    if matched.format() != cadmpeg_asm::dialect::registry_ids::FORMAT {
+        return None;
     }
+    if matches!(
+        matched.admission(),
+        cadmpeg_core::dialect::Admission::Refused
+    ) {
+        return Some(InventorLossCode::KernelCarrierUnparseable.note(
+            "the selected kernel carrier did not expose a parseable ACIS or ASM header; its native records remain retained",
+        ));
+    }
+    cadmpeg_asm::dialect::unverified_message("the active kernel carrier", matched)
+        .map(|message| InventorLossCode::KernelDialectUnverified.note(message))
 }
 
 #[cfg(test)]

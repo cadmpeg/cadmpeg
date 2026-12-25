@@ -8,7 +8,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::{curve_ends, CurveEnds, PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::loss::InventorLossCode;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState};
+use crate::rse::RseInventory;
 
 pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
     matches!(
@@ -17,6 +17,11 @@ pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
             | PmDcSketchEntityKind::BlockInstance { .. }
             | PmDcSketchEntityKind::BlockMember { .. }
     )
+}
+
+/// Whether the record is a curve, which a block instance places.
+pub(super) fn is_curve(entity: &PmDcSketchEntity) -> bool {
+    !is_non_geometric(entity) && !matches!(entity.kind, PmDcSketchEntityKind::Point { .. })
 }
 
 pub(crate) fn relation_stays_native(
@@ -194,12 +199,7 @@ pub(crate) fn member_losses(
             .segments
             .iter()
             .filter_map(|segment| {
-                let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-                    return None;
-                };
-                let RecordFrameState::Framed(table) = &bulk.records else {
-                    return None;
-                };
+                let table = segment.record_table()?;
                 Some(table.records.iter().map(move |record| {
                     (
                         segment.pair.token.key().as_str(),

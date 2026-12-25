@@ -9,9 +9,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendLineFace, BendZone, LineSide, RadiusSide, SheetMetal, SheetMetalKind,
+    BendAllowance, BendLineFace, BendZone, LineSide, RadiusSide, SheetMetal, SheetMetalKind,
 };
-use cadmpeg_ir::design::options::{NativeOption, Thickness, WallSide};
+use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult};
@@ -84,6 +84,26 @@ fn with_property(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
         let end = tail.find("</Property>").expect("terminated property");
         assert!(tail[..end].contains(&from), "{}", &tail[..end]);
         format!("{head}{}", tail.replacen(&from, &to, 1)).into_bytes()
+    })
+}
+
+/// `bytes` with the K-factor of the first object that stores one, the wall,
+/// changed.
+fn with_wall_factor(bytes: &[u8]) -> Vec<u8> {
+    rewrite_entry(bytes, "Document.xml", |data| {
+        let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
+        let at = text
+            .find("<Property name=\"kfactor\"")
+            .expect("stored K-factor");
+        let (head, tail) = text.split_at(at);
+        let stored = "value=\"0.4400000000000000\"";
+        let end = tail.find("</Property>").expect("terminated property");
+        assert!(tail[..end].contains(stored), "{}", &tail[..end]);
+        format!(
+            "{head}{}",
+            tail.replacen(stored, "value=\"0.5000000000000000\"", 1)
+        )
+        .into_bytes()
     })
 }
 
@@ -161,11 +181,13 @@ fn a_base_wall_is_a_contour_flange() {
 
 /// The line lies on the top of a flat sheet, 57 mm from the end that stays
 /// flat in the stored solid, and the far part is turned up beyond it. The two
-/// files store opposite values of `invertbend` with one solid.
+/// files store opposite values of `invertbend` with one solid. The K-factor of
+/// the wall before the fold is changed here, so that wall stays native and the
+/// fold folds back no bend of it.
 #[test]
 fn a_fold_is_a_bend_along_its_line() {
     for file in ["0.21.2-S12a", "1.1.4-S12a"] {
-        let result = decode(recipe(file));
+        let result = decode(with_wall_factor(&recipe(file)));
         let ir = result.ir();
         let operation = sheet_metal(ir, "Refold");
         let SheetMetalKind::Bend {
@@ -194,11 +216,10 @@ fn a_fold_is_a_bend_along_its_line() {
         assert_eq!(*zone, Some(BendZone::MovingSide));
         assert_eq!(*line_face, Some(BendLineFace::Inner));
         assert_eq!(*fixed_side, Some(LineSide::Left));
-        let options = operation.native_options.iter().collect::<Vec<_>>();
-        let [(name, NativeOption::Real(factor))] = options.as_slice() else {
-            panic!("{options:?}")
+        assert!(operation.native_options.is_empty());
+        let Some(BendAllowance::KFactor(factor)) = &operation.allowance else {
+            panic!("{:?}", operation.allowance)
         };
-        assert_eq!(name.to_string(), "fcstd:kfactor");
         assert_eq!(bound(ir, factor, "kfactor"), 0.44);
         assert!(result
             .report()

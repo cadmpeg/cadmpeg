@@ -17,9 +17,9 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
 use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
-use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
 
-use super::sketch::{pick, selection};
+use super::sketch::selection;
 
 #[cfg(test)]
 mod tests;
@@ -219,41 +219,30 @@ pub(crate) fn taken(
     arrangement: &Arrangement,
     picks: impl Iterator<Item = PickTarget>,
 ) -> Option<Vec<BTreeSet<usize>>> {
-    let picks = selection(picks.map(pick).collect()).ok()?;
+    let picks = selection(picks.map(Picked::new).collect()).ok()?;
     arrangement.taken(&picks).ok()
 }
 
-/// The closed chains of `curves`, the curves of `arrangement`, where each
-/// curve is in one and no curve touches another between its ends: each chain
-/// by its curves in walking order, the chains by their first curve. `None`
-/// where the curves are no such set.
-pub(crate) fn whole_chains<'a>(
-    arrangement: &Arrangement,
-    curves: &Curves<'a>,
-) -> Option<Vec<Vec<&'a SketchEntityId>>> {
-    let mut held = HashSet::new();
-    let mut chains = Vec::new();
-    for face in faces(arrangement).ok()? {
-        if face.pinched || !face.open.is_empty() || !face.outer.iter().all(whole) {
-            return None;
-        }
-        let mut uses = face.outer.iter().collect::<Vec<_>>();
-        let first = (0..uses.len()).min_by_key(|&index| &uses[index].entity)?;
-        uses.rotate_left(first);
-        if uses[0].reversed {
-            uses[1..].reverse();
-        }
-        let chain = uses
-            .into_iter()
-            .map(|usage| Some(*curves.get_key_value(&usage.entity)?.0))
-            .collect::<Option<Vec<_>>>()?;
-        if !chain.iter().all(|&entity| held.insert(entity)) {
-            return None;
-        }
-        chains.push(chain);
-    }
+/// The closed chains of the curves of `arrangement`, where each curve is in
+/// one and no curve touches another between its ends: each chain by its
+/// curves in walking order from its first curve on, the chains by their first
+/// curve. `None` where the curves are no such set.
+pub(crate) fn whole_chains(arrangement: &Arrangement) -> Option<Vec<Vec<&SketchEntityId>>> {
+    let mut chains = arrangement
+        .whole_loops()?
+        .into_iter()
+        .map(|held| {
+            let mut uses = held.uses.iter().collect::<Vec<_>>();
+            let first = (0..uses.len()).min_by_key(|&index| &uses[index].entity)?;
+            uses.rotate_left(first);
+            if uses[0].reversed {
+                uses[1..].reverse();
+            }
+            Some(uses.into_iter().map(|usage| &usage.entity).collect())
+        })
+        .collect::<Option<Vec<Vec<_>>>>()?;
     chains.sort_by_key(|chain| chain[0]);
-    (held.len() == curves.len()).then_some(chains)
+    Some(chains)
 }
 
 /// Whether the use is of a whole curve that no other repeats.
