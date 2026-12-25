@@ -1312,8 +1312,9 @@ fn unread_rule(source: &Source<'_>) -> String {
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope, &source.read.tolerances);
-    if resolved.is_none() && scope.work_plane_construction().is_none() {
-        return None;
+    if resolved.is_none() {
+        scope.work_plane_construction()?;
+        source.unstated("the stored frame of the plane");
     }
     let inputs = match scope.work_plane_construction() {
         Some(construction) => construction
@@ -1468,12 +1469,20 @@ pub(super) fn point(
         | Form::ThreePlaneIntersection { .. }
         | Form::Vertex { .. }
         | Form::EdgePlaneIntersection { .. } => Some(Relation::Coincident),
-        Form::Native { .. } => None,
+        Form::Native { reference_type, .. } => {
+            source.unstated(format!(
+                "the rule {reference_type} that constructs the point"
+            ));
+            None
+        }
     };
     let distance = matches!(relation, Some(Relation::AtParameter))
         .then(|| source.role("PathDistance", &ValueKind::Quantity(Quantity::REAL)))
         .flatten()
         .map(|parameter| ScalarDimension::Ratio(Dimension::Parameter(parameter.id.clone())));
+    if matches!(relation, Some(Relation::AtParameter)) && distance.is_none() {
+        source.unstated("the place of the point on its edge");
+    }
     let inputs = stored
         .rule
         .inputs()
