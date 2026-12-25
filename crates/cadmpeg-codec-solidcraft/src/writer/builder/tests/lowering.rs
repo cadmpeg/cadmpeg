@@ -317,6 +317,40 @@ fn clean_parametric_lowering_reports_editable_features() {
 }
 
 #[test]
+fn a_feature_with_unread_operands_is_not_written_live() {
+    let mut ir = freeze_ir();
+    let id = named(&ir, "Extrude").id.clone();
+    let extrude = ir.design.features.iter_mut().find(|held| held.id == id);
+    extrude.unwrap().unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (report, document) = synthesize(&ir);
+    let rows = &report.lowering().unwrap().features;
+    let row = rows.iter().find(|row| row.source_feature == id).unwrap();
+    assert_ne!(row.outcome, LoweringOutcome::Editable);
+    let mut written = document["features"].as_array().unwrap().iter();
+    assert!(written.all(|record| record["name"] != "Extrude"));
+}
+
+#[test]
+fn the_cleanup_of_a_result_that_the_target_does_not_hold_is_named() {
+    let mut ir = rectangle_ir();
+    let id = named(&ir, "Extrude1").id.clone();
+    let named_in = |ir: &CadIr| {
+        let (report, document) = synthesize(ir);
+        assert_eq!(document["features"][1]["name"], "Extrude1");
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains("splitter boundaries")
+                && loss.message.contains(id.as_str())
+        })
+    };
+    assert!(!named_in(&ir));
+    let features = &mut ir.design.features;
+    let extrude = features.iter_mut().find(|held| held.id == id).unwrap();
+    extrude.definition.refine = Some(true);
+    assert!(named_in(&ir));
+}
+
+#[test]
 fn history_step_fallback_reports_the_freeze_boundary() {
     let ir = freeze_ir();
     let (report, document) = synthesize(&ir);
