@@ -3994,7 +3994,6 @@ fn project_mesh_bodies(
             &native.design_mesh_features,
         ));
     let mut texture_assets = Vec::new();
-    let mut unresolved_textures = Vec::new();
     for texture in native
         .design_mesh_features
         .iter()
@@ -4010,25 +4009,14 @@ fn project_mesh_bodies(
             continue;
         }
         let filename = texture.file.filename();
-        texture_assets.push(
-            match crate::design::decode::image::embedded_image_asset(ctx, scan, filename)? {
-                Some(asset) => asset,
-                None => {
-                    unresolved_textures.push(filename);
-                    external_image(texture.asset.clone(), filename)?
-                }
-            },
-        );
-    }
-    if !unresolved_textures.is_empty() {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::MeshTextureUnresolved,
-            format_args!(
-                "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
-                unresolved_textures.join(", ")
-            ),
-        );
+        let embedded = match texture.file.archive_entry_name() {
+            Some(_) => crate::design::decode::image::embedded_image_asset(ctx, scan, filename)?,
+            None => None,
+        };
+        texture_assets.push(match embedded {
+            Some(asset) => asset,
+            None => external_image(texture.asset.clone(), filename)?,
+        });
     }
     extend_unique_assets(&[], &mut ir.model.assets, texture_assets)?;
     let mut texture_tables = std::collections::HashMap::new();

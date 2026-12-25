@@ -83,6 +83,35 @@ fn a_mesh_with_a_missing_texture_file_transfers() {
     }
 }
 
+/// The folders of a stored texture path can name a person, so the document and
+/// the report hold the file name alone.
+#[test]
+fn a_missing_texture_file_is_named_without_its_folders() {
+    let mut ids = std::collections::BTreeSet::new();
+    for stored in [r"D:\people\someone\wood.png", "/people/someone/wood.png"] {
+        let decoded =
+            crate::test_support::native_fixture::decode_full(&f3d_with_textured_mesh(stored, None));
+        let [asset] = decoded.ir().model.assets.as_slice() else {
+            panic!("one texture asset: {:?}", decoded.ir().model.assets);
+        };
+        assert_eq!(asset.name.as_ref().unwrap().as_str(), "wood.png");
+        let cadmpeg_ir::assets::AssetContent::External { uri } = &asset.content else {
+            panic!("the archive has no image");
+        };
+        assert_eq!(uri.as_str(), "wood.png");
+        ids.insert(asset.id.clone());
+        let losses = &decoded.report().losses;
+        assert!(losses.iter().any(|loss| loss.message.contains("wood.png")));
+        assert!(!format!("{losses:?}").contains("someone"));
+        assert!(!decoded
+            .ir()
+            .to_canonical_json()
+            .unwrap()
+            .contains("someone"));
+    }
+    assert_eq!(ids.len(), 2, "two stored paths are two files");
+}
+
 /// A tessellated 20 mm box is a current mesh body. Its record names its Scene
 /// state without a Scene node.
 #[test]

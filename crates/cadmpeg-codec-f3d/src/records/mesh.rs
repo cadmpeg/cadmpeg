@@ -237,7 +237,8 @@ pub(crate) struct DesignMeshTextureResource {
     pub(crate) asset: AssetId,
 }
 
-/// A filename record and the archive entry with its exact basename.
+/// A filename record and the archive entry with its exact basename, or the
+/// file name of the stored path where the archive has no such entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshTextureFile {
     record: DesignMeshRecordIdentity,
@@ -252,11 +253,17 @@ impl DesignMeshTextureFile {
         filename: String,
         archive_entry_name: Option<String>,
     ) -> Result<Self, String> {
-        if filename.is_empty()
-            || archive_entry_name
-                .as_deref()
-                .is_some_and(|entry| entry.rsplit('/').next() != Some(filename.as_str()))
-        {
+        let Some(entry) = &archive_entry_name else {
+            if filename.trim().is_empty() || filename.contains(['/', '\\']) {
+                return Err("filename without an archive entry must be one path component".into());
+            }
+            return Ok(Self {
+                record,
+                filename,
+                archive_entry_name,
+            });
+        };
+        if filename.is_empty() || entry.rsplit('/').next() != Some(filename.as_str()) {
             return Err("archive_entry_name basename must match nonempty filename".into());
         }
         let byte_length = u64::try_from(filename.encode_utf16().count())
@@ -312,7 +319,8 @@ struct DesignMeshTextureResourceWire {
     filename_record: DesignMeshRecordIdentity,
     /// Byte offset of the filename-record reference.
     filename_record_reference_offset: u64,
-    /// Archive-entry basename stored by `filename_record`.
+    /// Archive-entry basename stored by `filename_record`, or the file name of
+    /// the stored path where the archive has no such entry.
     filename: String,
     /// Byte offset of the UTF-16LE filename code units.
     filename_offset: u64,

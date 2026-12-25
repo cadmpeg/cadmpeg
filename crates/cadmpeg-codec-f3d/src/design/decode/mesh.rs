@@ -64,7 +64,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(super) const PARAMESH_MODULE: &str = "ParaMesh";
 const COMMON_DATA_MODULE: &str = "CommonData";
@@ -1741,6 +1741,21 @@ fn parse_mesh_texture_filename_record(
     Ok((identity, filename))
 }
 
+/// The name and the asset of the texture file `stored_name` that the archive
+/// does not hold. The folders of a stored path can name a person, so the name
+/// is the file name alone, and the asset tells two paths apart by a digest.
+fn external_texture(
+    source_entry_name: &str,
+    stored_name: &str,
+) -> (String, cadmpeg_ir::assets::AssetId) {
+    let name = crate::xref::file_name(stored_name)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("unnamed texture");
+    let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(stored_name.as_bytes());
+    let asset = crate::ids::neutral_asset_id(&format!("{source_entry_name}/{}", digest.as_str()));
+    (name.to_owned(), asset)
+}
+
 fn unique_record_map<T>(
     records: Vec<T>,
     record_index: impl Fn(&T) -> u32,
@@ -2623,6 +2638,7 @@ where
     let mut features = Vec::new();
     let mut failures = Vec::new();
     let mut losses = Vec::new();
+    let mut unresolved_textures = BTreeSet::new();
     for collection in collections {
         let collection_index = collection.collection.record().record_index();
         let joined = (|| {
@@ -2709,6 +2725,7 @@ where
 
             let mut filename_entries = mesh_filename_entries(&texture_table.filenames);
             let mut textures = Vec::new();
+            let mut external_files = Vec::new();
             for flag in &texture_table.flags {
                 let filename_entry = filename_entries
                     .remove(&flag.resource_guid.as_str().to_ascii_uppercase())
@@ -2721,14 +2738,16 @@ where
                     .ok_or_else(|| {
                         stream_error("each texture filename reference targets a filename record")
                     })?;
-                let (filename_record, filename) =
+                let (filename_record, stored_name) =
                     parse_mesh_texture_filename_record(bytes, filename_frame)?;
-                let archive_entry_name = entry_for_filename(&filename)?;
-                let asset = crate::ids::neutral_asset_id(
-                    archive_entry_name
-                        .as_deref()
-                        .unwrap_or(&format!("{source_entry_name}/{filename}")),
-                );
+                let archive_entry_name = entry_for_filename(&stored_name)?;
+                let (filename, asset) = if let Some(entry) = &archive_entry_name {
+                    (stored_name, crate::ids::neutral_asset_id(entry))
+                } else {
+                    let external = external_texture(source_entry_name, &stored_name);
+                    external_files.push(stored_name);
+                    external
+                };
                 textures.push(DesignMeshTextureResource {
                     ordinal: flag.ordinal,
                     resource_guid: flag.resource_guid.clone(),
@@ -2868,10 +2887,13 @@ where
             )
             .map_err(|message| malformed_mesh_graph(&stream, &message))?;
             feature.operation_bodies = operation_bodies;
-            Ok(feature)
+            Ok((feature, external_files))
         })();
         match joined {
-            Ok(feature) => features.push(feature),
+            Ok((feature, external_files)) => {
+                features.push(feature);
+                unresolved_textures.extend(external_files);
+            }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => failures.push((collection_index, error)),
         }
@@ -2884,6 +2906,16 @@ where
             .unwrap_or_else(|| {
                 malformed_mesh_graph(&stream, "a mesh collection joins its bodies")
             }));
+    }
+    if !unresolved_textures.is_empty() {
+        let known = || unresolved_textures.iter().map(String::as_str);
+        let names = known()
+            .map(|path| crate::xref::message_name(path, known()))
+            .collect::<Vec<_>>();
+        losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
+            "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
+            names.join(", ")
+        )));
     }
     let collections_joined = !unread_collection && failures.is_empty();
     for (collection_index, error) in failures {
