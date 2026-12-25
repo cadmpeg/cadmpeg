@@ -36,6 +36,32 @@ fn a_span_gives_the_sketch_lines_whose_references_start_in_it() {
     assert_eq!(exact.lines("lane", &(10..50)), [line(10), line(40)]);
 }
 
+/// A hole scope names its bodies by the components of its list. A list with a
+/// component that names no body gives none, and so do two holes of one number.
+#[test]
+fn a_hole_scope_gives_the_bodies_of_its_list() {
+    use crate::carchive::reader::WalkedEntity;
+
+    let body = |producer: u32| Some(WalkedEntity::Body(Some(vec![81, producer, 7, 0])));
+    let mut exact = ExactProfiles::default();
+    exact.insert_entities(
+        "lane",
+        vec![(20, body(4)), (30, body(5)), (40, body(6)), (50, None)],
+    );
+    exact.insert_hole_targets(
+        "lane",
+        vec![(7, 25, 2), (8, 35, 2), (9, 25, 1), (9, 35, 1), (10, 45, 3)],
+    );
+    let producers = |hole| {
+        let bodies = exact.hole_target("lane", hole)?;
+        Some(bodies.iter().map(|list| list[1]).collect::<Vec<_>>())
+    };
+    assert_eq!(producers(7), Some(vec![5, 6]));
+    for hole in [8, 9, 10, 11] {
+        assert_eq!(producers(hole), None);
+    }
+}
+
 /// A face reference that starts at `start` and whose first hop has the producer `fid`.
 fn reference(start: usize, fid: u32) -> crate::carchive::reader::WalkedFaceReference {
     crate::carchive::reader::WalkedFaceReference {

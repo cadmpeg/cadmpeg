@@ -150,6 +150,8 @@ pub(crate) struct ExactProfiles {
     combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The display dimensions that the walk of each lane read.
+    displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
@@ -176,8 +178,13 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a component in an assembly context.
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The holes of each lane whose scope lists bodies: the object identifier,
+    /// where the list starts, and its count.
+    hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
+    /// The values of the cosmetic threads that the walk of each lane read.
+    thread_values: HashMap<String, Vec<crate::carchive::reader::ThreadValues>>,
     /// The names of the flat patterns that the walk of each lane read, each
     /// with the list of its fixed face.
     flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
@@ -359,6 +366,29 @@ impl ExactProfiles {
         sole::sole(chamfers.filter(|chamfer| chamfer.name == name))
     }
 
+    /// Keep the display dimensions that the walk of the lane `lane` read.
+    pub(crate) fn insert_displayed(&mut self, lane: &str, displayed: Vec<(usize, Option<f64>)>) {
+        self.displayed.insert(lane.to_owned(), displayed);
+    }
+
+    /// The lengths in metres that the display dimensions of the lane `lane` in
+    /// `span` show. `None` where one of them shows no length, and where the
+    /// walk stopped before the end of the span, which can hold more of them.
+    pub(crate) fn displayed_lengths(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<f64>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let displayed = self.displayed.get(lane)?.iter();
+        displayed
+            .filter(|(at, _)| span.contains(at))
+            .map(|(_, length)| *length)
+            .collect()
+    }
+
     /// Keep the body mirrors that the walk of the lane `lane` read.
     pub(crate) fn insert_mirrors(
         &mut self,
@@ -387,6 +417,35 @@ impl ExactProfiles {
         entities: Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>,
     ) {
         self.entities.insert(lane.to_owned(), entities);
+    }
+
+    /// The first `count` components that the walk of the lane `lane` read after
+    /// `at`, each by the list of a face of the body that it names. `None` where
+    /// one of them names no body of this part.
+    pub(crate) fn bodies_at(&self, lane: &str, at: usize, count: usize) -> Option<Vec<&Vec<u32>>> {
+        use crate::carchive::reader::WalkedEntity;
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= at);
+        let listed = entities.get(first..first.checked_add(count)?)?;
+        let bodies = listed.iter().map(|(_, entity)| match entity {
+            Some(WalkedEntity::Body(list)) => list.as_ref(),
+            _ => None,
+        });
+        bodies.collect()
+    }
+
+    /// Keep the holes of the lane `lane` whose scope lists bodies.
+    pub(crate) fn insert_hole_targets(&mut self, lane: &str, holes: Vec<(u32, usize, usize)>) {
+        self.hole_targets.insert(lane.to_owned(), holes);
+    }
+
+    /// The bodies that the scope of the one hole `object` of the lane `lane`
+    /// lists, as [`Self::bodies_at`] gives them.
+    pub(crate) fn hole_target(&self, lane: &str, object: u32) -> Option<Vec<&Vec<u32>>> {
+        let holes = self.hole_targets.get(lane)?.iter();
+        let mut holes = holes.filter(|(hole, ..)| *hole == object);
+        let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
+        self.bodies_at(lane, at, count)
     }
 
     /// Whether the walk of the lane `lane` stopped before the end of `span`.
@@ -529,6 +588,26 @@ impl ExactProfiles {
     ) -> Option<&crate::carchive::reader::WalkedSweep> {
         let sweeps = self.sweeps.get(lane)?.iter();
         sole::sole(sweeps.filter(|sweep| sweep.name == name))
+    }
+
+    /// Keep the values of the cosmetic threads the walk of the lane `lane` read.
+    pub(crate) fn insert_thread_values(
+        &mut self,
+        lane: &str,
+        values: Vec<crate::carchive::reader::ThreadValues>,
+    ) {
+        self.thread_values.insert(lane.to_owned(), values);
+    }
+
+    /// The values of the one cosmetic thread in `span` of the lane `lane`.
+    pub(crate) fn thread_values(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::reader::ThreadValues> {
+        let values = self.thread_values.get(lane)?.iter();
+        let mut values = values.filter(|values| span.contains(&values.at));
+        values.next().filter(|_| values.next().is_none()).copied()
     }
 
     /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
