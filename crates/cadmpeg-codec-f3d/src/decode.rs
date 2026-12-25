@@ -1432,35 +1432,41 @@ fn model_brep_candidates<'s>(
 /// so the caller runs this after the binary candidate loop. Every `.sat` and
 /// `.smt` entry that parses and produces geometry joins the merged graph;
 /// with more than one contributing entry, each graph is qualified by its
-/// entry basename.
+/// entry basename. An entry that does not decode is given up alone; the
+/// result counts them.
 fn try_decode_text_model(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<(BrepFacts, Brep)>, CodecError> {
+) -> Result<Option<(BrepFacts, Brep, usize)>, CodecError> {
     let mut parts: Vec<(BrepFacts, Brep)> = Vec::new();
+    let mut undecoded = 0;
     for name in container::text_brep_names(scan) {
         let bytes = scan.entry_bytes(name)?;
-        let stream = match scan.text_breps.get(name) {
-            Some(crate::container::TextBrepFraming::Parsed(stream)) => stream,
-            Some(crate::container::TextBrepFraming::Unframed(error)) => {
-                return Err(CodecError::malformed(format_args!(
-                    "text BREP entry {name} failed to parse: {error}"
-                )));
-            }
-            Some(crate::container::TextBrepFraming::Malformed(error)) => {
-                return Err(CodecError::malformed(error));
-            }
+        let framed = match scan.text_breps.get(name) {
+            Some(crate::container::TextBrepFraming::Parsed(stream)) => Ok(stream),
+            Some(
+                crate::container::TextBrepFraming::Unframed(error)
+                | crate::container::TextBrepFraming::Malformed(error),
+            ) => Err(CodecError::malformed(error)),
             Some(crate::container::TextBrepFraming::UnsupportedLength(error)) => {
-                return Err(CodecError::NotImplemented(error.to_string()));
+                Err(CodecError::NotImplemented(error.to_string()))
             }
-            None => {
-                return Err(CodecError::malformed(format_args!(
-                    "text BREP entry {name} was not framed"
-                )));
+            None => Err(CodecError::malformed("the text stream was not framed")),
+        };
+        let read = framed.and_then(|stream| {
+            brep::decode_text(ctx, stream, bytes, name, crate::ids::ID_FORMAT)
+                .map(|decoded| (stream, decoded))
+        });
+        let (stream, mut decoded) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                let cause = Cause::Unreadable.of(&error);
+                given_up.extend(scan.give_up_entry(ctx, name, cause, error)?);
+                undecoded += 1;
+                continue;
             }
         };
-        let mut decoded = brep::decode_text(ctx, stream, bytes, name, crate::ids::ID_FORMAT)?;
         if decoded.asm.surfaces.is_empty()
             && decoded.asm.points.is_empty()
             && decoded.asm.faces.is_empty()
@@ -1507,7 +1513,7 @@ fn try_decode_text_model(
             Some((_, whole)) => whole.append(part),
         }
     }
-    Ok(merged)
+    Ok(merged.map(|(facts, whole)| (facts, whole, undecoded)))
 }
 
 /// Optional geometry index after a successful B-rep transfer.
@@ -3662,14 +3668,16 @@ fn decode_scanned_document<'a>(
 
     // No binary stream decoded: the model may be carried only in the text
     // encoding.
-    if let Some((text_facts, text_brep)) = try_decode_text_model(ctx, scan, &mut brep_given_up)? {
+    if let Some((text_facts, text_brep, undecoded)) =
+        try_decode_text_model(ctx, scan, &mut brep_given_up)?
+    {
         let (session, path) = F3dDecodeSession::from_geometry(
             ctx,
             scan,
             &text_facts,
             text_brep,
             Vec::new(),
-            0,
+            undecoded,
             DecodeSessionState {
                 token,
                 admitted_entities,
