@@ -154,12 +154,12 @@ pub(super) fn read(
         profile_normal,
         drafts: Drafts {
             second: if side_type(ctx, properties)? == Some(1) {
-                taper_angle(ctx, properties, "TaperAngle2")?
+                draft(required!(taper_angle(ctx, properties, "TaperAngle2")?))
             } else {
                 None
             },
-            taper: taper_angle(ctx, properties, "TaperAngle")?,
-            reverse: taper_angle(ctx, properties, "TaperAngleRev")?,
+            taper: draft(required!(taper_angle(ctx, properties, "TaperAngle")?)),
+            reverse: draft(required!(taper_angle(ctx, properties, "TaperAngleRev")?)),
         },
         starts_body: links.starts(),
     };
@@ -594,24 +594,21 @@ fn termination(
     })
 }
 
-/// The draft angle under `key`, in canonical radians.
-///
-/// `FreeCAD` writes every taper property and spells "no draft" with the native
-/// sentinel `0`, so a stated zero is no draft. A stated non-zero angle is
-/// degrees. A value that is not a slope is a malformed property.
+/// The draft of a side with taper `angle`. `FreeCAD` writes every taper property
+/// and states "no draft" as `0`.
+fn draft(angle: SlopeAngle) -> Option<SlopeAngle> {
+    Some(angle).filter(|angle| angle.get() != 0.0)
+}
+
+/// The taper stored under `key` in degrees, zero where the property is absent.
+/// `None` where it is a right angle or more, which `FreeCAD` does not extrude.
 fn taper_angle(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     key: &str,
 ) -> Result<Option<SlopeAngle>, CodecError> {
-    let Some(degrees) =
-        super::scalar_named(ctx, properties, key)?.filter(|angle| angle.get() != 0.0)
-    else {
-        return Ok(None);
-    };
-    SlopeAngle::try_from(degrees.get().to_radians())
-        .map(Some)
-        .map_err(|error| CodecError::malformed(format_args!("{key}: {error}")))
+    let degrees = super::scalar_named(ctx, properties, key)?.unwrap_or(FiniteReal::ZERO);
+    Ok(SlopeAngle::new(degrees.get().to_radians()))
 }
 
 fn legacy_two_lengths(

@@ -3188,7 +3188,8 @@ termination, while signed blind lengths preserve the persisted side orientation.
 both taper angles and offsets, whether length follows the profile normal, and whether multiple
 profile faces are allowed. Direction provenance distinguishes the profile normal, an explicit
 custom vector, and a selected reference axis while also retaining the normalized resolved
-direction. A non-sketch planar profile supplies its profile normal from its persisted placement
+direction. A taper of 90 degrees or more in either sense has no extrusion; it leaves the operation
+native. A non-sketch planar profile supplies its profile normal from its persisted placement
 frame. Reversal inverts the direction.
 
 A body's `Group` list orders its solid features. Its first solid feature creates a new body
