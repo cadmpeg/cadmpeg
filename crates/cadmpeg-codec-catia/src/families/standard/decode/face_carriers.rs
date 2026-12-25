@@ -200,8 +200,7 @@ pub(super) fn bind_owned_carriers(
         }
         domains.push(domain);
     }
-    let Some(bindings) = invariant_face_carrier_bindings(ctx, &domains, owners.len(), budget)?
-    else {
+    let Some(bindings) = invariant_face_carrier_bindings(&domains, owners.len(), budget) else {
         return Ok(0);
     };
     let bound = faces
