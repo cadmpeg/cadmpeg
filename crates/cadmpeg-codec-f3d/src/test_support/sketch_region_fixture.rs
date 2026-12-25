@@ -11,32 +11,25 @@ use super::tokens_fixture::{
 };
 use super::{indexed_header, lp_utf16};
 
-/// One triangular body. Body `i` of a stream lies at height `i` centimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct TriangleBody {
-    /// Native body key; `-1` is the null key.
     pub(crate) key: i64,
-    /// Edges, of three, that store a `sketch_attrib_def` record.
     pub(crate) linked_edges: usize,
-    /// Whether the face stores an attribute.
     pub(crate) face_attribute: bool,
 }
 
-/// All edges linked and an unattributed face: a sketch region.
 pub(crate) const SKETCH_REGION: TriangleBody = TriangleBody {
     key: -1,
     linked_edges: 3,
     face_attribute: false,
 };
 
-/// No linked edge and an attributed face: an ordinary model body.
 pub(crate) const MODEL_BODY: TriangleBody = TriangleBody {
     key: -1,
     linked_edges: 0,
     face_attribute: true,
 };
 
-/// All edges linked and an attributed face: a surface made from a Sketch.
 pub(crate) const SKETCH_SURFACE: TriangleBody = TriangleBody {
     key: -1,
     linked_edges: 3,
@@ -50,7 +43,6 @@ fn null_prefix(r: &mut Vec<u8>) {
     t_ref(r, -1);
 }
 
-/// A stream of the given bodies, each one face on its own plane.
 pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
     let mut r = Vec::new();
     t_ident(&mut r, "asmheader");
@@ -206,8 +198,6 @@ pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
     out
 }
 
-/// A Design stream whose one snapshot body map names `blob` and holds `pairs`
-/// of `(selector, entity)`.
 pub(crate) fn snapshot_map_design(blob: &str, pairs: &[(u64, u64)]) -> (Vec<u8>, Vec<u8>) {
     const CARRIER: u64 = 900;
     const CONTAINER: u64 = 700;

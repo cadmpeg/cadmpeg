@@ -11,7 +11,6 @@ const FRAME: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// The stored layout of an extended cylinder fixture.
 #[derive(Clone, Copy)]
 struct Form {
     length: usize,
@@ -30,10 +29,8 @@ struct Form {
 }
 
 const MEMBERS: [u32; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
-/// A body browser node, which no ordered table lists.
 const NODE: u32 = 35;
 
-/// The bodies that a form with one populated run names.
 fn bodies(form: Form) -> DesignCylinderBodies {
     if form.before_guid == 0 {
         DesignCylinderBodies {
@@ -357,7 +354,6 @@ fn extended_cylinder_members_open_or_close_the_ordered_table() {
     assert_eq!(prologue.construction.bodies, None);
 }
 
-/// The frame keeps its operation and its placement.
 #[test]
 fn body_runs_that_do_not_fill_their_place_are_unread() {
     let (bytes, scope) = frame(506, 7);

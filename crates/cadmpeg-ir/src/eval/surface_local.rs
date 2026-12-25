@@ -19,8 +19,6 @@ use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::{FinitePoint3, FiniteVector3};
 
-/// A fast point needs only its mapped parameters to evaluate partials.
-/// Keep the homogeneous sum and bases only when the exact path formed them.
 pub(super) struct NurbsSurfaceLocal<'a> {
     pub(super) surface: &'a NurbsSurface,
     parameters: [f64; 2],
@@ -44,17 +42,12 @@ struct ExactLocal {
     point: [FiniteReal; 3],
 }
 
-/// The derivative bases, homogeneous sums and finite lanes of the first
-/// partials at a NURBS surface point.
 pub(super) struct NurbsSurfaceFirstPartials {
     bases: [decode::SupportValues<f64>; 2],
     sums: [Homogeneous; 2],
     pub(super) lanes: [[FiniteReal; 3]; 2],
 }
 
-/// The homogeneous sum of a NURBS surface's poles local to `spans`, blended
-/// by `u_values` along `u` and `v_values` along `v`. A missing pole and a
-/// value that is not finite leave no sum.
 fn nurbs_local_sum(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -80,9 +73,6 @@ fn nurbs_local_sum(
     ))?
 }
 
-/// The terms of [`nurbs_local_sum`] in `u`-major order: each blend pair with
-/// its pole's weight and position. Its size hint is that of a row-by-row
-/// traversal, so the sum charges its work at the same terms.
 #[derive(Clone)]
 pub(super) struct LocalPoleTerms<'a> {
     pub(super) surface: &'a NurbsSurface,
@@ -98,7 +88,6 @@ impl Iterator for LocalPoleTerms<'_> {
         let [i, j] = self.at;
         let u_value = *self.values[0].get(i)?;
         let Some(&v_value) = self.values[1].get(j) else {
-            // An empty `v` window yields no term in any row.
             self.at = [self.values[0].len(), 0];
             return None;
         };
@@ -123,7 +112,6 @@ impl Iterator for LocalPoleTerms<'_> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         let [rows, columns] = [self.values[0].len(), self.values[1].len()];
         let [i, j] = self.at;
-        // A row is drawn when its first term is; `at` names the next term.
         let drawn = if j == 0 { i } else { i + 1 };
         let in_row = if j == 0 { 0 } else { columns - j };
         if drawn < rows {
@@ -153,10 +141,6 @@ impl NurbsSurfaceLocal<'_> {
         }
     }
 
-    /// The first partials, or why they have none. At the finite point over
-    /// finite knots, a derivative basis that is absent, a sum that is absent
-    /// and a projection that is absent or overflows each left the finite
-    /// range.
     pub(super) fn first(
         &self,
         scratch: &decode::Scratch<'_, '_>,
@@ -197,8 +181,6 @@ impl NurbsSurfaceLocal<'_> {
         })())
     }
 
-    /// The second partials over `first`, or why they have none, in the terms
-    /// of [`Self::first`].
     pub(super) fn second(
         &self,
         scratch: &decode::Scratch<'_, '_>,
@@ -283,8 +265,6 @@ pub(super) fn nurbs_surface_point_only(
 
 type PointWithSpans = ([FiniteReal; 3], Option<[usize; 2]>);
 
-/// Point-only NURBS surface evaluation reusing span hints without building
-/// `FastPointCache` or `NurbsSurfaceLocal`.
 #[inline]
 pub(super) fn nurbs_surface_point_only_with_hint(
     scratch: &decode::Scratch<'_, '_>,
@@ -340,8 +320,6 @@ pub(super) fn nurbs_surface_local_with_hint<'a>(
     scratch.settle(result)
 }
 
-/// [`nurbs_surface_local`] as the exact path forms it, at parameters that
-/// [`nurbs_surface_parameters`] mapped.
 fn nurbs_surface_local_exact<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
@@ -357,8 +335,6 @@ fn nurbs_surface_local_exact<'a>(
     })
 }
 
-/// [`nurbs_surface_local`] as [`fast_nurbs`] forms it, with its work paid at
-/// once; `None` leaves the evaluation, uncharged, to the exact path.
 fn fast_nurbs_surface_local<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
@@ -383,7 +359,6 @@ fn fast_nurbs_surface_local<'a>(
     ))
 }
 
-/// A scratch that charges nothing, for work that a fast evaluation has paid.
 fn unpaid_scratch() -> decode::Scratch<'static, 'static> {
     decode::Scratch::new(admission::EvaluationAdmission::Standard)
 }
@@ -403,8 +378,6 @@ fn fast_nurbs_local(
     }
 }
 
-/// The parameters of a NURBS surface evaluation, mapped into a periodic
-/// direction's domain.
 pub(super) fn nurbs_surface_parameters(
     surface: &NurbsSurface,
     u_at: f64,
@@ -467,8 +440,6 @@ fn nurbs_surface_local_unsettled(
         ))
         .flatten()
         .ok_or(no_value)?;
-    // At a finite parameter over finite knots, the basis is absent or not
-    // finite only where one of its terms left the finite range.
     let u_basis = basis::bspline_basis(scratch, surface.u_knots(), u_degree, u_span, u_at)
         .ok_or(unreached)?;
     let v_basis = basis::bspline_basis(scratch, surface.v_knots(), v_degree, v_span, v_at)
@@ -493,8 +464,6 @@ fn nurbs_surface_local_unsettled(
     })
 }
 
-/// A NURBS surface's point and first partials at `(u, v)`, the partials with
-/// their own outcome, or why the point has none.
 pub(super) fn nurbs_surface_first_order(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -505,8 +474,6 @@ pub(super) fn nurbs_surface_first_order(
     nurbs_surface_first_order_with_hint(scratch, surface, u_at, v_at, &mut span_hint)
 }
 
-/// [`nurbs_surface_first_order`] reusing and updating a caller-supplied span
-/// hint for [`fast_nurbs`].
 pub(super) fn nurbs_surface_first_order_with_hint(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -616,7 +583,6 @@ pub(super) fn nurbs_surface_foot_jet_with_hint(
 }
 
 impl NurbsSurfaceLocal<'_> {
-    /// The point with its first partials.
     pub(super) fn first_order(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
         match self.fast_first(scratch) {
             Some(first) => SurfaceFirstOrder {
@@ -627,8 +593,6 @@ impl NurbsSurfaceLocal<'_> {
         }
     }
 
-    /// The first partials as [`fast_nurbs`] forms them at a point it formed,
-    /// with their work paid at once; `None` charges nothing.
     fn fast_first(&self, scratch: &decode::Scratch<'_, '_>) -> Option<[[FiniteReal; 3]; 2]> {
         if matches!(self.base, LocalBase::Exact(_)) || !fast_nurbs::enabled() {
             return None;
@@ -644,7 +608,6 @@ impl NurbsSurfaceLocal<'_> {
         Some(first)
     }
 
-    /// [`Self::first_order`] with the partials the exact path forms.
     fn first_order_exact(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceFirstOrder {
         SurfaceFirstOrder {
             point: finite_point(self.point),
@@ -655,8 +618,6 @@ impl NurbsSurfaceLocal<'_> {
     }
 }
 
-/// A NURBS surface's point with its first and second partials at `(u, v)`,
-/// each order with its own outcome, or why the point has none.
 pub(super) fn nurbs_surface_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -667,7 +628,6 @@ pub(super) fn nurbs_surface_jet(
     nurbs_surface_jet_with_hint(scratch, surface, u_at, v_at, &mut span_hint)
 }
 
-/// [`nurbs_surface_jet`] with a reusable span hint for [`fast_nurbs`].
 pub(super) fn nurbs_surface_jet_with_hint(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -687,9 +647,6 @@ pub(super) fn nurbs_surface_jet_with_hint(
     scratch.settle(result)
 }
 
-/// [`nurbs_surface_jet`] as [`fast_nurbs`] forms it, each order it accepts
-/// with its work paid at once; `None` leaves the evaluation, uncharged, to
-/// the exact path.
 fn fast_nurbs_surface_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
@@ -717,8 +674,6 @@ fn fast_nurbs_surface_jet(
     let local = fast_nurbs_local(surface, at, lanes.point, None);
     if let Some((first, first_work)) = lanes.first {
         if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
-            // The second partials correct the exact path's first partials,
-            // whose work the fast partials have paid.
             let second = basis_pair
                 .as_ref()
                 .and_then(|bases| exact_second_with_bases(scratch, surface, bases))
@@ -739,8 +694,6 @@ fn fast_nurbs_surface_jet(
 }
 
 impl NurbsSurfaceLocal<'_> {
-    /// The point with its first and second partials as the exact path forms
-    /// them.
     fn jet_exact(&self, scratch: &decode::Scratch<'_, '_>) -> SurfaceJet {
         let first = self.first(scratch);
         let second = first
@@ -755,9 +708,6 @@ impl NurbsSurfaceLocal<'_> {
     }
 }
 
-/// Exact second partials computed directly from the already-validated
-/// `AxisBasis` values, slopes, and curvatures when `S=6` second partials
-/// reject and `charges_each_step()` is inactive.
 pub(super) fn exact_second_with_bases(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,

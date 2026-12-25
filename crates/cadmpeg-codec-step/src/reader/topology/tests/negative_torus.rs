@@ -14,8 +14,6 @@ const MAJOR: f64 = -3.0;
 const MINOR: f64 = 5.0;
 const EPS_POINT: f64 = 1.0e-9;
 
-/// One face on the torus about `z` with major radius `MAJOR` and minor
-/// radius `MINOR`, bounded by its circle of radius 3 at height 5.
 fn source(same_sense: &str) -> String {
     format!(
         "ISO-10303-21;HEADER;FILE_DESCRIPTION(('lemon'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;\
@@ -32,7 +30,6 @@ fn source(same_sense: &str) -> String {
     )
 }
 
-/// The source surface at `(u, v)` and its `Su × Sv`.
 fn source_normal(u: f64, v: f64) -> (Point3, Vector3) {
     let ring = MAJOR + MINOR * v.cos();
     let point = Point3::new(ring * u.cos(), ring * u.sin(), MINOR * v.sin());

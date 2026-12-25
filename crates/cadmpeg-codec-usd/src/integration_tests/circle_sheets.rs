@@ -19,8 +19,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::CadIr;
 
-/// One loop of a face: one coedge on a whole circle, with the line pcurve
-/// `pcurve_origin + t * pcurve_direction` of the circle's parameter `t`.
 #[derive(Clone, Copy)]
 pub(super) struct CircleLoop {
     pub(super) key: &'static str,
@@ -33,9 +31,6 @@ pub(super) struct CircleLoop {
     pub(super) sense: Sense,
 }
 
-/// The sheet body `name` with one face of sense `sense` on `surface`, bounded
-/// by `circles`, each over the edge range `t ∈ [0, 2π]`. Its records are
-/// identified as `test:model:SCOPE#KEY`.
 pub(super) fn circle_sheet(
     scope: &str,
     name: &str,

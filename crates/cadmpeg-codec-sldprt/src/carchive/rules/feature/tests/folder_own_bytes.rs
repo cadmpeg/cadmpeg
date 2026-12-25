@@ -16,8 +16,6 @@ fn a_mate_group_is_a_feature_object_with_no_bytes_of_its_own() {
     });
 }
 
-/// A `moLiveSectionFolder_c` feature with an empty block, the block u32, and
-/// `own` as the folder's own bytes.
 fn live_section_folder(own: &[u8]) -> Vec<u8> {
     let mut bytes = solid_body_folder_feature();
     bytes.truncate(bytes.len() - 4);

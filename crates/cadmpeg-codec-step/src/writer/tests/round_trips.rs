@@ -295,7 +295,6 @@ fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
         assert!(record.contains(&format!(",{stated},.F.")), "{record}");
     }
 
-    // The record of the clockwise parabola runs with `-t / (2 F)`.
     let record = ParabolaPcurve::with_curve_parameter(
         Point2::new(2.0, 3.0),
         Point2::new(1.0, 0.0),
@@ -573,12 +572,9 @@ fn emit_curve_only(g: &CurveGeometry) -> String {
 }
 
 fn buf_line_count(text: &str) -> usize {
-    // Count DATA-section instance lines: those starting with '#'.
     text.lines().filter(|l| l.starts_with('#')).count()
 }
 
-/// A minimal single-cylinder-surface document exercising analytic emission and
-/// interning of shared points/directions.
 pub(super) fn cylinder_surface_doc() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
@@ -731,7 +727,6 @@ fn writer_round_trips_every_exact_step_pcurve_family(
         ir.geometry.pcurves[0].geometry = geometry.clone();
         align_sheet_edge_to_pcurve(&mut ir, &geometry)?;
         let output_text = written_step(&ir, StepSchema::Ap214).0;
-        // A placed line is written as the line it places.
         let expected = if matches!(&geometry, PcurveGeometry::Transformed(_)) {
             assert!(!output_text.contains("CURVE_REPLICA"));
             PcurveGeometry::Line(
@@ -756,8 +751,6 @@ fn writer_round_trips_every_exact_step_pcurve_family(
     Ok(())
 }
 
-/// A parabola whose unit axes and focal distance are not the parameterization
-/// of a `PARABOLA` record.
 #[test]
 fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
 ) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
@@ -1097,7 +1090,6 @@ fn cube_has_valid_part21_envelope() {
     assert!(s.contains("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));"));
     assert!(s.contains("\nDATA;\n"));
     assert!(s.trim_end().ends_with("END-ISO-10303-21;"));
-    // ENDSEC appears twice: once closing HEADER, once closing DATA.
     assert_eq!(s.matches("ENDSEC;").count(), 2);
 }
 
@@ -1106,17 +1098,14 @@ fn cube_emits_full_brep_hierarchy() {
     let s = export(&unit_cube().expect("unit cube fixture is admitted"));
     assert!(s.contains("MANIFOLD_SOLID_BREP"));
     assert!(s.contains("CLOSED_SHELL"));
-    // Six planar faces, twelve unique edges, eight vertices.
     assert_eq!(s.matches("ADVANCED_FACE").count(), 6);
     assert_eq!(s.matches("= PLANE(").count(), 6);
     assert_eq!(s.matches("EDGE_CURVE").count(), 12);
     assert_eq!(s.matches("VERTEX_POINT").count(), 8);
-    // 6 loops * 4 coedges = 24 oriented edges.
     assert_eq!(s.matches("ORIENTED_EDGE").count(), 24);
     assert_eq!(s.matches("= EDGE_LOOP(").count(), 6);
     assert_eq!(s.matches("FACE_OUTER_BOUND").count(), 0);
     assert_eq!(s.matches("FACE_BOUND").count(), 6);
-    // Every line edge carries a LINE curve.
     assert_eq!(s.matches("= LINE(").count(), 12);
 }
 
@@ -1136,14 +1125,11 @@ fn cube_product_and_context_boilerplate_present() {
     ] {
         assert!(s.contains(kw), "missing {kw}");
     }
-    // mm document → millimetre SI length unit.
     assert!(s.contains("SI_UNIT(.MILLI.,.METRE.)"));
 }
 
 #[test]
 fn every_reference_resolves() {
-    // Collect declared instance ids (#n = ...) and every #n referenced anywhere;
-    // a valid Part 21 graph references only declared instances.
     let s = export(&unit_cube().expect("unit cube fixture is admitted"));
     let mut declared = std::collections::HashSet::new();
     for line in s.lines() {
@@ -1156,8 +1142,6 @@ fn every_reference_resolves() {
         }
     }
     assert!(!declared.is_empty());
-    // Scan referenced ids: '#' followed by digits, but skip the leading id of a
-    // declaration line (handled by only scanning after the first '=').
     for line in s.lines() {
         let Some(eq) = line.find('=') else { continue };
         let body = &line[eq + 1..];
@@ -1242,7 +1226,6 @@ fn reports_entity_counts_and_no_geometry_loss_for_cube() {
     assert_eq!(report.census.total(), buf_line_count(&buf));
     assert_eq!(report.census.counts.get("ADVANCED_FACE"), Some(&6));
     assert_eq!(report.census.counts.get("VERTEX_POINT"), Some(&8));
-    // The cube is fully representable: no error/blocking losses.
     assert_eq!(
         report
             .losses
@@ -1416,7 +1399,6 @@ fn writer_round_trips_empty_presentation_layer_label() {
 
 #[test]
 fn analytic_surfaces_map_to_their_step_entities() {
-    // Build one doc per analytic kind and check the keyword appears.
     let cases: Vec<(SurfaceGeometry, &str)> = vec![
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -1477,8 +1459,6 @@ fn analytic_surfaces_map_to_their_step_entities() {
             geometry: geom,
             source_object: None,
         });
-        // Surfaces alone aren't reachable from a shell, so they won't be emitted
-        // by the topology walk; emit directly via the geometry module instead.
         let s = emit_surface_only(&ir.geometry.surfaces[0].geometry);
         assert!(s.contains(kw), "missing {kw} in {s}");
     }
@@ -1516,7 +1496,6 @@ fn nurbs_curve_non_rational_uses_with_knots() {
     .unwrap();
     let s = emit_curve_only(&CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n)));
     assert!(s.contains("B_SPLINE_CURVE_WITH_KNOTS"));
-    // Clamped end knots collapse to multiplicity 3.
     assert!(s.contains("(3,3)"), "knot multiplicities: {s}");
     assert!(!s.contains("RATIONAL"));
 }
@@ -1569,10 +1548,9 @@ fn v1_document_uses_canonical_millimeter_unit() {
 
 #[test]
 fn real_formatting_always_has_decimal_point() {
-    // Coordinates like 10 must serialize as 10. (a Part 21 real), never 10.
     let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.contains("10.")); // cube corner coordinate
-    assert!(!s.contains("(10,")); // no bare integer coordinate
+    assert!(s.contains("10."));
+    assert!(!s.contains("(10,"));
 }
 
 #[test]

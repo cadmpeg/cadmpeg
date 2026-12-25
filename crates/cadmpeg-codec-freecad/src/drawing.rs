@@ -104,8 +104,6 @@ pub(crate) fn transfer(
     Ok(drawings)
 }
 
-/// The neutral drawing records that local `FreeCAD` objects become, by source
-/// object id.
 pub(crate) struct LinkTargets {
     drawings: HashMap<String, (DrawingId, Role)>,
 }
@@ -131,7 +129,6 @@ impl LinkTargets {
         self.drawings.get(object).map(|(id, _)| id)
     }
 
-    /// The drawing record a local link names, with the structure it becomes.
     pub(crate) fn drawing(&self, link: &crate::native::LinkTarget) -> Option<&(DrawingId, Role)> {
         if link.document().is_some() {
             return None;
@@ -156,8 +153,6 @@ fn is_page_type(runtime_type: &str) -> bool {
     )
 }
 
-/// The structure a `TechDraw` class becomes. An annotation class is absent:
-/// it is no drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Sheet,
@@ -213,8 +208,6 @@ pub(crate) fn role_of(runtime: &str) -> Option<Role> {
     }
 }
 
-/// Annotation classes that produce a native drawing record and no neutral
-/// drawing.
 fn is_deferred_annotation(runtime: &str) -> bool {
     matches!(
         runtime,
@@ -409,9 +402,6 @@ fn validate_drawing_property(name: &str, property: &PropertyRecord) -> Result<()
     Ok(())
 }
 
-/// The properties of an object of the type `object_type` that its drawing
-/// record reads. An annotation's property of another type than the reader's
-/// refuses nothing: its PMI record states it or names it as unstated.
 fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&'a PropertyRecord> {
     let annotation = crate::annotation::is_annotation_type(object_type);
     owned
@@ -421,8 +411,6 @@ fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&
         .collect()
 }
 
-/// Whether a drawing record reads the property `name` of the type
-/// `type_name`, or reads no property of that name.
 fn carrier_type_matches(name: &str, type_name: &str) -> bool {
     match name {
         "Source" => is_link_property_type(type_name),

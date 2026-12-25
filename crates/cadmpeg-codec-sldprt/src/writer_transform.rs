@@ -19,13 +19,11 @@ use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-/// The placement of `body`, where it is not the identity.
 fn placement(body: &Body) -> Option<Transform> {
     body.transform
         .filter(|value| *value != Transform::identity())
 }
 
-/// Whether a body of `ir` states a placement other than the identity.
 pub(crate) fn places_bodies(ir: &CadIr) -> bool {
     ir.geometry
         .bodies
@@ -33,20 +31,17 @@ pub(crate) fn places_bodies(ir: &CadIr) -> bool {
         .any(|body| placement(body).is_some())
 }
 
-/// The transform of each record, by position in its arena.
 struct Moves {
     points: Vec<Option<Transform>>,
     surfaces: Vec<Option<Transform>>,
     curves: Vec<Option<Transform>>,
 }
 
-/// What [`bake`] states otherwise than the document that it places.
 #[derive(Debug, Default)]
 pub(crate) struct Restated {
     /// The fit tolerance of each carrier that had a construction and is the
     /// solved form of it now, where the construction states one.
     pub(crate) fit_tolerances: HashMap<String, FitTolerance>,
-    /// The coedges whose own curve has no solved form to move and is left out.
     pub(crate) coedges: Vec<String>,
 }
 
@@ -96,7 +91,6 @@ impl Moves {
                         release(surface.id.as_str(), construction);
                     }
                 }
-                // The support that a parameter curve states is not written.
                 Err(_) if !of_faces.contains(&surface.id) => {}
                 Err(error) => return Err((surface.id.as_str().to_owned(), error)),
             }
@@ -139,10 +133,6 @@ impl Moves {
     }
 }
 
-/// Moves the points, surfaces and curves that each placed body uses under the
-/// placement of the body, and leaves no body placed. Where bodies under
-/// different placements share a record, each gets its own copy
-/// ([`BodyCopies`]).
 pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, CodecError> {
     if !places_bodies(ir) {
         return Ok(Restated::default());
@@ -186,7 +176,6 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, 
     let (restated, released) = transforms
         .apply(&mut ir.geometry)
         .map_err(|(record, error)| {
-            // A copy of a record that bodies share is for one of them alone.
             let error = naming(&record, error);
             match placed_records(&ir.geometry, placement).get(record.as_str()) {
                 Some((_, body)) => naming(body.as_str(), error),
@@ -250,8 +239,6 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, 
     Ok(restated)
 }
 
-/// `error` with its message opened by `id`, the record whose bake it
-/// refuses, so that the body-drop pass leaves out the body that owns it.
 fn naming(id: &str, error: CodecError) -> CodecError {
     match error {
         CodecError::NotImplemented(message) => {
@@ -262,8 +249,6 @@ fn naming(id: &str, error: CodecError) -> CodecError {
     }
 }
 
-/// `error` naming the body `owner` of the tessellation whose bake it
-/// refuses.
 fn naming_owner(owner: Option<&cadmpeg_ir::ids::BodyId>, error: CodecError) -> CodecError {
     match owner {
         Some(body) => naming(body.as_str(), error),
@@ -290,14 +275,12 @@ fn sampled_edit_error(error: GeometryLayoutError) -> CodecError {
     }
 }
 
-/// `transform` after `placed`, the transform of a placed carrier.
 fn composed(transform: Transform, placed: &Transform) -> Result<Transform, CodecError> {
     transform.compose(*placed).map_err(|error| {
         CodecError::NotImplemented(format!("invalid transformed carrier: {error}"))
     })
 }
 
-/// Moves `geometry`. A constructed surface becomes its solved form.
 fn transform_surface(
     geometry: &mut SurfaceGeometry,
     transform: Transform,
@@ -339,7 +322,6 @@ fn transform_surface(
     Ok(())
 }
 
-/// Moves `geometry`. A constructed curve becomes its solved form.
 fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result<(), CodecError> {
     if let CurveGeometry::Procedural { cache, .. } = geometry {
         if let Some(solved) = cache.take() {
@@ -347,7 +329,6 @@ fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result
         }
     }
     match geometry {
-        // The segments are curves of the body, which move themselves.
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {}
         CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed))
             if !matches!(
@@ -557,7 +538,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The position of each point, and the start of each curve, of `ir`.
     fn positions(ir: &CadIr) -> (Vec<Point3>, Vec<Point3>) {
         let starts = ir.geometry.curves.iter().map(|curve| {
             curve_point(EvaluationAdmission::Standard, &curve.geometry, 0.0)

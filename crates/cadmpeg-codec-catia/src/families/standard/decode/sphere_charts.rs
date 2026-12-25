@@ -26,12 +26,9 @@ use super::{
 use crate::assemble::unwrap_angle;
 use crate::families::standard::topology::{Boundary, FaceTopology, StandardTopology};
 
-/// Least distance at which binary32 carriers of one edge can be told apart.
 const CARRIER_AGREEMENT_FLOOR_MM: f64 = 1.0e-5;
 const BINARY32_AGREEMENT_FACTOR: f64 = 3.0;
-/// Distance from a pole below which an edge that passes the pole has no chart image.
 const POLE_CLEARANCE_MM: f64 = 1.0e-3;
-/// Largest distance between an interpolated image and the exact image.
 const INTERPOLATION_FIT_MM: f64 = 1.0e-7;
 const INTERPOLATION_SPANS: [u32; 5] = [4, 8, 16, 32, 64];
 const SHAPE_STATIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
@@ -43,7 +40,6 @@ const PARALLEL_AXIS_COSINE_DEFICIT: f64 = 1.0e-9;
 // resource-cap: MAX_CHART_CIRCLE_AXES = 4
 const MAX_CHART_CIRCLE_AXES: usize = 8;
 
-/// The parameter image of a directed circular arc over `[0, 1]`.
 pub(super) struct CircleImage {
     pub(super) geometry: PcurveGeometry,
     pub(super) fit_tolerance: Option<FitTolerance>,
@@ -53,12 +49,6 @@ impl CircleImage {
     pub(super) const RANGE: [f64; 2] = [0.0, 1.0];
 }
 
-/// Chart image of the directed arc `arc` of `circle` on the sphere `surface`.
-///
-/// A parallel or a meridian maps to a line and any other great circle to its
-/// great-circle locus. Every other section maps to an interpolated spline. The
-/// image is absent when the arc passes a pole of the chart or when the circle
-/// leaves the sphere by more than the precision of the stored carriers.
 pub(super) fn circle_image(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -92,7 +82,6 @@ pub(super) fn circle_image(
         }))
 }
 
-/// Chart image of an edge row's arc, when the arc joins the row endpoints.
 pub(super) fn edge_circle_image(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -131,8 +120,6 @@ fn sum(left: Vector3, right: Vector3) -> Vector3 {
     Vector3::new(left.x + right.x, left.y + right.y, left.z + right.z)
 }
 
-/// A directed circular arc in the coordinates of a sphere chart, with the
-/// sphere center at the origin and the polar axis along `z`.
 struct ArcLocus {
     frame: OrthonormalFrame3,
     origin: Point3,
@@ -181,8 +168,6 @@ impl ArcLocus {
         sum(self.cosine.scale(cosine), self.sine.scale(sine))
     }
 
-    /// Unit direction in the equator plane of the station farthest from the
-    /// polar axis.
     fn equator_direction(&self) -> Option<[f64; 2]> {
         let station = SHAPE_STATIONS
             .map(|fraction| self.at(fraction))
@@ -192,7 +177,6 @@ impl ArcLocus {
         (distance > 0.0).then(|| [station.x / distance, station.y / distance])
     }
 
-    /// Whether every station lies in the plane of one meridian circle.
     fn contains_polar_axis(&self) -> bool {
         self.equator_direction().is_some_and(|[x, y]| {
             SHAPE_STATIONS.into_iter().all(|fraction| {
@@ -202,8 +186,6 @@ impl ArcLocus {
         })
     }
 
-    /// Whether the arc runs over a pole closely enough that the azimuth turns
-    /// at one point of the edge.
     fn passes_pole(&self) -> bool {
         let great = self.center.norm() <= SPHERE_CENTER_COINCIDENCE_TOLERANCE;
         if !great || self.radius * self.normal.z.abs() > POLE_CLEARANCE_MM {
@@ -217,7 +199,6 @@ impl ArcLocus {
         })
     }
 
-    /// Whether the azimuth is undefined at some point of the arc.
     fn reaches_pole(&self) -> bool {
         [self.radius, -self.radius].into_iter().any(|height| {
             let pole = sum(Vector3::new(0.0, 0.0, height), self.center.scale(-1.0));
@@ -298,8 +279,6 @@ impl ArcLocus {
         .map(PcurveGeometry::SphericalGreatCircle)
     }
 
-    /// Azimuth and latitude at `fraction` with their first and second
-    /// derivatives in `fraction`.
     fn image_jet(&self, fraction: f64) -> Option<[[f64; 2]; 3]> {
         let angle = self.start + self.sweep * fraction;
         let (sine, cosine) = angle.sin_cos();
@@ -400,11 +379,6 @@ impl ArcLocus {
         sum(actual, expected.scale(-1.0)).norm()
     }
 
-    /// Whether the lifted image stays on the arc from its start to its end.
-    ///
-    /// A line and a spline follow the arc at the same fraction of its angle. A
-    /// great-circle locus is parameterized by azimuth, so its stations are
-    /// compared with the arc as a point set.
     fn carries(
         &self,
         ctx: &DecodeContext<'_>,
@@ -450,7 +424,6 @@ impl ArcLocus {
     }
 }
 
-/// Images a chart gives the circular edges of a sphere, worst first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct ChartCost {
     absent: usize,
@@ -490,12 +463,6 @@ impl ChartCost {
     }
 }
 
-/// Give each axis-free standard sphere the polar axis that maps the most
-/// circular edges to lines.
-///
-/// The rotation keeps the locus and the outward normal. A sphere whose chart
-/// already maps every circular edge to a line keeps its frame, as does a sphere
-/// that `fixed` names.
 pub(super) fn align_axis_free_spheres(
     ir: &mut CadIr,
     bindings: &[(SurfaceId, bool, usize)],
@@ -544,7 +511,6 @@ pub(super) fn align_axis_free_spheres(
     recharted
 }
 
-/// The candidate frame of least cost, when it costs less than the present one.
 fn better_frame(
     sphere: &SphereSurface,
     circles: &[(CircleCurve, Option<[f64; 2]>)],
@@ -564,8 +530,6 @@ fn better_frame(
         .map(|(_, frame)| frame)
 }
 
-/// Circular edges of `faces` with their intervals, or nothing when an edge
-/// carries a construction that refers to the present chart.
 fn incident_circles(
     ir: &CadIr,
     faces: &[usize],
@@ -601,8 +565,6 @@ fn incident_circles(
     Some(circles)
 }
 
-/// Axes of the incident circles, with the sections off the sphere center
-/// first, then the lines in which pairs of their planes meet.
 fn candidate_axes(
     sphere: &SphereSurface,
     circles: &[(CircleCurve, Option<[f64; 2]>)],

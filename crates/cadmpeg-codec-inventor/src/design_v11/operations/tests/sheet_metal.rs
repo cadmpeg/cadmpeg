@@ -270,7 +270,6 @@ fn contour_flange_side_states_the_wall_side() {
     }
 }
 
-/// A Corner Seam of two edges of the feature `producer`.
 fn seam_record(
     producer: &str,
     form: cadmpeg_ir::design::ops::sheet_metal::CornerSeamForm,
@@ -395,8 +394,6 @@ fn a_corner_seam_without_its_edge_producer_is_native_and_charged() {
     assert!(matches!(sheet.kind, SheetMetalKind::Native(_)));
 }
 
-/// A bend whose line is unread names the plate it joins to the sheet and
-/// states its own relief and transition lengths.
 #[test]
 fn a_bend_with_an_unread_line_names_its_plate_and_its_own_relief() {
     let nonnegative = |value| cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("length");

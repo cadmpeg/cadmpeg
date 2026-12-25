@@ -15,7 +15,6 @@ use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
 use crate::CadIr;
 
-/// The most body sets that a [`StateBodies`] holds.
 // resource-cap: MAX_HELD_STATES = N
 const MAX_HELD_STATES: usize = 64;
 
@@ -156,8 +155,6 @@ impl<'a, C: Copy> StateChains<'a, C> {
         current
     }
 
-    /// The number of evaluations in the chain of the evaluation at `index`,
-    /// and the current state that it starts from.
     pub(in crate::design::edit) fn root(
         &mut self,
         index: usize,
@@ -171,7 +168,6 @@ impl<'a, C: Copy> StateChains<'a, C> {
         Ok((chain.depth, self.root_of(chain)?))
     }
 
-    /// The chain of the evaluation at `index`.
     pub(in crate::design::edit) fn walk(&mut self, index: usize) -> Chain {
         let (by_id, evaluations, followed) = (&self.by_id, &self.evaluations, &mut self.followed);
         self.walked
@@ -190,7 +186,6 @@ impl<'a, C: Copy> StateChains<'a, C> {
             })
     }
 
-    /// The current state that `chain` starts from.
     fn root_of(&self, chain: Chain) -> Result<Option<C>, StateResolutionError> {
         let last = self.evaluations[chain.last];
         if chain.returns {
@@ -218,8 +213,6 @@ impl<'a, C: Copy> StateChains<'a, C> {
         Some(&self.evaluations[index].content.as_ref()?.delta)
     }
 
-    /// The number of links to a base evaluation that the walks followed
-    /// since the last call.
     pub(super) fn take_followed(&mut self) -> usize {
         std::mem::take(&mut self.followed)
     }
@@ -296,8 +289,6 @@ impl<'a> StateBodies<'a> {
         Ok(&self.held[&index])
     }
 
-    /// The bodies of the nearest held base of the state at `index`, or of
-    /// `root`, with the deltas between them applied.
     fn applied(&mut self, index: usize, root: Option<usize>) -> HashSet<&'a str, FastBuildHasher> {
         let mut deltas = Vec::new();
         let mut next = Some(index);

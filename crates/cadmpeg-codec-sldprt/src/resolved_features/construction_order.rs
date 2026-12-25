@@ -11,12 +11,6 @@ use crate::history::classify::HistoryRoles;
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 
-/// Order each history by the object-name roster of the active configuration.
-///
-/// With no active index, the roster of the one configuration all rosters
-/// belong to orders the history, and the loss names that roster.
-/// `scene_classes` maps source identifiers to the classes that scene-object
-/// records bind them to. Metadata nodes never charge the loss.
 pub(crate) fn assign(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -184,8 +178,6 @@ pub(crate) fn assign(
     }
 }
 
-/// Whether `feature` is a metadata node: a feature-tree node role other than
-/// a feature folder or the model origin, with no nested features.
 fn metadata_node(feature: &Feature, features: &[Feature], roles: &HistoryRoles<'_>) -> bool {
     !matches!(
         roles.role(feature),
@@ -211,7 +203,6 @@ mod tests {
         }
     }
 
-    /// The losses that `assign` charges as it orders `history`.
     fn assigned(
         history: &mut FeatureHistory,
         lanes: &[FeatureInputLane],

@@ -42,9 +42,6 @@ fn piece(key: &str, index: u32, ends: [[f64; 2]; 2], reversed: bool) -> Boundary
     }
 }
 
-/// A 40 x 20 rectangle around a 20 x 10 rectangle that the divider `d`
-/// splits into two holes, and a square apart from both. The divider cuts
-/// the inner bottom `b` and top `t` into two pieces each.
 fn entities() -> Vec<SketchEntity<Planar>> {
     vec![
         line("o0", [0.0, 0.0], [40.0, 0.0]),
@@ -63,7 +60,6 @@ fn entities() -> Vec<SketchEntity<Planar>> {
     ]
 }
 
-/// The left hole, clockwise: it runs the divider downwards.
 fn left_hole() -> SketchLoop {
     SketchLoop::Boundary(vec![
         whole("l", true),
@@ -73,7 +69,6 @@ fn left_hole() -> SketchLoop {
     ])
 }
 
-/// The right hole, clockwise: it runs the divider upwards.
 fn right_hole() -> SketchLoop {
     SketchLoop::Boundary(vec![
         whole("d", false),
@@ -83,7 +78,6 @@ fn right_hole() -> SketchLoop {
     ])
 }
 
-/// The outer loop, the two holes, and the square that no operation selects.
 fn loops(holes: [SketchLoop; 2]) -> Vec<SketchLoop> {
     let [left, right] = holes;
     vec![
@@ -102,7 +96,6 @@ fn loop_region(outer: u32, holes: Vec<u32>) -> PickTarget {
     }
 }
 
-/// The sketch of `loops`, and an extrude whose profile picks `target`.
 fn extruding_region(loops: Vec<SketchLoop>, target: PickTarget) -> CadIr {
     let mut ir = sketched();
     ir.design.sketch_entities = entities();
@@ -114,8 +107,6 @@ fn extruding_region(loops: Vec<SketchLoop>, target: PickTarget) -> CadIr {
     ir
 }
 
-/// Writes `ir`, reads it back, and requires that the read repaired nothing
-/// and writes the same text.
 fn written_and_read(ir: &CadIr) -> CadIr {
     let text = ir.to_canonical_json().expect("the document writes");
     let (read, report, _) = CadIr::read(text.as_bytes(), &ReadOptions::default())

@@ -49,7 +49,6 @@ fn prefix_in_stream(
     )
 }
 
-/// Require a rotation in the direction slots and read the remaining slots.
 fn complete_rotation(
     body: &[u8],
     cache: &ScalarCache,

@@ -31,7 +31,6 @@ pub(crate) fn step() -> &'static [u8] {
     static STEP: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     STEP.get_or_init(|| encode_step(&cadmpeg_ir::examples::unit_cube().unwrap()))
 }
-/// A STEP export whose sole solid states no name.
 fn unnamed_step() -> &'static [u8] {
     static STEP: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     STEP.get_or_init(|| {
@@ -65,7 +64,6 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
     }
     zip.finish().unwrap().into_inner()
 }
-/// How a report states a codec code.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Charge {
     /// A note of the code.
@@ -76,8 +74,6 @@ pub(crate) enum Charge {
     /// states the code.
     Any,
 }
-/// Whether a loss of kind `kind` and text `message` states the code `code`
-/// as `charge`.
 pub(crate) fn states(code: &str, charge: Charge, kind: &str, message: &str) -> bool {
     use cadmpeg_ir::unknown::part::Cause;
     let given_up =
@@ -94,7 +90,6 @@ pub(crate) struct Loss {
     pub(crate) detail: String,
 }
 impl Loss {
-    /// Whether the loss states `code` as `charge`.
     pub(crate) fn states(&self, code: &str, charge: Charge) -> bool {
         self.code
             .as_deref()

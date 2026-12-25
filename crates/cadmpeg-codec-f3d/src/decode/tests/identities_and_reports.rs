@@ -186,8 +186,6 @@ fn archive_entries_do_not_hide_new_model_entities() {
     });
 }
 
-/// The compaction of the native arenas drops the component paths before the
-/// operation tables are read against them.
 #[test]
 fn every_native_compaction_keeps_the_component_paths_for_the_operation_tables() {
     use crate::decode::NativeCompact;

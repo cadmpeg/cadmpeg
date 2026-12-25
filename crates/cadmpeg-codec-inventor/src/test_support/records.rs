@@ -23,8 +23,6 @@ pub(crate) fn sample() -> EdgeGeometry {
     }
 }
 
-/// The node `id` of `kind` that states `record`, with no place in the
-/// browser history.
 pub(crate) fn node(id: &str, record: &str, kind: NodeKind) -> Node {
     Node {
         id: FeatureId::mint(id).expect("feature id"),
@@ -42,12 +40,10 @@ pub(crate) fn node(id: &str, record: &str, kind: NodeKind) -> Node {
     }
 }
 
-/// A feature node of the native `family` that states `record`.
 pub(crate) fn feature(id: &str, record: &str, family: &str) -> Node {
     node(id, record, NodeKind::Feature(family.to_owned()))
 }
 
-/// The nodes, each with the operation its record states.
 pub(crate) fn read(nodes: Vec<(Node, Option<Operation>)>) -> Nodes<'static> {
     let operations = nodes
         .iter()
@@ -65,7 +61,6 @@ pub(crate) fn read(nodes: Vec<(Node, Option<Operation>)>) -> Nodes<'static> {
     }
 }
 
-/// The tokens that open an ASM entity record owned by the record `owner`.
 pub(crate) fn entity_head(owner: i64) -> Vec<Token> {
     vec![
         Token::Ref(-1),

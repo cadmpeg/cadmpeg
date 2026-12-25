@@ -10,8 +10,6 @@ use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::selection::Picks;
 
-/// `document` with a parameter of `role` and `quantity` that owner record
-/// `record` holds.
 fn placed(
     mut document: Document,
     role: &str,
@@ -194,8 +192,6 @@ fn a_nonzero_root_fillet_is_unstated() {
     assert!(!stated.lost("the root fillet"));
 }
 
-/// A Rib whose draft-angle and root-fillet owners store `draft` and
-/// `fillet`, where `None` leaves the owner out.
 fn finished(draft: Option<f64>, fillet: Option<f64>) -> Document {
     let owners = [(120, Some(0.2)), (121, draft), (122, fillet)]
         .into_iter()
@@ -208,7 +204,6 @@ fn finished(draft: Option<f64>, fillet: Option<f64>) -> Document {
         .owners(owners)
 }
 
-/// The note of the wall finish that the native options keep.
 fn finish_note(stated: &crate::design_v11::body::tests::Stated) -> Option<&str> {
     let code = F3dLossCode::FeatureRibWallFinishNative.kind();
     stated
@@ -238,8 +233,6 @@ fn a_zero_draft_angle_and_root_fillet_radius_keep_no_wall_finish_note() {
         .contains_key(&cadmpeg_ir::codec_name!("f3d:root_fillet_radius")));
 }
 
-/// `document` with a parameter of `role` that owner record `record` holds,
-/// defined by the literal `text` and caching `value`.
 fn literal_placed(
     document: Document,
     role: &str,
@@ -316,7 +309,6 @@ fn a_parameter_that_is_not_the_literal_zero_stays_in_the_wall_finish_note() {
     }
 }
 
-/// The note of the operands that the operation leaves unstated.
 fn unstated_note(stated: &crate::design_v11::body::tests::Stated) -> Option<&str> {
     let code = F3dLossCode::FeatureDesignOperandOmitted.kind();
     stated

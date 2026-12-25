@@ -24,7 +24,6 @@ use super::sketch::selection;
 #[cfg(test)]
 mod tests;
 
-/// How a `Sketch` pick's regions differ from the stored profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Difference {
     /// The pick extrudes a region outside the stored profile.
@@ -62,8 +61,6 @@ impl Difference {
     }
 }
 
-/// Why the check did not compare a `Sketch` pick's regions with the stored
-/// profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unchecked {
     /// The sketch holds no curve other than points and construction curves,
@@ -94,8 +91,6 @@ impl Unchecked {
     }
 }
 
-/// The curve of each non-construction entity of `sketch` other than a
-/// point.
 pub(crate) fn curves<'a>(
     sketch: &SketchId,
     entities: &'a [SketchEntity<Planar>],
@@ -137,10 +132,8 @@ pub(crate) fn curves<'a>(
     Ok(curves)
 }
 
-/// The curves of a sketch by their entities.
 type Curves<'a> = HashMap<&'a SketchEntityId, &'a PlanarCurve>;
 
-/// A curve as the arrangement reads it.
 struct Drawn<'a> {
     id: &'a SketchEntityId,
     sketch: &'a SketchId,
@@ -158,8 +151,6 @@ impl<'a> From<&'a Drawn<'_>> for ArrangedEntity<'a> {
     }
 }
 
-/// The arrangement of `curves`, where the curves that `first` names come
-/// before the others, so that they name the pieces they share.
 pub(crate) fn arrange(
     sketch: &SketchId,
     curves: &Curves<'_>,
@@ -182,19 +173,15 @@ pub(crate) fn arrange(
     Arrangement::new(&drawn, sketch).map_err(|_| Unchecked::Budget)
 }
 
-/// The faces of `arrangement`.
 fn faces(arrangement: &Arrangement) -> Result<&[Face], Unchecked> {
     let faces = arrangement.faces().map_err(|_| Unchecked::Budget)?;
     Ok(faces.faces())
 }
 
-/// The edge of each piece of `entity` that bounds a face.
 fn borders<'a>(arrangement: &'a Arrangement, entity: &SketchEntityId) -> &'a [Option<usize>] {
     arrangement.borders(entity).unwrap_or_default()
 }
 
-/// The curves that bound each closed region of the sketch whose curves are
-/// `curves`.
 pub(crate) fn region_curves(
     sketch: &SketchId,
     curves: &Curves<'_>,
@@ -214,7 +201,6 @@ pub(crate) fn region_curves(
     )
 }
 
-/// The faces that `picks` take.
 pub(crate) fn taken(
     arrangement: &Arrangement,
     picks: impl Iterator<Item = PickTarget>,
@@ -223,10 +209,6 @@ pub(crate) fn taken(
     arrangement.taken(&picks).ok()
 }
 
-/// The closed chains of the curves of `arrangement`, where each curve is in
-/// one and no curve touches another between its ends: each chain by its
-/// curves in walking order from its first curve on, the chains by their first
-/// curve. `None` where the curves are no such set.
 pub(crate) fn whole_chains(arrangement: &Arrangement) -> Option<Vec<Vec<&SketchEntityId>>> {
     let mut chains = arrangement
         .whole_loops()?
@@ -245,13 +227,10 @@ pub(crate) fn whole_chains(arrangement: &Arrangement) -> Option<Vec<Vec<&SketchE
     Some(chains)
 }
 
-/// Whether the use is of a whole curve that no other repeats.
 fn whole(usage: &FaceUse) -> bool {
     usage.fragment.is_none() && !usage.doubled
 }
 
-/// How the closed regions of the sketch whose curves are `curves` differ
-/// from the stored profile `loops`, in order; empty where they agree.
 pub(super) fn check(
     sketch: &SketchId,
     loops: &[Vec<SketchEntityId>],
@@ -338,8 +317,6 @@ fn rings(face: &Face) -> impl Iterator<Item = &Vec<FaceUse>> {
     std::iter::once(&face.outer).chain(&face.holes)
 }
 
-/// The regions that the stored profile `loops` bound alternately, where the
-/// loops are closed chains of whole curves of `curves` that meet no other.
 pub(super) fn stored_regions(
     sketch: &SketchId,
     loops: &[Vec<SketchEntityId>],
@@ -359,7 +336,6 @@ pub(super) fn stored_regions(
     }
     let arrangement = arrange(sketch, &boundary, |_| false).ok()?;
     let faces = faces(&arrangement).ok()?;
-    // The loop that a ring runs.
     let index = |ring: &Vec<FaceUse>| {
         let index = *of.get(&ring.first()?.entity)?;
         let same = ring.len() == loops[index].len()
@@ -403,10 +379,6 @@ pub(super) fn stored_regions(
     Some(regions.collect())
 }
 
-/// The faces of the arrangement of `curves` that the stored profile `loops`
-/// bound, each as a region of the pieces of curves its rings run. Unlike
-/// [`stored_regions`], the loops can run parts of curves that other curves
-/// cut. `None` where the loops bound no face.
 pub(super) fn bounded_regions(
     sketch: &SketchId,
     loops: &[Vec<SketchEntityId>],
@@ -448,9 +420,6 @@ pub(super) fn bounded_regions(
     Some(regions)
 }
 
-/// The curves of `state_zero`, where a curve of `live` closes in the whole
-/// sketch and closes nothing without them, and where the sketch holds more
-/// curves than the check compares; empty elsewhere.
 pub(super) fn needed<'a>(
     sketch: &SketchId,
     live: &Curves<'a>,

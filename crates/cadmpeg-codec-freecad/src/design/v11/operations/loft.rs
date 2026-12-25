@@ -11,7 +11,6 @@ use super::{
     stated_boolean, BodyForm, FeatureOperation, LossNote, NativeOption, SolidOutput, Stating,
 };
 
-/// The design loft of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadLoft,
     stating: &Stating<'_>,

@@ -13,7 +13,6 @@ use crate::geometry;
 use crate::writer::{refs, Emitter, Ref};
 
 impl<'a> Writer<'_, 'a> {
-    /// The curves of a view. They are in the units of the sheet.
     pub(super) fn curves(&mut self, planned: &PlannedView<'a>) -> Vec<Ref> {
         let scale = planned.scale.map_or(1.0, PositiveReal::get);
         let mut items = Vec::new();
@@ -40,7 +39,6 @@ pub(super) fn occurrence(e: &mut Emitter, curve: Ref) -> Ref {
     pmi::occurrence(e, "ANNOTATION_CURVE_OCCURRENCE", "", set)
 }
 
-/// The curve `geometry`, `scale` times its size.
 pub(super) fn curve(e: &mut Emitter, geometry: &DrawingCurveGeometry, scale: f64) -> Option<Ref> {
     let scaled = |point: &FiniteVector<2>| {
         let [x, y] = *point.as_raw();
@@ -98,7 +96,6 @@ pub(super) fn curve(e: &mut Emitter, geometry: &DrawingCurveGeometry, scale: f64
             let basis = e.emit("ELLIPSE", &format!("'',{placement},{along},{across}"));
             let range = range.map(|range| range.map(Angle::get));
             match range {
-                // Trims a turn apart are the same point of the curve.
                 Some([start, end]) if (end - start).abs() < std::f64::consts::TAU => {
                     let trims =
                         [start, end].map(|at| format!("PARAMETER_VALUE({})", Emitter::real(at)));
@@ -147,7 +144,6 @@ fn trimmed(
     )
 }
 
-/// The points of a plane box that holds the curves.
 pub(super) fn bounds<'c>(curves: impl Iterator<Item = &'c DrawingCurveGeometry>) -> Vec<[f64; 2]> {
     let mut bounds = Vec::new();
     let mut hold = |[x, y]: [f64; 2], radius: f64| {

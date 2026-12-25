@@ -19,7 +19,6 @@ fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
     FiniteReal::new(view.f64_le()?)
 }
 
-/// Read `count` values of `stride` stored bytes each.
 fn read_lane<'a, T>(
     view: &mut View<'a>,
     count: usize,
@@ -35,9 +34,6 @@ fn read_lane<'a, T>(
     Some(values)
 }
 
-/// Repeat strictly increasing knots by multiplicity. Returns the flat knot
-/// vector with its control count when `degree` admits that count and `admits`
-/// accepts the flat knot count and control count.
 fn expand_knots<T: Copy + PartialOrd>(
     degree: u32,
     knots: &[T],

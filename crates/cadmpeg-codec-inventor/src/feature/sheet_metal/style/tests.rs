@@ -3,7 +3,6 @@ use super::*;
 use crate::test_support::test_fixtures::parse as with_view;
 use cadmpeg_core::serde_erase::json;
 
-/// Raw words between the option and the transition form.
 fn raw_words(count: u32) -> Vec<u32> {
     (0..count).map(|word| 71 + 10 * word).collect()
 }

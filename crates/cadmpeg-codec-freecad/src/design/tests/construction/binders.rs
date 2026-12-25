@@ -158,7 +158,6 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
         panic!("shape binder")
     };
     assert!(!native_options.contains_key("fcstd:TraceSupport"));
-    // The design link has no place for what a binder does to the shapes.
     let of_binder = |loss: &cadmpeg_ir::report::loss::LossNote, name: &str| {
         loss.code.local_code() == "feature.native-value-omitted"
             && loss

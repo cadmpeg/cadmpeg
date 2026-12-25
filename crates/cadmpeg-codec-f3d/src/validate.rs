@@ -91,8 +91,6 @@ mod xref;
 const EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10: f64 = 1.0e-10;
 const EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8: f64 = 1.0e-8;
 
-/// Resolve the native design stream that owns a record `id`, defaulting to the
-/// primary design stream when the id carries no stream qualifier.
 fn design_stream(id: &str) -> &str {
     ids::native_stream(id).unwrap_or(ids::DEFAULT_STREAM)
 }
@@ -133,8 +131,6 @@ fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {
     ids::native_scope_matches(stream, entry)
 }
 
-/// The edge-recipe evidence that scope history binding reads from the
-/// native namespace.
 fn native_edge_recipe_faces(native: &native::F3dNative) -> history::edge_recipe_scope::Sources<'_> {
     history::edge_recipe_scope::Sources {
         operands: &native.design_edge_operands,
@@ -172,9 +168,6 @@ fn reload_native_arena<T: serde::de::DeserializeOwned>(
     Ok(records)
 }
 
-/// Read-only indexes over the loaded `f3d` native namespace, shared by the
-/// per-family validators. Every map is derived purely from the namespace and
-/// borrows it for the duration of a [`validate_native`] call.
 struct Ctx<'a, 'd> {
     decode: &'a DecodeContext<'d>,
     token: NativeToken,
@@ -250,10 +243,6 @@ fn push_constant_finding(
     });
 }
 
-/// Report an unread selection operand: an operand whose stored frame conforms
-/// to its format but whose members the decoder does not type, or a
-/// construction operand group whose frame does not close. The finding does
-/// not refuse the document.
 fn push_unread_operand_finding(
     findings: &mut Vec<Finding>,
     check: Check,
@@ -271,9 +260,6 @@ fn push_unread_operand_finding(
 }
 
 impl<'a, 'd> Ctx<'a, 'd> {
-    /// Build every shared index over `native` up front. All builds are pure and
-    /// emit no findings, so their eager construction does not affect the
-    /// observable finding order.
     #[cfg(test)]
     fn new(
         ir: &'a CadIr,
@@ -461,10 +447,6 @@ impl<'a, 'd> Ctx<'a, 'd> {
         }
     }
 
-    /// Whether the document holds the design-intent records and the record
-    /// headers they read. A decode whose scope excludes design stops before
-    /// them, and a contained design-intent failure drops them, so in either
-    /// case the stored scopes and owners carry no design-intent bindings.
     fn holds_design_intent(&self) -> bool {
         self.ir.scope().design && self.native.design_intent_failures.is_empty()
     }
@@ -508,7 +490,6 @@ fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
     full_members.len() < all_members.len()
 }
 
-/// Validate the `f3d` native namespace of `ir` without a retained source image.
 #[cfg(test)]
 pub(crate) fn validate_native(
     decode: &DecodeContext<'_>,
@@ -522,9 +503,6 @@ pub(crate) fn validate_native(
     )
 }
 
-/// Validate the `f3d` native namespace of `ir` against its decoded IR.
-/// Cross-arena checks that require omitted source-backed arenas are skipped
-/// only when `source` actually retains inline source-image bytes.
 pub(crate) fn validate_native_with_source(
     decode: &DecodeContext<'_>,
     token: NativeToken,
@@ -790,8 +768,6 @@ fn validate_loaded(
                     .collect::<BTreeSet<_>>();
             let face_operand_records =
                 validate_face_operands(ctx, findings, &expected_face_operands)?;
-            // A one-member termination group whose member is not a face operand is
-            // resolved by the construction operand identity that the group owns.
             let identity_group_members = native
                 .design_construction_operand_groups
                 .iter()

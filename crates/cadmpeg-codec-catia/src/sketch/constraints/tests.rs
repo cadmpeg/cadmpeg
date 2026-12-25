@@ -115,8 +115,6 @@ fn types_forty_nine_and_fifty_take_a_line_and_their_own_axis() {
     assert_eq!(relation(49, &[&line, &line], None), None);
 }
 
-/// The stored distance of a circle is measured from its edge, and the
-/// record does not state which edge.
 #[test]
 fn a_distance_from_a_circle_has_no_relation() {
     let id = entity();

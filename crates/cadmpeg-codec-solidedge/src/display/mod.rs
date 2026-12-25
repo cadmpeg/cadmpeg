@@ -41,14 +41,12 @@ fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
     Ok(f32::from_bits(read_u32(bytes, at)?))
 }
 
-/// What the display pass transferred into the IR.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Summary {
     pub(crate) bound_bodies: usize,
     pub(crate) bindings_emitted: usize,
 }
 
-/// Decoded B-rep target maps passed into [`attach`].
 pub(crate) struct Targets<'a> {
     pub(crate) body_keys: &'a BTreeMap<u32, BodyId>,
     pub(crate) face_node_ids: &'a BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
@@ -106,9 +104,6 @@ impl StyleState {
     }
 }
 
-/// Transfer used styles from `Display/Styles/Library<n>`, `DefaultStyles`,
-/// `CLSID_JMPartOwner` body styles, and `Display/Cache<n>` stored display
-/// meshes into `ir`.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
@@ -896,8 +891,6 @@ mod tests {
         ];
         let decoded = test_support::decode(test_support::document(&streams));
         let ir = decoded.ir();
-        // sphere_partition() carries no role attribute, so it takes the construction default;
-        // the unused model style is omitted.
         assert_eq!(ir.model.appearances.len(), 1);
         assert_eq!(ir.model.appearances[0].name.as_deref(), Some("Ghost"));
         let color = ir.model.appearances[0].base_color.unwrap();
@@ -1072,7 +1065,6 @@ mod tests {
 
     #[test]
     fn empty_strip_cache_and_partial_uv_cache_charge_display_stream_unread() {
-        // One face with a 2-vertex strip produces no valid strips.
         let mut short_level = vec![0x04, 0x00, 1, 2];
         short_level.extend_from_slice(&[0x03, 0x00, 1, 2]);
         short_level.extend_from_slice(&57u32.to_le_bytes());
@@ -1116,7 +1108,6 @@ mod tests {
             .iter()
             .any(|l| l.code == unread_code && l.message.contains("no valid triangle strips")));
 
-        // One UV face with a non-finite UV drops texture coordinates and charges a loss.
         let mut nan_uv = cache::synthetic_level(&[cache::SyntheticFace {
             face_num: 10,
             owner_id: Some(1),

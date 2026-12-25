@@ -22,7 +22,6 @@ pub(crate) struct MeshPlaneCutScope<'a> {
 }
 
 impl MeshPlaneCutScope<'_> {
-    /// The source group and the operation of a scope whose fields all parse.
     pub(crate) fn operation(&self) -> Option<(u32, DesignMeshOperation)> {
         if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
             return None;

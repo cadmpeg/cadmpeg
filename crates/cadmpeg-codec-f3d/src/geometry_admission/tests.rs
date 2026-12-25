@@ -193,7 +193,6 @@ fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
     });
 }
 
-/// The one loss is for a line endpoint off its carrier, and ends with `ending`.
 #[track_caller]
 fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &str) {
     let [loss] = losses else {
@@ -206,8 +205,6 @@ fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &st
 #[test]
 fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
-        // The end vertex lies 1 off the line and 6 past the stored end: the
-        // stored point misses it by more than twice its distance from the line.
         let mut ir = line_state(Point3::new(20.0, 1.0, 0.0));
         let vertices = ir.geometry.vertices.clone();
         let mut losses = Vec::new();
@@ -227,8 +224,6 @@ fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
 #[test]
 fn off_line_vertex_near_the_stored_end_keeps_the_stored_range_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
-        // The end vertex lies 2 off the line and 3 past the stored end: the
-        // stored point misses it by less than twice its distance from the line.
         let mut ir = line_state(Point3::new(17.0, 2.0, 0.0));
         let expected = ir.geometry.clone();
         let mut losses = Vec::new();
@@ -241,7 +236,6 @@ fn off_line_vertex_near_the_stored_end_keeps_the_stored_range_and_reports() {
 #[test]
 fn projection_that_would_unorder_the_range_keeps_the_stored_range_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
-        // The end vertex projects before the stored start.
         let mut ir = line_state(Point3::new(5.0, 2.0, 0.0));
         let expected = ir.geometry.clone();
         let mut losses = Vec::new();

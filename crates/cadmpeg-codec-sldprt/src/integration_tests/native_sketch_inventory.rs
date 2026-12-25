@@ -19,9 +19,6 @@ fn walk(path: &Path, files: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Counts of native sketch entities by native kind over the directories in
-/// `SLDPRT_INVENTORY_DIRS` (colon-separated; default: the corpus). Prints
-/// counts only.
 #[test]
 #[ignore = "corpus measurement"]
 fn native_sketch_inventory() {

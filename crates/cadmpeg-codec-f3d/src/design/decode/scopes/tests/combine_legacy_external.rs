@@ -12,8 +12,6 @@ const CONTEXT: &str = "22222222-2222-4222-8222-222222222222";
 const SCOPE: u32 = 90;
 const RECORD: u32 = 92;
 
-/// A legacy cross-document tool selector record and the offset of its
-/// same-index paired header.
 fn legacy_selector(separator: &[u8], type_guid: &str, epoch_repeat: u32) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"312", RECORD);
@@ -105,7 +103,6 @@ fn legacy_selector_requires_browser_node_type_repeated_epoch_and_separator() {
 
 #[test]
 fn a_selector_context_guid_has_36_code_units_or_braces_around_them() {
-    /// The header, the zero run, the nested reference and the u32 one.
     const GUIDS_AT: usize = 11 + 14 + 11 + 4;
     const GUID_LEN: usize = 4 + 36 * 2;
     for (asset, context, reads) in [
