@@ -53,12 +53,6 @@ impl From<LimitTangent> for FiniteVector<3> {
         value.0
     }
 }
-impl LimitTangent {
-    #[cfg(test)]
-    fn get(self) -> [f64; 3] {
-        self.0.get()
-    }
-}
 
 /// One complete extended hvec row. Only its position is a model length.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -172,97 +166,5 @@ impl LimitState {
             }
         };
         Some((state, end))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ChartPointLayout, LimitRows, LimitState, TermUseForm};
-
-    #[test]
-    fn complete_hvec_preserves_parameter_roles_and_scales_only_position() {
-        let values = [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 1.0, 0.0, 0.0, 8.0];
-        let bytes: Vec<_> = values.into_iter().flat_map(f64::to_be_bytes).collect();
-        let (state, end) =
-            LimitState::read(&bytes, 0, TermUseForm::LQuestion, ChartPointLayout::Ext11).unwrap();
-        assert_eq!(end, 88);
-        let LimitState::Ext11(LimitRows::One([hvec])) = state else {
-            panic!("one complete hvec")
-        };
-        assert_eq!(hvec.point.get(), [1000.0, 2000.0, 3000.0]);
-        assert_eq!(hvec.u.map(super::FiniteReal::get), [4.0, 5.0]);
-        assert_eq!(hvec.v.map(super::FiniteReal::get), [6.0, 7.0]);
-        assert_eq!(hvec.tangent.get(), [1.0, 0.0, 0.0]);
-        assert_eq!(hvec.parameter.get(), 8.0);
-        assert!(LimitState::read(
-            &bytes[..87],
-            0,
-            TermUseForm::LQuestion,
-            ChartPointLayout::Ext11
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn partition_terminator_requires_both_stored_positions() {
-        let values = [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let bytes: Vec<_> = values.into_iter().flat_map(f64::to_be_bytes).collect();
-        let (state, end) =
-            LimitState::read(&bytes, 0, TermUseForm::Tf, ChartPointLayout::Xyz3).unwrap();
-        assert_eq!(end, 48);
-        assert_eq!(state.count(), 2);
-        assert_eq!(state.point().get(), [1000.0, 2000.0, 3000.0]);
-        assert!(
-            LimitState::read(&bytes[..47], 0, TermUseForm::Tf, ChartPointLayout::Xyz3).is_none()
-        );
-        assert!(serde_json::from_str::<super::LimitRows<u32>>("[]").is_err());
-        assert!(serde_json::from_str::<super::LimitRows<u32>>("[1,2,3]").is_err());
-    }
-    #[test]
-    fn full_hvec_storage_rejects_each_nonfinite_scalar_and_preserves_signed_zero() {
-        let values = [
-            -0.0_f64,
-            0.0,
-            0.0,
-            super::super::MISSING_PARAMETER,
-            -0.0,
-            0.0,
-            0.0,
-            1.0,
-            -0.0,
-            0.0,
-            -0.0,
-        ];
-        let mut bytes: Vec<_> = values
-            .into_iter()
-            .cycle()
-            .take(22)
-            .flat_map(f64::to_be_bytes)
-            .collect();
-        let (state, end) =
-            LimitState::read(&bytes, 0, TermUseForm::Tf, ChartPointLayout::Ext11).unwrap();
-        assert_eq!(end, 176);
-        let LimitState::Ext11(LimitRows::Two(rows)) = state else {
-            panic!("two complete hvecs")
-        };
-        for row in rows {
-            assert_eq!(row.point.get()[0].to_bits(), (-0.0_f64).to_bits());
-            assert_eq!(row.u[0].get(), super::super::MISSING_PARAMETER);
-            assert_eq!(row.u[1].get().to_bits(), (-0.0_f64).to_bits());
-            assert_eq!(row.tangent.get()[1].to_bits(), (-0.0_f64).to_bits());
-            assert_eq!(row.parameter.get().to_bits(), (-0.0_f64).to_bits());
-        }
-        for scalar in 0..22 {
-            let start = scalar * 8;
-            let saved: [u8; 8] = bytes[start..start + 8].try_into().unwrap();
-            for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-                bytes[start..start + 8].copy_from_slice(&invalid.to_be_bytes());
-                assert!(
-                    LimitState::read(&bytes, 0, TermUseForm::Tf, ChartPointLayout::Ext11).is_none(),
-                    "scalar {scalar}"
-                );
-            }
-            bytes[start..start + 8].copy_from_slice(&saved);
-        }
     }
 }

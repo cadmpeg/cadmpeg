@@ -43,7 +43,7 @@ pub(crate) struct RegisteredFaceRecipeFrame {
 }
 
 /// Face-selection operand owned by a parameter scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignFaceOperandWire")]
 pub(crate) struct DesignFaceOperand {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -129,55 +129,6 @@ pub(crate) struct DesignFaceOperand {
     pub(crate) next_record_index: u32,
     /// Byte offset of the indexed record following the operand frame.
     next_byte_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static FACE_OPERAND_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignFaceOperand {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        FACE_OPERAND_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            recipe_index_delta: self.recipe_index_delta,
-            registered_recipe_frame: self.registered_recipe_frame,
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            scope_reference_ordinal: self.scope_reference_ordinal,
-            group: self.group,
-            class_tag: self.class_tag.clone(),
-            paired_byte_offset: self.paired_byte_offset,
-            paired_class_tag: self.paired_class_tag.clone(),
-            recipe_record_byte_offset: self.recipe_record_byte_offset,
-            recipe_id: self.recipe_id.clone(),
-            recipe_prefix_bytes: (self.recipe_prefix_bytes.clone()),
-            recipe_references: self.recipe_references.clone(),
-            recipe_kind: self.recipe_kind,
-            recipe_program_offset: self.recipe_program_offset,
-            recipe_program: self.recipe_program.clone(),
-            recipe_nodes: self.recipe_nodes.clone(),
-            recipe_search_exhaustions: self.recipe_search_exhaustions,
-            candidate_faces: self.candidate_faces.clone(),
-            unreferenced_candidate_faces: self.unreferenced_candidate_faces.clone(),
-            alternate_selector_candidate_faces: self.alternate_selector_candidate_faces.clone(),
-            past_candidate_faces: self.past_candidate_faces.clone(),
-            preceding_candidate_faces: self.preceding_candidate_faces.clone(),
-            changed_candidate_faces: self.changed_candidate_faces.clone(),
-            historical_support_contexts: self.historical_support_contexts.clone(),
-            first_reference_support_contexts: self.first_reference_support_contexts.clone(),
-            tangent_boundary_edge_slots: self.tangent_boundary_edge_slots.clone(),
-            undetermined_continuity_edge_slots: self.undetermined_continuity_edge_slots.clone(),
-            resolved_face_slots: self.resolved_face_slots.clone(),
-            resolved_active_face: self.resolved_active_face.clone(),
-            placement_face: self.placement_face,
-            recipe_face_bindings: self.recipe_face_bindings.clone(),
-            next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
-        }
-    }
 }
 
 impl Serialize for DesignFaceOperand {
@@ -749,7 +700,7 @@ impl DesignFaceOperand {
 }
 
 /// Native source-shape carrier owned by a `Face` parameter scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignFaceSourceGroupWire")]
 pub(crate) struct DesignFaceSourceGroup {
     /// Globally unique deterministic identifier for this native record.
@@ -773,30 +724,6 @@ pub(crate) struct DesignFaceSourceGroup {
     /// Sketch-profile operand of each source pair, in source-member order, or
     /// no entries when no operand parses.
     pub(crate) source_profiles: Vec<Option<DesignSketchProfileOperand>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static FACE_SOURCE_GROUP_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignFaceSourceGroup {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        FACE_SOURCE_GROUP_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            carrier_reference_ordinal: self.carrier_reference_ordinal,
-            carrier_record_index: self.carrier_record_index,
-            carrier_span: self.carrier_span,
-            carrier_class_tag: self.carrier_class_tag.clone(),
-            paired_record_index: self.paired_record_index,
-            paired_class_tag: self.paired_class_tag.clone(),
-            source_members: self.source_members.clone(),
-            source_profiles: self.source_profiles.clone(),
-        }
-    }
 }
 
 impl Serialize for DesignFaceSourceGroup {

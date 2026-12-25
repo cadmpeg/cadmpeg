@@ -30,11 +30,11 @@ fn an_evaluation_names_a_configuration_exactly_when_its_scope_has_them() {
     ir.design.evaluations[0].configuration = None;
     assert_finding(
         &ir,
-        "states no configuration, but its scope has configurations",
+        "design.evaluation-states-no-configuration-scope-configurations",
     );
     let mut ir = document();
     ir.design.evaluations[0].configuration = Some(id("configuration", "missing"));
-    assert_finding(&ir, "which is no configuration of its scope");
+    assert_finding(&ir, "design.evaluation-names-no-configuration-scope");
 }
 
 #[test]
@@ -43,13 +43,16 @@ fn evaluation_keys_and_positions() {
     let mut repeat = ir.design.evaluations[0].clone();
     repeat.id = id("evaluation", "repeat");
     ir.design.evaluations.push(repeat);
-    assert_finding(&ir, "repeats the scope, configuration, and `of`");
+    assert_finding(
+        &ir,
+        "design.evaluation-repeats-scope-configuration-evaluation",
+    );
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(
         "container",
         "missing",
     ))));
-    assert_finding(&ir, "names no member of a container");
+    assert_finding(&ir, "design.names-no-member-container-no-ordered");
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(
         "container",
@@ -57,14 +60,14 @@ fn evaluation_keys_and_positions() {
     ))));
     assert_finding(
         &ir,
-        "which is the state at that ordered container's rollback position",
+        "design.evaluation-evaluates-state-ordered-container-rollback",
     );
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::State(Position::Start(id("container", "missing")));
-    assert_finding(&ir, "names no ordered container");
+    assert_finding(&ir, "design.names-no-ordered-container-design");
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::Tool(feature("missing"));
-    assert_finding(&ir, "which is no feature of the design");
+    assert_finding(&ir, "design.evaluation-evaluates-tool-body-no-feature");
 }
 
 #[test]
@@ -78,16 +81,17 @@ fn an_evaluation_at_an_unstated_rollback_is_allowed() {
         panic!("unexpected branch")
     };
     *rollback = None;
-    assert!(!design_findings(&ir).iter().any(|finding| finding
-        .message
-        .contains("which is the state at that ordered container's rollback position")));
+    assert!(!design_findings(&ir)
+        .iter()
+        .any(|finding| finding.rule.as_str()
+            == "design.evaluation-evaluates-state-ordered-container-rollback"));
     let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
         panic!("unexpected branch")
     };
     *rollback = Some(Rollback::End);
     assert_finding(
         &ir,
-        "which is the state at that ordered container's rollback position",
+        "design.evaluation-evaluates-state-ordered-container-rollback",
     );
 }
 
@@ -96,7 +100,10 @@ fn a_stateless_feature_has_no_evaluation() {
     let mut ir = document();
     ir.design.features[0].definition.operation =
         FeatureOperation::unresolved(OperationFamily::Sketch);
-    assert_finding(&ir, "is stateless in the evaluation's configuration");
+    assert_finding(
+        &ir,
+        "design.feature-stateless-evaluation-configuration-no-evaluation",
+    );
     let mut ir = document();
     ir.design.configurations[0].overrides.features.insert(
         feature("extrude"),
@@ -105,16 +112,25 @@ fn a_stateless_feature_has_no_evaluation() {
             definition: None,
         },
     );
-    assert_finding(&ir, "is stateless in the evaluation's configuration");
+    assert_finding(
+        &ir,
+        "design.feature-stateless-evaluation-configuration-no-evaluation",
+    );
     let mut ir = document();
     ir.design.features[1].suppressed = Some(Dimension::Literal(true));
-    assert_finding(&ir, "is stateless in the evaluation's configuration");
+    assert_finding(
+        &ir,
+        "design.feature-stateless-evaluation-configuration-no-evaluation",
+    );
     let mut ir = document();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.value = Some(ParameterValue::Boolean(false));
     ir.design.parameters.push(flag);
     ir.design.features[0].suppressed = Some(Dimension::Negated(id("parameter", "flag")));
-    assert_finding(&ir, "is stateless in the evaluation's configuration");
+    assert_finding(
+        &ir,
+        "design.feature-stateless-evaluation-configuration-no-evaluation",
+    );
 }
 
 fn literal(value: bool) -> Expression {
@@ -147,7 +163,10 @@ fn suppressed_by_override(cached: bool, overridden: bool) -> CadIr {
 #[test]
 fn a_suppression_override_with_no_cache_resolves_through_its_expression() {
     let ir = suppressed_by_override(false, true);
-    assert_finding(&ir, "is stateless in the evaluation's configuration");
+    assert_finding(
+        &ir,
+        "design.feature-stateless-evaluation-configuration-no-evaluation",
+    );
     let mut ir = suppressed_by_override(true, false);
     ir.design.evaluations.remove(0);
     assert_no_design_finding(&ir);
@@ -180,9 +199,7 @@ fn suppressed_by_text(text: &str) -> CadIr {
 
 fn reports_stateless(ir: &CadIr) -> bool {
     design_findings(ir).iter().any(|finding| {
-        finding
-            .message
-            .contains("is stateless in the evaluation's configuration")
+        finding.rule.as_str() == "design.feature-stateless-evaluation-configuration-no-evaluation"
     })
 }
 
@@ -343,7 +360,8 @@ fn a_state_chain_past_the_ceiling_that_ends_in_a_cycle_refuses_the_session() {
     assert!(
         findings
             .iter()
-            .any(|finding| finding.message.contains("its own ancestor")),
+            .any(|finding| finding.rule.as_str()
+                == "design.evaluation-own-ancestor-through-state-bases"),
         "{findings:#?}"
     );
 }
@@ -352,14 +370,17 @@ fn a_state_chain_past_the_ceiling_that_ends_in_a_cycle_refuses_the_session() {
 fn an_evaluation_with_no_content_is_stale_or_failed() {
     let mut ir = document();
     ir.design.evaluations[1].status = EvaluationStatus::Current;
-    assert_finding(&ir, "with no content has status `current`");
+    assert_finding(&ir, "design.evaluation-no-content-status-current-stale");
 }
 
 #[test]
 fn the_active_configuration_has_no_evaluation_at_a_current_state() {
     let mut ir = document();
     ir.design.evaluations[1].configuration = Some(id("configuration", "base"));
-    assert_finding(&ir, "repeats the current state");
+    assert_finding(
+        &ir,
+        "design.evaluation-active-configuration-repeats-current-state",
+    );
 }
 
 #[test]
@@ -382,30 +403,33 @@ fn a_current_state_alias_has_an_empty_delta_and_the_same_current_base() {
         .records
         .bodies
         .push(ir.geometry.bodies[0].clone());
-    assert_finding(&ir, "repeats the current state");
+    assert_finding(
+        &ir,
+        "design.evaluation-active-configuration-repeats-current-state",
+    );
 }
 
 #[test]
 fn state_bases_name_states_with_content() {
     let mut ir = document();
     set_base(&mut ir, 0, StateBase::Current(after("extrude")));
-    assert_finding(&ir, "is the position of no current state");
+    assert_finding(&ir, "design.state-base-names-position-no-current");
     let mut ir = document();
     set_base(
         &mut ir,
         0,
         StateBase::Evaluation(id("evaluation", "missing")),
     );
-    assert_finding(&ir, "is no evaluation of the design");
+    assert_finding(&ir, "design.state-base-no-evaluation-design");
     ir.fragment = true;
-    assert_finding(&ir, "the fragment does not hold the evaluation's base");
+    assert_finding(&ir, "design.fragment-does-not-hold-evaluation-base");
     let mut ir = document();
     set_base(
         &mut ir,
         0,
         StateBase::Evaluation(id("evaluation", "large-after-fillet")),
     );
-    assert_finding(&ir, "is an evaluation with no content");
+    assert_finding(&ir, "design.state-base-evaluation-no-content");
     let mut ir = document();
     set_base(
         &mut ir,
@@ -417,7 +441,7 @@ fn state_bases_name_states_with_content() {
         0,
         StateBase::Evaluation(id("evaluation", "large-after-fillet")),
     );
-    assert_finding(&ir, "is its own ancestor through its state bases");
+    assert_finding(&ir, "design.evaluation-own-ancestor-through-state-bases");
 }
 
 #[test]
@@ -426,33 +450,27 @@ fn current_states_list_bodies_of_the_current_geometry_once() {
     ir.design.scopes[0].current[0]
         .bodies
         .push(id("body", "missing"));
-    assert_finding(&ir, "which is no body of the current geometry");
+    assert_finding(&ir, "design.current-state-lists-no-body-current");
     let mut ir = document();
     let body = body(&ir);
     ir.design.scopes[0].current[0].bodies.push(body);
-    assert_finding(&ir, "belongs to 2 current states");
+    assert_finding(&ir, "design.body-belongs-current-states-unproduced-sets");
     let mut ir = document();
     ir.design.scopes[0].current[0].bodies.clear();
-    assert_finding(&ir, "belongs to no current state");
+    assert_finding(&ir, "design.body-definition-scope-spans-belongs-no");
 }
 
 #[test]
 fn a_current_state_in_an_ordered_container_is_at_its_rollback() {
     let mut ir = document();
     ir.design.scopes[0].current[0].at = after("extrude");
-    assert_finding(&ir, "not at the rollback position");
+    assert_finding(&ir, "design.current-state-not-rollback-position-container");
     let mut ir = document();
     ir.design.scopes[0].current[0].at = timeline_end();
-    assert_finding(
-        &ir,
-        "a stated rollback position is spelled through its member",
-    );
+    assert_finding(&ir, "design.current-state-stated-rollback-position-spelled");
     let mut ir = document();
     set_base(&mut ir, 0, StateBase::Current(timeline_end()));
-    assert_finding(
-        &ir,
-        "a stated rollback position is spelled through its member",
-    );
+    assert_finding(&ir, "design.state-base-names-stated-rollback-position");
 }
 
 fn timeline_end() -> Position {
@@ -476,17 +494,14 @@ fn a_root_at_an_unstated_rollback_spells_its_current_state_after_the_container()
     let mut ir = unstated_rollback();
     ir.design.scopes[0].current[0].at = after("fillet");
     set_base(&mut ir, 0, StateBase::Current(after("fillet")));
-    assert_finding(
-        &ir,
-        "not at the rollback position of container test:design:container#timeline",
-    );
+    assert_finding(&ir, "design.current-state-not-rollback-position-container");
     let mut ir = unstated_rollback();
     ir.design.evaluations[1].of = Evaluated::State(timeline_end());
     assert_no_design_finding(&ir);
     ir.design.evaluations[1].configuration = ir.design.scopes[0].active_configuration.clone();
     assert_finding(
         &ir,
-        "evaluation of the active configuration repeats the current state",
+        "design.evaluation-active-configuration-repeats-current-state",
     );
 }
 
@@ -524,11 +539,11 @@ fn a_nested_container_at_an_unstated_rollback_spells_its_state_after_the_contain
     assert_no_design_finding(&nested_body(None, body()));
     assert_finding(
         &nested_body(None, after("pad")),
-        "not at the rollback position of container test:design:container#body",
+        "design.current-state-not-rollback-position-container",
     );
     assert_finding(
         &nested_body(Some(Rollback::End), body()),
-        "a stated rollback position is spelled through its member",
+        "design.current-state-stated-rollback-position-spelled",
     );
     assert_no_design_finding(&nested_body(Some(Rollback::End), after("pad")));
 }
@@ -560,8 +575,8 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    assert_finding(&ir, "which is no body of the current state after it");
-    assert_finding(&ir, "which is no tessellation of the model");
+    assert_finding(&ir, "design.stored-feature-names-no-body-current");
+    assert_finding(&ir, "design.stored-feature-names-no-tessellation-model");
     let mut ir = document();
     ir.design.features[0].definition.operation = FeatureOperation::Stored {
         bodies: Some(vec![id("body", "missing")]),
@@ -570,7 +585,7 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    assert_finding(&ir, "which is no body of the state after it");
+    assert_finding(&ir, "design.stored-feature-names-no-body-state");
 }
 
 #[test]
@@ -609,18 +624,23 @@ fn a_stored_feature_names_definition_meshes_of_its_scope() {
         visible: None,
     };
     let ir = with_mesh(definition("part"));
-    assert!(!design_findings(&ir)
-        .iter()
-        .any(|finding| finding.message.contains("stored feature names")));
+    assert!(!design_findings(&ir).iter().any(|finding| matches!(
+        finding.rule.as_str(),
+        "design.stored-feature-names-no-body-current"
+            | "design.stored-feature-names-no-body-state"
+            | "design.stored-feature-names-no-tessellation-model"
+            | "design.stored-feature-tessellation-definition-not-spanned"
+            | "design.stored-feature-tessellation-not-definition-mesh"
+    )));
     assert_finding(
         &with_mesh(definition("other")),
-        "a mesh of test:design:definition#other, which the feature's scope does not span",
+        "design.stored-feature-tessellation-definition-not-spanned",
     );
     assert_finding(
         &with_mesh(Meshed::Display {
             definition: id("definition", "part"),
         }),
-        "whose `of` is not `Definition`",
+        "design.stored-feature-tessellation-not-definition-mesh",
     );
 }
 

@@ -3,7 +3,7 @@
 use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
+use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
 
@@ -361,6 +361,10 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .all(|loss| !gives_up(&loss.code)));
     assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
     assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
+    assert_eq!(
+        result.source_fidelity().unrepresented(),
+        [ArenaClass::Design].into()
+    );
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(geometry.faces.len(), 6);

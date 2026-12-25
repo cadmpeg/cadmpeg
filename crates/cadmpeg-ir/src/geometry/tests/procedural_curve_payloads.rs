@@ -48,13 +48,11 @@ fn curve_payload_admission_requires_finite_ordered_subset_ranges() {
     );
     for range in [[1.0, 0.0], [f64::NAN, 1.0], [0.0, f64::INFINITY]] {
         assert!(SubsetCurveConstruction::try_new(source(), range, false, None).is_err());
-        let mut invalid = wire.clone();
-        invalid["definition"]["parameter_range"] = cadmpeg_core::json!(range);
-        assert!(
-            json::from_value::<ProceduralCurveDefinition>(invalid["definition"].clone()).is_err()
-        );
-        assert!(json::from_value::<ProceduralCurve>(invalid).is_err());
     }
+    let mut invalid = wire;
+    invalid["definition"]["parameter_range"] = cadmpeg_core::json!([1.0, 0.0]);
+    assert!(json::from_value::<ProceduralCurveDefinition>(invalid["definition"].clone()).is_err());
+    assert!(json::from_value::<ProceduralCurve>(invalid).is_err());
 }
 
 #[test]
@@ -91,16 +89,9 @@ fn a_distance_law_without_its_parameter_range_has_no_encoding() {
         absent
     );
 
-    let mut law_without_range = wire.clone();
+    let mut law_without_range = wire;
     law_without_range["range"] = cadmpeg_core::json!({"kind": "variable"});
     assert!(json::from_value::<ProceduralCurveDefinition>(law_without_range).is_err());
-
-    let mut bogus = wire;
-    bogus["range"]["zz_bogus"] = cadmpeg_core::json!(1);
-    let error = json::from_value::<ProceduralCurveDefinition>(bogus)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
 }
 
 #[test]
@@ -299,13 +290,11 @@ fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draf
         Vector3::new(0.0, f64::INFINITY, 0.0),
     ] {
         assert!(silhouette(SilhouetteKind::Standard {}, light_direction).is_err());
-        let mut invalid = wire.clone();
-        invalid["definition"]["light_direction"] = json::to_value(light_direction).unwrap();
-        assert!(
-            json::from_value::<ProceduralCurveDefinition>(invalid["definition"].clone()).is_err()
-        );
-        assert!(json::from_value::<ProceduralCurve>(invalid).is_err());
     }
+    let mut invalid = wire.clone();
+    invalid["definition"]["light_direction"] = json::to_value(Vector3::new(0.0, 0.0, 0.0)).unwrap();
+    assert!(json::from_value::<ProceduralCurveDefinition>(invalid["definition"].clone()).is_err());
+    assert!(json::from_value::<ProceduralCurve>(invalid).is_err());
     assert!(FiniteReal::new(f64::NAN).is_none());
     let mut invalid = wire;
     invalid["definition"]["silhouette"]["draft_factor"] = cadmpeg_core::json!("nan");

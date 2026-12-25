@@ -619,8 +619,8 @@ impl<'a> ModelTables<'a> {
         if jobs.len() < 2 {
             return;
         }
-        let forks = context.fork_each(workers, &jobs, |fork_ctx, job| {
-            let value = support_feet
+        let ranges = context.fork_prefix(workers, &jobs, |fork_ctx, job| {
+            support_feet
                 .scope(|| {
                     cadmpeg_ir::eval::with_section_memo(|| {
                         self.directed_use_range(
@@ -632,17 +632,12 @@ impl<'a> ModelTables<'a> {
                         )
                     })
                 })
-                .ok()?;
-            Some(value)
+                .ok()
         });
-        self.precomputed_directed_ranges
-            .reserve(jobs.len().min(forks.len()));
-        for (job, forked) in jobs.into_iter().zip(forks) {
-            if !context.commit_fork(&forked) {
-                break;
-            }
+        self.precomputed_directed_ranges.reserve(ranges.len());
+        for (job, range) in jobs.into_iter().zip(ranges) {
             self.precomputed_directed_ranges
-                .insert((job.coedge, job.use_index), forked.value);
+                .insert((job.coedge, job.use_index), range);
         }
     }
 

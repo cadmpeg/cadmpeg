@@ -2615,15 +2615,14 @@ pub(crate) fn decode_v1(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(data));
     source_fidelity.annotations = annotations;
-    let untyped = records
-        .opaque
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
-    source_fidelity.retain_unknown_records("", records.opaque.into_iter().chain(records.typed))?;
-    for id in untyped {
-        source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-    }
+    source_fidelity.retain_unknown_records(
+        "",
+        records
+            .opaque
+            .into_iter()
+            .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model]))
+            .chain(records.typed),
+    )?;
     losses.extend(crate::container::commit_given_up(
         ctx,
         data,
@@ -2869,14 +2868,22 @@ mod tests {
             .into_iter()
             .flat_map(i32::to_le_bytes)
             .collect::<Vec<_>>();
-        assert!(v1_nurbs_curve_data(&curve, 0..curve.len()).is_err());
+        assert!(matches!(
+            v1_nurbs_curve_data(&curve, 0..curve.len()),
+            Err(cadmpeg_core::CodecError::Malformed(ref message))
+                if message.contains("knot count overflow")
+        ));
 
         let words = [100_i32, 3, 0, 2, 2, i32::MAX, 2, 0];
         let surface = words
             .into_iter()
             .flat_map(i32::to_le_bytes)
             .collect::<Vec<_>>();
-        assert!(v1_nurbs_surface_data(&surface, 0..surface.len()).is_err());
+        assert!(matches!(
+            v1_nurbs_surface_data(&surface, 0..surface.len()),
+            Err(cadmpeg_core::CodecError::Malformed(ref message))
+                if message.contains("knot count overflow")
+        ));
     }
 
     pub(super) fn chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
@@ -3565,7 +3572,11 @@ mod tests {
             .any(|loss| loss.code == RhinoLossCode::ContainerScanDiagnostic.kind()));
         missing.truncate(35);
         assert!(
-            decode_v1(&missing).is_err(),
+            matches!(
+                decode_v1(&missing),
+                Err(cadmpeg_core::CodecError::Malformed(ref message))
+                    if message.contains("truncated")
+            ),
             "unbounded chunk is still refused"
         );
     }
