@@ -250,6 +250,8 @@ impl FaceRecipeIndex {
         Ok(sole_leading(&faces, admits))
     }
 
+    /// The face of [`Self::resolve_own_name`], or, where the operation deletes
+    /// the faces `deleted` and keeps it, the one of `deleted` that repeats the
     /// same stored names in full. Several such faces select none. Where no
     /// named face outranks every other, it is the one of `deleted` that no
     /// other outranks.
