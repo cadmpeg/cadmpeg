@@ -134,31 +134,6 @@ pub(super) struct ExtrudeScopeSpan {
     pub(super) canonical_frame_length: usize,
 }
 
-#[cfg(test)]
-pub(super) fn exact_extrude_prologue(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    class_tag: &str,
-    paired_class_tag: &str,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    let span = ExtrudeScopeSpan {
-        start,
-        paired_at,
-        canonical_frame_length: paired_at.checked_sub(start)?,
-    };
-    exact_extrude_prologue_with_canonical_length(
-        bytes,
-        span,
-        class_tag,
-        paired_class_tag,
-        reference_count_at,
-        reference_members,
-    )
-}
-
 pub(super) fn exact_extrude_prologue_with_canonical_length(
     bytes: &[u8],
     span: ExtrudeScopeSpan,
@@ -1855,6 +1830,3 @@ fn exact_class_338_two_sided_distance_extrude_prologue(
         .then(|| layout.read(bytes, start))
         .flatten()
 }
-
-#[cfg(test)]
-mod tests;

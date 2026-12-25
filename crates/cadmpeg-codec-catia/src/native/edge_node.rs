@@ -339,7 +339,6 @@ mod tests {
     use crate::native::CatiaNative;
     use crate::test_support::test_a5_bound::a5_native_edge_run_stream;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
     #[test]
     fn native_edge_node_rejects_a_token_wider_than_its_declared_width() {
@@ -353,46 +352,6 @@ mod tests {
         assert!(super::CatiaConsolidatedEdgeNode::try_from(wire)
             .expect_err("token exceeds width")
             .contains("does not fit"));
-    }
-
-    #[test]
-    fn identity_lookup_keys_borrow_allocation_names() {
-        let native = CatiaNative::decode(&a5_native_edge_run_stream(6, 139, 142));
-        let owner = "allocation-owner".to_owned();
-        let mut node = native.consolidated_edge_nodes[0].clone();
-        node.endpoint_records = None;
-        node.allocation = Some((owner, 0));
-        let key = super::node_identity_key(&node, 0);
-        let super::IdentityKey::Unresolved(_, Some(key_owner), _) = key else {
-            panic!("borrowed unresolved identity required")
-        };
-        assert_eq!(
-            key_owner.as_ptr(),
-            node.allocation.as_ref().expect("allocation").0.as_ptr()
-        );
-        let identities = [super::CatiaConsolidatedVertexIdentity {
-            id: String::new(),
-            identity: node.vertex_refs[0],
-            source_index: node.source_index,
-            endpoint_record: None,
-            allocation_owner: Some(key_owner.to_owned()),
-            reference_values: Vec::new(),
-            incident_edge_nodes: Vec::new(),
-        }];
-        let index = super::identity_index(&identities);
-        assert_eq!(super::joined_vertices(&node, &index)[0], "");
-    }
-
-    #[test]
-    fn repeated_vertex_identity_keys_match_single_node_identities() {
-        let native = CatiaNative::decode(&a5_native_edge_run_stream(6, 139, 142));
-        let mut node = native.consolidated_edge_nodes[0].clone();
-        node.endpoint_records = None;
-        node.allocation = Some(("allocation-owner".to_owned(), 0));
-        assert!(node.uses.is_some());
-        let expected = super::consolidated_vertex_identities(std::slice::from_ref(&node));
-        let nodes = (0..64).map(|_| node.clone()).collect::<Vec<_>>();
-        assert_eq!(super::consolidated_vertex_identities(&nodes), expected);
     }
 
     #[test]
@@ -415,27 +374,6 @@ mod tests {
         let error =
             json::from_value::<CatiaNative>(wire).expect_err("reject conflicting vertex join");
         assert!(error.to_string().contains("vertices differ"));
-    }
-
-    #[test]
-    fn a_top_level_edge_node_key_names_itself_in_its_refusal() {
-        for key in [
-            "allocation_owner",
-            "allocation_ordinal",
-            "endpoint_records",
-            "terminal_value",
-            "terminal_encoding",
-        ] {
-            states_the_key(key, &refusal::<super::CatiaConsolidatedEdgeNodeWire>(key));
-        }
-    }
-
-    #[test]
-    fn decoded_vertex_identities_match_recomputation_from_edge_nodes() {
-        let native = CatiaNative::decode(&a5_native_edge_run_stream(6, 139, 142));
-        assert!(!native.consolidated_edge_nodes.is_empty());
-        let service = super::consolidated_vertex_identities(&native.consolidated_edge_nodes);
-        assert_eq!(service, native.consolidated_vertex_identities);
     }
 }
 

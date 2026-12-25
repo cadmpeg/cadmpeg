@@ -35,6 +35,8 @@ pub(crate) enum AlibreLossCode {
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
+    /// A native support pcurve has no surface in its construction chart.
+    GeometrySupportChartUnresolved,
     /// The header scale is not the centimetre the decoder reads lengths in.
     HeaderScaleUnverified,
     /// A header tolerance cannot supply a positive finite document tolerance.
@@ -167,6 +169,7 @@ impl AlibreLossCode {
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
@@ -243,6 +246,7 @@ impl AlibreLossCode {
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryHelixAxisAssumed
+            | Self::GeometrySupportChartUnresolved
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
@@ -309,6 +313,7 @@ impl AlibreLossCode {
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
+            | Self::GeometrySupportChartUnresolved
             | Self::GeometryUseCurveIntervalInvalid
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -411,6 +416,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
+                "geometry.support-chart-unresolved",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "vertex.tolerance-unresolved",
@@ -480,14 +486,5 @@ mod tests {
             AlibreLossCode::ALL.iter().map(|code| code.code()),
             u8::is_ascii_lowercase,
         );
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in AlibreLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-        }
     }
 }

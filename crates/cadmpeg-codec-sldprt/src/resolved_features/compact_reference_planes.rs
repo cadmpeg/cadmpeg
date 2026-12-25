@@ -779,11 +779,6 @@ fn declared_record(
     ))
 }
 
-#[cfg(test)]
-fn compact_reference_plane_source(payload: &[u8]) -> Option<PlaneSource> {
-    CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len(), &HashMap::new())
-}
-
 /// The component frame record that starts at `start` (`sldprt.md` §2): the
 /// single-frame form (`compact_component_plane_frame`), a second-frame form
 /// (`compact_component_plane_second_translation`,

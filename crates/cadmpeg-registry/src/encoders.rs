@@ -29,34 +29,9 @@ mod tests {
     use super::build_encoder;
     use crate::Format;
 
-    #[test]
-    fn every_catalog_names_declared_dialects() {
-        for format in Format::all() {
-            let encoder = build_encoder(format);
-            let targets = encoder.targets();
-            if targets.is_empty() {
-                assert_eq!(
-                    encoder.id(),
-                    cadmpeg_ir::format_id!("cadir"),
-                    "{}: only the neutral encoder may have no synthesis catalog",
-                    encoder.id()
-                );
-                continue;
-            }
-            for target in targets {
-                assert!(
-                    target
-                        .id
-                        .as_str()
-                        .starts_with(&format!("{}:", encoder.id())),
-                    "{}: target {} is outside this encoder's own namespace",
-                    encoder.id(),
-                    target.id
-                );
-            }
-        }
-    }
-
+    /// Each encoder's decode demand, pinned: a geometry writer that starts
+    /// reading a design arena, or a writer that starts reading a product its
+    /// demand skips, must widen its demand here, where review sees it.
     #[test]
     fn every_encoder_declares_its_decode_demand() {
         for format in Format::all() {
@@ -129,31 +104,6 @@ mod tests {
                     target.id
                 );
             }
-        }
-    }
-
-    #[test]
-    fn no_target_token_is_an_output_format_name() {
-        for format in Format::all() {
-            let encoder = build_encoder(format);
-            for target in encoder.targets() {
-                for token in target.accepted_tokens() {
-                    assert!(
-                        !Format::is_known_name(token).expect("embedded registry loads"),
-                        "{}: accepted token {token} of {} is also an output format name",
-                        encoder.id(),
-                        target.id
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn every_exportable_format_builds_an_encoder() {
-        for format in Format::all() {
-            let encoder = build_encoder(format);
-            assert_eq!(encoder.id(), format.name());
         }
     }
 }

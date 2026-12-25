@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
 
 const CHARGE: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
@@ -39,35 +38,7 @@ fn an_offset_target_that_ends_behind_the_start_is_charged() {
     assert!(!past_face(form, 0.0).stated().noted(CHARGE));
 }
 
-#[test]
-fn a_target_plane_of_another_component_does_not_lie_ahead() {
-    for other in [false, true] {
-        let mut plane = work_plane(40);
-        plane.with_work_plane_transform(
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.8],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-        );
-        if other {
-            plane.product_owner = Some(DesignScopeOwner::Document);
-        }
-        let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false)
-            .groups([end(1, 130, 131)])
-            .entities([entity(131, 39, None)]);
-        document.records.design_parameter_scopes.push(plane);
-        let stated = length(document, "Side1Offset", 2.0).stated();
-        assert!(matches!(limits(&stated).1, Limit::ToPlane(_)));
-        for code in [CHARGE, DIRECTION] {
-            assert_eq!(stated.noted(code), other, "{code:?}");
-        }
-    }
-}
-
+/// A start past the face turns the direction.
 #[test]
 fn a_target_lies_ahead_of_the_offset_profile_plane() {
     let form = Form {

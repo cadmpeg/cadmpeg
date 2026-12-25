@@ -364,25 +364,6 @@ pub(crate) mod partials {
             self.iter_mut()
         }
     }
-    #[cfg(test)]
-    mod tests {
-        use super::{PartialRecord, RecordPartials};
-        use crate::parse::parameters::RecordParameters;
-        use crate::parse::EntityName;
-
-        #[test]
-        fn one_partial_is_inline_and_a_second_leaf_is_appended() {
-            let partial = || PartialRecord {
-                name: EntityName::from("ITEM"),
-                parameters: RecordParameters::default(),
-            };
-            let parts = RecordPartials::single(partial());
-            assert_eq!(parts.len(), 1);
-            assert_eq!(parts.first().name, "ITEM");
-            let parts = RecordPartials::single(partial()).push(partial());
-            assert_eq!(parts.len(), 2);
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

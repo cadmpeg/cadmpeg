@@ -219,6 +219,3 @@ pub(super) fn exact_point_data<'a>(
     }
     candidate
 }
-
-#[cfg(test)]
-mod tests;

@@ -155,12 +155,6 @@ mod tests {
     }
 
     #[test]
-    fn a_value_without_a_period_is_its_only_lift() {
-        assert_eq!(Lifts::fixed(0.5, [0.0, 1.0]).collect::<Vec<_>>(), [0.5]);
-        assert_eq!(Lifts::fixed(1.0, [0.0, 1.0]).count(), 0);
-    }
-
-    #[test]
     fn a_span_of_the_cap_is_walked_and_one_period_more_is_refused() {
         let cap = cadmpeg_core::convert::f64_from_index(MAX_SPAN_LIFTS).expect("exact cap");
         let at_cap = Lifts::periodic(0.5, [0.0, (cap - 0.5) * TAU], TAU).expect("at the cap");

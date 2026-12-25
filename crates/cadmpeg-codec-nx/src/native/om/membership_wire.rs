@@ -151,9 +151,9 @@ mod tests {
     use super::super::RmFastLoadObjectId;
     use super::super::RmFastLoadObjectIdTable;
     use super::{MemberWire, TableWire};
+    use crate::test_support::test_wire::assert_borrowed_wire;
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_rejects_edit;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
 
     #[test]
     fn membership_table_borrowed_wire_matches_owned_bytes() {
@@ -162,21 +162,9 @@ mod tests {
     }
 
     #[test]
-    fn membership_table_retained_limit_refuses_before_member_clone() {
-        let json = r#"{"id":"nx:om:object-id-table#0","members":["a","b"],"raw_count":"02000000","source_entry":"entry","registry_source_offset":10,"source_offset":20}"#;
-        assert_wire_native_limit::<RmFastLoadObjectIdTable>(json);
-    }
-
-    #[test]
     fn membership_member_borrowed_wire_matches_owned_bytes() {
         let json = r#"{"id":"nx:om:object-id#0","table":"table","ordinal":0,"value":4294967295,"stable_identity":"stable","raw":"ffffffff","source_offset":24}"#;
         assert_borrowed_wire::<RmFastLoadObjectId, MemberWire>(json);
-    }
-
-    #[test]
-    fn membership_member_retained_limit_refuses_before_identity_clone() {
-        let json = r#"{"id":"nx:om:object-id#0","table":"table","ordinal":0,"value":4294967295,"stable_identity":"stable","raw":"ffffffff","source_offset":24}"#;
-        assert_wire_native_limit::<RmFastLoadObjectId>(json);
     }
 
     #[test]

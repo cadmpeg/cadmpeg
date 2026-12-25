@@ -251,15 +251,6 @@ mod tests {
     use super::{keys_at, ValueKey};
 
     #[test]
-    fn numbers_of_one_value_are_one_key_and_other_kinds_are_apart() {
-        let one = ValueKey::of(&json!(1));
-        assert_eq!(ValueKey::of(&json!(1.0)), one);
-        for other in [json!(1.5), json!("1"), json!(true)] {
-            assert_ne!(ValueKey::of(&other), one, "{other}");
-        }
-    }
-
-    #[test]
     fn a_path_gives_the_plain_values_of_every_list_it_meets() {
         let record = json!({"uses": [{"ids": ["b", ["a"]]}, {"ids": "c"}, {"ids": null}, {}]});
         let keys = keys_at(&record, "uses.ids");

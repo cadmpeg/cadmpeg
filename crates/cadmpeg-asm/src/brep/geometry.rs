@@ -3,18 +3,16 @@
 //! curve orientation, and recognize procedural carriers as analytic geometry.
 
 use super::records::TolerantCoedgeExtension;
-use crate::analytic::{self, direction, frame};
+use crate::analytic::{self, direction};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
+use crate::nurbs::reader::millimetres;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve, TorusSurface,
-};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -130,16 +128,6 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
         _ => 1.0,
     };
     norm3(*direction) * explicit
-}
-
-#[cfg(test)]
-pub(super) fn is_analytic_surface(head: &str) -> bool {
-    matches!(head, "plane" | "cone" | "sphere" | "torus")
-}
-
-#[cfg(test)]
-pub(super) fn is_analytic_curve(head: &str) -> bool {
-    matches!(head, "straight" | "ellipse" | "degenerate_curve")
 }
 
 /// Decode an analytic surface carrier.
@@ -329,28 +317,8 @@ pub(super) fn tolerant_coedge_extension(
     }
 }
 
-#[cfg(test)]
-pub(super) fn is_known_record_head(head: &str) -> bool {
-    matches!(
-        head,
-        "body"
-            | "region"
-            | "lump"
-            | "shell"
-            | "subshell"
-            | "wire"
-            | "face"
-            | "loop"
-            | "point"
-            | "asmheader"
-    ) || matches!(
-        head,
-        "coedge" | "tcoedge" | "edge" | "tedge" | "vertex" | "tvertex"
-    ) || is_analytic_surface(head)
-        || is_analytic_curve(head)
-        || matches!(head, "spline" | "intcurve" | "pcurve")
-}
-
+/// Whether a record of `name` marks the end of the solved records, so that it
+/// states nothing about the model.
 pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
@@ -442,27 +410,8 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             ),
         ))),
         "ellipse" => {
-            let axis = *vectors.first()?;
-            let reference = *vectors.get(1)?;
-            let ratio = *doubles.first()?;
-            let major_radius = norm3(reference) * LEN_TO_MM;
-            let center = FinitePoint3::new(millimetres(base))?;
-            let conic_frame = frame(axis, reference)?;
-            if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    CircleCurve::new(center, conic_frame, PositiveLength::new(major_radius)?),
-                )))
-            } else {
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    EllipseCurve::try_from_parts(
-                        center,
-                        conic_frame,
-                        PositiveLength::new(major_radius)?,
-                        PositiveLength::new(major_radius * ratio.abs())?,
-                    )
-                    .ok()?,
-                )))
-            }
+            let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
+            analytic::ellipse(base, axis, major, *doubles.first()?).map(CurveGeometry::Solved)
         }
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,

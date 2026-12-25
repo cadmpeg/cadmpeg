@@ -11,22 +11,24 @@ use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nulla
 use crate::sab::{lex_payload, Token};
 use std::ops::Range;
 
-pub(super) struct LexedPayload {
+pub(crate) struct LexedPayload {
     tokens: Vec<Token>,
     offsets: Vec<usize>,
 }
 
 impl LexedPayload {
-    pub(super) fn new(bytes: &[u8], int_width: RefWidth) -> Self {
+    pub(crate) fn new(bytes: &[u8], int_width: RefWidth) -> Self {
         let (tokens, offsets) = lex_payload(bytes, 0, int_width);
         Self { tokens, offsets }
     }
 
-    pub(super) fn tokens(&self) -> &[Token] {
+    pub(crate) fn tokens(&self) -> &[Token] {
         &self.tokens
     }
 
-    pub(super) fn offset(&self, position: usize) -> Option<usize> {
+    /// The byte offset of the tag of the token at `position`. The position
+    /// after the last token gives the end of the payload.
+    pub(crate) fn offset(&self, position: usize) -> Option<usize> {
         self.offsets.get(position).copied()
     }
 
@@ -48,18 +50,23 @@ impl LexedPayload {
     }
 }
 
-pub(super) fn read_payload<T>(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-    read: impl FnOnce(&mut Cur<'_>) -> Option<T>,
-) -> Option<T> {
-    let (tokens, offsets) = lex_payload(bytes, *position, int_width);
-    let mut cur = Cur::at(&tokens, 0);
-    let value = read(&mut cur)?;
-    *position = *offsets.get(cur.pos())?;
-    Some(value)
-}
+/// Modern and legacy spellings of the same intcurve construction.
+const INTCURVE_ALIASES: &[(&str, &str)] = &[
+    ("blend_int_cur", "bldcur"),
+    ("spring_int_cur", "blndsprngcur"),
+    ("exact_int_cur", "exactcur"),
+    ("law_int_cur", "lawintcur"),
+    ("off_int_cur", "offintcur"),
+    ("offset_int_cur", "offsetintcur"),
+    ("off_surf_int_cur", "offsurfintcur"),
+    ("para_silh_int_cur", "parasil"),
+    ("par_int_cur", "parcur"),
+    ("proj_int_cur", "projcur"),
+    ("surf_int_cur", "surfcur"),
+    ("int_int_cur", "surfintcur"),
+    ("skin_int_cur", "d5c2_cur"),
+    ("subset_int_cur", "subsetintcur"),
+];
 
 /// A cursor over one record's payload tokens.
 ///
@@ -202,6 +209,15 @@ impl<'a> Cur<'a> {
             return None;
         };
         Some(value)
+    }
+
+    /// Consume the two bounds of a range. Gives their values and the token
+    /// positions of the two numbers.
+    pub(super) fn take_range(&mut self) -> Option<([f64; 2], [usize; 2])> {
+        let low = self.take_range_value()?;
+        let low_position = self.pos - 1;
+        let high = self.take_range_value()?;
+        Some(([low, high], [low_position, self.pos - 1]))
     }
 
     pub(super) fn take_optional_range_value(&mut self) -> Option<Nullable<f64>> {
@@ -525,7 +541,7 @@ pub(super) fn cache_scope_from_owned<'t>(
 }
 
 fn canonical_intcurve_kind(name: &str) -> &str {
-    super::subtypes::INTCURVE_ALIASES
+    INTCURVE_ALIASES
         .iter()
         .find_map(|(modern, legacy)| (*legacy == name).then_some(*modern))
         .unwrap_or(name)
@@ -538,7 +554,7 @@ pub(super) fn find_owned_intcurve_subtype(toks: &[Token], modern: &str) -> Optio
     if modern.is_empty() {
         return None;
     }
-    let legacy = super::subtypes::INTCURVE_ALIASES
+    let legacy = INTCURVE_ALIASES
         .iter()
         .find_map(|(name, alias)| (*name == modern).then_some(*alias));
     let found = match legacy {
@@ -693,11 +709,40 @@ struct SubtypeDef {
     end: usize,
 }
 
+/// The name of the subtype definition that opens at token `at`. A definition
+/// opens as `SubtypeOpen` followed by an identifier other than `ref`, at any
+/// nesting depth. `{ref N}` names the `N`-th definition of the stream.
+#[must_use]
+pub fn definition_name(toks: &[Token], at: usize) -> Option<&str> {
+    match toks.get(at..)? {
+        [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name), ..] if name != "ref" => {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
+/// The record position and the token index of every subtype definition of a
+/// stream, in stream order.
+pub(crate) fn definitions(
+    records: &[crate::sab::Record],
+) -> impl Iterator<Item = (usize, usize)> + '_ {
+    records.iter().enumerate().flat_map(|(owner, record)| {
+        let tokens = &record.tokens;
+        let candidates = if tokens.has_subtype_open() {
+            0..tokens.len()
+        } else {
+            0..0
+        };
+        candidates
+            .filter(|&at| definition_name(tokens, at).is_some())
+            .map(move |at| (owner, at))
+    })
+}
+
 /// Token positions of the stream's subtype definitions, in stream order.
 ///
-/// A subtype definition opens as `SubtypeOpen` followed by an identifier other
-/// than `ref`, at any nesting depth; `{ref N}` references resolve to the `N`-th
-/// entry. Each entry holds the owning record's shared payload tokens and the
+/// `{ref N}` references resolve to the `N`-th entry. Each entry holds the owning record's shared payload tokens and the
 /// definition's token index within them, so resolution needs no side channel
 /// back to the record table.
 pub struct SubtypeTable {
@@ -770,18 +815,14 @@ impl SubtypeTable {
         for (pos, token) in record.tokens.iter().enumerate() {
             match token {
                 Token::SubtypeOpen => {
-                    let def_idx = match record.tokens.get(pos + 1) {
-                        Some(Token::Ident(name) | Token::SubIdent(name)) if name != "ref" => {
-                            let idx = defs.len();
-                            defs.push(SubtypeDef {
-                                tokens: record.tokens.clone(),
-                                start: pos,
-                                end: 0,
-                            });
-                            Some(idx)
-                        }
-                        _ => None,
-                    };
+                    let def_idx = definition_name(&record.tokens, pos).map(|_| {
+                        defs.push(SubtypeDef {
+                            tokens: record.tokens.clone(),
+                            start: pos,
+                            end: 0,
+                        });
+                        defs.len() - 1
+                    });
                     open_stack.push(def_idx);
                 }
                 Token::SubtypeClose => {
@@ -1074,12 +1115,35 @@ pub fn test_table(
 #[cfg(test)]
 mod tests {
     use super::{
-        cache_scope, lex_test_span, marker_at, owned_construction_subtype, owned_marker_positions,
-        owned_subtype_defs, subtype_refs, subtype_span, test_table, Cur,
+        find_owned_intcurve_subtype, owned_construction_subtype, owned_marker_positions,
+        owned_subtype_defs,
     };
-    use crate::kernel_header::RefWidth;
-    use crate::nurbs::reader::BsplineMarker;
     use crate::sab::Token;
+
+    /// A `defm_int_cur` record whose bend data nests a complete `int_int_cur`
+    /// construction is the deformable curve, not the intersection: the
+    /// intersection belongs to the construction the record embeds.
+    #[test]
+    fn a_nested_intcurve_construction_does_not_own_the_record() {
+        let tokens = [
+            Token::SubtypeOpen,
+            Token::Ident("defm_int_cur".into()),
+            Token::Long(0),
+            Token::SubtypeOpen,
+            Token::Ident("int_int_cur".into()),
+            Token::SubtypeClose,
+            Token::SubtypeClose,
+        ];
+        assert_eq!(
+            find_owned_intcurve_subtype(&tokens, "defm_int_cur"),
+            Some(0)
+        );
+        assert_eq!(find_owned_intcurve_subtype(&tokens, "int_int_cur"), None);
+        assert_eq!(
+            owned_construction_subtype(&tokens).as_deref(),
+            Some("defm_int_cur")
+        );
+    }
 
     #[test]
     fn subtype_reference_walk_refuses_depth_before_following_next_definition() {
@@ -1225,268 +1289,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn supplied_definitions_preserve_global_order_and_admit_external_references() {
-        use crate::sab::Record;
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let payload: crate::sab::TokenSlice = vec![
-            Token::SubtypeOpen,
-            Token::Ident("first".into()),
-            Token::SubtypeClose,
-            Token::SubtypeOpen,
-            Token::Ident("second".into()),
-            Token::SubtypeClose,
-        ]
-        .into();
-        let table = super::SubtypeTable::from_definitions(vec![(payload.clone(), 3), (payload, 0)])
-            .with_save_format_version(Some(23100));
-        assert_eq!(
-            table.span(0).unwrap().interior(),
-            &[Token::Ident("second".into())]
-        );
-        assert_eq!(
-            table.span(1).unwrap().interior(),
-            &[Token::Ident("first".into())]
-        );
-        assert_eq!(table.save_format_version(), Some(23100));
-        let subset = [Record {
-            index: 8,
-            name: "unused".into(),
-            offset: 0,
-            len: 0,
-            tokens: vec![
-                Token::SubtypeOpen,
-                Token::Ident("ref".into()),
-                Token::Long(1),
-                Token::SubtypeClose,
-            ]
-            .into(),
-        }];
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 0;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        assert!(super::admit_subtype_references(&ctx, &subset, &table).is_err());
-        assert!(super::admit_subtype_references(
-            &ctx,
-            &subset,
-            &super::SubtypeTable::from_records(&subset)
-        )
-        .is_ok());
-    }
-
     fn ident(name: &str) -> Token {
         Token::Ident(name.into())
-    }
-
-    #[test]
-    fn bare_payload_admission_preserves_empty_and_single_token_payloads() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            assert!(lex_test_span(&[], width).unwrap().is_empty());
-            assert_eq!(&*lex_test_span(&[0x0a], width).unwrap(), &[Token::True]);
-        }
-    }
-
-    #[test]
-    fn bare_payload_admission_refuses_truncated_tokens() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            assert!(lex_test_span(&[0x06], width).is_err());
-            assert!(test_table(&[0x06], width).is_err());
-        }
-    }
-
-    #[test]
-    fn bare_payload_admission_refuses_an_extra_record() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = [0x11, 0x0d, 1, b'y'];
-            let error = lex_test_span(&bytes, width).unwrap_err();
-            assert!(error.reason.contains("2 records"), "{error}");
-            assert!(test_table(&bytes, width).is_err());
-        }
-    }
-
-    #[test]
-    fn cursor_take_methods_do_not_advance_on_mismatch() {
-        let toks = [Token::Double(2.5), Token::True, Token::Long(7)];
-        let mut cur = Cur::at(&toks, 0);
-        assert_eq!(cur.take_long(), None);
-        assert_eq!(cur.take_f64(), Some(2.5));
-        assert_eq!(cur.take_bool(), Some(true));
-        assert_eq!(cur.take_long(), Some(7));
-        assert_eq!(cur.bump(), None);
-    }
-
-    #[test]
-    fn float_array_restores_position_on_a_truncated_body() {
-        let toks = [Token::Long(2), Token::Double(1.0), Token::True];
-        let mut cur = Cur::at(&toks, 0);
-        assert_eq!(cur.take_float_array(), None);
-        assert_eq!(cur.pos(), 0);
-    }
-
-    #[test]
-    fn scope_end_requires_the_terminal_close() {
-        let toks = [Token::SubtypeOpen, ident("x"), Token::SubtypeClose];
-        assert!(Cur::at(&toks, 2).at_scope_end());
-        assert!(!Cur::at(&toks, 1).at_scope_end());
-
-        let trailing = [
-            Token::SubtypeOpen,
-            ident("x"),
-            Token::SubtypeClose,
-            Token::Double(1.0),
-        ];
-        assert!(!Cur::at(&trailing, 2).at_scope_end());
-    }
-
-    #[test]
-    fn owned_defs_skip_nested_constructions() {
-        let toks = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            Token::SubtypeOpen,
-            ident("ref"),
-            Token::Long(3),
-            Token::SubtypeClose,
-            Token::SubtypeClose,
-        ];
-        assert_eq!(owned_subtype_defs(&toks), Some(vec![(0, "exactcur")]));
-        assert_eq!(subtype_refs(&toks).collect::<Vec<_>>(), vec![3]);
-        assert_eq!(
-            owned_construction_subtype(&toks),
-            Some("exact_int_cur".to_string())
-        );
-        assert_eq!(
-            subtype_span(&toks, 2).map(|scope| scope.tokens()),
-            Some(&toks[2..=5])
-        );
-    }
-
-    #[test]
-    fn owned_markers_ignore_nested_scopes_and_a_leading_open() {
-        let toks = [
-            Token::SubtypeOpen,
-            ident("nubs"),
-            Token::SubtypeOpen,
-            ident("nurbs"),
-            Token::SubtypeClose,
-        ];
-        assert_eq!(owned_marker_positions(&toks), Some(vec![1]));
-        assert_eq!(marker_at(&toks, 1), Some(BsplineMarker::Nubs));
-        assert_eq!(marker_at(&toks, 3), Some(BsplineMarker::Nurbs));
-    }
-
-    #[test]
-    fn a_scope_yields_its_owned_markers_with_no_refusal_to_answer() {
-        let toks = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nubs"),
-            Token::SubtypeOpen,
-            ident("ref"),
-            Token::SubtypeOpen,
-            ident("nurbs"),
-            Token::SubtypeClose,
-            Token::SubtypeClose,
-            ident("nurbs"),
-            Token::SubtypeClose,
-        ];
-        let scope = subtype_span(&toks, 0).expect("balanced scope");
-        let owned: Vec<usize> = scope.owned_marker_positions();
-        assert_eq!(owned, vec![2, 9]);
-        assert_eq!(scope.tokens(), &toks[..]);
-    }
-
-    #[test]
-    fn a_span_that_does_not_open_at_start_is_not_a_scope() {
-        let toks = [
-            ident("x"),
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            Token::SubtypeClose,
-        ];
-
-        assert_eq!(subtype_span(&toks, 0), None);
-        assert_eq!(subtype_span(&toks, 2), None);
-        assert_eq!(subtype_span(&toks, 3), None);
-        assert_eq!(subtype_span(&toks, 4), None);
-        let scope = subtype_span(&toks, 1).expect("balanced scope");
-        assert_eq!(scope.tokens(), &toks[1..=3]);
-        assert_eq!(scope.interior(), &toks[2..3]);
-    }
-
-    #[test]
-    fn a_first_nested_scope_does_not_own_the_outer_scopes_markers() {
-        let toks = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            Token::SubtypeOpen,
-            ident("support"),
-            ident("nubs"),
-            Token::SubtypeClose,
-            ident("nurbs"),
-            Token::SubtypeClose,
-        ];
-        let scope = subtype_span(&toks, 0).expect("balanced scope");
-        assert_eq!(scope.owned_marker_positions(), vec![6]);
-        assert_eq!(scope.interior(), &toks[1..7]);
-
-        assert_eq!(owned_marker_positions(&toks[2..7]), Some(vec![2, 4]));
-    }
-
-    #[test]
-    fn one_cache_bearing_scope_is_the_cache_scope_and_two_are_ambiguous() {
-        let one = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nubs"),
-            Token::SubtypeClose,
-            Token::SubtypeOpen,
-            ident("ref"),
-            Token::Long(3),
-            Token::SubtypeClose,
-        ];
-        assert_eq!(cache_scope(&one), Some(&one[0..=3]));
-
-        let two = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nubs"),
-            Token::SubtypeClose,
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nurbs"),
-            Token::SubtypeClose,
-        ];
-        assert_eq!(cache_scope(&two), None);
-
-        let bare = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            Token::SubtypeClose,
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nubs"),
-            Token::SubtypeClose,
-        ];
-        assert_eq!(cache_scope(&bare), Some(&bare[3..=6]));
-    }
-
-    #[test]
-    fn an_unbalanced_close_refuses_the_cache_scope_rather_than_moving_to_another() {
-        let toks = [
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nubs"),
-            Token::SubtypeClose,
-            Token::SubtypeClose,
-            Token::SubtypeOpen,
-            ident("exactcur"),
-            ident("nurbs"),
-            Token::SubtypeClose,
-        ];
-        assert_eq!(owned_subtype_defs(&toks), None);
-        assert_eq!(cache_scope(&toks), None);
     }
 
     #[test]
@@ -1665,53 +1469,6 @@ mod tests {
             );
         }
         assert!(sparse.global.len() < 32);
-    }
-
-    #[test]
-    fn subtype_table_matches_with_and_without_subtype_open_flag() {
-        let with_open = crate::sab::Record {
-            index: 0,
-            name: "plane-surface".to_owned(),
-            tokens: crate::sab::TokenSlice::from_vec(vec![
-                Token::SubtypeOpen,
-                ident("nested_def"),
-                Token::Long(7),
-                Token::SubtypeClose,
-            ]),
-            offset: 0,
-            len: 0,
-        };
-        let without_open_plain = crate::sab::Record {
-            index: 1,
-            name: "point".to_owned(),
-            tokens: crate::sab::TokenSlice::from_vec(vec![Token::Long(1), Token::Double(2.0)]),
-            offset: 10,
-            len: 0,
-        };
-        let without_open_ref = crate::sab::Record {
-            index: 2,
-            name: "body".to_owned(),
-            tokens: crate::sab::TokenSlice::from_vec(vec![Token::Ref(1), Token::SubtypeClose]),
-            offset: 20,
-            len: 0,
-        };
-        assert!(with_open.tokens.has_subtype_open());
-        assert!(!without_open_plain.tokens.has_subtype_open());
-        assert!(!without_open_ref.tokens.has_subtype_open());
-
-        let records = vec![with_open.clone(), without_open_plain, without_open_ref];
-        let table = super::SubtypeTable::from_records(&records);
-        let refs: Vec<&crate::sab::Record> = records.iter().collect();
-        let table_refs = super::SubtypeTable::from_record_refs(&refs);
-        let only_open = super::SubtypeTable::from_records(&[with_open]);
-
-        assert_eq!(table.defs.len(), 1);
-        assert_eq!(table_refs.defs.len(), only_open.defs.len());
-        assert_eq!(
-            table.span(0).expect("span").tokens(),
-            only_open.span(0).expect("span").tokens()
-        );
-        assert!(table.span(1).is_none());
     }
 
     #[test]

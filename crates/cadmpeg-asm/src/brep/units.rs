@@ -630,55 +630,6 @@ impl TraceSummary {
     }
 }
 
-type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
-
-fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
-    [
-        (
-            &mut dst.missing_face_surface_kinds,
-            &src.missing_face_surface_kinds,
-        ),
-        (&mut dst.unknown_surface_kinds, &src.unknown_surface_kinds),
-        (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
-        (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
-        (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ]
-}
-
-fn stats_add(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces += src.mesh_surface_faces;
-    dst.nurbs_surfaces += src.nurbs_surfaces;
-    dst.nurbs_curves += src.nurbs_curves;
-    dst.partial_procedural_supports += src.partial_procedural_supports;
-    dst.helix_axes_assumed += src.helix_axes_assumed;
-    for (target, source) in kind_counts(dst, src) {
-        for (kind, count) in source {
-            *target.entry(kind.clone()).or_default() += count;
-        }
-    }
-}
-
-fn stats_sub(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces -= src.mesh_surface_faces;
-    dst.nurbs_surfaces -= src.nurbs_surfaces;
-    dst.nurbs_curves -= src.nurbs_curves;
-    dst.partial_procedural_supports -= src.partial_procedural_supports;
-    dst.helix_axes_assumed -= src.helix_axes_assumed;
-    for (target, source) in kind_counts(dst, src) {
-        for (kind, count) in source {
-            if let std::collections::btree_map::Entry::Occupied(mut entry) =
-                target.entry(kind.clone())
-            {
-                if *entry.get() <= *count {
-                    entry.remove();
-                } else {
-                    *entry.get_mut() -= count;
-                }
-            }
-        }
-    }
-}
-
 /// The units of the last record table of one stream that a decode by unit
 /// read, and the rows of its graph.
 pub struct StreamUnits {
@@ -1076,74 +1027,9 @@ fn prune_and_merge_tail<T>(
     })
 }
 
-#[cfg(test)]
-fn flatten_segments(segments: &[TailSegment]) -> Vec<u32> {
-    let mut out = Vec::new();
-    for seg in segments {
-        match seg {
-            TailSegment::Copy { old_start, len } => {
-                out.extend(*old_start..*old_start + *len);
-            }
-            TailSegment::Rows(rows) => {
-                out.extend_from_slice(rows);
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-fn prune_and_merge<T>(
-    last_rows: Vec<T>,
-    last_runs: Vec<Run>,
-    clean: &[bool],
-    decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
-) -> Result<(Merged<T>, Merged<T>), CodecError> {
-    if decoded.is_empty()
-        && last_runs.iter().all(|run| {
-            clean
-                .get(index_from_u32(run.unit))
-                .copied()
-                .unwrap_or(false)
-        })
-        && last_runs
-            .iter()
-            .map(|run| index_from_u32(run.len))
-            .sum::<usize>()
-            == last_rows.len()
-    {
-        let total_u32 = u32::try_from(last_rows.len())
-            .map_err(|_| malformed("an ASM graph holds more rows than its origins count"))?;
-        return Ok((
-            Merged {
-                rows: last_rows,
-                origins: (0..total_u32).collect(),
-                runs: last_runs,
-            },
-            Merged::empty(),
-        ));
-    }
-    let mut out_rows = Vec::new();
-    let mut out_runs = Vec::new();
-    let spliced = prune_and_merge_tail(
-        &mut out_rows,
-        &mut out_runs,
-        last_rows,
-        last_runs,
-        0,
-        |unit| clean.get(unit).copied().unwrap_or(false),
-        decoded,
-    )?;
-    Ok((
-        Merged {
-            rows: out_rows,
-            origins: flatten_segments(&spliced.segments),
-            runs: out_runs,
-        },
-        spliced.stale,
-    ))
-}
-
+/// The rows of one arena of the last graph, `rows`, split into those that
+/// the units `clean` keep and those of the other units, each with the
+/// position of each row in the last graph and their runs.
 #[cfg(test)]
 fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2], CodecError> {
     let mut counts = [0_usize; 2];
@@ -2045,7 +1931,7 @@ impl StreamUnits {
                 } else {
                     self.complex_units.remove(&label);
                 }
-                stats_sub(&mut self.clean_stats, &unit.stats);
+                self.clean_stats.remove(&unit.stats);
             }
         }
 
@@ -2591,7 +2477,7 @@ impl StreamUnits {
             } else {
                 self.complex_units.insert(label);
             }
-            stats_add(&mut self.clean_stats, &unit.stats);
+            self.clean_stats.merge(&unit.stats);
             if unit.open {
                 self.open_units.push(label);
             }

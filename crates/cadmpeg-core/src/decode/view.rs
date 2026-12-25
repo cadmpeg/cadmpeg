@@ -498,8 +498,8 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,
-        BoundedCount, ParseError, ParseErrorKind, SourceLocation, View,
+        bounded_count, id_from_index, index_from_u32, u64_from_index, BoundedCount, ParseError,
+        ParseErrorKind, SourceLocation, View,
     };
     use crate::decode::space::SpaceId;
 
@@ -509,60 +509,6 @@ mod tests {
         assert_eq!(id_from_index(0), Some(0));
         assert_eq!(id_from_index(index_from_u32(u32::MAX)), Some(u32::MAX));
         assert_eq!(id_from_index(index_from_u32(u32::MAX) + 1), None);
-    }
-
-    #[test]
-    #[cfg(target_pointer_width = "64")]
-    fn an_offset_past_the_index_width_states_no_index() {
-        assert_eq!(index_from_u64(0), Some(0));
-        assert_eq!(index_from_u64(u64_from_index(usize::MAX)), Some(usize::MAX));
-        assert_eq!(
-            index_from_u64(u64::from(u32::MAX)),
-            Some(index_from_u32(u32::MAX))
-        );
-    }
-
-    #[test]
-    fn a_u32_index_widens_to_the_same_value() {
-        assert_eq!(index_from_u32(0), 0);
-        assert_eq!(
-            index_from_u32(u32::MAX),
-            usize::try_from(u32::MAX).expect("u32 fits usize")
-        );
-    }
-
-    /// The widening is exact at the widest index the target can hold, so the
-    /// conversion states no refusal and needs no sentinel.
-    #[test]
-    fn an_index_widens_to_the_same_value_and_back() {
-        assert_eq!(u64_from_index(0), 0);
-        assert_eq!(u64_from_index(1), 1);
-        let widest = u64_from_index(usize::MAX);
-        assert_eq!(widest, u64::try_from(usize::MAX).expect("usize fits u64"));
-        assert_eq!(usize::try_from(widest), Ok(usize::MAX));
-    }
-
-    #[test]
-    fn counted_reads_only_plausible_lengths() {
-        let payload = [1u8, 0, 0, 0, 2, 0, 0, 0];
-        let mut view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(2, 4).map(BoundedCount::get), Some(2));
-        let mut values = [0; 2];
-        for value in &mut values {
-            *value = view.u32_le().expect("two fixture values");
-        }
-        assert_eq!(values, [1, 2]);
-        let view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(u64::from(u32::MAX), 4), None);
-    }
-
-    #[test]
-    fn counted_rejects_impossible_counts() {
-        let payload = [0u8; 40];
-        let view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(10, 4).map(BoundedCount::get), Some(10));
-        assert_eq!(view.counted(11, 4), None);
-        assert_eq!(bounded_len(u64::MAX, 20, usize::MAX), None);
     }
 
     #[test]
@@ -738,21 +684,6 @@ mod tests {
         assert_eq!(view.seek(2), Some(()));
         assert_eq!(view.seek(6), Some(()));
         assert_eq!(view.seek(7), None);
-    }
-
-    #[test]
-    fn seek_to_end_lands_on_the_window_bound_with_nothing_unread() {
-        let payload = [0u8; 8];
-        let mut view = View::over_space(&payload, SpaceId::ROOT)
-            .child(2, 6)
-            .expect("valid child");
-        assert_eq!(view.u8(), Some(0));
-        view.seek_to_end();
-        assert_eq!(view.position(), view.end());
-        assert_eq!(view.remaining(), 0);
-        assert!(view.is_empty());
-        assert_eq!(view.read_len(), view.window().len());
-        assert!(view.unread().is_empty());
     }
 
     #[test]

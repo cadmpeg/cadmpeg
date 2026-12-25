@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! b2/b3-family synthetic stream and CATPart builders.
 
-use super::rename_main_data_stream;
 use crate::test_support::test_a5a8::{a5_pcurve_stream, a5_pcurve_stream_with_jets};
 use crate::test_support::test_bytes::{compact_uint_bytes, le_f64};
-use crate::test_support::test_container::{object_main_catpart, standard_catpart_from_streams};
+use crate::test_support::test_container::standard_catpart_from_streams;
 
 /// A `B2 03` frame of `class` with header token `token`.
 pub(crate) fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
@@ -324,10 +323,6 @@ pub(crate) fn b2_owner_chart_stream(carrier_class: u8) -> Vec<u8> {
     b2_owner_chart_stream_with_encoding(carrier_class, false)
 }
 
-pub(crate) fn b2_width_coded_owner_chart_stream(carrier_class: u8) -> Vec<u8> {
-    b2_owner_chart_stream_with_encoding(carrier_class, true)
-}
-
 fn b2_owner_chart_stream_with_encoding(carrier_class: u8, width_coded: bool) -> Vec<u8> {
     let mut bytes = match carrier_class {
         0x28 => b2_cylinder_stream(),
@@ -463,40 +458,6 @@ pub(crate) fn class61_false_long_stream() -> Vec<u8> {
     record
 }
 
-pub(crate) fn b2_class5b5c_stream() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let records = [
-        (
-            0xb2,
-            0x13,
-            0x5b,
-            vec![0x81, 0x03, 0x05, 0x00, 0x08, 0x3a, 0x1c],
-            vec![0x1f],
-        ),
-        (
-            0xb3,
-            0x03,
-            0x5c,
-            vec![0x81, 0x1f, 0x81, 0x01, 0x00, 0x01, 0x00, 0x05, 0x0d],
-            vec![0x34, 0x12],
-        ),
-        (
-            0xb4,
-            0x83,
-            0x5b,
-            vec![0x42, 0x00, 0x7f],
-            vec![0x01, 0x00, 0x10],
-        ),
-    ];
-    for (lead, flag, class, payload, token) in records {
-        assert_eq!(usize::from(lead - 0xb1), token.len());
-        bytes.extend_from_slice(&[lead, flag, class, u8::try_from(payload.len()).unwrap()]);
-        bytes.extend_from_slice(&token);
-        bytes.extend_from_slice(&payload);
-    }
-    bytes
-}
-
 pub(crate) fn b2_face_node_5f_stream() -> Vec<u8> {
     vec![
         0xb2, 0x03, 0x5f, 0x06, 0x05, 0x82, 0x08, 0x5d, 0x02, 0x03, 0x05,
@@ -560,14 +521,6 @@ pub(crate) fn b2_chamfer_contact_stream() -> Vec<u8> {
             bytes.extend_from_slice(&le_f64(value));
         }
     }
-    bytes
-}
-
-pub(crate) fn b2_topology_metadata_stream() -> Vec<u8> {
-    let mut bytes = vec![
-        0xb2, 0x03, 0x5e, 0x07, 0x05, 0x0a, 0x34, 0x12, 0x0a, 0x78, 0x56, 0,
-    ];
-    bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 1, 2, 3, 0x88]);
     bytes
 }
 
@@ -681,27 +634,12 @@ pub(crate) fn b2_class60_reference_stream() -> Vec<u8> {
     ]
 }
 
-pub(crate) fn b2_offset_support_stream() -> Vec<u8> {
-    b2_offset_support_stream_for([0.0, -1.0, 4.0, 3.0])
-}
-
 pub(crate) fn b2_offset_support_stream_for(domain: [f64; 4]) -> Vec<u8> {
     let mut record = vec![0xb2, 0x03, 0x31, 0x2b, 0x05, 0x08, 0x34, 0x12];
     for value in [2.5f64, domain[0], domain[1], domain[2], domain[3]] {
         record.extend_from_slice(&le_f64(value));
     }
     record
-}
-
-pub(crate) fn b3_offset_support_stream() -> Vec<u8> {
-    let narrow = b2_offset_support_stream();
-    let mut wide = vec![0xb3, 0x03, 0x31, narrow[3], 0x05, 0x00];
-    wide.extend_from_slice(&narrow[5..]);
-    wide
-}
-
-pub(crate) fn b2_edge_parameter_stream() -> Vec<u8> {
-    b2_edge_parameter_stream_for(2.0, 7.0)
 }
 
 pub(crate) fn b2_edge_parameter_stream_for(lo: f64, hi: f64) -> Vec<u8> {
@@ -711,37 +649,6 @@ pub(crate) fn b2_edge_parameter_stream_for(lo: f64, hi: f64) -> Vec<u8> {
         record.extend_from_slice(&le_f64(value));
     }
     record
-}
-
-pub(crate) fn b2_edge_block_stream() -> Vec<u8> {
-    fn b_family_pcurve() -> Vec<u8> {
-        let a_family = a5_pcurve_stream();
-        let payload = &a_family[8..];
-        let mut record = vec![
-            0xb2,
-            0x03,
-            0x20,
-            u8::try_from(payload.len()).unwrap(),
-            a_family[7],
-        ];
-        record.extend_from_slice(payload);
-        record
-    }
-
-    let mut bytes = b_family_pcurve();
-    bytes.extend_from_slice(&b_family_pcurve());
-    bytes.extend_from_slice(&b2_edge_parameter_stream_for(0.0, 1.0));
-    bytes
-}
-
-pub(crate) fn b2_topology_edge_run_stream() -> Vec<u8> {
-    let mut bytes = b2_edge_block_stream();
-    bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 0x82, 5, 9, 0x84]);
-    bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 0x82, 9, 13, 0x88]);
-    bytes.extend_from_slice(&[
-        0xb2, 0x03, 0x5e, 0x0a, 0x05, 0x0d, 0x08, 0x79, 0x03, 0x08, 0x7f, 0x03, 0x09, 0x05, 0x21,
-    ]);
-    bytes
 }
 
 pub(crate) fn b2_circle_stream() -> Vec<u8> {
@@ -785,13 +692,6 @@ pub(crate) fn b2_cylinder_stream() -> Vec<u8> {
         &[1.0, 0.0, 1.0, radius, 0.0, circumference, -4.0, 5.0],
         &[0x07],
     )
-}
-
-pub(crate) fn b3_cylinder_stream() -> Vec<u8> {
-    let narrow = b2_cylinder_stream();
-    let mut wide = vec![0xb3, 0x03, 0x28, 0x5a, 0x05, 0x00];
-    wide.extend_from_slice(&narrow[5..]);
-    wide
 }
 
 pub(crate) fn b2_implicit_axis_cylinder_stream() -> Vec<u8> {
@@ -843,10 +743,6 @@ pub(crate) fn b2_cone_stream() -> Vec<u8> {
     record
 }
 
-pub(crate) fn b2_construction_use_stream() -> Vec<u8> {
-    b2_construction_use_stream_for([0.0, -1.0, 4.0, 3.0])
-}
-
 pub(crate) fn b2_construction_use_stream_for(domain: [f64; 4]) -> Vec<u8> {
     let mut record = vec![0xb2, 0x03, 0x30, 0x2d, 0x05, 0x05, 0x08, 0x34, 0x12];
     record.extend_from_slice(&le_f64(-2.0));
@@ -882,12 +778,8 @@ pub(crate) fn b2_wide_cylinder_stream_with_operand(operand: u16) -> Vec<u8> {
     record
 }
 
-pub(crate) fn inner_no_directory_b2_catpart() -> Vec<u8> {
-    let mut file = object_main_catpart(&b2_cylinder_stream());
-    rename_main_data_stream(&mut file);
-    file
-}
-
+/// A pcurve payload over `support_ref`: the line from (0, 0) to (1, 0) in the
+/// parameters of the support.
 pub(crate) fn uv_line_payload(support_ref: u8) -> Vec<u8> {
     let mut out = vec![support_ref, 0x00, 0x00];
     for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {

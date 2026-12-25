@@ -306,13 +306,7 @@ fn unwritten_face_bindings(report: &cadmpeg_ir::report::export::ExportReport) ->
         .map(|loss| loss.message.clone())
 }
 
-#[test]
-fn a_written_face_binding_is_no_loss() {
-    let r#box = decode(&fixture("brep_array_box.usda"));
-    let (text, report) = encode(r#box.ir());
-    assert_eq!(unwritten_face_bindings(&report), None, "{text}");
-}
-
+/// Without the exact B-rep, the face patches carry their material bindings.
 #[test]
 fn face_patches_keep_their_bindings_without_the_exact_brep() {
     let r#box = decode(&fixture("brep_array_box.usda"));

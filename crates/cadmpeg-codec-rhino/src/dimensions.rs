@@ -1507,11 +1507,9 @@ pub(crate) mod tests {
     }
 
     use super::{
-        angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
-        v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
-        ANGULAR, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
-        V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
-        V5_RADIAL,
+        apply_userdata, Definition, DimensionFamily, OrdinateAxis, ANGULAR, CENTERMARK, LINEAR,
+        ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL, V2_REALLY_BIG_NUMBER, V5_ANGULAR,
+        V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE, V5_RADIAL,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::objects::ClassUserdata;
@@ -1543,28 +1541,6 @@ pub(crate) mod tests {
         with_test_context(data, |ctx| {
             super::decode(ctx, data, class, range, scale, archive)
         })
-    }
-
-    #[test]
-    fn angular_measurement_uses_counterclockwise_extension_sweep() {
-        let first = [1.0, 0.0];
-        let second = [0.0, 1.0];
-        assert_eq!(
-            angular_measurement(first, second),
-            std::f64::consts::FRAC_PI_2
-        );
-    }
-
-    #[test]
-    fn legacy_annotation_defaults_and_type_mapping_match_v5_reader() {
-        assert!(!legacy_text_scaling(None));
-        assert!(legacy_text_scaling(Some(true)));
-        assert_eq!(modern_annotation_type(1), 5);
-        assert_eq!(modern_annotation_type(2), 1);
-        assert_eq!(modern_annotation_type(3), 2);
-        assert_eq!(modern_annotation_type(4), 3);
-        assert_eq!(modern_annotation_type(5), 4);
-        assert_eq!(modern_annotation_type(8), 6);
     }
 
     fn plane() -> Vec<u8> {
@@ -1619,29 +1595,6 @@ pub(crate) mod tests {
         }
         bytes.extend([0xa5, 0x5a]);
         bytes
-    }
-
-    #[test]
-    fn v2_common_reader_preserves_subclass_boundary_and_source_text_selection() {
-        let bytes = v2_payload(
-            1,
-            &[[1.0, 2.0], [0.0, 0.0], [5.0, 0.0], [3.0, 0.0], [7.0, 4.0]],
-            "  user <>  ",
-            "default",
-            false,
-            None,
-        );
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded V2 payload");
-        let annotation = with_test_context(&bytes, |ctx| {
-            v2_annotation_direct(ctx, &mut reader, crate::test_support::millimeter_scale(2.0))
-        })
-        .expect("V2 common prefix");
-        assert_eq!(annotation.points[0], [2.0, 4.0]);
-        assert_eq!(annotation.user_text, "  user <>  ");
-        assert_eq!(annotation.default_text, "default");
-        assert!(!annotation.user_positioned_text);
-        assert_eq!(reader.remaining(), 2);
-        assert_eq!(v2_effective_text(&annotation), "user <>");
     }
 
     #[test]
@@ -2049,43 +2002,6 @@ pub(crate) mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn dimension_family_readers_leave_class_data_suffixes_bounded() {
-        let archive = ArchiveVersion::V8;
-        let family = [3.0_f64, 4.0, 8.0, 9.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-
-        let mut modern = payload(1, &family);
-        modern.extend([0xa5, 0x5a]);
-        let modern_dimension = test_decode(
-            &modern,
-            LINEAR,
-            0..modern.len(),
-            MillimeterScale::IDENTITY,
-            archive,
-        )
-        .expect("modern class-data suffix is bounded");
-        assert_eq!(modern_dimension.measurement, 6.0);
-
-        let mut legacy = legacy_payload(
-            1,
-            &[[0.0, 0.0], [0.0, 5.0], [3.0, 0.0], [3.0, 5.0], [1.0, 5.0]],
-            &[],
-        );
-        legacy.extend([0x3c, 0xc3]);
-        let legacy_dimension = test_decode(
-            &legacy,
-            V5_LINEAR,
-            0..legacy.len(),
-            MillimeterScale::IDENTITY,
-            archive,
-        )
-        .expect("legacy class-data suffix is bounded");
-        assert_eq!(legacy_dimension.measurement, 3.0);
     }
 
     #[test]

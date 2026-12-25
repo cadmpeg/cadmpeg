@@ -2316,23 +2316,6 @@ impl StateFaces {
         faces
     }
 
-    #[cfg(test)]
-    fn collect_history_faces_serial(
-        history: &AsmHistory,
-        queries: &FastMap<usize, FastSet<(AsmHistoricalEntityKind, i64)>>,
-    ) -> FaceLookup {
-        let mut faces = FaceLookup::default();
-        let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
-        history.visit_topologies(&wanted, |index, topology| {
-            if let Some(topology) = topology {
-                identity_faces(topology, &queries[&index], |kind, entity, face| {
-                    faces.insert((index, kind, entity), face);
-                });
-            }
-        });
-        faces
-    }
-
     fn face(
         &self,
         ordinal: usize,

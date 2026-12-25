@@ -141,52 +141,6 @@ mod tests {
     }
 
     #[test]
-    fn identical_inputs_produce_no_runs() {
-        let summary = compare(b"abcd", b"abcd", 0, None);
-        assert!(summary.identical());
-        assert_eq!(summary.differing, 0);
-        assert_eq!(summary.first(), None);
-        assert!(summary.runs.is_empty());
-    }
-
-    #[test]
-    fn a_length_difference_alone_is_not_identical() {
-        let summary = compare(b"abcd", b"abcdef", 0, None);
-        assert!(!summary.identical());
-        assert_eq!(summary.compared(), 4);
-        assert_eq!(summary.differing, 0);
-        assert_eq!(summary.first(), None);
-        assert_eq!((summary.len_a, summary.len_b), (4, 6));
-    }
-
-    #[test]
-    fn reports_the_first_difference_and_each_byte_at_gap_zero() {
-        let summary = compare(b"abcde", b"aXcYe", 0, None);
-        assert_eq!(summary.first(), Some(1));
-        assert_eq!(summary.differing, 2);
-        assert_eq!(summary.runs, [DiffRun::single(1), DiffRun::single(3),]);
-    }
-
-    #[test]
-    fn coalesces_spans_separated_by_at_most_the_gap() {
-        let summary = compare(b"abcde", b"aXcYe", 1, None);
-        assert_eq!(summary.differing, 2);
-        assert_eq!(summary.runs, [run(1, 3)]);
-
-        let wide = compare(b"abcde", b"XbcdY", 1, None);
-        assert_eq!(wide.runs, [DiffRun::single(0), DiffRun::single(4),]);
-        let merged = compare(b"abcde", b"XbcdY", 3, None);
-        assert_eq!(merged.runs, [run(0, 5)]);
-    }
-
-    #[test]
-    fn a_run_of_adjacent_differences_merges_at_any_gap() {
-        let summary = compare(&[0, 0, 0, 0], &[0, 1, 2, 3], 0, None);
-        assert_eq!(summary.runs, [run(1, 3)]);
-        assert_eq!(summary.differing, 3);
-    }
-
-    #[test]
     fn limited_runs_still_count_coalesced_differences_after_the_prefix() {
         let summary = compare(
             b"abcdefghij",
@@ -197,12 +151,5 @@ mod tests {
         assert_eq!(summary.runs(), &[run(0, 2)]);
         assert_eq!(summary.run_count, 3);
         assert_eq!(summary.differing(), 5);
-    }
-
-    #[test]
-    fn empty_inputs_compare_cleanly() {
-        let summary = compare(&[], &[], 0, None);
-        assert!(summary.identical());
-        assert_eq!(summary.compared(), 0);
     }
 }

@@ -9,6 +9,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const RECORD: &str = "sldprt:history:feature#0:0";
@@ -17,10 +18,9 @@ const RECORD: &str = "sldprt:history:feature#0:0";
 fn shared_point_restatement_discards_only_the_replaced_relation_annotations() {
     use cadmpeg_ir::{AnnotationBuilder, Exactness};
     let removed =
-        cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:constraint#replaced")
-            .unwrap();
-    let kept = cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:constraint#kept")
-        .unwrap();
+        mint::<cadmpeg_ir::design::ids::SketchConstraintId>("synthetic:test:constraint#replaced");
+    let kept =
+        mint::<cadmpeg_ir::design::ids::SketchConstraintId>("synthetic:test:constraint#kept");
     let stream = cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
     let mut builder = AnnotationBuilder::new();
     for id in [&removed, &kept] {
@@ -73,7 +73,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
     )
     .unwrap();
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#base-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#base-parameter"),
         owner: Some(owner.clone()),
         ordinal: 0,
         name: "D0".into(),
@@ -86,7 +86,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         native_ref: None,
     });
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: Some(owner.clone()),
         ordinal: 1,
         name: "D1".into(),
@@ -99,7 +99,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         native_ref: None,
     });
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#bare-reference").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#bare-reference"),
         owner: Some(owner.clone()),
         ordinal: 2,
         name: "D2".into(),
@@ -114,7 +114,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         native_ref: None,
     });
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#malformed-reference").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#malformed-reference"),
         owner: Some(owner.clone()),
         ordinal: 3,
         name: "D3".into(),
@@ -128,9 +128,9 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         pmi: None,
         native_ref: None,
     });
-    let future = ParameterId::mint("synthetic:test:id#future").expect("identity grammar");
+    let future = mint::<ParameterId>("synthetic:test:id#future");
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#forward-reference").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#forward-reference"),
         owner: Some(owner.clone()),
         ordinal: 4,
         name: "D4".into(),
@@ -160,7 +160,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         native_ref: None,
     });
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#omitted-dependency").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#omitted-dependency"),
         owner: Some(owner.clone()),
         ordinal: 6,
         name: "D6".into(),
@@ -173,8 +173,7 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
         native_ref: None,
     });
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#cached-unsupported-expression")
-            .expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#cached-unsupported-expression"),
         owner: Some(owner.clone()),
         ordinal: 7,
         name: "D7".into(),
@@ -253,7 +252,7 @@ fn direct_native_design_losses_match_append_design_losses() {
     };
     let mut read = DesignRead::default();
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#direct-param").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#direct-param"),
         owner: Some(owner),
         ordinal: 0,
         name: "D1".into(),

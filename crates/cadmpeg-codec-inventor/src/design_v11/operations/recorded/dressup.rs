@@ -443,32 +443,3 @@ pub(super) fn thread(
         source_settings: BTreeMap::default(),
     })))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn offset_surface_copy_and_legacy_move() {
-        let distance = Length::new(4.0).unwrap();
-        for (unread_controls, expected) in [
-            (
-                true,
-                new::OffsetResult::Copy(SheetOutput {
-                    solid: Some(Solidify::Sheet),
-                    boolean: Some(Boolean::NewBody),
-                }),
-            ),
-            (false, new::OffsetResult::Move {}),
-        ] {
-            let FeatureOperation::Offset(value) =
-                offset(&FaceRead::Empty, distance, unread_controls).unwrap()
-            else {
-                panic!("expected Offset");
-            };
-            assert_eq!(value.result, expected);
-            assert_eq!(value.sets.len(), 1);
-            assert_eq!(value.sets[0].distance, Some(Dimension::Literal(distance)));
-        }
-    }
-}

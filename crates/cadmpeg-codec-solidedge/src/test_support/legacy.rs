@@ -43,15 +43,6 @@ fn extent_document_as(
     )
 }
 
-pub(crate) fn extent_document(
-    function: &str,
-    frame: &ProfileFrame,
-    members: &[Member2d],
-    slots: Slots,
-) -> Vec<u8> {
-    extent_document_as(function, frame, members, slots, ProfileForm::Current)
-}
-
 pub(crate) fn loft_document(
     sections: &[(ProfileFrame, Vec<Member2d>)],
     guides: &[(ProfileFrame, Vec<Member2d>)],
@@ -71,7 +62,6 @@ pub(super) enum ProfileForm {
     Current,
     Extended,
     Both,
-    WrongMarkers,
 }
 
 pub(super) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Vec<u8> {
@@ -98,13 +88,4 @@ pub(crate) fn extended_extent_document(
         ProfileForm::Extended
     };
     extent_document_as(function, frame, members, slots, form)
-}
-
-pub(crate) fn invalid_extended_extent_document(
-    function: &str,
-    frame: &ProfileFrame,
-    members: &[Member2d],
-    slots: Slots,
-) -> Vec<u8> {
-    extent_document_as(function, frame, members, slots, ProfileForm::WrongMarkers)
 }

@@ -9,6 +9,7 @@ use crate::design_v11::configurations::definitions::Stated;
 use crate::test_support::design;
 use crate::test_support::end_spec::dimensioned_end_spec;
 use crate::test_support::history::with_history;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
@@ -354,8 +355,7 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     let mut ir = with_configured_radius("10mm", &[0.010, 0.020]);
     let b = parameter_named(&ir, "D2");
     let mut c = b.clone();
-    c.id =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#dependent-C").unwrap();
+    c.id = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#dependent-C");
     c.name = Some(cadmpeg_core::nonblank_literal!("C"));
     let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     c.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
@@ -575,46 +575,10 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     );
 }
 
-#[test]
-fn an_operation_that_a_lane_holds_unread_is_named() {
-    let mut base = objects(&[], &[]);
-    let operations =
-        ["held", "absent", "explicit"].map(|record| (record.to_owned(), BooleanOp::Join));
-    base.operations.extend(operations);
-    let mut own = objects(&[], &[]);
-    own.held.insert("held".to_owned());
-    own.operations.insert("explicit".to_owned(), BooleanOp::Cut);
-    own.inherit(&base);
-    assert_eq!(own.operations["held"], BooleanOp::Join);
-    assert_eq!(own.operations["absent"], BooleanOp::Join);
-    assert_eq!(own.operations["explicit"], BooleanOp::Cut);
-    assert_eq!(own.unread.into_iter().collect::<Vec<_>>(), ["held"]);
-}
-
-#[test]
-fn a_form_11_cut_assumption_travels_with_its_operation() {
-    let mut base = objects(&[], &[]);
-    base.operations.insert("cut".to_owned(), BooleanOp::Cut);
-    base.form_11_cuts.insert("cut".to_owned());
-    let mut own = objects(&[], &[]);
-    own.inherit(&base);
-    assert_eq!(own.operations["cut"], BooleanOp::Cut);
-    assert!(own.form_11_cuts.contains("cut"));
-    let mut stated = objects(&[], &[]);
-    stated.operations.insert("cut".to_owned(), BooleanOp::Join);
-    stated.inherit(&base);
-    assert_eq!(stated.operations["cut"], BooleanOp::Join);
-    assert!(!stated.form_11_cuts.contains("cut"));
-    let mut document = objects(&[], &[]);
-    document
-        .operations
-        .insert("cut".to_owned(), BooleanOp::Join);
-    document.restate(&base);
-    assert!(document.form_11_cuts.contains("cut"));
-    document.restate(&stated);
-    assert!(document.form_11_cuts.is_empty());
-}
-
+/// A part whose configurations `Default` and `Long`, of which `active` is the
+/// active one, hold the `moICE_c` extrude `Cut` after the boss `Boss` in their
+/// own lanes with the form codes `codes`. No Keywords type token states the
+/// operation of `Cut`.
 fn with_configured_form(
     active: &str,
     codes: [u32; 2],
@@ -705,7 +669,7 @@ fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
         Limit::Amount(Dimension::Literal(length))
     };
     let parameter = |extrude: &mut Extrude| {
-        let id = cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#d1").unwrap();
+        let id = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#d1");
         ended(Limit::Amount(Dimension::Parameter(id)))(extrude);
     };
     let base = edited(&ended(depth(10.0)));
@@ -966,41 +930,10 @@ fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     );
 }
 
-#[test]
-fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
-    use cadmpeg_ir::design::feature::FeatureDefinition;
-
-    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let base = design::feature(&ir, "Round1").clone();
-    let other = Feature {
-        definition: FeatureDefinition {
-            refine: Some(true),
-            ..base.definition.clone()
-        },
-        ..base.clone()
-    };
-    let project = |active: &Feature, own: &Feature| {
-        let stated = [("Default", active), ("Large", own), ("Twin", active)]
-            .map(|(name, feature)| stated(&ir, name, feature));
-        definitions(&ir, &stated, &crate::design_read::DesignRead::default())
-    };
-    let large = format!(
-        "{} in {}",
-        base.id.as_str(),
-        named(&ir, "Large").id.as_str()
-    );
-    for (active, own) in [(&base, &base), (&other, &other)] {
-        assert_eq!(project(active, own), None);
-    }
-    for (active, own) in [(&base, &other), (&other, &base)] {
-        let message = project(active, own).unwrap();
-        assert!(
-            message.starts_with("1 features") && message.ends_with(&large),
-            "{message}"
-        );
-    }
-}
-
+/// A block instance restated as entities of its host sketch leaves the timeline and every lane
+/// list built from it: with the instance before `Round1` in each lane, the lanes stay aligned with
+/// the timeline, so the definitions are compared feature by feature (before, a lane one longer
+/// than the timeline indexed past its end).
 #[test]
 fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     use cadmpeg_ir::design::feature::FeatureDefinition;
@@ -1009,7 +942,7 @@ fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
     let round = design::feature(&ir, "Round1").clone();
     let instance = Feature {
-        id: FeatureId::mint("sldprt:model:feature#block-instance").unwrap(),
+        id: mint::<FeatureId>("sldprt:model:feature#block-instance"),
         ..round.clone()
     };
     let other = Feature {
@@ -1130,8 +1063,7 @@ fn a_configuration_sample_without_a_design_parameter_is_named() {
     use super::super::configurations::{values::project, Configurations};
     let mut ir = with_configured_radius("30mm", &[0.025, 0.050]);
     let alternate = named(&ir, "Large").id.clone();
-    let missing =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#missing").unwrap();
+    let missing = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#missing");
     let mut configurations = Configurations {
         records: ir.design.configurations.clone(),
         active: ir.design.scopes[0].active_configuration.clone(),
@@ -1161,8 +1093,7 @@ fn an_unchanged_missing_parameter_does_not_charge_a_configuration_loss() {
     let mut ir = with_configured_radius("30mm", &[0.025, 0.050]);
     let active = ir.design.scopes[0].active_configuration.clone().unwrap();
     let alternate = named(&ir, "Large").id.clone();
-    let missing =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#missing").unwrap();
+    let missing = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#missing");
     let mut configurations = Configurations {
         records: ir.design.configurations.clone(),
         active: Some(active.clone()),

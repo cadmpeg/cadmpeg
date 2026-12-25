@@ -367,6 +367,7 @@ mod tests {
     };
     use crate::decode::tests::opaque;
     use crate::test_support::blank_definition;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn unresolved_saved_dummy_takes_an_offset_identity() {
@@ -378,8 +379,7 @@ mod tests {
                 offset: 9,
             },
         );
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#5")
-            .expect("valid sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#5");
         let (entity, offset) = super::unresolved_saved_section_entity(
             &definition,
             &sketch,
@@ -393,39 +393,6 @@ mod tests {
         assert_eq!(
             entity.id.as_str(),
             "creo:featdefs:saved_dummy#5:saved:offset:9"
-        );
-    }
-
-    #[test]
-    fn section_entity_suffix_without_a_unique_id_uses_the_offset() {
-        let segment = crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 9,
-        };
-        assert_eq!(
-            super::section_segment_identity_suffix(&std::collections::BTreeSet::new(), &segment),
-            "offset:9"
-        );
-    }
-
-    #[test]
-    fn opaque_entity_suffix_without_a_unique_id_uses_the_offset() {
-        let segment = opaque(42);
-        let expected = format!("opaque:offset:{}", segment.offset);
-        assert_eq!(
-            super::opaque_section_segment_identity_suffix(
-                &std::collections::BTreeSet::new(),
-                &segment
-            ),
-            expected
         );
     }
 

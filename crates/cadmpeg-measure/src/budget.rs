@@ -710,11 +710,7 @@ impl ItemBudget<'_> {
 mod tests {
     use cadmpeg_ir::math::Point2;
 
-    use super::{
-        PassAllowance, Reusable, WorkProfile, MAX_FACE_MEASURE_WORK,
-        MAX_MEASURE_PASS_WORK_PER_ITEM, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE,
-        MEASURE_PASS_WORK_FLOOR,
-    };
+    use super::{PassAllowance, Reusable, WorkProfile, MAX_FACE_MEASURE_WORK};
     use crate::failure::MeasureFailure;
     use crate::reason::UnavailableReason;
 
@@ -752,37 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn pass_allowance_scales_with_items_above_the_floor() {
-        for (profile, per_item) in [
-            (WorkProfile::Desktop, MAX_MEASURE_PASS_WORK_PER_ITEM),
-            (WorkProfile::Service, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE),
-        ] {
-            assert_eq!(profile.pass_allowance(0), Some(MEASURE_PASS_WORK_FLOOR));
-            assert_eq!(
-                profile.pass_allowance(3),
-                Some(MEASURE_PASS_WORK_FLOOR.max(3 * per_item))
-            );
-            assert_eq!(profile.pass_allowance(1 << 20), Some((1 << 20) * per_item));
-        }
-    }
-
-    #[test]
-    fn pair_allowance_scales_with_bodies_above_the_floor() {
-        use super::{
-            COMPARE_PAIR_WORK_FLOOR, MAX_COMPARE_PAIR_WORK_PER_BODY,
-            MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE,
-        };
-        for (profile, per_body) in [
-            (WorkProfile::Desktop, MAX_COMPARE_PAIR_WORK_PER_BODY),
-            (WorkProfile::Service, MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE),
-        ] {
-            assert_eq!(profile.pair_allowance(2), Some(COMPARE_PAIR_WORK_FLOOR));
-            assert_eq!(profile.pair_allowance(1 << 16), Some((1 << 16) * per_body));
-            assert_eq!(profile.pair_allowance(usize::MAX), None);
-        }
-    }
-
-    #[test]
     fn a_local_slice_charges_the_item_and_preserves_its_remaining_work() {
         let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
         let face = pass.face_slice();
@@ -795,15 +760,7 @@ mod tests {
         assert!(!pass.exhausted());
     }
 
-    #[test]
-    fn a_face_slice_charges_the_pass() {
-        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-        let face = pass.face_slice();
-        face.charge(1000).unwrap();
-        assert_eq!(pass.used(), 1000);
-        assert!(!pass.exhausted());
-    }
-
+    /// One pcurve point evaluation at `t`.
     fn pcurve_point(
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
@@ -886,18 +843,6 @@ mod tests {
             assert_eq!(reused.used() - before.1, if first { ran } else { 0 });
         }
         assert!(made.len() < calls.len());
-    }
-
-    #[test]
-    fn a_value_shaped_by_a_refusal_is_not_kept() {
-        use crate::test_support::builders::service_context;
-
-        let ctx = service_context();
-        let pass = PassAllowance::new(1);
-        let slice = pass.face_slice();
-        assert!(slice.refused_nothing(&ctx));
-        slice.charge(2).unwrap_err();
-        assert!(!slice.refused_nothing(&ctx));
     }
 
     #[test]

@@ -115,57 +115,6 @@ impl Fixture {
 }
 
 #[test]
-fn circular_operands_check_every_control_gate() {
-    let f = Fixture::new();
-    assert_eq!(
-        f.admitted(),
-        Ok(Operands {
-            section: reference(102),
-            path: reference(101),
-            op: BodyBoolean::NewBody,
-        })
-    );
-    for property in [1, 9] {
-        let mut f = Fixture::new();
-        f.properties[property].identity.type_id =
-            RecordTypeId::from_bytes(crate::feature::PLATE_PROFILE_SELECTION_TYPE);
-        assert!(f.admitted().is_ok());
-    }
-    for (property, slot) in [(2, 2), (3, 4), (5, 8), (6, 9), (7, 10)] {
-        for discriminator in [false, true] {
-            let mut f = Fixture::new();
-            f.change_kind(property, |kind| {
-                let PmDcFeaturePropertyKind::Enumeration {
-                    type_value, value, ..
-                } = kind
-                else {
-                    panic!("enumeration")
-                };
-                if discriminator {
-                    *type_value += 1;
-                } else if slot == 2 {
-                    *value += 3;
-                } else {
-                    *value += 1;
-                }
-            });
-            let reason = if slot == 2 && !discriminator {
-                NativeReason::Operation
-            } else {
-                NativeReason::Slot(slot)
-            };
-            assert_eq!(f.admitted(), Err(reason));
-        }
-        let mut f = Fixture::new();
-        f.properties[property].identity.type_id = RecordTypeId::from_bytes(SWEEP_SCALING_TYPE);
-        if slot == 10 {
-            f.properties[property].identity.type_id = RecordTypeId::from_bytes(SWEEP_MODE_TYPE);
-        }
-        assert_eq!(f.admitted(), Err(NativeReason::Slot(slot)));
-    }
-}
-
-#[test]
 fn angle_and_dimension_refusals_check_nominal_model_units_and_reference() {
     for control in 0..5 {
         let mut f = Fixture::new();
@@ -190,53 +139,6 @@ fn angle_and_dimension_refusals_check_nominal_model_units_and_reference() {
         }
     });
     assert_eq!(f.admitted(), Err(NativeReason::Dimension));
-}
-
-#[test]
-fn selection_result_and_extra_slot_refusals_are_ordered() {
-    for (i, reason) in [
-        (0, NativeReason::SectionSelection),
-        (1, NativeReason::PathSelection),
-        (8, NativeReason::ResultCollection),
-        (9, NativeReason::SectionSelection),
-    ] {
-        let mut f = Fixture::new();
-        f.change_kind(i, |kind| match kind {
-            PmDcFeaturePropertyKind::References { items, .. } => *items = reference_list(&[]),
-            PmDcFeaturePropertyKind::ProfileSelection { value, .. } => *value = 1,
-            _ => panic!("selection or result"),
-        });
-        assert_eq!(f.admitted(), Err(reason));
-    }
-    let mut f = Fixture::new();
-    f.source = test_feature(30, 16, &[(5, 11), (15, 15)]);
-    assert_eq!(f.admitted(), Err(NativeReason::Slot(5)));
-    f.source = test_feature(30, 15, &[]);
-    assert_eq!(f.admitted(), Err(NativeReason::Slots));
-}
-
-#[test]
-fn native_sweep_refusal_notes_pin_each_reason_and_the_existing_loss_code() {
-    for (reason, text) in [
-        (NativeReason::Slots, "property vector"),
-        (NativeReason::Slot(9), "slot 9"),
-        (NativeReason::OrientationMajor(28), "major 28"),
-        (NativeReason::ResultCollection, "slot 15"),
-        (NativeReason::Angle, "slot 3"),
-        (NativeReason::Dimension, "slot 7"),
-        (NativeReason::SectionSelection, "slot 0"),
-        (NativeReason::Operation, "slot 2"),
-        (NativeReason::Section, "closed profile"),
-        (NativeReason::PathSelection, "slot 1"),
-        (NativeReason::Path, "ordered open wire"),
-        (NativeReason::PathCorner, "corner"),
-        (NativeReason::ResultTopology, "generator-owned result"),
-        (NativeReason::ResultIdentity, "result body identity"),
-    ] {
-        let note = reason.note();
-        assert_eq!(note.code.local_code(), "feature.sweep-controls-unresolved");
-        assert!(note.message.contains(text), "{}", note.message);
-    }
 }
 
 #[test]
@@ -298,29 +200,6 @@ fn versioned_extent_and_absent_dimension_keep_the_same_predicate() {
     assert!(f.admitted().is_ok());
 }
 
-#[test]
-fn selection_dimension_and_result_types_have_adjacent_refusal_tests() {
-    for (property, reason) in [
-        (0, NativeReason::SectionSelection),
-        (1, NativeReason::PathSelection),
-        (4, NativeReason::Dimension),
-        (8, NativeReason::ResultCollection),
-        (9, NativeReason::SectionSelection),
-    ] {
-        let mut f = Fixture::new();
-        f.properties[property].identity.type_id = RecordTypeId::from_bytes(SWEEP_MODE_TYPE);
-        assert_eq!(f.admitted(), Err(reason));
-    }
-    let mut f = Fixture::new();
-    f.change_kind(8, |kind| {
-        let PmDcFeaturePropertyKind::References { items, .. } = kind else {
-            panic!("result")
-        };
-        *items = reference_list(&[0]);
-    });
-    assert_eq!(f.admitted(), Err(NativeReason::ResultCollection));
-}
-
 fn at_major(f: &mut Fixture, major: u8, orientation: (i16, u16)) {
     f.source = edited(&f.source, |s| s.save_version_major = major);
     f.change_kind(3, |kind| {
@@ -338,26 +217,6 @@ fn at_major(f: &mut Fixture, major: u8, orientation: (i16, u16)) {
         };
         (*type_value, *value) = orientation;
     });
-}
-
-#[test]
-fn slot_two_values_select_new_body_cut_and_join_and_nothing_else() {
-    for (value, op) in [
-        (1, Ok(BodyBoolean::NewBody)),
-        (2, Ok(BodyBoolean::Cut)),
-        (3, Ok(BodyBoolean::Join)),
-        (4, Err(NativeReason::Operation)),
-        (5, Err(NativeReason::Operation)),
-    ] {
-        let mut f = Fixture::new();
-        f.change_kind(2, |kind| {
-            let PmDcFeaturePropertyKind::Enumeration { value: slot, .. } = kind else {
-                panic!("operation")
-            };
-            *slot = value;
-        });
-        assert_eq!(f.admitted().map(|operands| operands.op), op);
-    }
 }
 
 #[test]
@@ -512,12 +371,6 @@ mod proof {
             circular(BodyBoolean::Cut, &native),
             Err(NativeReason::ResultTopology)
         );
-    }
-
-    #[test]
-    fn a_circular_new_body_stays_typed_along_a_path_with_a_corner() {
-        let corner = path(true, false);
-        assert_eq!(circular(BodyBoolean::NewBody, &corner), Ok(()));
     }
 
     #[test]

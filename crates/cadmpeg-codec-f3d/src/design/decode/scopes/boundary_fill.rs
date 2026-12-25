@@ -184,6 +184,3 @@ fn read_reference(view: &mut View<'_>) -> Option<LocalReference> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

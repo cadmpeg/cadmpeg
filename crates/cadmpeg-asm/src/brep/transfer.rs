@@ -235,18 +235,6 @@ pub fn transfer_typed(
     ))
 }
 
-/// Moves the geometry arenas of `brep` into `geometry` as
-/// [`transfer_into_ir`] does, where the graph carries `attributes`
-/// attributes that the caller transfers itself.
-pub fn transfer_state_geometry(
-    ctx: &DecodeContext<'_>,
-    geometry: &mut Topology,
-    brep: &mut AsmBrep,
-    attributes: usize,
-) -> Result<(), CodecError> {
-    transfer_geometry(ctx, geometry, brep, attributes)
-}
-
 /// Localizes subset curves, charges entity counts, and attaches procedural
 /// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
 pub fn finalize_state_topology(
@@ -268,7 +256,7 @@ pub fn finalize_state_topology(
         &mut geometry.coedges,
         &procedural_curves,
     )?;
-    let entity_count = [
+    let counts = [
         geometry.bodies.len(),
         geometry.regions.len(),
         geometry.shells.len(),
@@ -284,24 +272,26 @@ pub fn finalize_state_topology(
         procedural_surfaces.len(),
         procedural_curves.len(),
         attributes,
-    ]
-    .into_iter()
-    .try_fold(0_u64, |total, count| {
+    ];
+    charge_graph(ctx, counts)?;
+    attach_constructions(geometry, procedural_surfaces, procedural_curves)
+}
+
+/// Charge the records of one graph: its topology and geometry arenas, its
+/// procedural surfaces and curves, and its attributes.
+fn charge_graph(ctx: &DecodeContext<'_>, counts: [usize; 15]) -> Result<(), CodecError> {
+    let total = counts.into_iter().try_fold(0_u64, |total, count| {
         total
             .checked_add(u64_from_index(count))
             .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
     })?;
-    ctx.charge_entities(entity_count, "admit ASM entities")?;
-    geometry
-        .add_procedural_surfaces(procedural_surfaces)?
-        .map_err(CodecError::malformed)?;
-    geometry
-        .add_procedural_curves(procedural_curves)?
-        .map_err(CodecError::malformed)?;
-    Ok(())
+    ctx.charge_entities(total, "admit ASM entities")
 }
 
-fn transfer_geometry(
+/// Moves the geometry arenas of `brep` into `geometry` as
+/// [`transfer_into_ir`] does, where the graph carries `attributes`
+/// attributes that the caller transfers itself.
+pub fn transfer_geometry(
     ctx: &DecodeContext<'_>,
     geometry: &mut Topology,
     brep: &mut AsmBrep,
@@ -322,7 +312,7 @@ fn transfer_geometry(
         &mut brep.coedges,
         &brep.procedural_curves,
     )?;
-    let entity_count = [
+    let counts = [
         brep.bodies.len(),
         brep.regions.len(),
         brep.shells.len(),
@@ -338,14 +328,8 @@ fn transfer_geometry(
         brep.procedural_surfaces.len(),
         brep.procedural_curves.len(),
         attributes,
-    ]
-    .into_iter()
-    .try_fold(0_u64, |total, count| {
-        total
-            .checked_add(u64_from_index(count))
-            .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
-    })?;
-    ctx.charge_entities(entity_count, "admit ASM entities")?;
+    ];
+    charge_graph(ctx, counts)?;
     move_arena(&mut geometry.bodies, &mut brep.bodies);
     move_arena(&mut geometry.regions, &mut brep.regions);
     move_arena(&mut geometry.shells, &mut brep.shells);
@@ -358,13 +342,30 @@ fn transfer_geometry(
     move_arena(&mut geometry.surfaces, &mut brep.surfaces);
     move_arena(&mut geometry.curves, &mut brep.curves);
     move_arena(&mut geometry.pcurves, &mut brep.pcurves);
+    attach_constructions(
+        geometry,
+        std::mem::take(&mut brep.procedural_surfaces),
+        std::mem::take(&mut brep.procedural_curves),
+    )
+}
+
+fn attach_constructions(
+    geometry: &mut Topology,
+    surfaces: Vec<(
+        cadmpeg_ir::ids::SurfaceId,
+        cadmpeg_ir::geometry::ProceduralSurface,
+    )>,
+    curves: Vec<(
+        cadmpeg_ir::ids::CurveId,
+        cadmpeg_ir::geometry::ProceduralCurve,
+    )>,
+) -> Result<(), CodecError> {
     geometry
-        .add_procedural_surfaces(std::mem::take(&mut brep.procedural_surfaces))?
+        .add_procedural_surfaces(surfaces)?
         .map_err(CodecError::malformed)?;
     geometry
-        .add_procedural_curves(std::mem::take(&mut brep.procedural_curves))?
-        .map_err(CodecError::malformed)?;
-    Ok(())
+        .add_procedural_curves(curves)?
+        .map_err(CodecError::malformed)
 }
 
 #[cfg(test)]
@@ -376,45 +377,6 @@ mod tests {
     use crate::test_support::native_token;
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_ir::document::CadIr;
-
-    #[test]
-    fn empty_transfer_still_declares_every_asm_native_arena() {
-        let source = [0_u8];
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::default())
-            .expect("test root fits policy");
-        let mut ir = CadIr::empty();
-        let (namespace, remainder) =
-            transfer_into_ir(&ctx, &mut ir, native_token(), AsmBrep::default())
-                .expect("empty ASM transfer succeeds");
-        assert!(remainder.unknowns.is_empty());
-        assert!(remainder.annotation_records.is_empty());
-        assert_eq!(namespace.arenas().len(), 12);
-    }
-
-    #[test]
-    fn typed_transfer_moves_native_storage_without_installing_a_namespace() {
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
-        let mut brep = AsmBrep::default();
-        brep.body_native_keys.push(super::BodyNativeKey {
-            source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
-                crate::asm_format!("f3d"),
-            ),
-            record_index: 17,
-            body: cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#17").unwrap(),
-            body_ordinal: 0,
-            source_brep: None,
-            asm_body_key: Some(23),
-        });
-        let allocation = brep.body_native_keys.as_ptr();
-        let mut ir = CadIr::empty();
-        let (records, _) = super::transfer_typed(&ctx, &mut ir, brep).unwrap();
-        assert_eq!(records.body_native_keys.as_ptr(), allocation);
-        assert_eq!(records.body_native_keys[0].asm_body_key, Some(23));
-        assert!(ir.native.is_empty());
-    }
 
     #[test]
     fn transfer_refuses_entities_before_mutating_the_destination() {

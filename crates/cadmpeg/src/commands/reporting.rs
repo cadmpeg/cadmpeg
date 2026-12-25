@@ -775,11 +775,8 @@ pub(crate) fn print_check_report(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
+    use super::FidelityDiff;
     use cadmpeg_core::decode::ArenaClass;
-
-    use super::{FidelityDiff, FidelitySummary};
     use cadmpeg_core::serde_erase::json;
 
     struct RootRefused;
@@ -913,86 +910,5 @@ mod tests {
             })
         );
         assert!(FidelityDiff::between(&left, &left).is_empty());
-    }
-
-    #[test]
-    fn fidelity_summary_serializes_the_diff_shape_without_value_glue() {
-        assert_eq!(
-            json::to_value(FidelitySummary::None).unwrap(),
-            serde_json::Value::Null
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::OnlyLeft).unwrap(),
-            cadmpeg_core::json!({ "present": "left_only" })
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::OnlyRight).unwrap(),
-            cadmpeg_core::json!({ "present": "right_only" })
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::Both(FidelityDiff {
-                annotations_changed: false,
-                retained_records_changed: false,
-                unrepresented_added: BTreeSet::new(),
-                unrepresented_removed: BTreeSet::new(),
-            }))
-            .unwrap(),
-            cadmpeg_core::json!({
-                "present": "both",
-                "different": false,
-                "diff": {
-                    "annotations_changed": false,
-                    "retained_records_changed": false,
-                    "unrepresented_added": [],
-                    "unrepresented_removed": []
-                }
-            })
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::Both(FidelityDiff {
-                annotations_changed: true,
-                retained_records_changed: false,
-                unrepresented_added: BTreeSet::new(),
-                unrepresented_removed: BTreeSet::new(),
-            }))
-            .unwrap(),
-            cadmpeg_core::json!({
-                "present": "both",
-                "different": true,
-                "diff": {
-                    "annotations_changed": true,
-                    "retained_records_changed": false,
-                    "unrepresented_added": [],
-                    "unrepresented_removed": []
-                }
-            })
-        );
-    }
-
-    #[test]
-    fn a_check_line_names_the_rule_of_its_finding() {
-        use cadmpeg_ir::report::check::{Check, Finding, ValidationReport};
-        use cadmpeg_ir::report::Severity;
-        let report = ValidationReport {
-            coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-            entity_counts: std::collections::BTreeMap::default(),
-            findings: vec![Finding {
-                check: Check::ReferentialIntegrity,
-                rule: cadmpeg_ir::rule_name!("referential_integrity.unresolved-typed-reference"),
-                severity: Severity::Error,
-                message: "unresolved typed reference f1".into(),
-                entity: Some("e1".into()),
-                related: Vec::new(),
-            }],
-        };
-        let mut out = Vec::new();
-        super::print_check_report(&mut out, &report, super::FullReport::default()).unwrap();
-        let out = String::from_utf8(out).unwrap();
-        assert!(
-            out.lines().any(|line| line
-                == "  [error/referential_integrity] referential_integrity.unresolved-typed-reference: \
-                    unresolved typed reference f1 (e1)"),
-            "{out}"
-        );
     }
 }

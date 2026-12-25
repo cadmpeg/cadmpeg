@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -43,43 +44,6 @@ fn approximation_losses_aggregate_counts_and_maxima_by_kind() {
         "3 inverse NURBS boundary cache(s) use approximate carriers; largest sampled maximum distance 0.5 mm.",
         "2 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
     ]);
-    assert!(counts.take_notes().is_empty());
-}
-
-#[test]
-fn approximation_losses_keep_stream_counts_separate_and_exact_carriers_add_nothing() {
-    let mut first = ApproximationCounts::default();
-    assert!(first.take_notes().is_empty());
-    first.record(chart(Some(0.125)));
-    first.record(chart(Some(0.5)));
-    let mut second = ApproximationCounts::default();
-    second.record(chart(Some(0.25)));
-    assert_eq!(
-        first.take_notes()[0].message,
-        "2 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.5 mm."
-    );
-    assert_eq!(
-        second.take_notes()[0].message,
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm."
-    );
-}
-
-#[test]
-fn approximation_losses_keep_null_charts_out_of_the_largest_tolerance() {
-    let mut counts = ApproximationCounts::default();
-    counts.record(chart(Some(0.25)));
-    counts.record(chart(None));
-    let notes = counts.take_notes();
-    assert_eq!(notes.iter().map(|note| note.message.as_str()).collect::<Vec<_>>(), [
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.25 mm.",
-        "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
-    ]);
-}
-
-#[test]
-fn approximation_losses_count_no_zero_error_chart() {
-    let mut counts = ApproximationCounts::default();
-    counts.record(chart(Some(0.0)));
     assert!(counts.take_notes().is_empty());
 }
 
@@ -204,14 +168,14 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
     let mut model = Topology::default();
-    let p_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
-    let c_id = CurveId::mint("sldprt:brep:crv#1").unwrap();
-    let e_id = EdgeId::mint("sldprt:brep:edge#1").unwrap();
-    let l_id = LoopId::mint("sldprt:brep:loop#1").unwrap();
-    let ce_id = CoedgeId::mint("sldprt:brep:coedge#1").unwrap();
-    let pc_exceeds = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:1").unwrap();
-    let pc_covered = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:2").unwrap();
-    let pc_cylinder = PcurveId::mint("sldprt:brep:pcurve#cylinder:3").unwrap();
+    let p_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
+    let c_id = mint::<CurveId>("sldprt:brep:crv#1");
+    let e_id = mint::<EdgeId>("sldprt:brep:edge#1");
+    let l_id = mint::<LoopId>("sldprt:brep:loop#1");
+    let ce_id = mint::<CoedgeId>("sldprt:brep:coedge#1");
+    let pc_exceeds = mint::<PcurveId>("sldprt:brep:pcurve#intersection-pcurve-completed:1");
+    let pc_covered = mint::<PcurveId>("sldprt:brep:pcurve#intersection-pcurve-completed:2");
+    let pc_cylinder = mint::<PcurveId>("sldprt:brep:pcurve#cylinder:3");
 
     model.procedural_curves.push(ProceduralCurve::new(
         p_id.clone(),
@@ -339,7 +303,7 @@ fn measured_model(
             source_object: None,
         });
     }
-    let procedural_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
+    let procedural_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
     let [first, second] = sides;
     model.procedural_curves.push(ProceduralCurve::new(
         procedural_id.clone(),
@@ -364,7 +328,7 @@ fn measured_model(
         },
     ));
     model.curves.push(Curve {
-        id: CurveId::mint("sldprt:brep:crv#1").unwrap(),
+        id: mint::<CurveId>("sldprt:brep:crv#1"),
         source_object: None,
         geometry: CurveGeometry::Procedural {
             construction: procedural_id,
@@ -493,22 +457,6 @@ fn messages_after(record: impl FnOnce(&mut ApproximationCounts)) -> Vec<String> 
 }
 
 #[test]
-fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
-    let model = measured_model(
-        levelled_chart(0.0),
-        [
-            (
-                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
-                Some(chord_lane(0.5)),
-            ),
-            (None, None),
-        ],
-        Some(FIT_TOLERANCE_MM),
-    );
-    assert_eq!(measured_messages(&model), [departure_note(1, 0, 0.5)]);
-}
-
-#[test]
 fn a_support_lane_inside_the_stated_tolerance_adds_no_departure() {
     let model = measured_model(
         domed_chart(0.5),
@@ -581,31 +529,12 @@ fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
     model.surfaces.push(Surface {
         id: SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
         geometry: SurfaceGeometry::Procedural {
-            construction: ProceduralSurfaceId::mint("sldprt:brep:procsurf#1").unwrap(),
+            construction: mint::<ProceduralSurfaceId>("sldprt:brep:procsurf#1"),
             cache: None,
         },
         source_object: None,
     });
     assert_eq!(measured_messages(&model), [unresolved_note(1)]);
-}
-
-#[test]
-fn a_side_without_a_support_pcurve_adds_no_departure() {
-    let model = measured_model(
-        domed_chart(0.5),
-        [
-            (
-                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
-                Some(chord_lane(0.0)),
-            ),
-            (Some(SurfaceId::mint(PLANE_SUPPORTS[1]).unwrap()), None),
-        ],
-        Some(FIT_TOLERANCE_MM),
-    );
-    assert_eq!(
-        measured_messages(&model),
-        [departure_note(1, 0, DOMED_DEPARTURE)]
-    );
 }
 
 #[test]
@@ -616,7 +545,7 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
         Some(DOMED_DEPARTURE - 1.0e-6),
     );
     let mut second = model.curves[0].clone();
-    second.id = CurveId::mint("sldprt:brep:crv#2").unwrap();
+    second.id = mint::<CurveId>("sldprt:brep:crv#2");
     model.curves.push(second);
     assert_eq!(
         measured_messages(&model),

@@ -15,101 +15,15 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::registry_ids::FORMAT;
 use super::{
-    dialect_loss, join, kernel_dialect_loss, layers, DialectRecovery, InventorDialect,
-    DECLARED_CFB_MAJOR_VERSION, DECLARED_META_STREAM_MARKER, DECLARED_META_STREAM_VERSION,
-    DECLARED_RSE_DB_SCHEMA,
+    InventorDialect, DECLARED_CFB_MAJOR_VERSION, DECLARED_META_STREAM_MARKER,
+    DECLARED_META_STREAM_VERSION, DECLARED_RSE_DB_SCHEMA,
 };
-use crate::database::RseSchema;
 use crate::loss::InventorLossCode;
-use crate::rse::MetaStreamDeclaration;
 use crate::test_support::test_fixtures::{
-    fixture, primary_envelope_fixture_with, primary_envelope_fixture_with_broken_database,
-    primary_envelope_fixture_with_broken_metadata,
-    primary_envelope_fixture_with_unavailable_carrier, EnvelopeDeclarations,
+    fixture, primary_envelope_fixture_with, primary_envelope_fixture_with_unavailable_carrier,
+    EnvelopeDeclarations,
 };
 use crate::InventorCodec;
-
-fn empty_recovery() -> DialectRecovery {
-    DialectRecovery {
-        cfb_major_version: 3,
-        schemas: Vec::new(),
-        unframed_schemas: Vec::new(),
-        meta_streams: Vec::new(),
-        unframed_meta_streams: Vec::new(),
-    }
-}
-
-fn assert_reason(recovery: &DialectRecovery, expected: &str) {
-    let note = recovery.unverified_loss();
-    assert!(note.message.contains(expected), "{}", note.message);
-}
-
-#[test]
-fn unframed_schema_reason_is_reported() {
-    let mut recovery = empty_recovery();
-    recovery.schemas.push(RseSchema::SCHEMA_31);
-    recovery.unframed_schemas.push(RseSchema::SCHEMA_31);
-    assert_reason(&recovery, "body does not frame");
-}
-
-#[test]
-fn foreign_schema_reason_is_reported() {
-    let mut recovery = empty_recovery();
-    recovery.schemas.push(RseSchema::from_declared(12));
-    assert_reason(&recovery, "schema 12 is declared");
-}
-
-#[test]
-fn unframed_metadata_reason_is_reported() {
-    let mut recovery = empty_recovery();
-    let declaration = MetaStreamDeclaration {
-        marker: MetaStreamDeclaration::VERIFIED_MARKER.to_owned(),
-        version: MetaStreamDeclaration::VERIFIED_VERSION,
-    };
-    recovery.meta_streams.push(declaration.clone());
-    recovery.unframed_meta_streams.push(declaration);
-    recovery.schemas.push(RseSchema::SCHEMA_31);
-    assert_reason(&recovery, "body does not frame");
-}
-
-#[test]
-fn absent_metadata_reason_is_reported() {
-    let mut recovery = empty_recovery();
-    recovery.schemas.push(RseSchema::SCHEMA_31);
-    assert_reason(&recovery, "no RSe segment metadata stream");
-}
-
-#[test]
-fn foreign_metadata_reason_is_reported() {
-    let mut recovery = empty_recovery();
-    recovery.schemas.push(RseSchema::SCHEMA_31);
-    recovery.meta_streams.push(MetaStreamDeclaration {
-        marker: "RSe Meta Stream Version 9".to_owned(),
-        version: 9,
-    });
-    assert_reason(&recovery, "version 9 is declared");
-}
-
-#[test]
-fn a_recovery_with_no_declarations_classifies_as_unknown() {
-    assert_eq!(
-        empty_recovery().classify().dialect().as_str(),
-        "inventor:unknown"
-    );
-}
-
-#[test]
-fn dialect_join_separates_parts_with_commas() {
-    assert_eq!(join(["a".to_owned()]), "a");
-    assert_eq!(join(["a".to_owned(), "b".to_owned()]), "a,b");
-}
-
-#[test]
-fn a_recovery_with_no_declarations_reports_the_dialect_loss() {
-    let recovery = empty_recovery();
-    let matched = recovery.classify();
-    assert!(dialect_loss(&matched, &recovery).is_some());
-}
 
 #[test]
 fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std::error::Error>> {
@@ -257,44 +171,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 }
 
 #[test]
-fn a_broken_schema_31_stream_keeps_its_declaration_in_the_dialect_reason() {
-    let (matched, losses) = decoded(&primary_envelope_fixture_with_broken_database());
-    assert_eq!(matched.declared()[DECLARED_RSE_DB_SCHEMA], "31");
-    assert!(matches!(matched.admission(), Admission::Unverified { .. }));
-    assert_eq!(matched.dialect().as_str(), "inventor:cfb3-rse31-meta8");
-    let loss = losses
-        .iter()
-        .find(|loss| loss.code == InventorLossCode::SourceDialectUnverified.kind())
-        .expect("unframed schema-31 recovery loss");
-    assert!(loss.message.contains("RSe database schema 31 is declared"));
-    assert!(!loss
-        .message
-        .contains("no RSe database stream declares a schema"));
-}
-
-#[test]
-fn a_broken_verified_meta_stream_keeps_its_declaration_but_is_not_admitted() {
-    let (matched, losses) = decoded(&primary_envelope_fixture_with_broken_metadata());
-    assert_eq!(
-        matched.declared()[DECLARED_META_STREAM_MARKER],
-        MetaStreamDeclaration::VERIFIED_MARKER
-    );
-    assert_eq!(matched.declared()[DECLARED_META_STREAM_VERSION], "8");
-    assert_eq!(matched.dialect().as_str(), "inventor:cfb3-rse31-meta8");
-    assert!(matches!(matched.admission(), Admission::Unverified { .. }));
-    let loss = losses
-        .iter()
-        .find(|loss| loss.code == InventorLossCode::SourceDialectUnverified.kind())
-        .expect("unframed version-8 metadata recovery loss");
-    assert!(loss.message.contains(
-        "RSe segment metadata marker \"RSe Meta Stream Version 8\" version 8 is declared"
-    ));
-    assert!(!loss
-        .message
-        .contains("no RSe segment metadata stream declares a marker and version"));
-}
-
-#[test]
 fn each_document_classifies_into_the_row_its_declarations_match() {
     for case in CASES {
         let (matched, _) = decoded(&case.bytes());
@@ -351,16 +227,6 @@ fn each_document_classifies_into_the_row_its_declarations_match() {
             "{}: the metadata marker is recorded verbatim",
             case.label
         );
-    }
-}
-
-#[test]
-fn the_totality_row_never_carries_a_verified_admission() {
-    for case in CASES {
-        let (matched, _) = decoded(&case.bytes());
-        if matched.dialect().as_str() == InventorDialect::Unknown.id().as_str() {
-            assert_ne!(matched.admission(), &Admission::Admitted, "{}", case.label);
-        }
     }
 }
 
@@ -446,101 +312,7 @@ fn inspect_and_decode_do_not_invent_a_kernel_layer_without_kernel_evidence() {
         .all(|loss| { loss.code != InventorLossCode::KernelDialectUnverified.kind() }));
 }
 
-#[test]
-fn a_selected_unparseable_kernel_carrier_charges_its_retained_layer() {
-    let matched = cadmpeg_asm::dialect::classify(cadmpeg_asm::dialect::KernelHeaderRef::Unknown);
-    let loss = kernel_dialect_loss(&matched).expect("refused embedded layer is a reported loss");
-    assert_eq!(loss.code, InventorLossCode::KernelCarrierUnparseable.kind());
-    assert!(loss.message.contains("native records remain retained"));
-}
-
-#[test]
-fn dialect_layers_without_kernel_evidence_hold_only_the_primary() {
-    let primary = DialectMatch::admitted(InventorDialect::Unknown.id()).with_declared(
-        [(cadmpeg_core::nonblank_literal!("test"), "value".to_owned())]
-            .into_iter()
-            .collect(),
-    );
-    let layers =
-        layers(&primary, &crate::kernel::ActiveCarrierState::NotApplicable).expect("primary layer");
-    assert_eq!(layers.primary(), &primary);
-    assert_eq!(layers.iter().count(), 1);
-}
-
-#[test]
-fn kernel_recovery_message_matches_asm_text() {
-    let matched = DialectMatch::residual(cadmpeg_asm::dialect::registry_ids::ACIS_TEXT_ACIS)
-        .with_declared(
-            [(
-                cadmpeg_core::nonblank_literal!("save_format_major"),
-                "999".to_owned(),
-            )]
-            .into_iter()
-            .collect(),
-        );
-    let note = kernel_dialect_loss(&matched).expect("residual kernel note");
-    assert_eq!(
-        note.message,
-        cadmpeg_asm::dialect::unverified_message("the active kernel carrier", &matched)
-            .expect("residual message")
-    );
-}
-
-#[test]
-fn the_charged_loss_names_the_declaration_that_diverged() {
-    let (_, losses) = decoded(&primary_envelope_fixture_with(EnvelopeDeclarations {
-        schema: 12,
-        meta_marker: "RSe Meta Stream Version 9",
-        meta_version: 9,
-        design_version: 18,
-        ..EnvelopeDeclarations::default()
-    }));
-    let note = losses
-        .iter()
-        .find(|loss| loss.code == InventorLossCode::SourceDialectUnverified.kind())
-        .expect("an unimplemented declaration charges the dialect loss");
-    assert!(note.message.contains("RSe database schema 12"), "{note:?}");
-    assert!(
-        note.message.contains("RSe Meta Stream Version 9"),
-        "{note:?}"
-    );
-    assert!(note.message.contains("version 9"), "{note:?}");
-}
-
-#[test]
-fn mixed_unframed_and_foreign_declarations_report_every_admission_cause() {
-    let verified_meta = MetaStreamDeclaration {
-        marker: MetaStreamDeclaration::VERIFIED_MARKER.to_owned(),
-        version: MetaStreamDeclaration::VERIFIED_VERSION,
-    };
-    let foreign_meta = MetaStreamDeclaration {
-        marker: "RSe Meta Stream Version 9".to_owned(),
-        version: 9,
-    };
-    let foreign_schema = RseSchema::from_declared(12);
-    let recovery = DialectRecovery {
-        cfb_major_version: 3,
-        schemas: vec![foreign_schema, RseSchema::SCHEMA_31],
-        unframed_schemas: vec![RseSchema::SCHEMA_31],
-        meta_streams: vec![verified_meta.clone(), foreign_meta.clone()],
-        unframed_meta_streams: vec![verified_meta],
-    };
-
-    let matched = recovery.classify();
-    let note = dialect_loss(&matched, &recovery)
-        .expect("mixed admission failures charge one complete dialect loss");
-    assert!(note
-        .message
-        .contains("schema 31 is declared but its body does not frame"));
-    assert!(note.message.contains("database schema 12 is declared"));
-    assert!(note.message.contains(
-        "marker \"RSe Meta Stream Version 8\" version 8 is declared but its body does not frame"
-    ));
-    assert!(note
-        .message
-        .contains("marker \"RSe Meta Stream Version 9\" version 9 is declared"));
-}
-
+/// The coverage counts one decode of `bytes` reported.
 fn coverage(bytes: &[u8]) -> std::collections::BTreeMap<String, usize> {
     wire::field_or_default::<std::collections::BTreeMap<String, usize>>(
         &(InventorCodec

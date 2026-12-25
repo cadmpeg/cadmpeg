@@ -64,6 +64,3 @@ pub(crate) fn turn_sense(payload: &[u8], start: usize, end: usize) -> Option<Tur
     let sense = senses.next()?;
     senses.next().is_none().then_some(sense)
 }
-
-#[cfg(test)]
-mod tests;

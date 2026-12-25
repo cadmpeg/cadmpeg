@@ -63,19 +63,7 @@ pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> O
 }
 
 fn definition_count(records: &[Record]) -> usize {
-    records
-        .iter()
-        .map(|record| {
-            record
-                .tokens
-                .windows(2)
-                .filter(|tokens| {
-                    matches!(tokens,
-        [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name)] if name != "ref")
-                })
-                .count()
-        })
-        .sum()
+    crate::nurbs::toks::definitions(records).count()
 }
 
 fn scoped_reference(value: i64, base: usize, len: usize, total: usize) -> Option<i64> {

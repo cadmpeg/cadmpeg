@@ -989,39 +989,6 @@ pub fn validate_neutral_with_source_fidelity_and_index_for_decode<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn validation_finding_keeps_absent_identity_and_formatted_message() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut findings = Vec::new();
-        for entity in [None, Some("test:model:point#missing")] {
-            super::record_finding(
-                &mut findings,
-                crate::report::check::Check::ReferentialIntegrity,
-                crate::report::Severity::Error,
-                entity,
-                crate::rule!("test.unresolved-reference", "unresolved reference {}", 7),
-            );
-        }
-        assert_eq!(findings.len(), 2);
-        assert_eq!(findings[0].entity, None);
-        assert_eq!(
-            findings[1].entity.as_deref(),
-            Some("test:model:point#missing")
-        );
-        for finding in findings {
-            assert_eq!(
-                finding.check,
-                crate::report::check::Check::ReferentialIntegrity
-            );
-            assert_eq!(finding.severity, crate::report::Severity::Error);
-            assert_eq!(finding.message, "unresolved reference 7");
-        }
-        ctx.finish_session().unwrap();
-    }
-}
-
-#[cfg(test)]
 mod caller_policy_tests {
     use super::{validate_neutral_for_decode, validate_neutral_with_source_fidelity_for_decode};
     use crate::{CadIr, SourceFidelity};

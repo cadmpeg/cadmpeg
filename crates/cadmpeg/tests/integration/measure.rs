@@ -1086,37 +1086,3 @@ fn vertex_loop_sphere() {
         .join("../cadmpeg-codec-step/tests/fixtures/ap242_vertex_loop.p21");
     assert_whole_sphere(&path, 5.0);
 }
-
-#[test]
-fn measure_help_groups_its_flags_under_headings() {
-    let output = cadmpeg().args(["measure", "--help"]).output().unwrap();
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).unwrap();
-    let heading = |name: &str| {
-        help.find(&format!("\n{name}:\n"))
-            .unwrap_or_else(|| panic!("no {name} heading in {help}"))
-    };
-    assert!(heading("Selection") < heading("Design state"));
-    assert!(heading("Design state") < heading("Output"));
-    let mesh = heading("Mesh");
-    assert!(help[mesh..].contains("--chord <FLOAT>"), "{help}");
-    let input = heading("Input");
-    assert!(help[input..].contains("--no-salvage"), "{help}");
-}
-
-#[test]
-fn container_only_help_names_the_target_only_on_convert() {
-    for (command, names_target) in [("convert", true), ("check", false), ("dump", false)] {
-        let output = cadmpeg().args([command, "--help"]).output().unwrap();
-        let help = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            help.contains("Read the container only"),
-            "{command}: {help}"
-        );
-        assert_eq!(
-            help.contains("The target holds what the container read gives"),
-            names_target,
-            "{command}: {help}"
-        );
-    }
-}

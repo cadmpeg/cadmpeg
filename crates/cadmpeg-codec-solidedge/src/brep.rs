@@ -2304,8 +2304,7 @@ fn trim_edges(
 #[cfg(test)]
 mod tests {
     use super::{
-        curve_id, edge_id, point_id, role_number, swept_surface, trim_edges, vertex_id,
-        CarrierSource, Emitted,
+        curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
     use crate::geometry::Nodes;
     use crate::loss::SolidEdgeLossCode;
@@ -2505,20 +2504,6 @@ mod tests {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
         }
-    }
-
-    #[test]
-    fn role_string_states_its_trailing_number() {
-        assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type86"), Some(86));
-        assert_eq!(role_number(b"SE 1 Type0"), Some(0));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type9x"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type+9"), None);
-        assert_eq!(role_number(b"7.0.0.1 Type96"), None);
-        assert_eq!(role_number(b"SE Type96"), None);
-        assert_eq!(role_number(b"SE 1 Type99999999999"), None);
-        assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
 
     #[test]

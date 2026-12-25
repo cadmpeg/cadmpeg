@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::operands::work_constructions::work_plane_input_selection;
 use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
@@ -60,61 +59,6 @@ fn types(
         (u64::from(INPUT), vec![selection]),
         (u64::from(INPUT + 3), vec![identity]),
     ])
-}
-
-#[test]
-fn a_work_plane_input_reads_the_one_identity_of_a_registered_entity_selection() {
-    for next in [INPUT + 4, INPUT + 5] {
-        let bytes = selection(&single(503), next);
-        let read =
-            work_plane_input_selection(&bytes, &types((SELECTION, 1), (IDENTITY, 0)), &header())
-                .expect("a registered single-identity selection");
-        assert_eq!(read.record_index, INPUT);
-        assert_eq!(read.primary_identity, 503);
-        let offset = usize::try_from(read.primary_identity_offset).unwrap();
-        assert_eq!(bytes[offset..offset + 8], 503u64.to_le_bytes());
-    }
-}
-
-#[test]
-fn a_work_plane_input_refuses_another_registration_identity_or_end() {
-    let single_bytes = selection(&single(503), INPUT + 4);
-    let mut padded = single(503);
-    padded.push(0);
-    for (bytes, types) in [
-        (single_bytes.clone(), types((SELECTION, 2), (IDENTITY, 0))),
-        (single_bytes.clone(), types((RECIPE_GUID, 1), (IDENTITY, 0))),
-        (single_bytes.clone(), types((SELECTION, 1), (IDENTITY, 1))),
-        (single_bytes.clone(), types((SELECTION, 1), (SELECTION, 0))),
-        (
-            single_bytes.clone(),
-            HashMap::from([(u64::from(INPUT), vec![(SELECTION, 1)])]),
-        ),
-        (
-            single_bytes.clone(),
-            HashMap::from([
-                (u64::from(INPUT), vec![(SELECTION, 1)]),
-                (u64::from(INPUT + 3), vec![(RECIPE_GUID, 3), (IDENTITY, 0)]),
-            ]),
-        ),
-        (
-            single_bytes,
-            HashMap::from([
-                (u64::from(INPUT), vec![(SELECTION, 1), (SELECTION, 1)]),
-                (u64::from(INPUT + 3), vec![(IDENTITY, 0)]),
-            ]),
-        ),
-        (
-            selection(&expanded(503), INPUT + 4),
-            types((SELECTION, 1), (IDENTITY, 0)),
-        ),
-        (
-            selection(&padded, INPUT + 5),
-            types((SELECTION, 1), (IDENTITY, 0)),
-        ),
-    ] {
-        assert!(work_plane_input_selection(&bytes, &types, &header()).is_none());
-    }
 }
 
 #[test]

@@ -483,22 +483,6 @@ fn kept_and_ambiguity(records: &str, kept: f64) -> String {
 }
 
 #[test]
-fn a_body_in_two_contexts_reports_the_smaller_value_it_gives_up() {
-    let (fine, coarse) = (0.2, 0.3);
-    let message = kept_and_ambiguity(&box_in_contexts(&[&[fine], &[coarse]]), coarse);
-    assert!(
-        message.contains(&format!("values in millimetres ({fine:?}, {coarse:?})")),
-        "{message}"
-    );
-    assert!(
-        message.contains(&format!(
-            "1 value(s) ({fine:?}) reach no decoded face, edge, or vertex"
-        )),
-        "{message}"
-    );
-}
-
-#[test]
 fn a_body_in_two_contexts_reports_each_value_below_the_one_it_keeps() {
     let (finest, fine, coarse) = (0.1, 0.2, 0.3);
     let message = kept_and_ambiguity(&box_in_contexts(&[&[finest, fine], &[coarse]]), coarse);

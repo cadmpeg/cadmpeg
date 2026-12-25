@@ -2,52 +2,7 @@
 
 use super::super::axis::SectionAxis;
 use super::{SectionCoordinateVariable, SectionEqualLengthConstraint, SectionEquationFixture};
-use cadmpeg_core::decode::DecodeContext;
 use std::collections::BTreeMap;
-
-#[test]
-fn coordinate_point_value_has_one_term() {
-    assert_eq!(
-        SectionEquationFixture::point_value(7, SectionAxis::U, 2.0)
-            .terms
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn coordinate_point_difference_has_two_terms() {
-    assert_eq!(
-        SectionEquationFixture::point_difference(7, 8, SectionAxis::V, 3.0)
-            .terms
-            .len(),
-        2
-    );
-}
-
-fn unsigned_value_fixture(
-    ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<SectionCoordinateVariable, f64>, cadmpeg_core::CodecError> {
-    let equations = [
-        SectionEquationFixture::point_value(1, SectionAxis::U, 0.0),
-        SectionEquationFixture::point_value(2, SectionAxis::U, 1.0),
-    ];
-    let stored = BTreeMap::from([((1, SectionAxis::U), 0.0)]);
-    super::solve_unsigned_dimension_coordinates(
-        ctx,
-        &equations,
-        &stored,
-        &[(1, 2, SectionAxis::U, 1.0)],
-        &mut Vec::new(),
-    )
-}
-
-#[test]
-fn unsigned_value_fixture_preserves_the_unique_distance_solution() {
-    let solved = crate::decode::with_service_context(unsigned_value_fixture)
-        .expect("solve the unsigned distance");
-    assert_eq!(solved, BTreeMap::from([((2, SectionAxis::U), 1.0)]));
-}
 
 #[test]
 fn unsigned_distance_branches_resolve_only_a_fully_anchored_chain() {

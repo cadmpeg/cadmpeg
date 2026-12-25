@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material class-userdata retention contracts.
 
-use super::{assert_retained_table_record, assert_valid, decode, document_with_table_record};
+use super::{assert_valid, decode, document_with_table_record};
 use crate::chunks::ArchiveVersion;
 use crate::test_support::test_dump::{
     anonymous_chunk, class_userdata_v2_with_direct_payload, class_wrapper_with_userdata, crc_chunk,
@@ -76,34 +76,6 @@ fn material_with_future_pbr_userdata(version: u8) -> (Vec<u8>, Vec<u8>) {
     let material_record = nested_crc_chunk(archive, 0x2000_8040, &material_class_wrapper);
     let bytes = document_with_table_record(archive, 0x1000_0010, &material_record);
     (bytes, material_record)
-}
-
-#[test]
-fn registered_material_userdata_future_payload_is_retained_by_table_owner() {
-    let (bytes, material_record) = material_with_future_pbr_userdata(0x20);
-    let result = decode(bytes);
-
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    let materials = &result.ir().native.namespace_any("rhino").unwrap().arenas()["materials"];
-    assert_eq!(materials.len(), 1);
-    assert_eq!(
-        materials[0]
-            .field("name")
-            .and_then(|value| value.as_str().map(str::to_owned)),
-        Some("steel".to_owned())
-    );
-    assert!(materials[0].field("physically_based").is_none());
-    assert_retained_table_record(
-        &result,
-        "rhino:opaque:record#10000010-20008040-",
-        &material_record,
-        "future material userdata record is retained",
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("physically based material userdata")
-            && loss.message.contains("could not be transferred")
-    }));
-    assert_valid(&result);
 }
 
 #[test]

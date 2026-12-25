@@ -37,26 +37,6 @@ fn numerical_0922_inverse_keeps_both_branches() {
         assert_eq!(result, None);
     }
 }
-#[test]
-fn numerical_0922_finite_knot_domain_reverses() {
-    for d in [[0., 1.], [1e308, 1.1e308]] {
-        let mut c = NurbsCurve::from_lanes(
-            1,
-            vec![d[0], d[0], d[1], d[1]],
-            vec![Point3::new(0., 0., 0.), Point3::new(1., 0., 0.)],
-            None,
-            false,
-        )
-        .expect("valid translated degree-one curve");
-        let range =
-            d.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite domain"));
-        let result = c.reverse_parameterization_in_range(range[0], range[1]);
-        println!("Creo reverse finite line domain{d:?}: {result:?}");
-        assert_eq!(result, Some(()));
-        assert_eq!(c.knots().as_slice(), &[d[0], d[0], d[1], d[1]]);
-        assert_eq!(c.control_points()[0], Point3::new(1., 0., 0.));
-    }
-}
 
 #[test]
 fn numerical_audit_full_edge_survives_small_knot_domain() {

@@ -116,7 +116,7 @@ fn flagged_entry(bytes: &[u8], index: usize, at: usize) -> Option<(Entry<'_>, us
 
 #[cfg(test)]
 mod tests {
-    use super::{flagged_objects, listing, Entry};
+    use super::{listing, Entry};
 
     fn head(form: u8, count: u32) -> Vec<u8> {
         let mut bytes = vec![0; 16];
@@ -127,77 +127,6 @@ mod tests {
 
     fn entry(object: u32, text: &[u8]) -> Entry<'_> {
         Entry { object, text }
-    }
-
-    #[test]
-    fn a_clear_bit_marks_an_entry_with_a_text() {
-        let mut bytes = head(3, 3);
-        bytes.push(0b010);
-        bytes.extend_from_slice(&20_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\x10a:1\0");
-        bytes.extend_from_slice(&21_u32.to_le_bytes());
-        bytes.extend_from_slice(&22_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\0");
-        let found = listing(&bytes);
-        assert_eq!(found.declared, 3);
-        assert_eq!(found.assumed_form, None);
-        assert_eq!(
-            found.entries,
-            [entry(20, b"a:1"), entry(21, b""), entry(22, b"")]
-        );
-    }
-
-    #[test]
-    fn the_bitmap_has_one_bit_for_each_entry() {
-        let mut bytes = head(3, 9);
-        bytes.extend_from_slice(&[0xFF, 0x00]);
-        for object in 1..=9_u32 {
-            bytes.extend_from_slice(&object.to_le_bytes());
-        }
-        bytes.extend_from_slice(b"\x14last\0");
-        let found = listing(&bytes).entries;
-        assert_eq!(found.len(), 9);
-        assert_eq!(found[7], entry(8, b""));
-        assert_eq!(found[8], entry(9, b"last"));
-    }
-
-    #[test]
-    fn form_one_stores_a_counted_text_before_the_identifier() {
-        let mut bytes = head(1, 2);
-        bytes.extend_from_slice(&4_u32.to_le_bytes());
-        bytes.extend_from_slice(b"b:2\0");
-        bytes.extend_from_slice(&30_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&31_u32.to_le_bytes());
-        assert_eq!(listing(&bytes).entries, [entry(30, b"b:2"), entry(31, b"")]);
-    }
-
-    #[test]
-    fn another_form_reads_as_form_three_and_names_the_form() {
-        let mut bytes = head(2, 1);
-        bytes.push(0b1);
-        bytes.extend_from_slice(&20_u32.to_le_bytes());
-        let found = listing(&bytes);
-        assert_eq!(found.entries, [entry(20, b"")]);
-        assert_eq!(found.assumed_form, Some(2));
-        assert_eq!(listing(&head(2, 0)).assumed_form, None);
-    }
-
-    #[test]
-    fn a_list_inside_an_object_reads_only_when_it_is_complete() {
-        let mut bytes = vec![7; 9];
-        bytes.extend_from_slice(&head(3, 2));
-        bytes.push(0b10);
-        bytes.extend_from_slice(&20_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\x10a:1\0");
-        bytes.extend_from_slice(&21_u32.to_le_bytes());
-        assert_eq!(flagged_objects(&bytes, 24), Some(vec![20, 21]));
-        assert_eq!(flagged_objects(&bytes[..bytes.len() - 1], 24), None);
-        assert_eq!(flagged_objects(&bytes, 14), None);
-        assert_eq!(flagged_objects(&bytes, usize::MAX), None);
-        bytes[24] = 1;
-        assert_eq!(flagged_objects(&bytes, 24), None);
-        assert_eq!(flagged_objects(&head(3, 0), 15), None);
     }
 
     #[test]

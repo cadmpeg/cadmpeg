@@ -1029,6 +1029,3 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([("values", list(v)), ("planes", list(planes))]))
 }
-
-#[cfg(test)]
-mod tests;
