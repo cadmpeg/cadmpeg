@@ -2128,6 +2128,23 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
+fn wire_body_ids(key: &IdentityKey) -> WireBodyIds {
+    WireBodyIds {
+        body: cadmpeg_ir::ids::BodyId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
+            key.clone(),
+        ),
+        region: cadmpeg_ir::ids::RegionId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
+            key.clone(),
+        ),
+        shell: cadmpeg_ir::ids::ShellId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
+            key.clone(),
+        ),
+    }
+}
+
 /// Adds a body of one edge on `curve` to `ir`.
 fn push_wire_curve(
     ctx: &DecodeContext<'_>,
@@ -2189,24 +2206,8 @@ fn push_wire_curve(
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
         tolerance: None,
     });
-    ir.geometry.push_wire_body(
-        WireBodyIds {
-            body: cadmpeg_ir::ids::BodyId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                body.clone(),
-            ),
-            region: cadmpeg_ir::ids::RegionId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                body.clone(),
-            ),
-            shell: cadmpeg_ir::ids::ShellId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                body,
-            ),
-        },
-        vec![edge_id],
-        Vec::new(),
-    );
+    ir.geometry
+        .push_wire_body(wire_body_ids(&body), vec![edge_id], Vec::new());
     Ok(())
 }
 
@@ -2386,35 +2387,14 @@ pub(crate) fn decode_v1(
             };
             ctx.charge_entities(5, "Rhino V1 point topology")?;
 
-            let suffix = format!("legacy-{decoded:06}");
-            let suffix_key = legacy_identity_key(suffix.clone())?;
-            let body_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                    suffix_key.clone(),
-                ))
-            }?;
-            let region_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                    suffix_key.clone(),
-                ))
-            }?;
-            let shell_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                    suffix_key.clone(),
-                ))
-            }?;
-            let vertex_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::VertexId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-                    suffix_key.clone(),
-                ))
-            }?;
+            let key = legacy_identity_key(format!("legacy-{decoded:06}"))?;
+            let vertex_id = cadmpeg_ir::ids::VertexId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
+                key.clone(),
+            );
             let point_id = cadmpeg_ir::ids::PointId::compose(
                 &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-                suffix_key,
+                key.clone(),
             );
             ir.geometry
                 .points
@@ -2424,15 +2404,8 @@ pub(crate) fn decode_v1(
                 point: point_id,
                 tolerance: None,
             });
-            ir.geometry.push_wire_body(
-                WireBodyIds {
-                    body: body_id,
-                    region: region_id,
-                    shell: shell_id,
-                },
-                Vec::new(),
-                vec![vertex_id],
-            );
+            ir.geometry
+                .push_wire_body(wire_body_ids(&key), Vec::new(), vec![vertex_id]);
             records.keep_typed(&chunk)?;
             decoded += 1;
         } else if matches!(
