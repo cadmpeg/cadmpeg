@@ -59,30 +59,6 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
-## TD-4799A. Position of an annotation on a view
-
-**Question.** Are the `X` and `Y` of an annotation whose `Owner` names a view measured from the
-centre of that view, along its unrotated axes, and does the scale of the view apply to them?
-
-**Known.** Each note and symbol of the committed files has an empty `Owner` and lies on the page that
-lists it. The decoder reads the position in the frame of the view that `Owner` names, and charges no
-loss for it. A position with an `Owner` that names nothing in the file is read in the frame of the
-page, and `drawing.annotation-position-frame-assumed` names that reading.
-
-**Need.** One file with the same note on a page and on a view, where the view has a scale other than 1
-and a rotation, and a print of the page.
-
-## TD-4799B. Dimensions of vertices and of two straight edges
-
-**Question.** Which points does a distance between two vertices, or between two parallel edges, have
-as its ends, and which end is the first reference's?
-
-**Known.** The dimensions of the committed files name one straight edge, one circular edge, or, for an
-angle, two straight edges. Their saved geometry gives the value and the anchors.
-
-**Need.** A saved distance between two vertices and one between two parallel edges, each with its
-reference list in both orders and a print of the page.
-
 ## TD-4065. Equal-matrix edge pcurves without a matching native location chain
 
 **Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
@@ -447,7 +423,7 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 **Question.** Which flat shape do an unfolded wall with a gap, on more than one edge, or on a plate that already has a bend, store, and which part of the sheet does a refold with another `Position` keep in place?
 
-**Known.** The stored unfolded walls are on one full edge of a flat plate, with `angle` 90, `radius` 1, thickness 2, and `kfactor` 0.44. Their flat length agrees with `a (r + kfactor t)`. One angle, one radius, and one K-factor do not separate this rule from another rule with the same value there. The stored refolds have `Position` 3, `forward`, with the line at the start of the bend zone, and fold back the one unfolded wall. Only straight edges cross the limits of the bend zone. The decoder tests each other line position and each other size on the stored shape.
+**Known.** The stored unfolded walls are on one full edge of a flat plate, with `angle` 90, `radius` 1, thickness 2, and `kfactor` 0.44. Their flat length agrees with `a (r + kfactor t)`. One angle, one radius, and one K-factor do not separate this rule from another rule with the same value there. The stored refolds have `Position` 3, `forward`, with the line at the start of the bend zone, and fold back the one unfolded wall. Only straight edges cross the limits of the bend zone. For a circular arc the decoder expects a vertex where the arc crosses a limit, as for a straight edge, and a fold whose stored shape has other vertices stays native. The decoder tests each other line position and each other size on the stored shape.
 
 **Need.** Saved unfolded walls with a gap, on two edges, and with another angle, radius, and K-factor. Saved refolds with each other `Position`, with a K-factor other than that of the wall, of one of two unfolded walls, and of a sheet with a round hole across the bend zone.
 

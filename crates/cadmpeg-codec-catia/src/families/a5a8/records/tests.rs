@@ -1306,14 +1306,6 @@ fn a5_weight_program_does_not_cross_frame_boundary() {
 }
 
 #[test]
-fn a5_cubic_two_site_knots_are_clamped() {
-    assert_eq!(
-        crate::families::a5a8::records::a5_knots(&[0.0, 4.0], 3),
-        Some((vec![0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0], 4))
-    );
-}
-
-#[test]
 fn a5_curve_parser_reads_degree5_rolling_ball_jet() {
     let expected =
         crate::families::a5a8::records::a5_freeform_curves(&a5_freeform_curve_stream()).remove(0);

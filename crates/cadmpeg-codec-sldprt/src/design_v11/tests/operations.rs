@@ -33,6 +33,8 @@ use crate::resolved_features::terminations::CombineSelection;
 mod class_operations;
 mod extensions;
 mod helix;
+mod patches;
+mod projected_curves;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;

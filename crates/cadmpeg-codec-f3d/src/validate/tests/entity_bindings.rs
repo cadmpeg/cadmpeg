@@ -470,6 +470,40 @@ fn sketch_visibility_names_a_decoded_ordinal_collection_or_none() {
 }
 
 #[test]
+fn null_reference_compact_placement_validator_and_wire_admission_agree() {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+    };
+    let mut placement = validation_placement(None, None, true);
+    placement.frame = DesignSketchFrame::new(
+        10,
+        DesignSketchFrameForm::MemberNullCompact {
+            paired_byte_offset: 20,
+        },
+    )
+    .unwrap();
+    let mut wire = json::to_value(&placement).unwrap();
+    assert_eq!(wire["frame_length"], 24);
+    assert_eq!(
+        json::from_value::<DesignSketchPlacement>(wire.clone()).unwrap(),
+        placement
+    );
+    wire["transform"][0][3] = 1.0.into();
+    assert!(json::from_value::<DesignSketchPlacement>(wire.clone()).is_err());
+    wire["transform"][0][3] = 0.0.into();
+    wire["frame_length"] = 23.into();
+    assert!(json::from_value::<DesignSketchPlacement>(wire).is_err());
+    crate::test_support::with_decode_context(|ctx| {
+        let ir = cadmpeg_ir::document::CadIr::empty();
+        let native = placement_native(placement);
+        let ctx = super::validation_ctx(&ir, &native, ctx);
+        let mut findings = Vec::new();
+        super::super::sketches::validate_sketch_placements(&ctx, &mut findings);
+        assert!(findings.is_empty());
+    });
+}
+
+#[test]
 fn typed_profile_compact_placement_validator_and_wire_admission_agree() {
     use crate::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,

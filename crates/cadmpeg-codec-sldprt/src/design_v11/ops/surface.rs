@@ -17,11 +17,11 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SheetOutput, SolidOutput,
-    Solidify, Thickness,
+    BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SectionCondition, SheetOutput,
+    SolidOutput, Solidify, Support, Thickness,
 };
 use cadmpeg_ir::design::selection::{
-    Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule,
+    Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
@@ -32,6 +32,9 @@ use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
+
+/// The bit of a contact's word that is set at an edge.
+const CONTACT_AT_EDGE: u32 = 0x10;
 
 const UNREAD_OUTPUT: SheetOutput = SheetOutput {
     solid: None,
@@ -243,19 +246,73 @@ pub(super) fn boundary_fill(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// How a fill surface meets a curve, by the word of the contact: contact,
+/// tangent to the face beside the curve or in curvature with it.
+fn contact_condition(word: u32) -> Option<SectionCondition> {
+    Some(match word & !CONTACT_AT_EDGE {
+        0 => SectionCondition::Free { support: None },
+        1 => SectionCondition::Tangent {
+            support: Some(Support::Computed),
+            weight: None,
+            flip: None,
+        },
+        2 => SectionCondition::Curvature {
+            support: Some(Support::Computed),
+            weight: None,
+            flip: None,
+        },
+        _ => return None,
+    })
+}
+
+/// The constraint curves of a fill surface: the members of the list after its
+/// contacts, which holds none where the surface passes through no curve.
+fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
+    let read = reader.context.read;
+    let last = read.curve_contacts(reader.record).last()?;
+    let lists = read.reference_lists(reader.record).iter();
+    let mut lists = lists.filter(|list| list.at > last.end);
+    let list = lists.next()?;
+    let picks = list.items.iter().filter(|_| lists.next().is_none());
+    let picks = picks.flatten().map(|item| reader.entity(item.as_ref()?));
+    Some(match picks::named(picks) {
+        Some(picks) => reader.selection(picks),
+        None => reader.unread_picks("the constraint curves of a patch"),
+    })
+}
+
+/// A fill surface: each curve that its object names, with the condition there.
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the conditions of a patch at its boundary");
-    let curve = edge_boundary(&mut reader)
-        .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
+    let contacts = reader.context.read.curve_contacts(reader.record);
+    let mut outer = Vec::new();
+    for contact in contacts {
+        let condition = contact.condition.and_then(contact_condition);
+        if condition.is_none() {
+            reader.unread("the conditions of a patch at its boundary");
+        }
+        let curve = contact.curve.as_ref().map(|curve| reader.entity(curve));
+        let curve = match picks::named(std::iter::once(curve.flatten())) {
+            Some(curve) => reader.selection(curve),
+            None => reader.unread_picks("the boundary of a patch"),
+        };
+        outer.push(PatchEdge { curve, condition });
+    }
+    let passing = passing_curves(&mut reader);
+    if outer.is_empty() {
+        reader.unread("the conditions of a patch at its boundary");
+        let curve = edge_boundary(&mut reader)
+            .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
+        outer.push(PatchEdge {
+            curve,
+            condition: None,
+        });
+    }
     FeatureOperation::Patch(Box::new(Patch {
         bounds: PatchBounds::Loops {
-            outer: vec![PatchEdge {
-                curve,
-                condition: None,
-            }],
+            outer,
             inner: Vec::new(),
         },
-        passing: None,
+        passing,
         planar: None,
         simplified: None,
         output: UNREAD_OUTPUT,

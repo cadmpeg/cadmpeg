@@ -54,6 +54,7 @@ pub(crate) mod reverse_normal;
 pub(crate) mod seam_fixture;
 pub(crate) mod sheet_metal_fixture;
 pub(crate) mod sheet_metal_rule;
+pub(crate) mod sketch_container;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
@@ -739,6 +740,8 @@ pub(crate) mod placement_frame_fixture;
 pub(crate) mod pipe;
 
 pub(crate) mod work_plane;
+
+pub(crate) mod work_point;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;

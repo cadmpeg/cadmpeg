@@ -1,0 +1,1 @@
+Formats: a FreeCAD fold that folds a wall back over a round cut or a slot across the bend decodes as a refold where the stored shape agrees. An unfolded wall or a fold that does not start from the step before it in its Body stays native with a loss that names the reason.

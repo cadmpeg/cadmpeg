@@ -404,10 +404,10 @@ fn field_rows(
 fn field_name(class_name: &str, class: Option<&AttributeClass>, index: usize) -> String {
     if let Some(name) = class
         .and_then(|class| class.field_names.as_ref())
-        .and_then(|names| names.get(index))
-        .filter(|name| !name.is_empty())
+        .and_then(|list| list.names.get(index))
+        .filter(|name| !name.text.is_empty())
     {
-        return name.clone();
+        return name.text.clone();
     }
     if class_name == SYSTEM_DENSITY {
         if let Some(name) = SYSTEM_DENSITY_FIELDS.get(index) {

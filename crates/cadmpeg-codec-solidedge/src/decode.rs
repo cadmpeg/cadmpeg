@@ -22,8 +22,9 @@ use crate::{
 };
 use cadmpeg_container::compound::ledger::unopened;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
-use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::xt::stream::{self, TransmitForm};
+use cadmpeg_parasolid::{precision, OwnedSchemaToken};
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
@@ -737,17 +738,22 @@ impl Partitions {
                     })?,
                 ),
             );
-            let Some(records) = PrimaryRecords::read(payload.window())? else {
-                let message = match partition::schema(payload) {
-                    Ok(token) => {
-                        format!("unsupported Parasolid schema {token} in partition header")
-                    }
-                    Err(_) => "unsupported Parasolid partition header".to_owned(),
-                };
-                return Err(Cause::Undecoded.error(message));
+            let schema = stream::read(payload.window(), TransmitForm::Transmit)
+                .and_then(|header| header.schema)
+                .map(OwnedSchemaToken::from);
+            let (records, schema) = match (PrimaryRecords::read(payload.window())?, schema) {
+                (Some(records), Some(schema)) => (records, schema),
+                (None, Some(token)) => {
+                    return Err(Cause::Undecoded.error(format!(
+                        "unsupported Parasolid schema {token} in partition header"
+                    )))
+                }
+                (_, None) => {
+                    return Err(Cause::Undecoded.error("unsupported Parasolid partition header"))
+                }
             };
             self.kernels.push((
-                partition::schema(payload).map_err(CodecError::from)?,
+                schema,
                 cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
             ));
             if let Some(assumed) = records.assumed_schema() {

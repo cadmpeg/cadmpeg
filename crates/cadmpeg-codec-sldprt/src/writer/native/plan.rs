@@ -10,14 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
-use cadmpeg_ir::codec::write::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
+use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureDefinition, FeatureOperation};
@@ -231,7 +232,9 @@ impl<'a> Plan<'a> {
                     feature_id: id,
                     sketch_id: sketch.feature_id,
                     depth: depth.abs() * METRES_PER_MILLIMETRE,
-                    reversed: against(ir, extrude)? ^ sketch.flipped ^ (depth < 0.0),
+                    reversed: against(ir, extrude, sketch.definition)?
+                        ^ sketch.flipped
+                        ^ (depth < 0.0),
                 };
                 self.extrusion(ir, feature, extrude, state);
                 self.absorb(sketch);
@@ -304,6 +307,9 @@ impl<'a> Plan<'a> {
         losses.bind_flag(ir, extrude.outside.as_ref());
         if let Some(ExtrudeDirection::ProfileNormal { reversed }) = &extrude.direction {
             losses.bind_flag(ir, reversed.as_ref());
+        }
+        if !extrude.direction_inputs().is_empty() {
+            losses.field(&feature.id, "the reference of its direction");
         }
     }
 
@@ -407,12 +413,8 @@ struct Step<'a> {
     feature: &'a DesignFeature,
     /// What the active configuration states of the feature.
     state: ConfiguredFeature,
-    /// The containers about the feature.
-    containers: Vec<&'a ContainerId>,
     /// Whether the design states no place for the feature among the others.
     unordered: bool,
-    /// Whether the rollback of a container that holds the feature is stated.
-    rollback: bool,
     /// Whether the feature lies after a stated rollback.
     rolled_back: bool,
     /// Why the tree writes no feature at the place.
@@ -491,14 +493,10 @@ fn steps<'a>(
                     suppressed: None,
                     definition: None,
                 }),
-                containers: about.iter().map(|(container, _)| container.id()).collect(),
                 unordered: main != Some(root.id())
                     || about.iter().any(|(container, _)| {
                         matches!(container, Container::Unordered { members, .. } if members.len() > 1)
                     }),
-                rollback: about.iter().all(|(container, _)| {
-                    !matches!(container, Container::Ordered { rollback: None, .. })
-                }),
                 rolled_back: placed.rolled_back,
                 barred: about
                     .iter()
@@ -596,34 +594,32 @@ fn extrudable<'s, 'a>(
     if body.kind != BodyKind::Solid || scope.unproduced.contains(&body.id) {
         return Err(format!("body {} is no solid that it makes", body.id));
     }
-    let state = if !step.rollback || scope.current.is_empty() {
-        State::Unstated
-    } else if scope
-        .current
+    let positions = steps[at..]
         .iter()
-        .any(|current| current.bodies.contains(&body.id) && after(steps, at, &current.at))
-    {
-        State::Current
-    } else {
-        return Err(format!(
-            "the design does not state body {} as the state after it",
-            body.id
-        ));
+        .map(|step| Position::After(Member::Feature(step.feature.id.clone())))
+        .collect::<Vec<_>>();
+    let shown = ir
+        .current_results_at(scope, &positions)
+        .find_map(|result| match result {
+            CurrentResult::Stated(current) if current.bodies.contains(&body.id) => {
+                Some(State::Current)
+            }
+            CurrentResult::RollbackUnstated(current) if current.bodies.contains(&body.id) => {
+                Some(State::Unstated)
+            }
+            CurrentResult::Stated(_) | CurrentResult::RollbackUnstated(_) => None,
+        });
+    let state = match shown {
+        Some(state) => state,
+        None if scope.current.is_empty() => State::Unstated,
+        None => {
+            return Err(format!(
+                "the design does not state body {} as the state after it",
+                body.id
+            ))
+        }
     };
     Ok((sketch, state))
-}
-
-/// Whether `position` lies after the feature at `steps[at]`.
-fn after(steps: &[Step<'_>], at: usize, position: &Position) -> bool {
-    match position {
-        Position::Start(_) => false,
-        Position::After(Member::Feature(id)) => {
-            steps[at..].iter().any(|step| &step.feature.id == id)
-        }
-        Position::After(Member::Container(id)) => {
-            steps[at..].iter().any(|step| step.containers.contains(&id))
-        }
-    }
 }
 
 /// The written sketch that `extrude` picks: its picks take the faces that a
@@ -685,11 +681,11 @@ fn depth(ir: &CadIr, extrude: &Extrude) -> Result<f64, String> {
 }
 
 /// Whether a blind extrusion of positive depth runs against its sketch's
-/// normal.
-fn against(ir: &CadIr, extrude: &Extrude) -> Result<bool, String> {
+/// normal, which the default plane of the written sketch fixes.
+fn against(ir: &CadIr, extrude: &Extrude, sketch: &DesignSketch) -> Result<bool, String> {
     let (_, against) = blind(extrude)?;
     let reversed = extrude
-        .normal_reversal()
+        .normal_reversal(sketch.plane.normal())
         .ok_or("it runs along no profile normal")?;
     Ok(against ^ resolve(ir, Some(&reversed))?.unwrap_or(false))
 }
