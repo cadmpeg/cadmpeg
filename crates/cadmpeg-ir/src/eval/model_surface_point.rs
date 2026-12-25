@@ -8,14 +8,15 @@ use super::{
     admit_lanes, admit_point, cacheless_constant_rolling_ball_first_order,
     cacheless_constant_rolling_ball_point, cacheless_law_sweep_first_order,
     cacheless_law_sweep_point, cacheless_variable_blend_first_order,
-    cacheless_variable_blend_point, model_axis_revolution_jet, model_axis_revolution_point,
-    model_linear_sweep_jet, model_linear_sweep_point, model_native_extrusion_jet,
-    model_native_extrusion_point, model_native_revolution_jet, model_native_revolution_point,
-    model_ruled_surface_jet, model_sum_surface_jet, offset, placed_jet, placed_reach, refusal_of,
-    revision_surface_tail_has_current_cache, rolling_ball_jet_point, surface_first_order,
-    surface_jet, sweep_has_current_cache, unit_cross_direction, variable_blend_has_current_cache,
-    vector_sum, EvaluationFailure, ModelEvaluationDepthGuard, ModelEvaluationIdentity,
-    SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
+    cacheless_variable_blend_point, helix_surface, model_axis_revolution_jet,
+    model_axis_revolution_point, model_linear_sweep_jet, model_linear_sweep_point,
+    model_native_extrusion_jet, model_native_extrusion_point, model_native_revolution_jet,
+    model_native_revolution_point, model_ruled_surface_jet, model_sum_surface_jet, offset,
+    placed_jet, placed_reach, refusal_of, revision_surface_tail_has_current_cache,
+    rolling_ball_jet_point, surface_first_order, surface_jet, sweep_has_current_cache,
+    unit_cross_direction, variable_blend_has_current_cache, vector_sum, EvaluationFailure,
+    ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
+    UNREACHED_POINT,
 };
 use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -418,6 +419,14 @@ fn construction_mapping(
             }
             model_native_revolution_jet(admission, index, payload, carrier_interval, u, v)
                 .map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Helix { construction }
+            if matches!(
+                geometry.solved(),
+                None | Some(SolvedSurfaceGeometry::Unknown { .. })
+            ) =>
+        {
+            helix_surface::surface_jet(construction, u, v).map(SurfaceMapping::direct)
         }
         ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
             model_ruled_surface_jet(admission, index, first, second, u, v)

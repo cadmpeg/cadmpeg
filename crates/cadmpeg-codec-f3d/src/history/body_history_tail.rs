@@ -419,7 +419,7 @@ fn precompute_touch_cache<'h>(
         std::sync::Mutex::new(if needs_warm { None } else { Some(usize::MAX) }),
         std::sync::Condvar::new(),
     );
-    let chunk_count = workers.min(8).min(transitions.len() / 2).max(1);
+    let chunk_count = workers.min(12).min(transitions.len() / 2).max(1);
     let chunk_len = transitions.len().div_ceil(chunk_count);
     let chunks: Vec<&[(usize, usize, usize)]> = transitions.chunks(chunk_len).collect();
     let chunk_results = crate::scoped::scope(|scope| {
@@ -459,6 +459,7 @@ fn precompute_touch_cache<'h>(
                 let mut revisions: Option<Revisions<'h>> = None;
                 let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
                 let mut closures = WalkedClosures::default();
+                let mut cached_left: Option<(usize, CachedBodyClosures)> = None;
                 let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
                 for &(pos, state_index, before_index) in chunks[chunk_idx] {
                     let before = &state_slice[before_index];
@@ -494,14 +495,26 @@ fn precompute_touch_cache<'h>(
                                     break;
                                 }
                                 closures.pass(Some(step_prev), step_curr, step_tr, &topo);
+                                if let Some((at, ref mut c)) = cached_left {
+                                    if at == step_prev {
+                                        c.advance(step_tr);
+                                        cached_left = Some((step_curr, std::mem::take(c)));
+                                    } else {
+                                        cached_left = None;
+                                    }
+                                }
                             }
                             if ok {
                                 Some(topo)
                             } else {
+                                cached_left = None;
                                 history.topology(before).map(|arc| (*arc).clone())
                             }
                         }
-                        _ => history.topology(before).map(|arc| (*arc).clone()),
+                        _ => {
+                            cached_left = None;
+                            history.topology(before).map(|arc| (*arc).clone())
+                        }
                     };
                     let Some(mut left_topo) = left_opt else {
                         continue;
@@ -520,6 +533,14 @@ fn precompute_touch_cache<'h>(
                             .is_ok()
                         {
                             closures.pass(Some(before_index), state_index, transition, &left_topo);
+                            if let Some((at, ref mut c)) = cached_left {
+                                if at == before_index {
+                                    c.advance(transition);
+                                    cached_left = Some((state_index, std::mem::take(c)));
+                                } else {
+                                    cached_left = None;
+                                }
+                            }
                             prev_topo = Some((pos, left_topo));
                         }
                         continue;
@@ -531,38 +552,60 @@ fn precompute_touch_cache<'h>(
                     {
                         continue;
                     }
-                    // The closures only move forward, so the state that loses
-                    // entities comes before the state that gains them.
-                    for (deleted, index, topology, changed) in [
-                        (true, before_index, &left_topo, &lost),
-                        (false, state_index, &right_topo, &gained),
-                    ] {
-                        if !deleted {
-                            closures.pass(Some(before_index), state_index, transition, topology);
+                    let mut cache = match cached_left.take() {
+                        Some((at, c)) if at == before_index => c,
+                        _ => CachedBodyClosures::from_topology(&left_topo),
+                    };
+                    let mut field_sorted = [None; 22];
+                    let deleted_bodies = if lost.is_empty() {
+                        None
+                    } else {
+                        let Some(slots) = topology_slots(&left_topo) else {
+                            local.exhaust();
+                            return None;
+                        };
+                        if !local.charge_by(work_units(slots)) {
+                            return None;
                         }
+                        closures
+                            .bodies_touching(before_index, &left_topo, &[&lost])
+                            .and_then(|touched| touched.into_iter().next())
+                    };
+                    closures.pass(Some(before_index), state_index, transition, &right_topo);
+                    let inserted_bodies = if gained.is_empty() {
+                        None
+                    } else {
+                        let Some(slots) = topology_slots(&right_topo) else {
+                            local.exhaust();
+                            return None;
+                        };
+                        if !local.charge_by(work_units(slots)) {
+                            return None;
+                        }
+                        closures
+                            .bodies_touching(state_index, &right_topo, &[&gained])
+                            .and_then(|touched| touched.into_iter().next())
+                    };
+                    let mut memo: FastMap<i64, bool> = FastMap::default();
+                    let undo = cache.advance_with_undo(transition);
+                    for (deleted, changed, bodies_opt) in [
+                        (true, &lost, deleted_bodies),
+                        (false, &gained, inserted_bodies),
+                    ] {
                         let touch = if changed.is_empty() {
                             CachedStateTouch::NoChange
                         } else {
-                            let Some(slots) = topology_slots(topology) else {
-                                local.exhaust();
-                                return None;
-                            };
-                            if !local.charge_by(work_units(slots)) {
-                                return None;
-                            }
-                            let bodies = closures
-                                .bodies_touching(index, topology, &[changed])
-                                .and_then(|touched| touched.into_iter().next())
-                                .map(|bodies| {
-                                    changed_bodies_with_topos(
-                                        history,
-                                        (before, state),
-                                        (&left_topo, &right_topo),
-                                        bodies,
-                                        &local,
-                                        revs,
-                                    )
-                                });
+                            let bodies = bodies_opt.map(|bodies| {
+                                changed_bodies_with_cached_closures(
+                                    (history, before, state),
+                                    (&left_topo, &right_topo),
+                                    (&cache, &undo, &mut field_sorted),
+                                    bodies,
+                                    &mut memo,
+                                    &local,
+                                    revs,
+                                )
+                            });
                             if local.exhausted() {
                                 return None;
                             }
@@ -570,6 +613,8 @@ fn precompute_touch_cache<'h>(
                         };
                         entries.push((state_index, deleted, touch));
                     }
+                    drop(undo);
+                    cached_left = Some((state_index, cache));
                     prev_topo = Some((pos, right_topo));
                 }
                 (!local.exhausted()).then_some(entries)
@@ -1042,6 +1087,519 @@ fn changed_after_with_store<'h>(
     false
 }
 
+/// Forward closure maps incrementally maintained across transitions so
+/// body-change checks avoid rebuilding two fresh [`BodyClosures`] indexes on
+/// every changed step. Falls back to fresh [`BodyClosures`] whenever an index
+/// misses a required relation or carrier.
+#[derive(Default)]
+struct ClosureUndo {
+    body_regions: FastMap<i64, Option<Vec<i64>>>,
+    region_shells: FastMap<i64, Option<Vec<i64>>>,
+    shell_faces: FastMap<i64, Option<Vec<i64>>>,
+    shell_wire_edges: FastMap<i64, Option<Vec<i64>>>,
+    shell_free_vertices: FastMap<i64, Option<Vec<i64>>>,
+    face_loops: FastMap<i64, Option<Vec<i64>>>,
+    loop_coedges: FastMap<i64, Option<Vec<i64>>>,
+    coedges: FastMap<i64, Option<i64>>,
+    edges: FastMap<i64, Option<[i64; 2]>>,
+    face_surfaces: FastMap<i64, Option<i64>>,
+    edge_curves: FastMap<i64, Option<i64>>,
+    coedge_pcurves: FastMap<i64, Option<i64>>,
+    vertex_points: FastMap<i64, Option<i64>>,
+}
+
+fn get_with_undo<'a, V>(
+    current: &'a FastMap<i64, V>,
+    undo: &'a FastMap<i64, Option<V>>,
+    key: i64,
+) -> Option<&'a V> {
+    if let Some(old) = undo.get(&key) {
+        old.as_ref()
+    } else {
+        current.get(&key)
+    }
+}
+
+#[derive(Default)]
+struct CachedBodyClosures {
+    body_regions: FastMap<i64, Vec<i64>>,
+    region_shells: FastMap<i64, Vec<i64>>,
+    shell_faces: FastMap<i64, Vec<i64>>,
+    shell_wire_edges: FastMap<i64, Vec<i64>>,
+    shell_free_vertices: FastMap<i64, Vec<i64>>,
+    face_loops: FastMap<i64, Vec<i64>>,
+    loop_coedges: FastMap<i64, Vec<i64>>,
+    coedges: FastMap<i64, i64>,
+    edges: FastMap<i64, [i64; 2]>,
+    face_surfaces: FastMap<i64, i64>,
+    edge_curves: FastMap<i64, i64>,
+    coedge_pcurves: FastMap<i64, i64>,
+    vertex_points: FastMap<i64, i64>,
+}
+
+impl CachedBodyClosures {
+    fn from_topology(topology: &AsmHistoricalTopology) -> Self {
+        let mut out = Self::default();
+        let seed_rel = |rows: &crate::history_records::SharedVec<
+            crate::history_records::AsmHistoricalRelation,
+        >,
+                        map: &mut FastMap<i64, Vec<i64>>| {
+            map.reserve(rows.len());
+            for row in rows {
+                map.insert(row.owner_ref, row.member_refs.clone());
+            }
+        };
+        seed_rel(&topology.body_regions, &mut out.body_regions);
+        seed_rel(&topology.region_shells, &mut out.region_shells);
+        seed_rel(&topology.shell_faces, &mut out.shell_faces);
+        seed_rel(&topology.shell_wire_edges, &mut out.shell_wire_edges);
+        seed_rel(&topology.shell_free_vertices, &mut out.shell_free_vertices);
+        seed_rel(&topology.face_loops, &mut out.face_loops);
+        seed_rel(&topology.loop_coedges, &mut out.loop_coedges);
+        out.coedges.reserve(topology.coedge_topology.len());
+        for row in &topology.coedge_topology {
+            out.coedges.entry(row.coedge).or_insert(row.edge);
+        }
+        out.edges.reserve(topology.edge_vertices.len());
+        for row in &topology.edge_vertices {
+            out.edges
+                .entry(row.edge)
+                .or_insert([row.start_vertex, row.end_vertex]);
+        }
+        out.face_surfaces.reserve(topology.face_surfaces.len());
+        for row in &topology.face_surfaces {
+            out.face_surfaces.entry(row.entity).or_insert(row.carrier);
+        }
+        out.edge_curves.reserve(topology.edge_curves.len());
+        for row in &topology.edge_curves {
+            if let Some(carrier) = row.carrier {
+                out.edge_curves.entry(row.entity).or_insert(carrier);
+            }
+        }
+        out.coedge_pcurves.reserve(topology.coedge_pcurves.len());
+        for row in &topology.coedge_pcurves {
+            if let Some(carrier) = row.carrier {
+                out.coedge_pcurves.entry(row.entity).or_insert(carrier);
+            }
+        }
+        out.vertex_points.reserve(topology.vertex_points.len());
+        for row in &topology.vertex_points {
+            out.vertex_points.entry(row.entity).or_insert(row.carrier);
+        }
+        out
+    }
+
+    fn apply_rel_undo(
+        map: &mut FastMap<i64, Vec<i64>>,
+        undo: &mut FastMap<i64, Option<Vec<i64>>>,
+        delta: &crate::history_records::AsmHistoricalRowDelta<
+            crate::history_records::AsmHistoricalRelation,
+        >,
+    ) {
+        for &removed in &delta.removed {
+            let old = map.remove(&removed);
+            undo.entry(removed).or_insert(old);
+        }
+        for row in &delta.set {
+            let old = map.insert(row.owner_ref, row.member_refs.clone());
+            undo.entry(row.owner_ref).or_insert(old);
+        }
+    }
+
+    fn apply_map_undo<V>(
+        map: &mut FastMap<i64, V>,
+        undo: &mut FastMap<i64, Option<V>>,
+        removed: &[i64],
+        set: impl IntoIterator<Item = (i64, V)>,
+    ) {
+        for &key in removed {
+            let old = map.remove(&key);
+            undo.entry(key).or_insert(old);
+        }
+        for (key, value) in set {
+            let old = map.insert(key, value);
+            undo.entry(key).or_insert(old);
+        }
+    }
+
+    fn apply_optional_map_undo(
+        map: &mut FastMap<i64, i64>,
+        undo: &mut FastMap<i64, Option<i64>>,
+        removed: &[i64],
+        set: impl IntoIterator<Item = (i64, Option<i64>)>,
+    ) {
+        for &key in removed {
+            let old = map.remove(&key);
+            undo.entry(key).or_insert(old);
+        }
+        for (key, value) in set {
+            let old = match value {
+                Some(carrier) => map.insert(key, carrier),
+                None => map.remove(&key),
+            };
+            undo.entry(key).or_insert(old);
+        }
+    }
+
+    fn advance_with_undo(&mut self, transition: &AsmHistoricalTransition) -> ClosureUndo {
+        let mut undo = ClosureUndo::default();
+        let rows = &transition.rows;
+        Self::apply_rel_undo(
+            &mut self.body_regions,
+            &mut undo.body_regions,
+            &rows.body_regions,
+        );
+        Self::apply_rel_undo(
+            &mut self.region_shells,
+            &mut undo.region_shells,
+            &rows.region_shells,
+        );
+        Self::apply_rel_undo(
+            &mut self.shell_faces,
+            &mut undo.shell_faces,
+            &rows.shell_faces,
+        );
+        Self::apply_rel_undo(
+            &mut self.shell_wire_edges,
+            &mut undo.shell_wire_edges,
+            &rows.shell_wire_edges,
+        );
+        Self::apply_rel_undo(
+            &mut self.shell_free_vertices,
+            &mut undo.shell_free_vertices,
+            &rows.shell_free_vertices,
+        );
+        Self::apply_rel_undo(&mut self.face_loops, &mut undo.face_loops, &rows.face_loops);
+        Self::apply_rel_undo(
+            &mut self.loop_coedges,
+            &mut undo.loop_coedges,
+            &rows.loop_coedges,
+        );
+        Self::apply_map_undo(
+            &mut self.coedges,
+            &mut undo.coedges,
+            &rows.coedge_topology.removed,
+            rows.coedge_topology.set.iter().map(|r| (r.coedge, r.edge)),
+        );
+        Self::apply_map_undo(
+            &mut self.edges,
+            &mut undo.edges,
+            &rows.edge_vertices.removed,
+            rows.edge_vertices
+                .set
+                .iter()
+                .map(|r| (r.edge, [r.start_vertex, r.end_vertex])),
+        );
+        Self::apply_map_undo(
+            &mut self.face_surfaces,
+            &mut undo.face_surfaces,
+            &rows.face_surfaces.removed,
+            rows.face_surfaces.set.iter().map(|r| (r.entity, r.carrier)),
+        );
+        Self::apply_optional_map_undo(
+            &mut self.edge_curves,
+            &mut undo.edge_curves,
+            &rows.edge_curves.removed,
+            rows.edge_curves.set.iter().map(|r| (r.entity, r.carrier)),
+        );
+        Self::apply_optional_map_undo(
+            &mut self.coedge_pcurves,
+            &mut undo.coedge_pcurves,
+            &rows.coedge_pcurves.removed,
+            rows.coedge_pcurves
+                .set
+                .iter()
+                .map(|r| (r.entity, r.carrier)),
+        );
+        Self::apply_map_undo(
+            &mut self.vertex_points,
+            &mut undo.vertex_points,
+            &rows.vertex_points.removed,
+            rows.vertex_points.set.iter().map(|r| (r.entity, r.carrier)),
+        );
+        undo
+    }
+
+    fn apply_rel(
+        map: &mut FastMap<i64, Vec<i64>>,
+        delta: &crate::history_records::AsmHistoricalRowDelta<
+            crate::history_records::AsmHistoricalRelation,
+        >,
+    ) {
+        for &removed in &delta.removed {
+            map.remove(&removed);
+        }
+        for row in &delta.set {
+            map.insert(row.owner_ref, row.member_refs.clone());
+        }
+    }
+
+    fn advance(&mut self, transition: &AsmHistoricalTransition) {
+        let rows = &transition.rows;
+        Self::apply_rel(&mut self.body_regions, &rows.body_regions);
+        Self::apply_rel(&mut self.region_shells, &rows.region_shells);
+        Self::apply_rel(&mut self.shell_faces, &rows.shell_faces);
+        Self::apply_rel(&mut self.shell_wire_edges, &rows.shell_wire_edges);
+        Self::apply_rel(&mut self.shell_free_vertices, &rows.shell_free_vertices);
+        Self::apply_rel(&mut self.face_loops, &rows.face_loops);
+        Self::apply_rel(&mut self.loop_coedges, &rows.loop_coedges);
+        for &removed in &rows.coedge_topology.removed {
+            self.coedges.remove(&removed);
+        }
+        for row in &rows.coedge_topology.set {
+            self.coedges.insert(row.coedge, row.edge);
+        }
+        for &removed in &rows.edge_vertices.removed {
+            self.edges.remove(&removed);
+        }
+        for row in &rows.edge_vertices.set {
+            self.edges
+                .insert(row.edge, [row.start_vertex, row.end_vertex]);
+        }
+        for &removed in &rows.face_surfaces.removed {
+            self.face_surfaces.remove(&removed);
+        }
+        for row in &rows.face_surfaces.set {
+            self.face_surfaces.insert(row.entity, row.carrier);
+        }
+        for &removed in &rows.edge_curves.removed {
+            self.edge_curves.remove(&removed);
+        }
+        for row in &rows.edge_curves.set {
+            match row.carrier {
+                Some(carrier) => {
+                    self.edge_curves.insert(row.entity, carrier);
+                }
+                None => {
+                    self.edge_curves.remove(&row.entity);
+                }
+            }
+        }
+        for &removed in &rows.coedge_pcurves.removed {
+            self.coedge_pcurves.remove(&removed);
+        }
+        for row in &rows.coedge_pcurves.set {
+            match row.carrier {
+                Some(carrier) => {
+                    self.coedge_pcurves.insert(row.entity, carrier);
+                }
+                None => {
+                    self.coedge_pcurves.remove(&row.entity);
+                }
+            }
+        }
+        for &removed in &rows.vertex_points.removed {
+            self.vertex_points.remove(&removed);
+        }
+        for row in &rows.vertex_points.set {
+            self.vertex_points.insert(row.entity, row.carrier);
+        }
+    }
+
+    fn body_closure_with_undo(
+        &self,
+        undo: Option<&ClosureUndo>,
+        topology: &AsmHistoricalTopology,
+        body: i64,
+    ) -> Option<Vec<i64>> {
+        let mut slots = Vec::new();
+        if !topology.bodies.contains(&body) {
+            return Some(slots);
+        }
+        let rel = |map: &'static str, key: i64| -> Option<&[i64]> {
+            let v = match (map, undo) {
+                ("br", Some(u)) => get_with_undo(&self.body_regions, &u.body_regions, key),
+                ("rs", Some(u)) => get_with_undo(&self.region_shells, &u.region_shells, key),
+                ("sf", Some(u)) => get_with_undo(&self.shell_faces, &u.shell_faces, key),
+                ("swe", Some(u)) => get_with_undo(&self.shell_wire_edges, &u.shell_wire_edges, key),
+                ("sfv", Some(u)) => {
+                    get_with_undo(&self.shell_free_vertices, &u.shell_free_vertices, key)
+                }
+                ("fl", Some(u)) => get_with_undo(&self.face_loops, &u.face_loops, key),
+                ("lc", Some(u)) => get_with_undo(&self.loop_coedges, &u.loop_coedges, key),
+                ("br", None) => self.body_regions.get(&key),
+                ("rs", None) => self.region_shells.get(&key),
+                ("sf", None) => self.shell_faces.get(&key),
+                ("swe", None) => self.shell_wire_edges.get(&key),
+                ("sfv", None) => self.shell_free_vertices.get(&key),
+                ("fl", None) => self.face_loops.get(&key),
+                _ => self.loop_coedges.get(&key),
+            };
+            v.map(Vec::as_slice)
+        };
+        let coedge = |k| {
+            undo.map_or_else(
+                || self.coedges.get(&k),
+                |u| get_with_undo(&self.coedges, &u.coedges, k),
+            )
+            .copied()
+        };
+        let edge = |k| {
+            undo.map_or_else(
+                || self.edges.get(&k),
+                |u| get_with_undo(&self.edges, &u.edges, k),
+            )
+            .copied()
+        };
+        let face_surface = |k| {
+            undo.map_or_else(
+                || self.face_surfaces.get(&k),
+                |u| get_with_undo(&self.face_surfaces, &u.face_surfaces, k),
+            )
+            .copied()
+        };
+        let edge_curve = |k| {
+            undo.map_or_else(
+                || self.edge_curves.get(&k),
+                |u| get_with_undo(&self.edge_curves, &u.edge_curves, k),
+            )
+            .copied()
+        };
+        let coedge_pcurve = |k| {
+            undo.map_or_else(
+                || self.coedge_pcurves.get(&k),
+                |u| get_with_undo(&self.coedge_pcurves, &u.coedge_pcurves, k),
+            )
+            .copied()
+        };
+        let vertex_point = |k| {
+            undo.map_or_else(
+                || self.vertex_points.get(&k),
+                |u| get_with_undo(&self.vertex_points, &u.vertex_points, k),
+            )
+            .copied()
+        };
+        slots.push(body);
+        for &region in rel("br", body)? {
+            slots.push(region);
+            for &shell in rel("rs", region)? {
+                slots.push(shell);
+                let mut shell_edges = Vec::new();
+                let mut shell_vertices = Vec::new();
+                for &e in rel("swe", shell)? {
+                    edge(e)?;
+                    shell_edges.push(e);
+                }
+                for &v in rel("sfv", shell)? {
+                    vertex_point(v)?;
+                    shell_vertices.push(v);
+                }
+                for &face in rel("sf", shell)? {
+                    slots.push(face);
+                    slots.push(face_surface(face)?);
+                    for &loop_ in rel("fl", face)? {
+                        slots.push(loop_);
+                        for &c in rel("lc", loop_)? {
+                            slots.push(c);
+                            let e = coedge(c)?;
+                            edge(e)?;
+                            shell_edges.push(e);
+                            if let Some(pcurve) = coedge_pcurve(c) {
+                                slots.push(pcurve);
+                            }
+                        }
+                    }
+                }
+                shell_edges.sort_unstable();
+                shell_edges.dedup();
+                for e in shell_edges {
+                    slots.push(e);
+                    let [start, end] = edge(e)?;
+                    if vertex_point(start).is_none() || vertex_point(end).is_none() {
+                        return None;
+                    }
+                    shell_vertices.push(start);
+                    shell_vertices.push(end);
+                    if let Some(curve) = edge_curve(e) {
+                        slots.push(curve);
+                    }
+                }
+                shell_vertices.sort_unstable();
+                shell_vertices.dedup();
+                for v in shell_vertices {
+                    slots.push(v);
+                    slots.push(vertex_point(v)?);
+                }
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        Some(slots)
+    }
+
+    #[cfg(test)]
+    fn body_closure(&self, topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
+        self.body_closure_with_undo(None, topology, body)
+    }
+}
+
+fn changed_bodies_with_cached_closures(
+    (history, before, after): (&AsmHistory, &AsmDeltaState, &AsmDeltaState),
+    (left, right): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+    (cache, undo, field_sorted): (&CachedBodyClosures, &ClosureUndo, &mut [Option<bool>; 22]),
+    bodies: Vec<i64>,
+    memo: &mut FastMap<i64, bool>,
+    work: &WorkBudget,
+    revisions: &mut Revisions<'_>,
+) -> Vec<i64> {
+    if bodies.is_empty() {
+        return bodies;
+    }
+    let Some(archive) = history.tail_records() else {
+        return bodies;
+    };
+    bodies
+        .into_iter()
+        .filter(|&body| {
+            if let Some(&unchanged) = memo.get(&body) {
+                return !unchanged;
+            }
+            let unchanged = same_body_cached(
+                (before, after, archive, left, right),
+                (cache, undo, field_sorted),
+                body,
+                work,
+                revisions,
+            );
+            memo.insert(body, unchanged);
+            !unchanged
+        })
+        .collect()
+}
+
+fn same_body_cached(
+    (before, after, archive, left, right): (
+        &AsmDeltaState,
+        &AsmDeltaState,
+        &FastMap<i64, TailRecord>,
+        &AsmHistoricalTopology,
+        &AsmHistoricalTopology,
+    ),
+    (cache, undo, field_sorted): (&CachedBodyClosures, &ClosureUndo, &mut [Option<bool>; 22]),
+    body: i64,
+    work: &WorkBudget,
+    revisions: &mut Revisions<'_>,
+) -> bool {
+    let closure = |topology: &AsmHistoricalTopology, u: Option<&ClosureUndo>| {
+        let slots = cache.body_closure_with_undo(u, topology, body)?;
+        if !work.charge_by(work_units(slots.len())) {
+            return None;
+        }
+        Some(slots)
+    };
+    let (Some(left_slots), Some(right_slots)) = (closure(left, Some(undo)), closure(right, None))
+    else {
+        return false;
+    };
+    same_body_slots(
+        (before, after, archive, left, right),
+        (&left_slots, &right_slots),
+        field_sorted,
+        work,
+        revisions,
+    )
+}
+
 /// The bodies of `bodies` that [`same_body`] does not find unchanged from
 /// `before` to `after`.
 fn changed_bodies_with_topos(
@@ -1232,9 +1790,34 @@ fn same_body(
     if left_slots != right_slots {
         return false;
     }
+    same_body_slots(
+        (before, after, archive, left, right),
+        (&left_slots, &right_slots),
+        &mut pair.field_sorted,
+        work,
+        revisions,
+    )
+}
+
+fn same_body_slots(
+    (before, after, archive, left, right): (
+        &AsmDeltaState,
+        &AsmDeltaState,
+        &FastMap<i64, TailRecord>,
+        &AsmHistoricalTopology,
+        &AsmHistoricalTopology,
+    ),
+    (left_slots, right_slots): (&[i64], &[i64]),
+    field_sorted: &mut [Option<bool>; 22],
+    work: &WorkBudget,
+    revisions: &mut Revisions<'_>,
+) -> bool {
+    if left_slots != right_slots {
+        return false;
+    }
     macro_rules! rows {
         ($idx:expr, $field:ident, $key:ident) => {{
-            let sorted = *pair.field_sorted[$idx].get_or_insert_with(|| {
+            let sorted = *field_sorted[$idx].get_or_insert_with(|| {
                 left.$field.is_sorted_by_key(|row| row.$key)
                     && right.$field.is_sorted_by_key(|row| row.$key)
             });
@@ -1242,7 +1825,7 @@ fn same_body(
                 sorted_rows_equal(
                     &left.$field,
                     &right.$field,
-                    &left_slots,
+                    left_slots,
                     |row| row.$key,
                     work,
                 )
@@ -1574,3 +2157,207 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod cached_closure_tests {
+    use super::*;
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
+        AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
+    };
+
+    fn fresh_closure(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
+        let mut slots = Vec::new();
+        let bodies = if topology.bodies.contains(&body) {
+            crate::history_records::PagedSlots::from(vec![body])
+        } else {
+            crate::history_records::PagedSlots::default()
+        };
+        let mut closures = BodyClosures::new(topology);
+        closures.walk(&bodies, |_, slot| slots.push(slot))?;
+        slots.sort_unstable();
+        slots.dedup();
+        Some(slots)
+    }
+
+    #[test]
+    fn cached_body_closures_match_fresh_body_closures_across_transitions() {
+        let t0 = AsmHistoricalTopology {
+            bodies: vec![101].into(),
+            regions: vec![102].into(),
+            shells: vec![103].into(),
+            faces: vec![104].into(),
+            loops: vec![105].into(),
+            coedges: vec![106].into(),
+            edges: vec![107].into(),
+            vertices: vec![108].into(),
+            surfaces: vec![109].into(),
+            points: vec![110].into(),
+            curves: vec![700].into(),
+            pcurves: vec![800].into(),
+            body_regions: vec![AsmHistoricalRelation {
+                owner_ref: 101,
+                member_refs: vec![102],
+            }]
+            .into(),
+            region_shells: vec![AsmHistoricalRelation {
+                owner_ref: 102,
+                member_refs: vec![103],
+            }]
+            .into(),
+            shell_faces: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![104],
+            }]
+            .into(),
+            shell_wire_edges: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![],
+            }]
+            .into(),
+            shell_free_vertices: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![],
+            }]
+            .into(),
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 104,
+                member_refs: vec![105],
+            }]
+            .into(),
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 105,
+                member_refs: vec![106],
+            }]
+            .into(),
+            coedge_topology: vec![AsmHistoricalCoedge {
+                coedge: 106,
+                owner_loop: 105,
+                edge: 107,
+                next: 106,
+                previous: 106,
+                radial_next: 106,
+            }]
+            .into(),
+            edge_vertices: vec![AsmHistoricalEdge {
+                edge: 107,
+                start_vertex: 108,
+                end_vertex: 108,
+            }]
+            .into(),
+            face_surfaces: vec![AsmHistoricalCarrierBinding {
+                entity: 104,
+                carrier: 109,
+            }]
+            .into(),
+            edge_curves: vec![AsmHistoricalOptionalCarrierBinding {
+                entity: 107,
+                carrier: Some(700),
+            }]
+            .into(),
+            coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
+                entity: 106,
+                carrier: Some(800),
+            }]
+            .into(),
+            vertex_points: vec![AsmHistoricalCarrierBinding {
+                entity: 108,
+                carrier: 110,
+            }]
+            .into(),
+            ..Default::default()
+        };
+
+        let mut t1 = t0.clone();
+        t1.bodies.push(901);
+        t1.regions.push(902);
+        t1.shells.push(903);
+        t1.faces.push(904);
+        t1.loops.push(905);
+        t1.coedges.push(906);
+        t1.edges.push(907);
+        t1.vertices.push(908);
+        t1.surfaces.push(909);
+        t1.points.push(910);
+        t1.body_regions.push(AsmHistoricalRelation {
+            owner_ref: 901,
+            member_refs: vec![902],
+        });
+        t1.region_shells.push(AsmHistoricalRelation {
+            owner_ref: 902,
+            member_refs: vec![903],
+        });
+        t1.shell_faces.push(AsmHistoricalRelation {
+            owner_ref: 903,
+            member_refs: vec![904],
+        });
+        t1.shell_wire_edges.push(AsmHistoricalRelation {
+            owner_ref: 903,
+            member_refs: vec![],
+        });
+        t1.shell_free_vertices.push(AsmHistoricalRelation {
+            owner_ref: 903,
+            member_refs: vec![],
+        });
+        t1.face_loops.push(AsmHistoricalRelation {
+            owner_ref: 904,
+            member_refs: vec![905],
+        });
+        t1.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: 905,
+            member_refs: vec![906],
+        });
+        t1.coedge_topology.push(AsmHistoricalCoedge {
+            coedge: 906,
+            owner_loop: 905,
+            edge: 907,
+            next: 906,
+            previous: 906,
+            radial_next: 906,
+        });
+        t1.edge_vertices.push(AsmHistoricalEdge {
+            edge: 907,
+            start_vertex: 908,
+            end_vertex: 908,
+        });
+        t1.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: 904,
+            carrier: 909,
+        });
+        t1.vertex_points.push(AsmHistoricalCarrierBinding {
+            entity: 908,
+            carrier: 910,
+        });
+
+        let mut t2 = t1.clone();
+        t2.face_surfaces.retain(|row| row.entity != 904);
+
+        let mut head = crate::test_support::history::linked_state(3, Some(2));
+        head.1 = Some(t2);
+        let mut mid = crate::test_support::history::linked_state(2, Some(1));
+        mid.1 = Some(t1);
+        let mut oldest = crate::test_support::history::linked_state(1, None);
+        oldest.1 = Some(t0);
+        let history = crate::test_support::history::history(
+            "f3d:history".into(),
+            0,
+            None,
+            false,
+            vec![head, mid, oldest],
+        );
+
+        let order = history.states_oldest_first().unwrap();
+        let first_topo = history.topology(&history.states()[order[0]]).unwrap();
+        let mut cached = CachedBodyClosures::from_topology(&first_topo);
+        for (pos, &idx) in order.iter().enumerate() {
+            let state = &history.states()[idx];
+            let topo = history.topology(state).unwrap();
+            if pos > 0 {
+                cached.advance(state.transition.as_ref().unwrap());
+            }
+            for body in [101, 901, 9999] {
+                assert_eq!(cached.body_closure(&topo, body), fresh_closure(&topo, body));
+            }
+        }
+    }
+}
