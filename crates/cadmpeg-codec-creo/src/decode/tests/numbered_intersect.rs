@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Tests: numbered intersect.
+
+use crate::decode::feature_history::selections::feature_edge_selection;
 use crate::decode::holes::placement::cylinder_from_complementary_outline_bounds;
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::section::SectionGeometry;
@@ -11,6 +15,7 @@ use crate::decode::sweep::surfaces::extruded_section_line;
 use crate::decode::sweep::surfaces::revolved_section_circle;
 use crate::decode::sweep::surfaces::revolved_section_surface;
 use crate::vecmath::normalize;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -152,6 +157,9 @@ fn normalization_rejects_overflowed_finite_vectors() {
 
 #[test]
 fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
+    let edges = |scan: &_| {
+        feature_edge_selection(scan, &CadIr::empty(), 10).expect("compute the edge selection")
+    };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .legacy_rounds
@@ -161,7 +169,7 @@ fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
             edge_ids: Some(vec![45]),
             offset: 0,
         });
-    assert!(feature_edge_selection_with_service(&scan, &CadIr::empty(), 10).is_some());
+    assert!(edges(&scan).is_some());
     for (offset, id) in [45, 46].into_iter().enumerate() {
         scan.features
             .affected_ids
@@ -172,10 +180,7 @@ fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
                 offset,
             });
     }
-    assert_eq!(
-        feature_edge_selection_with_service(&scan, &CadIr::empty(), 10),
-        None
-    );
+    assert_eq!(edges(&scan), None);
 }
 
 #[test]
