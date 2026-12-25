@@ -1423,3 +1423,60 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
         "{err:?}"
     );
 }
+
+/// The parameter range of the edge of the entity at Directory sequence
+/// `sequence`.
+#[track_caller]
+fn edge_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64; 2] {
+    let id = format!("iges:model:edge#D{sequence}");
+    result
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == id)
+        .and_then(cadmpeg_ir::topology::Edge::param_range)
+        .unwrap_or_else(|| panic!("no range of {id}"))
+        .get()
+}
+
+/// The Global minimum resolution of the file is 0.001, so ends 0.0009 apart
+/// coincide and ends 0.0011 apart do not.
+#[test]
+fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
+    let turn = [0.0, std::f64::consts::TAU];
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(100, 0, "OVER", "00000000", "100,0,0,0,10,0,10,.0009;"),
+        OwnedTestEntity::new(100, 0, "UNDER", "00000000", "100,0,0,0,10,0,10,-.0009;"),
+        OwnedTestEntity::new(100, 0, "SHORT", "00000000", "100,0,0,0,10,0,10,.0011;"),
+        OwnedTestEntity::new(
+            104,
+            1,
+            "ELLIPSE",
+            "00000000",
+            "104,1,0,4,0,0,-400,0,20,0,20,.0009;",
+        ),
+    ]));
+
+    assert_eq!(edge_range(&result, 1), turn);
+    assert_eq!(edge_range(&result, 3), turn);
+    assert!((edge_range(&result, 5)[1] - 1.1e-4).abs() < 1.0e-9);
+    assert_eq!(edge_range(&result, 7), turn);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
+}
+
+/// The composite curve states the ends of its short arc as the ends of two
+/// lines, so the arc is no complete turn.
+#[test]
+fn a_short_arc_between_the_curves_of_a_composite_stays_short() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(102, 0, "CHAIN", "00000000", "102,3,3,5,7;"),
+        OwnedTestEntity::new(110, 0, "FIRST", "00010000", "110,10,-5,0,10,0,0;"),
+        OwnedTestEntity::new(100, 0, "SHORT", "00010000", "100,0,0,0,10,0,10,.0009;"),
+        OwnedTestEntity::new(110, 0, "LAST", "00010000", "110,10,.0009,0,5,5,0;"),
+    ]));
+
+    assert!((edge_range(&result, 5)[1] - 9.0e-5).abs() < 1.0e-9);
+    assert_valid_model(result.ir());
+}

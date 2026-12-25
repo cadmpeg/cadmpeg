@@ -3,7 +3,9 @@
 
 use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, entry_transform, WireProjectionOutcome};
+use super::geometry::{
+    admit, arc_is_complete_turn, chained_curves, entry_transform, WireProjectionOutcome,
+};
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -18,6 +20,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
@@ -47,6 +50,7 @@ pub(super) fn project(
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
+    let chained = LazyCell::new(|| chained_curves(directory, &records));
 
     for entry in directory
         .iter()
@@ -263,7 +267,14 @@ pub(super) fn project(
                     (delta.dot(*minor_direction.as_raw()) / minor_radius)
                         .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
                 };
-                arc_range([parameter(start), parameter(end)]).map(|range| {
+                let [first, last] = [start, end].map(parameter);
+                let complete = arc_is_complete_turn(
+                    start.distance(end),
+                    (last - first).rem_euclid(std::f64::consts::TAU),
+                    global.minimum_resolution_mm(),
+                    || chained.contains(&entry.sequence),
+                );
+                arc_range([first, if complete { first } else { last }]).map(|range| {
                     (
                         CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
                         range,
