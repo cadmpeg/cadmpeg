@@ -3801,10 +3801,11 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &listed.geometry,
                     Some(bit),
                 );
-                let entity = SketchEntity::new(entity_id, sketch_id.clone(), listed.geometry)
+                let mut entity = SketchEntity::new(entity_id, sketch_id.clone(), listed.geometry)
                     .with_read_construction(construction)
                     .with_endpoint_refs(endpoint_refs)
                     .with_center_ref(center_ref);
+                entity.helper = helper_record(&lane.native_payload, record_lists, offset, classes);
                 if listed.outside_profile {
                     outside_profile.insert(entity.id().clone());
                 }
