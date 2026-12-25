@@ -2115,51 +2115,49 @@ impl Emitter {
         if let Some(id) = self.asset_cache.get(&image.offset) {
             return Ok(Some(id.clone()));
         }
-        if image.data.is_empty() {
+        let media_type = image_media_type(image.data);
+        let id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
+            self.next_asset,
+        );
+        let Some(asset) = Asset::embed(
+            ctx,
+            RETAIN_APPEARANCE,
+            id.clone(),
+            Some(image.name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media_type.unwrap_or("application/octet-stream")),
+            image.data,
+        )?
+        else {
             self.record_texture_note("embedded texture images have an empty payload", 1);
             return Ok(None);
-        }
-        let media_type = match image_media_type(image.data) {
-            Some("image/jpeg") => {
-                match image.alpha {
-                    None | Some((0, &[255])) => {}
-                    Some((0, &[_])) => {
-                        self.record_texture_note(
-                            "JPEG textures carry a separate constant alpha plane",
-                            1,
-                        );
-                    }
-                    Some(_) => {
-                        self.record_texture_note(
-                            "JPEG textures carry a separate RLE alpha plane that is not merged",
-                            1,
-                        );
-                    }
+        };
+        self.next_asset += 1;
+        ir.model.assets.push(asset);
+        match media_type {
+            Some("image/jpeg") => match image.alpha {
+                None | Some((0, &[255])) => {}
+                Some((0, &[_])) => {
+                    self.record_texture_note(
+                        "JPEG textures carry a separate constant alpha plane",
+                        1,
+                    );
                 }
-                "image/jpeg"
-            }
-            Some(other) => other,
+                Some(_) => {
+                    self.record_texture_note(
+                        "JPEG textures carry a separate RLE alpha plane that is not merged",
+                        1,
+                    );
+                }
+            },
+            Some(_) => {}
             None => {
                 self.record_texture_note(
                     "uncompressed raw texture pixel buffers are stored without image encoding",
                     1,
                 );
-                "application/octet-stream"
             }
-        };
-        let id = AssetId::compose(
-            &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
-            self.next_asset,
-        );
-        self.next_asset += 1;
-        ir.model.assets.extend(Asset::embed(
-            ctx,
-            RETAIN_APPEARANCE,
-            id.clone(),
-            Some(image.name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media_type),
-            image.data,
-        )?);
+        }
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
             admitted,
