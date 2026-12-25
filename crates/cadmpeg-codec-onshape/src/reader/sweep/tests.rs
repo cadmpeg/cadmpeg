@@ -16,6 +16,7 @@ fn connectivity_budget_refuses_work_before_curve_lookup() {
 
 #[test]
 fn clamped_spline_endpoints_use_the_end_poles() {
+    use super::super::sketch::SolvedGeometry;
     use cadmpeg_ir::math::Point2;
     let entity = SolvedEntity {
         id: SketchEntityId::mint("synthetic:model:entity#spline").unwrap(),

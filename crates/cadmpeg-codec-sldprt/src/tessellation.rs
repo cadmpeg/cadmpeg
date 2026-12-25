@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
+use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
@@ -2178,10 +2179,10 @@ impl CylindricalTrim {
                 && axial <= self.max_axial + tolerance
                 && angular.is_some_and(|angular| {
                     self.angular_span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE
-                        || circular_interval_contains(
-                            self.angular_start,
-                            self.angular_span,
+                        || angle_in_sweep(
                             angular,
+                            self.angular_start,
+                            self.angular_start + self.angular_span,
                             tolerance / self.radius,
                         )
                 })
@@ -2212,10 +2213,10 @@ impl ConicalTrim {
                 && axial <= self.max_axial + tolerance
                 && angular.is_some_and(|angular| {
                     self.angular_span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE
-                        || circular_interval_contains(
-                            self.angular_start,
-                            self.angular_span,
+                        || angle_in_sweep(
                             angular,
+                            self.angular_start,
+                            self.angular_start + self.angular_span,
                             tolerance
                                 / (local_radius.abs() * self.ratio.get().min(1.0))
                                     .max(EPS_DISPLAY_QUANTIZATION),
@@ -3249,13 +3250,6 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
         .max_by(|left, right| left.1.total_cmp(&right.1))?;
     let start = angles[(largest_gap_index + 1) % angles.len()];
     Some((start, std::f64::consts::TAU - largest_gap))
-}
-
-fn circular_interval_contains(start: f64, span: f64, angle: f64, tolerance: f64) -> bool {
-    let distance = (angle - start).rem_euclid(std::f64::consts::TAU);
-    // Quantized display-list angles can fall just before the start boundary.
-    // The wrapped distance is then near TAU, rather than near zero.
-    distance <= span + tolerance || distance + tolerance >= std::f64::consts::TAU
 }
 
 // The trim grammars share the same indexed topology maps.

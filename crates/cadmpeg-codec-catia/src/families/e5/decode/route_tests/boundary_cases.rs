@@ -954,7 +954,7 @@ fn e5_plane_nurbs_lift_keeps_poles_and_rational_weights() {
 }
 
 #[test]
-fn e5_sampled_inverse_keeps_a_grid_parameter_when_refinement_leaves_the_tube() {
+fn e5_sampled_inverse_is_not_farther_than_its_nearest_sample() {
     let surface = super::plane_surface();
     let pcurve = E5Pcurve::Nurbs {
         surface: 7,
@@ -993,12 +993,14 @@ fn e5_sampled_inverse_keeps_a_grid_parameter_when_refinement_leaves_the_tube() {
     })
     .expect("invert the NURBS occurrence")
     .expect("in-tolerance grid parameter");
-    let distance = crate::test_support::with_service_context(|ctx| {
-        super::super::e5_lift_pcurve_at(ctx, &pcurve, &surface, recovered)
-    })
-    .expect("lift the recovered parameter")
-    .expect("finite lift")
-    .distance(point);
-    assert!(distance <= super::super::E5_ENDPOINT_MATCH_TOLERANCE);
-    assert!((recovered - 0.890_625).abs() <= 1.0e-9);
+    let distance = |parameter| {
+        crate::test_support::with_service_context(|ctx| {
+            super::super::e5_lift_pcurve_at(ctx, &pcurve, &surface, parameter)
+        })
+        .expect("lift the parameter")
+        .expect("finite lift")
+        .distance(point)
+    };
+    assert!(distance(0.890_625) <= super::super::E5_ENDPOINT_MATCH_TOLERANCE);
+    assert!(distance(recovered) <= distance(0.890_625));
 }

@@ -417,6 +417,46 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     }
 }
 
+/// The end condition `6` of a revolution's object turns the profile to both
+/// sides.
+#[test]
+fn a_revolve_takes_the_mid_plane_end_of_its_object() {
+    use cadmpeg_ir::design::ops::shared::Span;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Turn1" id="9"><Dimension Name="D1">40deg</Dimension></Feature></Keywords>"#,
+        &[("moRevolvRefSurf_c", "Turn1", 9)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Turn1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    for (ends, symmetric) in [
+        (vec![(at, 6)], true),
+        (vec![(at, 0)], false),
+        (vec![(at, 6), (at + 1, 0)], false),
+        (vec![], false),
+    ] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_turn_ends(&lane.id, ends);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Turn1");
+        let Operation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve")
+        };
+        let turn = matches!(
+            revolve.span,
+            Some(Span::Symmetric {
+                amount: Some(_),
+                ..
+            })
+        );
+        assert_eq!(turn, symmetric);
+    }
+}
+
 /// The object of a body split lists its tools and the bodies that they cut. A
 /// list that the walk read in part states neither, nor the pieces.
 #[test]
@@ -922,5 +962,120 @@ fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
             )
         });
         assert_eq!(native.count(), usize::from(second == 99 && !listed));
+    }
+}
+
+/// Each identifier of a hole scope is that of a body at one feature, from the
+/// last one that changed it back to the one that made it. The identifiers of
+/// one body name that body. A feature that states no Boolean leaves them as
+/// they are.
+#[test]
+fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
+    use cadmpeg_ir::design::names::TopoName;
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Cut" id="43"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moICE_c", "Cut", 43), ("moHoleWzd_c", "Hole1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let id = |name: &str| {
+        let mut records = native.feature_histories[0].features.iter();
+        records
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    for cuts in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+        let makers = vec![id("Cut"), id("Boss")];
+        objects.hole_makers.insert(id("Hole1"), makers);
+        objects.operations.clear();
+        if cuts {
+            let cut = cadmpeg_ir::design::options::BooleanOp::Cut;
+            objects.operations.insert(id("Cut"), cut);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let boss = &timeline_feature(&timeline, "Boss").id;
+        let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+        else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        assert_eq!(picks.as_slice().len(), if cuts { 1 } else { 2 });
+        let named = matches!(&picks.as_slice()[0].target, PickTarget::Entity(
+            TopoName::Generated { feature, .. }) if feature == boss);
+        assert_eq!(named, cuts);
+        assert_eq!(bodies.native.is_some(), cuts);
+        let code = crate::loss::SldprtLossCode::DesignHoleBodyChainAssumed.kind();
+        let assumed = typed.operations.iter().any(|note| note.code == code);
+        assert_eq!(assumed, cuts);
+    }
+}
+
+/// The last identifier is that of the feature that made the body, which no cut
+/// did, whether its record or its object states the cut. Each feature stands once.
+#[test]
+fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let stated = br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Extrusion Name="Cut" id="43" Operation="Cut"/><Hole Name="Hole1" id="44"/></Keywords>"#;
+    let silent = br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Extrusion Name="Cut" id="43"/><Hole Name="Hole1" id="44"/></Keywords>"#;
+    for (keywords, object) in [
+        (&stated[..], None),
+        (&silent[..], Some(BooleanOp::Cut)),
+        (&silent[..], Some(BooleanOp::Intersect)),
+    ] {
+        let ir = part_with_history(
+            keywords,
+            &[
+                ("moICE_c", "Boss", 42),
+                ("moICE_c", "Cut", 43),
+                ("moHoleWzd_c", "Hole1", 44),
+            ],
+        );
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let id = |name: &str| {
+            let mut records = native.feature_histories[0].features.iter();
+            let record = records.find(|record| record.name == name);
+            record.unwrap().id.clone()
+        };
+        for (makers, named) in [
+            (["Cut", "Boss"], true),
+            (["Boss", "Cut"], false),
+            (["Boss", "Boss"], false),
+        ] {
+            let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+            objects.operations.clear();
+            objects
+                .operations
+                .extend(object.clone().map(|op| (id("Cut"), op)));
+            objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+            objects
+                .hole_makers
+                .insert(id("Hole1"), makers.map(id).into());
+            let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+            let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+            else {
+                panic!("expected hole")
+            };
+            let Some(Targets::Selected(bodies)) = &hole.targets else {
+                panic!("the hole selects bodies")
+            };
+            let Picks::Named(picks) = &bodies.picks else {
+                panic!("the bodies are named")
+            };
+            let entity = matches!(picks.as_slice()[0].target, PickTarget::Entity(_));
+            assert_eq!(entity, named, "{makers:?} {object:?}");
+        }
     }
 }

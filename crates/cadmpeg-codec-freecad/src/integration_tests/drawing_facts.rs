@@ -19,6 +19,9 @@ const VIEWS: &[u8] =
 const COSMETIC: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-cosmetic.FCStd");
 
+const DISTANCES: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-distances.FCStd");
+
 /// The archive with `from` replaced by `to` in each named property, given as
 /// object and property name.
 #[track_caller]
@@ -437,5 +440,173 @@ fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
         &result,
         FreecadLossCode::DrawingCenterLineNotTransferred,
         "CenterLine 9 is not transferred",
+    );
+}
+
+/// The definition of annotation `role` of object `name`.
+fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Value {
+    let mut annotations = result.ir().model.pmi.iter();
+    let annotation = annotations
+        .find(|annotation| annotation.id.as_str() == format!("fcstd:model:pmi#{name}:{role}"))
+        .unwrap_or_else(|| panic!("{name}:{role}"));
+    json::to_value(&annotation.definition).expect("definition")
+}
+
+/// A pair of references: the name of its dimensions, the distance, its parts
+/// along the sheet in the upright and the turned view, and the anchors.
+type Pair<'a> = (&'a str, f64, [f64; 2], [f64; 2], &'a [[f64; 2]]);
+
+#[test]
+fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_measures() {
+    let result = decode(DISTANCES.to_vec());
+    assert_valid_document(result.ir());
+    // The values that FreeCAD computes for the whole distance and for its
+    // parts along the axes of the sheet, upright and turned by 30 degrees,
+    // and the points in the frame of the view.
+    let slanted = [[-22.5, -20.0], [-34.956_747, 3.356_401]];
+    let foot = [[-15.233_564, 13.875_433], [-2.5, -10.0]];
+    let vertices = [[-22.5, -20.0], [-2.5, -10.0]];
+    let cases: [Pair; 8] = [
+        (
+            "OneEdge",
+            17.0,
+            [15.0, 8.0],
+            [8.990_381, 14.428_203],
+            &[[-22.5, 10.0], [-37.5, 2.0]],
+        ),
+        (
+            "Vertices",
+            22.360_680,
+            [20.0, 10.0],
+            [12.320_508, 18.660_254],
+            &vertices,
+        ),
+        (
+            "VerticesReversed",
+            22.360_680,
+            [20.0, 10.0],
+            [12.320_508, 18.660_254],
+            &[vertices[1], vertices[0]],
+        ),
+        ("ParallelEdges", 10.0, [0.0, 10.0], [5.0, 8.660_254], &[]),
+        (
+            "EdgesApart",
+            50.0,
+            [40.0, 30.0],
+            [49.641_016, 5.980_762],
+            &[[37.5, -10.0], [-2.5, 20.0]],
+        ),
+        (
+            "SlantedEdge",
+            26.470_588,
+            [12.456_747, 23.356_401],
+            [22.466_060, 13.998_863],
+            &slanted,
+        ),
+        (
+            "VertexEdge",
+            20.0,
+            [20.0, 0.0],
+            [17.320_508, 10.0],
+            &[[-2.5, -10.0], [-22.5, -10.0]],
+        ),
+        (
+            "EdgeVertex",
+            27.058_824,
+            [12.733_564, 23.875_433],
+            [22.965_306, 14.309_949],
+            &foot,
+        ),
+    ];
+    for (name, whole, upright, turned, points) in cases {
+        for (view, parts) in [("Upright", upright), ("Turned", turned)] {
+            for (suffix, expected) in [("", whole), ("X", parts[0]), ("Y", parts[1])] {
+                let name = format!("{view}{name}{suffix}");
+                let dimension = annotation(&result, &name, "dimension");
+                let value = dimension["nominal"]["value"]["value"]
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("{name}: {dimension}"));
+                assert!((value - expected).abs() < 1.0e-6, "{name}: {value}");
+                let presentation = annotation(&result, &name, "presentation");
+                let anchors = presentation["form"]["anchors"].as_array().expect("anchors");
+                assert_eq!(anchors.len(), points.len(), "{name}: {anchors:?}");
+                for (anchor, point) in anchors.iter().zip(points) {
+                    for axis in 0..2 {
+                        let at = anchor[axis].as_f64().expect("a coordinate");
+                        assert!((at - point[axis]).abs() < 1.0e-6, "{name}: {anchors:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_distance_without_a_value_and_without_points_is_a_loss() {
+    // Without the rotation of its view, a distance along an axis of the sheet
+    // has no value. Between parallel edges it has no points either.
+    let turned = [("Turned", "Rotation", "name=\"Rotation\"", "name=\"Unread\"")];
+    let result = decode(edited(DISTANCES, &turned));
+    let code = FreecadLossCode::DrawingDimensionGeometryNotTransferred
+        .note(String::new())
+        .code;
+    let lost = |name: &str| {
+        let owner = format!("fcstd:native:object#{name}:");
+        let mut losses = result.report().losses.iter();
+        losses.any(|loss| loss.code == code && loss.message.starts_with(&owner))
+    };
+    for name in ["TurnedParallelEdgesX", "TurnedParallelEdgesY"] {
+        assert!(lost(name), "{name}");
+        let presentation = annotation(&result, name, "presentation");
+        assert_eq!(presentation["form"]["anchors"], cadmpeg_core::json!([]));
+    }
+    for name in [
+        "UprightParallelEdgesX",
+        "TurnedParallelEdges",
+        "TurnedVerticesX",
+    ] {
+        assert!(!lost(name), "{name}");
+    }
+}
+
+#[test]
+fn a_note_on_a_view_keeps_its_offset_from_the_centre_at_any_scale_and_rotation() {
+    let result = decode(DISTANCES.to_vec());
+    for (name, on, at) in [
+        ("Page", "Page", [40.0, 30.0]),
+        ("Upright", "Upright", [10.0, 7.0]),
+        ("Turned", "Turned", [10.0, 7.0]),
+    ] {
+        for kind in ["Note", "Mark"] {
+            let presentation = annotation(&result, &format!("{kind}{name}"), "presentation");
+            let placement = &presentation["placement"]["value"];
+            assert_eq!(
+                (&placement["on"], &placement["at"]),
+                (
+                    &cadmpeg_core::json!(format!("fcstd:model:drawing#{on}:entity")),
+                    &cadmpeg_core::json!(at)
+                ),
+                "{kind}{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_distance_whose_saved_vertex_is_not_in_the_view_has_a_loss() {
+    let name = "UprightVertices.SavedGeometry.0.brp";
+    let moved = rewrite_entry(DISTANCES, name, |bytes| {
+        let shape = std::str::from_utf8(bytes).expect("shape text");
+        assert!(shape.contains("-22.500000000000000"), "{shape}");
+        shape
+            .replace("-22.500000000000000", "-21.500000000000000")
+            .into_bytes()
+    });
+    let result = decode(moved);
+    assert!(annotation(&result, "UprightVertices", "dimension")["nominal"].is_null());
+    assert_loss(
+        &result,
+        FreecadLossCode::DrawingDimensionGeometryNotTransferred,
+        "UprightVertices: the saved reference geometry states no value and no anchors",
     );
 }
