@@ -25,7 +25,6 @@ use cadmpeg_ir::report::loss::LossNote;
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
 
-/// Bind the groups of the definition of a fillet from one transition.
 fn bind_fillet_groups(
     definition: &mut Definition,
     feature: &FeatureId,
@@ -45,8 +44,6 @@ fn bind_fillet_groups(
     binding
 }
 
-/// Bind `groups` of feature 42 to the blend that `output()` puts on edge 17
-/// of `input`.
 fn bind_to_edge_17_blend(
     definition: &mut Definition,
     groups: &[DesignConstructionOperandGroup],
@@ -68,7 +65,6 @@ fn bind_to_edge_17_blend(
     );
 }
 
-/// A blend whose supports share its edge.
 fn proven(radius: f64, edge: i64) -> Blend {
     Blend {
         radius,
@@ -85,7 +81,6 @@ fn y() -> Vector3 {
     Vector3::new(0.0, 1.0, 0.0)
 }
 
-/// A straight edge with its axis row and midpoint tangent along `direction`.
 fn line(topology: &mut AsmHistoricalTopology, edge: i64, direction: Vector3) {
     topology.edges.push(edge);
     topology
@@ -106,8 +101,6 @@ fn line(topology: &mut AsmHistoricalTopology, edge: i64, direction: Vector3) {
     ));
 }
 
-/// Faces 10 and 11 meet at edge 17 along z; face 12 caps both at edge 18
-/// along y and edge 19 along y.
 fn input(edge_17: Vector3) -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 19]), (12, &[18, 19])]);
     line(&mut topology, 17, edge_17);
@@ -116,7 +109,6 @@ fn input(edge_17: Vector3) -> AsmHistoricalTopology {
     topology
 }
 
-/// Give `surface` the cylinder and radius rows of one blend.
 fn blend_cylinder(
     topology: &mut AsmHistoricalTopology,
     surface: i64,
@@ -135,7 +127,6 @@ fn blend_cylinder(
         .push(AsmHistoricalSurfaceRadius { surface, radius });
 }
 
-/// The fillet of edge 17: blend face 20 meets faces 10, 11, and 12.
 fn output() -> AsmHistoricalTopology {
     let mut topology =
         single_loop_faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
@@ -143,7 +134,6 @@ fn output() -> AsmHistoricalTopology {
     topology
 }
 
-/// The fillet of edges 17 and 18: blend face 21 along y meets faces 10 and 12.
 fn two_blends() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[
         (10, &[30, 33]),
@@ -177,8 +167,6 @@ fn x() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// A straight edge through `at`, with its axis row and midpoint tangent along
-/// `direction`.
 fn line_at(topology: &mut AsmHistoricalTopology, edge: i64, at: Point3, direction: Vector3) {
     line(topology, edge, direction);
     topology.curve_axes.last_mut().unwrap().origin = at;
@@ -193,9 +181,6 @@ fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, nor
     });
 }
 
-/// A plate whose top face 10 (z = 0) meets the side face 11 (y = 0) of a rib
-/// at edge 17. Rib side 11 meets rib top 12 (z = 0.5) at edge 18. Both edges
-/// run along x; edges 19 and 20 cross it.
 fn rib() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[17, 19]), (11, &[17, 18]), (12, &[18, 20])]);
     line_at(&mut topology, 17, Point3::new(1.0, 0.0, 0.0), x());
@@ -208,9 +193,6 @@ fn rib() -> AsmHistoricalTopology {
     topology
 }
 
-/// The fillet of edge 17 at radius 1, taller than the rib: blend face 20
-/// touches plate top 10, passes through edge 18, and consumes rib side 11.
-/// Its boundary edges 30 and 31 span x = 1 to 1.5.
 fn rib_fillet() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[30]), (12, &[31]), (20, &[30, 31])]);
     let centre = Point3::new(0.0, -(0.75_f64.sqrt()), 1.0);
@@ -228,9 +210,6 @@ fn rib_blends(input: &AsmHistoricalTopology, output: &AsmHistoricalTopology) -> 
     transition_blends(&face_edge_transition(&[20], &[17, 18, 21]), input, output)
 }
 
-/// The blend of `rib_fillet()` that reads the best-ranked deleted one of
-/// `candidates`, each an edge with its link and deletion status, in rank
-/// order.
 fn rib_reading(candidates: &[(i64, bool, bool)]) -> Vec<Blend> {
     let candidates = candidates
         .iter()
@@ -252,7 +231,6 @@ fn rib_reading(candidates: &[(i64, bool, bool)]) -> Vec<Blend> {
     }]
 }
 
-/// Add edge `edge` to the loop of `face`.
 fn add_coedge(topology: &mut AsmHistoricalTopology, face: i64, edge: i64) {
     let coedge = 10_000 * face + edge;
     topology
@@ -272,19 +250,14 @@ fn add_coedge(topology: &mut AsmHistoricalTopology, face: i64, edge: i64) {
     });
 }
 
-/// A point of rib top 12 on the cylinder of `rib_fillet()`.
 fn on_rib_top() -> Point3 {
     Point3::new(1.0, -(3.0_f64.sqrt()), 0.5)
 }
 
-/// A point of plate top 10 on the cylinder of `rib_fillet()`.
 fn on_plate_top() -> Point3 {
     Point3::new(1.0, -(0.75_f64.sqrt()), 0.0)
 }
 
-/// `rib()` with edge 21 through `at` along x between face `on` and face 13,
-/// which the fillet removes. When `beside` gives a face and a point, face 13
-/// also meets that face at edge 22 through the point along x.
 fn rib_with_edge_21(at: Point3, on: i64, beside: Option<(i64, Point3)>) -> AsmHistoricalTopology {
     let mut topology = rib();
     add_coedge(&mut topology, on, 21);
@@ -484,8 +457,6 @@ fn a_cylinder_blend_reads_its_best_deleted_candidate() {
     );
 }
 
-/// The locator that a note on the 1 mm group of `rib_bound` starts with,
-/// before the slot.
 const RIB_AT: &str = "Fillet group 0 of feature f3d:test:feature#42: the edge at slot";
 
 fn one_mm() -> RadiusSpec {
@@ -494,13 +465,10 @@ fn one_mm() -> RadiusSpec {
     }
 }
 
-/// The selection slots and notes of a 1 mm native group bound by the
-/// transition from `input` to `rib_fillet()`.
 fn rib_bound(input: &AsmHistoricalTopology) -> (Vec<String>, Vec<LossNote>) {
     rib_bound_deleting(input, &[17, 18, 21])
 }
 
-/// `rib_bound` for a transition that deletes the edges `deleted`.
 fn rib_bound_deleting(
     input: &AsmHistoricalTopology,
     deleted: &[i64],
@@ -508,7 +476,6 @@ fn rib_bound_deleting(
     rib_bound_from(native(), input, deleted)
 }
 
-/// `rib_bound_deleting` for a group whose selection is `edges`.
 fn rib_bound_from(
     edges: EdgeSelection,
     input: &AsmHistoricalTopology,
@@ -734,8 +701,6 @@ fn a_blend_with_no_deleted_edge_along_its_spine_states_nothing() {
     );
 }
 
-/// Supports 10 and 11 share deleted edge 17 along z and edge 16, whose
-/// geometry rows are absent.
 fn unclassified_shared_edge() -> AsmHistoricalTopology {
     let mut topology =
         single_loop_faces(&[(10, &[16, 17, 18]), (11, &[16, 17, 19]), (12, &[18, 19])]);
@@ -791,8 +756,6 @@ fn an_edge_with_an_omitted_owner_face_states_nothing() {
     );
 }
 
-/// Supports 10 and 11 share deleted edge 17 along z and edge 16 along
-/// `direction`.
 fn unusable_shared_edge(direction: Vector3) -> AsmHistoricalTopology {
     let mut topology =
         single_loop_faces(&[(10, &[16, 17, 18]), (11, &[16, 17, 19]), (12, &[18, 19])]);
@@ -902,8 +865,6 @@ fn a_neighbour_whose_coedge_row_on_the_blend_edge_is_missing_states_nothing() {
     );
 }
 
-/// `input(z())` with face 13 on edge 41, and the fillet output in which face
-/// 13 takes edge 32 and coedge `coedge` has no topology row.
 fn face_13_without_coedge(coedge: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut input = input(z());
     input.surfaces.push(113);
@@ -922,7 +883,6 @@ fn face_13_without_coedge(coedge: i64) -> (AsmHistoricalTopology, AsmHistoricalT
     (input, omitted)
 }
 
-/// Add `face`, bounded by `edges` and bound to `carrier`.
 fn add_face(topology: &mut AsmHistoricalTopology, face: i64, edges: &[i64], carrier: i64) {
     let extra = single_loop_faces(&[(face, edges)]);
     topology.faces.extend(extra.faces);
@@ -935,7 +895,6 @@ fn add_face(topology: &mut AsmHistoricalTopology, face: i64, edges: &[i64], carr
     });
 }
 
-/// `topology` with face 15, bounded by edge 40 and bound to carrier 115.
 fn with_face_15(mut topology: AsmHistoricalTopology) -> AsmHistoricalTopology {
     let extra = single_loop_faces(&[(15, &[40])]);
     topology.faces.extend(extra.faces);
@@ -1059,7 +1018,6 @@ fn an_inserted_face_on_a_preceding_carrier_is_not_a_blend() {
     );
 }
 
-/// Renames loop slot `from` to `to` in `topology`.
 fn rename_loop(topology: &mut AsmHistoricalTopology, from: i64, to: i64) {
     for relation in &mut topology.face_loops {
         for member in &mut relation.member_refs {
@@ -1080,12 +1038,6 @@ fn rename_loop(topology: &mut AsmHistoricalTopology, from: i64, to: i64) {
     }
 }
 
-/// Blend face 20 meets faces 10, 12, and a new face 14 on carrier 111 that owns
-/// `loops_14`. In the input, faces 10 and 11 meet at edge 17 and faces 10 and
-/// 13 at edge 16, both along z; face 11 is on carrier 111 and face 13 on
-/// `carrier_13`. Face 11 is removed, and face 13 persists with loop 1113 when
-/// `keep_13`. A removed face 15 on carrier 111 that owns `loops_15` joins the
-/// input when they are given.
 fn new_support(
     keep_13: bool,
     carrier_13: i64,
@@ -1227,10 +1179,6 @@ fn the_one_face_on_a_carrier_needs_every_kept_loop_to_name_it() {
     assert_eq!(new_support(false, 113, &[1_011, 1_013], None), None);
 }
 
-/// Input faces 10 and 11 meet at edge 17 and faces 10 and 13 at edge 16, both
-/// along z; face 11 is on carrier 111 and face 13 on carrier 113. In the
-/// output, face 11 is removed and face 13 persists on `carrier_13` with loop
-/// `loop_13`.
 fn persisting_support(carrier_13: i64, loop_13: i64) -> Option<Vec<Blend>> {
     let mut input = single_loop_faces(&[
         (10, &[16, 17, 18]),
@@ -1539,13 +1487,10 @@ fn history() -> crate::history_records::AsmHistory {
     named_history("f3d:history", output())
 }
 
-/// The fixture history under `id`, with `output` as its state-2 topology.
 fn named_history(id: &str, output: AsmHistoricalTopology) -> crate::history_records::AsmHistory {
     history_between(id, input(z()), output)
 }
 
-/// The fixture history under `id` from state 1 with `input` to state 2 with
-/// `output`.
 fn history_between(
     id: &str,
     input: AsmHistoricalTopology,
@@ -1591,16 +1536,12 @@ fn history_between(
     )
 }
 
-/// The edges of the fixture fillet whose scope has no bound history, after
-/// binding from `histories`, and the bindings.
 fn bind_unbound(
     histories: &mut [crate::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
     bind_unbound_fillet(fillet(native(), three_mm()), histories)
 }
 
-/// The edges of the fixture feature with `definition` whose scope has no
-/// bound history, after binding from `histories`, and the bindings.
 fn bind_unbound_fillet(
     definition: Definition,
     histories: &mut [crate::history_records::AsmHistory],
@@ -1629,8 +1570,6 @@ fn bind_unbound_fillet(
 
 #[test]
 fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
-    // The second history holds the same state pair, but its transition adds
-    // no blend, so only the first resolves the fillet's edges.
     let (edges, bindings) = bind_unbound(&mut [
         named_history("f3d:history", output()),
         named_history("f3d:other-history", input(z())),
@@ -1643,7 +1582,6 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
     assert!(bindings.notes.iter().any(|note| {
         note.code == crate::loss::F3dLossCode::HistoricalEdgeHistoryInferred.kind()
     }));
-    // When both histories resolve the edges, neither is taken.
     let (edges, bindings) = bind_unbound(&mut [
         named_history("f3d:history", output()),
         named_history("f3d:other-history", output()),

@@ -8,7 +8,6 @@ use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
 
-/// The colour of the appearances of [`generated_instance_properties_for`].
 pub(crate) const GENERATED_COLOR: [f64; 4] = [0.1, 0.2, 0.3, 1.0];
 
 pub(crate) fn generated_instance_properties_for(guid: &str) -> Vec<u8> {

@@ -735,9 +735,6 @@ fn query_projects_a_real_check_report_end_to_end() {
         );
 }
 
-/// The unit cube with one face flipped: its sense disagrees with its loop
-/// winding, so the volume and centroid are unavailable with
-/// `volume.orientation-conflict` (category `input`).
 #[test]
 fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let dir = tempdir().unwrap();
@@ -801,8 +798,6 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     assert_eq!(payload["measure_work_exhausted"], "false");
     assert!(payload.get("measure_unavailable.undefined").is_none());
 
-    // The unflipped cube is measured: its three equal principal moments
-    // leave three undetermined axes, which count as undefined only.
     let cube = dir.path().join("cube_ok.cadir.json");
     let measured_cube = dir.path().join("cube_ok.measure.json");
     let ir = unit_cube().expect("unit cube fixture is admitted");
@@ -840,8 +835,6 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         ));
 }
 
-/// A measure report that leaves out its document's `work` reads it as
-/// absent; one that states `work: null` is refused with the key named.
 #[test]
 fn a_measure_report_states_its_work_or_leaves_it_out() {
     let dir = tempdir().unwrap();
@@ -873,8 +866,6 @@ fn a_measure_report_states_its_work_or_leaves_it_out() {
             "work: this key states a value or is left out",
         ));
 }
-
-// --- query item -------------------------------------------------------------
 
 const ITEM_DOC: &str = r#"{
   "ir_version": "11",
@@ -919,7 +910,6 @@ const ITEM_DOC: &str = r#"{
   }
 }"#;
 
-// serde_json::Value pretty-print sorts object keys.
 const FIRST_SKETCH: &str = r#"{
   "id": "ns:sketch_entity#offset:1299062:skamp:2",
   "kind": "point",
@@ -1378,11 +1368,9 @@ fn schema_projects_design_feature_fields() {
         "{stdout}"
     );
     assert!(stdout.contains("definition\tFeatureDefinition"), "{stdout}");
-    // An optional field is absent and its type says so.
     assert!(stdout.contains("name\tstring\tno"), "{stdout}");
     assert!(stdout.contains("id\tFeatureId\tyes"), "{stdout}");
 
-    // Bare shorthand is byte-identical to the dotted name of a `model` arena.
     let dotted = cadmpeg()
         .args(["query", "schema", "types", "model.occurrences"])
         .output()
@@ -1589,7 +1577,6 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
         .success()
         .stdout(predicate::str::contains("generator\tcadmpeg "));
 
-    // The generator row is optional: a report without one prints no row.
     let stripped = write(dir.path(), "old.report.json", CHECK_REPORT);
     let output = cadmpeg()
         .args(["query", "summary", stripped.to_str().unwrap()])
@@ -1599,15 +1586,11 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("generator"));
 }
 
-// --- envelope ---------------------------------------------------------------
-
-/// Runs one query view and returns its `--json` stdout.
 #[cfg(feature = "sldprt")]
 fn view_json(args: &[&str]) -> Vec<u8> {
     success_stdout(cadmpeg().args(args))
 }
 
-/// First non-empty `model.<arena>` in the document, from `query counts`.
 #[cfg(feature = "sldprt")]
 fn first_model_arena(doc: &std::path::Path) -> String {
     let stdout = view_json(&["query", "counts", "--json", doc.to_str().unwrap()]);
@@ -1806,7 +1789,6 @@ fn query_projects_export_identity_and_losses_from_a_generated_report() {
             .unwrap(),
         export_loss_count
     );
-    // Include decode and export losses in the projection.
     wire["decode_report"] = loss_decode_report();
     fs::write(&report, json::to_vec(&wire).unwrap()).unwrap();
     let losses = cadmpeg()

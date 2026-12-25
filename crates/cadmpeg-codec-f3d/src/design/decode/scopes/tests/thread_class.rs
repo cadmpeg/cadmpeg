@@ -75,8 +75,6 @@ impl Record<'_> {
     }
 }
 
-/// A compact trailer that names the Hole, two null owner slots, byte `01`,
-/// the zero block, and the counted groups.
 fn hole_trailer(groups: &[u32]) -> Vec<u8> {
     let mut trailer = vec![1];
     trailer.extend(HOLE.to_le_bytes());
@@ -355,7 +353,6 @@ fn standard_owners_leading_typed_trailer_decodes_nonzero_offset_and_multiple_gro
     assert!(construction.modeled);
     assert_eq!(construction.external(), None);
 
-    // Negative offset or non-positive length is refused.
     assert_eq!(
         decode(
             &bytes,
@@ -375,7 +372,6 @@ fn standard_owners_leading_typed_trailer_decodes_nonzero_offset_and_multiple_gro
         ThreadRefusal::References
     );
 
-    // Swapped owner references, wrong flag byte, wrong owner GUID, or mismatched group count fail.
     assert_eq!(
         decode(
             &build_bytes(&[130], true, 1, OWNER_GUID),

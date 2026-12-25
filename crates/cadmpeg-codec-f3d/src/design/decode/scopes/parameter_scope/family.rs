@@ -299,7 +299,6 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     ),
 ];
 
-/// Type GUID that `CopyPaste` and `CutPaste` scopes share.
 const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
 
 pub(super) fn paste_scope_prefix(
@@ -322,7 +321,6 @@ pub(super) fn paste_scope_prefix(
     }
 }
 
-/// Families that have no typed kind, by type GUID: the scope takes the family name.
 const NATIVE_FAMILIES: &[(&str, &str)] = &[
     (super::super::position::TYPE_GUID, "Position"),
     (derived_base::TYPE_GUID, derived_base::FAMILY),

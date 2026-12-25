@@ -16,7 +16,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
-/// An intersection chart curve with the stored fit tolerance `tolerance`.
 fn chart(tolerance: Option<f64>) -> ApproximationEvent {
     ApproximationEvent::Intersection(tolerance)
 }
@@ -316,19 +315,10 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     );
 }
 
-/// The two plane supports at `z = 0` that a measured model carries, in the
-/// order of the model's surface arena.
 const PLANE_SUPPORTS: [&str; 2] = ["sldprt:brep:surf#1", "sldprt:brep:surf#2"];
 
-/// A support surface that a measured model gains when a test needs one with no
-/// solved carrier.
 const UNSOLVED_SUPPORT: &str = "sldprt:brep:surf#unsolved";
 
-/// A model with two plane supports at `z = 0` and one charted intersection
-/// curve over the solved interval `[0, 1]`.
-///
-/// The curve's two support sides are `sides`, and its construction states the
-/// fit tolerance `tolerance`, or none.
 fn measured_model(
     chart: cadmpeg_ir::geometry::nurbs::NurbsCurve,
     sides: [(Option<SurfaceId>, Option<SupportPcurve>); 2],
@@ -385,9 +375,6 @@ fn measured_model(
     model
 }
 
-/// The support lane `(t, offset)` on the plane support over the unit interval,
-/// which spans the chord between the chart's two ends when the chart lies in
-/// the plane.
 fn chord_lane(offset: f64) -> SupportPcurve {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     let nurbs = PcurveNurbs::from_lanes(
@@ -401,8 +388,6 @@ fn chord_lane(offset: f64) -> SupportPcurve {
     SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)
 }
 
-/// A chart that is the constant point `(0.5, 0, 0)` at every parameter except
-/// `1 / 32`, where its two weights cancel and the evaluation has no value.
 fn cancelling_chart() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::scalar::NonZeroReal;
@@ -427,8 +412,6 @@ fn cancelling_chart() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
-/// The support lane `(0.5, t)`, whose image leaves the chart point by `t` at
-/// every parameter the chart evaluates.
 fn rising_lane() -> SupportPcurve {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     let nurbs = PcurveNurbs::from_lanes(
@@ -442,11 +425,6 @@ fn rising_lane() -> SupportPcurve {
     SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)
 }
 
-/// A chart of one plane segment whose middle pole stands `height` above the
-/// chord between its ends, with its parameter over `[0, 1]`.
-///
-/// The chart point at parameter `t` is `(t, 2·height·t·(1 − t), 0)`, so its
-/// distance from the chord peaks at `height / 2` at `t = 0.5`.
 fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
     NurbsCurve::new(
@@ -464,19 +442,12 @@ fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
-/// The departure of a chart whose middle pole stands `0.5` above the chord
-/// from a lane that spans that chord: the sampled maximum at parameter `0.5`.
 const DOMED_DEPARTURE: f64 = 0.25;
 
-/// The departure of the rising lane at its last interior sample.
 fn rising_departure() -> f64 {
     f64::from(SIDE_PCURVE_STEPS - 1) / f64::from(SIDE_PCURVE_STEPS)
 }
 
-/// The note that states `count` departed support lanes, `above_stated` of them
-/// above the fit tolerance their construction states and the rest above the
-/// linear resolution alone, the largest of them `largest` mm from the
-/// model-space curve.
 fn departure_note(count: usize, above_stated: usize, largest: f64) -> String {
     let resolution_alone = count - above_stated;
     format!(
@@ -488,7 +459,6 @@ fn departure_note(count: usize, above_stated: usize, largest: f64) -> String {
     )
 }
 
-/// The note that states `count` support lanes whose sampling is incomplete.
 fn unresolved_note(count: usize) -> String {
     format!(
         "{count} intersection support pcurve(s) have unresolved samples; their complete departure \
@@ -654,7 +624,6 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
     );
 }
 
-/// A chart of one line at `height` above the plane supports, over `[0, 1]`.
 fn levelled_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
     NurbsCurve::new(
@@ -668,8 +637,6 @@ fn levelled_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
-/// One support surface and no support pcurve, so that only the sampled
-/// support-surface distance of its curve is measured.
 fn one_surface_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
     [
         (Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()), None),
@@ -677,16 +644,12 @@ fn one_surface_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
     ]
 }
 
-/// The support-surface distances the model states.
 fn support_messages(model: &Topology) -> Vec<String> {
     messages_after(|counts| {
         counts.intersection_supports(model, None).unwrap();
     })
 }
 
-/// The note that states `count` curves whose chart stands `largest` mm from a
-/// support surface, `above_stated` of them above the fit tolerance their
-/// construction states and the rest above the linear resolution alone.
 fn support_note(count: usize, above_stated: usize, largest: f64) -> String {
     let resolution_alone = count - above_stated;
     format!(
@@ -697,7 +660,6 @@ fn support_note(count: usize, above_stated: usize, largest: f64) -> String {
     )
 }
 
-/// The height of a chart above the plane supports that the tests measure.
 const LEVELLED_HEIGHT: f64 = 0.25;
 
 #[test]

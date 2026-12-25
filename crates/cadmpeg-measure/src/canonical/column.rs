@@ -20,15 +20,11 @@ use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
 use crate::tolerance::{ANALYTIC_INNER_ROUNDING_UNITS, DOMAIN_ROUNDOFF_RELATIVE};
 
-/// The highest degree a column evaluates with stack basis buffers.
 // resource-cap: MAX_COLUMN_DEGREE = N
 const MAX_COLUMN_DEGREE: usize = 15;
 
-/// Basis values of one degree, on the stack.
 type Basis = [f64; MAX_COLUMN_DEGREE + 1];
 
-/// A chart along its `v`-isoline at one `u`, or along its `u`-isoline at
-/// one `v` when `along_u` is set.
 pub(crate) struct Column<'a, 'ir> {
     chart: &'a Chart<'ir>,
     at: f64,
@@ -79,7 +75,6 @@ impl std::ops::Deref for Controls {
     }
 }
 
-/// A NURBS isoline in homogeneous form, with its `u`-partial.
 struct Isoline<'a> {
     knots: &'a [f64],
     degree: usize,
@@ -107,7 +102,6 @@ struct Isoline<'a> {
     span_bases: Option<&'a [Option<SpanBasis>]>,
 }
 
-/// How the contracted controls are evaluated and whether their point sum is bounded.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ControlKind {
     Rational,
@@ -134,13 +128,11 @@ impl ControlKind {
 }
 
 impl<'a, 'ir> Column<'a, 'ir> {
-    /// The column of `chart` at `u`.
     #[cfg(test)]
     pub(crate) fn new(eval: &Eval<'_, '_>, chart: &'a Chart<'ir>, u: f64) -> Measure<Self> {
         Self::new_with_bases(eval, chart, u, None)
     }
 
-    /// The column of `chart` at `u`, reading precomputed span bases when available.
     #[cfg(test)]
     pub(crate) fn new_with_bases(
         eval: &Eval<'_, '_>,
@@ -151,8 +143,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         Self::new_with_bases_in_range(eval, chart, u, span_bases, None)
     }
 
-    /// The column of `chart` at `u`, restricting pole contraction to `range`
-    /// when provided and reading precomputed span bases when available.
     pub(crate) fn new_with_bases_in_range(
         eval: &Eval<'_, '_>,
         chart: &'a Chart<'ir>,
@@ -200,14 +190,11 @@ impl<'a, 'ir> Column<'a, 'ir> {
         })
     }
 
-    /// The `u`-isoline of a NURBS `chart` at `v`.
     #[cfg(test)]
     pub(crate) fn across(eval: &Eval<'_, '_>, chart: &'a Chart<'ir>, v: f64) -> Measure<Self> {
         Self::across_with_bases(eval, chart, v, None)
     }
 
-    /// The `u`-isoline of a NURBS `chart` at `v`, reading precomputed span bases
-    /// when available.
     #[cfg(test)]
     pub(crate) fn across_with_bases(
         eval: &Eval<'_, '_>,
@@ -218,8 +205,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         Self::across_with_bases_in_range(eval, chart, v, span_bases, None)
     }
 
-    /// The `u`-isoline of a NURBS `chart` at `v`, restricting pole contraction
-    /// to `range` when provided and reading precomputed span bases when available.
     pub(crate) fn across_with_bases_in_range(
         eval: &Eval<'_, '_>,
         chart: &'a Chart<'ir>,
@@ -251,29 +236,21 @@ impl<'a, 'ir> Column<'a, 'ir> {
         })
     }
 
-    /// Whether this column represents a rational NURBS isoline without an offset.
     pub(crate) fn is_rational_nurbs(&self) -> bool {
         self.isoline.as_ref().is_some_and(|iso| {
             iso.kind == ControlKind::Rational && iso.twice_across.is_none() && iso.degree <= 3
         })
     }
 
-    /// The point and first partials at `(u, s)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
         self.sample::<true>(eval, s)
     }
 
-    /// The unnormalized surface normal at `(u, s)`.
     pub(crate) fn normal(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Vector3> {
         let partials = self.sample::<false>(eval, s)?;
         Ok(partials.du.cross(partials.dv))
     }
 
-    /// Evaluate `|du × dv|` across `K` strictly ordered nodes inside one knot
-    /// span with a single `SpanPower` borrow and a single `WorkBudget` charge.
-    /// Returns `Ok(None)` without charging if the nodes span multiple spans,
-    /// lack a usable power form, produce a non-finite output, or cannot afford
-    /// the batch charge.
     pub(crate) fn sample_span_normals_norm<const K: usize>(
         &self,
         eval: &Eval<'_, '_>,
@@ -284,8 +261,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         })
     }
 
-    /// Evaluate `Partials` across `xs` (ordered inside one knot span) with a
-    /// single `SpanPower` borrow and a single `WorkBudget` charge.
     pub(crate) fn sample_span_partials_into(
         &self,
         eval: &Eval<'_, '_>,
@@ -357,9 +332,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         Ok(true)
     }
 
-    /// Evaluate `[d·(du×dv)/3, (du×dv).x, (du×dv).y, (du×dv).z]` across `K`
-    /// ordered nodes inside one knot span with a single `SpanPower` borrow and
-    /// a single `WorkBudget` charge.
     pub(crate) fn sample_span_orientation_flux<const K: usize>(
         &self,
         eval: &Eval<'_, '_>,
@@ -371,8 +343,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         })
     }
 
-    /// Run `sample` on the power form of the one knot span that holds the
-    /// ordered nodes `xs`, and charge the batch when it yields a value.
     fn sample_span<const K: usize, T>(
         &self,
         eval: &Eval<'_, '_>,
@@ -412,7 +382,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         Ok(Some(out))
     }
 
-    // With POINT false, only the returned derivatives are meaningful.
     fn sample<const POINT: bool>(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
         if let (Some(column), Chart::Canal(canal)) = (&self.canal, self.chart) {
             return Ok(column.partials(canal, s));
@@ -441,7 +410,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         }
     }
 
-    /// Degree and span boundaries of a polynomial on its unwrapped domain.
     pub(crate) fn polynomial(&self, [from, to]: [f64; 2]) -> Option<(usize, &[f64])> {
         let iso = self.isoline.as_ref()?;
         let [lo, hi] = iso.domain;
@@ -459,8 +427,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
         Some((iso.degree, knots))
     }
 
-    /// The isoline as affine spans, when it is a degree-one NURBS isoline
-    /// whose weight lane does not vary along it.
     pub(crate) fn affine(&self, eval: &Eval<'_, '_>) -> Measure<Option<AffineColumn<'_, '_>>> {
         let Some(isoline) = &self.isoline else {
             return Ok(None);
@@ -471,13 +437,11 @@ impl<'a, 'ir> Column<'a, 'ir> {
         {
             return Ok(None);
         }
-        // Account for the span scan even when a later span requires quadrature.
         eval.charge(isoline.controls.len())?;
         Ok(Some(AffineColumn { isoline }))
     }
 }
 
-/// `value` reduced into `[low, high]` when the parameter is periodic.
 fn wrap_periodic(value: f64, periodic: bool, [low, high]: [f64; 2]) -> f64 {
     if periodic && !(low..=high).contains(&value) {
         low + (value - low).rem_euclid(high - low)
@@ -486,8 +450,6 @@ fn wrap_periodic(value: f64, periodic: bool, [low, high]: [f64; 2]) -> f64 {
     }
 }
 
-/// `value` in `[low, high]`, read at the nearer end when it lies outside by
-/// no more than the domain roundoff; `None` farther out.
 fn in_domain(value: f64, [low, high]: [f64; 2]) -> Option<f64> {
     let slack = DOMAIN_ROUNDOFF_RELATIVE * (high - low).abs().max(1.0);
     if (low..=high).contains(&value) {
@@ -529,8 +491,6 @@ fn fill_span_partials_batch<const K: usize>(
     true
 }
 
-/// Inclusive contracted pole range `[lo, hi]` covering `interval`, falling
-/// back to `[0, count - 1]` when absent, periodic, or outside `domain`.
 fn contracted_pole_range(
     knots: &[f64],
     degree: usize,
@@ -919,7 +879,6 @@ impl<'a> Isoline<'a> {
         }))
     }
 
-    /// The `u`-isoline at `v` of a surface with no offset.
     fn across(
         eval: &Eval<'_, '_>,
         surface: &'a NurbsSurface,
@@ -1200,9 +1159,6 @@ impl<'a> Isoline<'a> {
         .then_some(found)
     }
 
-    /// The placed point and first partials at `s` in `span` from the span's
-    /// power form. `None`, with nothing charged, where the span has no power form or a
-    /// lane of the sample is not finite.
     fn span_partials<const POINT: bool>(
         &self,
         eval: &Eval<'_, '_>,
@@ -1231,8 +1187,6 @@ impl<'a> Isoline<'a> {
         Ok(Some(Partials { point, du, dv }))
     }
 
-    /// The point and first partials at `s`, or `None` outside the domain or
-    /// where the isoline has no finite value.
     fn partials<const POINT: bool>(
         &self,
         eval: &Eval<'_, '_>,
@@ -1275,8 +1229,6 @@ impl<'a> Isoline<'a> {
             }
             eval.charge((self.degree + 1) * (self.degree + 2))?;
             if self.kind != ControlKind::Rational {
-                // Four basis terms, each at most two in magnitude, cannot
-                // overflow a sum of controls bounded by MAX/16.
                 let need_point = POINT
                     || self.kind != ControlKind::PolynomialBounded
                     || values[..=self.degree].iter().any(|value| value.abs() > 2.0);
@@ -1486,12 +1438,6 @@ impl<'a> Isoline<'a> {
     }
 }
 
-/// An isoline of degree at most three over one knot span, in power form in
-/// the span fraction `(s - low) / (high - low)` and placed.
-///
-/// The lanes are taken less a reference point, the dehomogenized control
-/// that starts the span, so the coefficients scale with the span and not
-/// with its distance from the origin.
 #[derive(Clone, Copy)]
 struct SpanPower {
     span: usize,
@@ -1513,12 +1459,8 @@ struct SpanPower {
     across: [[f64; 4]; 4],
 }
 
-/// The largest power coefficient of a basis function the power form
-/// accepts; larger ones come from knots too uneven for it.
 const SPAN_POWER_COEFFICIENT_LIMIT: f64 = 65_536.0;
 
-/// The span widths and knot magnitudes the power form accepts, so that
-/// every basis value and slope it replaces is finite.
 const SPAN_POWER_RANGE: [f64; 2] = [
     f64::from_bits((1023 - 500) << 52),
     f64::from_bits((1023 + 500) << 52),
@@ -1528,8 +1470,6 @@ const SPAN_POWER_RANGE: [f64; 2] = [
 /// fraction, by function.
 pub(crate) type SpanBasis = [[f64; 4]; 4];
 
-/// Precompute the span bases for every non-empty knot span `degree..count`,
-/// indexed by `span - degree`, when `degree <= 3`.
 pub(crate) fn span_basis_table(
     knots: &[f64],
     degree: usize,
@@ -1554,20 +1494,13 @@ pub(crate) fn span_basis_table(
     Some(table)
 }
 
-/// The knots a span basis of degree at most three reads, by bits, with the
-/// degree, as the key of [`SPAN_BASES`].
 type SpanKnots = [u64; 7];
 
-/// One entry of [`SPAN_BASES`]: the knots and the basis they give.
 type SpanBasisSlot = Option<(SpanKnots, Option<SpanBasis>)>;
 
-/// Entries of the per-thread cache of span bases.
 const SPAN_BASIS_SLOTS: usize = 64;
 
 thread_local! {
-    /// The span bases formed last on this thread, by a hash of their knots.
-    /// Every isoline of a chart along one direction reads the same knots,
-    /// so their spans share these bases.
     static SPAN_BASES: RefCell<[SpanBasisSlot; SPAN_BASIS_SLOTS]> =
         const { RefCell::new([None; SPAN_BASIS_SLOTS]) };
 }
@@ -1698,9 +1631,6 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
                 let inverse = 1.0 / denominator;
                 basis[r].map(|coefficient| coefficient * inverse)
             };
-            // The basis times `fraction(span + r + 1) - τ` joins the
-            // saved term; the saved term is the basis times
-            // `τ - fraction(span + 1 - j + r)`.
             let (right, left) = (fraction(span + r + 1), fraction(span + 1 - j + r));
             let mut next = saved;
             for power in 0..4 {
@@ -1962,10 +1892,6 @@ impl SpanPower {
         })
     }
 
-    /// The placed point, the placed partial along the isoline and the placed
-    /// partial across it at `s` in this span. The point is the reference
-    /// alone unless `need_point` or `rational`. `None` where a lane is not
-    /// finite or the weight vanishes.
     #[inline]
     fn sample(
         &self,
@@ -2316,15 +2242,10 @@ fn fast_cross_norm(du: Vector3, dv: Vector3) -> Option<f64> {
     None
 }
 
-/// A degree-one NURBS isoline whose weight lane is constant in each of its
-/// knot spans, on those spans: the placed point and the placed partial
-/// across the isoline are affine in the span's parameter fraction, and the
-/// placed partial along it is constant.
 pub(crate) struct AffineColumn<'a, 'b> {
     isoline: &'b Isoline<'a>,
 }
 
-/// One knot span of an affine isoline.
 struct AffineSpan {
     /// The placed point at `low` and its increment over the span.
     point: Point3,
@@ -2341,10 +2262,6 @@ struct AffineSpan {
 }
 
 impl AffineColumn<'_, '_> {
-    /// Integrate only if contiguous knot spans cover the entire interval.
-    /// Fractions refer to the original knot span, even on a trimmed domain.
-    /// Keep the integration width in parameter units to avoid subtracting
-    /// nearly equal fractions on a short subinterval.
     fn integrate<const K: usize>(
         &self,
         from: f64,
@@ -2413,9 +2330,6 @@ impl AffineColumn<'_, '_> {
         Some((value, error))
     }
 
-    /// The normal is affine. The point moves along the ruling, perpendicular
-    /// to every normal, so its displacement contributes zero to the volume
-    /// density. The midpoint thus integrates all four components exactly.
     pub(crate) fn orientation(
         &self,
         from: f64,
@@ -2441,9 +2355,6 @@ fn l1(v: Vector3) -> f64 {
 }
 
 impl AffineSpan {
-    /// The span's affine pieces, from the two homogeneous controls of the
-    /// isoline and their `u` partials. `None` when a weight lane differs
-    /// across the span or a value is not finite.
     fn of(
         isoline: &Isoline<'_>,
         controls: &[[f64; 4]; 2],
@@ -2483,9 +2394,6 @@ impl AffineSpan {
         );
         let along = Vector3::new(rise.x / wide, rise.y / wide, rise.z / wide);
         let placed = isoline.placement;
-        // Bound the products before cancellation in the rational derivative
-        // and the cross product. The squared Frobenius norm of the linear
-        // placement is 3 scale². The point bound includes translation.
         let local = point.x.abs() + point.y.abs() + point.z.abs() + l1(rise);
         let derivative = l1(across_at) + l1(turn) + local * (partial_weight / weight).abs();
         let normal_scale = 3.0 * placed.scale * placed.scale * l1(along) * derivative;
@@ -2511,7 +2419,6 @@ impl AffineSpan {
         .then_some(span)
     }
 
-    /// The placed point and partials at a fraction of the span.
     fn partials(&self, fraction: f64) -> Partials {
         let across = self.across + self.turn.scale(fraction);
         let (du, dv) = if self.along_u {
@@ -2526,8 +2433,6 @@ impl AffineSpan {
         }
     }
 
-    /// `S_u × S_v` at fraction `0` and its increment per unit of the
-    /// fraction.
     fn normal(&self) -> (Vector3, Vector3) {
         if self.along_u {
             (self.along.cross(self.across), self.along.cross(self.turn))
@@ -2565,8 +2470,6 @@ fn mean_length(start: Vector3, end: Vector3) -> Option<f64> {
     Some(0.25 * s * (1.0 + k * k + (1.0 - k * k) * shape))
 }
 
-/// The knot span of `t` in a clamped knot vector, or `None` outside the
-/// domain.
 fn span(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
     let low = *knots.get(degree)?;
     let high = *knots.get(count)?;
@@ -2641,8 +2544,6 @@ pub(crate) fn nurbs_surface_partials_fast_with_hint(
     )
 }
 
-/// [`nurbs_surface_partials_fast_with_hint`] after periodic parameters are already wrapped into
-/// `domain`.
 pub(crate) fn nurbs_surface_partials_fast_in_domain_with_hint(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
@@ -3588,8 +3489,6 @@ fn wrapped_into_domain(
     ]
 }
 
-/// [`nurbs_surface_point_fast`] after periodic parameters are already wrapped into `domain`,
-/// using a mutable `(u_span, v_span)` hint.
 pub(crate) fn nurbs_surface_point_fast_in_domain_with_hint(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
@@ -3894,7 +3793,6 @@ pub(crate) fn nurbs_curve_point_and_tangent_fast(
 /// (2× margin beneath the `1e-12` relative rounding bound, no FMA).
 const POWER_MAX_REL_ERR: f64 = 5.0e-13;
 
-/// Maximum ratio `w_max / w_min` admitted for rational span-power evaluation.
 const POWER_WEIGHT_RATIO_LIMIT: f64 = 64.0;
 
 /// Precomputed binary64 Horner power coefficients for one knot span of a
@@ -3945,8 +3843,6 @@ impl PcurveSpanPower {
         t >= self.low && (t < self.high || (self.last_span && t == self.high))
     }
 
-    /// The work of one [`Self::sample`]: a multiply-add for each term of the
-    /// point and of the tangent on both axes.
     const fn sample_work(&self) -> usize {
         2 * (2 * self.degree - 1)
     }
@@ -4127,8 +4023,6 @@ impl PcurveSpanPower {
     }
 }
 
-/// Unwrap transparent `Trimmed` wrappers around a NURBS pcurve, returning the
-/// inner NURBS and the wrapper depth to enter for recursion-limit parity.
 fn unwrap_nurbs_pcurve(
     geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
 ) -> Option<(&cadmpeg_ir::geometry::pcurve::PcurveNurbs, usize)> {
@@ -4956,10 +4850,8 @@ impl CurveSpanPower {
     }
 }
 
-/// Span-count threshold backed by a lazily populated [`CurveSpanCache::Table`].
 pub(crate) const CURVE_SPAN_CACHE_LIMIT: usize = 64;
 
-/// `Sync` power-basis span cache owned directly by a [`super::curve::CurveChart`].
 #[derive(Debug)]
 pub(crate) enum CurveSpanCache {
     /// Curve degree outside `1..=3` or not an evaluated NURBS curve.
@@ -5306,13 +5198,10 @@ pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
     Ok(Some(speeds))
 }
 
-/// Find the knot span index of `t` inside a curve's knot vector.
 pub(crate) fn curve_knot_span(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
     span(knots, degree, count, t)
 }
 
-/// The nonzero basis values of `degree` at `t` in `span` and their first
-/// derivatives; `false` where one is not finite.
 fn basis(
     knots: &[f64],
     degree: usize,
@@ -5482,7 +5371,6 @@ fn basis_sized<const N: usize>(
     let mut left = [0.0; N];
     let mut right = [0.0; N];
     let mut last_ratios = [0.0; N];
-    // Each entry of the previous degree has one reader. Replace it in place.
     let mut row = [0.0; N];
     row[0] = 1.0;
     for j in 1..=p {
@@ -5692,9 +5580,6 @@ mod tests {
     use crate::context::Eval;
     use crate::test_support::builders::{service_context, Builder};
     use cadmpeg_ir::math::{Point3, Vector3};
-    /// The placed point and partials along and across an isoline at `s` in
-    /// `span`, formed from the basis values at `s` as a sample without a
-    /// power form forms them.
     fn by_basis(isoline: &super::Isoline<'_>, span: usize, s: f64) -> [[f64; 3]; 3] {
         let super::Isoline {
             knots,
@@ -5762,9 +5647,6 @@ mod tests {
             [0.0, 0.0, 1.0, 7.5],
         ])
         .unwrap();
-        // The largest difference relative to the vector, near the origin and
-        // far from it, where the basis evaluation keeps a rounding error of
-        // the distance in its partials.
         let mut largest = [0.0_f64; 2];
         let mut checked = 0;
         for case in 0..3000 {
@@ -5918,8 +5800,6 @@ mod tests {
         }
     }
 
-    /// A rational patch of degree two by three with an interior knot in each
-    /// direction, sampled at its domain ends, its knots and between them.
     #[test]
     fn a_column_matches_the_chart_along_its_isoline() {
         let mut builder = Builder::new();
@@ -6037,7 +5917,6 @@ mod tests {
     #[test]
     fn affine_errors_cover_trimmed_spans_and_signed_flux_in_both_directions() {
         use super::{AffineColumn, ControlKind, Isoline, Point3, Portable};
-        // S(t, u) = (t, u, t u/8 + 3) at u = 0, with a repeated knot.
         let mut controls = super::Controls::new(4);
         let mut across = super::Controls::new(4);
         for t in [0.0, 0.5, 0.5, 1.0] {
@@ -6090,10 +5969,6 @@ mod tests {
         assert!(AffineColumn { isoline: &iso }.area(0.25, 1.0).is_none());
     }
 
-    /// The placed partials of a degree-one affine isoline follow the
-    /// chart's own, and its closed forms of the area density and of a
-    /// polynomial density follow a fine quadrature of them, whether the
-    /// density barely turns along the isoline or turns a lot.
     #[test]
     fn an_affine_isoline_integrates_in_closed_form() {
         for weights_vary in [false, true] {
@@ -6272,8 +6147,6 @@ mod tests {
         }
     }
 
-    /// A parameter past a domain end by roundoff reads at that end; one
-    /// farther out has no value.
     #[test]
     fn a_parameter_past_the_domain_by_roundoff_reads_at_the_end() {
         use super::in_domain;
@@ -6436,7 +6309,6 @@ mod tests {
             }
         }
 
-        // A batch that the slice cannot pay falls back without charging.
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -6596,7 +6468,6 @@ mod tests {
             }
         }
 
-        // 1. Const-degree Cox-de Boor basis_order::<N, P> (P = 1..=5) vs reference basis_sized.
         for (p, n) in [(1_usize, 2_usize), (2, 3), (3, 4), (4, 5), (5, 6)] {
             for periodic in [false, true] {
                 let count = p + 4;
@@ -6662,7 +6533,6 @@ mod tests {
             }
         }
 
-        // 2. Fixed-degree contract_surface_partials_fixed and direct pole-grid Isoline::new.
         let ctx = service_context();
         let pass = PassAllowance::new(1 << 28);
         let slice = pass.face_slice();
@@ -6820,7 +6690,6 @@ mod tests {
                         assert_eq!(via_hint.du.y.to_bits(), generic.du.y.to_bits());
                         assert_eq!(via_hint.dv.z.to_bits(), generic.dv.z.to_bits());
 
-                        // Isoline::new vs dynamic surface.pole(row, j) / surface.weight(row, j) loop.
                         for offset_distance in [None, Some(0.5)] {
                             let iso = Isoline::new(
                                 &eval,
@@ -7053,7 +6922,6 @@ mod tests {
                             "{label} t={t}: rel={err} got={got} want={want}"
                         );
                     }
-                    // The point-only path matches pcurve_uv within the tolerance.
                     let fast_uv = pcurve_fast_eval(&eval, geometry, t, false, &mut cache)
                         .expect("fast uv")
                         .expect("fast uv hit")
@@ -7076,8 +6944,6 @@ mod tests {
         }
         assert!(max_rel <= 1.0e-12, "max_rel={max_rel}");
 
-        // An equal-weight rational pcurve and a translated rational pcurve
-        // fall back cleanly with zero charge.
         let fallback_cases = [
             PcurveGeometry::Nurbs {
                 nurbs: PcurveNurbs::new(
@@ -7137,7 +7003,6 @@ mod tests {
             assert_eq!(eval.work.slice().consumed(), before_fb);
         }
 
-        // High weight ratio (> 64) falls back cleanly with zero charge.
         let high_weight = PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::new(
                 2,
@@ -7171,7 +7036,6 @@ mod tests {
         );
         assert_eq!(eval.work.slice().consumed(), before_hw);
 
-        // Degree > 3 falls back cleanly with zero charge.
         let deg4 = PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::new(
                 4,
@@ -7190,7 +7054,6 @@ mod tests {
             .expect("d4 ok")
             .is_none());
 
-        // A slice that cannot pay one sample runs out.
         let pass_tight = PassAllowance::with_limits(1 << 26, 1, 1 << 20);
         let slice_tight = pass_tight.face_slice();
         let eval_tight = Eval {
@@ -7250,7 +7113,6 @@ mod tests {
             work: &slice,
         };
 
-        // Test CurveSpanPower for polynomial and rational degree-3 curves.
         let poly_curve = NurbsCurve::new(
             3,
             vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0],
@@ -7339,9 +7201,6 @@ mod tests {
             }
         }
 
-        // Translated rational degree-1 3D curve must be rejected by the
-        // reference-scale guard so `nurbs_curve_point_and_tangent_cached`
-        // falls back cleanly to `nurbs_curve_point_and_tangent_fast`.
         let translated_rat_curve = NurbsCurve::new(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -7404,7 +7263,6 @@ mod tests {
             tfp.x
         );
 
-        // Verify CurveSpanPower::sample_speeds_batch is bit-identical to scalar tangent norm.
         for curve in [&poly_curve, &rat_curve] {
             for placement in [Placement::identity(), placed] {
                 let power = CurveSpanPower::of(curve, 3).expect("span 3 power");
@@ -7422,7 +7280,6 @@ mod tests {
                 }
             }
         }
-        // Strictly monotone cubic curve must hit the batched speed path.
         let mono_curve = NurbsCurve::new(
             3,
             vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -7447,7 +7304,6 @@ mod tests {
             assert_eq!(speed.to_bits(), placed.vector(tangent).norm().to_bits());
         }
 
-        // Verify SpanPower::sample_batch::<15> and <7> are bit-identical to scalar sample.
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -7479,8 +7335,6 @@ mod tests {
             assert_eq!(norms_fast[i].to_bits(), ref_norm.to_bits());
         }
 
-        // Verify K ∈ {2, 3, 4, 5, 6, 8} dispatch in sample_span_partials_into
-        // and fused sample_span_orientation_flux match scalar evaluation bit-for-bit.
         let origin = Point3::new(-3.0, 2.0, -5.0);
         let all_xs = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40];
         let mut buf = [super::Partials {
@@ -7518,8 +7372,6 @@ mod tests {
             }
         }
 
-        // A range-restricted isoline contracts and charges fewer poles, and
-        // evaluates bit-identically inside the restricted range.
         let mut multi_builder = Builder::new();
         let multi_rows: Vec<Vec<([f64; 3], f64)>> = (0..7)
             .map(|i| {
@@ -7582,7 +7434,6 @@ mod tests {
                 assert_eq!(got.du.x.to_bits(), want.du.x.to_bits());
                 assert_eq!(got.dv.z.to_bits(), want.dv.z.to_bits());
             }
-            // Outside the restricted range falls back cleanly via chart.partials.
             let outside = sub.partials(&eval, 0.1).unwrap();
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);

@@ -13,9 +13,6 @@ fn at(record: u32, position: Vec2, owner: u32, role: PointRole) -> SketchPoint {
     }
 }
 
-/// A line 1 along x from the origin to (10, 0), a circle 2 about (3, 4), and
-/// an arc 3 from (10, 0) to (0, 10) about the origin. The points 13, 15, and
-/// 18 lie 0.01 mm off their places.
 fn check(run: impl FnOnce(&Geometry<'_>)) {
     let points = [
         at(11, [0.0, 0.0], 1, PointRole::Start),

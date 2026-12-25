@@ -22,7 +22,6 @@ fn utf16(out: &mut Vec<u8>, text: &str) {
     out.extend(units.into_iter().flat_map(u16::to_le_bytes));
 }
 
-/// A reference with a context token to a record of type `guid`.
 fn context_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(1);
     out.extend_from_slice(&u64::from(target).to_le_bytes());
@@ -33,7 +32,6 @@ fn context_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(0);
 }
 
-/// A reference to a record of type `guid` in a linked document.
 fn linked_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(1);
     out.extend_from_slice(&u64::from(target).to_le_bytes());
@@ -46,7 +44,6 @@ fn linked_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(0);
 }
 
-/// One freedom entry with its slot count.
 fn entry(out: &mut Vec<u8>, expression: &str, maximum: f64, word: u32, code: u32, value: f64) {
     out.extend_from_slice(&1u32.to_le_bytes());
     out.push(0);
@@ -61,9 +58,6 @@ fn entry(out: &mut Vec<u8>, expression: &str, maximum: f64, word: u32, code: u32
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-/// A motion record whose parents are an occurrence, named by a reference with
-/// a context token, and the joint; then a property whose value is a
-/// reference, two child references, and the slots that `slots` writes.
 fn record(version: u32, slots: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut out = Vec::new();
     ascii(&mut out, "300");
@@ -110,8 +104,6 @@ fn read(bytes: &[u8], version: u32) -> Option<RegisteredMotion> {
     )
 }
 
-/// A rotation about z limited to one radian and a slide along x driven to
-/// `6 mm`.
 fn limited_and_driven(out: &mut Vec<u8>) {
     out.extend_from_slice(&[0; 8]);
     entry(out, "", 1.0, 3, 2, 0.0);
@@ -162,7 +154,6 @@ fn a_truncated_slot_run_is_no_motion_record() {
     assert!(read(&bytes[..bytes.len() - 7], 3).is_none());
 }
 
-/// The bytes after the slots: suppression, the u32 ordinal, light bulb.
 fn state(bytes: &mut [u8], suppressed: u8, ordinal: u32, light_bulb: u8) {
     let at = bytes.len() - 6;
     bytes[at] = suppressed;
@@ -206,8 +197,6 @@ fn a_version_two_record_stores_its_state_before_the_slots() {
         let slots_len = run.len();
         for (light_bulb, suppressed) in [(1, 0), (0, 0), (1, 1), (0, 1)] {
             let mut bytes = record(2, slots);
-            // Six bytes of the fixture follow the slots, and four zero bytes
-            // stand between the state and the slots.
             let at = bytes.len() - 6 - slots_len - 6;
             bytes[at] = light_bulb;
             bytes[at + 1] = suppressed;
@@ -273,9 +262,6 @@ fn a_locked_joint_keeps_its_freedoms() {
     );
 }
 
-/// A record without parents: one rotation, and the base level that names
-/// `joint` after `occurrences` occurrences. The base level of version 3 has as
-/// many u32 values.
 fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
     let mut out = Vec::new();
     ascii(&mut out, "300");
@@ -283,8 +269,6 @@ fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
     ascii(&mut out, "");
     out.push(1);
     out.extend_from_slice(&0u32.to_le_bytes());
-    // No property, the ordinal of version 2, no child, and the bytes before
-    // the slots.
     out.extend_from_slice(if version == 2 { &[0; 15] } else { &[0; 9] });
     out.extend_from_slice(&[0; 8]);
     entry(&mut out, "", std::f64::consts::PI, 3, 2, 0.0);
@@ -302,7 +286,6 @@ fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
         for _ in 0..occurrences {
             out.extend_from_slice(&1u32.to_le_bytes());
         }
-        // A reference to record 2 of segment 1.
         out.push(1);
         out.extend_from_slice(&2u64.to_le_bytes());
         out.extend_from_slice(&[0, 1]);
@@ -327,7 +310,6 @@ fn a_record_without_parents_takes_the_joint_of_its_base_level() {
         assert!(!state.light_bulb.value);
         assert!(!state.locked.expect("a lock byte").value);
     }
-    // A parent that is a joint is the joint.
     let parented = read(&record(3, limited_and_driven), 3).unwrap();
     assert!(!parented.unparented && !parented.external);
 }
@@ -335,10 +317,8 @@ fn a_record_without_parents_takes_the_joint_of_its_base_level() {
 #[test]
 fn a_version_3_base_level_can_have_the_members_of_version_2() {
     let short = unparented(2, 1, JOINT);
-    // The count, three references, and two zero bytes.
     let base = short.len() - 4 - 3 * 11 - 2;
     let whole = unparented(3, 1, JOINT);
-    // Version 3 adds the kind, a count with one value, and a reference.
     let state_end = whole.len() - 4 - 3 * 11 - 2 - 1 - 4 - 4 - 15;
     let mut bytes = whole[..state_end].to_vec();
     bytes.extend_from_slice(&short[base..]);
@@ -349,8 +329,6 @@ fn a_version_3_base_level_can_have_the_members_of_version_2() {
     assert!(state.suppressed.value && !state.light_bulb.value);
 }
 
-/// A parent or the base level can name a joint of another document. Its record
-/// index names no joint of this one.
 #[test]
 fn a_joint_of_another_document_is_no_joint_of_the_record() {
     type Write = fn(&mut Vec<u8>, u32, &str);
@@ -359,15 +337,12 @@ fn a_joint_of_another_document_is_no_joint_of_the_record() {
         for (guid, external) in [(JOINT_TYPE_GUID, true), (OCCURRENCE_TYPE_GUID, false)] {
             let mut named = Vec::new();
             write(&mut named, JOINT, guid);
-            // The joint reference of the base level is before two zero bytes.
             let mut bytes = unparented(2, 0, JOINT);
             let at = bytes.len() - 2 - 11;
             bytes.splice(at..at + 11, named.iter().copied());
             let motion = read(&bytes, 2).expect("a motion record");
             assert!(motion.unparented);
             assert_eq!((motion.joint, motion.external), (None, external));
-            // The parent count follows the tag, the index, the name, and the
-            // presence byte.
             let mut bytes = unparented(2, 0, JOINT);
             let count = 7 + 8 + 4 + 1;
             bytes[count] = 1;
@@ -395,8 +370,6 @@ fn a_base_level_that_does_not_name_a_joint_gives_none() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(joint(&longer), None);
-    // The base level is 48 bytes after the state; its fifth byte is the
-    // kind, `2` or `3`.
     let mut other = bytes;
     let at = other.len() - 48 + 4;
     assert_eq!(other[at], 3);

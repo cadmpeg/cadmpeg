@@ -489,8 +489,6 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
         [ir.geometry.edges[2].id.clone()]
     );
 
-    // The curve recovered for edge 1 is no record of the document, so the
-    // report does not name it.
     let plan = StepCodec::default()
         .plan(EncodeInput::new(&ir, None))
         .unwrap();

@@ -7,7 +7,6 @@ use cadmpeg_core::CodecError;
 use crate::decode::{self, Scan};
 use crate::parasolid::StreamKind;
 
-/// Classify a scan and build its inspection and decode notes.
 pub(super) fn summarize(
     scan: &Scan,
 ) -> Result<(crate::dialect::LayerClassification, Vec<String>), CodecError> {

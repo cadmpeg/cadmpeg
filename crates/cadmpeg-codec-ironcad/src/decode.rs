@@ -145,8 +145,6 @@ pub(crate) fn decode(
     Ok(decoded)
 }
 
-/// States the scene preview, then the document properties, after every other
-/// part of the scene, so that they take only the budget the scene leaves.
 fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
@@ -159,8 +157,6 @@ fn optional_last(
     document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
 }
 
-/// The part and assembly records, the scene units, and the assemblies of the
-/// `Brep Data` tree.
 #[derive(Default)]
 struct Scene {
     records: Option<Vec<SceneRecord>>,
@@ -175,9 +171,6 @@ struct Scene {
     objects: Option<Vec<SceneObject>>,
 }
 
-/// The decoded ACIS graph, the decoded Parasolid bodies, the kernel records
-/// retained beside them, and the parts given up, among them the ACIS records
-/// the graph leaves out.
 #[derive(Default)]
 struct Bodies<'a> {
     brep: Option<AsmBrep>,
@@ -191,7 +184,6 @@ struct Bodies<'a> {
     pending: Vec<(KernelRecord<'a>, usize, PendingBody)>,
 }
 
-/// One decoded part result before its identities settle.
 enum PendingBody {
     /// An ACIS graph, and whether its kernel record is also retained whole.
     Acis {
@@ -201,8 +193,6 @@ enum PendingBody {
     Parasolid(Box<TransmitGeometry>),
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(face) => {
@@ -225,11 +215,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
-        // One loss counts the retained records, and the record of an untyped
-        // surface construction is one of them.
         AsmLoss::RecordRetained(_) | AsmLoss::SurfaceCacheUntyped { .. } => return None,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
@@ -239,8 +225,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     Some(code.note(loss.to_string()))
 }
 
-/// Moves the decoded ACIS graph, the decoded Parasolid bodies, and the
-/// retained kernel records into the document.
 fn transfer(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -376,7 +360,6 @@ fn transfer(
     })
 }
 
-/// Charges the bytes of stream `name` after the last block of its frame.
 fn trailing_loss(name: &str, trailing: usize, losses: &mut Vec<LossNote>) {
     if trailing > 0 {
         losses.push(IronCadLossCode::FrameTrailingBytes.note(format!(
@@ -385,8 +368,6 @@ fn trailing_loss(name: &str, trailing: usize, losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Adds a dialect layer for every kernel record and decodes the body of each
-/// part result record.
 fn classify<'a>(
     ctx: &DecodeContext<'_>,
     records: &[KernelRecord<'a>],
@@ -476,7 +457,6 @@ fn classify<'a>(
     Ok(bodies)
 }
 
-/// Decodes the ACIS body of a result record, or retains a feature record.
 fn acis_body<'a>(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'a>,
@@ -536,7 +516,6 @@ fn acis_body<'a>(
     Ok(())
 }
 
-/// Decodes the Parasolid body of a result record, or retains a feature record.
 fn parasolid_body<'a>(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'a>,
@@ -564,9 +543,6 @@ fn parasolid_body<'a>(
     Ok(())
 }
 
-/// Moves the decoded part results into `bodies`, each under its record's
-/// namespace when more than one part result decoded, and gives up each ACIS
-/// record a graph leaves out as a part of its kernel record.
 fn settle(
     ctx: &DecodeContext<'_>,
     bodies: &mut Bodies<'_>,
@@ -650,7 +626,6 @@ fn settle(
     Ok(())
 }
 
-/// The kernel record at `ordinal` of `Brep Data`, as a part to give up.
 fn kernel_part<'r>(record: &'r KernelRecord<'_>, ordinal: usize) -> Part<'r> {
     Part::at(
         "ironcad",
@@ -664,7 +639,6 @@ fn kernel_part<'r>(record: &'r KernelRecord<'_>, ordinal: usize) -> Part<'r> {
     )
 }
 
-/// The loss of a kernel record read as a feature shape.
 fn feature_shape(carrier: &str) -> LossNote {
     IronCadLossCode::FeatureShapeRetained.note(format!(
         "{carrier}: the record lies in the node before a part result record and is read as a \
@@ -672,8 +646,6 @@ fn feature_shape(carrier: &str) -> LossNote {
     ))
 }
 
-/// Charges each record that holds a property the reader does not read, and
-/// each part or assembly record of an unrecognized version.
 fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
     for record in records.iter().filter(|record| record.version_unrecognized) {
         losses.push(
@@ -695,9 +667,6 @@ fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Names the one body of a part by the `PartName` of the body property set
-/// that its record holds, and charges every other property of a set that a
-/// record holds before its matrix.
 fn embedded_set(
     ir: &mut CadIr,
     body_positions: &std::collections::HashMap<BodyId, usize>,
@@ -736,7 +705,6 @@ fn embedded_set(
     }
 }
 
-/// Charges each record whose matrix a search found.
 fn matrix_losses(scene: &[SceneRecord], losses: &mut Vec<LossNote>) {
     for record in scene.iter().filter(|record| record.matrix_searched) {
         losses.push(IronCadLossCode::PlacementMatrixSearched.note(format!(
@@ -747,9 +715,6 @@ fn matrix_losses(scene: &[SceneRecord], losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Binds each part record to the part result record of the same rank and
-/// each assembly record to the assembly node of the same rank, or returns
-/// `None` when the part counts differ.
 fn rank_binding(
     scene: &[SceneRecord],
     results: usize,
@@ -814,8 +779,6 @@ fn rank_binding(
     Some(places)
 }
 
-/// Binds the records to the `Shape Contents` objects and charges each record
-/// that binds nothing.
 fn identity_binding(
     scene: &[SceneRecord],
     objects: &[SceneObject],
@@ -875,12 +838,6 @@ fn identity_binding(
     places
 }
 
-/// Places each record by its matrix: a part record as an occurrence of the
-/// definition of its body, and an assembly record as an occurrence of the
-/// definition of its assembly node. Records that place one body or one
-/// assembly node share one definition, named and described by the first of
-/// them that is not a copy record. Returns the occurrences that the root
-/// definition places.
 fn place(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1012,8 +969,6 @@ fn place(
     Ok(placed)
 }
 
-/// The part definition of the body of result record `result`, named and
-/// described by `record`.
 fn part_definition(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1041,12 +996,8 @@ fn part_definition(
     Ok(definition_id)
 }
 
-/// Kilograms per cubic metre to kilograms per cubic millimetre.
 const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
-/// States the properties of `part`: its name, part number, description, and
-/// title on `definition`, and every other one, except the mass and the density
-/// that [`mass_properties`] states, as an attribute of `definition`.
 fn part_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1094,7 +1045,6 @@ fn part_properties(
     Ok(())
 }
 
-/// The mass record of a part whose record states a mass or a density.
 fn mass_properties(
     part: &SceneRecord,
     definition: &ProductDefinitionId,
@@ -1127,7 +1077,6 @@ fn mass_properties(
     })
 }
 
-/// Charges the notes of `scene` and returns its unit system.
 fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
     for note in scene.unrecognized {
         losses.push(IronCadLossCode::UnitsUnrecognized.note(format!("`{DOCUMENT_DATA}`: {note}")));
@@ -1138,7 +1087,6 @@ fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<U
     scene.units
 }
 
-/// Retains the kernel bytes of `record` as a native record.
 fn retain(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'_>,
@@ -1160,7 +1108,6 @@ fn retain(
     Ok(())
 }
 
-/// Charges every scene stream other than `Brep Data` that holds bytes.
 fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
     for entry in snapshot.entries() {
         let CompoundEntry::Stream(stream) = entry else {

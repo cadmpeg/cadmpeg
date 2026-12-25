@@ -54,26 +54,18 @@ use crate::mesh_brep::{
     add_mesh_body, MeshBrepError, MeshBrepOptions, MeshInput, MAX_POSITIONS, MAX_TRIANGLES,
 };
 
-/// Operation name for the retained mesh bytes.
 const RETAIN_MESH: &str = "edrawings_mesh";
-/// Operation name for the retained entities.
 const ADMIT_ENTITIES: &str = "edrawings_entity";
-/// Bytes one retained position takes.
 const POSITION_BYTES: u64 = 24;
-/// Bytes one retained normal takes.
 const NORMAL_BYTES: u64 = 24;
-/// Bytes one retained triangle takes.
 const TRIANGLE_BYTES: u64 = 12;
-/// Most shell failures a loss message lists.
 // resource-cap: MAX_LISTED = N
 const MAX_LISTED: usize = 5;
 
-/// A body that was built.
 struct Built {
     id: BodyId,
 }
 
-/// Totals over all bodies, for the loss notes.
 #[derive(Default)]
 struct Totals {
     bodies: usize,
@@ -91,9 +83,6 @@ struct Totals {
     reversed_components: usize,
 }
 
-/// The note for dropped degenerate triangles, deduplicated double-sided
-/// back-side triangles, and collapsed digon faces; each clause is present only
-/// when its count is not zero.
 fn dropped_message(totals: &Totals) -> Option<String> {
     let mut clauses = Vec::new();
     if totals.dropped > 0 {
@@ -117,12 +106,6 @@ fn dropped_message(totals: &Totals) -> Option<String> {
     (!clauses.is_empty()).then(|| clauses.join("; "))
 }
 
-/// The display name of tree node `index` and the text slot id it came from,
-/// when taken from `refname` or `name`.
-///
-/// Precedence: `refname` text slot, `name` text slot, UTF-8 `UserIndexData`
-/// `name`, `name=` option, `refname=` option, leaf of `mbd_comp_name=`,
-/// `display name=` option, then segment name.
 fn display_name_with_slot(
     tree: &SegmentTree<'_>,
     structure: &Structure,
@@ -156,7 +139,6 @@ fn display_name(tree: &SegmentTree<'_>, structure: &Structure, index: usize) -> 
     display_name_with_slot(tree, structure, index).0
 }
 
-/// Normalizes a display-state component path to the portion after `/includes/`.
 fn normalize_component_path(raw: &str) -> &str {
     let trimmed = raw.trim().trim_matches('/');
     trimmed
@@ -164,7 +146,6 @@ fn normalize_component_path(raw: &str) -> &str {
         .map_or(trimmed, |(_, tail)| tail.trim_matches('/'))
 }
 
-/// Result of matching a display-state component path against active-config nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NodeMatch {
     Unique(usize),
@@ -172,8 +153,6 @@ pub(super) enum NodeMatch {
     None,
 }
 
-/// Lookup table mapping display-state component paths to active-config nodes
-/// without collapsing duplicate segment names across sub-assemblies.
 pub(super) struct NodeMatcher<'a> {
     by_child: HashMap<(Option<usize>, &'a str), Option<usize>>,
     unique_segment: HashMap<&'a str, Option<usize>>,
@@ -235,7 +214,6 @@ impl<'a> NodeMatcher<'a> {
     }
 }
 
-/// First active display-state listing per node.
 fn listings<'a>(structure: &'a Structure, matcher: &NodeMatcher<'_>) -> Vec<Option<&'a Component>> {
     let mut out = vec![None; structure.nodes.len()];
     let Some(current_idx) = structure.current_state_idx else {
@@ -256,9 +234,6 @@ fn listings<'a>(structure: &'a Structure, matcher: &NodeMatcher<'_>) -> Vec<Opti
     out
 }
 
-/// Visibility of tree node `index` in the active display state, and whether
-/// the value comes from an inference (`defaultvisibility=off` or a listed
-/// ancestor, or a listing contested by an ancestor with the opposite value).
 fn visibility(
     structure: &Structure,
     listed: &[Option<&Component>],
@@ -291,7 +266,6 @@ fn visibility(
     }
 }
 
-/// The listing of the nearest listed node from `cursor` up to the root.
 fn ancestor_listing<'s>(
     structure: &'s Structure,
     listed: &[Option<&'s Component>],
@@ -306,8 +280,6 @@ fn ancestor_listing<'s>(
     None
 }
 
-/// The occurrence transform of a stream matrix: the column-vector form, in
-/// millimetres. `None` when a value is not finite.
 fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
     let Some(matrix) = matrix else {
         return Some(Transform::identity());
@@ -330,8 +302,6 @@ fn lead(items: &[String]) -> String {
     }
 }
 
-/// The body set of every instance: the library bodies that its includes name,
-/// in order of first mention, and the instances that name none.
 struct BodySets {
     /// Distinct body sets in order of first use.
     sets: Vec<Vec<usize>>,
@@ -389,14 +359,12 @@ fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
     result
 }
 
-/// Optional appearance attachments for the body's single display [`Tessellation`].
 struct MeshExtras {
     tri_colours: Option<Vec<Color>>,
     uvs: Option<Vec<FinitePoint2>>,
     tri_textures: Vec<Option<AssetId>>,
 }
 
-/// Drops recorded while assembling display [`Tessellation`] records.
 #[derive(Default)]
 struct TessellationDrops {
     mesh: usize,
@@ -406,7 +374,6 @@ struct TessellationDrops {
     tex_assignments: usize,
 }
 
-/// Owned, finite display-mesh buffers ready to hand to `Tessellation`.
 struct CompactedMesh {
     positions: Vec<FinitePoint3>,
     triangles: Vec<[u32; 3]>,
@@ -414,8 +381,6 @@ struct CompactedMesh {
     uvs: Option<Vec<FinitePoint2>>,
 }
 
-/// Compacts `mesh` vertices (and aligned normals / UVs) to vertices referenced
-/// by `triangles` when any stored vertex or normal is non-finite.
 fn compact_if_nonfinite(
     mesh: &MeshData,
     mut uvs: Option<Vec<FinitePoint2>>,
@@ -512,11 +477,6 @@ fn compact_if_nonfinite(
     })
 }
 
-/// Builds the single display [`Tessellation`] for `body`, preserving stored
-/// vertex normals (`ShadedList`) when every referenced vertex supplies usable
-/// normals and omitting shading normals (`List`) otherwise. Attaches optional
-/// colours, UVs, and texture assignments independently so a bad extra never
-/// drops the display mesh.
 fn build_tessellation(
     scope: &str,
     body: &BodyId,
@@ -616,7 +576,6 @@ fn build_tessellation(
     }
     Some(tessellation)
 }
-/// The id of the body built under `scope`.
 fn body_id(scope: &str) -> BodyId {
     BodyId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "body"),
@@ -624,7 +583,6 @@ fn body_id(scope: &str) -> BodyId {
     )
 }
 
-/// Emits configuration and unit losses that apply to both parts and assemblies.
 fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
     if structure.units_assumed {
         losses.push(EdrawingsLossCode::StructureUnitsAssumed.note(
@@ -686,9 +644,6 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Emits the [`DesignScope`], all [`DesignConfiguration`] records, and (for
-/// assemblies) one [`ArrangementKind::Display`] per saved display state of the
-/// active configuration.
 fn emit_design(
     structure: &Structure,
     root_def_id: &ProductDefinitionId,
@@ -823,9 +778,6 @@ fn emit_design(
         }
     }
 
-    // Attach active display arrangements to the active configuration when one
-    // exists so they are never forced into inactive configurations in the same
-    // scope.
     let scope_active_arrangements = if let Some(active_id) = active_config_id.as_ref() {
         if let Some(config) = ir
             .design
@@ -908,16 +860,12 @@ fn emit_design(
     Ok(())
 }
 
-/// Inputs to [`emit`].
 pub(super) struct EmitInputs<'a, 't> {
     pub(super) tree: &'t SegmentTree<'a>,
     pub(super) structure: &'t Structure,
     pub(super) materials_xml: Option<View<'a>>,
 }
 
-/// Emits `structure` into `ir`, and gives up into `given_up` the object
-/// records and the tree nodes it does not transfer. Returns whether any body
-/// or drawing was built.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     inputs: &EmitInputs<'_, '_>,
@@ -944,8 +892,6 @@ pub(super) fn emit(
     let single = instances.len() == 1 && structure.nodes.len() == 1;
     let sets = body_sets(structure, &instances);
 
-    // The library bodies in order of first use, each built for the first set
-    // that lists it; every later set that lists it gets a copy of its own.
     let mut order: Vec<usize> = Vec::new();
     let mut position: HashMap<usize, usize> = HashMap::new();
     let mut builds: Vec<(usize, String)> = Vec::new();
@@ -979,7 +925,6 @@ pub(super) fn emit(
         .then(|| sets.of_instance.keys().next().copied())
         .flatten();
 
-    // Bodies.
     let matcher = NodeMatcher::new(structure);
     let mut appearance =
         AppearanceContext::new(ctx, tree, structure, &matcher, materials_xml, ir, losses)?;
@@ -1393,7 +1338,6 @@ pub(super) fn emit(
     }
     structure_losses(structure, losses);
 
-    // Definitions: one part per body set with at least one built body.
     let mut part_definition: HashMap<usize, usize> = HashMap::new();
     let mut root_def_id: Option<ProductDefinitionId> = None;
     for (set_index, set) in sets.sets.iter().enumerate() {
@@ -1469,7 +1413,6 @@ pub(super) fn emit(
         return finish(ctx, ir, &mut admitted);
     }
 
-    // The assembly root and sub-assemblies.
     let root_definition = ir.model.product_definitions.len();
     let root_id = crate::ids::definition(root_definition);
     let document = structure
@@ -1925,7 +1868,6 @@ mod tests {
         s.include("/include library/shared/body0");
         s.close().close();
         s.close();
-        // Top-level unique node sharing the leaf name "assempart0".
         s.open("assempart0").open("part");
         s.include("/include library/shared/body0");
         s.close().close();

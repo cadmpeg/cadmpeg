@@ -69,8 +69,6 @@ fn placeholder(kind: &str) -> SketchGeometry {
     SketchGeometry::native(cadmpeg_core::text::NonBlankString::new(kind).unwrap())
 }
 
-/// The entities and held marker geometry `project_marker_backed_sketches` emits
-/// for `markers` of one sketch feature whose lane holds `payload`.
 fn projected_entities(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
@@ -79,9 +77,6 @@ fn projected_entities(
     (entities, held)
 }
 
-/// The sketches, entities and held marker geometry
-/// `project_marker_backed_sketches` emits for `markers` of one sketch feature
-/// whose lane holds `payload`.
 fn projection(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
@@ -89,7 +84,6 @@ fn projection(
     charged_projection(markers, payload, &mut Vec::new())
 }
 
-/// [`projection`] with the losses the projection charges into `losses`.
 fn charged_projection(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
@@ -98,7 +92,6 @@ fn charged_projection(
     lanes_projection(&[test_lane("lane", markers, payload)], losses)
 }
 
-/// A lane `id` that holds `payload` and `markers`.
 fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
         native_payload: payload.into(),
@@ -107,8 +100,6 @@ fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> Fea
     }
 }
 
-/// What `project_marker_backed_sketches` emits for one sketch feature over
-/// `lanes`, with its losses into `losses`.
 fn lanes_projection(
     lanes: &[FeatureInputLane],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -273,8 +264,6 @@ fn each_placeholder_takes_its_marker_role_and_resolved_geometry_is_untouched() {
     assert!(losses[2].message.contains("marker-degenerate coincide"));
 }
 
-/// A geometry-locus arc record with its center, start and end stored inline
-/// (the direct-center layout), coordinates in metres.
 pub(super) fn inline_arc_record(center: [f64; 2], start: [f64; 2], end: [f64; 2]) -> Vec<u8> {
     let prefix = super::super::LEGACY_EXTENDED_SKETCH_MARKER;
     let mut payload = marker_payload(prefix, 138 + prefix.len());
@@ -320,8 +309,6 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
         "the record reaches the inline-arc reader"
     );
 
-    // The end lies 1e-12 mm from the start: distinct when read, one point at
-    // the sketch quantum, so center and endpoints define no minor arc.
     let (entities, held) = projected_entities(
         markers(),
         inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
@@ -338,17 +325,11 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert_eq!(held_arc.native_ref.as_deref(), Some("arc"));
     let id = held_arc.id().clone();
 
-    // The sketch's curve lists hold no curve at the handle's slot, so the
-    // handle states no curve of the sketch and its entity leaves with the
-    // helpers.
     assert_eq!(
         held.unresolved_reasons.get("arc").copied(),
         Some(CURVE_RECORD_NOT_LISTED)
     );
 
-    // A slot whose record is listed and whose points define no minor arc: the
-    // handle keeps its marker role and charges. The verdict is an input of
-    // `finalize_unread_marker_entities`.
     let (mut entities, mut held) = projected_entities(
         markers(),
         inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
@@ -373,8 +354,6 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert!(losses[0].message.contains(id.as_str()));
 }
 
-/// A placeholder that takes held `sgSketch` record geometry charges the
-/// losses held with it.
 #[test]
 fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
     let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
@@ -413,7 +392,6 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
     );
 }
 
-/// The held record geometry `geometry` with no centre and no note.
 fn held_line(
     geometry: SketchGeometry,
     construction: bool,
@@ -432,9 +410,6 @@ fn held_line(
     )
 }
 
-/// A placeholder whose marker has held `sgSketch` record geometry in its
-/// sketch takes that geometry and the record's construction mark and charges
-/// no loss; the same marker in another sketch keeps its role and its loss.
 #[test]
 fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
     let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
@@ -462,8 +437,6 @@ fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
     assert_eq!(losses.len(), 1);
 }
 
-/// A placeholder that takes the held geometry of a curve record of state `0`
-/// is handed on as a curve outside its sketch's profile.
 #[test]
 fn a_placeholder_with_held_state_zero_record_geometry_is_outside_the_profile() {
     let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
@@ -486,16 +459,10 @@ fn a_placeholder_with_held_state_zero_record_geometry_is_outside_the_profile() {
     );
 }
 
-/// Agreement, in sketch millimetres, of an arc with its point records.
 const EPS_TEST_MM: f64 = 1.0e-9;
 
-/// The point record coordinates, in metres, of [`sensed_arc_sketch`].
 const SENSED_ARC_POINTS: [[f64; 2]; 3] = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
 
-/// A lane payload holding one `sgSketch` object: the point records of
-/// [`SENSED_ARC_POINTS`] and a counterclockwise arc record from point 1 to
-/// point 2 about point 0. Returns the payload, the point record offsets and
-/// the arc record offset.
 fn sensed_arc_sketch() -> (Vec<u8>, [u64; 3], u64) {
     let offset = |payload: &Vec<u8>| u64::try_from(payload.len()).unwrap();
     let mut payload = vec![0; 7];
@@ -531,9 +498,6 @@ fn sensed_arc_sketch() -> (Vec<u8>, [u64; 3], u64) {
     (payload, points, arc)
 }
 
-/// The entities and losses of [`sensed_arc_sketch`] with point markers `p0`,
-/// `p1` and `p2` on its point records and a line-or-circle marker `curve` on
-/// its arc record, linked to the two named point markers.
 fn sensed_arc_projection(
     endpoints: [&str; 2],
     selector: u16,
@@ -585,9 +549,6 @@ fn marker_entity<'a>(entities: &'a [SketchEntity], marker: &str) -> &'a SketchEn
         .unwrap_or_else(|| panic!("marker {marker} is projected"))
 }
 
-/// A curve marker whose `sgSketch` record is an arc takes that arc, between
-/// the point records at the record's positions, whatever endpoints its marker
-/// links name.
 #[test]
 fn a_curve_marker_takes_the_arc_of_its_record() {
     for links in [["p1", "p2"], ["p0", "p1"]] {
@@ -620,13 +581,6 @@ fn a_curve_marker_takes_the_arc_of_its_record_with_links(links: [&str; 2]) {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
-/// A 460 x 60 mm box whose point records are listed corner by corner and
-/// whose curve records join them edge by edge, with a construction diagonal
-/// (selector `12`). Two point markers carry the curve code `1` at +17, one
-/// curve marker the point code `0`: the record, not the marker code, decides.
-/// No marker stands on the last edge's record; it is read all the same. The
-/// four edges form one closed chain through the corner markers, and the
-/// diagonal is construction.
 #[test]
 fn a_framed_box_projects_the_rectangle_of_its_records() {
     let corners = [[0.0, 0.0], [0.46, 0.06], [0.0, 0.06], [0.46, 0.0]];
@@ -712,10 +666,6 @@ fn a_framed_box_projects_the_rectangle_of_its_records() {
     assert!(marker_entity(&entities, "edge4").construction);
 }
 
-/// A line that a later reading gives a marker whose curve record states
-/// another form charges one loss naming the entity and the form; a line whose
-/// marker has no such record, or that an earlier finalize pass charged,
-/// charges none.
 #[test]
 fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
@@ -741,10 +691,8 @@ fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     assert!(loss.message.contains("does not compare the record"));
 }
 
-/// The corners, in metres, of a 10 mm square.
 const SQUARE: [[f64; 2]; 4] = [[0.0, 0.0], [0.01, 0.0], [0.01, 0.01], [0.0, 0.01]];
 
-/// Point markers `corner0` to `corner3` on the point records at `points`.
 fn corner_markers(points: &[u64]) -> Vec<SketchInputEntity> {
     points
         .iter()
@@ -762,7 +710,6 @@ fn corner_markers(points: &[u64]) -> Vec<SketchInputEntity> {
         .collect()
 }
 
-/// The entity read from the unmarked curve record at `offset`.
 fn record_entity(entities: &[SketchEntity], offset: u64) -> &SketchEntity {
     entities
         .iter()
@@ -770,9 +717,6 @@ fn record_entity(entities: &[SketchEntity], offset: u64) -> &SketchEntity {
         .unwrap_or_else(|| panic!("the record at {offset} is read"))
 }
 
-/// A square of profile lines (state `1`) and a diagonal of state `0` with
-/// the profile selector `4`: the diagonal is read as a line of the sketch,
-/// not construction, and the profile is the square alone.
 #[test]
 fn a_line_of_state_zero_is_read_and_joins_no_profile() {
     let (payload, points, lines) = framed_line_sketch_with_states(
@@ -813,10 +757,6 @@ fn a_line_of_state_zero_is_read_and_joins_no_profile() {
     assert_eq!(members, sides);
 }
 
-/// A packed selector-5 line inside a closed profile is not a loop member.
-/// `state_at_52` is the u32 at marker +52. Where the projection emits the
-/// line, a solid extrude leaves it out and charges
-/// `design.sketch-helper-left-out`.
 fn assert_packed_selector_five_line_is_absent(state_at_52: u32) {
     let (mut payload, points, lines) =
         framed_line_sketch(&SQUARE, &[(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]);
@@ -878,23 +818,16 @@ fn assert_packed_selector_five_line_is_absent(state_at_52: u32) {
     assert_eq!(note.code, SldprtLossCode::DesignSketchHelperLeftOut.kind());
 }
 
-/// Selector-5 with u32 `0` at marker +52 stays out of the closed profile.
 #[test]
 fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
     assert_packed_selector_five_line_is_absent(0);
 }
 
-/// The same selector-5 helper with u32 `1` at marker +52 is still not a
-/// profile member. A solid extrude leaves it out and charges
-/// `design.sketch-helper-left-out`.
 #[test]
 fn a_packed_selector_five_line_of_profile_state_is_absent_from_a_closed_extrude() {
     assert_packed_selector_five_line_is_absent(1);
 }
 
-/// A marker that the marker layouts skip, here one whose u32 at +17 holds a
-/// relation code, is admitted when its record is a curve record that reads,
-/// and takes the record's line.
 #[test]
 fn a_skipped_marker_whose_curve_record_reads_takes_the_record_line() {
     let (payload, points, lines) =
@@ -918,10 +851,6 @@ fn a_skipped_marker_whose_curve_record_reads_takes_the_record_line() {
     assert_eq!(side.endpoint_refs, ["corner1", "corner2"]);
 }
 
-/// A marker that the marker layouts skip, admitted because its record reads,
-/// whose record then gives no entity in the sketch, here a point record
-/// beyond the integer grid of the sketch's marker transform, gives no entity
-/// and charges one loss naming the sketch and the marker.
 #[test]
 fn a_skipped_marker_whose_record_then_gives_no_entity_is_named() {
     let mut corners = SQUARE.to_vec();
@@ -1146,9 +1075,6 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
     crate::design_v11::tests::assert_no_design_findings(&ir);
 }
 
-/// A sketch feature that no sketch binds reads its eight open drawn lines
-/// and their points. The feature bound to a profile-stream sketch is
-/// `stream_reading_tests::an_open_drawn_line_is_retained_beside_a_bound_stream_profile`.
 #[test]
 fn an_unbound_sketch_feature_reads_eight_open_drawn_lines() {
     let points = (0..9)
@@ -1223,8 +1149,6 @@ fn a_text_origin_keeps_the_sketch_and_its_local_point_without_placement() {
     assert_eq!(*position, Point2::new(1.0, 2.0));
 }
 
-/// The quadratic spline from (0, 0) to (20, 0) mm whose middle control
-/// point is (10, 20) mm.
 fn spline_geometry() -> SketchGeometry {
     let points = [[0.0, 0.0], [10.0, 20.0], [20.0, 0.0]]
         .map(|[u, v]| Point2::new(u, v))
@@ -1248,8 +1172,6 @@ fn line_geometry(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
     .unwrap()
 }
 
-/// The first and last control points of a clamped curve, or the ends of a
-/// line.
 fn ends_of(geometry: &SketchGeometry) -> [Point2; 2] {
     match geometry.definition() {
         SketchGeometryDefinition::Line { start, end } => [start.get(), end.get()],
@@ -1323,11 +1245,6 @@ fn a_spline_record_that_reads_replaces_the_line_between_its_ends() {
     assert!(losses[0].message.contains("marker-apart"));
 }
 
-/// The marker pass reads a marker on a spline record that reads as the
-/// spline, and holds for that marker the spline with its ends in the
-/// marker sketch's millimetres and its end records in the lane's marker-id
-/// scheme. Finalize then gives that spline to a line that a later reading
-/// leaves on the marker between those ends.
 #[test]
 fn the_marker_pass_holds_the_spline_of_a_spline_marker() {
     let (payload, points, spline) = framed_spline_sketch();
@@ -1485,10 +1402,6 @@ fn a_sketch_without_entity_markers_keeps_the_curve_its_record_reads() {
         .all(|loss| loss.code != SldprtLossCode::SketchCurveRecordUnread.kind()));
 }
 
-/// Projects the spline records lane `lane-a`, which holds `record_markers` and
-/// names the feature, beside the lane `lane-b` whose markers read a framed
-/// line. Asserts that no sketch comes from `lane-a` and that `lane-b` gives the
-/// line.
 #[track_caller]
 fn assert_records_lane_binds_no_sketch(record_markers: Vec<SketchInputEntity>) {
     let (spline_payload, _, _) = framed_spline_sketch();
@@ -1534,17 +1447,11 @@ fn assert_records_lane_binds_no_sketch(record_markers: Vec<SketchInputEntity>) {
     }));
 }
 
-/// The guard of a feature object whose markers give no entity: where the
-/// feature's markers stand in another lane, the lane without them binds the
-/// feature to no sketch of records alone, and the lane with them reads its
-/// markers.
 #[test]
 fn a_lane_without_the_features_markers_binds_no_sketch_of_records() {
     assert_records_lane_binds_no_sketch(Vec::new());
 }
 
-/// A relation marker in the lane without the feature's geometry markers does
-/// not bind a sketch of records. The geometry markers in the other lane do.
 #[test]
 fn a_relation_marker_does_not_bind_a_sketch_of_records_beside_geometry() {
     let relation = marker_at(

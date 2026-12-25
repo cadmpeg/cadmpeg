@@ -35,8 +35,6 @@ fn owner_in(
     .unwrap()
 }
 
-/// A `Move` scope with body group 100, transform 71, and further references
-/// 900, 901 and 902.
 fn move_scope(
     form: crate::records::feature::direct_face::DesignMoveForm,
     transform: [[f64; 4]; 4],

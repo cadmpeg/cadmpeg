@@ -41,7 +41,6 @@ fn consolidated_cylinder_deserialization_admits_each_layout_chart() {
         }
         let mut invalid = valid;
         invalid["u_range"] = cadmpeg_core::json!([0.0, 0.1]);
-        // A partial interval is valid only for the range-origin layout, whose redundant origin must also match.
         assert!(json::from_value::<crate::native::CatiaConsolidatedCylinder>(invalid).is_err());
     }
 }

@@ -19,7 +19,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 const STREAM: &str = "stream";
 
-/// What the later curve of the fixture looks like to the resolver.
 #[derive(Clone, Copy)]
 struct Later {
     primary_id: u64,
@@ -84,8 +83,6 @@ fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
     .unwrap()
 }
 
-/// A square of curves 21 to 24 whose right side stops at height one,
-/// closed by the later curve, resolved for a member list naming `named`.
 fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String>) {
     let specs = [
         (21u64, (0.0, 0.0), (2.0, 0.0)),
@@ -99,9 +96,6 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
 
 type Line = (u64, (f64, f64), (f64, f64));
 
-/// The lines `specs` as one Sketch, resolved for a member list naming
-/// the rings `rings`. The curve at the last position has the identity of `later`, and
-/// `axis` is the Revolve axis in the Sketch plane.
 fn resolve_lines(
     specs: &[Line],
     rings: &[&[u32]],
@@ -266,7 +260,6 @@ fn assumed_axis_side() -> String {
         .to_string()
 }
 
-/// A line along `direction` through `(u, v)` in the Sketch plane.
 fn axis(origin: (f64, f64), direction: (f64, f64)) -> AxisValue {
     AxisValue {
         origin: FinitePoint3::new(Point3::new(origin.0, origin.1, 0.0)).unwrap(),
@@ -274,8 +267,6 @@ fn axis(origin: (f64, f64), direction: (f64, f64)) -> AxisValue {
     }
 }
 
-/// Two faces that mirror one another about the line at height one. Both
-/// hold the named line 21 and curves with higher identities.
 fn divided_strip() -> Vec<Line> {
     vec![
         (21, (0.0, 1.0), (4.0, 1.0)),
@@ -288,9 +279,6 @@ fn divided_strip() -> Vec<Line> {
     ]
 }
 
-/// Two faces that mirror one another about the line at height zero. Both
-/// hold the named line 21 and the later curve 31 on the line, so each is a
-/// neighbour of the other across a later curve.
 fn mirrored_halves() -> Vec<Line> {
     vec![
         (21, (0.0, 0.0), (2.0, 0.0)),
@@ -304,8 +292,6 @@ fn mirrored_halves() -> Vec<Line> {
     ]
 }
 
-/// A triangle of the named curves 22 to 24 at height `v`, which no other
-/// curve of `mirrored_halves` bounds.
 fn triangle(v: f64) -> Vec<Line> {
     vec![
         (22, (6.0, v), (8.0, v)),

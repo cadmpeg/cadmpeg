@@ -266,11 +266,6 @@ fn first_instance_surface_row(
         .min_by_key(|row| row.offset)
 }
 
-/// Bounds of the complete counted surface arrays in one section payload,
-/// relative to the section, or `None` when the scan holds no bytes.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length.
 fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
@@ -290,11 +285,6 @@ fn section_complete_surface_arrays(
     Ok(Some(crate::surface::complete_surface_array_bounds(payload)))
 }
 
-/// Bounds of the complete surface array that holds one prototype record.
-///
-/// `complete_bounds` is what [`section_complete_surface_arrays`] returns for
-/// `section`; `None` gives the whole section. `Ok(None)` states that no single
-/// complete surface array holds the prototype.
 fn surface_prototype_frame_bounds(
     section: &crate::container::Section,
     complete_bounds: Option<&[(usize, usize)]>,
@@ -321,7 +311,6 @@ fn surface_prototype_frame_bounds(
     )))
 }
 
-/// Absolute address of an offset inside one section payload.
 fn frame_bound(
     section: &crate::container::Section,
     relative: usize,
@@ -358,8 +347,6 @@ impl<'a> SupportedPrototype<'a> {
     }
 }
 
-/// A prototype record, its first-instance row, and the section and absolute
-/// bounds of the surface array that hold it.
 pub(in super::super) type PrototypeAssociation<'a> = (
     SupportedPrototype<'a>,
     &'a crate::surface::SurfaceRow,
@@ -367,10 +354,6 @@ pub(in super::super) type PrototypeAssociation<'a> = (
     (usize, usize),
 );
 
-/// Every surface prototype record that binds to exactly one first-instance row.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal,
-/// because the prototype frame it states cannot be read.
 pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
@@ -455,7 +438,6 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
     Ok(associations)
 }
 
-/// The complete prototype local frame of each first-instance plane row.
 pub(in super::super) fn first_instance_plane_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -478,8 +460,6 @@ pub(in super::super) fn first_instance_plane_frames(
     Ok(frames)
 }
 
-/// Return nonvisible plane frames keyed by unique surface identifier.
-/// A complete counted surface frame bounds each row and its prototype.
 pub(in super::super) fn first_instance_nonvisible_plane_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -549,8 +529,6 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
     Ok(frames)
 }
 
-/// Whether a prototype local frame places the plane through `origin` with
-/// unit `normal`.
 pub(in super::super) fn frame_places_plane(
     (frame_origin, axis, _): PrototypeLocalFrame,
     origin: [f64; 3],
@@ -569,11 +547,6 @@ pub(in super::super) fn frame_places_plane(
         && dot(offset, normal).abs() <= EPS_PROTOTYPE_AGREEMENT * scale
 }
 
-/// Transfer one exact surface carrier per first-instance prototype record.
-///
-/// A prototype spline whose lanes the IR carrier refuses states no carrier.
-/// The model carries the surface row without it, so the refusal is a loss note
-/// naming the `VisibGeom` surface row and the prototype offset.
 pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -705,8 +678,6 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 }
             }
             SupportedPrototype::Cone(_) => {
-                // The row's envelope proves the signs of its frame. The
-                // prototype alone does not, so its reading comes second.
                 let Some(frame) =
                     crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
                         .filter(|parameter| parameter.offset == row.offset)
@@ -770,15 +741,12 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     Ok(transferred)
 }
 
-/// The section-relative rows, spline prototypes, and scalar cache of one
-/// section, read once for every positional spline replay in it.
 struct SectionSplineReplays {
     relative_rows: Vec<crate::surface::SurfaceRow>,
     prototypes: crate::surface::SplineReplayPrototypes,
     cache: Option<crate::scalar::ScalarCache>,
 }
 
-/// Copy the surface rows inside `section` with section-relative offsets.
 fn relative_surface_rows(
     rows: &[crate::surface::SurfaceRow],
     section: &crate::container::Section,
@@ -795,12 +763,6 @@ fn relative_surface_rows(
     relative
 }
 
-/// Transfer one exact surface carrier per positional spline replay.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal.
-/// A replay whose lanes the IR carrier refuses states no carrier: the model
-/// carries the surface row without it, so that refusal is a loss note naming
-/// the `VisibGeom` surface row and the parameter body offset.
 pub(in super::super) fn transfer_positional_spline_replays(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -940,11 +902,6 @@ fn legacy_carrier_counts(ids: impl IntoIterator<Item = u32>) -> BTreeMap<u32, us
     counts
 }
 
-/// Transfer one exact surface carrier per unique legacy ASCII carrier record.
-///
-/// A carrier spline whose lanes the IR carrier refuses states no carrier. The
-/// model carries the surface row without it, so the refusal is a loss note
-/// naming the surface row and the carrier offset.
 pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

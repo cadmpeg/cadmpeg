@@ -54,7 +54,6 @@ impl Entity51Record {
             .copied()
     }
 
-    /// Whether `other` states the same fields, at any offset.
     fn states_the_fields_of(&self, other: &Self) -> bool {
         self.sequence == other.sequence
             && self.definition_xmt == other.definition_xmt
@@ -76,16 +75,11 @@ pub struct FieldNamesRecord {
     pub name_xmts: NameReferences,
 }
 
-/// The records of one family after each identity is settled.
 pub(super) struct Settled<T> {
-    /// One record for each identity whose records all state the same fields.
     pub(super) records: Vec<T>,
-    /// Every record of an identity that states more than one set of fields.
     pub(super) conflicting: Vec<T>,
 }
 
-/// Settles each identity of `records` on its first record, or on none when
-/// its records differ under `same`.
 pub(super) fn settle<T>(
     records: Vec<T>,
     identity: impl Fn(&T) -> u32,
@@ -158,7 +152,6 @@ pub fn referenced_value_records_in<'a>(
     value_records_of_references(bytes, primary, &referenced_value_xmts(bytes, primary))
 }
 
-/// Decode the unique snapshot values that a reference set selects.
 pub(super) fn value_records_of_references<'a>(
     bytes: &'a [u8],
     primary: Option<&PrimaryRecords<'_>>,
@@ -180,17 +173,11 @@ pub fn referenced_value_record_offsets(bytes: &[u8]) -> Vec<usize> {
     value_offsets(bytes, terminated_nodes(bytes).as_ref())
 }
 
-/// Locate the value records that settled owners reference.
-///
-/// An identity whose value records, or whose owning records, differ is a
-/// historical sequence rather than a snapshot and names no value here.
 fn value_offsets(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> Vec<usize> {
     let references = referenced_value_xmts(bytes, primary);
     value_offsets_with_references(bytes, primary, &references)
 }
 
-/// Locate the value record of each identity in one reference set. An identity
-/// whose records state different values has none.
 fn value_offsets_with_references(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
@@ -223,7 +210,6 @@ fn value_offsets_with_references(
         .collect()
 }
 
-/// The node types of attribute values.
 const VALUE_NODE_TYPES: [u16; 9] = [
     node_type::INT_VALUES,
     node_type::REAL_VALUES,
@@ -255,8 +241,6 @@ pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>)
     )
 }
 
-/// Collect the identities that the settled `entities` and the referenced lists
-/// among the settled `field_names` reference.
 pub(super) fn referenced_xmts(
     entities: &[Entity51Record],
     field_names: &[FieldNamesRecord],
@@ -310,7 +294,6 @@ pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRe
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at += 4;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    // Each reference requires at least two source bytes.
     (count <= bytes.len().checked_sub(at)? / 2).then_some(())?;
     let mut name_xmts = Vec::new();
     for _ in 0..count {
@@ -343,10 +326,7 @@ pub fn entity_51_records_in(
 
 /// The scanned type-81 records of a stream and the headers that frame none.
 pub(super) struct ScannedEntity51 {
-    /// The decoded records in stream order.
     pub(super) records: Vec<Entity51Record>,
-    /// The offset and the stated identity of each header that frames no
-    /// decoded record.
     pub(super) refused: Vec<(usize, NonNullXmt)>,
 }
 
@@ -384,8 +364,6 @@ struct Entity51Frame {
 }
 
 impl Entity51Frame {
-    /// The first offset where the next record can start. The last byte of a
-    /// prefixed lane can also be the first byte of the next tag.
     fn next_offset(&self) -> Option<usize> {
         if self.prefixed {
             self.end.checked_sub(1)
@@ -470,7 +448,6 @@ fn entity_51_record_from_frame(bytes: &[u8], frame: &Entity51Frame) -> Option<En
     })
 }
 
-/// Why a reference lane does not read in one form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LaneFault {
     /// The bytes end inside the lane.
@@ -479,7 +456,6 @@ enum LaneFault {
     Invalid,
 }
 
-/// The end of the `count` references at `start` in one form.
 fn reference_lane_end(
     bytes: &[u8],
     start: usize,
@@ -539,8 +515,6 @@ fn entity_51_reference_end(bytes: &[u8], start: usize, count: usize) -> Option<(
     }
 }
 
-/// Whether the tag of a known node type, the terminator, or the end of the
-/// bytes is at `at`.
 fn starts_a_record(bytes: &[u8], at: usize) -> bool {
     match bytes.get(at..) {
         Some([]) => true,
@@ -616,30 +590,20 @@ pub(super) fn attribute_identifiers(
 pub(super) struct DefinitionPrefix {
     /// Inflated-stream offset of the `00 50` tag.
     pub(super) offset: usize,
-    /// Serialized declared field count.
     pub(super) field_count: u32,
-    /// Stream-local declaration identity.
     pub(super) xmt: NonNullXmt,
-    /// Optional stream-local next-declaration target.
     pub(super) next_definition_xmt: Option<XmtTarget>,
     /// Stream-local type-79 identifier reference.
     pub(super) identifier_xmt: NonNullXmt,
-    /// Numeric attribute type identifier.
     pub(super) type_id: NonZeroU32,
-    /// Ordered actions for the eight logged event families.
     pub(super) action_codes: [AttributeAction; 8],
-    /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
-    /// Offset of the first owner-flag byte.
     pub(super) flags_at: usize,
 }
 
 /// The scanned type-80 declarations of a stream before their extents.
 pub(super) struct ScannedDefinitionPrefixes {
-    /// The extent-independent fields of each declaration in stream order.
     pub(super) prefixes: Vec<DefinitionPrefix>,
-    /// The offset and the stated identity of each declaration with a later
-    /// field that does not read.
     pub(super) refused: Vec<(usize, NonNullXmt)>,
 }
 

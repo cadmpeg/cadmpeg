@@ -43,8 +43,6 @@ impl Default for MoveFaceFrame {
 pub(crate) struct MoveFaceFixture {
     pub(crate) references: Vec<u32>,
     pub(crate) marker_one: bool,
-    /// The two marked prologue references and the ordered table use the
-    /// inline-typed spelling, with these transform and group type GUIDs.
     pub(crate) typed: Option<(&'static str, &'static str)>,
     pub(crate) group_mark: Option<u32>,
     pub(crate) group_role: Option<u64>,
@@ -76,7 +74,6 @@ impl Default for MoveFaceFixture {
     }
 }
 
-/// A 51-byte inline-typed local reference.
 fn push_typed_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
     typed_local_reference(bytes, u64::from(target), guid);
 }
@@ -124,8 +121,6 @@ impl MoveFaceFixture {
         lp_utf16(&mut bytes, "MoveFace");
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         if self.typed.is_some() {
-            // The typed scope tail: three 51-byte references around the
-            // previous history state and the ordinal and scalar lane.
             bytes.extend_from_slice(&[0; 15]);
             push_typed_reference(&mut bytes, 18, OTHER_GUID);
             bytes.extend_from_slice(&6_u32.to_le_bytes());

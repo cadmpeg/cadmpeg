@@ -6,10 +6,8 @@ use cadmpeg_core::decode::View;
 use crate::layout::connector_proxy_point as proxy_point;
 use crate::wire::tokens::{catalog_entry, entity_identity};
 
-/// The lead byte of an inline connector proxy record.
 pub(crate) const PROXY_LEAD: u8 = 0x08;
 
-/// Layout of the trailing point part of a connector proxy record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PointForm {
     pub(crate) opening: [u8; 5],
@@ -45,10 +43,8 @@ const POINT_FORMS: [PointForm; 4] = [
     },
 ];
 
-/// Wire encoding of a proxy record's field names and integer selectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProxyForm {
-    /// Whether field names admit the legacy `<inclusive_len:02..=33> <bytes>` form.
     pub(crate) allow_inline_names: bool,
     /// Whether multi-byte lengths and `80 <u32>` selectors are big-endian.
     pub(crate) big_endian: bool,
@@ -90,18 +86,15 @@ impl ProxyForm {
     }
 }
 
-/// Decoded framing of one inline connector proxy record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RawProxy<'a> {
     pub(crate) entity_id: u32,
     pub(crate) element: Option<&'a [u8]>,
     pub(crate) point: &'a [u8],
     pub(crate) point_form: PointForm,
-    /// Byte offset immediately after the proxy's terminating `FE`.
     pub(crate) end: usize,
 }
 
-/// The point layout matching the prefix of `bytes`.
 fn point_form(bytes: &[u8]) -> Option<PointForm> {
     POINT_FORMS
         .iter()
@@ -131,7 +124,6 @@ pub(crate) fn identity(body: &[u8], form: ProxyForm) -> Option<(u32, usize)> {
     })
 }
 
-/// Parse one inline connector proxy record from the start of `body`.
 pub(crate) fn read(body: &[u8], form: ProxyForm) -> Option<RawProxy<'_>> {
     let (entity_id, at) = identity(body, form)?;
     let (element, mut at) = if body.get(at) == Some(&0xfe) {

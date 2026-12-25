@@ -36,12 +36,10 @@ fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State 
     )
 }
 
-/// A history of the BREP blob `source` that stores the state pair `2 -> 9`.
 fn history(source: &str) -> AsmHistory {
     linked_history(source, &[])
 }
 
-/// The history of `source` whose states store the body links `links`.
 fn linked_history(source: &str, links: &[AsmHistoricalBodyDesignLink]) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     crate::test_support::history::history(
@@ -109,7 +107,6 @@ fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     .unwrap()
 }
 
-/// The scope that owns the state pair `2 -> 9`.
 fn scope() -> DesignParameterScope {
     history_scope(
         &format!("{STREAM}:design-parameter-scope#100"),
@@ -203,7 +200,6 @@ fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
         !inferred_history_losses(&operands, recipes, &scopes, &histories).is_empty()
     };
     assert!(!charged(&[], &link(false)));
-    // The link names a body of the other history, or of both of them.
     assert!(charged(&link(false), &[]));
     assert!(charged(&link(false), &link(false)));
     assert!(charged(&[], &link(true)));

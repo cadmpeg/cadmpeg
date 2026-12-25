@@ -17,8 +17,6 @@ use crate::schema::physx::Holder;
 use crate::schema::xform::Affine;
 use crate::stage::Prim;
 
-/// Relative tolerance of the orthogonality and of the uniform scale of a
-/// primitive's transform.
 const TOLERANCE: f64 = 1e-6;
 
 fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
@@ -28,8 +26,6 @@ fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
         .sum()
 }
 
-/// The unit axes and the scales of the linear part of `matrix`, where its
-/// columns are orthogonal and it keeps orientation.
 fn frame(matrix: &Affine) -> Option<([[f64; 3]; 3], [f64; 3])> {
     let columns = [0, 1, 2].map(|column| [0, 1, 2].map(|row| matrix[row][column]));
     let scales = columns.map(|column| dot(column, column).sqrt());
@@ -46,8 +42,6 @@ fn frame(matrix: &Affine) -> Option<([[f64; 3]; 3], [f64; 3])> {
     }
     let x = columns[0].map(|value| value / scales[0]);
     let y = columns[1].map(|value| value / scales[1]);
-    // The axes are made exactly orthonormal: z from x and y, then y from z
-    // and x.
     let z = cross(x, y);
     let y = cross(z, x);
     if dot(z, columns[2]) <= 0.0 {
@@ -66,15 +60,12 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     c.map(|value| value / norm)
 }
 
-/// The one scale of `scales`, where they agree.
 fn uniform(scales: [f64; 3]) -> Option<f64> {
     let [first, second, third] = scales;
     let largest = first.max(second).max(third);
     (largest - first.min(second).min(third) <= TOLERANCE * largest).then_some(first)
 }
 
-/// The shape of `shape` placed by `matrix`, with millimetres per scene unit
-/// `scale`, or `None` where the placement does not keep the shape.
 fn placed(shape: PrimitiveShape, matrix: &Affine, scale: f64) -> Option<ColliderShape> {
     let (axes, scales) = frame(matrix)?;
     let origin = [matrix[0][3], matrix[1][3], matrix[2][3]];
@@ -122,10 +113,6 @@ fn placed(shape: PrimitiveShape, matrix: &Affine, scale: f64) -> Option<Collider
 }
 
 impl crate::model::Builder<'_, '_, '_, '_> {
-    /// Adds the collider of primitive collider `prim`, whose placement in
-    /// the coordinates of definition `owner` is `placement`. Returns
-    /// whether `prim` is such a collider; a prim that is not is read as
-    /// geometry.
     pub(in crate::model) fn primitive_collider(
         &mut self,
         prim: &Prim<'_>,

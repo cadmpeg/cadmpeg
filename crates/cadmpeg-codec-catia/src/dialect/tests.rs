@@ -22,8 +22,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// One registry row: the fixture that has its form and the id it must classify
-/// into.
 struct Witness {
     /// Fixture basename under `tests/golden/fixtures`, or the name of the
     /// synthetic container of a row that cites the specification.
@@ -34,7 +32,6 @@ struct Witness {
     admitted: bool,
 }
 
-/// The witness of every `catia:` row, in registry order.
 const WITNESSES: &[Witness] = &[
     Witness {
         fixture: "standard_part.catpart",
@@ -78,10 +75,8 @@ const WITNESSES: &[Witness] = &[
     },
 ];
 
-/// The synthetic container that declares a part and stores no geometry.
 const DECLARED_CONTAINERS: &str = "declared containers";
 
-/// The bytes of one witness.
 fn fixture_bytes(name: &str) -> Vec<u8> {
     if name == DECLARED_CONTAINERS {
         return outer_container_catpart(b"design records").0;
@@ -171,15 +166,6 @@ fn the_totality_row_is_residual_without_a_substituted_grammar() {
     }
 }
 
-/// No golden fixture carries a `LastSaveVersion` tuple, so the declaration is
-/// exercised against the in-tree summary-information segment, whose tags are
-/// `<Version>5`, `<Release>27`, `<ServicePack>2`, `<HotFix>0`, and
-/// `<BuildDate>03-10-2017.22.00`.
-///
-/// The same container also states the declaration is evidence and not identity:
-/// it carries a complete CATIA V5R27 stamp and still classifies as
-/// `catia:unknown`, because no storage family's structural invariants hold in
-/// it. A declaration cannot promote a file into a family.
 #[test]
 fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     let bytes = outer_body_catpart(&summary_preview_segment());
@@ -196,8 +182,6 @@ fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     assert_eq!(matched.admission(), &Admission::Residual);
 }
 
-/// The declaration is evidence, never identity: a file with no
-/// `LastSaveVersion` tuple still classifies into its structural row.
 #[test]
 fn an_absent_declaration_leaves_the_identity_intact() {
     for witness in WITNESSES {

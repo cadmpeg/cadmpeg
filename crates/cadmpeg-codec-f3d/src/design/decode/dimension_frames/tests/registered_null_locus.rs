@@ -17,12 +17,8 @@ const COMPANION: u32 = 72;
 const FRAME: u32 = 233;
 const FIRST_GEOMETRY: u32 = 192;
 const SECOND_GEOMETRY: u32 = 194;
-/// The payload offset of a companion whose timestamp is at offset 0.
 const PAYLOAD: usize = 16;
 
-/// A synthetic Design archive: the synthetic manifests, `bulk` as the Design
-/// `BulkStream`, and, when `registered` names a record, a `MetaStream` whose
-/// type table registers `AssetSettings` at that record.
 pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
     use std::io::{Cursor, Write};
 
@@ -88,10 +84,6 @@ fn reference(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// Decodes one stream that holds a dimension companion, its `frame` whose null
-/// operand stores `null_slot`, and the owner record that follows the paired
-/// record, beside a `MetaStream` that registers `AssetSettings` at
-/// `registered`. Returns the number of decoded frames.
 fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
     let mut bytes = vec![0; PAYLOAD];
     crate::test_support::indexed_header(&mut bytes, *b"277", FRAME);

@@ -54,8 +54,6 @@ impl<E> InstanceTarget<E> {
 }
 
 impl<E> InstanceTarget<E> {
-    /// Whether the target references a record of the design class: a state,
-    /// or a configuration of this document in a path step.
     pub(crate) fn reads_design(&self) -> bool {
         self.state.is_some()
             || self.path.as_ref().is_some_and(|path| {

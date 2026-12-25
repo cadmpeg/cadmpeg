@@ -9,10 +9,6 @@ use crate::test_support::put_cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
-/// A 3D plane-backed curve record of `kind`: an attribute record whose
-/// `sgExtEnt_c` pointer holds a `mo3DPlaneBackedUpData_c`, then the plane
-/// block, the plane name, eight zero bytes, the point flag, the point when
-/// the flag is set, and u32 `0`.
 fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[
@@ -25,7 +21,6 @@ fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&0_u16.to_le_bytes());
     bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
-    // The `sgExtEnt_c` object holds the plane's nine frame values.
     bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);
     bytes.extend_from_slice(&u16::try_from("sgExtEnt_c".len()).unwrap().to_le_bytes());
     bytes.extend_from_slice(b"sgExtEnt_c");
@@ -39,14 +34,12 @@ fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     for _ in 0..9 {
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());
     }
-    // The record: u32 4, seven zero bytes, f64 1, two nine-f64 frames.
     bytes.extend_from_slice(&4_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 7]);
     bytes.extend_from_slice(&1.0_f64.to_le_bytes());
     for _ in 0..18 {
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());
     }
-    // The plane's selector, name and closing fields.
     bytes.extend_from_slice(&0x0100_u16.to_le_bytes());
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 5]);
     for c in ['P', 'l', 'a', 'n', '5'] {
@@ -124,9 +117,6 @@ fn a_3d_plane_backed_curve_record_reads_to_its_closing_u32() {
     }
 }
 
-/// The tail of a sketch without groups after its marker: marker `3`, a
-/// flag byte, u32 `0`, no references, u32 `0`, u32 `100000`, u16 `0` and
-/// two null pointers.
 fn marked_sketch_tail() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 3);
@@ -139,8 +129,6 @@ fn marked_sketch_tail() -> Vec<u8> {
     bytes
 }
 
-/// An inline `sgBlock` object with null pointers and an empty entity-handle
-/// table.
 fn block_object() -> Vec<u8> {
     let mut bytes = inline_declaration("sgBlock");
     put_u32(&mut bytes, 0);
@@ -205,8 +193,6 @@ fn a_sketch_tail_after_a_block_list_starts_with_its_references() {
 
 #[test]
 fn a_text_writes_a_baseline_normal_per_character() {
-    // Two characters: three f64 and a u32 each, then a unit vector at right
-    // angles to each baseline (three f64), then the flags and u32 0.
     let mut bytes = text_head_of(&TEXT_AB, 2);
     put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     put_u32(&mut bytes, 1);
@@ -262,8 +248,6 @@ fn a_text_off_the_sketch_plane_keeps_its_third_coordinate() {
     });
 }
 
-/// A text with its own character format: the font, the size slots, four
-/// further slots and empty outlines, then no characters.
 fn formatted_text(slots: &[u8; 16]) -> Vec<u8> {
     let mut bytes = TEXT_AB.to_vec();
     put_f64s(&mut bytes, &[0.01, -0.02, 0.0]);
@@ -340,7 +324,6 @@ fn a_text_that_refers_back_to_a_format_records_that_format() {
     bytes.extend_from_slice(&TEXT);
     put_f64s(&mut bytes, &[0.03, 0.04, 0.0]);
     put_u32(&mut bytes, 1);
-    // A back-reference to the first text's format, map index 1.
     bytes.extend_from_slice(&[1, 0]);
     for _ in 0..3 {
         put_u32(&mut bytes, 0);
@@ -368,8 +351,6 @@ fn path_body() -> Vec<u8> {
     compressed_body(b"x", flate2::Compression::default(), [0; 16], 0)
 }
 
-/// A text on a path up to its path's geometry block: the text head, a
-/// back-reference to the path, then `gap`.
 fn path_text_head(gap: &[u8]) -> Vec<u8> {
     let mut bytes = text_head(0);
     bytes.extend(text_after_characters());
@@ -378,8 +359,6 @@ fn path_text_head(gap: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads `bytes` as one `moDimText_c` and asserts that it ends on a path at
-/// the end of `bytes`.
 fn assert_path_text(bytes: &[u8], case: &str) {
     read_with(bytes, None, |reader| {
         super::super::rules::sketch::dimtext(reader).expect(case);
@@ -393,8 +372,6 @@ fn assert_path_text(bytes: &[u8], case: &str) {
 
 #[test]
 fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
-    // A line reference's u32 0, and bytes the path's references hold past
-    // what their reader reads.
     for gap in [0, 4, 300] {
         let fill = if gap > 4 { 7 } else { 0 };
         let mut bytes = path_text_head(&vec![fill; gap]);
@@ -409,8 +386,6 @@ fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
 
 #[test]
 fn a_line_reference_frame_is_read_before_a_body_header_inside_it() {
-    // The six f64 open with bytes that read as a body header; the line form
-    // places the body after them.
     let mut frame = vec![0, 20, 0, 0, 0, 0, 15, 0, 0, 0];
     frame.resize(6 * 8, 0x3f);
     let mut bytes = path_text_head(&frame);
@@ -423,8 +398,6 @@ fn a_line_reference_frame_is_read_before_a_body_header_inside_it() {
 
 #[test]
 fn a_searched_path_body_header_is_not_read_as_a_class_tag() {
-    // A body whose size has a low byte of `0x81`: the header's first two
-    // bytes read as a tag of class index 256.
     let body = (1..400)
         .map(|len| compressed_body(&vec![b'x'; len], flate2::Compression::none(), [0; 16], 0))
         .find(|body| body[1] == 0x81)
@@ -451,8 +424,6 @@ fn a_searched_path_body_header_is_not_read_as_a_class_tag() {
 
 #[test]
 fn a_path_body_search_stops_at_the_next_class_tag() {
-    // No body before the next object's declaration; a later object's body
-    // after it is not the path's.
     let mut bytes = path_text_head(&[0xee; 100]);
     bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
     bytes.extend_from_slice(
@@ -476,19 +447,14 @@ fn a_path_body_search_stops_at_the_next_class_tag() {
     });
 }
 
-/// The text `A` as a Unicode `CString`.
 const TEXT: [u8; 6] = [0xff, 0xfe, 0xff, 0x01, b'A', 0];
 
-/// The text `AB` as a Unicode `CString`.
 const TEXT_AB: [u8; 8] = [0xff, 0xfe, 0xff, 0x02, b'A', 0, b'B', 0];
 
-/// A `moDimText_c` up to its character data: the text, its position, u32
-/// `3`, a null format with empty outlines, two u32 and the character count.
 fn text_head(characters: u32) -> Vec<u8> {
     text_head_of(&TEXT, characters)
 }
 
-/// [`text_head`] for the text `text`.
 fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
     let mut bytes = text.to_vec();
     put_f64s(&mut bytes, &[1.0, 2.0, 0.0]);
@@ -503,8 +469,6 @@ fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `moDimText_c` after its character data: two f64, 18 zero bytes, f64
-/// `1` and u32 `0`.
 fn text_after_characters() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_f64s(&mut bytes, &[1e-6, 1e-6]);
@@ -514,8 +478,6 @@ fn text_after_characters() -> Vec<u8> {
     bytes
 }
 
-/// An `sgSketch` tail: u32 `3`, a compressed body, then the fields after it
-/// with no references, groups or plane.
 fn sketch_tail() -> (Vec<u8>, usize) {
     let mut bytes = 3_u32.to_le_bytes().to_vec();
     let stream = bytes.len() + 6;
@@ -588,7 +550,6 @@ fn a_profile_body_takes_the_extent_of_its_holding_object() {
     );
 }
 
-/// Runs `check` on a reader over `bytes`.
 fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
     read_with(bytes, None, check);
 }
@@ -758,10 +719,8 @@ fn a_reference_dimension_body_follows_its_frame_and_direction_flags() {
     }
 }
 
-/// The zero bytes of a slot's 72-byte record block and its six null handles.
 const SLOT_OBJECT_BODY: usize = 72 + 12;
 
-/// An inline `sgSlot_c` object with a zero record block and six null handles.
 fn slot_object() -> Vec<u8> {
     let mut bytes = inline_declaration("sgSlot_c");
     put_u32(&mut bytes, 0);
@@ -770,7 +729,6 @@ fn slot_object() -> Vec<u8> {
     bytes
 }
 
-/// A sketch tail at its slot map: `key`, `count`, u32 `0`, `object` and the marked tail.
 fn slot_map(key: u32, count: u32, object: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, key);
@@ -807,7 +765,6 @@ fn a_sketch_tail_refuses_a_slot_map_that_names_no_slot_object() {
     });
 }
 
-/// An inline `sgPointHandle` object with the placeholder slot `0x777f` and entry index `-2`.
 fn placeholder_handle() -> Vec<u8> {
     let mut bytes = inline_declaration("sgPointHandle");
     bytes.extend_from_slice(&0x777f_u16.to_le_bytes());

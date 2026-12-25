@@ -5,8 +5,6 @@ use crate::test_support::carchive::named_feature_object;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 
-/// The tail record of a feature block, from the block's fixed bytes on: the 35 fixed bytes and
-/// what `named_feature_object` writes after them.
 fn fixed_and_tail() -> Vec<u8> {
     let object = named_feature_object(false, false);
     let tail = object
@@ -34,7 +32,6 @@ fn an_owner_block_tail_can_follow_u32_one_and_four_zero_bytes() {
     assert_eq!(owner_tail(&bytes), None);
 }
 
-/// Reads the feature object of `class` in `bytes`; returns whether it read and where it ended.
 fn feature_end(bytes: &[u8], class: &str) -> (bool, usize) {
     let known = std::collections::HashMap::from([(1, std::sync::Arc::<str>::from("moNodeName_c"))]);
     read_with_classes(bytes, known, 2, Some(16000), |reader| {

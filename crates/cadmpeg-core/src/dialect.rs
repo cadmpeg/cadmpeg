@@ -175,11 +175,6 @@ const fn dialect_separator(id: &str) -> Option<usize> {
     }
 }
 
-/// States whether `bytes[start..]` is a format-local name.
-///
-/// The name is not empty, holds lowercase ASCII letters, digits, dots and
-/// hyphens only, and neither starts nor ends with a hyphen. A colon is outside
-/// the class, so a full `<format>:<name>` id is not a name.
 const fn valid_grammar_bytes(bytes: &[u8], start: usize) -> bool {
     if start >= bytes.len() {
         return false;
@@ -803,7 +798,6 @@ mod tests {
         );
     }
 
-    /// Reading `wire` as a `T` fails with an error that holds `message`.
     #[track_caller]
     fn assert_read_refused<T: serde::de::DeserializeOwned + std::fmt::Debug>(
         wire: serde_json::Value,
@@ -1119,5 +1113,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 crate::named_optional_field!(deserialize_instance, NonBlankString, "instance");

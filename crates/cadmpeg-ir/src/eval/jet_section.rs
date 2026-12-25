@@ -54,7 +54,6 @@ impl RollingBallJetSection {
         }
     }
 
-    /// Evaluate the section at arc fraction `s`, which may leave `0..=1`.
     pub(super) fn transverse_point(
         &self,
         s: f64,
@@ -187,7 +186,6 @@ pub fn rolling_ball_jet_section(
         fraction,
         span_factors,
     );
-    // An interpolated channel reads NaN only where its value overflowed.
     if !angle.is_finite() {
         return Err(unreached);
     }

@@ -244,7 +244,6 @@ impl PcurveNurbs {
     }
 }
 
-/// The point of `spline` at an end of its knot domain.
 fn evaluated_end(
     ctx: &DecodeContext<'_>,
     spline: &PcurveNurbs,

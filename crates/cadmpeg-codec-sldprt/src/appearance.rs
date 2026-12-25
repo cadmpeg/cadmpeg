@@ -18,7 +18,6 @@ pub(crate) mod visual_states;
 
 const VISUAL_PROPERTIES_CLASS: &[u8] = b"moVisualProperties_c";
 
-/// One decoded visual-property definition. Ownership is stored separately.
 #[derive(Debug, Clone)]
 pub(crate) struct AppearanceDefinition {
     pub(crate) name: String,
@@ -51,11 +50,6 @@ pub(crate) struct FeatureAppearanceAssignment {
     record_offset: usize,
 }
 
-/// One appearance binding the decoder does not resolve to a neutral target.
-///
-/// The record carries the owner class, the source identity, the appearance
-/// index, the reason it stays unresolved, and the source offset, so the
-/// diagnostic names the exact record instead of dropping it silently.
 #[derive(Debug, Clone)]
 pub(crate) struct UnresolvedAppearanceBinding {
     pub(crate) owner_class: String,
@@ -174,7 +168,6 @@ fn inline_definitions(
     Ok(definitions)
 }
 
-/// Decode body/default and face-local assignments from `DisplayLists`.
 fn display_assignments(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
@@ -243,7 +236,6 @@ fn display_assignments(
     Ok(assignments)
 }
 
-/// Decode feature-source assignments from `ThirdPtyStore/VisualStates`.
 pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearanceAssignment> {
     let mut assignments = Vec::new();
     for section in scan.sections().filter(|section| {
@@ -318,7 +310,6 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
     assignments
 }
 
-/// Resolve the verified `DisplayLists` precedence: body, feature, then face.
 pub(crate) fn resolve_display_appearances(
     ctx: &DecodeContext<'_>,
     features: &[FeatureAppearanceAssignment],

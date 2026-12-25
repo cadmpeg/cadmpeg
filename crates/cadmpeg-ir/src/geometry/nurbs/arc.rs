@@ -16,7 +16,6 @@ use cadmpeg_core::convert::truncate_f64_to_u32;
 
 use super::{NurbsCurve, NurbsError, NurbsPoles3, WeightedPole3};
 
-/// The widest circular span, in radians.
 const CIRCULAR_SPAN: f64 = std::f64::consts::FRAC_PI_2;
 /// The widest hyperbolic span. It bounds the weight of a middle pole by
 /// `cosh(1/2)`.
@@ -24,12 +23,8 @@ const HYPERBOLIC_SPAN: f64 = 1.0;
 /// The relative excess of a width over a whole number of spans that is
 /// rounding of the stated range and adds no span.
 const SPAN_COUNT_ROUNDING: f64 = 1.0e-9;
-/// The relative distance from one turn within which an arc closes on its
-/// first pole.
 const TURN_ROUNDING: f64 = 1.0e-12;
 
-/// The most joints that one stretch of a parameter-space curve reports: a
-/// curve of more turns has no use for them.
 const JOINTS: u32 = 64;
 
 /// The Bezier poles of the parabola `vertex + x t² + 2 y t` over `range`, at the
@@ -41,15 +36,12 @@ pub fn parabola_poles<const N: usize>(
     y: [f64; N],
     [first, last]: [f64; 2],
 ) -> [[f64; N]; 3] {
-    // Each vector takes one parameter at a time, so a product of a small vector
-    // and large parameters stays finite.
     let pole = |a: f64, b: f64| {
         std::array::from_fn(|axis| vertex[axis] + (x[axis] * a * b + (y[axis] * a + y[axis] * b)))
     };
     [pole(first, first), pole(first, last), pole(last, last)]
 }
 
-/// The conic that an arc follows, and the parameter that states it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcKind {
     /// `(cos t, sin t)`.
@@ -194,7 +186,6 @@ impl RationalArc {
         self.span_ends(self.stated, self.span(stated))
     }
 
-    /// The index of the span that holds the stated parameter `stated`.
     fn span(&self, stated: f64) -> u32 {
         let [start, end] = self.stated;
         let position = (stated - start) / (end - start) * f64::from(self.spans);
@@ -207,7 +198,6 @@ impl RationalArc {
         [span, span + 1].map(|joint| self.at_joint(range, joint))
     }
 
-    /// The value at a joint of a parameter that runs evenly over `range`.
     fn at_joint(&self, range: [f64; 2], joint: u32) -> f64 {
         let [start, end] = range;
         if joint == self.spans {
@@ -222,7 +212,6 @@ impl RationalArc {
         }
     }
 
-    /// The conic point of a joint.
     fn joint(&self, joint: u32) -> [f64; 2] {
         let stated = self.at_joint(self.stated, if self.closed { 0 } else { joint });
         let (y, x) = match self.kind {
@@ -232,7 +221,6 @@ impl RationalArc {
         if !self.closed {
             return [x, y];
         }
-        // The joints of a closed arc are quarter turns of the first joint.
         let sense = (self.stated[1] - self.stated[0]).signum();
         match joint % 4 {
             0 => [x, y],
@@ -245,8 +233,6 @@ impl RationalArc {
     /// The poles in parameter order: a joint, then the middle pole and the end
     /// joint of every span.
     pub fn poles(self) -> impl Iterator<Item = ArcPole> {
-        // The end tangents of a span meet at the sum of its end points over
-        // `1 + cos` or `1 + cosh` of its width.
         let width = (self.stated[1] - self.stated[0]) / f64::from(self.spans);
         let divisor = 1.0
             + match self.kind {
@@ -319,7 +305,6 @@ impl RationalArc {
         if even == start || even == end {
             return even;
         }
-        // Half values keep the width of the widest domain finite.
         let fraction = (even / 2.0 - start / 2.0) / (end / 2.0 - start / 2.0);
         let turns = if self.closed { fraction.floor() } else { 0.0 };
         let fraction = fraction - turns;
@@ -336,9 +321,6 @@ impl RationalArc {
         }
     }
 
-    /// The values strictly between the ends of `within` at which a parameter as
-    /// in [`Self::parameter_from_even`] passes from span to span, at most
-    /// [`JOINTS`] of them.
     pub(crate) fn even_joints(self, within: [f64; 2]) -> impl Iterator<Item = f64> {
         let [start, end] = self.domain;
         let spans = f64::from(self.spans);

@@ -9,13 +9,9 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-/// Offset of the instance discriminator in the legacy envelope.
 const DISCRIMINATOR: usize = 84;
-/// Offset of the two GUIDs in the wide legacy envelope.
 const WIDE_GUIDS: usize = 97;
 
-/// The compact envelope: the wide envelope with `u8 0` and `ordinal` after the
-/// instance discriminator in place of `u32 1`, `u8 0`, and `u32 1`.
 pub(super) fn compact_record(
     entity_id: u64,
     ordinal: u32,
@@ -67,14 +63,11 @@ fn compact_legacy_placements_refuse_a_zero_ordinal_and_a_wide_mix() {
             ordinal == 1
         );
     }
-    // The terminator of the compact path is zero; `01` starts the wide form,
-    // which then lacks its path terminator and second `u32 1`.
     let mut wide_marker = compact_record(10, 1, Some(MATRIX));
     wide_marker[DISCRIMINATOR + 4] = 1;
     assert!(super::super::occurrence_placement(&wide_marker, None)
         .unwrap()
         .is_none());
-    // The insertion-carrier envelope keeps the wide path.
     let compact = compact_record(10, 1, None);
     assert!(
         super::super::identity_component_insert_carrier(&compact, 0, compact.len(), 10).is_none()
@@ -221,8 +214,6 @@ fn compact_legacy_placements_without_an_operation_table_stay_at_the_insertion_fr
             Some(&posed),
         )
         .unwrap();
-        // The placement is admitted at its stored matrix either way; a missing
-        // operation table only reports that the pose is the insertion frame.
         assert_eq!(
             placements
                 .iter()
@@ -265,7 +256,6 @@ fn a_component_path_carrier_states_the_pose_of_a_compact_placement() {
     assert_eq!(placements.len(), 1);
     assert_eq!(failures.len(), 1);
 
-    // A component path that names placement record 10 states its pose.
     let carrier = super::legacy_path_pose::legacy_root_component_path_carrier(
         ROOT_COMPONENT,
         0x0102_0304_0506_0708,
@@ -276,7 +266,6 @@ fn a_component_path_carrier_states_the_pose_of_a_compact_placement() {
     let mut stated = failures.clone();
     super::super::retain_unnamed(&mut stated, &std::collections::HashSet::from([posed]));
     assert!(stated.is_empty());
-    // Without one, the report stays.
     let mut unstated = failures;
     super::super::retain_unnamed(&mut unstated, &std::collections::HashSet::new());
     assert_eq!(unstated.len(), 1);

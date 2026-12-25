@@ -186,16 +186,12 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
         )
         .unwrap(),
     ));
-    // The scope record names the Sketch container whose suffix is the owner text.
     assert_eq!(resolve(&[unscoped.clone()], vec![41, 42]), expected);
-    // A scope record that does not name that container joins nothing.
     assert!(resolve(&[unscoped.clone()], vec![41]).is_none());
     assert!(resolve(&[unscoped.clone()], vec![]).is_none());
-    // A placement with its own Sketch scope is not joined through the record.
     let mut scoped = unscoped.clone();
     scoped.scope_record_index = Some(9);
     assert!(resolve(&[scoped], vec![42]).is_none());
-    // A placement that carries the named scope joins as before.
     assert_eq!(resolve(&[placement()], vec![]), expected);
 }
 
@@ -353,8 +349,6 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     assert!(resolve(&selections).is_none());
 }
 
-/// A profile group with members 10 and 11 and a placed Sketch whose circle
-/// curves 11 and 12 carry profiles 0 and 1.
 fn two_circle_profile_fixture() -> (
     DesignConstructionOperandGroup,
     [DesignSketchPlacement; 1],
@@ -395,8 +389,6 @@ fn two_circle_profile_fixture() -> (
     (group, placements, sketch_id, curves, entities, sketches)
 }
 
-/// A curve without a neutral entity leaves the profile unresolved, and the
-/// selection still names its Sketch and its other curve.
 #[test]
 fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
     let (group, placements, sketch_id, curves, entities, sketches) = two_circle_profile_fixture();
@@ -415,7 +407,6 @@ fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
 #[test]
 fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
     let (group, placements, sketch_id, curves, entities, sketches) = two_circle_profile_fixture();
-    // Member 11 names curve 99, which no curve record of the Sketch carries.
     let mut selections = [
         loop_selection(10, 0, &[11], true),
         loop_selection(11, 1, &[99], true),
@@ -452,7 +443,6 @@ fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
         ))
     );
 
-    // A lost first member renumbers the remaining member to ordinal zero.
     let mut reordered = [
         loop_selection(10, 0, &[99], true),
         loop_selection(11, 1, &[12], true),
@@ -473,7 +463,6 @@ fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
         ))
     );
 
-    // A group whose members are all lost keeps no member.
     let mut all_lost = selections.clone();
     all_lost[0].lost_reference_records = vec![121];
     let live = super::super::live_profile_members(&group, &all_lost).expect("lost members");

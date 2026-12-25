@@ -29,13 +29,10 @@ const CARRIER: u32 = 1533;
 const SECOND_GROUP: u32 = 1534;
 const OVERRIDE: u32 = 1535;
 
-/// Append the settings record of the scope, its presentation record, the rule
-/// and the allowance record of the rule.
 pub(crate) fn append_settings(records: &mut RecordArchive, rule: Rule) {
     append_controlled_settings(records, rule, NO_OVERRIDE);
 }
 
-/// `controls` holds the mask and nine null references in either order.
 fn append_controlled_settings(records: &mut RecordArchive, rule: Rule, controls: [u8; 13]) {
     let mut settings = vec![0; 10];
     settings.extend_from_slice(&controls);
@@ -53,14 +50,10 @@ fn append_controlled_settings(records: &mut RecordArchive, rule: Rule, controls:
     records.append_unpaired((ALLOWANCE_GUID, 0), rule.allowance_index, &allowance);
 }
 
-/// An archive whose one timeline item is a version-7 `EdgeFlange` of one edge
-/// under `rule`. It owns no `BendRadius` parameter.
 pub(crate) fn f3d_with_edge_flange(smbh: &[u8], rule: Rule) -> Vec<u8> {
     f3d_with_controlled_edge_flange(smbh, rule, NO_OVERRIDE)
 }
 
-/// The archive of [`f3d_with_edge_flange`] with the mask and the null optional
-/// references of its settings record given by `controls`.
 pub(crate) fn f3d_with_controlled_edge_flange(
     smbh: &[u8],
     rule: Rule,
@@ -70,8 +63,6 @@ pub(crate) fn f3d_with_controlled_edge_flange(
     let mut body = vec![0; 9];
     body.push(1);
     body.extend_from_slice(&[0; 64]);
-    // Bend position 3, one edge without a wrapper, the settings, height datum
-    // 2, null angle and height owners, and side code 4 with 11 zero bytes.
     body.extend_from_slice(&3_u32.to_le_bytes());
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.push(0);
@@ -83,8 +74,6 @@ pub(crate) fn f3d_with_controlled_edge_flange(
     body.extend_from_slice(&rule.thickness.to_le_bytes());
     body.extend_from_slice(&2_u32.to_le_bytes());
     body.extend_from_slice(&[0; 6]);
-    // One null result, the separator, a null aggregate group, and one null
-    // edge group.
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.push(0);
     body.extend_from_slice(&0_u32.to_le_bytes());
@@ -98,7 +87,6 @@ pub(crate) fn f3d_with_controlled_edge_flange(
     records.finish(smbh, SCOPE)
 }
 
-/// An archive whose one timeline item is an `Unfold` under `rule`.
 pub(crate) fn f3d_with_unfold(smbh: &[u8], rule: Rule) -> Vec<u8> {
     let mut records = RecordArchive::new();
     records.class(GROUP_GUID, 1, &[BEND_GROUP, STATIONARY_GROUP]);
@@ -113,8 +101,6 @@ pub(crate) fn f3d_with_unfold(smbh: &[u8], rule: Rule) -> Vec<u8> {
     records.finish(smbh, SCOPE)
 }
 
-/// What a version-7 `ContourFlange` scope of [`f3d_with_contour_flange`]
-/// stores.
 #[derive(Clone, Copy)]
 pub(crate) struct ContourFlange {
     pub(crate) symmetric: u8,
@@ -123,16 +109,12 @@ pub(crate) struct ContourFlange {
     pub(crate) centered: u8,
     pub(crate) direction: [f64; 3],
     pub(crate) against_owner: bool,
-    /// Whether the scope names the record that binds its own bend radius.
     pub(crate) bend_radius_override: bool,
-    /// The u32 after the operation word.
     pub(crate) control: u32,
-    /// The flip byte of the operation record.
     pub(crate) flip: u8,
 }
 
 impl ContourFlange {
-    /// One distance on one side, side one, and a zero vector.
     pub(crate) const PLAIN: Self = Self {
         symmetric: 0,
         two_sides: 0,
@@ -191,8 +173,6 @@ impl ContourFlange {
     }
 }
 
-/// An archive whose one timeline item is a `ContourFlange` of the type version
-/// `version` under `rule`. Its parameters do not read.
 pub(crate) fn f3d_with_contour_flange(
     smbh: &[u8],
     version: u32,
