@@ -967,6 +967,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
     pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// What the face reference in the end of each revolution that ends at a face names, by where
+    /// that end starts.
+    pub(crate) turn_faces: Vec<(usize, Option<WalkedEntity>)>,
     /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) chamfers: Vec<WalkedChamfer>,
@@ -1128,6 +1131,7 @@ pub(crate) struct Snapshot {
     thin_walls: usize,
     body_moves: usize,
     turn_ends: usize,
+    turn_faces: usize,
     surface_turns: usize,
     chamfers: usize,
     mesh_sources: usize,
@@ -1229,6 +1233,7 @@ impl<'b> Reader<'b> {
             thin_walls: Vec::new(),
             body_moves: Vec::new(),
             turn_ends: Vec::new(),
+            turn_faces: Vec::new(),
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
@@ -1371,6 +1376,7 @@ impl<'b> Reader<'b> {
             thin_walls: self.thin_walls.len(),
             body_moves: self.body_moves.len(),
             turn_ends: self.turn_ends.len(),
+            turn_faces: self.turn_faces.len(),
             surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
@@ -1461,6 +1467,7 @@ impl<'b> Reader<'b> {
         self.thin_walls.truncate(snapshot.thin_walls);
         self.body_moves.truncate(snapshot.body_moves);
         self.turn_ends.truncate(snapshot.turn_ends);
+        self.turn_faces.truncate(snapshot.turn_faces);
         self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);

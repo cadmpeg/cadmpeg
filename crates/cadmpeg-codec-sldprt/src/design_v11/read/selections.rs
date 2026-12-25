@@ -314,6 +314,14 @@ impl Read<'_> {
         (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
     }
 
+    /// The face at which the turn of the revolution `record` ends.
+    pub(in crate::design_v11) fn turn_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        self.held(record, |exact, lane, span| exact.turn_face(&lane.id, span))
+    }
+
     pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, |exact, lane, span| exact.turn_end(&lane.id, span))
     }

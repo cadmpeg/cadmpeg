@@ -549,6 +549,7 @@ fn type_scalars_from_archive(
     exact.insert_fillet_lists(&lane.id, std::mem::take(&mut walk.fillet_lists));
     exact.insert_thin_walls(&lane.id, std::mem::take(&mut walk.thin_walls));
     exact.insert_body_moves(&lane.id, std::mem::take(&mut walk.body_moves));
+    exact.insert_turn_faces(&lane.id, std::mem::take(&mut walk.turn_faces));
     exact.insert_turn_ends(&lane.id, std::mem::take(&mut walk.turn_ends));
     exact.insert_surface_turns(&lane.id, std::mem::take(&mut walk.surface_turns));
     exact.insert_reference_lists(&lane.id, std::mem::take(&mut walk.reference_lists));
