@@ -1429,8 +1429,12 @@ impl Builder<'_, '_, '_, '_> {
             if known.is_none() {
                 let content = match resource {
                     Resource::Embedded { package, name, .. } => {
-                        let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();
-                        AssetData::new(bytes).map(|data| AssetContent::Embedded { data })
+                        let bytes = package.snapshot.open(self.ctx, &name)?.window();
+                        self.ctx.retain_bytes(
+                            u64_from_index(bytes.len()),
+                            "retain USD texture image",
+                        )?;
+                        AssetData::new(bytes.to_vec()).map(|data| AssetContent::Embedded { data })
                     }
                     Resource::Located(_) | Resource::Unlocated => {
                         NonBlankString::new(path).map(|uri| AssetContent::External { uri })
