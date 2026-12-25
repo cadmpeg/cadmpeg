@@ -20,6 +20,7 @@ use cadmpeg_ir::units::FiniteVector;
 cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner<T>, T, "allocation_owner");
 cadmpeg_core::named_optional_field!(deserialize_boundary_cycle<T>, T, "boundary_cycle");
+cadmpeg_core::named_optional_field!(deserialize_byte_offset<T>, T, "byte_offset");
 cadmpeg_core::named_optional_field!(
     deserialize_canonical_surface_tag<T>,
     T,
@@ -1669,7 +1670,11 @@ pub(crate) struct CatiaPreviewImage {
     /// Globally unique preview identity.
     id: String,
     /// JPEG SOI byte offset in the complete file, when the stream is contiguous.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_byte_offset"
+    )]
     byte_offset: Option<u64>,
     /// Exact encoded length through JPEG EOI.
     byte_len: u64,
