@@ -103,7 +103,7 @@ fn stacked() -> AsmHistoricalTopology {
 /// Faces 10 and 11 with a new face between them for each of `spans`: face 20
 /// with the boundary edges 30 and 31, face 21 with 32 and 33.
 fn output(spans: &[[f64; 2]]) -> AsmHistoricalTopology {
-    let mut topology = match spans {
+    let topology = match spans {
         [_] => single_loop_faces(&[(10, &[30]), (11, &[31]), (20, &[30, 31])]),
         _ => single_loop_faces(&[
             (10, &[30, 32]),
@@ -112,6 +112,12 @@ fn output(spans: &[[f64; 2]]) -> AsmHistoricalTopology {
             (21, &[32, 33]),
         ]),
     };
+    with_ends(topology, spans)
+}
+
+/// `topology` with the points of the boundary edges 30 and 31 at the ends of
+/// the first of `spans`, and of 32 and 33 at the ends of the second.
+fn with_ends(mut topology: AsmHistoricalTopology, spans: &[[f64; 2]]) -> AsmHistoricalTopology {
     for (first, span) in [30, 32].into_iter().zip(spans) {
         for (edge, height) in [first, first + 1].into_iter().zip(span) {
             topology.edge_samples.push(edge_sample(
@@ -500,7 +506,11 @@ fn crossing() -> AsmHistoricalTopology {
 
 /// A bevel along edge 17 of `crossing()`.
 fn one_bevel() -> AsmHistoricalTopology {
-    let mut output = output(&[[0.0, 4.0]]);
+    beveled(output(&[[0.0, 4.0]]))
+}
+
+/// `output` with a bevel along z as face 20.
+fn beveled(mut output: AsmHistoricalTopology) -> AsmHistoricalTopology {
     output.surface_planes.push(AsmHistoricalPlane {
         surface: 120,
         origin: Point3::new(1.0, 0.0, 0.0),
@@ -596,4 +606,70 @@ fn a_member_whose_readings_name_other_pieces_stays_open() {
         assert_eq!(edges, [expected], "{clauses:?}");
         assert_eq!(losses.is_empty(), !completes);
     }
+}
+
+#[test]
+fn a_new_face_beside_a_rewritten_surface_opens_the_edges_of_its_neighbours() {
+    let mut input =
+        single_loop_faces(&[(10, &[17, 18]), (11, &[17, 18]), (12, &[19]), (13, &[19])]);
+    upright(&mut input, 17, 0.0, [0.0, 4.0]);
+    upright(&mut input, 18, 0.0, [6.0, 10.0]);
+    // Face 13 has another surface without a row, so it is no read support of
+    // the new face 22.
+    let output = single_loop_faces(&[
+        (10, &[30, 32]),
+        (11, &[31, 33]),
+        (12, &[34]),
+        (13, &[35]),
+        (20, &[30, 31]),
+        (21, &[32, 33]),
+        (22, &[34, 35]),
+    ]);
+    let mut output = with_ends(output, &[[0.0, 4.0], [6.0, 10.0]]);
+    cylinder(&mut output, 20, 3.0);
+    cylinder(&mut output, 21, 3.0);
+    output.surfaces.push(213);
+    for row in &mut output.face_surfaces {
+        if row.entity == 13 {
+            row.carrier = 213;
+        }
+    }
+    let transition = face_edge_transition(&[20, 21, 22], &[17, 18, 19]);
+    let seen = replaced_edges(&transition, &input, &output).expect("read neighbours");
+    assert_eq!(
+        seen,
+        ReplacedEdges {
+            open: BTreeSet::from([19]),
+            ..found(&[(17, Some(3.0)), (18, Some(3.0))], &[])
+        }
+    );
+    let beside: [(u32, &[i64]); 2] = [(50, &[17, 19]), (54, &[17, 19])];
+    for (members, expected) in [
+        (&ONE_MEMBER[..], GroupEdges::state(1, TIED).assumed()),
+        (&beside[..], GroupEdges::Unread),
+    ] {
+        let set = (members, GroupEdges::Unread, 3.0);
+        let (edges, _) = completed(&[set], Some(seen.clone()));
+        assert_eq!(edges, [expected], "{members:?}");
+    }
+}
+
+#[test]
+fn a_bevel_that_consumes_a_face_replaces_the_edge_of_that_face() {
+    // The bevel 20 runs from face 10 to edge 31, the far edge of face 14.
+    let output = single_loop_faces(&[(10, &[30]), (12, &[31]), (20, &[30, 31])]);
+    let output = beveled(with_ends(output, &[[0.0, 4.0]]));
+    let seen = |span: [f64; 2], removed: &[i64]| {
+        let mut input = single_loop_faces(&[(10, &[17, 18]), (12, &[31]), (14, &[17, 18, 31])]);
+        upright(&mut input, 17, 0.0, span);
+        let ends = [0.0, 5.0].map(|x| Point3::new(x, 0.0, 4.0));
+        straight(&mut input, 18, ends, Vector3::new(1.0, 0.0, 0.0));
+        let mut transition = face_edge_transition(&[20], &TIED);
+        transition.topology.faces.deleted = removed.to_vec();
+        replaced_edges(&transition, &input, &output).expect("read supports")
+    };
+    assert_eq!(seen([0.0, 4.0], &[14]), found(&[(17, None)], &[]));
+    // The bevel is not beside the edge, or the face is not removed.
+    assert_eq!(seen([6.0, 10.0], &[14]), ReplacedEdges::default());
+    assert_eq!(seen([0.0, 4.0], &[]), ReplacedEdges::default());
 }
