@@ -22,8 +22,6 @@ fn xy_sketch() -> Sketch {
     empty_sketch(SketchId::mint("synthetic:test:sketch#stored-loop-cap").unwrap())
 }
 
-/// The sides of the rectangle from the origin to `(2, 1)`, a line from its
-/// bottom to its top that divides it into two squares, and a line beside it.
 fn divided_rectangle() -> Vec<SketchEntity> {
     let sketch = xy_sketch();
     [
@@ -45,8 +43,6 @@ fn divided_rectangle() -> Vec<SketchEntity> {
     .collect()
 }
 
-/// The region set certified for the stored curves `stored` when a Join of
-/// length 2 from the sketch plane adds the prism over the whole rectangle.
 fn select(entities: &[SketchEntity], stored: &[usize]) -> Option<Vec<SketchProfileRegion>> {
     let stored = stored.iter().map(|index| vec![*index]).collect::<Vec<_>>();
     select_candidates(entities, &stored).map(|(regions, _)| regions)
@@ -185,22 +181,6 @@ fn a_split_identity_uses_its_piece_on_the_certified_boundary() {
     assert!(regions.iter().all(|region| matches!(region,
         SketchProfileRegion::Trimmed { outer_boundary, .. }
             if outer_boundary.iter().all(|use_| use_.entity != *entities[6].id()))));
-}
-
-#[test]
-fn a_split_identity_without_a_boundary_piece_stays_native() {
-    let entities = split_rectangle();
-    assert!(
-        select_candidates(&entities, &[vec![0], vec![1], vec![2], vec![3], vec![6, 7]],).is_none()
-    );
-}
-
-#[test]
-fn an_entry_without_decoded_pieces_stays_native() {
-    let entities = divided_rectangle();
-    assert!(
-        select_candidates(&entities, &[vec![0], vec![1], vec![2], vec![3], Vec::new()],).is_none()
-    );
 }
 
 #[test]

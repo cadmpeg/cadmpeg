@@ -20,7 +20,6 @@ fn curve_id(at: usize) -> CurveId {
     CurveId::try_from(format!("test:model:curve#{at:06}")).expect("identity grammar")
 }
 
-/// A line under `depth` composite curves; the outermost is curve 0.
 fn chain(depth: usize) -> CadIr {
     let mut ir = CadIr::empty();
     for at in 0..=depth {

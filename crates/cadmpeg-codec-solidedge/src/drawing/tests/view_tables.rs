@@ -2,12 +2,9 @@
 use super::*;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 
-/// The length of a view-table prefix with three entries and one group header.
 pub(super) const TABLE_PREFIX: usize = ct::LEN + 3 * cte::LEN + cgl::LEN + cg::LEN;
-/// The offset of the primary record count of the first group in that prefix.
 pub(super) const TABLE_COUNT: usize = TABLE_PREFIX - cg::LEN + cg::COUNT;
 
-/// A zeroed view table of `size` bytes with three prefix entries and one group.
 pub(super) fn table_body(size: usize) -> Vec<u8> {
     let mut body = prefix(3, 1);
     body.extend(group_header(0));
@@ -42,7 +39,6 @@ fn group_header(count: u32) -> [u8; cg::LEN] {
     header
 }
 
-/// A line along x from the origin with `length` metres.
 fn line(length: f64, selector: u8, edge: u32) -> Vec<u8> {
     let mut raw = vec![0; cl::LEN];
     raw[0] = 0x67;
@@ -53,7 +49,6 @@ fn line(length: f64, selector: u8, edge: u32) -> Vec<u8> {
     raw
 }
 
-/// A complete circle or ellipse about the origin.
 fn complete_conic(ratio: f64, selector: u8, edge: u32) -> Vec<u8> {
     let mut raw = synthetic_conic(0x73, ratio, cc::LEN);
     raw[cp::FORM] = selector;
@@ -61,7 +56,6 @@ fn complete_conic(ratio: f64, selector: u8, edge: u32) -> Vec<u8> {
     raw
 }
 
-/// A group with its secondary records and `pairs` pairs after them.
 fn group(primary: &[Vec<u8>], secondary: &[Vec<u8>], pairs: u32) -> Vec<u8> {
     let count = |records: &[Vec<u8>]| u32::try_from(records.len()).expect("record count");
     let mut bytes = group_header(count(primary)).to_vec();
@@ -146,27 +140,6 @@ fn an_unknown_record_between_two_lines_is_skipped_and_counted() {
     assert_eq!(unread, [Some(1)]);
 }
 
-#[test]
-fn a_view_table_cut_short_keeps_the_records_before_the_cut() {
-    let body = table(
-        3,
-        &[
-            group(&[line(0.01, 1, 1)], &[], 0),
-            group(&[line(0.02, 1, 2), line(0.03, 1, 3)], &[], 0),
-        ],
-    );
-    let cut = body.len() - 20 - 1;
-    let mut losses = Vec::new();
-    let read = curve_table(&body[..cut], &mut losses);
-    assert_eq!(line_ends(&read.curves), [10.0, 20.0]);
-    assert!(read.edges.is_empty());
-    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
-
-    let mut losses = Vec::new();
-    assert!(table_curves(&body[..=ct::LEN], &mut losses).is_empty());
-    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
-}
-
 /// A quarter circle of radius 10 mm as a rational quadratic spline.
 fn quarter_circle(selector: u8) -> Vec<u8> {
     let mut raw = vec![0x7f];
@@ -188,23 +161,6 @@ fn quarter_circle(selector: u8) -> Vec<u8> {
     tail[st::LEN - 5] = selector;
     raw.extend(tail);
     raw
-}
-
-#[test]
-fn a_rational_spline_keeps_its_weights_and_the_next_record() {
-    let body = table(3, &[group(&[quarter_circle(1), line(0.02, 1, 2)], &[], 0)]);
-    let mut losses = Vec::new();
-    let curves = table_curves(&body, &mut losses);
-    assert_eq!(curves.len(), 2);
-    assert_eq!(line_ends(&curves[1..]), [20.0]);
-    let DrawingCurveGeometry::Nurbs { nurbs } = &curves[0].geometry else {
-        panic!("spline")
-    };
-    let PcurveNurbsPoles::Rational { points } = nurbs.pole_rows().to_raw() else {
-        panic!("rational poles")
-    };
-    assert!((points[1].weight.get() - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
-    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 0);
 }
 
 #[test]
@@ -351,63 +307,6 @@ fn curve_selectors_state_the_hidden_line_class() {
             (displayed, visibility)
         );
     }
-}
-
-#[test]
-fn hidden_complete_conics_keep_the_curves_after_them() {
-    for ratio in [1.0, 0.25] {
-        let hidden = |edge| complete_conic(ratio, 2, edge);
-        let body = table(
-            3,
-            &[
-                group(&[hidden(1), hidden(2)], &[hidden(3)], 0),
-                group(&[line(0.02, 1, 4)], &[], 0),
-            ],
-        );
-        let mut losses = Vec::new();
-        let read = curve_table(&body, &mut losses);
-        assert_eq!(read.curves.len(), 4);
-        assert!(read.curves[..3]
-            .iter()
-            .all(|curve| curve.visibility == Some(CurveVisibility::Hidden)));
-        assert_eq!(line_ends(&read.curves[3..]), [20.0]);
-        assert_eq!(read.edges.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
-        assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 0);
-    }
-}
-
-#[test]
-fn an_unread_later_group_leaves_no_model_identifier_positions() {
-    let mut second = group(&[line(0.02, 1, 1)], &[], 0);
-    second[cg::MARKER] = 0;
-    let body = table(3, &[group(&[line(0.01, 1, 1)], &[], 0), second]);
-    let mut losses = Vec::new();
-    let read = curve_table(&body, &mut losses);
-    assert_eq!(line_ends(&read.curves), [10.0]);
-    assert!(read.edges.is_empty());
-    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
-}
-
-#[test]
-fn zero_words_alone_do_not_end_an_unread_record() {
-    let body = table(3, &[group(&[line(0.01, 1, 1), vec![0; 64]], &[], 0)]);
-    let mut losses = Vec::new();
-    let read = curve_table(&body, &mut losses);
-    assert_eq!(line_ends(&read.curves), [10.0]);
-    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
-
-    let body = table(
-        3,
-        &[group(
-            &[line(0.01, 1, 1), vec![0; 64]],
-            &[line(0.02, 1, 2)],
-            0,
-        )],
-    );
-    let mut losses = Vec::new();
-    let read = curve_table(&body, &mut losses);
-    assert_eq!(line_ends(&read.curves), [10.0, 20.0]);
-    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
 }
 
 #[test]

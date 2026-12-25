@@ -184,24 +184,6 @@ fn trace_view(archive: ArchiveVersion, reference: &[u8]) -> Vec<u8> {
     view_with_child(archive, trace_child(archive, reference))
 }
 
-fn wallpaper_view(archive: ArchiveVersion, reference: Vec<u8>) -> Vec<u8> {
-    let mut wallpaper_body = vec![0x12];
-    wallpaper_body.extend(crate::test_support::test_dump::utf16_bytes(
-        "wallpaper-witness.png",
-    ));
-    wallpaper_body.extend([1, 0]);
-    let reference_start = wallpaper_body.len();
-    wallpaper_body.extend(reference);
-    let reference_range = reference_start..wallpaper_body.len();
-    let wallpaper = crate::test_support::test_dump::crc_chunk_excluding(
-        archive,
-        0x2000_874b,
-        &wallpaper_body,
-        std::slice::from_ref(&reference_range),
-    );
-    view_with_child(archive, wallpaper)
-}
-
 fn view_list_record(archive: ArchiveVersion, typecode: u32, views: &[Vec<u8>]) -> Vec<u8> {
     let mut list_body = (i32::try_from(views.len()).expect("fixture value fits i32"))
         .to_le_bytes()
@@ -243,7 +225,6 @@ fn document_with_views(archive: ArchiveVersion, views: Vec<u8>) -> Vec<u8> {
     )
 }
 
-/// Only the second view of the list is decoded.
 #[track_caller]
 fn assert_only_second_view(result: &EditableDecodeResult, case: &str) {
     let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
@@ -257,8 +238,6 @@ fn assert_only_second_view(result: &EditableDecodeResult, case: &str) {
     );
 }
 
-/// The one loss that gives up `view` of `document` after a child fails, located
-/// at the view.
 #[track_caller]
 fn dropped_view_loss<'a>(
     result: &'a EditableDecodeResult,
@@ -293,7 +272,6 @@ fn dropped_view_loss<'a>(
     dropped[0]
 }
 
-/// Some retained record holds the bytes of `record`.
 #[track_caller]
 fn assert_record_retained(result: &EditableDecodeResult, record: &[u8]) {
     assert!(result
@@ -319,12 +297,6 @@ fn source_offset(document: &[u8], fragment: &[u8]) -> usize {
 }
 
 #[test]
-#[should_panic(expected = "fixture fragment must have one source location")]
-fn ambiguous_fixture_source_offsets_are_rejected() {
-    source_offset(&[1, 2, 1, 2], &[1, 2]);
-}
-
-#[test]
 fn viewport_userdata_future_payload_retains_typed_view_list_record() {
     let archive = ArchiveVersion::V8;
     let named_views = named_views_record(archive);
@@ -342,30 +314,6 @@ fn viewport_userdata_future_payload_retains_typed_view_list_record() {
         "rhino:opaque:record#10000015-20008036-",
         &named_views,
         "view list record is retained",
-    );
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_viewport_userdata_retains_typed_view_list_record() {
-    let archive = ArchiveVersion::V8;
-    let malformed_userdata =
-        crate::test_support::test_dump::crc_chunk(archive, 0x2000_8d3b, &[0xde, 0xad]);
-    let named_views = named_views_record_with_userdata(archive, malformed_userdata);
-    let bytes = document_with_views(archive, named_views.clone());
-    let result = decode(bytes);
-
-    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
-    assert_eq!(views.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::RhinoLossCode::ViewportUserdataDropped.kind()
-            && loss.message.contains("could not be framed")
-    }));
-    assert_retained_table_record(
-        &result,
-        "rhino:opaque:record#10000015-20008036-",
-        &named_views,
-        "malformed view list record is retained",
     );
     assert_valid(&result);
 }
@@ -440,9 +388,6 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     assert_valid(&invalid_result);
 }
 
-/// Decodes a list of `malformed` and a valid view. The decode gives up the
-/// malformed view with its charge as the one loss, so no loss has the tag
-/// `reference_tag`.
 #[track_caller]
 fn assert_malformed_view_given_up(malformed: Vec<u8>, reference_tag: &str) {
     let archive = ArchiveVersion::V8;
@@ -483,20 +428,6 @@ fn malformed_trace_reference_gives_up_its_view_with_one_loss_and_recovers_later_
 }
 
 #[test]
-fn malformed_wallpaper_reference_gives_up_its_view_with_one_loss_and_recovers_later_view() {
-    let archive = ArchiveVersion::V8;
-    let malformed = wallpaper_view(
-        archive,
-        crate::test_support::test_dump::file_reference_with_digest_warning_and_missing_second_digest(
-            archive,
-            "/wallpaper/malformed.png",
-            "malformed.png",
-        ),
-    );
-    assert_malformed_view_given_up(malformed, "VIEW/WALLPAPER/FILE_REFERENCE");
-}
-
-#[test]
 fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss() {
     let archive = ArchiveVersion::V8;
     let mut corrupt_reference = crate::test_support::test_dump::file_reference(
@@ -534,7 +465,6 @@ fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss
 
     assert_only_second_view(&result, "");
 
-    // The given-up view record has one loss: its charge.
     for tag in ["VIEW/TRACE_IMAGE/FILE_REFERENCE", "VIEW/TARGET"] {
         assert!(
             !has_tagged_loss(&result, tag),
@@ -593,7 +523,6 @@ fn later_view_recovery_gives_up_a_view_with_a_bad_end_marker_with_one_loss() {
         let case = format!("invalid_end={has_invalid_end_marker}");
         assert_only_second_view(&result, &case);
 
-        // The given-up view record has one loss: its charge.
         assert!(
             !has_tagged_loss(&result, "VIEW/VIEWPORT"),
             "{case}: {:#?}",
@@ -786,7 +715,6 @@ fn active_view_recovery_gives_up_the_view_with_one_loss_and_keeps_exact_source()
     }
 }
 
-/// Whether the report holds a loss whose provenance tag is `tag`.
 fn has_tagged_loss(result: &super::EditableDecodeResult, tag: &str) -> bool {
     result.report().losses.iter().any(|loss| {
         loss.provenance

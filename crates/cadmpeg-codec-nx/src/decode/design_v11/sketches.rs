@@ -20,7 +20,6 @@ use cadmpeg_ir::native::native_record_id;
 use super::operation::resolved_construction;
 use crate::native::operation::SketchRecord;
 
-/// The design sketch of `record`, which `owner` owns, with its entities.
 pub(super) fn state(
     owner: &FeatureId,
     record: &SketchRecord,

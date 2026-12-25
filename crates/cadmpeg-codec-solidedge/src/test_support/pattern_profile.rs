@@ -7,11 +7,8 @@ use super::{
     Object, ProfileFrame, DRESSUP_CLASSES,
 };
 
-/// The identifier of the first pattern profile of [`document`]; each later
-/// one has the next identifier.
 pub(crate) const PATTERN: u32 = 310;
 
-/// The size of the curve entry with tag `tag`; an unknown tag has a line size.
 fn entry_size(tag: u8) -> usize {
     match tag {
         b't' => 58,
@@ -20,12 +17,9 @@ fn entry_size(tag: u8) -> usize {
     }
 }
 
-/// A pattern profile: its frame and, for each member, the identifier and the
-/// tag of its curve entry.
 pub(crate) struct Pattern<'a> {
     pub(crate) frame: ProfileFrame,
     pub(crate) members: &'a [(u32, u8)],
-    /// The difference between the two stored member counts.
     pub(crate) count_error: u32,
 }
 
@@ -56,9 +50,6 @@ impl Pattern<'_> {
     }
 }
 
-/// A document with one feature of `function`, object 10. `words` and `slots`
-/// give the values after the function name. Source `k` is the profile group
-/// `100 + 1000 k` on the XY plane, with members from `200 + 1000 k`.
 pub(crate) fn document(
     function: &str,
     words: &[(usize, u32)],
@@ -89,21 +80,6 @@ pub(crate) fn document_with_replaced_member(
     document_of(function, words, extra, patterns, &[])
 }
 
-/// As [`document`], but the first source profile stores only its first member
-/// table containing `first`.
-pub(crate) fn document_with_single_table_source(
-    function: &str,
-    words: &[(usize, u32)],
-    sources: &[&[Member2d]],
-    patterns: &[Pattern<'_>],
-    first: &[u32],
-) -> Vec<u8> {
-    let mut extra = source_groups(sources);
-    let list = extra.iter_mut().find(|object| object.id == 102).unwrap();
-    list.body = profile_2d_body(first);
-    document_of(function, words, extra, patterns, &[])
-}
-
 /// The profile groups of `sources`.
 fn source_groups(sources: &[&[Member2d]]) -> Vec<Object> {
     let xy = ProfileFrame {
@@ -131,14 +107,4 @@ fn document_of(
     }
     let classes = legacy::classes(&DRESSUP_CLASSES);
     slotted_document(function, words, extra, slots, &classes)
-}
-
-/// A document with one feature of `function`, object 10, and the objects
-/// `extra`. `words` gives the values after the function name.
-pub(crate) fn feature_document(
-    function: &str,
-    words: &[(usize, u32)],
-    extra: Vec<Object>,
-) -> Vec<u8> {
-    document_of(function, words, extra, &[], &[])
 }

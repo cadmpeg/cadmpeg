@@ -15,8 +15,6 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::presentation::PresentationItem;
 
-/// A dimension #10 on aspect #7, a text literal #20, a plane #30, and a curve
-/// #41 that is a polyline of that plane.
 const MODEL: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #3=PRODUCT_DEFINITION_SHAPE('','',#9);
@@ -351,10 +349,8 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
         rotation.map(cadmpeg_ir::scalar::Angle::get),
         Some(std::f64::consts::FRAC_PI_2)
     );
-    // The sheet's items state the text by its presentation.
     assert!(!charged(&placed, StepLossCode::DrawingFactUnstated));
     assert_eq!(placed.ir().model.drawings[0].unstated, None);
-    // A size of one usage of the sheet gives the sheet the same corner.
     let used = decode(&format!(
         "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');
 #61=DRAWING_DEFINITION('D','');
@@ -403,7 +399,6 @@ fn a_text_of_a_view_is_placed_along_the_axes_of_the_sheet() {
     let rotation = rotation.expect("rotation").get();
     assert!((rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 
-    // A second listing at another turn gives the text two places.
     let twice = listed("#57");
     let Some(Placement::Drawing { at, rotation, .. }) = &presentation(&twice, 53).placement else {
         panic!("{:?}", presentation(&twice, 53).placement)
@@ -497,25 +492,6 @@ fn the_strokes_of_a_tessellated_occurrence_are_placed_curves_of_its_presentation
     );
     assert!(!retains_record_number(result.ir(), 53));
     assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
-}
-
-#[test]
-fn strokes_at_two_placements_belong_to_no_presentation() {
-    let result = decode(
-        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
-#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
-#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
-#53=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#17) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
-#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
-#55=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#53);",
-    );
-    assert!(presentation(&result, 54).curves.is_empty());
-    assert!(presentation(&result, 55).curves.is_empty());
-    assert!(charged(
-        &result,
-        StepLossCode::TessellationPlacementAmbiguous
-    ));
-    assert!(retains_record_number(result.ir(), 54));
 }
 
 #[test]

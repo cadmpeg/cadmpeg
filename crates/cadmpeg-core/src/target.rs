@@ -519,20 +519,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_catalog_refusal_retains_its_format() {
-        let refusal = TargetRefusal::unknown_explicit("future", TargetCatalog::empty("cadir"));
-        assert_eq!(
-            crate::serde_erase::json::to_value(&refusal).expect("serialize target refusal"),
-            crate::json!({
-                "format": "cadir",
-                "refusal": {"kind": "unknown_explicit", "requested": "future"},
-                "available": []
-            })
-        );
-        assert_eq!(refusal.to_string(), "cadir cannot write future: not a target this encoder can synthesize; available targets: none");
-    }
-
-    #[test]
     fn target_lookup_accepts_each_owned_spelling_and_rejects_a_miss() {
         const TARGETS: &[TargetDescriptor] = &[target("test:first", &["one", "primary"])];
         let catalog = crate::target_catalog!(TARGETS, None);

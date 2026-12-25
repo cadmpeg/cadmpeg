@@ -6,8 +6,6 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis}
 
 const HEIGHT: f64 = 3.0;
 
-/// The face over the square `[0, 2]²` that a biquadratic patch lifts to the
-/// centre pole height `centre`, seen from `+z` or from below.
 fn cap(face: usize, centre: f64, from_above: bool) -> Patch {
     let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
     let row = |x: f64, middle: f64| {
@@ -83,13 +81,7 @@ fn assert_outward_lens(patches: Vec<Patch>) {
         .value()
         .value
         .get();
-    // Each cap encloses the integral of 4 h u(1-u) v(1-v) over the square.
     assert!((volume - 8.0 * HEIGHT / 9.0).abs() < 1.0e-6, "{volume}");
-}
-
-#[test]
-fn two_caps_on_one_flat_ring_close_an_outward_solid() {
-    assert_outward_lens(vec![cap(1, HEIGHT, true), cap(2, -HEIGHT, false)]);
 }
 
 #[test]

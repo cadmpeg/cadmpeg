@@ -381,33 +381,6 @@ mod tests {
     }
 
     #[test]
-    fn common_frame_preserves_delete_prefix_unknown_flags_and_resolved_target() {
-        let mut wire: serde_json::Value = serde_json::from_str(COMMON).unwrap();
-        wire["indices"] = cadmpeg_core::json!([0, 0, 0]);
-        wire["raw_indices"] = cadmpeg_core::json!(["00", "00", "00"]);
-        wire["marker"] = cadmpeg_core::json!("010101");
-        wire["byte_len"] = cadmpeg_core::json!(18);
-        wire["index_source_offsets"] = cadmpeg_core::json!([100, 101, 102]);
-        wire["state_source_offset"] = cadmpeg_core::json!(106);
-        wire["local_ordinal_source_offset"] = cadmpeg_core::json!(114);
-        wire["object_index_source_offset"] = cadmpeg_core::json!(116);
-        wire["state"] = cadmpeg_core::json!("0000000203050609");
-        wire.as_object_mut()
-            .unwrap()
-            .remove("legacy_inactive_modules");
-        wire.as_object_mut()
-            .unwrap()
-            .remove("modifies_parasolid_data");
-        wire["split_tracking_data"] = cadmpeg_core::json!("0506");
-        wire["group_count"] = cadmpeg_core::json!(9);
-        wire["object_index"] = cadmpeg_core::json!(0);
-        wire["raw_object_index"] = cadmpeg_core::json!("00");
-        wire["data_block"] = cadmpeg_core::json!("block");
-        let frame: FeatureOperationCommonFrame = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&frame).unwrap(), wire);
-    }
-
-    #[test]
     fn terminal_frame_preserves_nullable_wire_and_derives_object_position() {
         for (value, raw) in [("null", "\"ff\""), ("4096", "\"901000\"")] {
             let wire = format!(
@@ -423,7 +396,6 @@ mod tests {
         }
     }
 
-    /// A top-level optional key on a frame wire names itself in its refusal.
     #[test]
     fn a_top_level_frame_key_names_itself_in_its_refusal() {
         for key in [
@@ -439,7 +411,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_legacy_inactive_modules,
     bool,

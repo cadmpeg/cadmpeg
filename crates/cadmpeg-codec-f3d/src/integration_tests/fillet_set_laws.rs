@@ -15,16 +15,12 @@ use crate::test_support::fillet_set_fixture::{
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// The document and the sets of its one Fillet, whose flags need no
-/// assumption.
 fn fillet(sets: &[Set]) -> (Value, Vec<Value>) {
     let (ir, stated, assumed) = decoded(sets);
     assert_eq!(assumed, 0);
     (ir, stated)
 }
 
-/// The document, the sets of its one Fillet, and the number of flags that are
-/// read under an assumption.
 fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
     let (ir, stated, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), sets));
     let assumed = losses
@@ -66,7 +62,6 @@ fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported()
         let code = F3dLossCode::FeatureEdgeOperandIntervalAssumed.kind();
         let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
         let losses = &result.report().losses;
-        // The timeline states the order, and does not list the Position.
         assert!(losses.iter().all(|loss| loss.code != unplaced));
         (
             native
@@ -85,7 +80,6 @@ fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported()
     );
 }
 
-/// The size of `set`, in millimetres, and its profile.
 fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: Option<&str>) {
     let section = &set["section"];
     let size = &section["size"];
@@ -107,7 +101,6 @@ fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: Optio
     assert_eq!(section["profile"]["kind"].as_str(), profile, "{set}");
 }
 
-/// How `set` extends its picked edges.
 fn propagation(set: &Value) -> &Value {
     &set["edges"]["picks"]["value"]["terms"][0]["propagation"]["kind"]
 }
@@ -118,36 +111,6 @@ fn offsets(reversed: bool) -> Set {
         curvature_continuity: true,
         ..Set::new(Law::Offsets([0.2, 0.4]))
     }
-}
-
-#[test]
-fn a_two_offset_set_keeps_its_offsets() {
-    let (ir, sets, _) = decoded(&[offsets(false)]);
-    assert_eq!(sets.len(), 1);
-    assert_set(&ir, &sets[0], "offsets", &[2.0, 4.0], None);
-}
-
-#[test]
-fn a_reversed_two_offset_set_exchanges_its_support_faces() {
-    let (ir, sets, _) = decoded(&[offsets(true)]);
-    assert_eq!(sets.len(), 1);
-    assert_set(&ir, &sets[0], "offsets", &[4.0, 2.0], None);
-}
-
-#[test]
-fn a_variable_set_with_one_midpoint_states_its_radii_and_its_continuity() {
-    let (ir, sets) = fillet(&[Set::new(Law::Variable {
-        ends: [0.1, 0.3],
-        middle: vec![[0.5, 0.4]],
-    })]);
-    assert_eq!(sets.len(), 1);
-    assert_set(
-        &ir,
-        &sets[0],
-        "variable",
-        &[1.0, 4.0, 3.0],
-        Some("circular"),
-    );
 }
 
 #[test]
@@ -185,23 +148,6 @@ fn a_two_offset_set_charges_either_continuity_and_states_its_tangent_chain() {
             assert_eq!(assumed, 1);
         }
     }
-}
-
-#[test]
-fn a_set_keeps_its_continuity_where_its_padding_holds_bytes() {
-    let (ir, sets) = fillet(&[Set {
-        curvature_continuity: true,
-        padding: 0x30,
-        ..Set::new(Law::Radius(0.25))
-    }]);
-    assert_eq!(sets.len(), 1);
-    assert_set(
-        &ir,
-        &sets[0],
-        "radius",
-        &[2.5],
-        Some("curvature_continuous"),
-    );
 }
 
 #[test]

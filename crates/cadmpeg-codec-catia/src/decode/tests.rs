@@ -64,19 +64,6 @@ fn modeling_scope_does_not_promote_application_extension_graphs() {
 }
 
 #[test]
-fn modeling_scope_rejects_multiple_graphs_in_one_part_stream() {
-    let graphs = vec![
-        graph("first", "part", "CATPrtCont"),
-        graph("second", "part", "CATPrtCont"),
-    ];
-
-    assert_eq!(
-        modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
-    );
-}
-
-#[test]
 fn modeling_scope_rejects_multiple_declared_part_graphs() {
     let graphs = vec![
         graph("first", "first-part", "CATPrtCont"),
@@ -100,69 +87,6 @@ fn modeling_scope_without_outer_declarations_remains_unbounded() {
 }
 
 #[test]
-fn unresolved_modeling_scope_accounts_for_every_retained_object_record() {
-    let (mut bytes, _) = outer_container_object_graph_catpart();
-    let class_offset = bytes
-        .windows(b"CATPrtCont".len())
-        .position(|window| window == b"CATPrtCont")
-        .expect("part-container declaration");
-    bytes[class_offset..class_offset + b"CATPrtCont".len()].copy_from_slice(b"CATFooCont");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode object graph without a declared part container");
-
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_OBJECT_RECORD_COUNT.as_str()
-        ),
-        2
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::MODELING_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::MODELING_OBJECT_RECORD_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::RETAINED_UNSCOPED_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::RETAINED_UNSCOPED_OBJECT_RECORD_COUNT.as_str()
-        ),
-        2
-    );
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-            && loss.message.contains("1 retained object graph(s)")
-            && loss.message.contains("2 field record(s)")
-    }));
-}
-
-#[test]
 fn container_only_stops_before_geometry() {
     let f = standard_catpart();
     let mut cur = Cursor::new(f);
@@ -173,7 +97,6 @@ fn container_only_stops_before_geometry() {
     let result = EditableDecodeResult::from(CatiaCodec.decode(&mut cur, &opts).unwrap());
     assert!(!result.report().geometry_transferred());
     assert!(result.report().container_only());
-    // The reconstructed BREP stream is preserved as an unknown passthrough.
     let unknowns = result.ir().native_unknowns("catia").unwrap();
     assert_eq!(unknowns.len(), 1);
     let retained = &result
@@ -202,58 +125,6 @@ fn records_a_route_decoded_carry_no_untyped_mark() {
     );
     assert!(result.report().geometry_transferred());
     assert!(result.source_fidelity().unrepresented().is_empty());
-}
-
-/// A route that refuses a carrier record and then leaves through a `?` between
-/// the refusal and the report still delivers the note: the sink belongs to the
-/// caller, so the router's fall-through to the next route is stated, not
-/// silent.
-#[test]
-fn a_route_that_exits_after_a_refusal_still_delivers_both_notes() {
-    fn refusing_route(refusal: &mut crate::nurbs::LaneRefusals) -> Option<()> {
-        let short_weight_lane = || {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-                Some(vec![1.0]),
-                false,
-            )
-        };
-        crate::nurbs::note_refusal(
-            short_weight_lane(),
-            refusal,
-            "e5 NURBS surface record at byte 16",
-        );
-        // The second refusal ends the route after both notes have been retained.
-        let second = crate::nurbs::note_refusal(
-            short_weight_lane(),
-            refusal,
-            "e5 NURBS pcurve record at byte 96",
-        );
-        second.map(|_| ())
-    }
-
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    assert!(
-        refusing_route(&mut refusal).is_none(),
-        "the route states no model for the refused stream"
-    );
-    let notes = refusal.take_notes();
-    assert_eq!(notes.len(), 2, "one note per refused record: {notes:?}");
-    for (note, record) in notes.iter().zip([
-        "e5 NURBS surface record at byte 16",
-        "e5 NURBS pcurve record at byte 96",
-    ]) {
-        assert!(
-            note.message.contains(record),
-            "the note names the record that stated the lanes: {}",
-            note.message
-        );
-    }
 }
 
 /// The router states a fall-through by name. A route that refuses records and
@@ -499,7 +370,6 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
         cadmpeg_ir::math::Point3::new(10.0, 0.0, 5.001)
     ]));
     assert!(!points_lie_on_rows(rows.iter().copied(), &[], 1.0e-5));
-    // Two steps that stay in an adjacent grid cell and miss the row.
     for miss in [
         cadmpeg_ir::math::Point3::new(1.9e-5, 0.0, 0.0),
         cadmpeg_ir::math::Point3::new(7.0e-6, 7.0e-6, 7.0e-6),

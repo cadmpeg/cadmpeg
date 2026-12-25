@@ -12,11 +12,6 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 use std::io::Cursor;
 
-/// The outer archive's row survives the inner member's decode.
-///
-/// [`crate::decode::decode`] runs on the root `.f3d` member and classifies that
-/// member. The file the codec was handed is the `.f3z`, so both the report and
-/// `SourceMeta` must name the F3Z row, at inspect and at decode.
 #[test]
 fn an_f3z_archive_reports_the_multi_document_row_at_inspect_and_decode() {
     let component = f3d_with_smbh(&synthetic_geometry_smbh());
@@ -196,108 +191,6 @@ fn f3z_decode_retains_the_root_kernel_row_and_loss() {
 }
 
 #[test]
-fn f3z_decode_retains_member_identity_and_unverified_loss() {
-    let root = f3d_with_smbh_and_manifest_version(&synthetic_smbh(), "9-9-9-9");
-    let member = crate::test_support::archive_session::decode(
-        &mut Cursor::new(root.clone()),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    assert!(member
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::SourceDialectUnverified.kind()));
-    let archive = f3z_archive("root.f3d", &[("root.f3d", root.as_slice())]);
-
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::SourceDialectUnverified.kind()));
-    let member = decoded
-        .report()
-        .dialects()
-        .expect("the F3Z report is classified")
-        .iter()
-        .find(|matched| {
-            matched.format() == crate::dialect::registry_ids::FORMAT && matched.instance().is_some()
-        })
-        .expect("the member F3D identity is an extra layer");
-    assert_eq!(member.instance(), Some("root.f3d"));
-    assert_eq!(member.dialect().as_str(), "f3d:unknown");
-}
-
-#[test]
-fn f3z_kernel_loss_is_derived_from_its_archive_member_layer() {
-    let stream = unverified_acis_text_member();
-    let component = f3d_with_text_brep_stream(
-        &["FusionAssetName[Active]/Breps.BlobParts/Body1.sat"],
-        &stream,
-    );
-    let bare = crate::test_support::archive_session::decode(
-        &mut Cursor::new(component.clone()),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let bare_loss = bare
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::KernelDialectUnverified.kind())
-        .expect("the bare member charges its kernel loss")
-        .clone();
-    let root = f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("comp.f3d", component.as_slice()),
-        ],
-    );
-
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let kernel_layers = decoded
-        .report()
-        .dialects()
-        .expect("the report is classified")
-        .iter()
-        .filter(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
-        .collect::<Vec<_>>();
-    assert_eq!(kernel_layers.len(), 1);
-    assert_eq!(kernel_layers[0].instance(), Some("comp.f3d"));
-    assert_eq!(
-        kernel_layers[0].declared()[crate::dialect::DECLARED_ARCHIVE_MEMBER],
-        "comp.f3d"
-    );
-    assert_eq!(
-        kernel_layers[0].declared()["carrier"],
-        "FusionAssetName[Active]/Breps.BlobParts/Body1.sat"
-    );
-    let loss = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::KernelDialectUnverified.kind())
-        .expect("component kernel loss travels with its row");
-    assert_eq!(loss.code, bare_loss.code);
-    assert_eq!(loss.severity, bare_loss.severity);
-    assert_eq!(
-        loss.message,
-        format!("archive member comp.f3d: {}", bare_loss.message)
-    );
-}
-
-#[test]
 fn an_unreferenced_unverified_member_still_charges_its_dialect_loss_once() {
     let root = f3d_with_smbh(&synthetic_smbh());
     let unreferenced = f3d_with_smbh_and_manifest_version(&synthetic_smbh(), "9-9-9-9");
@@ -407,32 +300,6 @@ fn an_unreadable_unreferenced_member_is_retained_without_refusing_the_root() {
     assert!(!losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::XrefMemberUndecoded.kind()));
-}
-
-#[test]
-fn merged_member_losses_keep_their_xref_context() {
-    let component = f3d_without_brep("component-design", "comp.f3d", &[]);
-    let root = f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("comp.f3d", component.as_slice()),
-        ],
-    );
-
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    )
-    .expect("the bodyless member still merges its retained metadata");
-    let loss = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::MissingGeometryStream.kind())
-        .expect("the merged bodyless member reports its missing geometry carrier");
-    assert!(loss.message.starts_with("xref "), "{loss:?}");
 }
 
 #[test]

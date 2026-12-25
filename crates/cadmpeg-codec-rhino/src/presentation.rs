@@ -439,7 +439,6 @@ impl From<CodecError> for PatternTransferError {
 }
 
 impl PatternTransferError {
-    /// The cause of the give-up of the record that this error ends.
     const fn cause(&self) -> Cause {
         match self {
             Self::Framing(error) => error.cause(),
@@ -1587,33 +1586,6 @@ fn parse_physically_based_material(
     })
 }
 
-fn parse_uuid_text(value: &str) -> Option<Uuid> {
-    let mut bytes = [0_u8; 16];
-    let mut nibble = None;
-    let mut index = 0;
-    for byte in value.bytes() {
-        if byte == b'-' {
-            continue;
-        }
-        let value = match byte {
-            b'0'..=b'9' => byte - b'0',
-            b'a'..=b'f' => byte - b'a' + 10,
-            b'A'..=b'F' => byte - b'A' + 10,
-            _ => return None,
-        };
-        if let Some(high) = nibble.take() {
-            if index == bytes.len() {
-                return None;
-            }
-            bytes[index] = (high << 4) | value;
-            index += 1;
-        } else {
-            nibble = Some(value);
-        }
-    }
-    (index == bytes.len() && nibble.is_none()).then_some(Uuid::from_canonical(bytes))
-}
-
 fn parse_legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1711,7 +1683,7 @@ fn classify_rdk_material_payload(
             "legacy RDK material has no instance-id attribute",
         )
     })?;
-    let instance_id = parse_uuid_text(instance_id).ok_or_else(|| {
+    let instance_id = Uuid::from_text(instance_id).ok_or_else(|| {
         FramingError::structural(
             payload_range.start,
             "legacy RDK material instance-id is not a UUID",
@@ -1722,7 +1694,6 @@ fn classify_rdk_material_payload(
     ))
 }
 
-/// The class userdata that holds an RDK material instance.
 fn rdk_material_records(
     userdata: &[UserdataDescriptor],
 ) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
@@ -1827,7 +1798,6 @@ fn class_data_prefix(
     expect_class(class, record, expected)
 }
 
-/// The class data range of `class`, which must be of the `expected` class.
 fn expect_class(
     class: ClassDescriptor,
     record: &Record,
@@ -2026,8 +1996,6 @@ fn class_data_with_userdata(
     Ok((expect_class(class, record, expected)?, userdata))
 }
 
-/// The value of `value`, or `None` with the cause and the text of its
-/// failure in `failure`.
 fn optional_malformed<T>(
     failure: &mut (Cause, String),
     value: Result<T, FramingError>,
@@ -2472,7 +2440,6 @@ fn parse_material(
         (reader, component, 6, true)
     } else {
         let mut outer = BoundedReader::new(data, range.start, range.end)?;
-        // The first packed byte is the fixed outer material version 2.0.
         if outer.u8()? != 0x20 {
             return Err(FramingError::unsupported(
                 range.start,
@@ -2639,11 +2606,6 @@ fn parse_group(
     })
 }
 
-/// Makes the record identities of one table unique where the archive repeats a
-/// UUID or archive index. Every record that shares its identity gets the
-/// offset and position of its own record as a suffix, because no one of them
-/// owns the shared key; its `source_uuid` and `archive_index` keep that key.
-/// `rows` holds the identity and source offset of each record in table order.
 fn separate_repeated_ids(
     losses: &mut Vec<LossNote>,
     kind: &str,
@@ -2714,8 +2676,6 @@ fn parse_light(
         length = finite3(&mut reader, "light length")?;
         width = finite3(&mut reader, "light width")?;
     }
-    // A stored hotspot is admitted finite; an older record derives it from the
-    // spot exponent, a value clamped to `[0, 1]` that no reader admits.
     let hotspot = if packed & 0x0f >= 2 {
         read_finite(&mut reader, "light hotspot")?.get()
     } else {
@@ -2835,8 +2795,6 @@ fn parse_linetype(
         )
         .into());
     };
-    // An unknown or out-of-order extension has no generic width. The source
-    // reader consumes its identifier and leaves a bounded suffix.
     reader.skip_remaining()?;
     let mut segments = Vec::new();
     for segment in values {
@@ -2918,7 +2876,6 @@ fn hatch_line_fields(reader: &mut BoundedReader<'_>) -> Result<SourceHatchLine, 
     })
 }
 
-/// The pattern selector defines length units independently of display mode.
 fn hatch_pattern_scale(
     settings: Option<HatchPatternDistanceSettings>,
     binding: UnitBinding,
@@ -4304,8 +4261,6 @@ fn parse_text_style(
     })
 }
 
-/// The give-up text of the presentation record `record` of `kind`, which the
-/// decoder retains because the document has no physical unit `binding`.
 fn unbound_presentation_text(record: &Record, binding: UnitBinding, kind: &str) -> String {
     format!(
         "{}: {kind} record at offset {} was retained as complete source because the document has no physical millimetre binding ({})",
@@ -4315,8 +4270,6 @@ fn unbound_presentation_text(record: &Record, binding: UnitBinding, kind: &str) 
     )
 }
 
-/// The key of a layer's native record: its UUID where no other layer holds
-/// it, else its archive index and source offset.
 pub(crate) fn layer_record_key(layer: &settings::LayerRecord, unique_id: bool) -> String {
     match layer.id.filter(|_| unique_id) {
         Some(id) => format!("{id}"),

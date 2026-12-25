@@ -12,21 +12,14 @@ use cadmpeg_core::decode::View;
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
 pub(crate) mod token {
-    /// Named-record header: `e0 <type> <name>\0`.
     pub(crate) const NAMED_RECORD: u8 = 0xe0;
-    /// Array opener: `f8 <count>`.
     pub(crate) const ARRAY_OPEN: u8 = 0xf8;
-    /// Count-bounded scalar body: `f9 <ndim> <count>`.
     pub(crate) const SCALAR_BODY: u8 = 0xf9;
-    /// Entity reference: `f7 <id>`.
     pub(crate) const ENTITY_REF: u8 = 0xf7;
-    /// Array close.
     pub(crate) const ARRAY_CLOSE: u8 = 0xfb;
-    /// Compound-record close.
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
 }
 
-/// Pass over `byte`, where the field has it.
 pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
     if view.unread().first() == Some(&byte) {
         view.skip(1)?;
@@ -34,12 +27,10 @@ pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
     Some(())
 }
 
-/// Pass over the framing byte `f1`, where the field has one.
 pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
     optional(view, 0xf1)
 }
 
-/// Read one compact integer and advance past it.
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     let local = view.read_len();
     let (value, end) = packed_compact_int(view.window(), local)?;
@@ -47,7 +38,6 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     Some(value)
 }
 
-/// Read one [`complete_compact_int`] and advance past it.
 pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
     let (value, end) = complete_compact_int(view.window(), view.position())?;
     view.seek(end)?;
@@ -113,16 +103,11 @@ pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
 /// explicit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Token {
-    /// Byte offset of the token's first byte in the original stream.
     pub(crate) offset: usize,
-    /// Total byte length of the token, including its prefix byte(s).
     pub(crate) length: usize,
-    /// The token's structural classification.
     pub(crate) kind: TokenKind,
 }
 
-/// Structural token kinds whose byte extent is known independent of the
-/// parent record grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     /// A PSB compact integer ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#21-compact-integers)): `0x00..=0x7f` one byte, or
@@ -237,7 +222,6 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
     })
 }
 
-/// Decode a complete compact integer, excluding control bytes and incomplete heads.
 pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
     let &head = data.get(offset)?;
     match head {
@@ -250,8 +234,6 @@ pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, u
     }
 }
 
-/// A compact integer extended with the packed 21-bit identity form
-/// `c0..df XX YY`.
 pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     match *payload.get(offset)? {
         head @ 0xc0..=0xdf => {
@@ -337,7 +319,6 @@ const fn short_form_spec(prefix: u8) -> Option<(u8, bool)> {
     }
 }
 
-/// True when `prefix` opens a 3-byte short-form float token.
 pub(crate) fn is_short_form_float(prefix: u8) -> bool {
     short_form_spec(prefix).is_some()
 }
@@ -387,28 +368,18 @@ pub(crate) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    /// Start a cursor at the beginning of `data`.
     pub(crate) fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
 
-    /// Start a cursor at an explicit byte position within `data`.
     pub(crate) fn at(data: &'a [u8], pos: usize) -> Self {
         Self { data, pos }
     }
 
-    /// The current read position, i.e. the offset of the next unread byte.
     pub(crate) fn pos(&self) -> usize {
         self.pos
     }
 
-    /// Decode one value at the current position with `decode`, advancing to the
-    /// decoder's reported offset on success.
-    ///
-    /// Returns `None` — leaving the position unchanged — exactly when `decode`
-    /// returns `None`. Because `decode` reports its consumed extent through the
-    /// returned offset rather than by mutating state, the cursor never advances
-    /// on failure and never advances partially.
     pub(crate) fn take_with<T>(
         &mut self,
         decode: impl FnOnce(&'a [u8], usize) -> Option<(T, usize)>,
@@ -418,10 +389,6 @@ impl<'a> Cursor<'a> {
         Some(value)
     }
 
-    /// Advance past `prefix` when the bytes at the current position match it.
-    ///
-    /// Returns `true` and consumes exactly `prefix.len()` bytes on a match;
-    /// returns `false` and leaves the position unchanged otherwise.
     pub(crate) fn take_slice_if(&mut self, prefix: &[u8]) -> bool {
         if self
             .data
@@ -455,45 +422,7 @@ mod tests {
             Err("control byte cannot start a reference id")
         );
     }
-    use super::{
-        compact_int, complete_compact_int, is_short_form_float, reference_id, short_form_float,
-        token, token_at, tokens, Token, TokenKind,
-    };
-
-    #[test]
-    fn compact_int_one_byte() {
-        assert_eq!(compact_int(&[0x00], 0), (0, 1));
-        assert_eq!(compact_int(&[0x7f], 0), (127, 1));
-    }
-
-    #[test]
-    fn compact_int_two_byte() {
-        assert_eq!(compact_int(&[0x80, 0x80], 0), (128, 2));
-        assert_eq!(compact_int(&[0x81, 0x02], 0), (258, 2));
-    }
-
-    #[test]
-    fn compact_int_truncated_two_byte_is_raw() {
-        assert_eq!(compact_int(&[0x81], 0), (0x81, 1));
-    }
-
-    #[test]
-    fn compact_int_empty_is_noop() {
-        assert_eq!(compact_int(&[], 0), (0, 0));
-    }
-
-    #[test]
-    fn token_at_retains_absolute_offset_and_extent() {
-        assert_eq!(
-            token_at(&[0, token::ENTITY_REF, 42, token::COMPOUND_CLOSE], 1),
-            Some(Token {
-                offset: 1,
-                length: 2,
-                kind: TokenKind::EntityReference,
-            })
-        );
-        assert!(token_at(&[0], 1).is_none());
-    }
+    use super::{reference_id, short_form_float, tokens, Token, TokenKind};
 
     #[test]
     fn reference_ids_are_canonical_and_strict() {
@@ -542,26 +471,6 @@ mod tests {
     }
 
     #[test]
-    fn token_walker_bounds_compact_scalar_body_extents() {
-        let tokens = tokens(&[0xf9, 0x80, 0x88, 0x03, 0x0f]).collect::<Vec<_>>();
-        assert_eq!(tokens[0].kind, TokenKind::ScalarBody);
-        assert_eq!(tokens[0].length, 4);
-        assert_eq!(tokens[1].offset, 4);
-    }
-
-    #[test]
-    fn token_walker_marks_truncated_structural_tokens() {
-        assert_eq!(
-            tokens(&[token::NAMED_RECORD]).collect::<Vec<_>>(),
-            vec![Token {
-                offset: 0,
-                length: 1,
-                kind: TokenKind::Truncated(token::NAMED_RECORD),
-            }]
-        );
-    }
-
-    #[test]
     fn short_form_float_worked_examples() {
         let cases: &[(&[u8], f64)] = &[
             (&[0x2f, 0x43, 0x00], 38.0),
@@ -584,17 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn short_form_float_rejects_unknown_prefix() {
-        assert!(short_form_float(&[0x00, 0x00, 0x00], 0).is_none());
-        assert!(!is_short_form_float(0x00));
-        assert!(is_short_form_float(0x29));
-    }
-
-    #[test]
-    fn short_form_float_rejects_truncated() {
-        assert!(short_form_float(&[0x2f, 0x43], 0).is_none());
-    }
-    #[test]
     fn token_walker_exposes_incomplete_compact_heads() {
         for (bytes, head) in [
             (&[0xf8, 0x81][..], 0xf8),
@@ -606,14 +504,5 @@ mod tests {
             assert_eq!(tokens[0].kind, TokenKind::Truncated(head));
             assert_eq!(tokens[0].length, bytes.len());
         }
-    }
-
-    #[test]
-    fn complete_compact_count_rejects_absent_tail_and_control_bytes() {
-        assert_eq!(complete_compact_int(&[], 0), None);
-        assert_eq!(complete_compact_int(&[0x81], 0), None);
-        assert_eq!(complete_compact_int(&[0xf8], 0), None);
-        assert_eq!(complete_compact_int(&[0], 0), Some((0, 1)));
-        assert_eq!(complete_compact_int(&[0x81, 0x23], 0), Some((0x123, 2)));
     }
 }

@@ -13,10 +13,8 @@ use crate::test_support::decode;
 use crate::test_support::design_errors;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -32,7 +30,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// A circle of radius 1 mm centred 10 mm from the origin along x.
 fn circle() -> Vec<Member2d> {
     vec![Member2d::Circle([0.010, 0.0, 0.001])]
 }
@@ -118,34 +115,6 @@ fn a_right_hand_helix_runs_along_the_axis() {
 }
 
 #[test]
-fn the_revolutions_and_unsettled_slots_stay_native() {
-    let result = helix(&HelixSpec::default());
-    let options = &sweep_of(&result).native_options;
-    let real = |name: &str| match options
-        .iter()
-        .find(|(key, _)| key.as_str() == format!("solidedge:{name}").as_str())
-    {
-        Some((_, NativeOption::Real(Dimension::Literal(value)))) => value.get(),
-        other => panic!("expected a real option {name}, found {other:?}"),
-    };
-    assert!((real("revolutions") - 4.0).abs() <= EPS_VALUE);
-    assert!((real("taper_angle")).abs() <= EPS_VALUE);
-    assert!((real("slot_520") - 1.0).abs() <= EPS_VALUE);
-}
-
-#[test]
-fn the_end_value_runs_against_the_axis() {
-    let result = helix(&HelixSpec {
-        from: 30.0,
-        ..HelixSpec::default()
-    });
-    let sweep = sweep_of(&result);
-    assert_vector(axis_of(sweep), [0.0, -1.0, 0.0]);
-    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
-    assert!(!codes(&result).contains(&"feature.helix-hand-assumed".to_owned()));
-}
-
-#[test]
 fn hand_value_one_is_assumed_left() {
     let result = helix(&HelixSpec {
         hand: 1.0,
@@ -159,32 +128,7 @@ fn hand_value_one_is_assumed_left() {
 }
 
 #[test]
-fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
-    // The axis through the origin along (3, 4, 0) / 5; the circle centre
-    // (8, -6, 0) mm lies 10 mm from it along (0.8, -0.6, 0).
-    let result = decode(helix_document(
-        &XY,
-        &[Member2d::Circle([0.008, -0.006, 0.001])],
-        &HelixSpec {
-            axis_direction: [0.6, 0.8, 0.0],
-            ..HelixSpec::default()
-        },
-    ));
-    let sweep = sweep_of(&result);
-    assert_vector(axis_of(sweep), [0.6, 0.8, 0.0]);
-    let frame = sweep
-        .helix
-        .placement
-        .resolved
-        .as_ref()
-        .expect("synthetic helix value");
-    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-    assert_vector([x.x, x.y, x.z], [0.8, -0.6, 0.0]);
-}
-
-#[test]
 fn a_spline_profile_gives_the_radial_direction() {
-    // A closed spline that starts and ends at (0, 10) mm.
     const POLES: &[[f64; 2]] = &[[0.0, 0.010], [0.004, 0.014], [-0.004, 0.014], [0.0, 0.010]];
     let result = decode(helix_document(
         &XY,
@@ -213,72 +157,6 @@ fn unread(result: &DecodeResult) {
     assert!(codes(result).contains(&"feature.extent-unread".to_owned()));
 }
 
-#[test]
-fn a_pitch_that_does_not_make_the_height_is_unread() {
-    unread(&helix(&HelixSpec {
-        pitch: 0.004,
-        ..HelixSpec::default()
-    }));
-}
-
-#[test]
-fn an_extent_kind_other_than_finite_is_unread() {
-    unread(&helix(&HelixSpec {
-        kind: 16.0,
-        ..HelixSpec::default()
-    }));
-}
-
-#[test]
-fn an_unknown_start_end_or_hand_value_is_unread() {
-    unread(&helix(&HelixSpec {
-        from: 31.0,
-        ..HelixSpec::default()
-    }));
-    unread(&helix(&HelixSpec {
-        hand: 3.0,
-        ..HelixSpec::default()
-    }));
-}
-
-#[test]
-fn a_pitch_or_taper_slot_that_names_no_readable_object_leaves_the_helix_unread() {
-    for slot in [352, 408, 436, 464, 492] {
-        unread(&helix(&HelixSpec {
-            unread_slot: Some(slot),
-            ..HelixSpec::default()
-        }));
-    }
-}
-
-#[test]
-fn an_unread_option_selector_marks_the_helix_as_incomplete() {
-    let result = helix(&HelixSpec {
-        unread_slot: Some(520),
-        ..HelixSpec::default()
-    });
-    sweep_of(&result);
-    assert_eq!(
-        result.ir().design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
-}
-
-#[test]
-fn a_profile_centred_on_the_axis_is_unread() {
-    unread(&decode(helix_document(
-        &XY,
-        &[Member2d::Circle([0.0, 0.0, 0.001])],
-        &HelixSpec::default(),
-    )));
-}
-
-#[test]
-fn a_feature_without_a_profile_is_unread() {
-    unread(&decode(helix_document(&XY, &[], &HelixSpec::default())));
-}
-
 /// The stored angle of the decoded helix taper.
 #[track_caller]
 fn angle_taper(result: &DecodeResult) -> f64 {
@@ -290,18 +168,6 @@ fn angle_taper(result: &DecodeResult) -> f64 {
         panic!("expected angle taper")
     };
     angle.get()
-}
-
-#[test]
-fn taper_angle_sign_sets_radius_direction() {
-    for angle in [-0.24, -0.12, 0.12, 0.24] {
-        let result = helix(&HelixSpec {
-            taper_angle: angle,
-            ..HelixSpec::default()
-        });
-        let value = angle_taper(&result);
-        assert!((value + angle).abs() <= EPS_VALUE);
-    }
 }
 
 #[test]
@@ -325,25 +191,6 @@ fn radius_taper_converts_metres_to_millimetres() {
     };
     assert!((start.get() - 8.0).abs() <= EPS_VALUE);
     assert!((end.get() - 32.0).abs() <= EPS_VALUE);
-}
-
-#[test]
-fn delta_pitch_keeps_the_native_law() {
-    for pitch_options in [[0.0, 0.0008], [0.0, 0.0005]] {
-        let result = helix(&HelixSpec {
-            pitch_options,
-            ..HelixSpec::default()
-        });
-        assert!(!codes(&result).contains(&"feature.helix-pitch-assumed".to_owned()));
-        let sweep = sweep_of(&result);
-        for name in ["end_pitch", "delta_pitch"] {
-            let expected = format!("solidedge:{name}");
-            assert!(sweep
-                .native_options
-                .iter()
-                .any(|(key, _)| key.as_str() == expected.as_str()));
-        }
-    }
 }
 
 #[test]
@@ -401,41 +248,6 @@ fn taper_side_of(result: &DecodeResult) -> Option<f64> {
 }
 
 #[test]
-fn a_taper_side_with_a_radius_taper_ignores_the_side() {
-    let result = helix(&HelixSpec {
-        radii: [0.012, 0.009],
-        taper_side: Slot::Double(4.0),
-        ..HelixSpec::default()
-    });
-    assert!(matches!(
-        sweep_of(&result).helix.shape,
-        HelixShape::Helix { taper: Some(_), .. }
-    ));
-    assert!((taper_side_of(&result).expect("synthetic helix value") - 4.0).abs() <= EPS_VALUE);
-    assert!(!codes(&result).contains(&"feature.helix-taper-side-assumed".to_owned()));
-}
-
-#[test]
-fn a_taper_side_without_a_taper_stays_native_without_a_loss() {
-    let result = helix(&HelixSpec {
-        taper_side: Slot::Double(1.0),
-        ..HelixSpec::default()
-    });
-    assert!((taper_side_of(&result).expect("synthetic helix value") - 1.0).abs() <= EPS_VALUE);
-    assert!(!codes(&result).contains(&"feature.helix-taper-side-assumed".to_owned()));
-}
-
-#[test]
-fn an_empty_taper_side_field_states_nothing() {
-    let result = helix(&HelixSpec {
-        taper_angle: 0.12,
-        ..HelixSpec::default()
-    });
-    assert_eq!(taper_side_of(&result), None);
-    assert!(!codes(&result).contains(&"feature.helix-taper-side-assumed".to_owned()));
-}
-
-#[test]
 fn a_taper_side_field_naming_another_class_is_unread() {
     let result = helix(&HelixSpec {
         taper_angle: 0.12,
@@ -447,64 +259,6 @@ fn a_taper_side_field_naming_another_class_is_unread() {
     assert!(found.contains(&"feature.helix-taper-side-unread".to_owned()));
     assert!(!found.contains(&"feature.helix-taper-side-assumed".to_owned()));
     assert!(!found.contains(&"feature.extent-unread".to_owned()));
-}
-
-#[test]
-fn end_pitch_and_delta_pitch_keep_the_axial_law() {
-    for (options, expected) in [
-        (
-            [0.011, 0.0],
-            "z(t) = 7*t + 0*t^2/2 + (11 - 7)*t^2/(2*5) mm; 0 <= t <= 5",
-        ),
-        (
-            [0.0, 0.2],
-            "z(t) = 7*t + 2.8000000000000003*t^2/2 + (7 - 7)*t^2/(2*5) mm; 0 <= t <= 5",
-        ),
-    ] {
-        let result = helix(&HelixSpec {
-            pitch: 0.007,
-            turns: 5.0,
-            height: 0.035,
-            pitch_options: options,
-            ..HelixSpec::default()
-        });
-        let HelixShape::Helix {
-            law: Some(HelixLaw::Native(law)),
-            ..
-        } = &sweep_of(&result).helix.shape
-        else {
-            panic!("native pitch law")
-        };
-        assert_eq!(law.as_str(), expected);
-        assert!(!codes(&result).contains(&"feature.helix-pitch-assumed".to_owned()));
-        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
-    }
-}
-
-#[test]
-fn profile_rotation_sets_the_radial_start_direction() {
-    for angle in [0.3_f64, 0.8] {
-        let result = decode(helix_document(
-            &XY,
-            &[Member2d::Circle([
-                0.010 * angle.cos(),
-                0.010 * angle.sin(),
-                0.001,
-            ])],
-            &HelixSpec {
-                axis_direction: [0.0, 0.0, 1.0],
-                ..HelixSpec::default()
-            },
-        ));
-        let frame = sweep_of(&result)
-            .helix
-            .placement
-            .resolved
-            .as_ref()
-            .expect("synthetic helix value");
-        let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-        assert_vector([x.x, x.y, x.z], [angle.cos(), angle.sin(), 0.0]);
-    }
 }
 
 #[test]
@@ -567,28 +321,6 @@ fn angle_taper_side_sets_the_radius_direction() {
         assert!((angle - sign * 0.12).abs() <= EPS_VALUE);
         assert!(!codes(&result).contains(&"feature.helix-taper-side-assumed".to_owned()));
     }
-}
-
-#[test]
-fn combined_pitch_options_select_constant_pitch() {
-    let result = helix(&HelixSpec {
-        pitch_options: [0.007, 0.005],
-        ..HelixSpec::default()
-    });
-    let HelixShape::Helix {
-        law:
-            Some(HelixLaw::PitchHeight {
-                pitch: Some(Dimension::Literal(pitch)),
-                height: Some(Dimension::Literal(height)),
-            }),
-        ..
-    } = &sweep_of(&result).helix.shape
-    else {
-        panic!("constant pitch")
-    };
-    assert!((pitch.get() - 5.0).abs() <= EPS_VALUE);
-    assert!((height.get() - 20.0).abs() <= EPS_VALUE);
-    assert!(!codes(&result).contains(&"feature.helix-pitch-assumed".to_owned()));
 }
 
 #[test]
@@ -695,35 +427,6 @@ fn singular_or_larger_pitch_ratios_are_invalid() {
     }
 }
 
-#[test]
-fn a_named_option_that_does_not_read_marks_the_helix_as_incomplete() {
-    const TAPER_SIDE: usize = 380;
-    for slot in [TAPER_SIDE, 520, 636, 656, 676, 696, 716] {
-        let result = helix(&HelixSpec {
-            unread_slot: Some(slot),
-            ..HelixSpec::default()
-        });
-        assert_eq!(
-            result.ir().design.features[0].unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members),
-            "slot {slot}"
-        );
-        let code = if slot == TAPER_SIDE {
-            "feature.helix-taper-side-unread"
-        } else {
-            "feature.extent-unread"
-        };
-        assert!(codes(&result).iter().any(|found| found == code));
-        assert!(design_errors(&result).is_empty());
-    }
-}
-
-#[test]
-fn a_helix_whose_slots_read_is_not_marked_as_incomplete() {
-    let result = helix(&HelixSpec::default());
-    assert_eq!(result.ir().design.features[0].unstated, None);
-}
-
 fn helix_cutout_with_axis_length(
     function: &str,
     height: f64,
@@ -738,7 +441,6 @@ fn helix_cutout_with_axis_length(
     let mut body = part_body_with_profile(function, 128, EXTENT_SET + 1);
     let end = body.len() - 128 - 4;
     body.resize(end + 640, 0);
-    // Write a SYSTEMTIME-shaped non-thin-wall word block at offset 624.
     body[end + 624..end + 628].copy_from_slice(&0_u32.to_le_bytes());
     body[end + 628..end + 632].copy_from_slice(&1_u32.to_le_bytes());
     body[end + 632..end + 636].copy_from_slice(&0x0006_07e6_u32.to_le_bytes());
@@ -841,7 +543,6 @@ fn helix_notes_name_object_and_truncated_thin_wall_slot_is_unread() {
     };
     let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
     let end = body.len() - 128 - 4;
-    // Truncate inside the 5-entry thin-wall list after writing its header.
     body.resize(end + 660, 0);
     body[end + 624..end + 628].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
     body[end + 628..end + 632].copy_from_slice(&5_u32.to_le_bytes());

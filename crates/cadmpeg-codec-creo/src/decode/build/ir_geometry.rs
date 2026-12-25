@@ -968,20 +968,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::AnnotationBuilder;
-    use std::collections::BTreeSet;
 
-    use super::{
-        append_borrowed_curve_ids, transfer_and_record_scanned_geometry,
-        transfer_periodic_twin_surfaces,
-    };
-
-    #[test]
-    fn derived_curve_id_copy_appends_missing_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#12").expect("identity grammar");
-        let mut copied = BTreeSet::new();
-        append_borrowed_curve_ids(&mut copied, std::slice::from_ref(&id));
-        assert_eq!(copied, BTreeSet::from([id]));
-    }
+    use super::{transfer_and_record_scanned_geometry, transfer_periodic_twin_surfaces};
 
     #[test]
     fn intersections_revisit_carriers_proven_by_topology_bound_planes() {

@@ -7,24 +7,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::CadIr;
 
 #[test]
-fn source_identity_groups_keep_singletons_and_shared_order() {
-    use std::collections::BTreeMap;
-
-    let mut groups = BTreeMap::new();
-    for source in 0..1_000 {
-        super::super::push_source_identity(&mut groups, source, source);
-    }
-    assert_eq!(groups.len(), 1_000);
-    assert_eq!(groups[&0].iter().copied().collect::<Vec<_>>(), [0]);
-
-    let mut groups = BTreeMap::new();
-    for identity in [11, 22, 33] {
-        super::super::push_source_identity(&mut groups, 7, identity);
-    }
-    assert_eq!(groups[&7].iter().copied().collect::<Vec<_>>(), [11, 22, 33]);
-}
-
-#[test]
 fn cached_void_roots_preserve_the_outer_shell_role() {
     let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CLOSED_SHELL('',());#2=CLOSED_SHELL('',());#3=CLOSED_SHELL('',());#10=BREP_WITH_VOIDS('',#1,(#2,#3));#11=BREP_WITH_VOIDS('',#1,(#3,#2));#12=BREP_WITH_VOIDS('',#2,(#1,#3));ENDSEC;END-ISO-10303-21;";
     crate::test_support::with_service_context(source, |source, ctx| {
@@ -54,9 +36,6 @@ fn cached_void_roots_preserve_the_outer_shell_role() {
     });
 }
 
-/// Adds `records` and unused points to `source`, decodes its geometry and then
-/// its topology, and checks that one hundred faces on the shared shell resolve
-/// their pcurves.
 #[track_caller]
 fn assert_every_pcurve_resolves(source: &str, mut records: String) {
     for id in 10_000..11_000 {

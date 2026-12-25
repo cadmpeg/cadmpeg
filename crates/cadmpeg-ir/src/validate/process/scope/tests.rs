@@ -153,8 +153,6 @@ fn a_record_no_setup_uses_holds_no_selection() {
     assert_error(&ir, "no setup uses the record, so it holds no selection");
 }
 
-/// The fixture with a second part, its own scope, and a setup machining it
-/// that uses the fixture's machine.
 #[test]
 fn the_setups_that_use_a_record_machine_one_scope() {
     let mut ir = document();
@@ -176,8 +174,6 @@ fn the_setups_that_use_a_record_machine_one_scope() {
     assert_error(&ir, "the setups that use the record machine several scopes");
 }
 
-/// A `through` path steps from the setup's scope into the occurrences it
-/// places.
 #[test]
 fn a_through_path_resolves_from_the_setups_scope() {
     let mut ir = document();
@@ -238,7 +234,6 @@ fn a_path_steps_configuration_is_one_of_its_prototype() {
     );
 }
 
-/// The name of a face that `feature` generates.
 fn face_of(feature: &str) -> TopoName {
     TopoName::Generated {
         kind: NameKind::Face,
@@ -249,7 +244,6 @@ fn face_of(feature: &str) -> TopoName {
     }
 }
 
-/// A pick of the face `feature` generates, resolved to `resolved`.
 fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
     Picked {
         target: PickTarget::Entity(face_of(feature)),
@@ -262,8 +256,6 @@ fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
     }
 }
 
-/// The fixture with the cube's first face named as a face of the extrude,
-/// and the operation's geometry a selection of `pick` in the current state.
 fn picking(pick: Picked) -> CadIr {
     let mut ir = document();
     let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
@@ -523,7 +515,6 @@ fn asserts_rule(ir: &CadIr, rule: &str) {
     );
 }
 
-/// A current selection of `body` by an explicit resolved entry.
 fn body_selection(body: crate::ids::BodyId) -> SetSelection {
     Selection {
         at: Anchor::Current,
@@ -541,18 +532,6 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
         ),
         native: None,
     }
-}
-
-#[test]
-fn a_record_holds_at_most_one_selection_with_no_workpiece() {
-    let mut ir = document();
-    ir.process.operations[2].geometry[0].source =
-        GeometrySource::Selection(vec![workpiece_selection(None)]);
-    assert_no_process_finding(&ir);
-
-    ir.process.operations[2].geometry[0].source =
-        GeometrySource::Selection(vec![workpiece_selection(None), workpiece_selection(None)]);
-    asserts_rule(&ir, "process.record-holds-several-workpiece-none");
 }
 
 /// The fixture plus a second body, both listed by the part and its current

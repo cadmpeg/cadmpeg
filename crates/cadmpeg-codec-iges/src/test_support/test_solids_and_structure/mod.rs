@@ -2,15 +2,13 @@
 //! Solid, B-rep, and structure byte fixtures for crate tests.
 
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_colors, owned_test_file_with_display,
-    owned_test_file_with_global, owned_test_file_with_levels, owned_test_file_with_line_weights,
-    owned_test_file_with_structures, OwnedTestEntity, FIXTURE_GLOBAL,
+    owned_test_file, owned_test_file_with_colors, owned_test_file_with_global,
+    owned_test_file_with_levels, owned_test_file_with_structures, OwnedTestEntity, FIXTURE_GLOBAL,
 };
 use crate::test_support::test_owned::{owned_test_file_with_fields, DirectoryFields};
 use crate::test_support::test_solids_and_structure::test_general_note_variants::{
-    new_general_note_file_with_character_metrics, new_general_note_file_with_fields,
-    new_general_note_file_with_font, new_general_note_file_with_font_and_character_set,
-    new_general_note_parameters,
+    new_general_note_file_with_character_metrics,
+    new_general_note_file_with_font_and_character_set, new_general_note_parameters,
 };
 pub(crate) mod test_annotation_variants;
 pub(crate) mod test_drawing_views;
@@ -290,16 +288,6 @@ pub(crate) fn explicit_vertex_loop_file_with_face_properties(names: &[&str]) -> 
     owned_test_file_with_colors(&entities, &[(9, -13), (11, 2), (13, 2)])
 }
 
-pub(crate) fn line_font_definitions_file() -> Vec<u8> {
-    let entities = [
-        OwnedTestEntity::new(308, 0, "TEMPLATE", "00000200", "308,0,4HMARK,0;"),
-        OwnedTestEntity::new(304, 1, "SYMBOLS", "00000200", "304,1,1,2,0.5;"),
-        OwnedTestEntity::new(304, 2, "PATTERN", "00000200", "304,5,2,1,2,1,2,2H16;"),
-        OwnedTestEntity::new(110, 0, "LINE", "00000000", "110,0,0,0,1,0,0;"),
-    ];
-    owned_test_file_with_display(&entities, &[], &[(3, 1), (5, 2), (7, -5)])
-}
-
 /// [`leveled_line_file_on`] with the line on level 5.
 pub(crate) fn leveled_line_file(properties: &[(i64, &str, i64)]) -> Vec<u8> {
     leveled_line_file_on(5, properties)
@@ -328,25 +316,6 @@ pub(crate) fn leveled_line_file_on(line_level: i64, properties: &[(i64, &str, i6
         levels.push((u32::try_from(2 * index + 3).unwrap(), *level));
     }
     owned_test_file_with_levels(&entities, &levels)
-}
-
-pub(crate) fn definition_levels_file() -> Vec<u8> {
-    let entities = [
-        OwnedTestEntity::new(406, 1, "LEVELS", "00000200", "406,3,2,7,11;"),
-        OwnedTestEntity::new(110, 0, "LINE", "00000000", "110,0,0,0,1,0,0;"),
-    ];
-    owned_test_file_with_levels(&entities, &[(3, -1)])
-}
-
-pub(crate) fn weighted_line_file() -> Vec<u8> {
-    let entities = [OwnedTestEntity::new(
-        110,
-        0,
-        "LINE",
-        "00000000",
-        "110,0,0,0,1,0,0;",
-    )];
-    owned_test_file_with_line_weights(&entities, &[(1, 1)])
 }
 
 pub(crate) fn primitive_solids_file() -> Vec<u8> {
@@ -570,16 +539,6 @@ pub(crate) fn invalid_drilled_hole_layer_order_file() -> Vec<u8> {
     )])
 }
 
-pub(crate) fn equal_drilled_hole_layer_range_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity::new(
-        406,
-        6,
-        "DRILL",
-        "00000000",
-        "406,5,0.5,0.45,1,2,2;",
-    )])
-}
-
 pub(crate) fn grid_property_file() -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(410, 0, "VIEW", "00020100", "410,1,1,0,0,0,0,0,0;"),
@@ -674,10 +633,6 @@ pub(crate) fn duplicate_drawing_sheet_ids_file() -> Vec<u8> {
     drawing_sheet_ids_file("C", false)
 }
 
-pub(crate) fn distinct_drawing_sheet_ids_file() -> Vec<u8> {
-    drawing_sheet_ids_file("D", false)
-}
-
 pub(crate) fn shared_drawing_sheet_id_file() -> Vec<u8> {
     drawing_sheet_ids_file("C", true)
 }
@@ -756,38 +711,6 @@ pub(crate) fn view_forms_file() -> Vec<u8> {
     ])
 }
 
-pub(crate) fn out_of_table_depth_clipping_view_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity::new(
-        410,
-        1,
-        "BADDCI",
-        "00000100",
-        "410,2,1.5,0,0,1,0,0,0,0,0,10,0,1,0,5,-2,2,-1,1,4,-5,5;",
-    )])
-}
-
-pub(crate) fn out_of_table_segmented_display_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(402, 19, "BADDF", "00000100", "402,1,1,0.5,2,0,0,0;"),
-    ])
-}
-
-pub(crate) fn defaulted_text_and_view_fields_file() -> Vec<u8> {
-    let note_parameters = [
-        "212", "1", "1", "1", "1", "", "", "", "", "", "", "", "", "1HA",
-    ]
-    .join(",")
-        + ";";
-    owned_test_file(&[
-        OwnedTestEntity::new(212, 0, "NOTE", "00000100", note_parameters),
-        OwnedTestEntity::new(312, 0, "TEMPLATE", "00000200", "312,0,0;"),
-        OwnedTestEntity::new(212, 0, "EMPTY", "00000100", "212,1,0;"),
-        OwnedTestEntity::new(213, 0, "NEWNOTE", "00000100", "213,0,0,0,0,0,0,0,0,0,0,0,1,0,2,3,-0.5,0,18,0,4HTUNL,1,0,0,1,1.5707963267948966,0,0,0,0,0,0,1HA;"),
-        OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1.,,,,,,;"),
-    ])
-}
-
 pub(crate) fn view_visibility_forms_file() -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(410, 0, "VIEW1", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
@@ -856,41 +779,12 @@ pub(crate) fn defaulted_new_general_note_file() -> Vec<u8> {
     new_general_note_file_with_character_metrics("1", "1")
 }
 
-pub(crate) fn omitted_font_style_new_general_note_file() -> Vec<u8> {
-    new_general_note_file_with_font("0", "1", "1", "", "0", "")
-}
-
-pub(crate) fn variable_spacing_default_new_general_note_file() -> Vec<u8> {
-    new_general_note_file_with_fields("1", "1", "1", "", "0")
-}
-
 pub(crate) fn zero_character_metrics_new_general_note_file() -> Vec<u8> {
     new_general_note_file_with_character_metrics("0", "0")
 }
 
-pub(crate) fn omitted_character_metrics_new_general_note_file() -> Vec<u8> {
-    new_general_note_file_with_character_metrics("", "")
-}
-
-pub(crate) fn omitted_character_count_new_general_note_file() -> Vec<u8> {
-    new_general_note_file_with_fields("0", "1", "1", "", "")
-}
-
 pub(crate) fn new_general_note_character_set_file(character_set: &str) -> Vec<u8> {
     new_general_note_file_with_font_and_character_set("0", "1", "1", "0", "0", "1", character_set)
-}
-
-pub(crate) fn new_general_note_type_310_character_set_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(310, 0, "FONT", "00000200", "310,101,4HBASE,,10,1,65,8,0,0;"),
-        OwnedTestEntity::new(
-            213,
-            0,
-            "CUSTOM",
-            "00000100",
-            new_general_note_parameters("0", "1", "1", "0", "0", "1", "-1") + ";",
-        ),
-    ])
 }
 
 pub(crate) fn new_general_note_even_character_set_pointer_file() -> Vec<u8> {

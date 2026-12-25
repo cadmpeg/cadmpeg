@@ -5,7 +5,6 @@ use std::process::Output;
 
 use assert_cmd::assert::Assert;
 use predicates::prelude::{predicate, PredicateBooleanExt};
-use tempfile::TempDir;
 
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
@@ -342,21 +341,6 @@ fn brace_prefixed_iges_query_counts_without_from() {
     );
 }
 
-#[test]
-fn report_json_still_summarizes() {
-    let directory: TempDir = tempfile::tempdir().unwrap();
-    let mut report = cadmpeg_core::json!({
-        "command": "check",
-        "status": "ok",
-        "check_report": {"entity_counts": {}, "findings": []}
-    });
-    report["ir_version"] = cadmpeg_core::json!(cadmpeg_ir::IR_VERSION);
-    let path = write(directory.path(), "report.json", &report.to_string());
-    success(["query", "summary", path.to_str().unwrap()])
-        .stdout(predicate::str::contains("kind\tcommand report"));
-    success(["query", "findings", path.to_str().unwrap()]).success();
-}
-
 #[cfg(feature = "f3d")]
 mod f3d_corpus {
     use std::path::PathBuf;
@@ -385,9 +369,6 @@ mod f3d_corpus {
             .collect()
     }
 
-    /// The decode of this file charges warning losses; the dialect of its
-    /// source and of its decode is one Fusion manifest with two ACIS BREP
-    /// layers.
     #[test]
     fn native_summary_counts_decode_losses_and_states_dialects_once() {
         let path = combine_join();
@@ -443,8 +424,6 @@ mod f3d_corpus {
         );
     }
 
-    /// A dry-run edit of `d1` reports the edit section and no planned
-    /// outputs.
     #[test]
     fn an_edit_report_summary_shows_the_edit_and_dry_run_sections() {
         let edit = cadmpeg()

@@ -3,7 +3,6 @@
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history::face_resolution::{select_legacy_extrude_face_candidate, LegacyFaceResolution};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::operand_group_frame;
@@ -512,65 +511,6 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
 }
 
 #[test]
-fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
-    use crate::history_records::AsmHistoricalTopology;
-    use cadmpeg_ir::ids::FaceId;
-    use std::collections::HashSet;
-
-    let source_face = |source: &str, slot| {
-        FaceId::mint(format!("f3d:brep/{source}/brep:entity#{slot}")).expect("identity grammar")
-    };
-    let active_candidates = vec![source_face("old", 10), source_face("new", 10)];
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            active_candidates.clone(),
-            &AsmHistoricalTopology::default(),
-            &HashSet::new(),
-            Some("old"),
-        ),
-        Some(LegacyFaceResolution::Active(source_face("old", 10)))
-    );
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            active_candidates,
-            &AsmHistoricalTopology::default(),
-            &HashSet::new(),
-            Some("missing"),
-        ),
-        None
-    );
-
-    let historical_candidates = vec![
-        FaceId::mint("f3d:brep:entity#20").expect("identity grammar"),
-        source_face("new", 21),
-    ];
-    let topology = AsmHistoricalTopology {
-        faces: vec![20, 21].into(),
-        ..AsmHistoricalTopology::default()
-    };
-    let mut changed = HashSet::new();
-    changed.insert(21);
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            historical_candidates,
-            &topology,
-            &changed,
-            Some("new"),
-        ),
-        Some(LegacyFaceResolution::Historical(21))
-    );
-    assert_eq!(
-        select_legacy_extrude_face_candidate(
-            vec![FaceId::mint("f3d:brep:entity#20").expect("identity grammar")],
-            &topology,
-            &changed,
-            None,
-        ),
-        Some(LegacyFaceResolution::Historical(20))
-    );
-}
-
-#[test]
 fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() {
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
@@ -731,9 +671,6 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     .unwrap();
     assert_eq!(resolved[0].resolved_face_slots, [10]);
 
-    // Healing changes candidate face 10 and keeps it. The one member selects
-    // the deleted face where the operation deletes one, and no face where it
-    // deletes two.
     let revised = |state_id, faces, next_ref, record_ref| {
         let (state, topology, _) = make_state(state_id, faces, next_ref);
         let versions = vec![crate::history_records::AsmEntityVersion {
@@ -786,8 +723,6 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         assert_eq!(codes.collect::<Vec<_>>(), charged);
     }
 
-    // The operation keeps candidate face 10. The one member selects the one
-    // face that the operation deletes, under a loss.
     let unrelated_history = crate::test_support::history::history(
         "history".into(),
         0,

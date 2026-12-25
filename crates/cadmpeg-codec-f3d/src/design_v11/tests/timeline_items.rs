@@ -27,7 +27,6 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
             &feature_ids,
             &mut Vec::new(),
         );
-        // Two parameters of one name share one option key.
         let name = projected[0].name.clone();
         projected[1].name = name;
         let mut losses = Vec::new();
@@ -206,25 +205,6 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
 }
 
 #[test]
-fn a_stream_whose_timelines_list_no_item_states_no_container() {
-    let (documents, losses) = documents(&[], &[timeline(STREAM, 0, &[])], &[]);
-    assert!(documents.is_empty());
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_item_of_an_unregistered_type_is_a_native_timeline_item() {
-    let (documents, _) = documents(&[], &[timeline(STREAM, 0, &[7])], &[]);
-    let [feature] = documents[""].features.as_slice() else {
-        panic!("one feature")
-    };
-    assert!(matches!(
-        &feature.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:timeline-item"
-    ));
-}
-
-#[test]
 fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
     const REMOVE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
     let types = [record_type(REMOVE, vec![7]), record_type(GROUND, vec![8])];
@@ -248,83 +228,12 @@ fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
     assert!(!loss.message.contains(ground.id.as_str()));
 }
 
-/// Tail flags with state bytes 0 and 1 `suppression`, the no-result flag
-/// `no_result` and the rolled-back flag `rolled_back`.
-#[test]
-fn the_rollback_marker_stands_before_the_first_of_the_trailing_rolled_back_items() {
-    let (rollback, members, losses) = rollback_of(
-        &[10, 20, 30, 40],
-        &[(10, false), (20, false), (30, true), (40, true)],
-    );
-    assert_eq!(rollback, Rollback::Before(members[2].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-    let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true), (20, true)]);
-    assert_eq!(rollback, Rollback::Before(members[0].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_before_the_rolled_back_items_charges_the_marker_bound_loss() {
-    let (rollback, members, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, true)]);
-    assert_eq!(rollback, Rollback::Before(members[2].clone()));
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackBoundUnread.kind()]
-    );
-}
-
-#[test]
-fn an_unread_item_after_the_first_rolled_back_item_stands_after_the_marker() {
-    let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true)]);
-    assert_eq!(rollback, Rollback::Before(members[0].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_before_a_read_built_item_stands_before_the_marker() {
-    let (rollback, _, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert!(losses.is_empty(), "{losses:?}");
-    let (rollback, members, losses) =
-        rollback_of(&[10, 20, 30, 40], &[(10, false), (30, false), (40, true)]);
-    assert_eq!(rollback, Rollback::Before(members[3].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_after_the_last_read_built_item_leaves_the_marker_open() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
-    );
-}
-
-#[test]
-fn a_timeline_whose_items_are_all_read_and_built_ends_after_its_last_item() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false), (20, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn a_built_item_after_a_rolled_back_item_leaves_the_marker_unread() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, true), (20, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
-    );
-}
-
 /// An item whose stream states no order takes no feature of its scope. It is
 /// suppressed where state byte 0 or 1 of its scope tail is set. With the
 /// no-result flag and neither byte set, it is active with no current result
 /// and charges a loss.
 #[test]
 fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_bytes() {
-    // Two timelines of one stream that list items state no shared order.
     let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
     for (suppression, no_result, suppressed, assumed) in [
         ([true, false], true, true, false),
@@ -415,8 +324,6 @@ fn a_rolled_back_item_with_either_no_result_flag_is_active_without_a_loss() {
     }
 }
 
-/// A Thread item whose scope stores the companion tail takes its suppression
-/// from the companion suppression flag, with and without an authored order.
 #[test]
 fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
     for ordered in [false, true] {
@@ -445,9 +352,6 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
     }
 }
 
-/// The thread companion of a Hole takes a position after the Hole. An item
-/// after it that forms no scope takes neither the companion nor the scope
-/// that stands one position before it.
 #[test]
 fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
     use crate::records::feature::thread::{

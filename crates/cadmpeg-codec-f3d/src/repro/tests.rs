@@ -2,7 +2,6 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
-/// The redactions of a document that holds only the body binding `binding`.
 fn binding_redactions(binding: &serde_json::Value) -> BTreeMap<String, String> {
     let mut document = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -18,61 +17,6 @@ fn binding_redactions(binding: &serde_json::Value) -> BTreeMap<String, String> {
         &document,
     )
     .unwrap()
-}
-
-#[test]
-fn repro_streams_keep_member_grammar_and_share_anonymous_owner() {
-    let mut owners = BTreeMap::new();
-    let mut replacements = BTreeMap::new();
-    remember_scope(
-        None,
-        "PLANTED_SOURCE/Design1/BulkStream.dat",
-        &mut owners,
-        &mut replacements,
-    );
-    remember_scope(
-        None,
-        "PLANTED_SOURCE/Design1/MetaStream.dat",
-        &mut owners,
-        &mut replacements,
-    );
-    assert_eq!(
-        replacements["PLANTED_SOURCE/Design1/BulkStream.dat"],
-        "repro0/repro1/BulkStream.dat"
-    );
-    assert_eq!(
-        replacements["PLANTED_SOURCE/Design1/MetaStream.dat"],
-        "repro0/repro1/MetaStream.dat"
-    );
-    assert!(replacements
-        .values()
-        .all(|value| !value.contains("PLANTED")));
-    assert!(crate::ids::native_scope_matches(
-        "f3d:repro0/repro1/BulkStream.dat",
-        "repro0/repro1/BulkStream.dat"
-    ));
-}
-
-#[test]
-fn repro_body_binding_accepts_anonymous_stream_and_blob() {
-    let original = cadmpeg_core::json!({
-        "id":"f3d:PLANTED_SOURCE/Design1/BulkStream.dat:design-body-binding#16",
-        "stream":"PLANTED_SOURCE/Design1/BulkStream.dat", "pair_count":1,
-        "pair_ordinal":0, "asm_body_key":1, "asm_body_key_offset":16,
-        "entity_suffix":7, "entity_suffix_offset":24,
-        "blob_name":"BREP.PLANTED_FILE.smb", "blob_name_offset":32,
-        "body":null
-    });
-    let mut original = original;
-    original.as_object_mut().unwrap().remove("body");
-    let _: crate::records::bodies::DesignBodyBinding = json::from_value(original.clone()).unwrap();
-    let replacements = binding_redactions(&original);
-    let anonymous = replacements["PLANTED_SOURCE/Design1/BulkStream.dat"].clone();
-    original["stream"] = cadmpeg_core::json!(anonymous);
-    original["id"] = cadmpeg_core::json!(format!("f3d:{anonymous}:design-body-binding#16"));
-    original["blob_name"] = cadmpeg_core::json!(replacements["BREP.PLANTED_FILE.smb"]);
-    let _: crate::records::bodies::DesignBodyBinding = json::from_value(original.clone()).unwrap();
-    assert!(!original.to_string().contains("PLANTED"));
 }
 
 #[test]

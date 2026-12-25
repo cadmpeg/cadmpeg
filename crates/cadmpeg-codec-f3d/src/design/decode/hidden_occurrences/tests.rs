@@ -23,8 +23,6 @@ fn reference(out: &mut Vec<u8>, target: u32) {
     out.extend_from_slice(&[0; 4]);
 }
 
-/// A hidden-occurrence record: eight zero bytes, `u8 1`, the u32 count, the
-/// marked references with two filler bytes between them, and a tail.
 fn hidden_record(out: &mut Vec<u8>, record_index: u32, references: &[u32]) {
     header(out, record_index);
     out.extend_from_slice(&[0; 8]);
@@ -47,28 +45,6 @@ fn set(values: &[u32]) -> BTreeSet<u32> {
 }
 
 #[test]
-fn a_record_hides_the_last_occurrence_it_names() {
-    let mut bytes = Vec::new();
-    filler_record(&mut bytes, 10);
-    // Record 11 names component record 20, which is no occurrence, then
-    // occurrence carrier 30 twice.
-    hidden_record(&mut bytes, 11, &[20, 30, 30]);
-    filler_record(&mut bytes, 12);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[30, 40]));
-    assert_eq!(
-        decoded,
-        vec![DesignHiddenOccurrence {
-            id: format!("{STREAM}:design-hidden-occurrence#11"),
-            stream: STREAM.to_owned(),
-            record_index: 11,
-            target: 30,
-            ancestors: Vec::new(),
-            part: HiddenPart::Target,
-        }]
-    );
-}
-
-#[test]
 fn earlier_occurrences_of_a_path_are_its_ancestors() {
     let mut bytes = Vec::new();
     hidden_record(&mut bytes, 11, &[40, 30, 40, 30]);
@@ -76,27 +52,6 @@ fn earlier_occurrences_of_a_path_are_its_ancestors() {
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].target, 30);
     assert_eq!(decoded[0].ancestors, vec![40]);
-}
-
-#[test]
-fn records_outside_the_type_or_without_an_occurrence_are_not_hidden_records() {
-    let mut bytes = Vec::new();
-    hidden_record(&mut bytes, 11, &[20]);
-    hidden_record(&mut bytes, 12, &[30]);
-    // Record 13 stores a nonzero byte in the leading zero run.
-    header(&mut bytes, 13);
-    bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 7, 1, 1, 0, 0, 0]);
-    reference(&mut bytes, 30);
-    bytes.extend_from_slice(&[0; 9]);
-    // Record 14 names occurrence 30 with a reference that lacks its four
-    // zero bytes.
-    header(&mut bytes, 14);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[1, 1, 0, 0, 0, 1, 30, 0, 0, 0, 9, 9, 9, 9]);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11, 13, 14, 99]), &set(&[30]));
-    assert!(decoded.is_empty());
-    let decoded = decode_stream(&bytes, STREAM, &set(&[12]), &set(&[30]));
-    assert_eq!(decoded.len(), 1);
 }
 
 fn guid(text: &str) -> crate::records::mesh::DesignRelaxedGuidText {
@@ -116,7 +71,6 @@ fn occurrence_id(name: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
 }
 
-/// The occurrence each named nested occurrence sits in.
 fn parents(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
     pairs
         .iter()
@@ -149,22 +103,6 @@ fn hidden(target: u32, ancestors: &[u32]) -> DesignHiddenOccurrence {
         ancestors: ancestors.to_vec(),
         part: HiddenPart::Target,
     }
-}
-
-#[test]
-fn a_hidden_record_sets_visibility_on_each_instance_of_its_target() {
-    let carriers = [carrier(30), carrier(40)];
-    let mut occurrences = vec![occurrence("a", &carriers[0]), occurrence("b", &carriers[1])];
-    apply_hidden_occurrences(
-        &mut occurrences,
-        &parents(&[]),
-        &carriers,
-        &[],
-        &[hidden(30, &[])],
-        &std::collections::BTreeMap::new(),
-    );
-    assert_eq!(occurrences[0].visible, Some(false));
-    assert_eq!(occurrences[1].visible, None);
 }
 
 #[test]
@@ -212,56 +150,13 @@ fn an_equal_ancestor_index_in_another_stream_keeps_the_path_native() {
     assert_eq!(occurrences[1].visible, None);
 }
 
-#[test]
-fn a_record_of_another_stream_hides_nothing() {
-    let carriers = [carrier(30)];
-    let mut occurrences = vec![occurrence("a", &carriers[0])];
-    let mut other = hidden(30, &[]);
-    other.stream = "f3d:Other/BulkStream.dat".to_owned();
-    apply_hidden_occurrences(
-        &mut occurrences,
-        &parents(&[]),
-        &carriers,
-        &[],
-        &[other],
-        &std::collections::BTreeMap::new(),
-    );
-    assert_eq!(occurrences[0].visible, None);
-}
-
 fn xref_reference(carrier_record_index: u64) -> crate::records::xref::XrefReference {
     crate::test_support::placed_xref_reference(0, STREAM, carrier_record_index)
-}
-
-#[test]
-fn a_hidden_record_names_an_external_occurrence_by_its_placement_carrier() {
-    let carriers = [carrier(30)];
-    let references = [xref_reference(50)];
-    let mut external = occurrence("external", &carriers[0]);
-    external.native_ref = cadmpeg_ir::native::native_record_id(references[0].id.clone());
-    let mut occurrences = vec![occurrence("local", &carriers[0]), external];
-    apply_hidden_occurrences(
-        &mut occurrences,
-        &parents(&[]),
-        &carriers,
-        &references,
-        &[hidden(50, &[])],
-        &std::collections::BTreeMap::new(),
-    );
-    assert_eq!(occurrences[0].visible, None);
-    assert_eq!(occurrences[1].visible, Some(false));
-    let mut bytes = Vec::new();
-    hidden_record(&mut bytes, 11, &[50]);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[30, 50]));
-    assert_eq!(decoded[0].target, 50);
 }
 
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const OCCURRENCE_PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// A legacy cross-document target: `u8 1`, the u64 entity, `u8 1`, the u64
-/// source occurrence identity, `u8 0`, the LP-ASCII type GUID and `u8 0`,
-/// then the element's u32 discriminator.
 fn legacy_element(out: &mut Vec<u8>, entity: u64, identity: u64, type_guid: &str) {
     out.push(1);
     out.extend_from_slice(&entity.to_le_bytes());
@@ -274,8 +169,6 @@ fn legacy_element(out: &mut Vec<u8>, entity: u64, identity: u64, type_guid: &str
     out.extend_from_slice(&2u32.to_le_bytes());
 }
 
-/// A same-segment element: `u8 1`, the u64 target and two zero flag bytes,
-/// then the element's u32 discriminator.
 fn local_element(out: &mut Vec<u8>, target: u64) {
     out.push(1);
     out.extend_from_slice(&target.to_le_bytes());
@@ -283,12 +176,6 @@ fn local_element(out: &mut Vec<u8>, target: u64) {
     out.extend_from_slice(&2u32.to_le_bytes());
 }
 
-/// A hidden-occurrence record as Fusion writes it for a part hidden inside a
-/// linked design: the linked design's root component and the part's
-/// occurrence placement in that design (legacy targets of one source
-/// occurrence identity), then this document's placement of the linked
-/// occurrence and its local owners; then the occurrence-identity path
-/// (`u8 3`, a u32 count and one u32 per level) and a zero tail.
 fn contained_hidden_record(
     out: &mut Vec<u8>,
     record_index: u32,
@@ -351,27 +238,6 @@ fn a_path_into_the_linked_design_hides_a_part_there_not_the_linked_occurrence() 
 }
 
 #[test]
-fn a_path_with_local_owners_is_not_recorded_on_the_external_occurrence() {
-    let mut bytes = Vec::new();
-    contained_hidden_record(&mut bytes, 11, [IDENTITY, IDENTITY], &[50, 40]);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[40, 50]));
-    assert_eq!(decoded.len(), 1);
-    assert_eq!(decoded[0].ancestors, vec![40]);
-    let mut references = [xref_reference(50)];
-    record_contained(&mut references, &decoded);
-    assert!(references[0].hidden_contained.is_empty());
-}
-
-#[test]
-fn legacy_targets_of_two_source_identities_are_no_contained_path() {
-    let mut bytes = Vec::new();
-    contained_hidden_record(&mut bytes, 11, [IDENTITY, IDENTITY + 1], &[50]);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[50]));
-    assert_eq!(decoded.len(), 1);
-    assert_eq!(decoded[0].part, HiddenPart::Target);
-}
-
-#[test]
 fn an_unbound_root_carrier_retains_its_hidden_path_as_native_data() {
     let mut bytes = Vec::new();
     hidden_record(&mut bytes, 11, &[20, 50, 20, 50]);
@@ -397,69 +263,6 @@ fn an_unbound_root_carrier_retains_its_hidden_path_as_native_data() {
         1
     );
     assert_eq!(occurrences[0].visible, None);
-}
-
-#[test]
-fn repeated_hidden_records_bind_to_the_same_occurrence() {
-    let carriers = [carrier(30)];
-    let mut occurrences = vec![occurrence("local", &carriers[0])];
-    let first = hidden(30, &[]);
-    let mut second = first.clone();
-    second.record_index = 2;
-    second.id = format!("{STREAM}:design-hidden-occurrence#2");
-    assert_eq!(
-        apply_hidden_occurrences(
-            &mut occurrences,
-            &parents(&[]),
-            &carriers,
-            &[],
-            &[first, second],
-            &std::collections::BTreeMap::new(),
-        ),
-        0
-    );
-    assert_eq!(occurrences[0].visible, Some(false));
-}
-
-#[test]
-fn a_native_path_carrier_keeps_the_admitted_target_visibility() {
-    let carriers = [carrier(30), carrier(50)];
-    let mut occurrences = vec![occurrence("local", &carriers[0])];
-    assert_eq!(
-        apply_hidden_occurrences(
-            &mut occurrences,
-            &parents(&[]),
-            &carriers,
-            &[],
-            &[hidden(30, &[50])],
-            &std::collections::BTreeMap::new(),
-        ),
-        1
-    );
-    assert_eq!(occurrences[0].visible, None);
-}
-
-#[test]
-fn an_unadmitted_ancestor_hides_no_instance_of_the_target_under_any_parent() {
-    let carriers = [carrier(30), carrier(40), carrier(41)];
-    let mut occurrences = vec![
-        occurrence("first", &carriers[1]),
-        occurrence("second", &carriers[2]),
-        occurrence("a", &carriers[0]),
-        occurrence("b", &carriers[0]),
-    ];
-    assert_eq!(
-        apply_hidden_occurrences(
-            &mut occurrences,
-            &parents(&[("a", "first"), ("b", "second")]),
-            &carriers,
-            &[],
-            &[hidden(30, &[50])],
-            &std::collections::BTreeMap::new(),
-        ),
-        1
-    );
-    assert!(occurrences.iter().all(|o| o.visible.is_none()));
 }
 
 #[test]

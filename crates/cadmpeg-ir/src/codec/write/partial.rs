@@ -27,8 +27,6 @@ use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// The arenas whose records are left out where only removed records
-/// referenced them.
 const CARRIER_ARENAS: [&str; 8] = [
     "edges",
     "vertices",
@@ -250,8 +248,6 @@ pub fn leave_out(
     left_out
 }
 
-/// Takes the faces for which `out` holds out of `geometry` with their loops
-/// and coedges, and closes every radial ring that ran through one of them.
 fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
     let faces: Vec<Face> = geometry.faces.extract_if(.., |face| out(face)).collect();
     let gone: FastSet<&str> = faces.iter().map(|face| face.id.as_str()).collect();
@@ -359,7 +355,6 @@ fn to_json<T: serde::Serialize>(record: &T) -> Result<Json, CodecError> {
     cadmpeg_core::serde_erase::to_json_value(record).map_err(CodecError::malformed)
 }
 
-/// Every string a JSON value holds.
 fn strings<'a>(value: &'a Json, into: &mut Vec<&'a str>) {
     match value {
         Json::String(text) => into.push(text),

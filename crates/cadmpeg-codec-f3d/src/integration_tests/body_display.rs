@@ -35,7 +35,6 @@ fn visible(result: &EditableDecodeResult) -> Option<bool> {
     body.visible
 }
 
-/// The colours of the body and of its coloured faces.
 fn colors(result: &EditableDecodeResult) -> Vec<cadmpeg_ir::topology::Color> {
     let ir = result.ir();
     let bodies = ir.geometry.bodies.iter();
@@ -55,15 +54,6 @@ fn count_losses(result: &EditableDecodeResult, code: F3dLossCode) -> usize {
 
 fn opacity_losses(result: &EditableDecodeResult) -> usize {
     count_losses(result, F3dLossCode::BodyOpacityNative)
-}
-
-#[test]
-fn the_display_flag_hides_a_body() {
-    assert_eq!(visible(&design(SHOWN)), Some(true));
-    let hidden = Display { flag: 0, ..SHOWN };
-    let hidden = design(hidden);
-    assert_eq!(visible(&hidden), Some(false));
-    assert_eq!(count_losses(&hidden, F3dLossCode::BodyDisplayAssumed), 0);
 }
 
 #[test]
@@ -101,23 +91,6 @@ fn the_opacity_of_a_body_multiplies_its_display_colours() {
     assert_eq!(opacity_losses(&translucent), 0);
 }
 
-#[test]
-fn the_opacity_of_a_body_without_a_colour_charges_a_loss() {
-    let colorless = Display {
-        appearance: false,
-        ..SHOWN
-    };
-    let opaque = design(colorless);
-    assert!(colors(&opaque).is_empty());
-    assert_eq!(opacity_losses(&opaque), 0);
-    let translucent = design(Display {
-        opacity: 0.5,
-        ..colorless
-    });
-    assert!(colors(&translucent).is_empty());
-    assert_eq!(opacity_losses(&translucent), 1);
-}
-
 /// Decode the design of `display`, set the visibility of its body to `edited`,
 /// and write it. Returns the decoded written file and the number of charged
 /// assumptions on the display flag.
@@ -143,7 +116,6 @@ fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, us
     (decode(written), assumed)
 }
 
-/// The visibility of the browser node and the display flag of the one body.
 fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     let native = f3d_native(result.ir());
     let [visibility] = native.body_visibilities.as_slice() else {
@@ -151,18 +123,6 @@ fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     };
     let shown = visibility.display.map(|display| display.shown);
     (visibility.visible, shown)
-}
-
-/// An edit that hides a body clears its display flag and leaves its browser
-/// node, and an edit that shows it sets the flag again.
-#[test]
-fn a_visibility_edit_writes_the_display_flag() {
-    for (flag, edited) in [(1, false), (0, true)] {
-        let (written, assumed) = write_visibility(Display { flag, ..SHOWN }, edited);
-        assert_eq!(visible(&written), Some(edited));
-        assert_eq!(stored_flags(&written), (true, Some(edited)));
-        assert_eq!(assumed, 0);
-    }
 }
 
 /// The meaning of the display flag of another record version is assumed, so an

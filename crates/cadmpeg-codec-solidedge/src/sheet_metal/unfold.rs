@@ -28,13 +28,9 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function of an unfold.
 const UNFOLD_FUNCTION: &str = "JMUnfoldFunction";
-/// The function of a refold.
 const REFOLD_FUNCTION: &str = "JMRefoldFunction";
 
-/// The native options the bends proxy of an unfold states. Empty where the
-/// slot does not hold a readable bends proxy.
 fn bend_options(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -75,7 +71,6 @@ fn bend_options(
     options
 }
 
-/// State each unfold and refold feature, without operands.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

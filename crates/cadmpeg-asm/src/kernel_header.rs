@@ -2,6 +2,10 @@
 //! Kernel header metadata shared by binary ASM, binary ACIS, and text streams.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
+use cadmpeg_ir::units::Tolerances;
+
+use crate::nurbs::reader::LEN_TO_MM;
 
 /// The kernel family of a stream: the magic of a binary stream names it, and
 /// the end line of a text stream does.
@@ -174,6 +178,26 @@ impl KernelHeader {
         .filter_map(|(name, value)| value.is_none().then_some(name))
     }
 
+    /// States the two tolerances of the header in `tolerances`, the linear one
+    /// in millimetres. Returns the name and the stored value of each tolerance
+    /// that is not positive and finite; it leaves its default in place.
+    pub fn state_tolerances(&self, tolerances: &mut Tolerances) -> Vec<(&'static str, f64)> {
+        let mut refused = Vec::new();
+        if let Some(value) = self.linear {
+            match PositiveLength::new(value * LEN_TO_MM) {
+                Some(linear) => tolerances.linear = linear,
+                None => refused.push(("linear", value)),
+            }
+        }
+        if let Some(value) = self.angular {
+            match PositiveAngle::new(value) {
+                Some(angular) => tolerances.angular = angular,
+                None => refused.push(("angular", value)),
+            }
+        }
+        refused
+    }
+
     /// Major component of the encoded ACIS save-format version.
     pub fn save_format_major(&self) -> Option<u32> {
         self.save_format_version.map(|version| version / 100)
@@ -229,7 +253,6 @@ pub(crate) fn read_string_region(bytes: &[u8], start: usize) -> HeaderRegion {
     HeaderRegion { strings, doubles }
 }
 
-/// Locate tagged header values without materializing a second copy.
 pub(crate) fn scan_string_region(bytes: &[u8], start: usize) -> (usize, usize, usize) {
     let mut cur = start;
     let mut strings = 0;

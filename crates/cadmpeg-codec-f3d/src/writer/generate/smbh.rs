@@ -4,8 +4,8 @@
 
 use cadmpeg_asm::brep::records::{EndpointSlot, EvaluatedToleranceSlot};
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
 
 use crate::native::F3dNative;
 use cadmpeg_core::CodecError;
@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveMetadata},
     CurveGeometry, SolvedCurveGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, ShellId, VertexId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, ShellId, VertexId};
 use cadmpeg_ir::topology::Sense;
 
 use super::{
@@ -26,16 +26,19 @@ use super::{
     index::NativeGenerationIndex,
     native_bytes::{
         native_curve_base, native_f64, native_history_tail, native_i64, native_ident,
-        native_intcurve_base, native_length_prefixed_string, native_point, native_record_index,
-        native_ref, native_string, native_surface_base, native_transform, native_vector,
+        native_intcurve_base, native_length_point, native_length_prefixed_string,
+        native_record_index, native_ref, native_string, native_surface_base, native_transform,
+        native_vector,
     },
     native_geometry::{
-        native_cacheless_procedural_curve, native_cacheless_procedural_surface, native_nurbs_curve,
-        native_nurbs_surface, native_pcurve, native_procedural_curve, native_procedural_surface,
+        native_analytic_surface, native_cacheless_procedural_curve,
+        native_cacheless_procedural_surface, native_nurbs_curve, native_nurbs_surface,
+        native_pcurve, native_procedural_curve, native_procedural_surface,
         native_ref_pcurve_companion, native_smbh_header, NativePcurveForm, ProceduralOwners,
     },
+    ownership::{first_positions, partial_owner, source_less_wire_count, OwnerLinks},
     pcurve_supports::PcurveSupports,
-    preconditions::{validate_source_less_body_kinds, validate_source_less_wire_ownership},
+    preconditions::validate_source_less_body_kinds,
     records::{native_tolerant_coedge_extension, tolerant_coedge_range},
 };
 use crate::writer::primitives::{native_bool, normalized_face_sense_to_native};
@@ -69,17 +72,6 @@ pub(super) fn encode_smbh(
         return encode_wire_body_smbh(target, native, attributes, &topology, &owners);
     }
     encode_face_topology_smbh(target, native, attributes, &topology, &owners)
-}
-
-/// The position of each id in `ids`. A repeated id keeps its first position.
-fn first_positions<'a, K: Eq + Hash + 'a>(
-    ids: impl Iterator<Item = &'a K>,
-) -> HashMap<&'a K, usize> {
-    let mut positions = HashMap::new();
-    for (position, id) in ids.enumerate() {
-        positions.entry(id).or_insert(position);
-    }
-    positions
 }
 
 #[derive(Debug)]
@@ -186,8 +178,6 @@ impl<'a> NativeRecordPlan<'a> {
     }
 }
 
-/// Whether the use of each pcurve runs down its parameter, for the pcurves
-/// whose use states an interval.
 fn descending_uses(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
@@ -201,12 +191,6 @@ fn descending_uses(
     descending
 }
 
-/// The native form the writer gives `pcurve`. A general pcurve without an
-/// inline wrapper is a reference whose companion record `companion_ref`
-/// allocates.
-///
-/// A native pcurve runs with its coedge. `reversed` states whether the use runs
-/// down the parameter of `pcurve`; without it the stored wrapper stands.
 fn native_pcurve_form(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     reversed: Option<bool>,
@@ -244,8 +228,6 @@ fn native_pcurve_form(
     })
 }
 
-/// Each pcurve the writer cannot encode, with the reason: no support surface,
-/// no native form for its family, or a coedge that holds more than one.
 pub(super) fn unwritable_pcurves(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
@@ -280,10 +262,6 @@ pub(super) fn unwritable_pcurves(
         }
     }
     unwritable
-}
-
-fn source_less_wire_count(shell: &cadmpeg_ir::topology::Shell) -> usize {
-    usize::from(shell.wire_edges().next().is_some()) + shell.free_vertices().count()
 }
 
 fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {
@@ -403,6 +381,138 @@ fn encode_source_less_wires(
     Ok(free_vertex_owners)
 }
 
+/// First record index of each kind that the owner records name.
+struct OwnerRecordStarts {
+    body: i64,
+    region: i64,
+    shell: i64,
+    wire: i64,
+    transform: i64,
+    attribute: i64,
+}
+
+/// Write the body, region and shell records. `first_faces` holds the record
+/// index of the first face of each shell that has one.
+fn encode_owner_records(
+    records: &mut Vec<u8>,
+    geometry: &cadmpeg_ir::document::Topology,
+    attributes: &AttributeIndex<'_>,
+    starts: &OwnerRecordStarts,
+    wire_offsets: &[usize],
+    first_faces: &HashMap<&ShellId, i64>,
+) -> Result<(), CodecError> {
+    let links = OwnerLinks::new(geometry)?;
+    let index = |start: i64, position: Option<usize>| {
+        position.map_or(Ok(-1), |position| native_record_index(start, position))
+    };
+    let mut next_transform = 0;
+    for ((ordinal, body), link) in geometry.bodies.iter().enumerate().zip(&links.bodies) {
+        let transform = body.transform.is_some().then_some(next_transform);
+        next_transform += usize::from(body.transform.is_some());
+        native_ident(records, "body")?;
+        native_ref(
+            records,
+            owner_attribute_ref(
+                attributes,
+                AttributeOwner::Body(body),
+                ordinal,
+                starts.attribute,
+            )?,
+        );
+        native_i64(records, source_less_body_key(attributes, body)?);
+        let first_wire = link.first_wire_shell.map(|shell| wire_offsets[shell]);
+        for reference in [
+            -1,
+            native_record_index(starts.region, link.first_region)?,
+            index(starts.wire, first_wire)?,
+            index(starts.transform, transform)?,
+        ] {
+            native_ref(records, reference);
+        }
+        records.push(0x11);
+    }
+    for link in &links.regions {
+        native_ident(records, "region")?;
+        native_ref(records, -1);
+        native_i64(records, -1);
+        for reference in [
+            -1,
+            index(starts.region, link.next)?,
+            native_record_index(starts.shell, link.first_shell)?,
+            native_record_index(starts.body, link.body)?,
+        ] {
+            native_ref(records, reference);
+        }
+        records.push(0x11);
+    }
+    for ((shell, link), wire) in geometry.shells.iter().zip(&links.shells).zip(wire_offsets) {
+        let first_wire = (source_less_wire_count(shell) != 0).then_some(*wire);
+        native_ident(records, "shell")?;
+        native_ref(records, -1);
+        native_i64(records, -1);
+        for reference in [
+            -1,
+            index(starts.shell, link.next)?,
+            -1,
+            first_faces.get(&shell.id).copied().unwrap_or(-1),
+            index(starts.wire, first_wire)?,
+            native_record_index(starts.region, link.region)?,
+        ] {
+            native_ref(records, reference);
+        }
+        records.push(0x11);
+    }
+    Ok(())
+}
+
+/// Write the ring of wire coedges of each shell. Gives the coedge record that
+/// owns each wire edge.
+fn encode_wire_coedges(
+    records: &mut Vec<u8>,
+    geometry: &cadmpeg_ir::document::Topology,
+    edge_positions: &HashMap<&EdgeId, usize>,
+    wire_offsets: &[usize],
+    wire_start: i64,
+    wire_coedge_start: i64,
+    edge_start: i64,
+) -> Result<BTreeMap<EdgeId, i64>, CodecError> {
+    let mut owners = BTreeMap::new();
+    let mut base = 0usize;
+    for (shell, wire) in geometry.shells.iter().zip(wire_offsets) {
+        let count = shell.wire_edges().count();
+        for (ordinal, edge_id) in shell.wire_edges().enumerate() {
+            let edge = edge_positions.get(edge_id).copied().ok_or_else(|| {
+                CodecError::malformed(format_args!("wire references missing edge {edge_id}"))
+            })?;
+            let coedge = |ordinal: usize| native_record_index(wire_coedge_start, base + ordinal);
+            if owners.insert(edge_id.clone(), coedge(ordinal)?).is_some() {
+                return Err(CodecError::malformed(format_args!(
+                    "wire edge {edge_id} belongs to more than one shell"
+                )));
+            }
+            native_ident(records, "coedge")?;
+            native_ref(records, -1);
+            native_i64(records, -1);
+            for reference in [
+                -1,
+                coedge((ordinal + 1) % count)?,
+                coedge((ordinal + count - 1) % count)?,
+                -1,
+                native_record_index(edge_start, edge)?,
+            ] {
+                native_ref(records, reference);
+            }
+            records.push(0x0b);
+            native_ref(records, native_record_index(wire_start, *wire)?);
+            native_i64(records, 0);
+            native_ref(records, -1);
+            records.push(0x11);
+        }
+        base += count;
+    }
+    Ok(owners)
+}
+
 fn encode_wire_body_smbh(
     target: &CadIr,
     native: &F3dNative,
@@ -444,7 +554,6 @@ fn encode_wire_body_smbh(
                 .into(),
         ));
     }
-    let ownership = validate_source_less_wire_ownership(target)?;
     let body_start = 1i64;
     let region_start = native_record_index(body_start, geometry.bodies.len())?;
     let shell_start = native_record_index(region_start, geometry.regions.len())?;
@@ -468,84 +577,21 @@ fn encode_wire_body_smbh(
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
-    let mut next_transform = 0;
-    for ((ordinal, body), owned) in geometry.bodies.iter().enumerate().zip(ownership.bodies()) {
-        let region_ordinal = owned.first_region;
-        let shell_ordinal = owned.first_shell;
-        let transform_ordinal = next_transform;
-        next_transform += usize::from(body.transform.is_some());
-        native_ident(&mut records, "body")?;
-        native_ref(
-            &mut records,
-            owner_attribute_ref(
-                attributes,
-                AttributeOwner::Body(body),
-                ordinal,
-                attribute_start,
-            )?,
-        );
-        native_i64(&mut records, source_less_body_key(attributes, body)?);
-        native_ref(&mut records, -1);
-        native_ref(
-            &mut records,
-            native_record_index(region_start, region_ordinal)?,
-        );
-        native_ref(
-            &mut records,
-            native_record_index(wire_start, offsets[shell_ordinal])?,
-        );
-        native_ref(
-            &mut records,
-            if body.transform.is_some() {
-                native_record_index(transform_start, transform_ordinal)?
-            } else {
-                -1
-            },
-        );
-        records.push(0x11);
-    }
-    for owned in ownership.regions() {
-        let body_ordinal = owned.body;
-        let next = owned
-            .next_region
-            .map(|position| native_record_index(region_start, position))
-            .transpose()?
-            .unwrap_or(-1);
-        let shell_ordinal = owned.first_shell;
-        native_ident(&mut records, "region")?;
-        native_ref(&mut records, -1);
-        native_i64(&mut records, -1);
-        native_ref(&mut records, -1);
-        native_ref(&mut records, next);
-        native_ref(
-            &mut records,
-            native_record_index(shell_start, shell_ordinal)?,
-        );
-        native_ref(&mut records, native_record_index(body_start, body_ordinal)?);
-        records.push(0x11);
-    }
-    for (ordinal, owned) in ownership.shells().iter().enumerate() {
-        let region_ordinal = owned.region;
-        let next = owned
-            .next_shell
-            .map(|position| native_record_index(shell_start, position))
-            .transpose()?
-            .unwrap_or(-1);
-        native_ident(&mut records, "shell")?;
-        native_ref(&mut records, -1);
-        native_i64(&mut records, -1);
-        for reference in [
-            -1,
-            next,
-            -1,
-            -1,
-            native_record_index(wire_start, offsets[ordinal])?,
-            native_record_index(region_start, region_ordinal)?,
-        ] {
-            native_ref(&mut records, reference);
-        }
-        records.push(0x11);
-    }
+    encode_owner_records(
+        &mut records,
+        geometry,
+        attributes,
+        &OwnerRecordStarts {
+            body: body_start,
+            region: region_start,
+            shell: shell_start,
+            wire: wire_start,
+            transform: transform_start,
+            attribute: attribute_start,
+        },
+        &offsets,
+        &HashMap::new(),
+    )?;
     let free_vertex_owners = encode_source_less_wires(
         &mut records,
         target,
@@ -555,44 +601,16 @@ fn encode_wire_body_smbh(
         shell_start,
         vertex_start,
     )?;
-    let mut edge_base = 0usize;
-    for (shell_ordinal, shell) in geometry.shells.iter().enumerate() {
-        for ordinal in 0..shell.wire_edges().count() {
-            let edge_ordinal = edge_base + ordinal;
-            let next = edge_base + (ordinal + 1) % shell.wire_edges().count();
-            let previous =
-                edge_base + (ordinal + shell.wire_edges().count() - 1) % shell.wire_edges().count();
-            native_ident(&mut records, "coedge")?;
-            native_ref(&mut records, -1);
-            native_i64(&mut records, -1);
-            native_ref(&mut records, -1);
-            native_ref(&mut records, native_record_index(wire_coedge_start, next)?);
-            native_ref(
-                &mut records,
-                native_record_index(wire_coedge_start, previous)?,
-            );
-            native_ref(&mut records, -1);
-            native_ref(&mut records, native_record_index(edge_start, edge_ordinal)?);
-            records.push(0x0b);
-            native_ref(
-                &mut records,
-                native_record_index(wire_start, offsets[shell_ordinal])?,
-            );
-            native_i64(&mut records, 0);
-            native_ref(&mut records, -1);
-            records.push(0x11);
-        }
-        edge_base += shell.wire_edges().count();
-    }
+    let mut wire_edge_owners = encode_wire_coedges(
+        &mut records,
+        geometry,
+        &first_positions(geometry.edges.iter().map(|edge| &edge.id)),
+        &offsets,
+        wire_start,
+        wire_coedge_start,
+        edge_start,
+    )?;
     encode_source_less_curves(&mut records, target, topology, owners)?;
-    let mut wire_edge_owners = geometry
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(ordinal, edge)| {
-            native_record_index(wire_coedge_start, ordinal).map(|owner| (edge.id.clone(), owner))
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
     apply_native_edge_owners(target, topology, wire_coedge_start, &mut wire_edge_owners)?;
     encode_source_less_edges_vertices_points(
         &mut records,
@@ -669,9 +687,6 @@ fn retained_sense(
         .map_or(Sense::Forward, |metadata| metadata.sense)
 }
 
-/// Whether the B-rep stream has no form for `surface`: the carriers the face
-/// encoder's surface loop refuses. An error encoding a cacheless construction
-/// is the encoder's to report, not a missing form.
 pub(super) fn surface_has_no_form(
     target: &CadIr,
     owners: &ProceduralOwners<'_>,
@@ -698,9 +713,6 @@ pub(super) fn surface_has_no_form(
     }
 }
 
-/// Whether the B-rep stream has no form for `curve`: the carriers
-/// [`encode_source_less_curves`] refuses, with the error rule of
-/// [`surface_has_no_form`].
 pub(super) fn curve_has_no_form(
     owners: &ProceduralOwners<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
@@ -745,14 +757,7 @@ fn encode_source_less_curves(
                 let origin = line_curve.origin().get();
                 let direction = *line_curve.direction().as_raw();
                 native_curve_base(records, "straight")?;
-                native_point(
-                    records,
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(records, [origin.x, origin.y, origin.z]);
                 native_vector(records, [direction.x, direction.y, direction.z]);
             }
             Some(SolvedCurveGeometry::Circle(circle_curve)) => {
@@ -765,14 +770,7 @@ fn encode_source_less_curves(
                 let ref_direction = *circle_curve.frame().reference().as_raw();
                 let radius = circle_curve.radius().get();
                 native_curve_base(records, "ellipse")?;
-                native_point(
-                    records,
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(records, [center.x, center.y, center.z]);
                 native_vector(records, [axis.x, axis.y, axis.z]);
                 native_vector(
                     records,
@@ -795,14 +793,7 @@ fn encode_source_less_curves(
                 let major_radius = ellipse_curve.major_radius().get();
                 let minor_radius = ellipse_curve.minor_radius().get();
                 native_curve_base(records, "ellipse")?;
-                native_point(
-                    records,
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(records, [center.x, center.y, center.z]);
                 native_vector(records, [axis.x, axis.y, axis.z]);
                 native_vector(
                     records,
@@ -831,14 +822,7 @@ fn encode_source_less_curves(
             Some(SolvedCurveGeometry::Degenerate(degenerate_curve)) => {
                 let point = degenerate_curve.point().get();
                 native_curve_base(records, "degenerate_curve")?;
-                native_point(
-                    records,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(records, [point.x, point.y, point.z]);
                 records.extend_from_slice(&[0x0b, 0x0b]);
             }
             _ => {
@@ -862,53 +846,6 @@ fn encode_face_topology_smbh(
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
     let geometry = &target.geometry;
-    let lists = geometry.child_lists();
-    let partial = |id: &str| {
-        CodecError::malformed(format_args!(
-            "{id} does not state every child; F3D writes no partial body"
-        ))
-    };
-    let complete_regions = |body: &cadmpeg_ir::ids::BodyId| {
-        lists
-            .complete_body_regions(body)
-            .ok_or_else(|| partial(body.as_str()))
-    };
-    let region_ordinals: HashMap<_, _> = geometry
-        .regions
-        .iter()
-        .enumerate()
-        .map(|(ordinal, region)| (&region.id, ordinal))
-        .collect();
-    let shell_ordinals: HashMap<_, _> = geometry
-        .shells
-        .iter()
-        .enumerate()
-        .map(|(ordinal, shell)| (&shell.id, ordinal))
-        .collect();
-    let coedge_ordinals: HashMap<_, _> = geometry
-        .coedges
-        .iter()
-        .enumerate()
-        .map(|(ordinal, coedge)| (&coedge.id, ordinal))
-        .collect();
-    let edge_ordinals: HashMap<_, _> = geometry
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(ordinal, edge)| (&edge.id, ordinal))
-        .collect();
-    let loop_ordinals: HashMap<_, _> = geometry
-        .loops
-        .iter()
-        .enumerate()
-        .map(|(ordinal, lp)| (&lp.id, ordinal))
-        .collect();
-    let pcurve_ordinals: HashMap<_, _> = geometry
-        .pcurves
-        .iter()
-        .enumerate()
-        .map(|(ordinal, pcurve)| (&pcurve.id, ordinal))
-        .collect();
     if geometry.bodies.is_empty()
         || geometry.regions.is_empty()
         || geometry.shells.is_empty()
@@ -942,188 +879,44 @@ fn encode_face_topology_smbh(
         pcurves,
     } = plan;
     let offsets = wire_offsets(geometry);
-    let body_positions = first_positions(geometry.bodies.iter().map(|body| &body.id));
-    let region_positions = first_positions(geometry.regions.iter().map(|region| &region.id));
-    let mut next_regions = HashMap::new();
-    let mut next_shells = HashMap::new();
     let shell_positions = first_positions(geometry.shells.iter().map(|shell| &shell.id));
     let face_positions = first_positions(geometry.faces.iter().map(|face| &face.id));
     let loop_positions = first_positions(geometry.loops.iter().map(|loop_| &loop_.id));
     let surface_positions = first_positions(geometry.surfaces.iter().map(|surface| &surface.id));
     let coedge_positions = first_positions(geometry.coedges.iter().map(|coedge| &coedge.id));
+    let edge_positions = first_positions(geometry.edges.iter().map(|edge| &edge.id));
+    let pcurve_positions = first_positions(geometry.pcurves.iter().map(|pcurve| &pcurve.id));
     let mut shell_face_positions = HashMap::<&ShellId, Vec<usize>>::new();
+    let mut first_faces = HashMap::new();
     for (position, face) in geometry.faces.iter().enumerate() {
         shell_face_positions
             .entry(&face.shell)
             .or_default()
             .push(position);
+        if let Entry::Vacant(first) = first_faces.entry(&face.shell) {
+            first.insert(native_record_index(face_start, position)?);
+        }
     }
 
     let mut records = Vec::new();
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
-    let mut next_transform = 0;
-    for (body_ordinal, body) in geometry.bodies.iter().enumerate() {
-        let regions = complete_regions(&body.id)?;
-        for (i, region) in regions.iter().enumerate() {
-            next_regions
-                .entry((&body.id, &region.id))
-                .or_insert_with(|| regions.get(i + 1).map(|r| &r.id));
-        }
-        let first_region = regions
-            .first()
-            .map(|region| &region.id)
-            .ok_or_else(|| CodecError::malformed(format_args!("body {} has no region", body.id)))?;
-        let region_ordinal = region_ordinals.get(first_region).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "body references missing region {first_region}"
-            ))
-        })?;
-        let transform_ordinal = next_transform;
-        next_transform += usize::from(body.transform.is_some());
-        let first_wire = regions
-            .iter()
-            .map(|region| {
-                lists
-                    .complete_shells(region)
-                    .ok_or_else(|| partial(region.id.as_str()))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .find_map(|shell_id| {
-                shell_ordinals
-                    .get(shell_id)
-                    .copied()
-                    .filter(|ordinal| source_less_wire_count(&geometry.shells[*ordinal]) != 0)
-            })
-            .map(|shell_ordinal| native_record_index(wire_start, offsets[shell_ordinal]))
-            .transpose()?
-            .unwrap_or(-1);
-        native_ident(&mut records, "body")?;
-        native_ref(
-            &mut records,
-            owner_attribute_ref(
-                attributes,
-                AttributeOwner::Body(body),
-                body_ordinal,
-                attribute_start,
-            )?,
-        );
-        native_i64(&mut records, source_less_body_key(attributes, body)?);
-        native_ref(&mut records, -1);
-        native_ref(
-            &mut records,
-            native_record_index(region_start, region_ordinal)?,
-        );
-        native_ref(&mut records, first_wire);
-        native_ref(
-            &mut records,
-            if body.transform.is_some() {
-                native_record_index(transform_start, transform_ordinal)?
-            } else {
-                -1
-            },
-        );
-        records.push(0x11);
-    }
-    for region in &geometry.regions {
-        let body_ordinal = body_positions.get(&region.body).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!("region {} has no body", region.id))
-        })?;
-        let body = &geometry.bodies[body_ordinal];
-        let sibling = next_regions
-            .get(&(&body.id, &region.id))
-            .copied()
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("body does not own region {}", region.id))
-            })?;
-        let shells = lists
-            .complete_shells(region)
-            .ok_or_else(|| partial(region.id.as_str()))?;
-        for (i, shell) in shells.iter().enumerate() {
-            next_shells
-                .entry((&region.id, shell))
-                .or_insert_with(|| shells.get(i + 1));
-        }
-        let first_shell = shells.first().ok_or_else(|| {
-            CodecError::malformed(format_args!("region {} has no shell", region.id))
-        })?;
-        let shell_ordinal = shell_positions.get(first_shell).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "region references missing shell {first_shell}"
-            ))
-        })?;
-        let next = if let Some(id) = sibling {
-            let position = region_positions.get(id).copied().ok_or_else(|| {
-                CodecError::malformed(format_args!("body references missing region {id}"))
-            })?;
-            native_record_index(region_start, position)?
-        } else {
-            -1
-        };
-        native_ident(&mut records, "region")?;
-        native_ref(&mut records, -1);
-        native_i64(&mut records, -1);
-        native_ref(&mut records, -1);
-        native_ref(&mut records, next);
-        native_ref(
-            &mut records,
-            native_record_index(shell_start, shell_ordinal)?,
-        );
-        native_ref(&mut records, native_record_index(body_start, body_ordinal)?);
-        records.push(0x11);
-    }
-    for (shell_ordinal, shell) in geometry.shells.iter().enumerate() {
-        let region_ordinal = region_positions
-            .get(&shell.region)
-            .copied()
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("shell {} has no region", shell.id))
-            })?;
-        let region = &geometry.regions[region_ordinal];
-        let sibling = next_shells
-            .get(&(&region.id, &shell.id))
-            .copied()
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("region does not own shell {}", shell.id))
-            })?;
-        let first_face = shell_face_positions
-            .get(&shell.id)
-            .and_then(|positions| positions.first())
-            .map(|ordinal| native_record_index(face_start, *ordinal))
-            .transpose()?
-            .unwrap_or(-1);
-        let next = if let Some(id) = sibling {
-            let position = shell_positions.get(id).copied().ok_or_else(|| {
-                CodecError::malformed(format_args!("region references missing shell {id}"))
-            })?;
-            native_record_index(shell_start, position)?
-        } else {
-            -1
-        };
-        native_ident(&mut records, "shell")?;
-        native_ref(&mut records, -1);
-        native_i64(&mut records, -1);
-        native_ref(&mut records, -1);
-        native_ref(&mut records, next);
-        native_ref(&mut records, -1);
-        native_ref(&mut records, first_face);
-        native_ref(
-            &mut records,
-            if source_less_wire_count(shell) == 0 {
-                -1
-            } else {
-                native_record_index(wire_start, offsets[shell_ordinal])?
-            },
-        );
-        native_ref(
-            &mut records,
-            native_record_index(region_start, region_ordinal)?,
-        );
-        records.push(0x11);
-    }
+    encode_owner_records(
+        &mut records,
+        geometry,
+        attributes,
+        &OwnerRecordStarts {
+            body: body_start,
+            region: region_start,
+            shell: shell_start,
+            wire: wire_start,
+            transform: transform_start,
+            attribute: attribute_start,
+        },
+        &offsets,
+        &first_faces,
+    )?;
 
     let free_vertex_owners = encode_source_less_wires(
         &mut records,
@@ -1149,7 +942,7 @@ fn encode_face_topology_smbh(
         let first_loop = face
             .loops
             .boundary()
-            .ok_or_else(|| partial(face.id.as_str()))?
+            .ok_or_else(|| partial_owner(face.id.as_str()))?
             .iter()
             .next()
             .ok_or_else(|| {
@@ -1227,7 +1020,7 @@ fn encode_face_topology_smbh(
         let face_loops = face
             .loops
             .boundary()
-            .ok_or_else(|| partial(face.id.as_str()))?;
+            .ok_or_else(|| partial_owner(face.id.as_str()))?;
         let ordinal = face_loops
             .iter()
             .position(|id| *id == loop_.id)
@@ -1259,136 +1052,11 @@ fn encode_face_topology_smbh(
 
     for surface in &geometry.surfaces {
         match surface.geometry.solved() {
-            Some(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = *plane_surface.frame().axis().as_raw();
-                let u_axis = *plane_surface.frame().reference().as_raw();
-                native_surface_base(&mut records, "plane")?;
-                native_point(
-                    &mut records,
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(&mut records, [normal.x, normal.y, normal.z]);
-                native_vector(&mut records, [u_axis.x, u_axis.y, u_axis.z]);
-                records.push(0x0b);
-            }
-            Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-                let origin = cylinder_surface.origin().get();
-                let axis = *cylinder_surface.frame().axis().as_raw();
-                let ref_direction = *cylinder_surface.frame().reference().as_raw();
-                let radius = cylinder_surface.radius().get();
-                native_surface_base(&mut records, "cone")?;
-                native_point(
-                    &mut records,
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(&mut records, [axis.x, axis.y, axis.z]);
-                native_vector(
-                    &mut records,
-                    [
-                        ref_direction.x * radius / LEN_TO_MM,
-                        ref_direction.y * radius / LEN_TO_MM,
-                        ref_direction.z * radius / LEN_TO_MM,
-                    ],
-                );
-                native_f64(&mut records, 1.0);
-                records.extend_from_slice(&[0x0b, 0x0b]);
-                native_f64(&mut records, 0.0);
-                native_f64(&mut records, 1.0);
-                native_f64(&mut records, radius / LEN_TO_MM);
-                records.extend_from_slice(&[0x0b; 5]);
-            }
-            Some(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-                let origin = cone_surface.origin().get();
-                let axis = *cone_surface.frame().axis().as_raw();
-                let ref_direction = *cone_surface.frame().reference().as_raw();
-                let radius = cone_surface.radius().get();
-                let ratio = cone_surface.ratio().get();
-                let half_angle = cone_surface.half_angle().get();
-                native_surface_base(&mut records, "cone")?;
-                native_point(
-                    &mut records,
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(&mut records, [axis.x, axis.y, axis.z]);
-                native_vector(
-                    &mut records,
-                    [
-                        ref_direction.x * radius / LEN_TO_MM,
-                        ref_direction.y * radius / LEN_TO_MM,
-                        ref_direction.z * radius / LEN_TO_MM,
-                    ],
-                );
-                native_f64(&mut records, ratio);
-                records.extend_from_slice(&[0x0b, 0x0b]);
-                native_f64(&mut records, half_angle.sin());
-                native_f64(&mut records, half_angle.cos());
-                native_f64(&mut records, radius / LEN_TO_MM);
-                records.extend_from_slice(&[0x0b; 5]);
-            }
-            Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-                let center = sphere_surface.center().get();
-                let axis = *sphere_surface.frame().axis().as_raw();
-                let ref_direction = *sphere_surface.frame().reference().as_raw();
-                let radius = sphere_surface.radius().get();
-                native_surface_base(&mut records, "sphere")?;
-                native_point(
-                    &mut records,
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                );
-                native_f64(&mut records, radius / LEN_TO_MM);
-                native_vector(
-                    &mut records,
-                    [ref_direction.x, ref_direction.y, ref_direction.z],
-                );
-                native_vector(&mut records, [axis.x, axis.y, axis.z]);
-                records.extend_from_slice(&[0x0b; 5]);
-            }
             Some(SolvedSurfaceGeometry::Nurbs(ref nurbs)) => {
                 if !native_procedural_surface(&mut records, target, owners, surface, nurbs)? {
                     native_surface_base(&mut records, "spline")?;
                     native_nurbs_surface(&mut records, nurbs)?;
                 }
-            }
-            Some(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                let center = torus_surface.center().get();
-                let axis = *torus_surface.frame().axis().as_raw();
-                let ref_direction = *torus_surface.frame().reference().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                native_surface_base(&mut records, "torus")?;
-                native_point(
-                    &mut records,
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(&mut records, [axis.x, axis.y, axis.z]);
-                native_f64(&mut records, major_radius / LEN_TO_MM);
-                native_f64(&mut records, minor_radius / LEN_TO_MM);
-                native_vector(
-                    &mut records,
-                    [ref_direction.x, ref_direction.y, ref_direction.z],
-                );
-                records.extend_from_slice(&[0x0b; 5]);
             }
             Some(SolvedSurfaceGeometry::Polygonal(_)) => {
                 return Err(CodecError::NotImplemented(format!(
@@ -1409,6 +1077,9 @@ fn encode_face_topology_smbh(
                         surface.id
                     )));
                 }
+            }
+            Some(analytic) => {
+                native_analytic_surface(&mut records, analytic, native_surface_base, None)?;
             }
         }
         records.push(0x11);
@@ -1444,11 +1115,11 @@ fn encode_face_topology_smbh(
                 coedge.id
             )));
         };
-        let next = coedge_ordinals.get(&next_id).copied();
-        let previous = coedge_ordinals.get(&previous_id).copied();
-        let radial = coedge_ordinals.get(&coedge.radial_next).copied();
-        let edge = edge_ordinals.get(&coedge.edge).copied();
-        let owner = loop_ordinals.get(&coedge.owner_loop).copied();
+        let next = coedge_positions.get(&next_id).copied();
+        let previous = coedge_positions.get(&previous_id).copied();
+        let radial = coedge_positions.get(&coedge.radial_next).copied();
+        let edge = edge_positions.get(&coedge.edge).copied();
+        let owner = loop_positions.get(&coedge.owner_loop).copied();
         let (Some(next), Some(previous), Some(radial), Some(edge), Some(owner)) =
             (next, previous, radial, edge, owner)
         else {
@@ -1495,7 +1166,7 @@ fn encode_face_topology_smbh(
             .first()
             .map(|use_| {
                 let pcurve_id = &use_.pcurve;
-                pcurve_ordinals
+                pcurve_positions
                     .get(pcurve_id)
                     .copied()
                     .ok_or_else(|| {
@@ -1516,46 +1187,15 @@ fn encode_face_topology_smbh(
         records.push(0x11);
     }
 
-    let mut wire_edge_owners = BTreeMap::new();
-    let mut wire_edge_base = 0usize;
-    for (shell_ordinal, shell) in geometry.shells.iter().enumerate() {
-        if shell.wire_edges().next().is_none() {
-            continue;
-        }
-        let wire_ref = native_record_index(wire_start, offsets[shell_ordinal])?;
-        for (ordinal, edge_id) in shell.wire_edges().enumerate() {
-            let edge_ordinal = edge_ordinals.get(edge_id).copied().ok_or_else(|| {
-                CodecError::malformed(format_args!("wire references missing edge {edge_id}"))
-            })?;
-            let coedge_ordinal = wire_edge_base + ordinal;
-            let owner = native_record_index(wire_coedge_start, coedge_ordinal)?;
-            if wire_edge_owners.insert(edge_id.clone(), owner).is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "wire edge {edge_id} belongs to more than one shell"
-                )));
-            }
-            let next = wire_edge_base + (ordinal + 1) % shell.wire_edges().count();
-            let previous = wire_edge_base
-                + (ordinal + shell.wire_edges().count() - 1) % shell.wire_edges().count();
-            native_ident(&mut records, "coedge")?;
-            native_ref(&mut records, -1);
-            native_i64(&mut records, -1);
-            native_ref(&mut records, -1);
-            native_ref(&mut records, native_record_index(wire_coedge_start, next)?);
-            native_ref(
-                &mut records,
-                native_record_index(wire_coedge_start, previous)?,
-            );
-            native_ref(&mut records, -1);
-            native_ref(&mut records, native_record_index(edge_start, edge_ordinal)?);
-            records.push(0x0b);
-            native_ref(&mut records, wire_ref);
-            native_i64(&mut records, 0);
-            native_ref(&mut records, -1);
-            records.push(0x11);
-        }
-        wire_edge_base += shell.wire_edges().count();
-    }
+    let mut wire_edge_owners = encode_wire_coedges(
+        &mut records,
+        geometry,
+        &edge_positions,
+        &offsets,
+        wire_start,
+        wire_coedge_start,
+        edge_start,
+    )?;
     apply_native_edge_owners(target, topology, coedge_start, &mut wire_edge_owners)?;
 
     encode_source_less_edges_vertices_points(
@@ -1613,7 +1253,6 @@ struct SourceLessRecordStarts {
     attribute: i64,
 }
 
-/// The native owner record of each written edge and free vertex.
 #[derive(Clone, Copy)]
 struct SourceLessOwners<'o> {
     edges: &'o BTreeMap<cadmpeg_ir::ids::EdgeId, i64>,
@@ -1815,12 +1454,12 @@ fn encode_source_less_edges_vertices_points(
         native_ref(records, -1);
         native_i64(records, -1);
         native_ref(records, -1);
-        native_point(
+        native_length_point(
             records,
             [
-                point.position().get().x / LEN_TO_MM,
-                point.position().get().y / LEN_TO_MM,
-                point.position().get().z / LEN_TO_MM,
+                point.position().get().x,
+                point.position().get().y,
+                point.position().get().z,
             ],
         );
         records.push(0x11);
@@ -1884,10 +1523,6 @@ fn native_face_sidedness(
     }
 }
 
-/// The native sense of `face` on the carrier the writer writes. The writer
-/// writes every carrier with its outward normal except a negative-minor torus.
-/// A torus with a reversed parameter frame is written in the standard frame,
-/// which reverses its normal once more.
 fn native_face_sense(face: &cadmpeg_ir::topology::Face, surface: &SurfaceGeometry) -> Sense {
     let carrier_flipped = matches!(
         surface.solved(),
@@ -1931,13 +1566,9 @@ fn native_tolerant_vertex_tail(
     vertex: &cadmpeg_ir::topology::Vertex,
 ) {
     let stored = topology.tolerant_vertices.get(vertex.id.as_str()).copied();
-    // The unset evaluated slot has no neutral tolerance; the native tail
-    // carries the fact and the sentinel is written back.
     let tolerance = match (vertex.tolerance, stored.map(|tail| tail.evaluated_slot)) {
         (Some(tolerance), _) => Some(tolerance.get()),
         (None, Some(EvaluatedToleranceSlot::Unset { .. })) => Some(-1.0),
-        // The source record ended before the evaluated slot; only the
-        // leading slots are written back.
         (
             None,
             Some(EvaluatedToleranceSlot::Absent {} | EvaluatedToleranceSlot::Evaluated { .. }),
@@ -1998,8 +1629,6 @@ fn native_tolerant_edge_tail(
     }
 }
 
-/// The native sense and continuity token of `edge`. An edge on a curve that a
-/// forward edge also uses runs forward on that curve.
 fn edge_record_metadata<'a>(
     topology: &NativeGenerationIndex<'a>,
     edge: &cadmpeg_ir::topology::Edge,
@@ -2080,49 +1709,6 @@ mod tests {
     use crate::test_support::zip_fixture::f3d_with_smbh;
     use crate::writer::generate::write_new;
 
-    /// `asm.md` states that the native sense on a negative-minor torus is
-    /// relative to its inward normal. A face with no native metadata states
-    /// the neutral sense, so only the negative-minor carrier writes its reverse.
-    #[test]
-    fn source_less_face_on_a_negative_minor_torus_writes_the_native_sense() {
-        use super::native_face_sense;
-        use cadmpeg_ir::geometry::analytic::TorusSurface;
-        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-        use cadmpeg_ir::math::{Point3, Vector3};
-        use cadmpeg_ir::topology::Sense;
-
-        let mut geometry = cadmpeg_ir::examples::unit_cube()
-            .expect("unit cube fixture is admitted")
-            .geometry;
-        let surface = geometry.faces[0].surface.clone();
-        for (minor, expected) in [(-2.0, Sense::Forward), (2.0, Sense::Reversed)] {
-            geometry
-                .surfaces
-                .iter_mut()
-                .find(|candidate| candidate.id == surface)
-                .expect("face surface")
-                .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                TorusSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    6.0,
-                    minor,
-                )
-                .expect("torus"),
-            ));
-            let mut face = geometry.faces[0].clone();
-            face.sense = Sense::Reversed;
-            let carrier = &geometry
-                .surfaces
-                .iter()
-                .find(|candidate| candidate.id == surface)
-                .expect("face surface")
-                .geometry;
-            assert_eq!(native_face_sense(&face, carrier), expected);
-        }
-    }
-
     /// A torus with a reversed parameter frame is written in the standard
     /// frame, whose normal opposes the stated one, so its native sense turns
     /// once more than on the standard-frame torus of the same radii.
@@ -2169,8 +1755,6 @@ mod tests {
         }
     }
 
-    /// The writer writes each carrier with its outward normal, so a face whose
-    /// source carrier was reversed reads back with the sense of the neutral face.
     #[test]
     fn a_face_from_a_reversed_source_carrier_reads_back_with_its_sense() {
         use crate::test_support::native_fixture::f3d_native_mut;

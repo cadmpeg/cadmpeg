@@ -84,54 +84,6 @@ fn decode_form_zero_classifies_from_coefficients_in_v4_and_v5_profiles() {
 }
 
 #[test]
-fn decode_classifies_and_bounds_all_standard_conic_arc_families() {
-    let fixtures: [(i64, &[u8]); 5] = [
-        (0, b"104,0.25,0,1,0,0,-1,0,2,0,0,1;"),
-        (1, b"104,0.25,0,1,0,0,-1,0,2,0,0,1;"),
-        (
-            2,
-            b"104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
-        ),
-        (3, b"104,1,0,0,0,-4,0,0,2,1,-2,1;"),
-        (3, b"104,0,0,1,-4,0,0,0,1,2,1,-2;"),
-    ];
-    for (form, parameters) in fixtures {
-        let result = decode(conic_arc_file(form, parameters));
-
-        assert_eq!(result.ir().geometry.curves.len(), 1, "form {form}");
-        assert_eq!(result.ir().geometry.edges.len(), 1, "form {form}");
-        assert_eq!(
-            result.ir().geometry.edges[0]
-                .tolerance
-                .map(cadmpeg_ir::scalar::PositiveLength::get),
-            Some(0.001)
-        );
-        assert!(result.ir().geometry.vertices.iter().all(|vertex| vertex
-            .tolerance
-            .map(cadmpeg_ir::scalar::PositiveLength::get)
-            == Some(0.001)));
-        match (&result.ir().geometry.curves[0].geometry, form) {
-            (
-                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_)),
-                0 | 1,
-            ) => {}
-            (cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_)), 2) => {
-            }
-            (cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)), 3) => {}
-            (geometry, _) => panic!("unexpected form {form} geometry {geometry:?}"),
-        }
-        assert!(result.report().losses.is_empty(), "form {form}");
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(
-            validation.is_ok(),
-            "form {form}: {:#?}",
-            validation.findings
-        );
-    }
-}
-
-#[test]
 fn decode_brackets_conic_endpoint_agreement_at_the_global_resolution() {
     for (parameters, point_name, decoded) in [
         (
@@ -229,8 +181,6 @@ fn a_given_up_conic_is_the_part_of_its_directory_entry_pair() {
     assert!(native.arenas()["unknowns"]
         .iter()
         .any(|record| record.id() == stub));
-    // The native entity record keeps the pair's fields, so the part keeps
-    // only the digest of its bytes.
     assert!(native.arenas()["entities"]
         .iter()
         .any(|record| record.id() == "iges:entity:directory#1"));

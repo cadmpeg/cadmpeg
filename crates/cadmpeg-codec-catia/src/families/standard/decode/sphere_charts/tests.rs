@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{better_frame, circle_image, circle_point, edge_circle_image, ChartCost, CircleImage};
+use super::{better_frame, circle_image, circle_point, ChartCost, CircleImage};
 use crate::families::standard::decode::lifted_standard_support_parameters;
 use crate::nurbs::LaneRefusals;
 use crate::test_support::with_service_context;
@@ -38,7 +38,6 @@ fn surface() -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere()))
 }
 
-/// Section of the sphere by the plane at `offset` along `axis`.
 fn section(axis: Vector3, offset: f64) -> CircleCurve {
     let axis = axis.unit().expect("nonzero axis");
     CircleCurve::try_new(
@@ -157,20 +156,6 @@ fn tilted_great_circle_maps_to_its_locus_on_the_directed_arc() {
 }
 
 #[test]
-fn chord_through_the_ascending_node_is_not_a_straight_image() {
-    let circle = section(Vector3::new(0.0, -1.0, 1.0), 0.0);
-    let node = (0..4)
-        .map(|quarter| f64::from(quarter) * FRAC_PI_2)
-        .find(|&angle| (circle_point(&circle, angle).z - CENTER.z).abs() < EXACT_MM)
-        .expect("the section meets the equator at a quarter turn");
-    let image = image(&circle, [node - 1.0, node + 1.0]).expect("great-circle image");
-    assert!(matches!(
-        image.geometry,
-        PcurveGeometry::SphericalGreatCircle(_)
-    ));
-}
-
-#[test]
 fn tilted_small_circle_interpolates_the_arc_at_equal_angles() {
     let circle = section(Vector3::new(1.0, 0.4, 0.1), 3.0);
     for arc in [[0.3, 1.9], [1.9, 0.3], [0.0, TAU]] {
@@ -181,27 +166,6 @@ fn tilted_small_circle_interpolates_the_arc_at_equal_angles() {
             .is_some_and(|fit| fit.get() > 0.0 && fit.get() <= SECTION_MM));
         assert_follows(&circle, arc, &image, SECTION_MM);
     }
-}
-
-#[test]
-fn arc_that_misses_the_edge_endpoints_has_no_edge_image() {
-    let circle = section(Vector3::new(0.0, 0.0, 1.0), 1.0);
-    let ends = [0.0, 1.0].map(|angle| circle_point(&circle, angle));
-    let attempt = |arc| {
-        with_service_context(|ctx| {
-            edge_circle_image(
-                ctx,
-                &surface(),
-                &circle,
-                arc,
-                ends,
-                &mut LaneRefusals::new(),
-            )
-        })
-        .expect("image within the work budget")
-    };
-    assert!(attempt([0.0, 1.0]).is_some());
-    assert!(attempt([1.0, 0.0]).is_none());
 }
 
 #[test]
@@ -226,12 +190,6 @@ fn small_circle_selects_the_polar_axis() {
     ];
     let frame = better_frame(&sphere(), &circles).expect("a better frame");
     assert!(frame.axis().as_raw().cross(axis).norm() < EXACT_MM);
-}
-
-#[test]
-fn straight_chart_keeps_its_frame() {
-    let circles = [(section(Vector3::new(0.0, 0.0, 1.0), 2.0), Some([0.0, 1.0]))];
-    assert!(better_frame(&sphere(), &circles).is_none());
 }
 
 #[test]

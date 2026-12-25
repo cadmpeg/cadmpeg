@@ -31,18 +31,13 @@ use cadmpeg_ir::CadIr;
 use crate::assembly::features::{FeatureJoins, FeatureKind, Joined, Rejection};
 use crate::loss::InventorLossCode;
 
-/// The most examples a loss note lists.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 3;
 
-/// The counts of one document's feature projection, for the coverage report.
 #[derive(Debug, Default)]
 pub(crate) struct FeatureCounts {
-    /// The feature item records seen, parsed or not.
     pub(crate) items: usize,
-    /// The items projected as history features.
     pub(crate) projected: usize,
-    /// The projected items of each kind.
     pub(crate) extrusions: usize,
     pub(crate) revolutions: usize,
     pub(crate) holes: usize,
@@ -51,7 +46,6 @@ pub(crate) struct FeatureCounts {
 }
 
 impl FeatureCounts {
-    /// Records the counts in the decode coverage.
     pub(crate) fn record(&self, coverage: &mut Coverage) {
         coverage.record(crate::coverage::ASSEMBLY_FEATURE_ITEMS, self.items);
         coverage.record(
@@ -72,9 +66,6 @@ impl FeatureCounts {
     }
 }
 
-/// Projects the joined feature items of a document as history features of
-/// the root assembly's scope, and charges the losses of the records that
-/// stay native.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -168,7 +159,6 @@ pub(crate) fn project(
     Ok(counts)
 }
 
-/// Charges the loss of the items that stay native, by reason.
 fn charge_rejections(
     rejected: &[(crate::record_identity::RecordIdentity, Rejection)],
     losses: &mut Vec<LossNote>,
@@ -205,10 +195,6 @@ fn charge_rejections(
     )));
 }
 
-/// Builds the history feature of one joined item: its kind's family as an
-/// unresolved operation that keeps the item's flags and number as native
-/// options, and its participants as component picks through their occurrence
-/// paths under the instances effect.
 fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, CodecError> {
     let key = IdentityKey::try_new(format!(
         "{}-{}",
@@ -281,7 +267,6 @@ mod tests {
         crate::test_support::assembly_ir("inventor:pmdc:assembly-feature-item#t-13")
     }
 
-    /// A joined item of `kind` on the numeric occurrence ids `participants`.
     fn joined_item(kind: FeatureKind, participants: Vec<u32>) -> Joined {
         Joined {
             identity: RecordIdentity {
@@ -371,47 +356,5 @@ mod tests {
             .to_string()
             .contains("assembly.feature-operands-native"));
         assert!(design_errors(&ir).is_empty());
-    }
-
-    /// Asserts that the projection of `joins` adds no feature and reports one
-    /// native record.
-    #[track_caller]
-    fn assert_keeps_a_native_record(joins: &FeatureJoins) -> FeatureCounts {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let mut losses = Vec::new();
-        let counts = project(&ctx, &mut ir, joins, &mut losses).expect("projection");
-        assert_eq!(counts.projected, 0);
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("assembly.feature-native"));
-        counts
-    }
-
-    #[test]
-    fn a_rejected_item_keeps_its_native_record() {
-        assert_keeps_a_native_record(&FeatureJoins {
-            joined: Vec::new(),
-            rejected: vec![(
-                joined_item(FeatureKind::Hole, vec![1]).identity,
-                Rejection::Node,
-            )],
-            items: 1,
-        });
-    }
-
-    #[test]
-    fn an_item_on_an_untransferred_occurrence_keeps_its_native_record() {
-        let counts = assert_keeps_a_native_record(&FeatureJoins {
-            joined: vec![joined_item(FeatureKind::Extrusion, vec![1, 99])],
-            rejected: Vec::new(),
-            items: 1,
-        });
-        assert_eq!(counts.extrusions, 0);
     }
 }

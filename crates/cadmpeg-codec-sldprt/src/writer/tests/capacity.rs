@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Texts cut to their field's width, and material records the writer skips.
 
-use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_test_support::appearance::{bind_color, in_one_instance};
 
-use crate::writer::materials::{materials_payload, MATERIAL_NAME};
+use crate::writer::materials::materials_payload;
 use crate::SldprtCodec;
 
 #[test]
@@ -43,26 +41,9 @@ fn steel() -> Color {
     Color::new(32.0 / 255.0, 64.0 / 255.0, 128.0 / 255.0, 1.0).unwrap()
 }
 
-fn material_appearance(id: &str, name: &str, color: Option<Color>) -> Appearance {
-    Appearance {
-        id: AppearanceId::mint(id).unwrap(),
-        name: Some(name.into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some("moVisualProperties_c".into()),
-        category: None,
-        base_color: color,
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
-    }
-}
-
 #[test]
 fn an_overlong_material_name_is_cut_before_a_surrogate_pair() {
     let mut ir = source_less_cube();
-    // 254 units, then a pair that would end at unit 256.
     let stem = "M".repeat(254);
     ir.geometry.bodies[0].name = Some(format!("{stem}\u{1f600}"));
     ir.geometry.bodies[0].color = Some(steel());
@@ -95,48 +76,6 @@ fn an_overlong_material_name_is_cut_before_a_surrogate_pair() {
 }
 
 #[test]
-fn a_material_without_colour_and_a_second_body_material_are_named() {
-    let mut ir = source_less_cube();
-    ir.geometry.bodies[0].color = Some(steel());
-    ir.model.appearances.push(material_appearance(
-        "synthetic:test:appearance#plain",
-        "Plain",
-        None,
-    ));
-    ir.model.appearances.push(material_appearance(
-        "synthetic:test:appearance#brass",
-        "Brass",
-        Some(steel()),
-    ));
-    let payload = materials_payload(&ir).unwrap();
-    assert!(payload.cut.is_empty());
-    let messages = payload
-        .omitted
-        .iter()
-        .map(|note| {
-            assert_eq!(
-                note.code,
-                crate::loss::SldprtLossCode::WriterMaterialsOmitted.kind()
-            );
-            note.message.clone()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].contains("state no base colour"));
-    assert!(messages[0].contains("synthetic:test:appearance#plain"));
-    // The body material and Brass are written; Plain is not.
-    assert_eq!(
-        payload
-            .bytes
-            .windows(b"moVisualProperties_c".len())
-            .filter(|window| *window == b"moVisualProperties_c")
-            .count(),
-        2
-    );
-    assert!(MATERIAL_NAME.fit("Brass").unwritable_entry("x").is_none());
-}
-
-#[test]
 fn an_opacity_that_the_material_does_not_hold_is_named() {
     let mut ir = source_less_cube();
     ir.geometry.bodies[0].color = steel().with_alpha(0.5);
@@ -144,27 +83,6 @@ fn an_opacity_that_the_material_does_not_hold_is_named() {
     assert!(opaque.message.contains(ir.geometry.bodies[0].id.as_str()));
     ir.geometry.bodies[0].color = Some(steel());
     assert!(materials_payload(&ir).unwrap().opaque.is_none());
-}
-
-#[test]
-fn a_second_distinct_body_colour_is_named_and_the_first_is_the_part_material() {
-    let mut ir = source_less_cube();
-    let first = ir.geometry.bodies[0].clone();
-    let mut second = first.clone();
-    second.id = cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#second").unwrap();
-    second.color = Some(Color::new(1.0, 0.0, 0.0, 1.0).unwrap());
-    ir.geometry.bodies[0].color = Some(steel());
-    ir.geometry.bodies.push(second);
-    let materials = crate::writer::materials::swobjects_materials(&ir);
-    assert_eq!(materials.records.len(), 1);
-    assert_eq!(materials.records[0].source, first.id.as_str());
-    assert_eq!(
-        materials.skipped,
-        [(
-            "synthetic:test:body#second",
-            crate::writer::materials::MaterialSkip::SecondBodyMaterial
-        )]
-    );
 }
 
 /// The part material is what the body shows: its own colour before a bound

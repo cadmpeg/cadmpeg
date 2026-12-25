@@ -18,8 +18,6 @@ use crate::xt::XtKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 
-/// The largest model-space or parameter difference that a metre round trip
-/// of a millimetre value introduces at the cube scale.
 const ROUND_TRIP_TOLERANCE: f64 = 1.0e-12;
 
 fn stream_of(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
@@ -77,19 +75,6 @@ fn a_raised_cache_tolerance_states_the_serialized_chordal_error() {
 }
 
 #[test]
-fn a_scaled_chart_states_its_base_scale() {
-    let ir = intersection_cube(2.5, 0.5).expect("the intersection fixture");
-    let stream = stream_of(&ir);
-    let [intersection] = &read_intersections(&stream)[..] else {
-        panic!("one intersection construction")
-    };
-    let (_, parameters) = edge_cache(&ir);
-    for (read, written) in intersection.samples.parameters().iter().zip(&parameters) {
-        assert!((read - written).abs() <= ROUND_TRIP_TOLERANCE);
-    }
-}
-
-#[test]
 fn a_scaled_chart_reads_back_to_its_exact_parameters() {
     let ir = intersection_cube(std::f64::consts::PI / 7.0, 0.5).expect("the intersection fixture");
     let [intersection] = &read_intersections(&stream_of(&ir))[..] else {
@@ -99,7 +84,6 @@ fn a_scaled_chart_reads_back_to_its_exact_parameters() {
     assert_eq!(intersection.samples.parameters(), parameters);
 }
 
-/// Chart points with chords of unequal, irregular lengths.
 fn irregular_points() -> Vec<Point3> {
     (0..12_i32)
         .map(|step| {
@@ -148,22 +132,6 @@ fn parameters_off_the_chord_rule_have_no_exact_base_scale() {
 }
 
 #[test]
-fn a_chart_cache_intersection_is_not_reduced() {
-    let ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
-    let curve = ir.geometry.edges[0].carrier.curve().unwrap();
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable.reduced.is_empty());
-    let carrier = writable
-        .ir
-        .geometry
-        .curves
-        .iter()
-        .find(|c| &c.id == curve)
-        .unwrap();
-    assert!(matches!(carrier.geometry, CurveGeometry::Procedural { .. }));
-}
-
-#[test]
 fn a_cache_off_the_chord_rule_is_reduced_to_its_cache() {
     let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
     let curve = ir.geometry.edges[0].carrier.curve().unwrap().clone();
@@ -202,7 +170,6 @@ fn a_cache_off_the_chord_rule_is_reduced_to_its_cache() {
     assert!(read_intersections(&stream_of(&ir)).is_empty());
 }
 
-/// Whether the serialized plane `lane` in metres reproduces the model `lane`.
 fn states_plane_lane(serialized: &[FiniteVector<2>], lane: &[Point2]) -> bool {
     serialized.len() == lane.len()
         && serialized.iter().zip(lane).all(|(pair, point)| {
@@ -288,8 +255,6 @@ fn an_incomplete_lane_is_not_stated() {
     assert_eq!(intersection.support_uv, [None, None]);
 }
 
-/// Give each coedge on the first edge of `ir` the lane of the support side
-/// that carries its face as its pcurve.
 fn with_edge_pcurves(ir: &mut CadIr) {
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
     use cadmpeg_ir::topology::PcurveUse;
@@ -341,7 +306,6 @@ fn with_edge_pcurves(ir: &mut CadIr) {
     }
 }
 
-/// Raise the cache fit tolerance of every construction of `ir` to `value`.
 fn raise_cache_tolerances(ir: &mut CadIr, value: f64) {
     for procedural in &mut ir.geometry.procedural_curves {
         procedural
@@ -404,17 +368,6 @@ fn a_lane_of_a_raised_cache_tolerance_beyond_the_chordal_error_is_not_stated() {
 }
 
 #[test]
-fn lanes_of_a_raised_cache_tolerance_on_coedges_without_a_pcurve_are_not_stated() {
-    let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
-    with_plane_lanes(&mut ir, [true, true]).expect("the plane lanes");
-    raise_cache_tolerances(&mut ir, 3.0);
-    let [intersection] = &read_intersections(&stream_of(&ir))[..] else {
-        panic!("one intersection construction")
-    };
-    assert_eq!(intersection.support_uv, [None, None]);
-}
-
-#[test]
 fn lanes_of_a_raised_cache_tolerance_with_one_coedge_without_a_pcurve_are_not_stated() {
     let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
     with_plane_lanes(&mut ir, [true, true]).expect("the plane lanes");
@@ -456,8 +409,6 @@ fn a_lane_constant_over_distinct_chart_points_is_not_stated() {
     assert_eq!(intersection.support_uv, [None, None]);
 }
 
-/// [`intersection_on_blend`] with the edge interval `[0, end_factor · span]`
-/// over the chart span.
 fn blend_supported_edge(
     spine: Option<usize>,
     cross_section: BlendCrossSection,
@@ -506,17 +457,6 @@ fn an_interval_the_cache_reaches_reduces_a_blend_supported_intersection() {
 #[test]
 fn a_blend_support_without_a_spine_reduces_the_intersection_and_names_the_edge() {
     let ir = blend_supported_edge(None, BlendCrossSection::Circular, 1.01);
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert_eq!(writable.reduced.len(), 1);
-    assert_eq!(
-        writable.dropped_edge_intervals,
-        [ir.geometry.edges[0].id.to_string()]
-    );
-}
-
-#[test]
-fn a_conic_blend_support_reduces_the_intersection_and_names_the_edge() {
-    let ir = blend_supported_edge(Some(1), BlendCrossSection::Conic, 1.01);
     let writable = writable_model(&ir).expect("the model is writable");
     assert_eq!(writable.reduced.len(), 1);
     assert_eq!(

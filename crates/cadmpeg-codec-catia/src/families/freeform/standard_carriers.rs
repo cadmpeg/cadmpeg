@@ -69,8 +69,6 @@ const DIRECTRIX_FIT_TOLERANCE_MM: f64 = 0.0005;
 const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
 const MIN_REVOLUTION_SPAN_RAD: f64 = 1.0e-9;
 const REVOLUTION_FULL_TURN_TOLERANCE_RAD: f64 = 1.0e-6;
-/// Distance past the domain of a spline, or from one of its knots, within
-/// which a stated parameter is that end or knot, relative to the domain.
 const DOMAIN_TOLERANCE: f64 = 1.0e-9;
 // resource-cap: MAX_ALIAS_DEPTH = 2
 const MAX_ALIAS_DEPTH: usize = 8;
@@ -201,7 +199,6 @@ enum ResolvedJournalSurface {
     },
 }
 
-/// A surface computed from the support of an offset record.
 struct OffsetSurface {
     source_pos: usize,
     base_pos: usize,
@@ -270,8 +267,6 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
     let mut bound = 0usize;
 
     for surface in &mut ir.geometry.surfaces {
-        // Only bind freeform standard faces (`record: None`). Analytic unknown
-        // faces carry `record: Some(...)` and are accounted separately.
         if !matches!(
             surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
@@ -319,8 +314,6 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 let Some(distance_real) = FiniteReal::new(distance) else {
                     continue;
                 };
-                // One record gives a support of a different extent to each face
-                // whose loops leave its limits.
                 let supports = support_surfaces.entry(base_pos).or_default();
                 let support_id = if let Some((_, existing)) =
                     supports.iter().find(|(geometry, _)| *geometry == base_geom)
@@ -527,8 +520,6 @@ fn a5_by_pos(carriers: &[FreeformSurface]) -> HashMap<usize, &NurbsSurface> {
         .collect()
 }
 
-/// The carrier tables of the consolidated records of one file, built at the
-/// first use.
 #[derive(Default)]
 pub(in crate::families) struct FileCarrierTables(std::cell::OnceCell<CarrierTables>);
 
@@ -605,7 +596,6 @@ pub(super) struct B2RevolutionMap {
     pub(super) by_face_surface: HashMap<SurfaceId, (usize, RationalArc)>,
 }
 
-/// The arc of the same revolution over the V range of `surface`.
 fn turn_over(turn: RationalArc, surface: &NurbsSurface) -> Option<RationalArc> {
     let knots = surface.v_knots().as_slice();
     let domain = [*knots.first()?, *knots.last()?];
@@ -723,7 +713,6 @@ pub(super) fn unwrap_surface_alias_record<'a>(
     }
 }
 
-/// The records that an offset record names, and its scalars.
 struct ResolvedOffset<'a> {
     /// The record that states the offset surface itself.
     result: Option<&'a ConsolidatedRecord>,
@@ -815,8 +804,6 @@ impl<'a> CarrierResolver<'a> {
         }
     }
 
-    /// Resolve the surface of a face. `chart` is the rectangle of the loops of
-    /// the face; a linear or swept chart extends to it.
     fn resolve_journal_surface(
         &self,
         carrier: &'a ConsolidatedRecord,
@@ -877,8 +864,6 @@ impl<'a> CarrierResolver<'a> {
         }
     }
 
-    /// Resolve a surface and the map from its stored chart. A linear or swept
-    /// chart extends to `chart`.
     #[inline(never)]
     pub(super) fn resolve_surface_and_chart(
         &self,
@@ -1072,8 +1057,6 @@ impl<'a> CarrierResolver<'a> {
         }
     }
 
-    /// Offset the support of an offset record. The chart maps the parameters
-    /// of the support, which are also the parameters of the offset.
     #[inline(never)]
     fn decode_offset(
         &self,
@@ -1125,8 +1108,6 @@ impl<'a> CarrierResolver<'a> {
                 ) else {
                     return Ok(None);
                 };
-                // A fit has small tangent breaks, and an offset of the fit
-                // opens a gap at each of them.
                 let rolled = if matches!(base_chart, ConsolidatedCarrierChart::RollingBall { .. }) {
                     self.offset_rolling_ball(base_record, base_nurbs, distance, limits)
                 } else {
@@ -1146,8 +1127,6 @@ impl<'a> CarrierResolver<'a> {
             other => {
                 let offset = match other.analytic_offset(distance) {
                     Some(offset) => offset,
-                    // An elliptical cone, or an offset through the apex of a
-                    // cone, has only the construction to state the offset.
                     None if matches!(other, SolvedSurfaceGeometry::Cone(_)) => {
                         SolvedSurfaceGeometry::Unknown { record: None }
                     }
@@ -1502,7 +1481,6 @@ impl<'a> CarrierResolver<'a> {
         if !admitted(&ang_bounds) {
             return Ok(None);
         }
-        // The loops of a face can use another turn than the stored range.
         let ang_bounds = std::iter::once(extended(chart, 1, ang_bounds, None))
             .chain(chart.and_then(|chart| chart.range(1, None)))
             .find(admitted)
@@ -1803,7 +1781,6 @@ pub(in crate::families) fn guide_surface(
     limits: GuideLimits,
 ) -> Option<NurbsSurface> {
     let (knots, poles) = guide.bspline()?;
-    // Adjacent guide spans share the pole at their joint.
     let order = usize::try_from(guide.degree).ok()? + 1;
     let joint = |index: usize| index != 0 && index.is_multiple_of(order);
     let last = knots.len().checked_sub(order)?;
@@ -1926,7 +1903,6 @@ fn parse_24_range(dslice: &[u8]) -> Parsed24Range {
     }
 }
 
-/// The part of `curve` over its stated range, or all of it without a range.
 fn apply_explicit_range_to_3d_curve(
     curve: NurbsCurve,
     explicit_range: Option<[f64; 2]>,
@@ -1977,8 +1953,6 @@ fn decode_b2_spatial_circle_arc(
         .ok()
 }
 
-/// The exact curve along an axis-aligned UV line segment `[uv0, uv1]` of a
-/// tensor-product `NurbsSurface`, in the varying parameter of the surface.
 fn extract_isoparametric_nurbs_curve(
     surface: &NurbsSurface,
     uv0: [f64; 2],
@@ -2011,8 +1985,6 @@ fn extract_isoparametric_nurbs_curve(
     Some(curve)
 }
 
-/// Lift `pcurve` over `range` through the chart of `surface`: exact on a plane,
-/// else a fit. The second value is the tolerance of a fit.
 pub(super) fn lift_pcurve_to_3d(
     ctx: &DecodeContext<'_>,
     pcurve: &PcurveGeometry,
@@ -2043,7 +2015,6 @@ pub(super) fn lift_pcurve_to_3d(
     )
 }
 
-/// Fit the model-space image of a curve in the chart of `surface`.
 fn lift_chart_curve_to_3d(
     ctx: &DecodeContext<'_>,
     range: [f64; 2],
@@ -2069,9 +2040,6 @@ fn lift_chart_curve_to_3d(
     Ok(fitted.map(|curve| (curve, Some(DIRECTRIX_FIT_TOLERANCE_MM))))
 }
 
-/// The part of `base` that an offset evaluates: the stored `limits` in the
-/// parameters of `base`, extended to the loops of a face over a swept surface.
-/// The part ends with `base`, except across the section of a rolling ball.
 fn offset_limits(
     base: &NurbsSurface,
     base_chart: &ConsolidatedCarrierChart<'_>,
@@ -2326,7 +2294,6 @@ fn decode_rolling_ball_surface(
     Some((rolling_ball_form(&definition, variable_radius)?, arc_length))
 }
 
-/// Fit a rolling-ball jet over its stations and over `0..=1` in V.
 pub(super) fn rolling_ball_form(
     definition: &ProceduralSurfaceDefinition,
     variable_radius: bool,

@@ -134,7 +134,6 @@ impl SolvedCurveGeometry {
     }
 }
 
-/// The first two directions of `frame`, scaled.
 fn axes(frame: &OrthonormalFrame3, scales: [f64; 2]) -> [Vector3; 2] {
     [
         frame.reference().as_raw().scale(scales[0]),

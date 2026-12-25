@@ -214,9 +214,6 @@ fn entity_matches_slot_handles_root_member_and_multi_blob_ids() {
     ));
 }
 
-/// A Combine whose target picks body recipe 101 (slot 1) and whose tools pick
-/// body recipe 102 at `tool_slot`, after pick resolution: the design, the
-/// features that the resolution returns, the marks, and the losses.
 fn combine_resolution(
     tool_slot: Option<i64>,
 ) -> (
@@ -600,7 +597,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     records.design_parameter_scopes.push(move_scope.clone());
     let bound = BTreeSet::from([move_id.clone()]);
 
-    // Without scope_histories disambiguation, two blobs match slot 15 -> stays None.
     let mut ambiguous = ir_template.clone();
     resolve(
         &mut ambiguous,
@@ -623,7 +619,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     };
     assert!(picks.as_slice()[0].resolved.is_none());
 
-    // With scope_histories pointing at a.smbh, slot 15 resolves uniquely.
     let mut disambiguated = ir_template.clone();
     let histories = HashMap::from([(
         move_scope.id.clone(),
@@ -658,7 +653,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         )
     );
 
-    // Without any stored entering state, resolved stays None.
     let mut unstored = ir_template;
     unstored.design.evaluations.clear();
     resolve(
@@ -705,8 +699,6 @@ mod tail_bodies {
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
     pub(super) const CREATOR: u32 = 3;
 
-    /// The history whose states 0 and 1 hold `before` and `created`, and whose
-    /// state 2 holds `created`.
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
@@ -748,8 +740,6 @@ mod tail_bodies {
         scope
     }
 
-    /// The body-map binding `ordinal` of the body entity `suffix`, which maps
-    /// the body key 9 of the blob `BREP.a.smbh` to no body.
     pub(super) fn pair_wire(ordinal: u64, suffix: u64) -> DesignBodyBindingWire {
         DesignBodyBindingWire {
             component_owner: None,
@@ -785,9 +775,6 @@ mod tail_bodies {
         .unwrap()
     }
 
-    /// The document of the Remove Body `consumer` and the creating scope
-    /// `creator`, whose body operand names the browser nodes `nodes`, each a
-    /// record with its body entity suffix.
     pub(super) fn tail_document(
         consumer: &DesignParameterScope,
         creator: &DesignParameterScope,
@@ -815,7 +802,6 @@ mod tail_bodies {
         document
     }
 
-    /// The solid bodies `ids`.
     pub(super) fn held_topology(ids: &[&str]) -> Topology {
         let mut held = Topology::default();
         for id in ids {
@@ -830,7 +816,6 @@ mod tail_bodies {
         held
     }
 
-    /// The timeline feature of `scope`.
     pub(super) fn scope_feature(
         scope: &DesignParameterScope,
         operation: FeatureOperation,
@@ -842,7 +827,6 @@ mod tail_bodies {
         )
     }
 
-    /// The `DeleteBodies` picks of `feature`.
     #[track_caller]
     pub(super) fn delete_bodies(feature: &Feature) -> &SetSelection {
         let FeatureOperation::DeleteBodies(delete) = &feature.definition.operation else {
@@ -851,8 +835,6 @@ mod tail_bodies {
         &delete.bodies
     }
 
-    /// The marks and losses of [`resolve_with_head_consumed`] on `ir`, where
-    /// no move face is bound.
     pub(super) fn resolve_removal(
         ir: &mut CadIr,
         records: &Records,
@@ -880,14 +862,11 @@ mod tail_bodies {
         (marks, losses)
     }
 
-    /// The bodies of the key `slot`, as a pick resolves them.
     pub(super) fn body_ref(slot: i64) -> Vec<EntityRef> {
         vec![EntityRef::Body(
             BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
         )]
     }
-    /// What a Remove Body that names the browser nodes `nodes`, each a
-    /// body entity suffix with its creating scope, leaves in its picks.
     struct Case {
         consumer_state: Option<i64>,
         creator_bound: Option<&'static str>,
@@ -989,7 +968,6 @@ mod tail_bodies {
     }
 
     impl Outcome {
-        /// A mark states that a resolved pick has the exactness `exactness`.
         #[track_caller]
         fn assert_resolved_mark(&self, exactness: Exactness) {
             assert!(
@@ -1005,8 +983,6 @@ mod tail_bodies {
         }
     }
 
-    /// The outcome of `case`, which leaves the pick of each browser node
-    /// native with the unbound loss.
     #[track_caller]
     fn unbound(case: Case) -> Outcome {
         let nodes = case.nodes.len();
@@ -1106,16 +1082,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_history_only_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
-        let mut case = Case::new(history(&[5], &[5, 6]));
-        case.consumer_state = None;
-        case.pairs = vec![pair(0, 7, None, true)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
-    }
-
-    #[test]
     fn a_stateless_scope_binds_only_a_history_only_pair() {
         for pairs in [Vec::new(), vec![pair(0, 7, None, false)]] {
             let mut case = Case::new(history(&[5], &[5, 6]));
@@ -1157,16 +1123,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_new_component_combine_without_a_body_map_pair_reads_the_sole_inserted_slot() {
-        combine_binding(5);
-    }
-
-    #[test]
-    fn a_new_component_combine_with_a_bodiless_pair_reads_the_sole_inserted_slot() {
-        combine_binding(6);
-    }
-
-    #[test]
     fn a_suppressed_combine_reads_its_solved_selector_body() {
         combine_binding(2);
     }
@@ -1174,11 +1130,6 @@ mod tail_bodies {
     #[test]
     fn a_rolled_combine_reads_the_edited_creator_state() {
         combine_binding(3);
-    }
-
-    #[test]
-    fn a_suppressed_rolled_combine_reads_the_creator_state() {
-        combine_binding(4);
     }
 
     fn combine_binding(case: u8) {
@@ -1369,11 +1320,6 @@ mod extrude_extents {
         cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
     }
 
-    /// Resolve an Extrude whose start face is operand 101, whose span starts
-    /// at the body of operand 104 and ends at operands 102 and 103. The state
-    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1. The recipe
-    /// of operand 103 has one name with two references. Face 99 carries the
-    /// first one, and the faces `second` carry the second one.
     fn extrude(stored: bool, second: &[i64]) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",

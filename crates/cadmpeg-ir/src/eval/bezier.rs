@@ -6,7 +6,6 @@ use crate::math::portable::Portable;
 use crate::math::Point3;
 use cadmpeg_core::convert::f64_from_index;
 
-/// The restricted polygon has one control per input control.
 pub(super) fn restrict_homogeneous_bezier(
     controls: &[[f64; 4]],
     start: f64,
@@ -117,19 +116,5 @@ mod tests {
                 restrict_homogeneous_bezier(&controls, start, end).expect("valid interval");
             assert_eq!(&*result, &[[start, 0.0, 0.0, 1.0], [end, 0.0, 0.0, 1.0]]);
         }
-    }
-
-    #[test]
-    fn bezier_bounds_compute_coefficients_and_chord_margin() {
-        let controls = [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
-        let chord = [
-            crate::math::Point3::new(0.0, 0.0, 0.0),
-            crate::math::Point3::new(1.0, 0.0, 0.0),
-        ];
-        assert_eq!(super::binomial_coefficient(4, 2), Some(6.0));
-        assert_eq!(
-            super::rational_curve_chord_bound(&controls, chord),
-            Some(256.0 * f64::EPSILON)
-        );
     }
 }

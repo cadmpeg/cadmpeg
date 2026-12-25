@@ -42,8 +42,6 @@ fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote 
     )
 }
 
-/// Pushes the loss of a copious entity that the projection gives up for
-/// `cause`.
 fn push_copious_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -93,8 +91,6 @@ fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
-/// Whether a Type 106 entity of `form` carries model geometry: points or a
-/// path.
 pub(crate) fn geometry_form(form: i64) -> bool {
     expected_interpretation(form).is_some() && !presentation_form(form)
 }
@@ -480,8 +476,6 @@ pub(super) fn project(
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
         if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
-            // The Global coincidence rule tests the closure against a
-            // positive field 19; a zero resolution states no tolerance.
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {

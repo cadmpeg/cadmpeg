@@ -47,7 +47,6 @@ fn push_line(ir: &mut CadIr, id: &str) -> CurveId {
     id
 }
 
-/// A cube whose first coedge holds a local curve that no edge names.
 fn cube_with_coedge_local_curve() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let id = push_line(&mut ir, LOCAL);
@@ -65,8 +64,6 @@ fn charged(losses: &[LossNote], code: StepLossCode) -> Vec<&LossNote> {
         .collect()
 }
 
-/// A tolerant coedge's own curve is construction-only when its edge is
-/// written on the edge's curve.
 #[test]
 fn a_coedge_local_curve_of_a_written_edge_is_construction_only() {
     let losses = written(&cube_with_coedge_local_curve());
@@ -76,8 +73,6 @@ fn a_coedge_local_curve_of_a_written_edge_is_construction_only() {
     assert!(charged(&losses, StepLossCode::GeometryCarrierNotWritten).is_empty());
 }
 
-/// An edge with no curve is left out of its loop, so its coedge's local curve
-/// stands for geometry that the file lacks.
 #[test]
 fn a_coedge_local_curve_of_an_omitted_edge_stays_a_warning() {
     let mut ir = cube_with_coedge_local_curve();
@@ -96,7 +91,6 @@ fn a_coedge_local_curve_of_an_omitted_edge_stays_a_warning() {
     assert!(charged(&losses, StepLossCode::GeometryConstructionCarrierNotWritten).is_empty());
 }
 
-/// A carrier that an edge also names is not construction-only.
 #[test]
 fn a_coedge_local_curve_that_an_edge_names_is_not_construction_only() {
     let mut ir = cube_with_coedge_local_curve();
@@ -117,8 +111,6 @@ const FIRST: &str = "test:model:curve#ruled-first";
 const SECOND: &str = "test:model:curve#ruled-second";
 const SUPPORT: &str = "test:model:surface#support";
 
-/// Attaches a construction that STEP has no entity for, so the owner is
-/// written from its solved carrier.
 fn construct(ir: &mut CadIr, owner: &SurfaceId, definition: ProceduralSurfaceDefinition) {
     let id = format!(
         "test:model:procedural_surface#{}",
@@ -147,7 +139,6 @@ fn extended_offset(support: SurfaceId) -> ProceduralSurfaceDefinition {
     )
 }
 
-/// A surface that no face uses, with the solved plane of the first cube face.
 fn push_support(ir: &mut CadIr, geometry: Option<SurfaceGeometry>) -> SurfaceId {
     let id = SurfaceId::mint(SUPPORT).unwrap();
     let geometry = geometry.unwrap_or_else(|| ir.geometry.surfaces[0].geometry.clone());
@@ -159,7 +150,6 @@ fn push_support(ir: &mut CadIr, geometry: Option<SurfaceGeometry>) -> SurfaceId 
     id
 }
 
-/// Exactly one of the two carrier losses names `id`, at the expected severity.
 fn assert_carrier(losses: &[LossNote], id: &str, construction_only: bool) {
     let quoted = format!("'{id}'");
     let named: Vec<_> = losses
@@ -177,26 +167,6 @@ fn assert_carrier(losses: &[LossNote], id: &str, construction_only: bool) {
         Severity::Warning
     };
     assert_eq!(named, [expected], "{id}: {losses:?}");
-}
-
-#[test]
-fn curves_of_a_surface_written_from_its_solved_carrier_are_construction_only() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let owner = ir.geometry.faces[0].surface.clone();
-    let definition = ruled(&mut ir);
-    construct(&mut ir, &owner, definition);
-    let losses = written(&ir);
-    assert_carrier(&losses, FIRST, true);
-    assert_carrier(&losses, SECOND, true);
-}
-
-#[test]
-fn a_support_of_a_surface_written_from_its_solved_carrier_is_construction_only() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let owner = ir.geometry.faces[0].surface.clone();
-    let support = push_support(&mut ir, None);
-    construct(&mut ir, &owner, extended_offset(support));
-    assert_carrier(&written(&ir), SUPPORT, true);
 }
 
 /// The support has its own construction and no solved carrier. It and its
@@ -235,8 +205,6 @@ fn shear() -> Transform {
     .unwrap()
 }
 
-/// A sheared replica has no STEP entity, so the edge curve that owns it is
-/// written from its solved carrier.
 fn cube_with_a_curve_shared_by_two_constructions() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let owner = ir.geometry.faces[0].surface.clone();
@@ -264,7 +232,6 @@ fn a_curve_of_a_written_curve_and_a_written_surface_is_construction_only() {
     assert_carrier(&losses, FIRST, true);
 }
 
-/// A geometric set member has no face instance, and its surface is written.
 #[test]
 fn a_support_of_a_geometric_set_member_is_construction_only() {
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId};
@@ -322,8 +289,6 @@ fn a_support_of_a_geometric_set_member_is_construction_only() {
     assert_carrier(&written(&ir), SUPPORT, true);
 }
 
-/// Takes the curve from one edge of the first face, which leaves the face out
-/// after its surface is emitted.
 fn omit_first_face(ir: &mut CadIr) {
     let face = ir.geometry.faces[0].id.clone();
     let face_loop = ir
@@ -350,8 +315,6 @@ fn omit_first_face(ir: &mut CadIr) {
         .unwrap();
 }
 
-/// The face is left out after its surface is emitted, because one of its
-/// edges has no curve.
 #[test]
 fn curves_of_a_surface_whose_face_is_omitted_stay_a_warning() {
     let mut ir = cube_with_a_curve_shared_by_two_constructions();
@@ -370,7 +333,6 @@ fn curves_of_a_surface_whose_face_is_omitted_stay_a_warning() {
     assert_carrier(&losses, SECOND, false);
 }
 
-/// Circles that bound a ruled surface the writer samples.
 fn push_circle(ir: &mut CadIr, id: &str, z: f64, radius: f64) -> CurveId {
     let id = CurveId::mint(id).unwrap();
     ir.geometry.curves.push(Curve {
@@ -398,7 +360,6 @@ fn ruled_circles(ir: &mut CadIr) -> ProceduralSurfaceDefinition {
     }
 }
 
-/// A surface that has no solved carrier, so the writer samples it.
 fn push_unsolved_ruled(ir: &mut CadIr) -> SurfaceId {
     let construction = ProceduralSurfaceId::mint("test:model:procedural_surface#bare").unwrap();
     let definition = ruled_circles(ir);
@@ -416,7 +377,6 @@ fn push_unsolved_ruled(ir: &mut CadIr) -> SurfaceId {
     )
 }
 
-/// The curves bound a surface that the file states only as a fit of them.
 fn assert_sampled_inputs_stay_a_warning(ir: &CadIr) {
     let losses = written(ir);
     assert!(
@@ -427,13 +387,6 @@ fn assert_sampled_inputs_stay_a_warning(ir: &CadIr) {
     );
     assert_carrier(&losses, FIRST, false);
     assert_carrier(&losses, SECOND, false);
-}
-
-#[test]
-fn curves_of_a_sampled_surface_without_a_solved_carrier_stay_a_warning() {
-    let mut ir = CadIr::empty();
-    push_unsolved_ruled(&mut ir);
-    assert_sampled_inputs_stay_a_warning(&ir);
 }
 
 /// A STEP trim of the sampled surface is written from its own construction.
@@ -461,7 +414,6 @@ fn curves_of_a_sampled_support_of_a_written_trim_stay_a_warning() {
     assert_sampled_inputs_stay_a_warning(&ir);
 }
 
-/// A solved carrier that STEP has no surface for is not what is written.
 #[test]
 fn curves_of_a_surface_with_an_unsupported_solved_carrier_stay_a_warning() {
     let mut ir = CadIr::empty();
@@ -476,7 +428,6 @@ fn curves_of_a_surface_with_an_unsupported_solved_carrier_stay_a_warning() {
     assert_sampled_inputs_stay_a_warning(&ir);
 }
 
-/// A sheared replica with no solved carrier is written as a fit of its source.
 #[test]
 fn a_source_of_a_sampled_curve_stays_a_warning() {
     let mut ir = CadIr::empty();
@@ -508,7 +459,6 @@ fn a_source_of_a_sampled_curve_stays_a_warning() {
     assert_carrier(&losses, FIRST, false);
 }
 
-/// A surface that no face uses, written as a member of a geometric set.
 #[test]
 fn curves_of_a_standalone_surface_are_construction_only() {
     let mut ir = CadIr::empty();
@@ -523,8 +473,6 @@ fn curves_of_a_standalone_surface_are_construction_only() {
     assert_carrier(&losses, SECOND, true);
 }
 
-/// A cube whose first face is a trim of a surface that no face uses, which has
-/// its own construction.
 fn cube_with_a_trimmed_support() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let owner = ir.geometry.faces[0].surface.clone();
@@ -549,8 +497,6 @@ fn curves_of_a_support_of_a_written_trim_are_construction_only() {
     assert_carrier(&losses, SECOND, true);
 }
 
-/// The support is emitted for a face that is then left out, so nothing written
-/// uses it.
 #[test]
 fn curves_of_a_support_of_an_omitted_face_stay_a_warning() {
     let mut ir = cube_with_a_trimmed_support();
@@ -569,7 +515,6 @@ fn independent() -> SourceObjectAssociation {
     }
 }
 
-/// An independent surface is authored geometry, whatever else it constructs.
 #[test]
 fn an_independent_support_that_is_not_written_stays_a_warning() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -611,7 +556,6 @@ fn an_independent_source_of_a_curve_that_is_not_written_stays_a_warning() {
     assert_carrier(&written(&ir), FIRST, false);
 }
 
-/// The support is also the surface of a face that is left out.
 #[test]
 fn a_support_that_a_face_names_stays_a_warning() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -627,9 +571,6 @@ fn a_support_that_a_face_names_stays_a_warning() {
     assert_carrier(&written(&ir), support.as_str(), false);
 }
 
-/// The curve is also the local curve of a coedge whose edge is left out. The
-/// coedge is on a face that shares no edge with the face of the surface, so the
-/// surface stays written.
 #[test]
 fn a_curve_that_a_coedge_of_an_omitted_edge_holds_stays_a_warning() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

@@ -11,12 +11,9 @@ use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::design::expr::{AddOp, MulOp};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 
-/// The deepest nesting of parentheses, function arguments, exponents and
-/// unary minus that [`parse`] reads.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
 
-/// One token. `N` is the text of a quoted name, or what the name resolves to.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token<'a, N> {
     /// A name in double quotes.
@@ -39,7 +36,6 @@ pub(crate) enum Symbol {
     Comma,
 }
 
-/// Each symbol and its text. A text comes before each text that begins it.
 const SYMBOLS: [(&str, Symbol); 18] = [
     ("<MOD-DIAM>", Symbol::Display),
     ("&lt;MOD-DIAM&gt;", Symbol::Display),
@@ -62,7 +58,6 @@ const SYMBOLS: [(&str, Symbol); 18] = [
 ];
 
 impl<'a, N> Token<'a, N> {
-    /// The token whose name is what `resolve` gives for it.
     pub(crate) fn resolved<M>(self, resolve: impl FnOnce(N) -> Option<M>) -> Option<Token<'a, M>> {
         Some(match self {
             Self::Name(name) => Token::Name(resolve(name)?),
@@ -72,8 +67,6 @@ impl<'a, N> Token<'a, N> {
     }
 }
 
-/// The tokens of `text` with their byte ranges. A quote that is not closed is
-/// `None`, and ends them.
 pub(crate) fn tokens(
     text: &str,
 ) -> impl Iterator<Item = Option<(Range<usize>, Token<'_, Cow<'_, str>>)>> {
@@ -102,8 +95,6 @@ pub(crate) fn tokens(
     })
 }
 
-/// The length of the word that opens `text`. A sign that follows the `e` of a
-/// number's exponent is part of the word.
 fn word_length(text: &str) -> usize {
     let numeric = opens_number(text);
     text.char_indices()
@@ -119,8 +110,6 @@ fn opens_number(text: &str) -> bool {
     text.starts_with(|character: char| character.is_ascii_digit() || character == '.')
 }
 
-/// The name in double quotes that opens `text`, with each doubled quote as
-/// one, and the text after it.
 pub(crate) fn quoted_name(text: &str) -> Option<(Cow<'_, str>, &str)> {
     let body = text.strip_prefix('"')?;
     let mut end = 0;
@@ -140,24 +129,18 @@ pub(crate) fn quoted_name(text: &str) -> Option<(Cow<'_, str>, &str)> {
     Some((name, &body[end + 1..]))
 }
 
-/// `name` as an equation quotes it.
 pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// A name that an equation holds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Name<'a> {
-    /// The name without its quotes.
     pub(crate) text: Cow<'a, str>,
-    /// Its place in the equation, with its quotes.
     pub(crate) at: Range<usize>,
     pub(crate) quoted: bool,
 }
 
 impl Name<'_> {
-    /// Whether the spelling alone states a parameter: a quoted name, a name
-    /// with `@`, or `D` and a number.
     pub(crate) fn is_definite(&self) -> bool {
         self.quoted
             || self.text.contains('@')
@@ -165,9 +148,6 @@ impl Name<'_> {
     }
 }
 
-/// The names of `text` in order, or `None` where a quote is not closed. A
-/// number, a constant, a function before its arguments, and an empty name are
-/// none.
 pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
     let mut names = Vec::new();
     for token in tokens(text) {
@@ -199,8 +179,6 @@ pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
     Some(names)
 }
 
-/// The syntax of an equation. A run of `+` and `-`, or of `*` and `/`, is one
-/// node, which reads from left to right.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Tree<'a, N> {
     Name(N),
@@ -216,8 +194,6 @@ pub(crate) enum Tree<'a, N> {
     Call(Function, Vec<Self>),
 }
 
-/// The syntax tree of `tokens`, or `None` where they hold a `None` or are no
-/// equation.
 pub(crate) fn parse<'a, N>(
     tokens: impl IntoIterator<Item = Option<Token<'a, N>>>,
 ) -> Option<Tree<'a, N>> {
@@ -379,10 +355,6 @@ impl Function {
     }
 }
 
-/// The parameters that the names of the `Keywords` texts reach: `name@feature`
-/// anywhere, a bare name within the feature that owns the parameter, and a
-/// global variable's name anywhere. A name that two parameters bear reaches
-/// none.
 #[derive(Debug, Default)]
 pub(crate) struct ParameterNames {
     qualified: HashMap<String, Option<ParameterId>>,
@@ -390,14 +362,11 @@ pub(crate) struct ParameterNames {
     global: HashMap<String, Option<ParameterId>>,
 }
 
-/// What a parameter is called.
 pub(crate) struct Naming<'a> {
     pub(crate) name: &'a str,
-    /// The `EquationId` of its dimension, which can hold the feature's name.
     pub(crate) equation_id: Option<&'a str>,
     pub(crate) feature: Option<&'a FeatureId>,
     pub(crate) feature_name: Option<&'a str>,
-    /// Whether each feature reaches it by its bare name.
     pub(crate) global: bool,
 }
 
@@ -425,8 +394,6 @@ impl ParameterNames {
         }
     }
 
-    /// The parameter that `name` reaches from the text of a parameter of
-    /// `feature`.
     pub(crate) fn resolve(&self, name: &str, feature: Option<&FeatureId>) -> Option<&ParameterId> {
         let local = feature.and_then(|feature| self.local.get(feature));
         [Some(&self.qualified), local, Some(&self.global)]

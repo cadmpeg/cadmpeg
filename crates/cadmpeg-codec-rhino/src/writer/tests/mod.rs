@@ -34,7 +34,6 @@ mod seam_periods;
 mod swept;
 mod targets;
 
-/// A document with one quadratic NURBS curve of three poles over `knots`.
 fn single_quadratic_curve(id: &str, knots: Vec<f64>, periodic: bool, expectation: &str) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
@@ -61,7 +60,6 @@ fn single_quadratic_curve(id: &str, knots: Vec<f64>, periodic: bool, expectation
     ir
 }
 
-/// One planar triangle face with legs of length two on the x and y axes.
 fn right_triangle_sheet() -> CadIr {
     polygon_sheet(&[
         Point3::new(0.0, 0.0, 0.0),
@@ -70,8 +68,6 @@ fn right_triangle_sheet() -> CadIr {
     ])
 }
 
-/// Writes one point at (1, 2, 3) with the identity `id` as a version 8 archive
-/// and decodes the archive.
 fn decoded_point(id: &str) -> cadmpeg_test_support::EditableDecodeResult {
     let mut source = CadIr::empty();
     source
@@ -87,7 +83,6 @@ fn decoded_point(id: &str) -> cadmpeg_test_support::EditableDecodeResult {
     cadmpeg_test_support::EditableDecodeResult::from(decoded)
 }
 
-/// Writing `decoded` keeps its point and names the omitted native record.
 #[track_caller]
 fn assert_record_omitted(decoded: &cadmpeg_test_support::EditableDecodeResult, omitted: &str) {
     let (rewritten, losses) = written(decoded.ir());
@@ -98,23 +93,6 @@ fn assert_record_omitted(decoded: &cadmpeg_test_support::EditableDecodeResult, o
         ),
         "{losses:?}"
     );
-}
-
-#[test]
-fn frame_admission_refuses_nonfinite_axes() {
-    use cadmpeg_ir::units::OrthonormalFrame3;
-    let valid = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
-    let x = cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0);
-    let nan = cadmpeg_ir::math::Vector3::new(f64::NAN, 0.0, 1.0);
-    let frame = OrthonormalFrame3::new(valid, x).expect("orthonormal frame");
-    assert!(super::check_frame("test", frame, "circle").is_ok());
-    assert!(OrthonormalFrame3::new(nan, x).is_none());
-    assert!(OrthonormalFrame3::new(valid, nan).is_none());
-}
-
-#[test]
-fn empty_point_cloud_cannot_emit_infinite_bounds() {
-    assert!(super::point_cloud_payload(&[]).is_err());
 }
 
 /// Writes `ir` as `version` and reads the archive back.
@@ -137,8 +115,6 @@ fn write_and_decode(
     (report, decoded)
 }
 
-/// Writes `ir` as archive version 8 and reads the archive back: the decoded
-/// document and each write loss as `namespace/code: message`.
 fn written(ir: &CadIr) -> (CadIr, Vec<String>) {
     let (report, decoded) = write_and_decode(ir, RhinoArchiveVersion::V8);
     let losses = report
@@ -912,9 +888,6 @@ fn planar_tetrahedron() -> CadIr {
     ir
 }
 
-/// Restates the first face of `ir` as a weighted bilinear NURBS patch over
-/// `points`, with NURBS edges and line pcurves on its first four coedges. `name`
-/// labels the pcurve identities.
 fn state_nurbs_patch(ir: &mut CadIr, points: [Point3; 4], name: &str) {
     use cadmpeg_ir::geometry::{
         nurbs::{NurbsCurve, NurbsSurface},

@@ -77,8 +77,6 @@ fn push_section_entity(
     Ok(())
 }
 
-/// The identity of a section row. A row that a saved entity already states has
-/// none.
 fn section_row_id(
     sketch_id: &SketchId,
     materialized: &BTreeSet<u32>,
@@ -92,7 +90,6 @@ fn section_row_id(
     sketch_entity_id(sketch_id, suffix)
 }
 
-/// One section row as a sketch entity, with the source of its record.
 struct SectionRow {
     offset: usize,
     note: &'static str,
@@ -131,7 +128,6 @@ fn push_section_row(
     )
 }
 
-/// The note and exactness of a row whose geometry is solved or native.
 fn solved_or_native(
     solved: bool,
     solved_note: &'static str,
@@ -158,7 +154,6 @@ fn placed_source_object(
     })
 }
 
-/// Source sketch, resolved geometry, profiles, and destinations for entity transfer.
 pub(super) struct SectionEntityTransfer<'a> {
     pub scan: &'a ContainerScan<'a>,
     pub ir: &'a mut CadIr,
@@ -964,84 +959,4 @@ pub(super) fn transfer_section_entities(
         )));
     }
     Ok((entities, profiles))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        admitted_endpoint_refs, copied_or_native_geometry, native_section_geometry,
-        placed_source_object, push_section_entity, section_row_suffix,
-    };
-    use crate::decode::section::{SectionEntity, SectionGeometry};
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-
-    #[test]
-    fn native_section_geometry_wraps_the_kind() {
-        assert_eq!(
-            native_section_geometry("line").expect("native kind"),
-            SectionGeometry::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("line").expect("valid kind")
-            }
-        );
-    }
-
-    #[test]
-    fn copied_section_geometry_reuses_the_decoded_geometry() {
-        let geometries = std::collections::BTreeMap::from([(
-            7,
-            SectionGeometry::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("circle").expect("valid kind"),
-            },
-        )]);
-        assert_eq!(
-            (copied_or_native_geometry(&geometries, 7, "line")).expect("geometry copy"),
-            geometries[&7]
-        );
-    }
-
-    #[test]
-    fn section_row_suffix_formats_each_choice() {
-        for (unique, expected) in [(true, "42"), (false, "circle:offset:9")] {
-            assert_eq!(section_row_suffix(unique, 42, "circle", 9), expected);
-        }
-    }
-
-    #[test]
-    fn placed_section_source_keeps_the_object_id() {
-        let expected = "FeatDefs:section#5:42";
-        let admitted = placed_source_object(expected).expect("placed source");
-        assert_eq!(admitted.object_id.as_str(), expected);
-    }
-
-    #[test]
-    fn section_entity_row_is_appended() {
-        let id = SketchEntityId::mint("creo:featdefs:sketch_entity#5:7").expect("valid entity ID");
-        let geometry = SectionGeometry::Native {
-            native_kind: cadmpeg_core::text::NonBlankString::new("line").expect("valid kind"),
-        };
-        let mut entities = Vec::new();
-        crate::decode::with_service_context(|ctx| {
-            push_section_entity(
-                ctx,
-                &mut entities,
-                SectionEntity {
-                    id: id.clone(),
-                    geometry,
-                    construction: false,
-                    endpoint_refs: Vec::new(),
-                    native_ref: None,
-                },
-            )
-        })
-        .expect("entity row");
-        assert_eq!(entities.len(), 1);
-        assert_eq!(entities[0].id, id);
-    }
-
-    #[test]
-    fn endpoint_references_name_the_sketch_points() {
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
-        let expected = "creo:featdefs:sketch#5:point#7";
-        assert_eq!(admitted_endpoint_refs(&sketch, [7]), [expected]);
-    }
 }

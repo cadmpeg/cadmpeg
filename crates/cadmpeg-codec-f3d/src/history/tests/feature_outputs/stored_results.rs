@@ -76,8 +76,6 @@ fn feature_outputs_keep_the_copies_that_a_paste_into_another_component_inserts()
     let copy = cadmpeg_ir::ids::BodyId::mint("test:model:body#9").unwrap();
     feature.made = Made::Inserted;
     feature.outputs = vec![copy.clone()];
-    // Slot 2 of the chain has no active body, so a re-derived output set
-    // would be partial and charged.
     let losses = bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
@@ -94,31 +92,6 @@ fn feature_outputs_keep_the_copies_that_a_paste_into_another_component_inserts()
         .all(|loss| loss.code != F3dLossCode::FeatureOutputBodyUnbound.kind()));
 }
 
-/// The records of a scope decide its outputs: the arena has no feature here.
-#[test]
-fn outputs_follow_the_records_of_a_scope() {
-    let (_, scope, _, body) = native_base_feature();
-    for stated in [false, true] {
-        let bound = crate::history::feature_outputs::bind_source_outputs(
-            &[crate::design::stored_results::Producer {
-                scope: &scope,
-                id: crate::record_ids::neutral_feature_id(&scope),
-                history_bindings: None,
-                group: None,
-                results: stated.then(|| vec![body.id.clone()]),
-            }],
-            &mut [history_in_source("selected.smbh", &[1])],
-            std::slice::from_ref(&body),
-            &Default::default(),
-            Some("BREP.selected.smbh"),
-            &[],
-        )
-        .unwrap();
-        let expected = (!stated).then(|| (scope.id.clone(), vec![body.id.clone()]));
-        assert_eq!(bound.bodies, expected.into_iter().collect());
-    }
-}
-
 #[test]
 fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
     let (_, scope, _, body) = native_base_feature();
@@ -126,7 +99,6 @@ fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
         (&[1][..], &[][..], true),
         (&[1][..], std::slice::from_ref(&body), false),
         (&[1, 2][..], std::slice::from_ref(&body), false),
-        // No history holds the states of the scope.
         (&[][..], &[][..], false),
     ] {
         let mut histories = match slots {

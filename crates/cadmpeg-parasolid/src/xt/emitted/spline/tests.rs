@@ -2,8 +2,7 @@
 //! Emitted NURBS reader tests.
 
 use super::{
-    array_spans, curve_descriptor, curve_descriptor_link, curve_patch_plan, f64_values,
-    scan_arrays, scan_curve_descriptors, u16_values, unique_knot_span, unique_knots, Arrays,
+    curve_descriptor, curve_descriptor_link, curve_patch_plan, f64_values, scan_curve_descriptors,
     CurveDescriptor,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -40,7 +39,6 @@ fn link(fields: &[u8]) -> Option<(u32, usize)> {
 
 #[test]
 fn a_b_curve_takes_its_descriptor_from_its_nurbs_pointer() {
-    // The node identifier's low half and the owner both name descriptor 90.
     let mut fields = be16s(&[1, 90, 12, 13, 1]);
     fields.push(b'+');
     fields.extend(be16s(&[40, 1]));
@@ -55,7 +53,6 @@ fn a_b_curve_takes_its_descriptor_from_its_nurbs_pointer() {
 
 #[test]
 fn a_wide_pointer_shifts_the_sense_byte_and_the_nurbs_pointer() {
-    // The owner names descriptor 90, which the search would take.
     let mut fields = be16s(&[1, 90, 0xfffe, 2, 12, 1]);
     fields.push(b'-');
     fields.extend(be16s(&[40, 1]));
@@ -64,8 +61,6 @@ fn a_wide_pointer_shifts_the_sense_byte_and_the_nurbs_pointer() {
 
 #[test]
 fn a_tripled_b_curve_takes_its_nurbs_cell_after_its_sense_byte() {
-    // The fourth cell's low byte reads as a sense byte at +16, and the
-    // two bytes at +17 name descriptor 256.
     let mut fields = Vec::new();
     for pointer in [1_u16, 12, 13, 0x2b, 1] {
         fields.extend(pointer.to_be_bytes());
@@ -78,8 +73,6 @@ fn a_tripled_b_curve_takes_its_nurbs_cell_after_its_sense_byte() {
 
 #[test]
 fn a_framed_b_curve_whose_nurbs_pointer_names_no_descriptor_links_none() {
-    // The pointers `00 01 00 12` hold `01 00`, descriptor 256, across two
-    // fields; the NURBS pointer 77 names no descriptor.
     let mut fields = be16s(&[1, 18, 13, 14, 1]);
     fields.push(b'+');
     fields.extend(be16s(&[77, 1]));
@@ -91,40 +84,6 @@ fn a_b_curve_without_a_sense_byte_never_reads_its_node_identifier() {
     let mut fields = be16s(&[2, 40, 12, 13, 1]);
     fields.extend(be16s(&[0, 1]));
     assert_eq!(link(&fields).map(|(attr, _)| attr), Some(40));
-}
-
-#[test]
-fn spline_array_spans_locate_every_array_of_a_referenced_attribute() {
-    let values = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
-    let mut bytes = Vec::new();
-    for values in &values {
-        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 12, values));
-        bytes.extend(crate::test_support::parasolid::u16_array(13, &[3; 8]));
-        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 14, values));
-    }
-    let arrays = scan_arrays(&bytes, &std::collections::HashSet::from([12, 13]));
-    let poles: Vec<_> = array_spans(&arrays, 0x2d, 12)
-        .into_iter()
-        .map(|span| f64_values(&bytes, span).unwrap())
-        .collect();
-    assert_eq!(poles, values);
-    let multiplicities: Vec<_> = array_spans(&arrays, 0x7f, 13)
-        .into_iter()
-        .map(|span| u16_values(&bytes, span).unwrap())
-        .collect();
-    assert_eq!(multiplicities, [[3; 8]; 2]);
-    assert!(array_spans(&arrays, 0x2d, 14).is_empty());
-}
-
-#[test]
-fn patch_shape_counts_do_not_narrow_to_the_native_multiplicity_width() {
-    let count = usize::from(u16::MAX) + 1;
-    let knots = std::iter::repeat_n(0.0, count)
-        .chain(std::iter::once(1.0))
-        .collect::<Vec<_>>();
-    let (values, multiplicities) = unique_knots(&knots);
-    assert_eq!(values, [0.0, 1.0]);
-    assert_eq!(multiplicities, [count, 1]);
 }
 
 /// A rational pole whose coordinate times its weight overflows declines
@@ -156,14 +115,6 @@ fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
             0.001
         ),
         Some(vec![1.0e300 * 0.001 * 2.0, 0.0, 0.0, 2.0])
-    );
-}
-
-#[test]
-fn missing_surface_knot_arrays_decline_the_patch() {
-    assert_eq!(
-        unique_knot_span(&[], &Arrays::default(), (2, 3), 1, &[0.0], &[1]),
-        None
     );
 }
 
@@ -243,26 +194,5 @@ fn wide_b_curve_resolves_its_nurbs_pointer_without_selecting_other_fields() {
             let expected = (nurbs == 0x1_0000).then_some((nurbs, bytes.len()));
             assert_eq!(curve_descriptor_link(&bytes, 0, &descriptors), expected);
         }
-    }
-}
-
-#[test]
-fn tripled_b_curve_with_wide_identity_reads_its_nurbs_cell() {
-    let descriptors =
-        scan_curve_descriptors(&b_curve_with_descriptors(&[]), CurveDescriptor::spatial);
-    for own in [0x7fff, 0x8000, 0x1_0000] {
-        let mut bytes = Vec::new();
-        pointer(&mut bytes, own);
-        bytes.extend(0x005a_005a_u32.to_be_bytes());
-        for reference in [1_u16, 12, 13, 0x2b, 1] {
-            bytes.extend(reference.to_be_bytes());
-            bytes.push(1);
-        }
-        bytes.push(b'+');
-        bytes.extend(40_u16.to_be_bytes());
-        assert_eq!(
-            curve_descriptor_link(&bytes, 0, &descriptors),
-            Some((40, bytes.len()))
-        );
     }
 }

@@ -98,8 +98,6 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
-    // `Pu × Pv` is +z; the reversed oriented normal is -z, the bottom face's
-    // outward side.
     let mut source = unit_cube().expect("unit cube fixture is admitted");
     let bottom = source.geometry.faces[0].surface.clone();
     let patch = NurbsSurface::new(
@@ -159,8 +157,6 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     assert_one_patch_faces_down(&on_a_part);
 }
 
-/// Fail unless the written `source` has one face on a bilinear patch and that
-/// face has its outward side toward `-z`.
 #[track_caller]
 fn assert_one_patch_faces_down(source: &CadIr) {
     use cadmpeg_ir::topology::Sense;

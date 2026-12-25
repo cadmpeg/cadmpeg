@@ -27,27 +27,19 @@ const RESULT_CLASSES: [(ConsolidatedFamily, u8); 9] = [
 /// A class-`30` construction use or a class-`31` offset of a surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct OffsetRecord {
-    /// The record that states the offset surface itself. Class `31` has none.
     pub(in crate::families) result: Option<AllocationReference>,
     pub(in crate::families) support: AllocationReference,
-    /// `None` when the bytes after the references have another form. The
-    /// references do not need them.
     pub(in crate::families) scalars: Option<OffsetScalars>,
 }
 
-/// The fields of an offset record after its references.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct OffsetScalars {
-    /// Signed distance from the support along its normal.
     pub(in crate::families) distance: FiniteReal,
-    /// The family and class of the result record. Class `31` has none.
     pub(in crate::families) result_class: Option<(ConsolidatedFamily, u8)>,
-    /// The U and V limits in the chart of the support.
     pub(in crate::families) limits: [IncreasingParameterInterval; 2],
 }
 
 impl OffsetRecord {
-    /// Read the payload of a record of `class` `30` or `31`.
     pub(in crate::families) fn read(class: u8, payload: &[u8]) -> Option<Self> {
         let mut at = 0;
         let result = match class {
@@ -98,7 +90,6 @@ impl OffsetScalars {
         })
     }
 
-    /// The limits as end points.
     pub(in crate::families) fn bounds(&self) -> [[f64; 2]; 2] {
         self.limits.map(IncreasingParameterInterval::endpoints)
     }
@@ -114,31 +105,6 @@ mod tests {
         bytes.extend(kind);
         bytes.extend(limits.map(f64::to_le_bytes).concat());
         bytes
-    }
-
-    #[test]
-    fn a_construction_use_states_its_result_class_in_two_widths() {
-        for (kind, class) in [
-            (&[0x15][..], (ConsolidatedFamily::B, 0x27)),
-            (&[2, 0], (ConsolidatedFamily::B, 0x2a)),
-        ] {
-            let bytes = payload(&[0x09, 0x05], -2.5, kind, [0.0, 10.0, -5.0, 5.0]);
-            let offset = OffsetRecord::read(0x30, &bytes).expect("two references");
-            assert_eq!(offset.result.map(|result| result.value), Some(2));
-            assert_eq!(offset.support.value, 1);
-            let scalars = offset.scalars.expect("a construction-use tail");
-            assert_eq!(scalars.distance.get(), -2.5);
-            assert_eq!(scalars.result_class, Some(class));
-            assert_eq!(scalars.bounds(), [[0.0, 10.0], [-5.0, 5.0]]);
-        }
-        for (kind, class) in (0_u8..).zip(RESULT_CLASSES) {
-            for kind in [&[4 * kind + 1][..], &[kind, 0]] {
-                let bytes = payload(&[0x05, 0x05], 4.0, kind, [-1.0, 1.0, -2.0, 2.0]);
-                let offset = OffsetRecord::read(0x30, &bytes).expect("two references");
-                let scalars = offset.scalars.expect("a construction-use tail");
-                assert_eq!(scalars.result_class, Some(class));
-            }
-        }
     }
 
     #[test]

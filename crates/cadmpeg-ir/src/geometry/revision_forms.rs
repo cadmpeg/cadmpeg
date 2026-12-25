@@ -19,8 +19,6 @@ use std::num::NonZeroI64;
 /// integer, optional support bounds and reference-curve endpoints, a
 /// carrier-specific boolean run, and the shared tail enum, discontinuity
 /// arrays, tail boolean, and post-tail boolean run.
-// A source states raw scalars; a surface construction holds the admitted
-// form, whose scalars are `FiniteReal` values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(
@@ -126,7 +124,6 @@ pub enum RevisionCacheForm<P = RevisionSurfaceParameterization> {
 }
 
 impl<P> RevisionCacheForm<P> {
-    /// State the fit tolerance this form carries for its solved cache.
     pub(super) fn write_fit_tolerance(&mut self, write: ToleranceWrite) -> RevisionCacheWrite {
         match self {
             Self::SolvedCache { fit_tolerance } => {
@@ -203,7 +200,6 @@ pub enum VariableBlendCache<R = f64> {
 }
 
 impl<R> VariableBlendCache<R> {
-    /// Scale the tolerance only when this cache carries a solved one.
     pub(super) fn scale_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -278,7 +274,6 @@ pub struct RevisionSurfaceParameterization<R = f64> {
 }
 
 impl<R> Default for RevisionSurfaceParameterization<R> {
-    /// Absent interval bounds and zero enums.
     fn default() -> Self {
         Self {
             u_interval: [None, None],
@@ -731,8 +726,6 @@ impl TryFrom<RevisionCompoundLoftConstructionWire> for RevisionCompoundLoftConst
 
 /// Trailing parameter bounds of a revision compound loft.
 /// Both bounds select a trailing curve; all other forms contain no curve.
-// A source states raw bounds; a `RevisionCompoundLoftConstruction` holds the
-// admitted tail, whose bounds are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -774,8 +767,6 @@ pub enum RevisionCompoundLoftTail<T, S = f64> {
 }
 
 impl<T> RevisionCompoundLoftTail<T> {
-    /// The tail with admitted bounds, absent when a stored bound is not
-    /// finite.
     pub(super) fn admit(self) -> Option<RevisionCompoundLoftTail<T, FiniteReal>> {
         Some(match self {
             Self::Unbounded {} => RevisionCompoundLoftTail::Unbounded {},

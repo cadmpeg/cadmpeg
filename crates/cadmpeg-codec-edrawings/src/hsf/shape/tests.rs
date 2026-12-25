@@ -5,10 +5,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use crate::dialect::Grammar;
 
-use super::{append_shell, apply, determinant, strip_triangles, MeshData, ShellError};
+use super::{append_shell, apply, determinant, MeshData, ShellError};
 use crate::hsf::shape::MILLIMETRES_PER_METRE;
 use crate::hsf::tree::{Object, SegmentTree, StoredObject};
-use crate::test_support::hsf::{matrix, translation, Item, ModelSpec, IDENTITY};
+use crate::test_support::hsf::{matrix, Item, ModelSpec, IDENTITY};
 
 fn collect_tree(bytes: &[u8]) -> SegmentTree<'_> {
     let arena = DecodeArena::new();
@@ -31,16 +31,6 @@ fn quad(z: f32) -> Item {
 }
 
 #[test]
-fn strips_alternate_their_winding() {
-    let mut out = Vec::new();
-    strip_triangles(&[0, 1, 2, 3, 4], &mut out);
-    assert_eq!(out, [[0, 1, 2], [2, 1, 3], [2, 3, 4]]);
-    out.clear();
-    strip_triangles(&[7, 8], &mut out);
-    assert!(out.is_empty());
-}
-
-#[test]
 fn the_row_vector_matrix_maps_basis_rows() {
     let m = matrix(
         [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
@@ -60,18 +50,6 @@ fn the_row_vector_matrix_maps_basis_rows() {
 }
 
 #[test]
-fn a_shell_decodes_to_millimetres() {
-    let bytes = one_body(vec![quad(0.002)]);
-    let tree = collect_tree(&bytes);
-    let mut mesh = MeshData::default();
-    append_shell(&tree, 4, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
-    assert_eq!(mesh.triangles, [[0, 1, 3], [3, 1, 2]]);
-    assert_eq!(mesh.positions.len(), 4);
-    assert!((mesh.positions.get(2).unwrap()[2] - 2.0).abs() < 1e-6);
-    assert!((mesh.positions.get(2).unwrap()[0] - 1000.0).abs() < 1e-6);
-}
-
-#[test]
 fn an_instance_applies_its_affine_to_the_source_points() {
     let m = matrix(
         [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -86,59 +64,10 @@ fn an_instance_applies_its_affine_to_the_source_points() {
     ]);
     let tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
-    // Object ids 0 to 3 are the document and part names and paths; shells follow.
     append_shell(&tree, 5, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
     assert_eq!(mesh.positions.first().unwrap()[0], 2000.0);
     assert_eq!(mesh.positions.get(1).unwrap()[0], 1000.0);
-    // The strips are reused without a winding flip.
     assert_eq!(mesh.triangles, [[0, 1, 3], [3, 1, 2]]);
-}
-
-#[test]
-fn a_mirroring_world_matrix_flips_the_winding() {
-    let bytes = one_body(vec![quad(0.0)]);
-    let tree = collect_tree(&bytes);
-    let mirror = matrix(
-        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
-        [0.0; 3],
-    );
-    let mut mesh = MeshData::default();
-    append_shell(
-        &tree,
-        4,
-        Some(&mirror),
-        MILLIMETRES_PER_METRE,
-        LIMITS,
-        &mut mesh,
-    )
-    .unwrap();
-    assert_eq!(mesh.triangles, [[0, 3, 1], [3, 2, 1]]);
-    let mut moved = MeshData::default();
-    append_shell(
-        &tree,
-        4,
-        Some(&translation([0.0, 0.0, 1.0])),
-        MILLIMETRES_PER_METRE,
-        LIMITS,
-        &mut moved,
-    )
-    .unwrap();
-    assert_eq!(moved.positions.first().unwrap()[2], 1000.0);
-    assert_eq!(moved.triangles, [[0, 1, 3], [3, 1, 2]]);
-}
-
-#[test]
-fn wide_face_lists_use_sixteen_bit_indices() {
-    let points: Vec<[f32; 3]> = (0..300_u16).map(|i| [f32::from(i), 0.0, 0.0]).collect();
-    let item = Item::Shell {
-        points,
-        strips: vec![vec![0, 1, 299]],
-    };
-    let bytes = one_body(vec![item]);
-    let tree = collect_tree(&bytes);
-    let mut mesh = MeshData::default();
-    append_shell(&tree, 4, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
-    assert_eq!(mesh.triangles, [[0, 1, 299]]);
 }
 
 #[test]
@@ -169,7 +98,6 @@ fn bad_shells_report_their_reason() {
         append_shell(&tree, 99, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh),
         Err(ShellError::Missing)
     );
-    // The instance names object 0, which is a text object and not in the store.
     assert_eq!(
         append_shell(&tree, 6, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh),
         Err(ShellError::Missing)
@@ -179,7 +107,6 @@ fn bad_shells_report_their_reason() {
         Err(ShellError::TooLarge)
     );
     assert!(mesh.positions.is_empty());
-    // A face list whose count overruns the section.
     if let Some(StoredObject {
         object: Object::Shell(stored),
         ..

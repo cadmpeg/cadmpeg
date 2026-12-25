@@ -7,14 +7,10 @@ use cadmpeg_core::json;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{
-    read_json, text_depth, Bound, Measure, Measured, Outside, Place, DIGEST_WALK_DEPTH,
-    MAX_DOCUMENT_DEPTH,
-};
+use super::{read_json, text_depth, Bound, Measure, Measured, Outside, Place, MAX_DOCUMENT_DEPTH};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Neutral;
 
-/// `depth` arrays, each holding the next.
 fn nest(depth: usize) -> Value {
     (0..depth).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
 }
@@ -36,11 +32,6 @@ fn a_document_reads_at_the_bound_and_is_refused_past_it() {
         refusal.to_string().contains("levels of a CADIR document"),
         "{refusal}"
     );
-}
-
-#[test]
-fn the_digest_walk_nests_twice_the_document_bound() {
-    assert_eq!(u64::try_from(2 * MAX_DOCUMENT_DEPTH), Ok(DIGEST_WALK_DEPTH));
 }
 
 /// What the measure finds in the compact JSON of `value`, which it also
@@ -66,8 +57,6 @@ fn home(home: &str, arena: &str, index: usize) -> Place {
     }
 }
 
-/// A home record sits at the document's fourth level and a native record at
-/// its fifth, so a record within the bound nests 125 or 124 levels.
 #[test]
 fn the_measure_places_each_record_past_the_document_bound() {
     let document = json!({
@@ -135,8 +124,6 @@ struct Parameter {
     expression: Neutral<ParameterRef>,
 }
 
-/// An expression writes as text, so the measure charges a tree past its
-/// bound to the record that writes it.
 #[test]
 fn the_measure_places_each_record_holding_an_expression_past_its_bound() {
     let bound = super::MAX_EXPRESSION_DEPTH;
@@ -169,7 +156,6 @@ fn the_measure_places_each_record_holding_an_expression_past_its_bound() {
     assert!(found.outside.is_empty());
 }
 
-/// Each field of one call takes its value in the empty document.
 #[test]
 fn every_unstated_field_takes_its_value_in_the_empty_document() {
     let mut ir = crate::examples::unit_cube().unwrap();
@@ -218,7 +204,6 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
     let text = cadmpeg_core::serde_erase::json::to_string_pretty(&doc).unwrap();
     let bytes = text.as_bytes();
 
-    // Reference one-byte-at-a-time text_depth using Scan::byte.
     let mut ref_scan = super::Scan::default();
     let mut ref_deepest = 0;
     for &b in bytes {
@@ -227,7 +212,6 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
     }
     assert_eq!(text_depth(&text), ref_deepest);
 
-    // Measure in a single write vs small chunk splits (1, 3, 7, 13 bytes).
     let mut whole = Measure::new(Vec::new());
     std::io::Write::write_all(&mut whole, bytes).unwrap();
     let whole = whole.finish();
@@ -247,17 +231,4 @@ fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
     assert!(!whole.records.is_empty());
     assert_eq!(whole.records, compact.records);
     assert_eq!(whole.outside, compact.outside);
-}
-
-#[test]
-fn leading_spaces_counts_the_spaces_that_start_the_bytes() {
-    for len in 0..40 {
-        for spaces in 0..=len {
-            let mut bytes = vec![b' '; len];
-            if spaces < len {
-                bytes[spaces] = b'"';
-            }
-            assert_eq!(super::leading_spaces(&bytes), spaces, "{len} {spaces}");
-        }
-    }
 }

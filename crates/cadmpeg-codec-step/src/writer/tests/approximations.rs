@@ -47,9 +47,6 @@ fn circle(z: f64, radius: f64) -> SolvedCurveGeometry {
     )
 }
 
-/// A ruled face between two circles: both rims, and the line seam that both
-/// sides of the face share. `top_v` is the `v` of the top-rim trim pcurve;
-/// any value but one puts that trim off its edge.
 fn ruled(top_v: f64) -> CadIr {
     let mut ir = super::reports::edgeless_doc();
     ir.geometry.bodies[0].kind = BodyKind::Sheet;
@@ -256,7 +253,6 @@ fn a_surface_fitted_ahead_is_the_surface_fitted_when_asked() {
         let surface = ir.geometry.surfaces[0].id.as_str();
         let mut asked = Approximator::new(&ir, crate::test_support::write_context());
         let mut ahead = Approximator::new(&ir, crate::test_support::write_context());
-        // Two items, so that the fits run on forks; the second names no surface.
         ahead.fit_ahead(&[surface, "no-surface"]);
         let fitted = asked.surface(surface);
         assert_eq!(fitted.is_some(), fits);
@@ -290,9 +286,6 @@ fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
     }));
 }
 
-/// A cube whose first edge lies on the intersection of a unit cylinder about the Z axis and the
-/// bicubic spline surface `z = 0.3 x y`. The curve's coarse degree-one chart samples the
-/// intersection. The linear tolerance is `1e-5`.
 fn cylinder_on_spline_edge() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     attach_cylinder_on_spline_edge(&mut ir, "fit");
@@ -304,7 +297,6 @@ fn a_cylinder_spline_intersection_edge_is_written_within_the_document_tolerance(
     let ir = cylinder_on_spline_edge();
     let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("B_SPLINE_CURVE_WITH_KNOTS"));
-    // Every fit reaches the strict limit, so no curve is reported as sampled at a looser one.
     assert!(!losses
         .iter()
         .any(|loss| loss.message.contains("lie on free-form surfaces")));
@@ -388,8 +380,6 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
     assert_eq!(limit.limit, 1);
 }
 
-/// The support surfaces of a written intersection curve construct it only;
-/// the solved curve stands in their place.
 #[test]
 fn intersection_support_surfaces_are_construction_only_carriers() {
     let ir = cylinder_on_spline_edge();

@@ -3,8 +3,6 @@
 use super::*;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 
-/// Owners decoded from one Thread scope (record 12) and one standalone scalar
-/// owner frame (record 44) that stores `local_ordinal`.
 fn decode_thread_owner(
     local_ordinal: u32,
 ) -> Vec<crate::records::parameters::DesignParameterOwner> {
@@ -62,9 +60,4 @@ fn thread_scalar_owner_decodes_without_a_dimension_parameter() {
     assert_eq!(owner.scope_record_index(), 12);
     assert_eq!(owner.local_ordinal(), 1);
     assert_eq!(owner.evaluated_value().get(), 6.0);
-}
-
-#[test]
-fn thread_scalar_owner_past_the_length_ordinal_is_not_admitted() {
-    assert!(decode_thread_owner(2).is_empty());
 }

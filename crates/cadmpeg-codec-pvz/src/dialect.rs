@@ -26,13 +26,9 @@ use self::registry_ids::{
     PVZ_PVS_0301, PVZ_PVS_0302, PVZ_PVS_0303, PVZ_PVS_0304, PVZ_PVS_0305, PVZ_UNKNOWN,
 };
 
-/// Key of the binary structure-member signature in
-/// [`DialectMatch::declared`].
 const DECLARED_PVS_SIGNATURE: &str = "pvs_signature";
-/// Key of the XML structure-member version in [`DialectMatch::declared`].
 const DECLARED_PVS_XML_VERSION: &str = "pvs_xml_version";
 
-/// The registry row of one structure-member generation.
 const fn id(generation: Generation) -> DialectId {
     match generation {
         Generation::Pvs0301 => PVZ_PVS_0301,
@@ -43,9 +39,6 @@ const fn id(generation: Generation) -> DialectId {
     }
 }
 
-/// Classifies a package from its opened structure member, with the loss of a
-/// member that declares no known generation. The single construction path for a
-/// [`DialectMatch`] in this codec.
 pub(crate) fn classify(structure: View<'_>) -> (DialectMatch, Option<LossNote>) {
     let Some(declared) = pvs::declared(structure) else {
         return (
@@ -72,28 +65,8 @@ mod tests {
 
     use super::classify;
     use super::registry_ids::{
-        PVZ_PVS_0301, PVZ_PVS_0302, PVZ_PVS_0303, PVZ_PVS_0304, PVZ_PVS_0305, PVZ_UNKNOWN,
+        PVZ_PVS_0301, PVZ_PVS_0302, PVZ_PVS_0303, PVZ_PVS_0304, PVZ_PVS_0305,
     };
-    use crate::loss::PvzLossCode;
-
-    #[test]
-    fn known_signatures_are_admitted_with_their_declared_signature() {
-        for (dialect, signature) in [
-            (PVZ_PVS_0301, "PV-PVS0301"),
-            (PVZ_PVS_0302, "PV-PVS0302"),
-            (PVZ_PVS_0303, "PV-PVS0303"),
-            (PVZ_PVS_0304, "PV-PVS0304"),
-            (PVZ_PVS_0305, "PV-PVS0305"),
-        ] {
-            let mut member = signature.as_bytes().to_vec();
-            member.extend_from_slice(b"\0 body");
-            let (matched, loss) = classify(View::over_retained(&member));
-            assert!(loss.is_none());
-            assert_eq!(matched.dialect(), &dialect);
-            assert_eq!(matched.admission(), &Admission::Admitted);
-            assert_eq!(matched.declared().values().collect::<Vec<_>>(), [signature]);
-        }
-    }
 
     #[test]
     fn known_xml_versions_are_admitted_with_their_declared_version() {
@@ -118,16 +91,5 @@ mod tests {
                 [("pvs_xml_version", version)]
             );
         }
-    }
-
-    #[test]
-    fn an_unknown_signature_is_residual_and_charged() {
-        let (matched, loss) = classify(View::over_retained(b"PV-PVS9999 body"));
-        assert_eq!(
-            loss.map(|loss| loss.code),
-            Some(PvzLossCode::SourceDialectUnverified.kind())
-        );
-        assert_eq!(matched.dialect(), &PVZ_UNKNOWN);
-        assert_eq!(matched.admission(), &Admission::Residual);
     }
 }

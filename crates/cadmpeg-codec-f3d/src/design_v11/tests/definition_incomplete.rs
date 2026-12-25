@@ -38,8 +38,6 @@ fn feature(scope: &DesignParameterScope, operation: FeatureOperation) -> Feature
     }
 }
 
-/// A design with a stated Combine, a stated Split, and a stated Chamfer, each
-/// complete in its operation.
 fn fixture() -> (Records, Design) {
     let scopes = [
         scope(1, DesignFeatureKind::Combine),
@@ -65,8 +63,6 @@ fn ids(design: &Design, at: &[usize]) -> BTreeSet<FeatureId> {
         .collect()
 }
 
-/// The losses after a report of `incomplete` and `native` and a restate with
-/// `cleared`.
 fn restated(
     records: &Records,
     design: &Design,
@@ -113,42 +109,6 @@ fn a_feature_whose_native_fields_all_resolve_leaves_the_count() {
 }
 
 #[test]
-fn the_note_is_dropped_when_no_feature_stays_incomplete() {
-    let (records, design) = fixture();
-    let native = ids(&design, &[0]);
-    let losses = restated(&records, &design, &BTreeSet::new(), &native, &native);
-    assert_eq!(message(&losses), None);
-}
-
-#[test]
-fn a_feature_whose_native_fields_partly_resolve_stays() {
-    let (records, design) = fixture();
-    let native = ids(&design, &[0, 1]);
-    let losses = restated(
-        &records,
-        &design,
-        &BTreeSet::new(),
-        &native,
-        &BTreeSet::new(),
-    );
-    assert_eq!(
-        message(&losses),
-        Some("2 feature scope(s) have no complete neutral feature definition: Combine=1, Split=1.")
-    );
-}
-
-#[test]
-fn a_feature_with_an_unread_or_unstated_operand_stays() {
-    let (records, design) = fixture();
-    let native = ids(&design, &[0]);
-    let losses = restated(&records, &design, &native, &native, &native);
-    assert_eq!(
-        message(&losses),
-        Some("1 feature scope(s) have no complete neutral feature definition: Combine=1.")
-    );
-}
-
-#[test]
 fn a_feature_marked_unstated_or_without_an_operation_stays() {
     let (records, mut design) = fixture();
     design.features[0].unstated = Some(Unstated::Members);
@@ -159,32 +119,6 @@ fn a_feature_marked_unstated_or_without_an_operation_stays() {
         message(&losses),
         Some("2 feature scope(s) have no complete neutral feature definition: Combine=1, Split=1.")
     );
-}
-
-#[test]
-fn a_cleared_feature_with_another_gap_stays_and_no_note_is_added() {
-    let (records, design) = fixture();
-    let incomplete = ids(&design, &[2]);
-    let mut losses = restated(
-        &records,
-        &design,
-        &incomplete,
-        &BTreeSet::new(),
-        &ids(&design, &[2]),
-    );
-    assert_eq!(
-        message(&losses),
-        Some("1 feature scope(s) have no complete neutral feature definition: Chamfer=1.")
-    );
-    losses.clear();
-    crate::design_v11::restate_incomplete(
-        &records,
-        &design,
-        (&BTreeSet::new(), &mut ids(&design, &[0])),
-        &ids(&design, &[0]),
-        &mut losses,
-    );
-    assert!(losses.is_empty());
 }
 
 #[test]

@@ -8,7 +8,6 @@
 
 use super::syntax::{Number, Numbers, Packed, Value};
 
-/// The component kind of a value type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Component {
     Bool,
@@ -25,7 +24,6 @@ pub(crate) enum Component {
     Asset,
 }
 
-/// The tuple shape of a value type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
     Scalar,
@@ -37,7 +35,6 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    /// Components per element.
     pub(crate) const fn components(self) -> usize {
         match self {
             Self::Scalar => 1,
@@ -60,8 +57,6 @@ const fn integer(min: i128, max: i128) -> Component {
 }
 
 impl ValueType {
-    /// The type a type name declares, or `None` for an extension type or a
-    /// type with no value (`opaque`, `group`).
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let scalar = |component| Self {
             component,
@@ -151,7 +146,6 @@ impl ValueType {
     }
 }
 
-/// The flat components of a typed value.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Components {
     Bools(Vec<bool>),
@@ -160,7 +154,6 @@ pub(crate) enum Components {
     Texts(Vec<String>),
 }
 
-/// A value read under its declared type.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Typed {
     pub(crate) ty: ValueType,
@@ -168,7 +161,6 @@ pub(crate) struct Typed {
     pub(crate) components: Components,
 }
 
-/// Why a value does not have its declared type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TypeError {
     /// The declared type name is not a type of §7.2.
@@ -192,8 +184,6 @@ impl std::fmt::Display for TypeError {
     }
 }
 
-/// Reads `value` as a value of the declared `type_name`, with `array` when
-/// the declaration has `[]`.
 pub(crate) fn typed(value: &Value, type_name: &str, array: bool) -> Result<Typed, TypeError> {
     let ty = ValueType::parse(type_name).ok_or_else(|| TypeError::UnknownType(type_name.into()))?;
     let mut builder = Builder::new(ty.component);
@@ -267,7 +257,6 @@ impl Builder {
         Ok(())
     }
 
-    /// The components of a packed list whose elements have `ty`'s shape.
     fn push_packed(&mut self, packed: &Packed, ty: ValueType) -> Result<(), TypeError> {
         if packed.width != ty.shape.components() {
             return Err(TypeError::Shape("a tuple with one item per component"));
@@ -316,7 +305,6 @@ impl Builder {
                         .and_then(cadmpeg_core::convert::f64_from_i64);
                     match (float, self.component) {
                         (Some(float), _) => self.push(&number(float, Some(*value)))?,
-                        // An integer component reads the exact value.
                         (None, Component::Integer { .. }) => {
                             self.push(&number(0.0, Some(*value)))?;
                         }
@@ -399,8 +387,6 @@ pub(crate) fn round_to(value: f64, component: Component) -> f64 {
     }
 }
 
-/// `value` rounded to binary32; a finite value outside its range is an
-/// infinity of the same sign.
 pub(crate) fn round_f32(value: f64) -> f32 {
     if value.is_nan() {
         return f32::NAN;
@@ -412,8 +398,6 @@ pub(crate) fn round_f32(value: f64) -> f32 {
     })
 }
 
-/// `value` rounded to the nearest binary16 value, ties to even, then widened
-/// back to binary32.
 fn half_from_f32(value: f32) -> f32 {
     const MANTISSA_BITS: u32 = 23;
     const HALF_MANTISSA_BITS: u32 = 10;
@@ -455,7 +439,6 @@ fn half_from_f32(value: f32) -> f32 {
 }
 
 impl Typed {
-    /// Components per element.
     pub(crate) const fn width(&self) -> usize {
         self.ty.shape.components()
     }
@@ -488,7 +471,6 @@ impl Typed {
         }
     }
 
-    /// Real or integer components as binary64 values.
     pub(crate) fn numbers(&self) -> Option<Vec<f64>> {
         match &self.components {
             Components::Reals(values) => Some(values.clone()),

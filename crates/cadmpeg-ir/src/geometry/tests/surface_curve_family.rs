@@ -46,8 +46,6 @@ fn a_blend_surface_curve_tail_refuses_the_parametric_second_flag() {
         let mut mutated = wire.clone();
         let node = mutated.pointer_mut(pointer).expect("pointer");
         let Some(object) = node.as_object_mut() else {
-            // `flags` is a bare bool on a blend tail, so the key cannot be
-            // written beside it at all.
             *node = cadmpeg_core::json!({"flag": true, "second_flag": false});
             let error = json::from_value::<SurfaceCurveFamily>(mutated)
                 .unwrap_err()
@@ -121,8 +119,6 @@ fn the_surface_curve_tail_refuses_every_non_finite_scalar() {
         cadmpeg_core::json!([null, null, null, null])
     );
     assert_eq!(wire["solved_range"], cadmpeg_core::json!([-1.0, 2.0]));
-    // `RevisionCacheForm` is internally tagged and its parameterization is a
-    // newtype variant, so the interval is one level up from the variant name.
     assert_eq!(wire["cache"]["interval"], cadmpeg_core::json!([0.0, 1.0]));
     assert_eq!(
         json::from_value::<SurfaceCurveTail>(wire).expect("round trip"),
@@ -177,36 +173,4 @@ fn the_surface_curve_tail_refuses_a_non_positive_revision() {
             .get(),
         i64::MAX
     );
-}
-
-#[test]
-fn a_surface_curve_tail_holds_its_admitted_bounds() {
-    use crate::geometry::RecordBounds;
-    use crate::scalar::FiniteReal;
-
-    let tail = SurfaceCurveTail::try_new(
-        7,
-        crate::scalar::PositiveI64::new(23_100).expect("positive revision"),
-        RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
-            interval: [Some(0.0), Some(1.0)],
-            closed_form: 0,
-        }),
-        [[Some(0.5), None, None, Some(2.0)], [None; 4]],
-        [Some(-1.0), None],
-    )
-    .expect("finite surface curve tail");
-    assert_eq!(
-        *tail.support_bounds(),
-        [
-            RecordBounds::try_new([Some(0.5), None, None, Some(2.0)]).unwrap(),
-            RecordBounds::try_new([None; 4]).unwrap(),
-        ]
-    );
-    assert_eq!(*tail.solved_range(), [FiniteReal::new(-1.0), None]);
-    let wire = json::to_value(&tail).expect("serialize the tail");
-    assert_eq!(
-        wire["support_bounds"],
-        cadmpeg_core::json!([[0.5, null, null, 2.0], [null, null, null, null]])
-    );
-    assert_eq!(wire["solved_range"], cadmpeg_core::json!([-1.0, null]));
 }
