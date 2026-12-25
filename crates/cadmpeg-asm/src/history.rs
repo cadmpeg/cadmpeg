@@ -546,9 +546,7 @@ pub struct EntityVersionWalker<'a> {
     states: &'a [DeltaStateView<'a>],
     archived: ArchivedIds<'a>,
     rest: std::vec::IntoIter<usize>,
-    /// The state returned last, whose changes are not undone yet.
     current: Option<usize>,
-    /// The chain is complete and `versions` accepts the changes undone so far.
     sound: bool,
     versions: SlotVersions,
 }
@@ -612,7 +610,6 @@ impl<'a> EntityVersionWalker<'a> {
 
 struct ArchivedIds<'a> {
     ids: &'a [i64],
-    /// First and last identifier, where the identifiers form one run.
     run: Option<(i64, i64)>,
 }
 

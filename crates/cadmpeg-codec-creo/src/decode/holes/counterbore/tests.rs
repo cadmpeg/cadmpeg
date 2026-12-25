@@ -40,8 +40,6 @@ fn counterbore_corner_pairs() -> [[[[f64; 3]; 2]; 2]; 2] {
     ]
 }
 
-/// Feature 40: a counterbore of radii 20 and 60, whose cylinder rows 1 and
-/// 2 share one source and rows 3 and 4 the other.
 fn paired_source_counterbore_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     let entry = |entity_id, source_id| crate::feature::entity::FeatureEntityTableEntry {
@@ -174,8 +172,6 @@ fn cylinder_row(id: u32) -> crate::surface::SurfaceRow {
     surface_row(id, crate::surface::SurfaceKind::Cylinder, 42, 0)
 }
 
-/// A counterbore whose cylinders each meet the shoulder plane and one end
-/// plane. The entry plane is at height 10, the shoulder at 7, the exit at 0.
 fn two_circle_counterbore() -> (
     crate::container::ContainerScan<'static>,
     cadmpeg_ir::document::CadIr,

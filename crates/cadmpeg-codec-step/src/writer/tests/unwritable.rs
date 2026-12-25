@@ -51,8 +51,6 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str, name: 
         .any(|loss| loss.code.to_string() == code && loss.message.contains(name))
 }
 
-/// The entity type of each DATA instance of `text` that no instance
-/// references, with how many there are.
 fn unreferenced_types(text: &str) -> std::collections::BTreeMap<String, usize> {
     let mut instances = Vec::new();
     let mut referenced = std::collections::BTreeSet::new();
@@ -289,11 +287,8 @@ fn a_representation_keeps_the_items_a_non_finite_number_does_not_reach() {
 }
 
 struct WrittenReplica {
-    /// The STEP text.
     text: String,
-    /// The losses of the write.
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The identity of the model's one procedural replica.
     replica: String,
 }
 

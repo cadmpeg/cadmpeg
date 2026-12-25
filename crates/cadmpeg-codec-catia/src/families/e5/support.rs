@@ -120,16 +120,10 @@ impl E5ParameterProgram {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum E5EdgeSupport {
-    /// A complete boundary or intersection program.
     Read(E5CurveSupport),
-    /// A support whose correspondence programs do not match a production.
     Facets {
-        /// The reference facet and the co-facets.
         curves: Vec<u32>,
-        /// The map accuracy of the first program.
         map_accuracy: Option<NonNegativeLength>,
-        /// Whether the one program of the record repeats the map accuracy as
-        /// its fit tolerance.
         repeated: bool,
     },
 }
@@ -375,13 +369,9 @@ struct SupportHead {
     /// Record class. A two-reference class-`0xbf` record uses the
     /// class-`0xc0` productions.
     class: u8,
-    /// The reference facet and the co-facets.
     curves: Vec<u32>,
-    /// Number of stored programs.
     programs: u32,
-    /// Mode of the first program.
     mode: u8,
-    /// Payload offset of the reference limits.
     limits: usize,
 }
 

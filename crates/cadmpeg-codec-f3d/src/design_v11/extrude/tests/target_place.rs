@@ -38,7 +38,6 @@ fn an_offset_target_that_ends_behind_the_start_is_charged() {
     assert!(!past_face(form, 0.0).stated().noted(CHARGE));
 }
 
-/// A start past the face turns the direction.
 #[test]
 fn a_target_lies_ahead_of_the_offset_profile_plane() {
     let form = Form {

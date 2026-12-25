@@ -1360,10 +1360,6 @@ impl CodecBackend for FcstdCodec {
             );
             design_beyond_depth |= ctx.depth() < DecodeDepth::Design
                 && drawing::targets_feature(&ir, &graph.objects, &graph.properties);
-            // `state` takes a discarded shape's records out of the geometry
-            // and leaves its arenas in identity order, which the root
-            // definition lists its bodies in. A shape discarded before
-            // transfer leaves that order to this sort.
             if !discarded_shapes.is_empty() {
                 ir.geometry.finalize();
             }

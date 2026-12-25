@@ -562,12 +562,10 @@ pub(crate) enum SketchPointRecordForm<T = f64> {
     Version8 {
         persistent_id: std::num::NonZeroU64,
         flags: [bool; 7],
-        /// Third sketch coordinate in millimetres.
         depth: T,
     },
     /// Class version 10 with same-segment references and seven flags.
     Version10 {
-        /// Third sketch coordinate in millimetres.
         depth: T,
         persistent_id: std::num::NonZeroU64,
         flags: [bool; 7],
@@ -575,9 +573,7 @@ pub(crate) enum SketchPointRecordForm<T = f64> {
     },
     /// Class version 10 with inline target-type GUIDs on its references.
     Version10InlineTyped {
-        /// Third sketch coordinate in millimetres.
         depth: T,
-        /// Final inline-typed reference following the repeated companion reference.
         trailing_reference: u32,
         persistent_id: std::num::NonZeroU64,
         flags: [bool; 7],
@@ -585,16 +581,10 @@ pub(crate) enum SketchPointRecordForm<T = f64> {
     },
     /// Class version 11 with same-segment references and eight flags.
     Version11 {
-        /// Third sketch coordinate in millimetres.
         depth: T,
-        /// Optional origin bitfield preceding the persistent identity.
         entity_genesis: Option<u64>,
-        /// Whether four fixed zero bytes follow the repeated companion reference.
         padded_paired_reference: bool,
-        /// Whether the record is stored as a derived sketch-point type whose
-        /// primary frame carries the property block.
         derived_type: bool,
-        /// Whether the paired companion record carries the fixed present-zero prefix.
         companion_prefix_present_zero: bool,
         persistent_id: std::num::NonZeroU64,
         flags: [bool; 8],
@@ -602,13 +592,9 @@ pub(crate) enum SketchPointRecordForm<T = f64> {
     },
     /// Class version 11 with inline target-type GUIDs on its references and eight flags.
     Version11InlineTyped {
-        /// Third sketch coordinate in millimetres.
         depth: T,
-        /// Optional origin bitfield preceding the persistent identity.
         entity_genesis: Option<u64>,
-        /// Final inline-typed reference following the repeated companion reference.
         trailing_reference: u32,
-        /// Whether the paired companion record carries the fixed present-zero prefix.
         companion_prefix_present_zero: bool,
         persistent_id: std::num::NonZeroU64,
         flags: [bool; 8],
@@ -866,9 +852,7 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointCompanionReferenceEncoding {
-    /// Target entity ID followed directly by the same-segment flags.
     SameSegment,
-    /// Target entity ID followed by the target type GUID and same-segment flags.
     InlineTyped,
 }
 
@@ -909,7 +893,6 @@ struct SketchPointCompanionWire {
     incident_curves: Vec<u32>,
 }
 
-// Serde requires `skip_serializing_if` predicates to borrow the field.
 fn sketch_point_flags_are_zero<T: AsRef<[u8]>>(flags: &T) -> bool {
     flags.as_ref().iter().all(|flag| *flag == 0)
 }
@@ -1681,9 +1664,6 @@ pub(crate) struct SketchDerivationResolvedSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchDerivationAssumedSource {
     pub(crate) source: SketchDerivationResolvedSource,
-    /// The occurrence placement records of the compact locators of the group.
-    /// The comparison holds only where each one places its component without a
-    /// transform.
     pub(crate) occurrence_records: Vec<u32>,
 }
 
@@ -1744,7 +1724,6 @@ pub(crate) struct SketchDerivation {
 }
 
 impl SketchDerivation {
-    /// Whether the record projects its source onto the sketch plane.
     pub(crate) fn projects_onto_sketch_plane(&self) -> bool {
         self.projected && matches!(self.kind, 1 | 3)
     }

@@ -31,11 +31,8 @@ fn document() -> DocumentFacts {
 }
 
 struct Case {
-    /// `Document/@SchemaVersion` as written in the file.
     declaration: &'static str,
-    /// Registry id the discriminant matches.
     id: &'static str,
-    /// Whether this codec declares a parse strategy for that row.
     admitted: bool,
 }
 

@@ -1338,9 +1338,6 @@ fn part_extrusion_states_both_lengths() {
     assert_eq!(written.design.features, ir.design.features);
 }
 
-/// The resolved sweep direction along z, the start and end lengths against and
-/// along it, and the start and end tapers in degrees of a part extrusion along
-/// z, or none where the operation is native.
 type PartExtent = (f64, [Option<f64>; 2], [Option<f64>; 2]);
 
 fn part_extent(lengths: [f64; 2], tapers: [f64; 2], symmetric: bool) -> Option<PartExtent> {
@@ -1430,8 +1427,6 @@ fn part_extent(lengths: [f64; 2], tapers: [f64; 2], symmetric: bool) -> Option<P
     ))
 }
 
-/// The body is the prism from `-LengthRev` to `LengthFwd` along the direction,
-/// and a taper widens it by `tan(taper) * length` at that end.
 #[test]
 fn a_part_extrusion_runs_between_its_signed_lengths() {
     let none = [None, None];

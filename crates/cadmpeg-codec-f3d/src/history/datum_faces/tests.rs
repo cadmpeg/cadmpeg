@@ -60,7 +60,6 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
     }
 }
 
-/// The history `id` whose state 4 holds `tags`.
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
         faces: vec![10, 11].into(),

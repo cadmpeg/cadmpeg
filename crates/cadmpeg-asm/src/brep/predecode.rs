@@ -30,8 +30,6 @@ pub(super) struct PreDecoded<T> {
 }
 
 impl<T: Clone> PreDecoded<T> {
-    /// The value of `pre` where `ctx` accepts the resource operations of its
-    /// decode, else what `decode` gives.
     pub(super) fn or_decode(
         pre: Option<&Self>,
         ctx: &DecodeContext<'_>,

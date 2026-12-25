@@ -15,7 +15,6 @@ pub(in super::super) struct BodyFaces<'a> {
     children: ChildLists<'a>,
     surfaces: HashMap<&'a SurfaceId, &'a Surface>,
     pub(in super::super) edges: HashMap<&'a EdgeId, Vec<(&'a CoedgeId, &'a FaceId)>>,
-    /// The edge of each coedge of a face, in coedge order.
     face_edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
     pub(in super::super) ends: HashMap<&'a EdgeId, [[f64; 3]; 2]>,
 }

@@ -148,14 +148,10 @@ fn rule_key() -> String {
 }
 
 struct Outcome {
-    /// Whether the write holds `documents` as stated.
     unchanged: bool,
     documents: Vec<DesignConfiguration>,
-    /// The code and message of each loss.
     losses: Vec<(String, String)>,
-    /// The configurations the written documents read back as.
     read: Vec<Configuration>,
-    /// The edited configurations.
     configurations: Vec<Configuration>,
 }
 
@@ -195,11 +191,6 @@ fn rows(outcome: &Outcome) -> Vec<&str> {
         .collect()
 }
 
-/// Feature 0 of [`natives`] as [`State`] states it, and the losses of a
-/// write of [`documents`], with row `c1` active in the source, whose active
-/// row suppresses that feature: `tall` made active by the configurations
-/// (`Moved`) or by the design scope (`Scoped`), or `c1` edited to suppress
-/// it (`Edited`).
 fn active_row_suppression(state: State, change: Change) -> (NeutralFeature, Vec<(String, String)>) {
     let mut natives = natives();
     match state {

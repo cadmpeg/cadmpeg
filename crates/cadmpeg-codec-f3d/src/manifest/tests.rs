@@ -291,7 +291,6 @@ fn resolve_toolpath_entries(
     })
 }
 
-/// Replace the leading version field, keeping every later byte.
 fn with_version(bytes: &[u8], version: &str) -> Vec<u8> {
     let mut supported = Vec::new();
     push_ascii(&mut supported, TOP_LEVEL_MANIFEST_VERSION).unwrap();

@@ -215,14 +215,11 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// Whether a curve record is a line without ends.
 pub(super) fn infinite_line(curve: &Value) -> bool {
     curve.get("type").and_then(Value::as_str) == Some("line")
         && curve.get("infinite").and_then(Value::as_bool) == Some(true)
 }
 
-/// Whether a spline record is a fit spline of the natural interpolant: it has
-/// no tangent handles and is not periodic.
 fn fit_spline(curve: &Value) -> bool {
     curve.get("control").and_then(Value::as_bool) != Some(true)
         && curve.get("periodic").and_then(Value::as_bool) != Some(true)

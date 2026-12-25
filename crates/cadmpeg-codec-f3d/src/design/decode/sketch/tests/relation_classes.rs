@@ -195,7 +195,6 @@ fn relation_record(
     out
 }
 
-/// The two pattern tables, both empty.
 fn empty_pattern_tables() -> [u8; 8] {
     [0u8; 8]
 }

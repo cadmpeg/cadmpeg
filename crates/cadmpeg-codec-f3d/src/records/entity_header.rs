@@ -40,18 +40,12 @@ pub(crate) const DESIGN_MODULE_FUSION: &str = "Fusion";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BaseTypeGuid {
-    /// The entry stores no base-type-GUID field.
     Absent,
-    /// The entry stores an explicit empty root GUID at this location.
     EmptyRoot {
-        /// Byte offset of the empty base-GUID bytes in the `MetaStream`.
         offset: u64,
     },
-    /// The entry names a base type at this location.
     Guid {
-        /// GUID naming the base type.
         value: DesignRelaxedGuidText,
-        /// Byte offset of the base-GUID bytes in the `MetaStream`.
         offset: u64,
     },
 }
@@ -64,7 +58,6 @@ impl BaseTypeGuid {
         }
     }
 
-    /// Byte offset of the stored base-GUID bytes, when the entry stores them.
     pub(crate) fn offset(&self) -> Option<u64> {
         match *self {
             Self::Absent => None,
@@ -102,7 +95,6 @@ pub(crate) struct SegmentTypeData {
     /// GUID naming this entry's record type. Class tags are segment-local, so
     /// this GUID is the only discriminator that is stable across files.
     pub(crate) type_guid: DesignRelaxedGuidText,
-    /// Byte offset of the type-GUID bytes in the `MetaStream`.
     pub(crate) type_guid_offset: u64,
     pub(crate) base_type_guid: BaseTypeGuid,
     pub(crate) version: u32,
@@ -144,8 +136,6 @@ impl SegmentType {
     pub(crate) fn table_position(&self) -> (&str, u64) {
         (self.id.stream(), self.data.byte_offset)
     }
-    /// Puts the version, the GUIDs and the entity ids of `before` back at the
-    /// locations that this entry states.
     pub(crate) fn restore_values(&mut self, before: &Self) {
         self.data.version = before.version;
         self.data.type_guid.clone_from(&before.type_guid);
@@ -305,7 +295,6 @@ struct SegmentTypeWire {
 
 impl TryFrom<SegmentTypeWire> for SegmentType {
     type Error = String;
-    /// Nonempty `base_type_guid` text outside the relaxed GUID domain is not decoder-producible and is rejected deliberately.
     fn try_from(wire: SegmentTypeWire) -> Result<Self, Self::Error> {
         Self::try_new(
             wire.id,
@@ -581,8 +570,6 @@ impl DesignFeatureTimeline {
         })
     }
 
-    /// Admits `records`, the records that the list `member` names, where they
-    /// are items of the timeline in item order.
     fn admit_items(
         &self,
         member: &str,
@@ -598,7 +585,6 @@ impl DesignFeatureTimeline {
         }
     }
 
-    /// This timeline with the stored state of some of its items.
     pub(crate) fn with_item_tails(
         mut self,
         item_tails: Vec<DesignTimelineItemTail>,
@@ -1107,7 +1093,6 @@ struct DesignEntityHeaderWire {
 
 impl TryFrom<DesignEntityHeaderWire> for DesignEntityHeader {
     type Error = String;
-    /// Header references without paired `record_reference_offset` and `declared_reference_count` metadata are not decoder-producible and are rejected deliberately.
     fn try_from(wire: DesignEntityHeaderWire) -> Result<Self, Self::Error> {
         if wire
             .declared_reference_count

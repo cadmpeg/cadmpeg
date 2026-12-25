@@ -360,8 +360,6 @@ pub(super) fn state_compute_option(
     );
 }
 
-/// The instance that a stored key names: an odd position of a symmetric
-/// direction lies along it, and an even one lies against it.
 fn keyed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,

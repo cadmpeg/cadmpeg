@@ -35,7 +35,6 @@ struct Card {
 
 struct Entity {
     directory_sequence: u32,
-    /// Index of the Parameter Data card that carries the record delimiter.
     semicolon_card: usize,
     parameter_cards: Vec<usize>,
 }

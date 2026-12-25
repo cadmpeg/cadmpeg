@@ -1389,7 +1389,6 @@ fn append_operation_parameters(
         {
             continue;
         }
-        // Every attached object stores it, and only one mode reads it.
         if property.name == "MapPathParameter"
             && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
                 != Some("NormalToEdge")
@@ -1464,15 +1463,8 @@ fn append_operation_parameters(
     Ok(())
 }
 
-/// The plain numbers of a helix that are not of its law: the turns of a segment
-/// of a Part helix, and the tolerance of a `PartDesign` one.
 const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
 
-/// The properties of the helix `object` that are parameters beside its radius
-/// and its angle: the values its law states, which `Mode` selects, and each
-/// other value of the law and each setting that an expression binds. `FreeCAD`
-/// computes the other values, so a literal of one is no input. Empty for
-/// another object.
 fn helix_values(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -2902,8 +2894,6 @@ fn parse_constraints(
             ))
         })?;
     let records = direct_counted_records(xml.tree(), "ConstraintList", "Constrain", &property.id)?;
-    // `FreeCAD` resolves a constraint name to the first constraint of the
-    // list that stores it.
     let mut bindings = HashMap::new();
     if let Some(engine) = self::property(properties, "ExpressionEngine") {
         for entry in engine.bindings() {
@@ -3373,9 +3363,7 @@ const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConicSense {
-    /// Normal `+Z`: reference X axis `+X`, local Y axis counterclockwise from local X.
     Counterclockwise,
-    /// Normal `-Z`: reference X axis `-X`, local Y axis clockwise from local X.
     Clockwise,
 }
 
@@ -4361,7 +4349,6 @@ fn numeric_list(
     )
 }
 
-/// The groups of the side entry a `root_tag` list property names.
 fn side_entry_list<const N: usize>(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -4675,8 +4662,6 @@ fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
 
-/// Whether the design reads `object` as a feature by itself: by its class, or
-/// as an object that `Draft` made.
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,

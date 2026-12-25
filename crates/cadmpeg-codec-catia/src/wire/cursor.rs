@@ -34,8 +34,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Reads the reference token of `wire::tokens::object_ref` from `view`. A
-/// token that does not read can leave the view past its first bytes.
 pub(crate) fn object_ref(view: &mut View<'_>) -> Option<u32> {
     let lead = view.u8()?;
     if lead >= 0x80 {

@@ -157,7 +157,6 @@ fn an_unfold_with_an_unreadable_bends_proxy_adds_no_bend_options() {
     assert_eq!(codes(&result), ["sheet-metal.bend-operand-unread"]);
 }
 
-/// The object bytes of a proxy body: the 8-byte frame in front of it.
 fn proxy_with_frame(body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 8];
     bytes.extend_from_slice(body);

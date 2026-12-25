@@ -26,11 +26,8 @@ pub(super) mod query;
 /// What a container states of the order of its members (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContainerOrder {
-    /// Members build one cumulative state in the given order.
     Ordered,
-    /// Each member has its own result.
     Unordered,
-    /// The container states none: one member may be before another.
     Unstated,
 }
 
@@ -43,21 +40,13 @@ pub(super) struct Step {
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    /// Each placed member's steps from its scope's root container to itself.
     paths: BTreeMap<Member, Vec<Step>>,
-    /// The definition whose scope each root container belongs to.
     roots: BTreeMap<String, ProductDefinitionId>,
-    /// The members of each container, in order where it is ordered.
     members: BTreeMap<String, (ContainerOrder, Vec<Member>)>,
-    /// The containers that state no rollback.
     unstated: BTreeSet<String>,
 }
 
 impl History {
-    /// Indexes the containers of `design`. Part 10 makes the containers a
-    /// tree in which each member has one place, which the editor's document
-    /// keeps; on any other design a member takes its first place, and a walk
-    /// up a cycle of containers stops.
     pub(crate) fn new(design: &Design) -> Self {
         let mut history = Self::default();
         let mut places: BTreeMap<Member, Step> = BTreeMap::new();

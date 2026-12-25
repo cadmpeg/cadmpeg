@@ -358,8 +358,6 @@ fn a_record_header_outside_the_sketch_graph_is_dropped_alone() {
     assert_eq!(indices, [33]);
 }
 
-/// Give `native` sketch container `0_277`, whose header names the records
-/// `references`, and record header `33`.
 fn sketch_container(native: &mut crate::native::F3dNative, references: &[u32]) {
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{
@@ -921,8 +919,6 @@ fn an_unset_tolerant_vertex_tail_on_a_vertex_with_a_tolerance_is_dropped_alone()
     assert_eq!(f3d_native(&decoded).tolerant_vertex_tails.len(), 1);
 }
 
-/// Append to `ir` a copy of the unit cube under `prefix`, moved along x, and
-/// return the copy's body.
 fn append_cube(ir: &mut CadIr, prefix: &str, x: f64) -> cadmpeg_ir::topology::Body {
     let json = cadmpeg_ir::examples::unit_cube()
         .expect("unit cube fixture is admitted")
@@ -1117,7 +1113,6 @@ fn an_edited_parameter_value_reaches_the_written_record() {
     );
 }
 
-/// `ir` written and decoded, with no source file.
 fn rewritten(ir: &CadIr) -> (ExportReport, CadIr) {
     let (report, mut decoded) = write_with_report(ir);
     decoded.source = None;

@@ -847,7 +847,6 @@ fn the_wall_thickness_is_an_option() {
     );
 }
 
-/// A number has one value in its parameter and in its fixed lane.
 #[test]
 fn a_number_that_disagrees_with_its_fixed_lane_is_not_stated() {
     for (lane, marked) in [(0.1, false), (0.2, true)] {
@@ -865,8 +864,6 @@ fn a_number_that_disagrees_with_its_fixed_lane_is_not_stated() {
     }
 }
 
-/// A group of bodies does not take the place of the face that the offset of a
-/// start on no face is for.
 #[test]
 fn a_start_on_no_face_is_an_offset_only_before_a_face() {
     let form = Form {
@@ -986,7 +983,6 @@ fn a_profile_that_the_states_show_has_an_exactness() {
     }
 }
 
-/// A join with the empty state makes a new body.
 #[test]
 fn the_first_join_makes_a_new_body() {
     let join = Form {
@@ -1018,7 +1014,6 @@ fn several_profile_groups_give_the_members_that_are_no_groups() {
     assert_eq!(names(&extrude(&stated).profile), [101, 111]);
 }
 
-/// A sketch profile operand that selects regions names each of them.
 #[test]
 fn a_profile_names_the_regions_that_its_operand_selects() {
     let mut document = over_face(DISTANCE, UP, false);
@@ -1207,7 +1202,6 @@ fn a_start_that_the_records_do_not_settle_is_charged() {
         operation: DesignExtrudeOperation::Cut,
         ..form
     };
-    // A new body whose one group is its profile has no start group.
     for (form, offset) in [(form, true), (cut, false)] {
         let document = length(document(form), "ProfileOffset", 2.0);
         let stated = length(document, "AlongDistance", 8.0).stated();

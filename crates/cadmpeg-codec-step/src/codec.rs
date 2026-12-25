@@ -479,9 +479,6 @@ fn inspect_zip(
     losses.extend(archive::recovery::losses(&archive));
     losses.extend(references.losses);
     notes.extend(references.notes);
-    // ZIP packaging is a container fact, not an identity axis: the
-    // `ISO-10303.p21` root carries the FILE_SCHEMA that classifies the
-    // document, so the root's own match is this summary's match.
     Ok(ContainerSummary::classified(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,

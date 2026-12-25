@@ -140,8 +140,6 @@ fn an_oblique_bspline_extrusion_measures_a_face_with_3d_boundaries() {
     }
 }
 
-/// [`oblique_extrusion`] whose construction states a directrix interval, and
-/// record U bounds or a reversal.
 fn mapped_extrusion(interval: [f64; 2], bounds: Option<[f64; 2]>, reversed: bool) -> CadIr {
     let mut ir = oblique_extrusion(false);
     let stored = &ir.geometry.procedural_surfaces[0];
@@ -182,7 +180,6 @@ fn mapped_extrusion(interval: [f64; 2], bounds: Option<[f64; 2]>, reversed: bool
 
 #[test]
 fn an_extrusion_with_a_mapped_directrix_parameter_measures_its_face() {
-    // The directrix spline spans [0, 1].
     for (interval, bounds, reversed) in [
         ([0.0, 1.0], None, false),
         ([0.0, 1.0], Some([3.0, 7.0]), false),

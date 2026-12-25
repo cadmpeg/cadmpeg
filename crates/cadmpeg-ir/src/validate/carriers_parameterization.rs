@@ -42,13 +42,11 @@ pub(crate) fn unreached_carriers(
 
 struct ReachedCarriers<'a> {
     carriers: BorrowedIdentities<'a, ReachedCarrier<'a>>,
-    /// Curves reached whose own references are not visited yet.
     pending: Vec<&'a Curve>,
 }
 
 struct ReachedCarrier<'a> {
     reached: bool,
-    /// The carrier, where it is a curve: a composite curve uses its segments.
     curve: Option<&'a Curve>,
 }
 
@@ -471,23 +469,6 @@ fn parameter_in_domain(value: f64, domain: [f64; 2]) -> bool {
     )
 }
 
-/// Whether a carrier that states no parameter domain is defective.
-///
-/// [`PcurveGeometry::parameter_domain`] answers `None`
-/// for two different reasons, and only one of them is a defect. An analytic
-/// carrier has no bounded domain because it has none to state. A NURBS carrier
-/// always has one, so a `None` there means the knot vector cannot yield an
-/// evaluable interval and any declared use range over it is unusable.
-///
-/// The three nesting carriers keep their basis's answer. A placement and an
-/// offset keep the basis's parameterization outright. A trim reaches this
-/// question only with equal endpoints, where it states no interval of its own
-/// and the basis's parameterization governs — the same fallback
-/// `PcurveGeometry::parameter_domain` takes. So an unusable NURBS is reported under any
-/// mixture of wrappers exactly as it is reported bare.
-///
-/// The match is exhaustive, so a new pcurve variant states its answer here.
-/// Each nested carrier visit counts against the caller session's recursion depth.
 fn pcurve_requires_bounded_domain(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,

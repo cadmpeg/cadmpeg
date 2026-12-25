@@ -570,9 +570,6 @@ fn coincident_triangle_with_endpoint_roundoff_resolves_and_real_gap_stays_unreso
     assert!(counted_selection(&sketch, &gapped, &[bad_ring]).is_none());
 }
 
-/// A quarter disc of radius 2 below a line that runs on past the disc. The
-/// arc stops `shortfall` radians before the line. Two coincident lines of
-/// unequal length close the disc.
 fn quarter_disc_below_long_line(shortfall: f64) -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#coincident-quarter-disc").unwrap();
     let entities = vec![
@@ -612,11 +609,9 @@ fn counted_coincident_ring_cuts_a_line_at_an_arc_end_short_by_roundoff() {
     assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
     assert!(selected.identity_unique);
 
-    // The line is not whole in the ring.
     let whole = quarter_disc_ring(&entities, [1, 1]);
     assert!(counted_selection(&sketch, &entities, &[whole]).is_none());
 
-    // An arc end farther from the line than the tolerance cuts nothing.
     let (sketch, entities) = quarter_disc_below_long_line(1.0e-3);
     let ring = quarter_disc_ring(&entities, [1, 2]);
     assert!(counted_selection(&sketch, &entities, &[ring]).is_none());

@@ -28,7 +28,6 @@ use crate::layout::asmheader_binaryfile4 as bf4;
 use crate::layout::asmheader_binaryfile8 as bf8;
 use cadmpeg_core::decode::View;
 
-/// The ASM magic prefix common to both widths.
 const MAGIC_PREFIX: &[u8] = b"ASM BinaryFile";
 
 /// Returns `true` if `bytes` begins with an ASM `BinaryFile` magic: the

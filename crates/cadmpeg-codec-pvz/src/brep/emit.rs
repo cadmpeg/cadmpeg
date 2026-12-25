@@ -113,16 +113,13 @@ struct Arenas {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PcurveTransfer {
-    /// The pcurves of the face slot, through this map.
     Mapped(UvMap),
-    /// No pcurve is written.
     Omitted,
 }
 
 struct FaceCarrier {
     geometry: SolvedSurfaceGeometry,
     transfer: PcurveTransfer,
-    /// Sign of the domain normal against the neutral surface normal.
     side: f64,
 }
 
@@ -208,7 +205,6 @@ struct Writer<'w, 's, 'c, 'k> {
     ids: Ids<'k>,
     sink: &'w mut Sink<'s>,
     tally: LossTally,
-    /// Coedges left out of their loops, keyed by loop and position.
     dropped: BTreeSet<(usize, usize)>,
 }
 

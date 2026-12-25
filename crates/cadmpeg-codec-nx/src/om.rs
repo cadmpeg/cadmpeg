@@ -154,18 +154,12 @@ pub(crate) struct FixedEntityRecord<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IndexedStore<'a> {
-    /// Every record carries a fixed-width object id.
     Fixed {
-        /// Entity records following the reserved zero-offset slot.
         records: Arc<[FixedEntityRecord<'a>]>,
     },
-    /// Identity lives in the control block and column storage.
     OffsetOnly {
-        /// Store-level control block bounded by slot zero.
         control: EntityRecord<'a>,
-        /// Contiguous column-storage region after the control block.
         column_storage: &'a [u8],
-        /// Entity records following the reserved zero-offset slot.
         records: Arc<[EntityRecord<'a>]>,
     },
 }
@@ -473,13 +467,9 @@ pub(crate) fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExpressionUnit {
-    /// Model length in millimeters as serialized by NX.
     Millimeter,
-    /// Model length in inches as serialized by NX.
     Inch,
-    /// Angular value in degrees as serialized by NX.
     Degree,
-    /// Unit label without a neutral dimensional mapping.
     Native(String),
 }
 
@@ -522,9 +512,7 @@ pub(crate) struct Section<'a> {
     pub(crate) types: Arc<[TypeDefinition<'a>]>,
     pub(crate) fields: Arc<[FieldDefinition<'a>]>,
     pub(crate) record_area: Option<RecordArea<'a>>,
-    /// Operation headers validated while the section's record area is framed.
     operation_headers: Arc<[OperationHeader]>,
-    /// Operation labels decoded while the section's record area is framed.
     cached_operation_labels: Arc<[OperationLabel<'a>]>,
 }
 
@@ -635,9 +623,7 @@ pub(crate) struct PointFeaturePayloadHeader {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PointFeatureScalarLane {
-    /// Six checked shifted-binary64 atoms in byte order.
     pub(crate) values: [ShiftedBinary64; 6],
-    /// Start of the contiguous lane in the joined blocks.
     offset: usize,
 }
 
@@ -806,11 +792,8 @@ pub(crate) struct DataBlockObjectReference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BooleanOperationKind {
-    /// Add tool bodies to the target.
     Unite,
-    /// Remove tool bodies from the target.
     Subtract,
-    /// Retain target/tool intersections.
     Intersect,
 }
 
@@ -1024,13 +1007,6 @@ impl<'a> Section<'a> {
         operation_state_group_table_before_counter_map(ctx, bytes, map_start, base_offset)
     }
 
-    /// Decode anchored state-journal groups from a feature-history record area.
-    ///
-    /// The journal prefix is selected by the record-area marker and its
-    /// version-token run. After a complete group, only the exact `04 00`
-    /// separator form may be skipped when it leads to another complete group.
-    /// Any other byte stops the journal so later record-region data cannot
-    /// become state.
     pub(crate) fn operation_state_journal_groups(&self) -> Option<Vec<JournalGroup<usize>>> {
         let is_feature_history = self
             .types
@@ -2849,12 +2825,6 @@ fn audit_trail_row_at(
     )
 }
 
-/// Decode complete audit-trail rows from a bounded record-area suffix.
-///
-/// A row scan is admitted only when its ordinal tokens are strictly increasing
-/// in source order. This rejects a coincidental inner match instead of
-/// assigning a second interpretation to a row sequence. Bytes that do not
-/// complete the row grammar are left untyped.
 fn audit_trail_rows(
     bytes: &[u8],
     start: usize,
@@ -2953,13 +2923,6 @@ fn operation_state_journal_groups_before_boundary(
     (!groups.is_empty()).then_some(groups)
 }
 
-/// Return one decoded candidate only when the scan produced exactly one.
-///
-/// A number of OM fields are discovered by probing every byte in an already
-/// bounded payload. Materializing all successful probes lets overlapping
-/// malformed framing turn a linear scan into an allocation proportional to
-/// the number of hits. The parser needs only the uniqueness decision, so keep
-/// the first candidate and reject as soon as a second one is complete.
 fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
     let mut candidate = None;
     for next in candidates {
@@ -3308,7 +3271,6 @@ pub(crate) fn uuid_string_values(bytes: &[u8], base_offset: usize) -> Vec<UuidSt
     values
 }
 
-/// Decode `66 1b 03, byte-length, printable UTF-8, 00` values in `bytes`.
 pub(crate) fn surface_payload_strings(bytes: &[u8]) -> Vec<SurfacePayloadString<'_>> {
     const MARKER: &[u8] = &[0x66, 0x1b, 0x03];
 
@@ -3581,13 +3543,6 @@ fn record_area_product_end(bytes: &[u8], offset: usize) -> Option<usize> {
     offset.checked_add(layout.byte_len())
 }
 
-/// Count validated product records fully contained in `[lower, upper]`.
-///
-/// A validated product record cannot contain another validated product-record
-/// start: its text is restricted to printable ASCII and spaces, while a record
-/// start begins with a non-printable byte. The discovery pass therefore orders
-/// both starts and ends. This makes the containment query a pair of binary
-/// searches instead of a scan over every product record for every candidate.
 fn product_record_count_within(ranges: &[ProductRecordRange], lower: usize, upper: usize) -> usize {
     let first = ranges.partition_point(|range| range.start < lower);
     let end = ranges.partition_point(|range| range.end <= upper);
@@ -3882,13 +3837,6 @@ fn offset_store_control_values(bytes: &[u8]) -> Option<NonEmpty<ControlWord24>> 
     .transpose()
 }
 
-/// Decode the distinct leading class-registry identities in an offset-store
-/// control block.
-///
-/// The registry may omit declarations that this decoder cannot type, so its
-/// retained declaration count is not an ordinal bound. The class lane is
-/// instead the unique nonempty prefix whose identities are distinct and all
-/// smaller than every following metadata value.
 pub(crate) fn offset_store_control_class_ordinals(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -4007,16 +3955,12 @@ fn offset_store_product_anchored_form(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OffsetStoreControlForm {
     /// Complete `00 + value:u24 LE` word array.
-    ZeroPrefixed {
-        /// Ordered values decoded from the complete control block.
-        values: NonEmpty<ControlWord24>,
-    },
+    ZeroPrefixed { values: NonEmpty<ControlWord24> },
     /// Compact leading value and aligned `u32 LE` array preceding one
     /// self-framed product record.
     ProductAnchored {
         /// Width and value of the compact leading little-endian integer.
         leading_value: Option<ControlLeadingValue>,
-        /// Ordered values preceding the product record.
         values: NonEmpty<u32>,
     },
 }

@@ -45,10 +45,7 @@ const STEPS: u32 = 64;
 /// construction, at the parameter of its edge.
 #[derive(Debug, Clone, Copy)]
 pub struct RevolvedSheet {
-    /// The radius at the height 0.
     bottom: f64,
-    /// The radius at the largest height. A line that ends on the axis makes a
-    /// pole there.
     top: f64,
     height: f64,
 }

@@ -233,8 +233,6 @@ impl Parameters {
         self.changes.is_empty()
     }
 
-    /// Each edited parameter that the document `read` of the written archive
-    /// holds otherwise than the write states it.
     pub(super) fn differences(
         &self,
         target: &CadIr,
@@ -264,7 +262,6 @@ impl Parameters {
         )
     }
 
-    /// The written archive does not read back.
     pub(super) fn unread(&self, error: &CodecError) -> Option<LossNote> {
         value_unwritable(
             "F3D",

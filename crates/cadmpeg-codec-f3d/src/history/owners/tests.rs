@@ -17,8 +17,6 @@ fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
 fn body(id: &str) -> BodyId {
     BodyId::mint(format!("test:model:body#{id}")).unwrap()
 }
-/// A document of two components, whose naming spaces begin at the records 10
-/// and 30.
 struct Document {
     native: F3dNative,
     definitions: Vec<ProductDefinition>,
@@ -161,8 +159,6 @@ fn definition(space: &DesignComponentNamingSpace) -> ProductDefinition {
     }))
     .unwrap()
 }
-/// The stream registers the component naming spaces 10 and 30 and binds the
-/// first, that of the document.
 fn partly_bound(kind: DesignFeatureKind) -> Document {
     let mut document = Document::new([(20, kind)]);
     document.native.design_component_naming_spaces.truncate(1);
@@ -178,9 +174,6 @@ fn partly_bound(kind: DesignFeatureKind) -> Document {
     document.implicit_roots.insert(root);
     document
 }
-/// A joint that names a component without a naming space takes the definition of
-/// that component's record, or none. It does not take the one component that has
-/// a naming space, and neither does a joint that names no component.
 #[test]
 fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
     let archive = crate::ids::archive_product_definition_id();
@@ -220,9 +213,6 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
         );
     }
 }
-/// A feature that names a component without a naming space takes the definition
-/// of that component's record, or none, and that of the document where the record
-/// is the one of the root component. A sketch collection outranks the scope, and a kind without a settled owner charges the record's definition.
 #[test]
 fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
     let archive = crate::ids::archive_product_definition_id();
@@ -355,7 +345,6 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
     );
     assert!(!losses[0].message.contains("assumed"));
 }
-/// A membership that a roster joins to component definition 40.
 fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
     use crate::records::body_ownership::{roster::OwnerRoster, BodyOwnership};
     let reference = |target: u8| {
@@ -378,7 +367,6 @@ fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
         }),
     }
 }
-/// A design body binding of `body`, which [`roster_owner`] owns.
 fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
@@ -392,7 +380,6 @@ fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
     }))
     .unwrap()
 }
-/// A design body binding at `offset` of `body`, which no component owns.
 fn unadmitted_binding(body: &BodyId, offset: u64) -> crate::records::bodies::DesignBodyBinding {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
@@ -405,7 +392,6 @@ fn unadmitted_binding(body: &BodyId, offset: u64) -> crate::records::bodies::Des
     }))
     .unwrap()
 }
-/// A visibility of `stream` that binds the browser node `node` to `body`.
 fn visibility(
     body: &BodyId,
     stream: &str,
@@ -427,7 +413,6 @@ fn visibility(
     })
     .unwrap()
 }
-/// Set the ordered-reference table of scope 20 to `table`.
 fn tabulate(document: &mut Document, table: Vec<u32>) {
     document
         .scope(20)
@@ -437,16 +422,9 @@ fn tabulate(document: &mut Document, table: Vec<u32>) {
         })
         .unwrap();
 }
-/// A document whose `UnStitch` scope 20 separates face 1001 of face group 329
-/// into the surface body of record 467, and whose source run holds `source`.
-/// A hidden visibility of `stream` binds the browser node `node` to an
-/// unadmitted body, and the history outputs are that body and a body of the
-/// first component.
 fn unstitch(stream: &str, node: u64, source: &[u32]) -> (Document, BodyId, BodyId) {
     unstitched(stream, node, source, vec![329, 1001], &[467])
 }
-/// The document of [`unstitch`] with the ordered-reference table `table` and
-/// the separated bodies `separated`.
 fn unstitched(
     stream: &str,
     node: u64,
@@ -486,8 +464,6 @@ fn unstitched(
     scope.output_bodies = vec![consumed.clone(), owned.clone()];
     (document, owned, consumed)
 }
-/// Assert that feature 20 of `document` keeps both outputs and reports its
-/// owner unresolved.
 fn assert_unresolved(document: &Document, owned: BodyId, consumed: BodyId, case: &str) {
     let (rows, losses) = document.read();
     let row = document.feature(&rows, 20);
@@ -558,7 +534,6 @@ fn an_unstitch_feature_counts_a_source_body_that_stays_in_the_product() {
     assert_eq!(held.feature(&rows, 20).outputs, [consumed, owned]);
     assert_eq!(held.owner(20), Some(0));
 }
-/// Put the feature `record` at `state` of the history, after `before`.
 fn history(document: &mut Document, record: u32, state: i64, before: i64) {
     document
         .scope(record)
@@ -569,12 +544,9 @@ fn history(document: &mut Document, record: u32, state: i64, before: i64) {
         })
         .unwrap();
 }
-/// As [`pair_of`], in `BREP.a.smbh`.
 fn blob_pair(body: Option<&BodyId>, offset: u64) -> crate::records::bodies::DesignBodyBinding {
     pair_of("BREP.a.smbh", body, offset)
 }
-/// A body-map pair of `blob` at `offset`: a current `body`, or a body outside
-/// the current model.
 fn pair_of(
     blob: &str,
     body: Option<&BodyId>,
@@ -594,13 +566,10 @@ fn pair_of(
     }
     json::from_value(pair).unwrap()
 }
-/// The container owner of the history-only pair at an offset.
 #[derive(Clone, Copy)]
 enum PairOwner {
     Container(u64, usize),
 }
-/// The owners of the changed histories of `document`, whose scopes `inactive`
-/// change no active body.
 fn changed(
     document: &Document,
     bound: &[u32],
@@ -708,8 +677,6 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     document.native.design_body_bindings = vec![blob_pair(None, 1000)];
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
 }
-/// The owner that a scope names outranks the owner of the history that the
-/// feature changes, for every kind.
 #[test]
 fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
     for (kind, holder, output) in [
@@ -735,8 +702,6 @@ fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
         assert!(document.read().1.is_empty(), "{kind:?}");
     }
 }
-/// A history state of `id` with no link metadata; the fixture links its
-/// states from newest to oldest.
 fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support::history::State {
     (
         crate::history_records::AsmDeltaState {

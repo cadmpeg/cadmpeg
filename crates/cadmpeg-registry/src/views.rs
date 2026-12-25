@@ -77,9 +77,7 @@ pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
 #[derive(Debug, thiserror::Error)]
 #[error("no format {name} in the dialect registry; known: {known}")]
 pub struct UnknownFormat {
-    /// The word the caller passed.
     name: String,
-    /// The format ids the registry declares.
     known: String,
 }
 

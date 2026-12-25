@@ -15,7 +15,6 @@ const CAM: &[u8] = include_bytes!(concat!(
 
 const NOT_TRANSFERRED: &str = "feature.clone-not-transferred";
 
-/// The stored properties of a clone that a case changes.
 struct Stored<'a> {
     x: &'a str,
     scale: &'a str,
@@ -32,7 +31,6 @@ const MOVED: Stored<'static> = Stored {
     more: "",
 };
 
-/// The model of a clone of `Cut`, and the messages of its clone losses.
 fn decode(stored: &Stored<'_>) -> (CadIr, Vec<String>) {
     let Stored {
         x,
@@ -164,7 +162,6 @@ fn a_clone_that_is_not_its_source_moved_stays_native_with_the_cause() {
     }
 }
 
-/// The process states the clones of a CAM job.
 #[test]
 fn a_clone_with_a_path_resource_is_no_design_feature() {
     let (ir, messages) = decode(&Stored {

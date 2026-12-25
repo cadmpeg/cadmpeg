@@ -109,8 +109,6 @@ fn a_pair_of_no_form_is_a_loss_that_states_the_pair() {
     }
 }
 
-/// A stream whose record 0 holds the settings key and `zero` pairs, followed
-/// by record 4 with the settings key corrupted and Y-up pairs.
 fn corrupted_record_four_stream(zero: ([f64; 3], [f64; 3])) -> Vec<u8> {
     let mut bytes = stream(0, zero, zero);
     let later = bytes.len();
@@ -230,8 +228,6 @@ fn settings_form(
     out
 }
 
-/// `record` with `viewports` in its viewport list and `names` in its
-/// client-type name list. The unit-system reference of `record` is plain.
 fn listed(record: &[u8], viewports: &[[i32; 4]], names: &[&str]) -> Vec<u8> {
     let names_at = settings::ZERO_D;
     let mut out = record[..settings::UNIT_SYSTEM - 4].to_vec();
@@ -269,8 +265,6 @@ fn the_pairs_move_with_the_viewport_and_client_type_lists() {
     }
 }
 
-/// A Y-up record with three plain references and `separator` between the
-/// slots.
 fn plain_form(separator: &[u8]) -> Vec<u8> {
     settings_form(
         Reference::Plain,
@@ -280,7 +274,6 @@ fn plain_form(separator: &[u8]) -> Vec<u8> {
     )
 }
 
-/// A record in the form of type version 0 with a default scene.
 fn first_form_record(first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
     use crate::layout::asset_settings_v0 as form;
     let mut out = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);

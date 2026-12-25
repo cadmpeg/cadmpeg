@@ -154,7 +154,6 @@ fn color_definition_requires_definition_directory_fields() {
         .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"));
 }
 
-/// Asserts that no display loss names the Directory color or line weight.
 #[track_caller]
 fn assert_no_color_or_line_weight_loss(result: &cadmpeg_ir::codec::DecodeResult) {
     assert!(!result.report().losses.iter().any(|loss| {
@@ -616,8 +615,6 @@ fn each_level_of_a_group_is_decided_on_its_own() {
     assert_eq!(unread, [differs(5, 7), differs(7, 5)]);
 }
 
-/// The face name and the messages of the face-name losses of the explicit
-/// vertex-loop shell whose face has the Name properties `names`.
 fn face_name(names: &[&str]) -> (Option<String>, Vec<String>) {
     let result = decode(explicit_vertex_loop_file_with_face_properties(names));
     let [face] = result.ir().geometry.faces.as_slice() else {

@@ -894,12 +894,6 @@ fn conic_irreducible_offset_declines_on_the_axis_where_no_angle_exists() {
     .is_err());
 }
 
-/// Every other carrier keeps the document tolerance, which bounds the blast radius.
-///
-/// A line's parameter is a signed distance and its perpendicular offset is irreducible
-/// too, but a line with no range falls back to its vertices exactly, so nothing is lost
-/// by leaving it alone -- and a NURBS inversion is iterative, where the distance check
-/// is the only guard against converging on the wrong branch.
 #[test]
 fn conic_irreducible_offset_declines_for_every_non_circular_carrier() {
     use cadmpeg_ir::geometry::analytic::{EllipseCurve, LineCurve};

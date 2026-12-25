@@ -552,9 +552,6 @@ mod tests {
         Ok(())
     }
 
-    /// The classification of one region of the two shells 3 and 4, which the
-    /// evidence gives `roles`: the classified region, what stays unresolved,
-    /// and the region and shell identities.
     #[allow(clippy::type_complexity)]
     fn classify_two_shells(
         roles: [Option<ShellRole>; 2],

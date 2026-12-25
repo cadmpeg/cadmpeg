@@ -202,7 +202,6 @@ fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
     lane
 }
 
-/// The classes of hop tags `classes`, by map index.
 fn tag_classes(classes: &[(u16, &str)]) -> HashMap<u16, String> {
     classes
         .iter()

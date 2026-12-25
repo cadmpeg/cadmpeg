@@ -33,12 +33,7 @@ fn text_sphere_stream_with(save_format_version: u32, scale: f64, terminator: &st
 pub(crate) enum BinaryFixtureKind {
     Asm,
     Acis,
-    /// `ACIS BinaryFile` declaring [`UNVERIFIED_SAVE_FORMAT`]: the same records
-    /// under a band no row verifies.
     AcisUnverifiedBand,
-    /// `ACIS BinaryFile` at a save format of the extended entity base
-    /// ([`EXTENDED_SAVE_FORMAT`]): every record stores an integer between its
-    /// id and its pattern reference, and `body` one more before its lump.
     AcisExtendedBase,
 }
 

@@ -137,8 +137,6 @@ pub(super) struct Operands {
 
 const SURFACE_OPERATION: u16 = 5;
 
-/// Largest departure of the travel direction from the profile-plane normal
-/// that still counts as perpendicular to the profile plane.
 const EPS_TRAVEL_NORMAL: f64 = 1e-9;
 const EPS_TRAVEL_CROSSING: f64 = 1e-6;
 const EPS_PLANE_PARALLEL: f64 = 1e-9;
@@ -202,11 +200,6 @@ pub(super) fn work_point_plane(
     }))
 }
 
-/// Whether the travel meets `plane` ahead of the profile plane of `axes`.
-/// `None` where the plane states no side: the travel does not cross it, or
-/// meets it on both sides of the profile plane, or in the profile plane.
-/// Without `profile`, the profile plane origin stands for the profile where the
-/// plane is perpendicular to the travel.
 fn plane_is_ahead(
     travel: UnitVector3,
     axes: &crate::sketch::read::SketchAxes,
@@ -230,17 +223,11 @@ fn plane_is_ahead(
     }
 }
 
-/// The distance along `travel` from the points of the plane of `frame` to
-/// `plane`, where the travel crosses it.
 fn distance_to(plane: &PlaneFrame, frame: &FrameValue, travel: Vector3) -> Option<LinearForm> {
     let plane = (plane.origin.get(), *plane.normal.as_raw());
     LinearForm::along_to_plane(frame, travel, plane, EPS_TRAVEL_CROSSING)
 }
 
-/// The bodies an extrusion acts on, as its result collection names them: a new
-/// body names the body it makes, and a cut, join, or intersection names the
-/// bodies it changes. An empty operand when the collection is absent or holds a
-/// record that is not a surface-body wrapper.
 pub(super) fn target_bodies(
     source: &PmDcFeature,
     collection: Option<usize>,
@@ -390,8 +377,6 @@ pub(super) fn indexed_operands(
         label,
         &direction,
     )?;
-    // A to-plane extent runs towards its plane, whichever side of the profile
-    // plane the plane lies on. The reverse Boolean does not state that side.
     let mut plane_side_assumed = false;
     if extent_value == EXTENT_TO {
         if let Termination::ToPlane(target) = &first.termination {
@@ -503,9 +488,6 @@ pub(crate) fn incomplete_sketches<'a>(
         .collect()
 }
 
-/// The frame of the profile sketch and its curves that are not construction
-/// curves. `None` when the sketch is unplaced or holds a record without a
-/// neutral entity (see [`incomplete_sketches`]), or a curve that is not planar.
 fn profile_curves<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -534,15 +516,6 @@ fn profile_curves<'a>(
     Some((frame, curves))
 }
 
-/// The surface extrusion extents that the format model defines: one side from
-/// the profile plane, a fixed distance, through all, or to a plane face; or
-/// from a start face to an end face, where the travel direction crosses both
-/// planes and the travel line through every profile point meets the start
-/// plane before the end plane by more than [`EPS_FACE_GAP`]. A fixed distance
-/// runs the slot-4 length along the travel from the profile plane; a nonzero
-/// taper angle keeps the record native. Without a range over the profile
-/// curves, parallel planes are ordered at the start plane origin, where their
-/// point-independent gap is exact.
 fn surface_extent<'a>(
     origin: &ExtrudeOrigin,
     extent: &Extent,
@@ -593,8 +566,6 @@ fn surface_extent<'a>(
             {
                 return false;
             }
-            // The planes are met in the order start, end where the distance to
-            // the end plane exceeds the distance to the start plane.
             let least = profile()
                 .and_then(|(frame, curves)| {
                     let gap = distance_to(to, &frame, travel)? - distance_to(from, &frame, travel)?;

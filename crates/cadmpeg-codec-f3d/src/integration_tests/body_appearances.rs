@@ -150,7 +150,6 @@ fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the
     }
 }
 
-/// A token of 25 suffixes has more than 256 code units.
 #[test]
 fn a_body_reads_a_visual_token_of_every_length() {
     for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {
@@ -219,9 +218,6 @@ fn a_body_whose_visual_token_several_appearances_have_takes_one_or_charges_a_los
     }
 }
 
-/// A second record gives the body an appearance beside that of its own record.
-/// The body keeps its own when the token of the second one selects none, and
-/// a loss names the appearance that it does not take.
 #[test]
 fn a_second_appearance_that_several_assets_have_is_not_dropped_silently() {
     const OWN: [f64; 4] = [0.5, 0.5, 0.5, 1.0];

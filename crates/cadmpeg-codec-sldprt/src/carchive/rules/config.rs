@@ -373,8 +373,6 @@ fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> bool {
     v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES)
 }
 
-/// The end of an extended visual-properties block at `at` that stops after
-/// its five `CString` values and four bytes, where the next object follows.
 fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let mut q = at;
     for _ in 0..5 {
@@ -1127,7 +1125,6 @@ pub(crate) fn assembly_timings(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Bytes(bytes))
 }
 
-/// `moPrtExplViewManager_c`, `moExplViewManager_c`: a feature.
 pub(crate) fn explviewmanager(r: &mut Reader<'_>) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     feature(r, &class)
@@ -1225,8 +1222,6 @@ pub(crate) fn dimrefwrapper(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.f64()?))
 }
 
-/// `moRelGlobalVar_c`: a u16, the `moGlobalVarRefWrapper_c` and the
-/// variable's objects.
 pub(crate) fn relglobalvar(r: &mut Reader<'_>) -> Res<V> {
     r.u16()?;
     let wrapper = r.ptr(Some(&["moGlobalVarRefWrapper_c"]))?;
@@ -1236,8 +1231,6 @@ pub(crate) fn relglobalvar(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(wrapper))
 }
 
-/// `moRelSharedParam_c`: the `moParameterRefWrapper_c`, the parameter's
-/// objects, its name and the bytes up to its name token.
 pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
     let wrapper = r.ptr(Some(&["moParameterRefWrapper_c"]))?;
     while !r.eq(r.p, &[0xff, 0xfe, 0xff]) {
@@ -1251,8 +1244,6 @@ pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(wrapper))
 }
 
-/// `moCompGlobalVar_c`: a `moUnitComponent_c` and the bytes up to the
-/// variable's name.
 pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
     let component = r.ptr(Some(&["moUnitComponent_c"]))?;
     let Some(name) = r.find(&[0xff, 0xfe, 0xff], r.p, r.p + GLOBAL_VAR_GAP) else {
@@ -1291,7 +1282,6 @@ pub(crate) fn logs(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moStamp_c`: a u16, a u32, a u32 time and the action's name.
 pub(crate) fn stamp(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u16()?;
     let word = r.u32()?;
@@ -1329,8 +1319,6 @@ pub(crate) fn header(r: &mut Reader<'_>) -> Res<V> {
 
 const ROOT_CLASS_TAG: u16 = 0x8001;
 
-/// `moFormTool_c`: the root object of the stored form-tool part, a u32 and
-/// the `moHeader_c` object.
 pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     if r.u16()? != ROOT_CLASS_TAG {
         return Err(bad("form tool root class tag"));

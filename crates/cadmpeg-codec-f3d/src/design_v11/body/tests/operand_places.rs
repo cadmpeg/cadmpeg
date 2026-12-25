@@ -10,8 +10,6 @@ use crate::records::feature::scope::DesignSweepScope;
 
 const HOLDER: &str = "the component that holds a selection of the feature";
 
-/// The feature `held` in the component `n`, whose occurrence 1 was 10 mm above
-/// the root at the pick and is `z` above it now, with an operand in the root.
 fn of_root_operand(held: DesignParameterScope, z: f64) -> Stated {
     let mut document = Document::new([held])
         .groups([

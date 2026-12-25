@@ -30,16 +30,12 @@ const SYMMETRIC_ANGLE_LIMIT_ROUNDING_TOLERANCE_RAD: f64 = 1.0e-12;
 const DEVIATION_LIMIT_RELEASE: u32 = 4;
 const ABSOLUTE_LIMIT_RELEASE: u32 = 10;
 
-/// A dimension admitted from its kind, nominal, and stated tolerance, with
-/// the native values its annotation keeps.
 struct Admitted {
     dimension: PmiDimension,
     native_options: NativeOptions,
     source_settings: NativeOptions,
 }
 
-/// Admit a dimension, or give the reason that its nominal or its tolerance
-/// disagrees with its kind. Two values that give no tolerance stay native.
 fn admit(
     kind: &DimensionKind,
     nominal: Option<PmiValue>,
@@ -84,9 +80,7 @@ fn admit(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LimitForm {
-    /// The attributes are the lower and upper bounds.
     Absolute,
-    /// The attributes are deviations below and above the nominal.
     Deviation,
 }
 
@@ -599,7 +593,6 @@ fn tolerance(
                 (Some(upper), Some(lower)) => value_for(-lower.abs(), quantity, length_scale)
                     .zip(value_for(upper.abs(), quantity, length_scale))
                     .map(|(lower, upper)| StatedTolerance::Deviations { lower, upper }),
-                // Bounds state their deviations only about a nominal.
                 _ => nominal.and(limits).and_then(|(lower, upper)| {
                     Some(StatedTolerance::Limits {
                         lower: value_for(lower, quantity, length_scale)?,

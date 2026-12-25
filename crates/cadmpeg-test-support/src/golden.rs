@@ -80,11 +80,9 @@ use cadmpeg_ir::compare::values_agree;
 /// One snapshot branch: a subdirectory of `tests/golden` and the function that
 /// produces the text pinned there.
 pub struct Branch {
-    /// Named snapshot subdirectory, or the golden root.
     kind: Option<&'static str>,
     /// Serializes one fixture's bytes as the snapshot text.
     pub snapshot: fn(&[u8]) -> String,
-    /// Whether the golden text must match byte for byte on every platform.
     exact: bool,
 }
 
@@ -846,8 +844,6 @@ mod tests {
         Harness::new(".", "bin", "regenerate").check_determinism_inputs(&one_input(), &[]);
     }
 
-    /// Checks the `decode` golden of [`one_input`] in `tree` against
-    /// `snapshot`, after it writes the golden where `regenerate`.
     fn check_one_input(tree: &TempTree, snapshot: fn(&[u8]) -> String, regenerate: bool) {
         Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
             &one_input(),

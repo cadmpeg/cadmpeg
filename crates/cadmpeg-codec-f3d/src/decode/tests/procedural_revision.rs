@@ -95,8 +95,6 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // The record stores V, then U: V wraps over [0, 1], and the reversed pair
-    // [1, 0] is the empty interval of the open U direction.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         t_long(surface, 1);
         t_dbl(surface, 0.0);
@@ -1217,8 +1215,6 @@ fn decode_resolves_revision_extrusion_implicit_directrix_reference() {
         .any(|loss| { loss.code == F3dLossCode::SurfaceShapeNotDecoded.kind() }));
 }
 
-/// A revision-gated `off_spl_sur` over an inline uncached helix surface, at
-/// distance `0.02` cm.
 fn offset_over_helix_smbh(name: &str, reversed: bool, first_flag: bool) -> Vec<u8> {
     offset_over_helix_with_tail_smbh(name, reversed, first_flag, push_revision_surface_tail)
 }
@@ -1265,7 +1261,6 @@ fn offset_over_helix_with_tail_smbh(
     })
 }
 
-/// The offset distance and the helix its support surface states.
 fn offset_over_helix(
     ir: &cadmpeg_ir::CadIr,
 ) -> (f64, cadmpeg_ir::geometry::helix::HelixSurfaceConstruction) {
@@ -1312,8 +1307,6 @@ fn offset_over_helix(
     (offset.1.distance().get(), **construction)
 }
 
-/// The difference within which a decoded offset distance equals the stored one
-/// after the length-unit scale.
 const EPS_SAME_DISTANCE: f64 = 1e-12;
 
 #[test]
@@ -1437,11 +1430,8 @@ fn revision_offset_refuses_a_helix_support_of_unstated_orientation() {
     }
 }
 
-/// Fit tolerance of the solved offset surface, in ASM length units.
 const OFFSET_FIT_TOLERANCE: f64 = 0.002;
-/// Profile interval of the solved offset surface.
 const OFFSET_U: [f64; 2] = [-0.5, 0.5];
-/// Path-angle interval of the solved offset surface.
 const OFFSET_T: [f64; 2] = [0.5, 0.7];
 
 /// The point, in ASM length units, of the offset surface
@@ -1466,8 +1456,6 @@ fn expected_offset_point(u: f64, t: f64) -> [f64; 3] {
     std::array::from_fn(|axis| point[axis] + 0.02 * normal[axis] / length)
 }
 
-/// The Bezier controls of the cubic through `values` at the parameters `0`,
-/// `1/3`, `2/3`, and `1`.
 fn cubic_controls([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     [
         a,
@@ -1477,13 +1465,10 @@ fn cubic_controls([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     ]
 }
 
-/// A bicubic surface block that interpolates [`expected_offset_point`] over
-/// [`OFFSET_U`] and [`OFFSET_T`].
 fn solved_offset_block() -> Vec<u8> {
     let at = |[start, end]: [f64; 2], step: usize| {
         start + (end - start) * f64_from_index(step).expect("small step") / 3.0
     };
-    // Controls along `u` for each sampled `t`, then along `t`.
     let along_u: [[[f64; 4]; 3]; 4] = std::array::from_fn(|j| {
         std::array::from_fn(|axis| {
             cubic_controls(std::array::from_fn(|i| {
@@ -1508,7 +1493,6 @@ fn solved_offset_block() -> Vec<u8> {
         t_dbl(&mut block, knot);
         t_long(&mut block, 3);
     }
-    // The block stores the `t` index outside the `u` index.
     for j in 0..4 {
         for u_controls in &poles {
             for axis in u_controls {
@@ -1562,7 +1546,6 @@ fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
         validation.findings
     );
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
-    // Millimeters.
     let fit_tolerance = OFFSET_FIT_TOLERANCE * 10.0;
     for u in [-0.5, -0.2, 0.1, 0.5] {
         for t in [0.5, 0.55, 0.64, 0.7] {

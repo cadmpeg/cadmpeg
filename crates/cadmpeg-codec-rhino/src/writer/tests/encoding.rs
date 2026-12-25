@@ -54,8 +54,6 @@ fn name_with_null_character_is_written_up_to_it_and_named() {
     );
 }
 
-/// Sets `field` on the first record of the decoded `rhino` arena `arena` and
-/// returns the identity of that record.
 fn set_first_record_field(
     decoded: &mut cadmpeg_test_support::EditableDecodeResult,
     arena: &str,

@@ -1,6 +1,5 @@
 use super::ExactProfiles;
 
-/// A face reference that starts at `start` and whose first hop has the producer `fid`.
 fn reference(start: usize, fid: u32) -> crate::carchive::reader::WalkedFaceReference {
     crate::carchive::reader::WalkedFaceReference {
         start,

@@ -11,7 +11,6 @@ const ROLE: &str = "MONIKER/BODY_ID_ATTRIB";
 const DESIGN: &str = "SE 7.0.0.1 Type86";
 const CONSTRUCTION: &str = "SE 7.0.0.1 Type96";
 
-/// A part of `function` whose predecessor slot names `previous`.
 fn chained(function: &str, previous: u32) -> Vec<u8> {
     let mut body = part_body(function);
     body.extend_from_slice(&[0; 40]);
@@ -105,8 +104,6 @@ fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
 
 const SMART: &[u8] = b"JMSmartPatternFunction\0";
 
-/// A document with a listed multi-hole `JMUserDefinedPatternFunction` group
-/// whose `JMHoleFunction` parts follow `previous`.
 fn hole_group_doc(previous: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
@@ -372,8 +369,6 @@ fn an_unowned_part_beside_a_smart_pattern_is_still_charged_unlisted() {
     assert!(!found[0].contains("PROCEDURE"));
 }
 
-/// A document with a solver navigator of `sections`, the owner of the
-/// synchronous section having `bodies` body entries.
 fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
     let functions = [
         (10, "JMCutoutFunction"),

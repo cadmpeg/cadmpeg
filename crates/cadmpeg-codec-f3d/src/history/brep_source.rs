@@ -13,7 +13,6 @@ use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::ids::{document_prefix, encoded_identity_key_component_matches, SCHEME_PREFIX};
 use crate::records::feature::scope_layout::sole;
 
-/// The blob name behind `BREP.` in the id of a history or of its state.
 pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
     state_id
         .rsplit_once("/BREP.")
@@ -23,7 +22,6 @@ pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
         .map(|(source, _)| source)
 }
 
-/// The blob name behind `BREP.` in the id of a B-rep entity that carries one.
 pub(crate) fn entity_brep_source(id: &str) -> Option<&str> {
     id.strip_prefix(SCHEME_PREFIX)?
         .strip_prefix(document_prefix(id))?
@@ -32,27 +30,21 @@ pub(crate) fn entity_brep_source(id: &str) -> Option<&str> {
         .map(|(source, _)| source)
 }
 
-/// Whether the history `id` is that of the blob `blob`, a file name.
 pub(crate) fn is_history_of_blob(id: &str, blob: &str) -> bool {
     historical_brep_source(id)
         .zip(brep_identity_namespace(blob))
         .is_some_and(|(source, name)| encoded_identity_key_component_matches(source, name))
 }
 
-/// Whether the id of an entity carries `source`, the blob name of a history
-/// or of a body binding.
 pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
     entity_brep_source(id)
         .is_some_and(|name| name == source || encoded_identity_key_component_matches(source, name))
 }
 
-/// Whether a face of the current model can lie in the blob `source`: a face
-/// whose id carries no blob can lie in each.
 pub(crate) fn active_brep_face_matches_source(face: &FaceId, source: &str) -> bool {
     face.as_str().starts_with("f3d:brep:entity#") || entity_in_brep_source(face.as_str(), source)
 }
 
-/// The only history of `histories` whose blob name `holds` accepts.
 pub(super) fn sole_history<'a>(
     histories: impl IntoIterator<Item = &'a AsmHistory>,
     holds: impl Fn(&str) -> bool,
@@ -64,7 +56,6 @@ pub(super) fn sole_history<'a>(
     )
 }
 
-/// The position of the only history from the blob that holds each of `bodies`.
 pub(super) fn output_history<'b>(
     bodies: impl IntoIterator<Item = &'b BodyId>,
     histories: &[AsmHistory],
@@ -80,10 +71,6 @@ pub(super) fn output_history<'b>(
     )
 }
 
-/// The state pair of the only history from the blob that holds each of
-/// `bodies`, the bodies that a feature's records state as its results.
-/// Components of one design share state numbers, and each component's bodies
-/// live in their own blob.
 pub(super) fn output_state_pair<'a>(
     bodies: &[BodyId],
     (state_id, previous_state_id): (i64, i64),
@@ -104,8 +91,6 @@ fn is_history_of(history: &AsmHistory, name: &str) -> bool {
         .is_some_and(|source| encoded_identity_key_component_matches(source, name))
 }
 
-/// The blob name that holds each of `bodies`. A body whose id carries none
-/// lies in the primary blob.
 fn output_source<'b>(
     bodies: impl IntoIterator<Item = &'b BodyId>,
     primary_brep: Option<&'b str>,

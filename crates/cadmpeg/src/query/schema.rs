@@ -21,44 +21,32 @@ use crate::application::refusal::ApplicationError;
 
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
-    /// Schema source; omit to list the neutral arenas.
     #[command(subcommand)]
     target: Option<SchemaTarget>,
-    /// Write the JSON command report to standard output.
     #[arg(long, global = true)]
     json: bool,
-    /// Print the compiled JSON Schema document, with no report envelope.
     #[arg(long, global = true, conflicts_with = "json")]
     raw: bool,
 }
 
 #[derive(Debug, Subcommand)]
 enum SchemaTarget {
-    /// Describe compiled IR types.
     Types {
-        /// Neutral arena (`<home>.<arena>` or a bare `<arena>`); omit to list
-        /// every neutral arena.
         arena: Option<String>,
     },
-    /// Infer arena fields from a CADIR document or a native CAD file.
     #[command(group(
         clap::ArgGroup::new("arena_input")
             .args(["arena", "arena_flag"])
             .required(false)
     ))]
     File {
-        /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
         file: std::path::PathBuf,
-        /// Arena to describe.
         arena: Option<String>,
-        /// Arena to describe (same spelling as the positional ARENA argument).
         #[arg(long = "arena", value_name = "ARENA")]
         arena_flag: Option<String>,
-        /// Native decode selection.
         #[command(flatten)]
         decode: super::load::QueryDecodeArgs,
     },
-    /// Describe the decode sidecar type.
     Sidecar,
 }
 
@@ -175,8 +163,6 @@ fn undefined_arena(requested: &str, known: &[String]) -> String {
     )
 }
 
-/// A home's arena schemas and the arenas its schema requires. A home with no
-/// arenas has an object schema without `properties`.
 type HomeArenas<'a> = (&'a Map<String, Value>, std::collections::BTreeSet<&'a str>);
 
 fn arena_properties(schema: &Map<String, Value>) -> HomeArenas<'_> {

@@ -173,8 +173,6 @@ fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option
     Some(if similarity.mirrored { -1.0 } else { 1.0 })
 }
 
-/// The revolution axis `(origin, direction)` under a similarity placement of
-/// the given orientation, or why the placement states none.
 fn placed_revolution_axis(
     transform: cadmpeg_ir::transform::Transform,
     (origin, direction): (FinitePoint3, UnitVector3),
@@ -979,7 +977,6 @@ fn revolution_turn([start, end]: [f64; 2]) -> Option<RationalArc> {
     turn_arc([start, end.min(start + std::f64::consts::TAU)])
 }
 
-/// The middle of a surface bounded on both axes, and the origin of any other.
 fn offset_indicator_parameters(bounds: Option<[Option<f64>; 4]>) -> [f64; 2] {
     match bounds {
         Some([Some(u0), Some(u1), Some(v0), Some(v1)]) => [u0.midpoint(u1), v0.midpoint(v1)],
