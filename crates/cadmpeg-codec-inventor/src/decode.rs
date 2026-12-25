@@ -952,63 +952,12 @@ fn decode_container<'a>(
         None
     };
     if let (DocumentKind::Part, Some(projected)) = (&document_kind, projected.as_mut()) {
-        let mut named = projected
-            .nodes
-            .iter()
-            .map(|node| node.id.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        for sketch in projected
-            .sketches
-            .reads
-            .sketches
-            .iter()
-            .chain(&projected.sketches.reads.partial_sketches)
-        {
-            if !named.insert(sketch.owner.clone()) {
-                continue;
-            }
-            let Some(record) = &sketch.native_ref else {
-                continue;
-            };
-            ctx.charge_entities(1, "project Inventor history feature")?;
-            projected.nodes.push(crate::feature::node::Node {
-                id: sketch.owner.clone(),
-                record: record.clone(),
-                ordinal: 0,
-                name: sketch.name.clone(),
-                suppressed: None,
-                placed: false,
-                below_end: false,
-                flat_pattern: false,
-                holder: crate::feature::history::WorkGeometryHolder::User,
-                inputs: Vec::new(),
-                shown: None,
-                kind: crate::feature::node::NodeKind::Sketch,
-            });
-        }
-        for record in &spatial_inventory.records {
-            let Ok(owner) = crate::feature::history_feature_id(&record.identity) else {
-                continue;
-            };
-            if !named.insert(owner.clone()) {
-                continue;
-            }
-            ctx.charge_entities(1, "project Inventor history feature")?;
-            projected.nodes.push(crate::feature::node::Node {
-                id: owner,
-                record: record.id(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                placed: false,
-                below_end: false,
-                flat_pattern: false,
-                holder: crate::feature::history::WorkGeometryHolder::User,
-                inputs: Vec::new(),
-                shown: None,
-                kind: crate::feature::node::NodeKind::Sketch,
-            });
-        }
+        crate::feature::node::state_unlisted_sketches(
+            ctx,
+            &mut projected.nodes,
+            &projected.sketches.reads,
+            &spatial_inventory.records,
+        )?;
     }
     let mut unresolved = projected
         .as_mut()

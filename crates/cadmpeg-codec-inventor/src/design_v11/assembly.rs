@@ -73,7 +73,7 @@ pub(crate) fn stateless_history(
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<bool, CodecError> {
-    use crate::feature::node::{Node, NodeKind, Nodes};
+    use crate::feature::node::{NodeKind, Nodes};
     if reads.nodes.nodes.iter().any(|node| {
         !matches!(
             node.kind,
@@ -88,37 +88,8 @@ pub(crate) fn stateless_history(
         return Ok(false);
     }
     let mut nodes = reads.nodes.nodes.to_vec();
-    let mut named = nodes
-        .iter()
-        .map(|node| node.id.clone())
-        .collect::<BTreeSet<_>>();
-    for sketch in reads
-        .sketches
-        .sketches
-        .iter()
-        .chain(&reads.sketches.partial_sketches)
-    {
-        if !named.insert(sketch.owner.clone()) {
-            continue;
-        }
-        let Some(record) = &sketch.native_ref else {
-            return Ok(false);
-        };
-        nodes.push(Node {
-            id: sketch.owner.clone(),
-            record: record.clone(),
-            ordinal: 0,
-            name: sketch.name.clone(),
-            suppressed: None,
-            placed: false,
-            below_end: false,
-            flat_pattern: false,
-            holder: crate::feature::history::WorkGeometryHolder::User,
-            inputs: Vec::new(),
-            shown: None,
-            kind: NodeKind::Sketch,
-        });
-    }
+    crate::feature::node::state_unlisted_sketches(ctx, &mut nodes, reads.sketches, &[])?;
+    let named = nodes.iter().map(|node| &node.id).collect::<BTreeSet<_>>();
     if nodes.is_empty()
         || reads.parameters.iter().any(|parameter| {
             parameter
@@ -148,11 +119,6 @@ pub(crate) fn stateless_history(
     }) {
         return Ok(false);
     }
-    let added_nodes = nodes.len() - reads.nodes.nodes.len();
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(added_nodes),
-        "project Inventor assembly sketch features",
-    )?;
     let scope = match existing {
         Some(index) => ir.design.scopes.remove(index),
         None => scope_for(ir, &BTreeSet::new(), true)?
