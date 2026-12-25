@@ -423,7 +423,8 @@ impl DesignHoleConstruction {
         let [(point, frame)] = entries.as_slice() else {
             return None;
         };
-        (location.plane.is_some() && std::ptr::eq(*point, &location.position)).then_some(*frame)
+        (location.plane.is_some() && std::ptr::eq(*point, std::ptr::from_ref(&location.position)))
+            .then_some(*frame)
     }
 
     /// The stored point of each placed Hole, with its frame.
