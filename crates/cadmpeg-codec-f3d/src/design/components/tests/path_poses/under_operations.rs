@@ -33,7 +33,8 @@ fn moved() -> [[f64; 4]; 4] {
 }
 
 fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
+    DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
+        .unwrap()
 }
 
 fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {

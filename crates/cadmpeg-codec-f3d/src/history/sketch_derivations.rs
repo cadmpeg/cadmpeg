@@ -2551,7 +2551,8 @@ mod tests {
                     } else {
                         DesignFeatureKind::Sketch
                     };
-                    let mut scope = DesignParameterScope::empty(&scope_id(record), kind, record);
+                    let mut scope =
+                        DesignParameterScope::try_empty(&scope_id(record), kind, record).unwrap();
                     if let Some(state) = state {
                         scope
                             .try_edit(|draft| {

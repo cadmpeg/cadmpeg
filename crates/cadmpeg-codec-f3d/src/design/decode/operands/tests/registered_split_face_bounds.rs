@@ -88,11 +88,12 @@ fn decode_with_scanned_header(
     role: Option<DesignOperandRole>,
     scanned_header_offset: u64,
 ) -> (Vec<DesignFaceOperand>, Vec<LossNote>) {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::SplitFace,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(if role.is_some() {
