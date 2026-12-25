@@ -3984,9 +3984,11 @@ The group also uses a 144-byte counted frame with one bounded-face member. Recip
 
 The Design type table registers each auxiliary identity as an entity of Fusion type `549FBB80-B890-473E-A5C0-415D3D9BF4E6`, version `4`. The 72-byte component-context record in `f3d.md` §3.1, "Records the timeline context names," has this type and version.
 
+For a termination group, `f3d.md` §3.1 "**Extrude targets in another component.**" gives the components that the two auxiliary records name, their placements, and the history and state of the recipe.
+
 The bounded-face programs of these groups have 13, 23, and 12 nodes. The first two programs each have five one-clause nodes. The third program has twelve two-clause nodes. DR-335 covers the one-clause binding.
 
-**Need.** The join from the auxiliary Design records to the source component and its selected ASM state. Designs with two components, A placed once in B. B's first `Extrude` starts from a planar face of a body in A and extends a sketch profile 5 mm. Save one design per selected face of A: the top face, a side face, and a face that a later feature of A changes. Save a further design where A is placed twice and the face of one occurrence is selected. Each save needs the start group frame, its auxiliary records, the ASM histories of both components, and the occurrence transforms of A in B.
+**Need.** Evidence that a start group uses the reading of a termination group. Designs with two components, A placed once in B. B's first `Extrude` starts from a planar face of a body in A and extends a sketch profile 5 mm. Save one design per selected face of A: the top face, a side face, and a face that a later feature of A changes. Save a further design where A is placed twice and the face of one occurrence is selected. Each save needs the start group frame, its auxiliary records, the ASM histories of both components, and the occurrence transforms of A in B.
 
 **Conflict.** `f3d.md` §3.1 names the sole member of a 143-byte direct construction-group frame a persistent entity-selection operand. In this group it is a bounded-face recipe operand, and the decoder reads it as a face operand.
 
@@ -4232,9 +4234,9 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-335. Extrude bounded-face programs across boundary changes
 
-**Question.** Which face does a bounded-face recipe of an earlier boundary select when several preceding faces carry the names of its own face, or when no face of the history of its feature carries them?
+**Question.** Which face does a bounded-face recipe of an earlier boundary select when several preceding faces carry the names of its own face, or when no face of the history that the recipe names carries them?
 
-**Known.** `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the reading of a recipe that covers an earlier boundary, by the names of prefix operand zero, for `Extrude` profile, start, and termination members and for `DeleteFace` members. The decoder assumes that a face keeps these names across a boundary change, and that the named face which agrees with more nodes and complete names than each other named face is the selected face. Where the nodes of an `Extrude` start or termination recipe bind the complete boundary of a different face, the decoder selects the named face when the stored states support it alone, and else the bound face. `feature.extrude-face-recipe-bound-face-assumed` reports a bound face that the states do not support alone. For the profile of a Join or a Cut that starts at the profile plane it assumes that, of the pieces of a split face, the one piece that the transition deletes is the selected face when the transition keeps the piece that agrees with more nodes. For every other `Extrude`, the transition does not show the piece. Two named faces can bind the same nodes, or one can bind a node that the other does not while the other repeats a name in full. Every prefix operand of a recipe can have an empty face lane in the history of its feature while the face tags of another history of the document carry the names of these operands. The selected face is then a face of a body of another component.
+**Known.** `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the reading of a recipe that covers an earlier boundary, by the names of prefix operand zero, for `Extrude` profile, start, and termination members and for `DeleteFace` members. The decoder assumes that a face keeps these names across a boundary change, and that the named face which agrees with more nodes and complete names than each other named face is the selected face. Where the nodes of an `Extrude` start or termination recipe bind the complete boundary of a different face, the decoder selects the named face when the stored states support it alone, and else the bound face. `feature.extrude-face-recipe-bound-face-assumed` reports a bound face that the states do not support alone. For the profile of a Join or a Cut that starts at the profile plane it assumes that, of the pieces of a split face, the one piece that the transition deletes is the selected face when the transition keeps the piece that agrees with more nodes. For every other `Extrude`, the transition does not show the piece. Two named faces can bind the same nodes, or one can bind a node that the other does not while the other repeats a name in full. The target of an `Extrude` can be a face of another component ("**Extrude targets in another component.**"). The decoder reads its recipe in the state of the history of that component before the `Extrude`. It assumes the named face where no stored cap agrees with it. A target stays native where the BREP stream or the state of its component does not read, or where no face of that state carries the names.
 
 A two-sided termination stores two bounded-face recipes with the same Design reference. One program has five nodes, of which four have a parsed two-clause structure. The other has four parsed two-clause nodes; its first prefix operand names a face slot whose preceding loop has eight edges. Its aggregate candidate lane contains four side faces. A further termination program has eight parsed nodes and two empty prefix-face lanes. Two further programs have five nodes each, including a node with one side clause, which binds a closed boundary edge (`f3d.md` §3.1). Their remaining candidates include several preceding faces.
 
@@ -4255,13 +4257,25 @@ The 13-node member has one empty prefix-face lane. The 62-node member has 63 pre
 
 The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
 
-**Need.** An `Extrude` that starts at one of two faces with the same names, saved before and after an earlier item changes the boundary of each face, with the names of operand zero and the tags of both faces. For a face of another component, the state of the history of that component in which the recipe resolves. The binding of empty prefix-face lanes (DR-170).
+**Need.** An `Extrude` that starts at one of two faces with the same names, saved before and after an earlier item changes the boundary of each face, with the names of operand zero and the tags of both faces. An `Extrude` to a face of another component that a later item of that component changes, saved before and after a new pick of the face. The binding of empty prefix-face lanes (DR-170).
 
 **Conflict.** None.
 
 **Note.** A selection by the names of operand zero reports `feature.face-recipe-own-name-assumed`. The other start and termination groups retain their native identities when the candidate, support, complete-loop, and plane proofs remain unresolved.
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
+
+### DR-4687. Placements in the locators of an Extrude target
+
+**Question.** In which frame does a locator of an `Extrude` termination group place a component below another occurrence?
+
+**Known.** `f3d.md` §3.1 "**Extrude targets in another component.**" gives the locators. The decoder reads each matrix as the placement of the component in the root component when the target was picked, whatever the depth of the path. Where a stored end cap lies in the plane of the target that these placements give, they hold for the state of the `Extrude`. A target without such a cap reports `feature.face-recipe-own-name-assumed`. Placements that differ from the present ones stay a native option under `feature.design-operand-omitted`.
+
+**Need.** An `Extrude` in one component to a face of another component whose parent occurrence stands away from identity.
+
+**Conflict.** None.
+
+**Note.** None.
 
 ### DR-359. Region selections with curve identities absent from their Sketch
 

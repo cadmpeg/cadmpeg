@@ -4715,6 +4715,30 @@ sha256 = "e7abb796c4e2b1d34233707042b144d20759b9a24c0ae8418cdb5f2831dbc550"
 notes = "CC0 Fusion API save. Two Sketch texts 'AB' and 'CD' in Arial, 10 mm high, left and top aligned in 40 x 14 mm frames, and a 3 mm New Body Extrude of 'CD' alone."
 
 [[file]]
+filename = "f3d/extrude_sketch_redefined.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "d339550ebb4c60160aeea480ae30d95b15f2c77656cf2a9821b98a42be519408"
+notes = "CC0 Fusion API save. A radius 5 mm circle on the XY plane, extruded 10 mm as a new body, then the Sketch redefined onto a construction plane with normal -Z. The body spans z -10 to z 0, 785.398163 mm³."
+
+[[file]]
+filename = "f3d/extrude_to_moved_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "1a94d851625408cfa8d3e94b441407a09366594d1c52552966ee013f087ad6f6"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box and stands 7 mm above the root by a captured position. In component B, an Extrude of a 20 x 15 mm rectangle on XY ends at the bottom face of the box, 2100 mm³ from z 0 to z 7. A later Hole cuts the box."
+
+[[file]]
 filename = "f3d/extrude_two_sided_signs.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

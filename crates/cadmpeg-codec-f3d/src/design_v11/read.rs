@@ -33,6 +33,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -56,6 +57,7 @@ use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
+use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{
@@ -288,6 +290,18 @@ pub(super) struct Read<'a> {
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     /// The document tolerances of the design.
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
+}
+
+/// How a feature reaches the component of its limit face.
+pub(super) struct LimitReach {
+    /// `None` where the face lies in the occurrence of the feature, or in its
+    /// component where the stored component of the Extrude is another.
+    pub(super) context: Option<PickContext>,
+    /// The current placement of the component in the one that the Extrude
+    /// works in, in millimetres, where it is finite.
+    pub(super) placement: Option<Transform>,
+    /// Whether the stored component of the Extrude is the one that it states.
+    pub(super) own_confirmed: bool,
 }
 
 /// The definitions that a design scope belongs to.
@@ -1624,6 +1638,71 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// The face of another component that ends the side of the Extrude `scope`
+    /// that `group` limits.
+    pub(super) fn limit_face(
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<&'a DesignExtrudeLimitFace> {
+        scope
+            .extrude_limit_faces()
+            .iter()
+            .find(|limit| limit.group_record_index == group.record_index)
+    }
+
+    /// How an Extrude of `component`, or of the definition of the scope,
+    /// reaches the component of `limit`. `None` where a stored key names no
+    /// single occurrence.
+    pub(super) fn limit_reach(
+        &self,
+        limit: &DesignExtrudeLimitFace,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let own = places.named(&limit.own.keys, definition)?;
+        let target = places.named(&limit.target.keys, definition)?;
+        let placement = own
+            .placement
+            .zip(target.placement)
+            .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok());
+        let home = component.unwrap_or(definition);
+        let own_confirmed = own.definition == home;
+        let same_place = !own_confirmed || own.path == target.path;
+        let context = if target.definition == home && same_place {
+            None
+        } else {
+            let own = if own_confirmed {
+                Some(own.path)
+            } else if home == definition {
+                Some(OccurrencePath(Vec::new()))
+            } else {
+                places.placement(home, definition).ok().flatten()
+            };
+            let below = own
+                .as_ref()
+                .and_then(|own| target.path.0.strip_prefix(own.0.as_slice()))
+                .map(<[_]>::to_vec);
+            Some(match below {
+                Some(below) => PickContext::Occurrence(OccurrencePath(below)),
+                None => PickContext::InContext {
+                    assembly: DefinitionRef {
+                        definition: definition.clone(),
+                        configuration: None,
+                    },
+                    own,
+                    target: (!target.path.0.is_empty()).then_some(target.path),
+                },
+            })
+        };
+        Some(LimitReach {
+            context,
+            placement,
+            own_confirmed,
+        })
+    }
+
     /// The picks of the tools of the Combine `scope`, a feature of
     /// `component`, or of the definition of the scope.
     pub(super) fn combine_tools(
@@ -2540,12 +2619,23 @@ impl<'a> Read<'a> {
     }
 
     /// The plane of the one plane face that `group` selects in the state before
-    /// the feature, whose normal points out of the body.
+    /// the feature, whose normal points out of the body. A limit face of another
+    /// component is moved into the component of the Extrude.
     pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Option<PlaneValue> {
+        if let Some(limit) = Self::limit_face(scope, group) {
+            self.limit_reach(limit, None)?;
+            let placement = limit.target.placement_in(&limit.own)?;
+            let plane = plane_outward(&limit.face)?;
+            return Some(PlaneValue {
+                origin: placement.apply_point(plane.origin.get())?,
+                normal: placement.apply_unit_normal(plane.normal)?,
+                x_axis: placement.apply_unit_normal(plane.x_axis)?,
+            });
+        }
         let [member] = group.members() else {
             return None;
         };
@@ -2553,20 +2643,7 @@ impl<'a> Read<'a> {
             return None;
         };
         let state = scope.previous_history_state_id()?;
-        let face = Self::input(scope, state, DesignGroupEntity::Face, slot)?;
-        let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
-            return None;
-        };
-        let normal = *plane.frame().axis();
-        Some(PlaneValue {
-            origin: plane.origin(),
-            normal: if face.reversed {
-                normal.negated()
-            } else {
-                normal
-            },
-            x_axis: *plane.frame().reference(),
-        })
+        plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -3063,6 +3140,23 @@ impl<'a> Read<'a> {
             });
         selections::selection(picks).ok()
     }
+}
+
+/// The plane of a face with a plane surface, whose normal points out of the body.
+fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
+    let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
+        return None;
+    };
+    let normal = *plane.frame().axis();
+    Some(PlaneValue {
+        origin: plane.origin(),
+        normal: if face.reversed {
+            normal.negated()
+        } else {
+            normal
+        },
+        x_axis: *plane.frame().reference(),
+    })
 }
 
 /// A pick of `target`, named by the index of its operand record.

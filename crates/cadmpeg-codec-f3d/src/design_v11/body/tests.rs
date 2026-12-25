@@ -208,6 +208,8 @@ pub(in crate::design_v11) struct Document {
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
+    /// The component of the first feature.
+    pub(in crate::design_v11) component: Option<ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -241,6 +243,7 @@ impl Document {
             body_tails: Vec::new(),
             definitions: Vec::new(),
             occurrences: Vec::new(),
+            component: None,
         }
     }
 
@@ -430,7 +433,7 @@ impl Document {
                 fuzzy_tolerance: None,
             },
             placement: None,
-            component: None,
+            component: self.component.clone(),
             driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(
                 self.records.design_parameter_scopes[0].id.clone(),
