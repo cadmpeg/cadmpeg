@@ -9303,6 +9303,4 @@ fn surface_jet<'ctx, 'arena: 'ctx>(
 mod numerical_range_tests;
 
 #[cfg(test)]
-mod old_offset;
-#[cfg(test)]
 mod rolling_ball_pinch_tests;
