@@ -3660,7 +3660,9 @@ container member, or a member, owner, sketch or parameter that a record names an
 does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
-`fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
+`fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
+of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
 `fcstd/writer.record-omitted`; unrepresented arenas are reported through the export
