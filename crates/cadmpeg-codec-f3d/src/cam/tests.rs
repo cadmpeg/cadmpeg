@@ -227,6 +227,59 @@ fn has_loss(losses: &[LossNote], code: F3dLossCode) -> bool {
 }
 
 #[test]
+fn cam_notes_name_the_document_and_the_element() {
+    let text = r#"<document><object id="job" strategy="setup"><Parameters><Parameter value="v"/></Parameters></object><tool id="t"/><tool id="t"/><object parent="job" strategy="custom" toolId="absent" valid="bad"/><object parent="none" strategy="face"><Parameters><Parameter name="tool_number" value="9"/></Parameters></object></document>"#;
+    let (_, losses) = parse_text(text);
+    let at = |element: &str, from: usize| from + text[from..].find(element).unwrap();
+    let setup = at("<object", 0);
+    let second_tool = at("<tool", at("<tool", 0) + 1);
+    let operation = at("<object", second_tool);
+    let orphan = at("<object", operation + 1);
+    for (code, element, start, part) in [
+        (F3dLossCode::CamSetupUnreadable, "object", setup, "unnamed"),
+        (
+            F3dLossCode::CamToolReferenceLastAssumed,
+            "tool",
+            second_tool,
+            "last tool",
+        ),
+        (
+            F3dLossCode::CamRecordFormUnread,
+            "object",
+            operation,
+            "\"custom\"",
+        ),
+        (
+            F3dLossCode::CamOperationUnreadable,
+            "object",
+            operation,
+            "validity flag",
+        ),
+        (
+            F3dLossCode::CamToolUnreadable,
+            "object",
+            operation,
+            "tool id",
+        ),
+        (F3dLossCode::CamSetupAssumed, "object", orphan, "setup"),
+        (
+            F3dLossCode::CamToolUnreadable,
+            "object",
+            orphan,
+            "tool number 9",
+        ),
+    ] {
+        let place = format!("CAM document synthetic, <{element}> at offset {start}: ");
+        assert!(
+            losses.iter().any(|loss| loss.code == code.kind()
+                && loss.message.starts_with(&place)
+                && loss.message.contains(part)),
+            "{place}{part}: {losses:?}"
+        );
+    }
+}
+
+#[test]
 fn cam_toolpath_of_an_operation_object_is_not_an_operation() {
     let (target, losses) = parse_text(
         r#"<document><object id="job" strategy="setup"/><object id="o" parent="job" strategy="face"><toolpath valid="true"/></object></document>"#,
