@@ -198,7 +198,7 @@ impl SplineAxis {
         let mut multiplicities = lane.knots.iter().map(|_| interior).collect::<Vec<_>>();
         *multiplicities.first_mut()? = degree.checked_add(1)?;
         *multiplicities.last_mut()? = degree + 1;
-        let inferred = lane.knots.len() > 2 && !matches!(degree, 1..=3 | 5);
+        let inferred = lane.knots.len() > 2 && (degree == 4 || degree > 5);
         Some(Self {
             inferred_degree: inferred.then_some(degree),
             ..Self::new(degree, lane, &multiplicities)?
