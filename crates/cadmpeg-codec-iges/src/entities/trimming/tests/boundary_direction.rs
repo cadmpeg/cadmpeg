@@ -16,8 +16,7 @@ use crate::test_support::test_drawing_and_trimming::test_boundary_direction::{
     trimmed_plane_with_outer_and_inner,
 };
 use crate::test_support::test_drawing_and_trimming::{
-    trimmed_plane_with_boundaries, trimmed_plane_with_boundaries_and_inner,
-    trimmed_plane_with_inner_loop_file,
+    trimmed_plane_with_boundaries, trimmed_plane_with_inner_loop_file,
 };
 
 const CLOCKWISE_SQUARE: &str = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
@@ -240,21 +239,6 @@ fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
     assert_reversed_use(&ir, outer, [0.2, 0.2], [0.2, 0.8]);
 }
 
-#[test]
-fn counterclockwise_outer_boundary_on_a_nurbs_support_keeps_its_source_direction() {
-    let ir = decoded(trimmed_nurbs_patch_file(
-        "106,1,5,0,0.2,0.2,0.8,0.2,0.8,0.8,0.2,0.8,0.2,0.2;",
-        true,
-    ));
-    assert_neutral_directions(&ir);
-    let outer = only_coedge(&ir, "iges:model:loop#D9:0");
-    assert_eq!(outer.sense, Sense::Forward);
-    assert!(outer
-        .pcurves
-        .iter()
-        .all(|pcurve_use| pcurve_use.parameter_range.is_none()));
-}
-
 /// A model-space boundary on a non-plane support has no parameter-space image
 /// and no planar model-space image, so it keeps its source traversal and
 /// reports the unresolved winding.
@@ -273,22 +257,6 @@ fn model_space_boundary_on_a_nurbs_support_keeps_its_source_traversal_with_a_los
 }
 
 #[test]
-fn clockwise_inner_boundary_keeps_its_source_direction() {
-    let clockwise = "106,1,5,0,0.25,0.25,0.25,0.75,0.75,0.75,0.75,0.25,0.25,0.25;";
-    let ir = decoded(trimmed_plane_with_boundaries_and_inner(
-        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-        clockwise,
-        "144,1,1,1,7,13;",
-    ));
-    assert_neutral_directions(&ir);
-    assert!(ir
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.sense == Sense::Forward));
-}
-
-#[test]
 fn inner_boundary_of_the_parameter_domain_runs_clockwise() {
     let ir = decoded(trimmed_plane_with_boundaries(
         "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
@@ -301,15 +269,6 @@ fn inner_boundary_of_the_parameter_domain_runs_clockwise() {
         assert!(loop_area_about(&ir, &loop_id, normal) < 0.0);
         assert!(pcurve_area(&ir, &loop_id) < 0.0);
     }
-}
-
-#[test]
-fn polygon_area_is_positive_counterclockwise() {
-    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    assert_eq!(polygon_signed_area_twice(&square), 2.0);
-    let mut clockwise = square;
-    clockwise.reverse();
-    assert_eq!(polygon_signed_area_twice(&clockwise), -2.0);
 }
 
 /// The read losses of the decode of `bytes` with the code

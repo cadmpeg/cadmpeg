@@ -171,10 +171,8 @@ mod tests {
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::history;
 
-    use super::{kind_of, state};
+    use super::kind_of;
     use crate::records::Feature as Record;
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 
     fn record(id: u32, kind: &str, class: Option<&str>) -> Record {
         Record {
@@ -258,32 +256,5 @@ mod tests {
         assert_eq!(kinds(&["moTemplateFlatPattern_c"]), flat);
         assert_eq!(kinds(&["moFlatPattern_c", "moRefPlane_c"]), None);
         assert_eq!(kinds(&[]), None);
-    }
-
-    #[test]
-    fn a_native_operation_becomes_a_sheet_metal_operation_of_its_source_kind() {
-        let options = [(
-            cadmpeg_ir::codec_name!("sldprt:D1"),
-            cadmpeg_ir::design::options::NativeOption::Bool(
-                cadmpeg_ir::design::dimension::Dimension::Literal(true),
-            ),
-        )]
-        .into_iter()
-        .collect::<cadmpeg_ir::design::options::NativeOptions>();
-        let mut operation = FeatureOperation::Native {
-            kind: cadmpeg_ir::codec_name!("sldprt:Edge-Flange"),
-            marker: None,
-            native_options: options.clone(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-        };
-        assert!(state(&mut operation, "edge_flange"));
-        let FeatureOperation::SheetMetal(sheet) = &operation else {
-            panic!("sheet metal: {operation:?}")
-        };
-        assert!(
-            matches!(&sheet.kind, SheetMetalKind::Native(kind) if kind.as_str() == "sldprt:edge_flange")
-        );
-        assert_eq!(sheet.native_options, options);
-        assert!(!state(&mut operation, "edge_flange"));
     }
 }

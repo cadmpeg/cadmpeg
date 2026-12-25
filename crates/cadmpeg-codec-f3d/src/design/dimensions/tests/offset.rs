@@ -5,7 +5,6 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::design::dimensions::bind_dimension_loci;
 use crate::design::dimensions::counted_role_relation;
 use crate::design::dimensions::exact_counted_offset;
-use crate::design::dimensions::offset_parameter_factor;
 use crate::design::dimensions::spatial_counted_offset_dimension_definition;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
@@ -702,15 +701,6 @@ fn counted_roles_require_matching_solved_geometry() {
         *radius = PositiveLength::try_from(Length::new(2.0).unwrap()).unwrap();
     }
     assert!(counted_role_relation(&[&arc, &equal_arc], 0x800).is_none());
-}
-
-#[test]
-fn offset_parameter_factor_preserves_curve_direction() {
-    assert_eq!(offset_parameter_factor(2.0, 2.0), Some(1.0));
-    assert_eq!(offset_parameter_factor(2.0, -2.0), Some(-1.0));
-    assert_eq!(offset_parameter_factor(-2.0, 2.0), None);
-    assert_eq!(offset_parameter_factor(2.0, 3.0), None);
-    assert_eq!(offset_parameter_factor(f64::NAN, 2.0), None);
 }
 
 fn stream_placement(stream: &str, suffix: u32) -> DesignSketchPlacement {

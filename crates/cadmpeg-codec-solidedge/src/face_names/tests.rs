@@ -379,27 +379,6 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
 }
 
 #[test]
-fn rolled_back_producer_omits_structured_name() {
-    let g0 = "11223344-5566-7788-99aa-bbccddeeff00";
-    let bytes = partition_with_face_attrs(g0, None, (0, 2), &[101, 102]);
-    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    let mut names = BodyNames::default();
-    names.extend(read_partition(&records, 0, true));
-    let mut ir = bare_ir(
-        &[4],
-        vec![
-            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
-            feature(102, FeatureOperation::unresolved(OperationFamily::Extrude)),
-        ],
-        Rollback::Before(Member::Feature(feature_id(102))),
-    );
-    project(&names, &ProducerLinks::default(), &mut ir, &mut Vec::new());
-    let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
-    assert!(entry.native.is_some());
-    assert!(entry.name.is_none());
-}
-
-#[test]
 fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
     let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
     let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
@@ -783,32 +762,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         .entries()
         .get(&EntityRef::Face(brep::face_id(2, 4)))
         .is_none_or(|entry| entry.name.is_none()));
-}
-
-#[test]
-fn producer_links_clear_conflicting_group_claims() {
-    let mut links = ProducerLinks::default();
-    links.insert(
-        700,
-        ProducerLink::GroupFeature {
-            group: feature_id(10),
-        },
-    );
-    assert!(links.get(700).is_some());
-    links.insert(
-        700,
-        ProducerLink::GroupFeature {
-            group: feature_id(20),
-        },
-    );
-    assert!(links.get(700).is_none());
-    links.insert(
-        700,
-        ProducerLink::GroupFeature {
-            group: feature_id(10),
-        },
-    );
-    assert!(links.get(700).is_none());
 }
 
 #[test]

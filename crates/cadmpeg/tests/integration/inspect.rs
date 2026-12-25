@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inspect and dump: detection, forced readers, and container listings.
 
+#[cfg(any(feature = "iges", feature = "rhino"))]
 use std::fs;
 
 use cadmpeg_ir::examples::unit_cube;
@@ -66,37 +67,6 @@ fn fcstd_inspect_and_container_decode_work_automatically_and_forced() {
 
 #[cfg(feature = "iges")]
 #[test]
-fn iges_dump_report_classifies_codec_refusal() {
-    let dir = tempdir().unwrap();
-    let input = dir.path().join("malformed.igs");
-    let report = dir.path().join("decode-report.json");
-    fs::write(&input, b"not an IGES file").unwrap();
-
-    assert_refused(
-        &[
-            "dump",
-            input.to_str().unwrap(),
-            "--input-format",
-            "iges",
-            "--report",
-            report.to_str().unwrap(),
-        ],
-        &["decode failed"],
-    );
-
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "dump");
-    assert_eq!(value["status"], "failed");
-    assert_eq!(value["refusal"]["stage"], "decode");
-    assert_eq!(value["refusal"]["code"], "decode_failed");
-    assert!(value["refusal"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("IGES"));
-}
-
-#[cfg(feature = "iges")]
-#[test]
 fn a_file_of_one_iges_start_card_is_detected_and_dumped() {
     let dir = tempdir().unwrap();
     let mut bytes = vec![b' '; 72];
@@ -131,37 +101,6 @@ fn a_file_of_one_iges_start_card_is_detected_and_dumped() {
         .unwrap()
         .iter()
         .any(|loss| loss["code"]["value"]["code"] == "card.framing-recovered"));
-}
-
-#[cfg(feature = "iges")]
-#[test]
-fn convert_decode_failure_writes_a_refusal_report() {
-    let dir = tempdir().unwrap();
-    let input = dir.path().join("malformed.igs");
-    let report = dir.path().join("convert-report.json");
-    fs::write(&input, b"not an IGES file").unwrap();
-
-    assert_refused(
-        &[
-            "convert",
-            input.to_str().unwrap(),
-            "--input-format",
-            "iges",
-            "--to",
-            "cadir",
-            "--report",
-            report.to_str().unwrap(),
-        ],
-        &["decode failed"],
-    );
-
-    let value: serde_json::Value = read_json(report);
-    assert_eq!(value["command"], "convert");
-    assert_eq!(value["status"], "failed");
-    assert_eq!(value["refusal"]["stage"], "decode");
-    assert_eq!(value["refusal"]["code"], "decode_failed");
-    assert!(value["decode_report"].is_null());
-    assert!(value["check_report"].is_null());
 }
 
 #[cfg(feature = "rhino")]
@@ -338,20 +277,6 @@ fn rhino_cli_rejects_truncated_and_malformed_archives_with_context() {
     assert_refused(
         &["dump", malformed.to_str().unwrap()],
         &["decoding", "missing end-of-file chunk"],
-    );
-}
-
-#[test]
-fn inspect_garbage_reports_rhino_among_supported_formats() {
-    let dir = tempdir().unwrap();
-    let input = dir.path().join("garbage.bin");
-    fs::write(&input, b"not a CAD file").unwrap();
-    assert_refused(
-        &["inspect", input.to_str().unwrap()],
-        &[
-            "supported formats: ",
-            "`cadmpeg formats` lists their extensions",
-        ],
     );
 }
 

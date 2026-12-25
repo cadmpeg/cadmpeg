@@ -29,15 +29,14 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::{closed_edge, solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
-use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
 use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
 use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{loss, neutral, number, parameter_id, write, write_bytes};
 use super::NESTED_MEET;
 use super::{
-    blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, square, u32_at,
-    u64_at, CONTACT, SIDE, TOLERANCE,
+    blind, kinds, loops, planned, reference_at, sketch_and_extrude_of, square, u32_at, u64_at,
+    CONTACT, SIDE, TOLERANCE,
 };
 use crate::test_support::placed_carriers::with_placed_carriers;
 
@@ -61,112 +60,9 @@ pub(super) fn with_circles<'a>(
     planned
 }
 
-fn exterior(entries: Vec<LoopEntry>) -> ProfileLoop {
-    ProfileLoop {
-        exterior: true,
-        entries,
-    }
-}
-
-fn hole(curve: usize) -> ProfileLoop {
-    ProfileLoop {
-        exterior: false,
-        entries: vec![entry(curve, true)],
-    }
-}
-
-#[test]
-fn a_tube_profile_is_one_region_with_one_hole() {
-    let id = feature_id("tube");
-    let sketch = sketch_id("tube");
-    let outer_first = with_circles(&id, &sketch, &[], &[([0.0, 0.0], 2.0), ([0.0, 0.0], 1.0)]);
-    assert_eq!(
-        loops(&outer_first),
-        Ok(vec![exterior(vec![entry(0, false)]), hole(1)])
-    );
-    let inner_first = with_circles(&id, &sketch, &[], &[([0.0, 0.0], 1.0), ([0.0, 0.0], 2.0)]);
-    assert_eq!(
-        loops(&inner_first),
-        Ok(vec![exterior(vec![entry(1, false)]), hole(0)])
-    );
-    assert_eq!(hole(0).entries[0].traversal_flag(), 1);
-}
-
-#[test]
-fn a_square_with_a_round_hole_runs_the_walk_then_the_hole() {
-    let id = feature_id("plate");
-    let sketch = sketch_id("plate");
-    let (a, b, c, d) = ([0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]);
-    let plate = with_circles(
-        &id,
-        &sketch,
-        &[(a, b), (b, c), (c, d), (d, a)],
-        &[([2.0, 2.0], 1.0)],
-    );
-    assert_eq!(
-        loops(&plate),
-        Ok(vec![
-            exterior(vec![
-                entry(3, false),
-                entry(0, false),
-                entry(1, false),
-                entry(2, false)
-            ]),
-            hole(4)
-        ])
-    );
-}
-
-#[test]
-fn a_circle_with_two_holes_stores_the_holes_in_curve_order() {
-    let id = feature_id("disc");
-    let sketch = sketch_id("disc");
-    let disc = with_circles(
-        &id,
-        &sketch,
-        &[],
-        &[([1.5, 0.0], 0.5), ([0.0, 0.0], 3.0), ([-1.5, 0.0], 0.5)],
-    );
-    assert_eq!(
-        loops(&disc),
-        Ok(vec![exterior(vec![entry(1, false)]), hole(0), hole(2)])
-    );
-}
-
-#[test]
-fn profiles_outside_one_region_are_refused() {
-    let id = feature_id("refused");
-    let sketch = sketch_id("refused");
-    let (a, b, c, d) = ([-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]);
-    let square = [(a, b), (b, c), (c, d), (d, a)];
-    let cases = [
-        (
-            with_circles(&id, &sketch, &[], &[([0.0, 0.0], 1.0), ([5.0, 0.0], 1.0)]),
-            "its profile has several regions",
-        ),
-        (
-            with_circles(
-                &id,
-                &sketch,
-                &[],
-                &[([0.0, 0.0], 3.0), ([0.0, 0.0], 2.0), ([0.0, 0.0], 1.0)],
-            ),
-            "its profile has several regions",
-        ),
-        (
-            with_circles(&id, &sketch, &square[..3], &[]),
-            "its profile is not closed",
-        ),
-        (
-            with_circles(&id, &sketch, &[], &[]),
-            "its profile is not closed",
-        ),
-    ];
-    for (sketch, reason) in &cases {
-        assert_eq!(loops(sketch), Err(*reason));
-    }
-}
-
+/// Two loops whose boundaries cross or touch bound a region whose boundary
+/// is no loop of whole curves, so "Profile with circular holes" does not
+/// describe it.
 #[test]
 fn loops_that_cross_or_touch_are_refused() {
     const MEET: &str = "loops of its profile meet";

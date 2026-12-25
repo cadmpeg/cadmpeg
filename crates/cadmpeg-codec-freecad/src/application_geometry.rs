@@ -552,26 +552,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn bounded_application_geometry_reader_rejects_counts_indices_and_truncation() {
-        let excessive_bytes = u32::MAX.to_le_bytes();
-        let mut excessive = Reader::new(&excessive_bytes);
-        assert!(excessive
-            .count(ByteOrder::Little, "application count")
-            .is_err());
-
-        let invalid_index_bytes = 3_u32.to_le_bytes();
-        let mut invalid_index = Reader::new(&invalid_index_bytes);
-        assert!(invalid_index
-            .index(ByteOrder::Little, 3, "application index")
-            .is_err());
-
-        let mut truncated = Reader::new(&[0; 11]);
-        assert!(truncated
-            .point3(ByteOrder::Little, "application point")
-            .is_err());
-    }
-
-    #[test]
     pub(crate) fn transfers_application_mesh_and_transformed_point_cloud_payloads() {
         let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
@@ -834,5 +814,25 @@ pub(crate) mod tests {
             .find(|property| property.name == "Payload")
             .expect("property");
         assert_eq!(property.family, crate::native::PropertyFamily::Unknown);
+    }
+
+    #[test]
+    fn bounded_application_geometry_reader_rejects_counts_indices_and_truncation() {
+        let excessive_bytes = u32::MAX.to_le_bytes();
+        let mut excessive = Reader::new(&excessive_bytes);
+        assert!(excessive
+            .count(ByteOrder::Little, "application count")
+            .is_err());
+
+        let invalid_index_bytes = 3_u32.to_le_bytes();
+        let mut invalid_index = Reader::new(&invalid_index_bytes);
+        assert!(invalid_index
+            .index(ByteOrder::Little, 3, "application index")
+            .is_err());
+
+        let mut truncated = Reader::new(&[0; 11]);
+        assert!(truncated
+            .point3(ByteOrder::Little, "application point")
+            .is_err());
     }
 }

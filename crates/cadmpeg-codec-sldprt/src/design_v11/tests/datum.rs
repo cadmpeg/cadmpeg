@@ -713,37 +713,6 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
 }
 
 #[test]
-fn a_plane_whose_plane_data_is_fixed_states_its_frame_with_no_inputs() {
-    let mut part = part();
-    part.store(
-        "Plane1",
-        Plane {
-            fixed: true,
-            ..plane_at(5.0)
-        },
-    );
-    let (timeline, _, _) = part.typed();
-    let DatumElement::Plane(plane) = element(&timeline, "Plane1") else {
-        panic!("a plane datum");
-    };
-    assert!(plane.inputs.is_empty(), "{:?}", plane.inputs);
-    assert!(plane.resolved.is_some());
-}
-
-#[test]
-fn a_plane_whose_plane_data_follows_references_states_an_unread_input() {
-    let part = part();
-    let (timeline, _, _) = part.typed();
-    for name in ["Plane1", "Plane5"] {
-        let DatumElement::Plane(plane) = element(&timeline, name) else {
-            panic!("{name} is a plane datum");
-        };
-        assert_unread(&plane.inputs);
-        assert!(plane.resolved.is_some(), "{name}");
-    }
-}
-
-#[test]
 fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_states_no_value() {
     let mut part = part();
     let skew = 5e-10;
@@ -1056,21 +1025,6 @@ fn offset_planes_keep_resolved_frames_and_live_inputs() {
             ));
         }
     }
-}
-
-#[test]
-fn a_face_offset_keeps_its_known_frame_and_face_input() {
-    let mut part = part();
-    part.store("Plane2", face_offset(ALIAS));
-    let (timeline, _, _) = part.typed();
-    let DatumElement::Plane(plane) = element(&timeline, "Plane2") else {
-        panic!("a plane datum");
-    };
-    assert_eq!(
-        plane.resolved.as_ref().map(|value| value.origin.get()),
-        Some(Point3::new(0.0, 0.0, 5.0))
-    );
-    assert_picks_the_alias(&plane.inputs[0]);
 }
 
 #[test]

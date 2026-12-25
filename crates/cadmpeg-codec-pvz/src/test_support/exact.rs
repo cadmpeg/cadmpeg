@@ -245,10 +245,6 @@ impl Stream {
         self.terminator();
         self.bytes
     }
-
-    pub(crate) fn unterminated(self) -> Vec<u8> {
-        self.bytes
-    }
 }
 
 /// The body of a B-spline surface (§8.9): the `rational` byte, the knot

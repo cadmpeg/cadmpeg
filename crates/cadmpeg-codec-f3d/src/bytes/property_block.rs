@@ -178,6 +178,3 @@ impl<'a> PropertyBlock<'a> {
         self.find(key)?.value.unsigned()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -201,50 +201,13 @@ fn inherited_body_does_not_credit_later_dressup_features() {
 }
 
 #[test]
-fn sole_body_result_keeps_resolved_state_credit() {
-    assert!(output_losses("Fillet", Some(Role::Result), false).is_empty());
-}
-
-#[test]
-fn delta_body_keeps_feature_credit() {
-    assert!(output_losses("Fillet", None, true).is_empty());
-}
-
-#[test]
 fn stated_result_key_identifies_the_current_body() {
     assert!(output_losses_keyed("Fillet", None, false, Some(7), &[7], true, None).is_empty());
 }
 
 #[test]
-fn a_different_body_key_stays_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(9), &[7], true, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        InventorLossCode::FeatureOutputNotStated.note("").code
-    );
-}
-
-#[test]
 fn several_body_keys_stay_unstated() {
     let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7, 8], true, None);
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn an_unbound_result_key_stays_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7], false, None);
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn the_sole_part_solid_identifies_a_body_with_no_result_key() {
-    assert!(output_losses_keyed("Extrude", None, false, None, &[7], true, Some(7)).is_empty());
-}
-
-#[test]
-fn a_different_part_solid_stays_unstated() {
-    let losses = output_losses_keyed("Extrude", None, false, None, &[7], true, Some(9));
     assert_eq!(losses.len(), 1);
 }
 

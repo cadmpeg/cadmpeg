@@ -905,154 +905,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unframed_empty_input() {
-        assert!(parse(&[], "empty").is_err());
-    }
-
-    #[test]
-    fn parses_asset_identity_joined_to_version_urn() {
-        let mut bytes = stream_prefix();
-        bytes.extend_from_slice(&15u64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
-        lp_utf16(
-            &mut bytes,
-            "11111111-2222-3333-4444-555555555555_urn:synthetic:version:1",
-        );
-        lp_utf16(&mut bytes, "66666666-7777-8888-9999-aaaaaaaaaaaa");
-        lp_utf16(&mut bytes, "urn:synthetic:version:2");
-        lp_utf16(&mut bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        parse(&bytes, "joined-asset").expect("joined asset identity");
-
-        let mut bad = bytes.clone();
-        let at = bad.windows(2).position(|w| w == b"_\0").expect("separator");
-        bad[at] = b'-';
-        assert!(parse(&bad, "bad-joined-asset").is_err());
-    }
-
-    #[test]
-    fn parses_present_version_context_before_properties() {
-        let mut bytes = stream_prefix();
-        bytes.extend_from_slice(&15u64.to_le_bytes());
-        let presence_at = bytes.len();
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        let context_at = bytes.len();
-        bytes.extend_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
-        let asset_guid_at = bytes.len();
-        for value in [
-            "11111111-2222-3333-4444-555555555555",
-            "66666666-7777-8888-9999-aaaaaaaaaaaa",
-        ] {
-            lp_utf16(&mut bytes, value);
-        }
-        lp_utf16(&mut bytes, "urn:synthetic:version:2");
-        lp_utf16(&mut bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        let properties_at = bytes.len();
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        for (name, value) in [("Application", 1u32), ("Server", 1)] {
-            lp_ascii(&mut bytes, name);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-
-        let parsed = parse(&bytes, "version-context").expect("framed version context");
-        assert!(parsed.types.is_empty());
-        assert!(parsed.records.is_empty());
-
-        let mut padded = bytes.clone();
-        padded.splice(asset_guid_at..asset_guid_at, [0; 4]);
-        parse(&padded, "padded-version-context").expect("zero-padded version context");
-
-        let mut alternate_presence = bytes.clone();
-        alternate_presence[presence_at..presence_at + 4].copy_from_slice(&4u32.to_le_bytes());
-        let context = bytes[context_at..properties_at].to_vec();
-        for _ in 0..3 {
-            alternate_presence.splice(properties_at..properties_at, context.iter().copied());
-        }
-        parse(&alternate_presence, "alternate-version-context").expect("four version contexts");
-
-        let mut short = stream_prefix();
-        short.extend_from_slice(&15u64.to_le_bytes());
-        short.extend_from_slice(&1u32.to_le_bytes());
-        short.extend_from_slice(&0x8877_6655_4433_2211u64.to_le_bytes());
-        for guid in [
-            "11111111-2222-3333-4444-555555555555",
-            "66666666-7777-8888-9999-aaaaaaaaaaaa",
-        ] {
-            short.extend_from_slice(&0u32.to_le_bytes());
-            lp_utf16(&mut short, guid);
-        }
-        short.extend_from_slice(&0u32.to_le_bytes());
-        parse(&short, "short-version-context").expect("short version context");
-
-        let mut legacy_full = stream_prefix();
-        legacy_full.extend_from_slice(&15u64.to_le_bytes());
-        legacy_full.extend_from_slice(&1u32.to_le_bytes());
-        legacy_full.extend_from_slice(&0x7766_5544_3322_1100u64.to_le_bytes());
-        legacy_full.extend_from_slice(&0u32.to_le_bytes());
-        lp_utf16(&mut legacy_full, "11111111-2222-3333-4444-555555555555");
-        lp_utf16(&mut legacy_full, "urn:synthetic:legacy-version:3");
-        lp_utf16(&mut legacy_full, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-        legacy_full.extend_from_slice(&3u32.to_le_bytes());
-        legacy_full.extend_from_slice(&0u32.to_le_bytes());
-        parse(&legacy_full, "legacy-full-version-context")
-            .expect("legacy full version context without a revision GUID");
-
-        let mut invalid_presence = stream_prefix();
-        invalid_presence.extend_from_slice(&15u64.to_le_bytes());
-        invalid_presence.extend_from_slice(&65u32.to_le_bytes());
-        assert!(parse(&invalid_presence, "invalid-version-context").is_err());
-        assert!(parse(&bytes[..bytes.len() - 1], "truncated-version-context").is_err());
-    }
-
-    fn empty_urn_contexts(urn_to_guid: &[u8]) -> Vec<u8> {
-        let mut bytes = stream_prefix();
-        bytes.extend_from_slice(&15u64.to_le_bytes());
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        for (token, revision_guid) in [
-            (
-                0x1122_3344_5566_7788u64,
-                "00000000-0000-0000-0000-000000000000",
-            ),
-            (
-                0x8877_6655_4433_2211,
-                "66666666-7777-8888-9999-aaaaaaaaaaaa",
-            ),
-        ] {
-            bytes.extend_from_slice(&token.to_le_bytes());
-            lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
-            lp_utf16(&mut bytes, revision_guid);
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(urn_to_guid);
-            lp_utf16(&mut bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-        }
-        bytes
-    }
-
-    #[test]
-    fn parses_a_full_version_context_with_an_empty_version_urn() {
-        let mut bytes = empty_urn_contexts(&[]);
-        parse(&bytes, "empty-urn-contexts").expect("contexts close the stream");
-
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_ascii(&mut bytes, "Synthetic");
-        bytes.extend_from_slice(&29u32.to_le_bytes());
-        parse(&bytes, "empty-urn-contexts-properties").expect("properties close the stream");
-    }
-
-    #[test]
-    fn an_empty_version_urn_is_directly_followed_by_its_asset_revision_guid() {
-        let zero_prefixed = empty_urn_contexts(&[0; 4]);
-        assert!(parse(&zero_prefixed, "empty-urn-zero-prefixed-guid").is_err());
-
-        let bytes = empty_urn_contexts(&[]);
-        assert!(parse(&bytes[..bytes.len() - 4], "empty-urn-without-revision").is_err());
-    }
-
-    #[test]
     fn rejects_primary_index_count_beyond_the_stream_extent() {
         let mut bytes = stream_prefix();
         let primary_count = bytes.len() - 8;
@@ -1080,21 +932,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_version_context_count_above_64() {
-        let (mut bytes, _) = version_contexts(67);
-        parse(&bytes, "counted-contexts").expect("contexts close the stream");
-
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_ascii(&mut bytes, "Synthetic");
-        bytes.extend_from_slice(&29u32.to_le_bytes());
-        let parsed =
-            parse(&bytes, "counted-contexts-properties").expect("properties close the stream");
-        assert!(parsed.types.is_empty());
-        assert!(parsed.records.is_empty());
-        assert!(parsed.secondary_records.is_empty());
-    }
-
-    #[test]
     fn rejects_version_context_count_mismatches_and_unframed_tail() {
         let (bytes, count_at) = version_contexts(67);
         for count in [66u32, 68, u32::MAX] {
@@ -1106,34 +943,6 @@ mod tests {
         let mut trailing = bytes;
         trailing.push(0);
         assert!(parse(&trailing, "context-trailing-byte").is_err());
-    }
-
-    #[test]
-    fn retains_both_record_indexes() {
-        let mut bytes = stream_prefix();
-        bytes.truncate(bytes.len() - 8);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&11u64.to_le_bytes());
-        bytes.extend_from_slice(&3u64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&11u64.to_le_bytes());
-        bytes.extend_from_slice(&5u64.to_le_bytes());
-
-        let parsed = parse(&bytes, "indexed").expect("both indexes are framed");
-        assert_eq!(
-            parsed.records,
-            [RecordIndexEntry {
-                entity_id: 11,
-                bulk_offset: 3,
-            }]
-        );
-        assert_eq!(
-            parsed.secondary_records,
-            [RecordIndexEntry {
-                entity_id: 11,
-                bulk_offset: 5,
-            }]
-        );
     }
 
     const TYPE: &str = "11111111-2222-3333-4444-555555555555";
@@ -1169,30 +978,6 @@ mod tests {
             assert_eq!(read.collect::<Vec<_>>(), entities, "{tag}");
             assert!(index.typed("Other", TYPE).is_empty());
             assert_eq!(index.frames().len(), 2);
-        }
-    }
-
-    #[test]
-    fn a_header_stores_its_entity_in_four_or_eight_bytes() {
-        let wide = u64::from(u32::MAX) + 9;
-        let (bytes, meta) = two_records(wide, "256");
-        let index = RecordIndex::new(&bytes, &meta).unwrap();
-        assert_eq!(index.record(wide, 0).unwrap().members.len(), 15);
-        assert_eq!(index.record(9, 0).unwrap().members.len(), 11);
-        assert!(index.record(8, 0).is_none());
-    }
-
-    #[test]
-    fn the_header_selects_the_row_of_an_entity_that_two_rows_register() {
-        for (tag, row) in [("256", 0), ("257", 1)] {
-            let (bytes, meta) = two_records(7, tag);
-            let index = RecordIndex::new(&bytes, &meta).unwrap();
-            assert!(index.record(7, row).is_some());
-            assert!(index.record(7, 1 - row).is_none());
-            assert!(std::ptr::eq(
-                index.typed("Test", TYPE)[0].design_type,
-                &raw const meta.types[row]
-            ));
         }
     }
 

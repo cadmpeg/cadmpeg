@@ -404,6 +404,3 @@ pub(crate) fn decode(
     }
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

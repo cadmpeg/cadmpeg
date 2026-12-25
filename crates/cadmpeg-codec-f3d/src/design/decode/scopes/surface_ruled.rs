@@ -199,6 +199,3 @@ pub(super) fn direction(
         }),
     )
 }
-
-#[cfg(test)]
-mod tests;

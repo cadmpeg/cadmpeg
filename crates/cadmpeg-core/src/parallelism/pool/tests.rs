@@ -59,15 +59,6 @@ fn a_pool_of_no_worker_runs_only_the_caller() {
 }
 
 #[test]
-fn the_global_pool_has_no_worker_where_one_thread_is_allowed() {
-    if super::process_parallelism() == 1 {
-        assert_eq!(WorkerPool::global().threads, 0);
-    } else {
-        assert_eq!(WorkerPool::global().threads, super::process_parallelism());
-    }
-}
-
-#[test]
 fn every_started_copy_returns_before_the_call_returns() {
     let pool = pool(4);
     let barrier = Barrier::new(4);

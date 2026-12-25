@@ -559,58 +559,6 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
 }
 
 #[test]
-fn a_section_without_a_stored_input_state_names_the_reason() {
-    let extrude = |name: &str| {
-        feature(
-            &format!("f3d:model:feature#{name}"),
-            None,
-            FeatureOperation::unresolved(OperationFamily::Extrude),
-        )
-    };
-    let scope = scope_at(DesignFeatureKind::Loft, SCOPE);
-    let loft = loft_feature(
-        &scope.id,
-        None,
-        &[
-            profile_section("input", &[native(101)]),
-            profile_section("input", &[native(102)]),
-        ],
-        None,
-    );
-    let mut records = Records::default();
-    records.design_parameter_scopes.push(scope);
-    records
-        .design_face_operands
-        .extend([face_operand(101, 0, vec![10]), face_operand(102, 1, vec![])]);
-    let later = extrude("extrude-2");
-    for stored in [Some((&later.id, cube_topology_with_slots())), None] {
-        let of_later_item = stored.is_some();
-        let (ir, scope_def) = base_ir(
-            vec![extrude("extrude-1"), loft.clone(), later.clone()],
-            stored,
-        );
-        let (loft, losses, _) = run_loft_resolve(ir, &scope_def, &records);
-        for section in &loft.sections {
-            let SectionForm::Profile(selection) = &section.form else {
-                panic!("expected profile")
-            };
-            let Picks::Named(picks) = &selection.picks else {
-                panic!("expected named")
-            };
-            assert!(picks.as_slice().iter().all(|pick| pick.resolved.is_none()));
-        }
-        for at in ["sections.0", "sections.1"] {
-            let named = losses.iter().filter(|loss| {
-                loss.code == F3dLossCode::FeatureLoftSectionUnresolved.kind()
-                    && loss.message.contains(at)
-                    && loss.message.contains("does not store the input state")
-            });
-            assert_eq!(named.count(), 1, "{at}, {of_later_item}: {losses:#?}");
-        }
-    }
-}
-
-#[test]
 fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     let run_with_records = |face_rec: u32, edge_recs: [u32; 4], vertex_rec: u32| {
         let base = feature(

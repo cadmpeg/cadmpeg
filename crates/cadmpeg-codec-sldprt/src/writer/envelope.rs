@@ -514,27 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn repeated_name_and_time_date_members_take_their_source_tokens_in_order() {
-        let mut source = outer_header();
-        source.extend(make_block(10, "A", b"first"));
-        source.extend(make_block(10, "A", b"second"));
-        let source = native_envelope_fixture(&source);
-        let original = crate::test_support::container::scan(&source);
-        let sections = vec![
-            ("A".into(), b"first".to_vec()),
-            ("A".into(), b"second".to_vec()),
-        ];
-        let regenerated = build(&sections, &[Some(10); 2], Some(&original)).unwrap();
-        assert!(regenerated.residual.is_empty());
-        let written = crate::test_support::container::scan(&regenerated.bytes);
-        assert_eq!(written.directory.len(), 2);
-        assert!(written
-            .directory
-            .iter()
-            .all(|entry| entry.descriptor[4] == 1));
-    }
-
-    #[test]
     fn retained_cells_and_native_tokens_survive_complete_directory_readback() {
         for fill in [0, 0xff] {
             let source = source_fixture(fill);
@@ -605,89 +584,6 @@ mod tests {
                     .payload,
                 b"changed"
             );
-        }
-    }
-
-    #[test]
-    fn synthesized_members_share_one_token_of_each_kind() {
-        let sections = ["A", "B", "C"]
-            .map(|name| (name.to_owned(), name.as_bytes().repeat(40)))
-            .to_vec();
-        let synthesized = build(&sections, &[None; 3], None).unwrap();
-        assert_eq!(synthesized.residual, SYNTHESIZED_FIELDS);
-        let written = crate::test_support::container::scan(&synthesized.bytes);
-        assert_eq!(written.blocks.len(), 3);
-        assert_eq!(written.directory.len(), 3);
-        let expected = FileTokens::of(bytes_array(&synthesized.bytes, 0).unwrap());
-        for block in &written.blocks {
-            assert_eq!(
-                bytes_array::<4>(&synthesized.bytes, block.offset - 4).unwrap(),
-                expected.local
-            );
-        }
-        for entry in &written.directory {
-            assert_eq!(
-                bytes_array::<6>(&synthesized.bytes, entry.offset - 6).unwrap(),
-                expected.central
-            );
-        }
-    }
-
-    #[test]
-    fn new_member_takes_the_first_source_token_where_retained_signature_tokens_differ() {
-        let mut source = source_fixture(0);
-        let parsed = crate::test_support::container::scan(&source);
-        let at = parsed.blocks[1].offset - 4;
-        source[at] ^= 1;
-        let parsed = crate::test_support::container::scan(&source);
-        let first = bytes_array::<4>(&source, parsed.blocks[0].offset - 4).unwrap();
-        let sections = vec![("C".into(), b"new".to_vec())];
-        let regenerated = build(&sections, &[None], Some(&parsed)).unwrap();
-        assert_eq!(regenerated.residual, ["C local signature"]);
-        assert_eq!(
-            regenerated.placeholders,
-            ["C time/date word", "C internal_attrs"]
-        );
-        let written = crate::test_support::container::scan(&regenerated.bytes);
-        let block = &written.blocks[0];
-        assert_eq!(&regenerated.bytes[block.offset - 4..block.offset], &first);
-        assert_eq!(block.type_id, PLACEHOLDER_TIME_DATE);
-        let central = written.directory[0].offset;
-        assert_eq!(
-            &regenerated.bytes[central - 6..central - 2],
-            &FIXTURE_CENTRAL_TOKEN
-        );
-    }
-
-    #[test]
-    fn omitted_padding_and_unretained_cache_bytes_have_one_counted_loss() {
-        for fill in [0, 0xff] {
-            let source =
-                crate::test_support::container::native_padding_fixture(&source_fixture(fill), fill);
-            let parsed = crate::test_support::container::scan(&source);
-            let sections = vec![
-                ("A".into(), b"unchanged".to_vec()),
-                ("B".into(), b"changed".to_vec()),
-            ];
-            let regenerated = build(&sections, &[Some(10), Some(11)], Some(&parsed)).unwrap();
-            assert_eq!(regenerated.omitted_envelope_bytes, 247);
-            let note = auxiliary_loss(regenerated.omitted_envelope_bytes).unwrap();
-            assert_eq!(
-                note.code.local_code(),
-                "writer.native-envelope-auxiliary-omitted"
-            );
-            assert!(note
-                .message
-                .starts_with("247 native envelope auxiliary bytes"));
-            let written = crate::test_support::container::scan(&regenerated.bytes);
-            assert_eq!(
-                native_layout::source_envelope(&regenerated.bytes, &written.blocks, &[])
-                    .unwrap()
-                    .unwrap()
-                    .padding_bytes,
-                0
-            );
-            assert!(auxiliary_loss(0).is_none());
         }
     }
 

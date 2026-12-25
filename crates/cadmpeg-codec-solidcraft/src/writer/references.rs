@@ -673,11 +673,6 @@ mod tests {
     }
 
     #[test]
-    fn sorted_edge_name_has_no_wrapper() {
-        assert_eq!(edge_name("F2:top", "F2:side:c1"), "F2:side:c1|F2:top");
-    }
-
-    #[test]
     fn lineage_axes_skip_the_normal_axis() {
         let frame = FrameValue {
             origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(

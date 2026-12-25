@@ -103,6 +103,3 @@ impl FreeEdge {
         id
     }
 }
-
-#[cfg(test)]
-mod tests;

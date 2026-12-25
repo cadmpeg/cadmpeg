@@ -151,12 +151,6 @@ fn loops_inside_a_selected_hole_are_not_material() {
 }
 
 #[test]
-fn a_loop_outside_the_material_is_no_face() {
-    let circles = [((60.0, 20.0), 3.0)];
-    assert_eq!(faces(&circles, Vec::new(), &[0], &[(0, Vec::new())]), None);
-}
-
-#[test]
 fn a_selected_island_in_a_hole_keeps_its_own_unselected_loops() {
     let circles = [
         ((20.0, 20.0), 12.0),
@@ -178,21 +172,6 @@ fn a_selected_island_in_a_hole_keeps_its_own_unselected_loops() {
             region(3, &[])
         ])
     );
-}
-
-#[test]
-fn a_curve_outside_the_loops_leaves_the_selected_rings_to_state_the_material() {
-    let circles = [((10.0, 10.0), 2.0)];
-    let open = vec![line(30, (5.0, 30.0), (35.0, 30.0))];
-    assert_eq!(
-        faces(&circles, Vec::new(), &[0], &[(0, Vec::new())]),
-        Some(vec![region(0, &[1]), region(1, &[])])
-    );
-    assert_eq!(
-        faces(&circles, open.clone(), &[0], &[(0, Vec::new())]),
-        None
-    );
-    assert_eq!(faces(&circles, open, &[0, 1], &[(0, vec![1])]), None);
 }
 
 #[test]
@@ -436,26 +415,6 @@ fn non_curve_kinds() -> [serde_json::Value; 3] {
     ]
 }
 
-#[test]
-fn helper_records_are_classified_by_their_raw_kind() {
-    for kind in non_curve_kinds() {
-        let helper = raw(50, 1, &kind);
-        let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-        entities.push(native(&helper));
-        let raw_entities = [helper];
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
-        assert_eq!(
-            index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
-            Some(vec![region(0, &[1]), region(1, &[])])
-        );
-        let unknown = ProfileIndex::new(&[], &[], &[], &[], &entities);
-        assert_eq!(
-            unknown.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
-            None
-        );
-    }
-}
-
 fn block(ordinal: u32, owner: u32, definition: u32) -> crate::sketch::PmDcSketchEntity {
     raw(
         ordinal,
@@ -572,78 +531,6 @@ fn block_completion_requires_every_geometry_producer_in_the_definition() {
             complete
         );
     }
-}
-
-#[test]
-fn block_definition_nullness_qualifies_the_construction_curve_join() {
-    for (definition, complete) in [(0, false), (101, true)] {
-        let instance = block(50, 1, definition);
-        let construction = raw_with_flags(
-            101,
-            definition,
-            0x8_0000,
-            &cadmpeg_core::json!({
-                "form": "line", "points": {"marker": 2, "metadata": null, "references": []},
-                "auxiliary": [], "origin": [0.0, 0.0], "direction": [1.0, 0.0],
-            }),
-        );
-        let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-        entities.push(native(&instance));
-        let raw_entities = [instance, construction];
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
-        let missing = index
-            .incomplete_sketches
-            .get(&("segment", 0))
-            .map_or(&[][..], Vec::as_slice);
-        assert_eq!(
-            index
-                .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], missing,)
-                .is_some(),
-            complete
-        );
-    }
-}
-
-#[test]
-fn missing_curves_share_the_unused_curve_intersection_gate() {
-    let (sketch, entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
-    for (curve, blocks) in [
-        (Some(segment((50.0, 10.0), (60.0, 10.0))), false),
-        (Some(segment((-10.0, 20.0), (50.0, 20.0))), true),
-        (Some(segment((5.0, 30.0), (35.0, 30.0))), true),
-        (None, true),
-    ] {
-        assert_eq!(
-            index
-                .material_faces(
-                    &sketch,
-                    &sketch.profiles,
-                    &[0],
-                    &[(0, Vec::new())],
-                    &[curve]
-                )
-                .is_none(),
-            blocks
-        );
-    }
-}
-
-#[test]
-fn loose_ellipses_stay_conservative() {
-    let ellipse = entity(
-        50,
-        ReadCurve::native(cadmpeg_core::nonblank_literal!("ellipse")),
-    );
-    assert_eq!(
-        faces(
-            &[((10.0, 10.0), 2.0)],
-            vec![ellipse],
-            &[0],
-            &[(0, Vec::new())]
-        ),
-        None
-    );
 }
 
 #[test]

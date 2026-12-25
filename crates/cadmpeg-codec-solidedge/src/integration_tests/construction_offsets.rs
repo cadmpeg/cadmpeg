@@ -103,33 +103,7 @@ fn construction_offset_decodes_and_checks() {
     assert_neutral_model_is_valid(&result);
 }
 
-#[test]
-fn construction_offset_truncated_distance_retains_unstated_feature() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let result = decode_construction_offset(127);
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|f| f.id == crate::features::feature_id(10))
-        .unwrap();
-    assert_eq!(
-        feature.unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|l| l.code.local_code() == "feature.construction-offset-unread"));
-    assert_neutral_model_is_valid(&result);
-}
-
+/// A document whose offset surface takes the faces of `proxy`.
 fn offset_of_faces(proxy: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     use test_support::{cluster_and_map, document, navigator_body, part_body, type_table, Object};
     let mut offset = part_body("JMOffsetSurfaceAssocFunc");

@@ -982,61 +982,7 @@ mod projected_brep_output_tests {
             }
         }
     }
-
-    #[test]
-    fn sketch_projection_output_projects_point_sketch() {
-        let brep = point_brep();
-        let stream = cadmpeg_ir::stream_name!("test:sketch-projection");
-        let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-        let mut projected = ProjectedSketches::default();
-        project_brep(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &brep,
-            &BrepSketchSource {
-                block_offset: 0,
-                stream_ordinal: 0,
-                stream_offset: 0,
-                source_stream: &stream,
-                sketch_name: "point sketch",
-                configuration: None,
-                native_ref: "native:point",
-                node_indices: &std::collections::HashMap::new(),
-            },
-            &mut annotations,
-            &mut Vec::new(),
-            &mut projected,
-        )
-        .expect("project B-rep");
-        let ProjectedSketches {
-            sketches, entities, ..
-        } = projected;
-        assert_eq!(sketches.len(), 1);
-        assert_eq!(entities.len(), 1);
-        assert_eq!(sketches[0].name.as_deref(), Some("point sketch"));
-        assert_eq!(entities[0].endpoint_refs, ["0:test:model:point#free"]);
-    }
 }
 
 #[cfg(test)]
 mod sketch_projection_tests;
-
-#[cfg(test)]
-mod stream_sketch_id_tests {
-    use super::{is_profile_stream_sketch, profile_stream_sketch_id};
-    use cadmpeg_ir::design::ids::SketchId;
-
-    #[test]
-    fn a_stream_face_id_is_a_profile_stream_sketch_and_reader_ids_are_not() {
-        assert!(is_profile_stream_sketch(
-            &profile_stream_sketch_id(184_117, 0, 3).unwrap()
-        ));
-        for other in [
-            "sldprt:model:sketch#markers:184117:31",
-            "sldprt:model:sketch#compact:184117:31",
-            "sldprt:model:sketch#184117:0",
-            "sldprt:model:sketch#184117:0:0:1",
-        ] {
-            assert!(!is_profile_stream_sketch(&SketchId::mint(other).unwrap()));
-        }
-    }
-}

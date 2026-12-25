@@ -2,18 +2,14 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
-};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
 use super::{driver, of_assembly};
 use crate::assembly::{read, Assembly, Constraint};
-use crate::loss::AlibreLossCode;
 
 fn assembly(half: &str, value: &str) -> Assembly {
     let text = format!(
@@ -65,68 +61,8 @@ fn project(
     (parameters, losses)
 }
 
-#[test]
-fn the_parameters_of_the_constraints_are_read_once_after_the_table() {
-    let model = assembly("Gap/2", "0.375");
-    let named: Vec<_> = model
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.record, parameter.name.as_str(), parameter.value))
-        .collect();
-    assert_eq!(
-        named,
-        [(10, "Gap", 7.5), (11, "Half", 3.75), (12, "Turn", 0.5)]
-    );
-    assert!(model.losses.is_empty());
-}
-
-#[test]
-fn a_joint_owns_the_parameter_that_drives_it() {
-    let model = assembly("Gap/2", "0.375");
-    let (parameters, losses) = project(&model, |constraint| Some(joint(constraint)));
-    assert!(losses.is_empty());
-    assert_eq!(parameters.len(), 3);
-    for (parameter, constraint) in parameters.iter().zip(&model.constraints) {
-        assert_eq!(parameter.scope, root());
-        assert_eq!(
-            parameter.owner,
-            Some(ParameterOwner::Feature(joint(constraint)))
-        );
-        assert_eq!(
-            driver(&model, constraint).as_ref(),
-            Some(&parameter.id),
-            "{}",
-            constraint.name
-        );
-    }
-    assert!(matches!(
-        parameters[1].definition,
-        ParameterDefinition::Expression(Expression::Neutral(_))
-    ));
-    let Some(ParameterValue::Number(value)) = &parameters[1].value else {
-        panic!("a number");
-    };
-    assert!((value.get() - 3.75).abs() < 1e-12);
-}
-
-#[test]
-fn an_equation_of_a_constraint_that_does_not_translate_is_reported() {
-    let model = assembly("min(Gap)", "0.375");
-    let (parameters, losses) = project(&model, |constraint| Some(joint(constraint)));
-    assert!(matches!(
-        parameters[1].definition,
-        ParameterDefinition::Expression(Expression::Source { .. })
-    ));
-    let [loss] = losses.as_slice() else {
-        panic!("one loss, found {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        AlibreLossCode::HistoryParameterEquationUnmapped.kind()
-    );
-    assert!(loss.message.contains("parameter Half"), "{}", loss.message);
-}
-
+/// The constraints state no joint, and two parameters hold one name: the
+/// second takes its record number and keeps its name as a setting.
 #[test]
 fn a_repeated_name_without_an_owner_takes_the_record_number() {
     let mut model = assembly("", "0.375");

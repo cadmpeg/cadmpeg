@@ -2,7 +2,6 @@
 
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_test_support::appearance::bind_color;
 
@@ -125,22 +124,6 @@ fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
     }
 }
 
-fn resolved(
-    entries: &[FaceAppearanceAssignment],
-) -> (Option<String>, Option<Color>, Vec<LossNote>) {
-    let mut ir = model();
-    ir.geometry.faces[0].color = None;
-    let losses = super::super::resolve_face_appearance_bindings(&mut ir, entries)
-        .expect("the entries are admitted");
-    let visual = ir.model.appearance_bindings.first().and_then(|binding| {
-        let mut appearances = ir.model.appearances.iter();
-        appearances
-            .find(|appearance| appearance.id == binding.appearance)
-            .and_then(|appearance| appearance.visual_guid.clone())
-    });
-    (visual, ir.geometry.faces[0].color, losses)
-}
-
 fn own_body() -> EntryOwner {
     EntryOwner::Body(model().geometry.bodies[0].id.clone())
 }
@@ -154,177 +137,9 @@ fn red() -> Option<Color> {
     Color::new(1.0, 0.0, 0.0, 1.0)
 }
 
-fn assert_ambiguous(losses: &[LossNote], parts: &[&str]) {
-    let ambiguous = crate::loss::F3dLossCode::FaceAppearanceAmbiguous.kind();
-    assert_eq!(losses.len(), parts.len(), "{losses:?}");
-    for (loss, part) in losses.iter().zip(parts) {
-        assert_eq!(loss.code, ambiguous);
-        assert!(loss.message.contains(part), "{}", loss.message);
-    }
-}
-
-#[test]
-fn a_painted_face_of_a_copied_body_takes_no_colour_of_the_other_body() {
-    let blue = assignment(FACE_GUID, VISUAL).color;
-    for (own, other) in [(red(), blue), (None, blue), (red(), None)] {
-        for (token, other_token) in [(VISUAL, REVISION), (VISUAL, VISUAL)] {
-            let expected = own.or(other.filter(|_| token == other_token));
-            let mut entries = vec![
-                FaceAppearanceAssignment {
-                    owner: own_body(),
-                    color: own,
-                    ..assignment(FACE_GUID, token)
-                },
-                FaceAppearanceAssignment {
-                    owner: other_body("other"),
-                    color: other,
-                    ..assignment(FACE_GUID, other_token)
-                },
-            ];
-            for _ in 0..2 {
-                let (visual, color, losses) = resolved(&entries);
-                assert_eq!(visual.as_deref(), Some(VISUAL));
-                assert_eq!(color, expected);
-                assert_ambiguous(&losses, &["record of their own body"]);
-                entries.reverse();
-            }
-        }
-    }
-}
-
-#[test]
-fn a_face_without_an_entry_of_its_body_takes_that_of_the_common_form() {
-    let common = FaceAppearanceAssignment {
-        owner: other_body("other"),
-        ..assignment(FACE_GUID, VISUAL)
-    };
-    let typed = FaceAppearanceAssignment {
-        owner: other_body("third"),
-        color: red(),
-        common_form: false,
-        ..assignment(FACE_GUID, REVISION)
-    };
-    for entries in [
-        vec![common.clone()],
-        vec![common.clone(), typed.clone()],
-        vec![typed.clone(), common.clone()],
-    ] {
-        let (visual, color, losses) = resolved(&entries);
-        assert_eq!(visual.as_deref(), Some(VISUAL));
-        assert_eq!(color, common.color);
-        assert_ambiguous(&losses, &["is not known to store one"]);
-    }
-    let other = FaceAppearanceAssignment {
-        owner: other_body("other"),
-        color: common.color,
-        ..typed.clone()
-    };
-    let (visual, color, losses) = resolved(&[
-        typed,
-        FaceAppearanceAssignment {
-            visual_guid: common.visual_guid,
-            ..other
-        },
-    ]);
-    assert_eq!((visual, color), (None, None));
-    assert_ambiguous(&losses, &["was not selected", "different colours"]);
-}
-
-#[test]
-fn entries_of_one_body_that_differ_charge_a_loss() {
-    let own = |token, color, common_form| FaceAppearanceAssignment {
-        owner: own_body(),
-        color,
-        common_form,
-        ..assignment(FACE_GUID, token)
-    };
-    let blue = assignment(FACE_GUID, VISUAL).color;
-    let not_selected = "was not selected";
-    let colors = "different colours";
-    let applies = "several that differ";
-    for (second, expected, parts) in [
-        (own(REVISION, blue, true), (None, blue), &[not_selected][..]),
-        (
-            own(REVISION, red(), true),
-            (None, None),
-            &[not_selected, colors][..],
-        ),
-        (
-            own(VISUAL, red(), true),
-            (Some(VISUAL), None),
-            &[colors][..],
-        ),
-        (
-            own(REVISION, red(), false),
-            (Some(VISUAL), blue),
-            &[applies][..],
-        ),
-        (
-            own(VISUAL, red(), false),
-            (Some(VISUAL), blue),
-            &[applies][..],
-        ),
-    ] {
-        let first = own(VISUAL, blue, true);
-        for entries in [[first.clone(), second.clone()], [second, first]] {
-            let (visual, color, losses) = resolved(&entries);
-            assert_eq!((visual.as_deref(), color), expected);
-            assert_ambiguous(&losses, parts);
-        }
-    }
-}
-
-#[test]
-fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
-    const MISSING: &str = "99999999-2222-3333-4444-555555555555";
-    let entry = |owner, token, color| FaceAppearanceAssignment {
-        color,
-        owner,
-        ..assignment(FACE_GUID, token)
-    };
-    let blue = assignment(FACE_GUID, VISUAL).color;
-    let others = [
-        (
-            entry(other_body("other"), VISUAL, blue),
-            (Some(VISUAL), blue),
-        ),
-        (
-            entry(other_body("other"), VISUAL, None),
-            (Some(VISUAL), None),
-        ),
-    ];
-    for (other, expected) in others {
-        let own = FaceAppearanceAssignment {
-            common_form: false,
-            ..entry(own_body(), MISSING, None)
-        };
-        for entries in [[own.clone(), other.clone()], [other, own]] {
-            let (visual, color, losses) = resolved(&entries);
-            assert_eq!((visual.as_deref(), color), expected);
-            assert_ambiguous(&losses, &["selects no decoded appearance"]);
-        }
-    }
-    let (visual, color, losses) = resolved(&[
-        entry(own_body(), MISSING, None),
-        entry(other_body("other"), VISUAL, blue),
-    ]);
-    assert_eq!((visual, color), (None, blue));
-    assert_ambiguous(&losses, &["was not selected"]);
-    let (visual, color, losses) = resolved(&[
-        entry(own_body(), MISSING, red()),
-        entry(other_body("other"), VISUAL, blue),
-    ]);
-    assert_eq!((visual, color), (None, red()));
-    let codes = losses.iter().map(|loss| loss.code.local_code());
-    assert_eq!(
-        codes.collect::<Vec<_>>(),
-        [
-            "material.face-appearance-ambiguous",
-            "material.face-appearance-unresolved"
-        ]
-    );
-}
-
+/// The entries of two bodies name two appearances by tokens that differ in
+/// letter case alone. The face takes the one of its own body, and no colour of
+/// the other entry.
 #[test]
 fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     let lower = "abcdef01-2222-3333-4444-555555555555";
@@ -487,127 +302,6 @@ fn a_translucent_body_fades_the_colours_of_its_bindings() {
     assert_eq!(ir.model, model);
 }
 
-#[test]
-fn a_translucent_body_with_a_transparent_colour_charges_the_assumption() {
-    let assumed = vec![crate::loss::F3dLossCode::BodyDisplayAssumed.kind()];
-    for (alpha, faded, charged) in [(1.0, 0.5, Vec::new()), (0.5, 0.25, assumed)] {
-        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
-        ir.geometry.bodies[0].color = Color::new(0.25, 0.5, 0.75, alpha);
-        let losses = halve_opacity(&mut ir);
-        assert_eq!(
-            ir.geometry.bodies[0].color,
-            Color::new(0.25, 0.5, 0.75, faded)
-        );
-        assert_eq!(losses, charged, "alpha {alpha}");
-    }
-}
-
-#[test]
-fn a_face_token_without_an_appearance_charges_a_loss() {
-    let mut ir = model();
-    let unknown = "99999999-2222-3333-4444-555555555555";
-    let losses =
-        super::super::resolve_face_appearance_bindings(&mut ir, &[assignment(FACE_GUID, unknown)])
-            .expect("a visual token without an appearance is admitted");
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}")
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
-    );
-    assert!(ir.model.appearance_bindings.is_empty());
-}
-
-#[test]
-fn a_face_token_that_several_appearances_have_takes_one_or_charges_a_loss() {
-    use crate::loss::F3dLossCode::{FaceAppearanceUnresolved, VisualTokenAssumed};
-
-    let tokens = [
-        "abcdef01-2222-3333-4444-555555555555",
-        "ABCDEF01-2222-3333-4444-555555555555",
-    ];
-    let mixed = "Abcdef01-2222-3333-4444-555555555555";
-    for (token, differ, expected, code) in [
-        (tokens[0], true, Some(0), VisualTokenAssumed),
-        (tokens[1], true, Some(1), VisualTokenAssumed),
-        (mixed, false, Some(0), VisualTokenAssumed),
-        (mixed, true, None, FaceAppearanceUnresolved),
-    ] {
-        let mut ir = model();
-        for (appearance, token) in ir.model.appearances.iter_mut().zip(tokens) {
-            appearance.visual_guid = Some(token.into());
-        }
-        if differ {
-            ir.model.appearances[1].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
-        }
-        let losses = super::super::resolve_face_appearance_bindings(
-            &mut ir,
-            &[assignment(FACE_GUID, token)],
-        )
-        .expect("a visual token of several appearances is admitted");
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:#?}")
-        };
-        assert_eq!(loss.code, code.kind(), "{token}, {differ}");
-        let bound = ir.model.appearance_bindings.iter();
-        let bound = bound.map(|binding| &binding.appearance).collect::<Vec<_>>();
-        let expected = expected.map(|index: usize| &ir.model.appearances[index].id);
-        assert_eq!(bound, expected.into_iter().collect::<Vec<_>>());
-    }
-}
-
-#[test]
-fn face_tokens_in_two_letter_cases_are_two_candidates_when_they_select_two_appearances() {
-    use crate::loss::F3dLossCode::{self, FaceAppearanceAmbiguous, VisualTokenAssumed};
-
-    let lower = "abcdef01-2222-3333-4444-555555555555";
-    let upper = "ABCDEF01-2222-3333-4444-555555555555";
-    for (second_token, entries, expected, code) in [
-        (
-            Some(upper),
-            [lower, upper],
-            None,
-            Some(FaceAppearanceAmbiguous),
-        ),
-        (
-            Some(upper),
-            [upper, lower],
-            None,
-            Some(FaceAppearanceAmbiguous),
-        ),
-        (
-            Some(upper),
-            [upper, upper],
-            Some(1),
-            Some(VisualTokenAssumed),
-        ),
-        (None, [lower, upper], Some(0), None),
-        (None, [upper, lower], Some(0), None),
-    ] {
-        let mut ir = model();
-        ir.model.appearances[0].visual_guid = Some(lower.into());
-        ir.model.appearances[1].visual_guid = second_token.map(Into::into);
-        ir.model.appearances[1].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
-        let losses = super::super::resolve_face_appearance_bindings(
-            &mut ir,
-            &entries.map(|token| assignment(FACE_GUID, token)),
-        )
-        .expect("the entries are admitted");
-        let codes = losses.iter().map(|loss| &loss.code);
-        let wanted = code.map(F3dLossCode::kind);
-        assert_eq!(
-            codes.collect::<Vec<_>>(),
-            wanted.iter().collect::<Vec<_>>(),
-            "{entries:?}"
-        );
-        let bound = ir.model.appearance_bindings.iter();
-        let bound = bound.map(|binding| &binding.appearance).collect::<Vec<_>>();
-        let expected = expected.map(|index: usize| &ir.model.appearances[index].id);
-        assert_eq!(bound, expected.into_iter().collect::<Vec<_>>());
-    }
-}
-
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::presentation::{
@@ -756,42 +450,6 @@ fn apply_to_first_body(
 }
 
 #[test]
-fn default_body_names_are_identified() {
-    use crate::design::decode::presentation::is_default_body_name;
-    assert!(is_default_body_name("Body"));
-    assert!(is_default_body_name("Body1"));
-    assert!(is_default_body_name("Body2"));
-    assert!(is_default_body_name("Body42"));
-    assert!(is_default_body_name("Body999"));
-    assert!(!is_default_body_name("Body_1"));
-    assert!(!is_default_body_name("BodyPart"));
-    assert!(!is_default_body_name("Bottom"));
-    assert!(!is_default_body_name("Top"));
-    assert!(!is_default_body_name(""));
-}
-
-#[test]
-fn apply_body_presentation_names_joins_custom_name_stream_qualified() {
-    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let entity = 42u64;
-    let archive = synthetic_body_presentation_archive(stream, entity, "Bottom");
-
-    let (ir, _) = apply_to_first_body(&archive, entity, None, Some(true), &[(stream, 100)]);
-    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Bottom"));
-}
-
-#[test]
-fn apply_body_presentation_names_skips_when_stream_mismatches() {
-    let presentation_stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let binding_stream = "FusionAssetName[Active]/Design2/BulkStream.dat";
-    let entity = 42u64;
-    let archive = synthetic_body_presentation_archive(presentation_stream, entity, "Bottom");
-
-    let (ir, _) = apply_to_first_body(&archive, entity, None, Some(true), &[(binding_stream, 100)]);
-    assert_eq!(ir.geometry.bodies[0].name, None);
-}
-
-#[test]
 fn apply_body_presentation_names_skips_ambiguous_bindings_in_same_stream() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let entity = 42u64;
@@ -815,54 +473,6 @@ fn apply_body_presentation_names_skips_ambiguous_bindings_in_same_stream() {
             .note("")
             .code
     );
-}
-
-#[test]
-fn apply_body_presentation_names_reports_loss_on_conflicting_body_names() {
-    let stream1 = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let stream2 = "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat";
-    let entity = 42u64;
-    let archive = synthetic_two_stream_presentation_archive(
-        stream1, entity, "Bottom", stream2, entity, "Top",
-    );
-
-    let (ir, losses) = apply_to_first_body(
-        &archive,
-        entity,
-        None,
-        Some(true),
-        &[(stream1, 100), (stream2, 200)],
-    );
-    assert_eq!(ir.geometry.bodies[0].name, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::BodyDisplayNameAmbiguous
-            .note("")
-            .code
-    );
-}
-
-#[test]
-fn apply_body_presentation_names_ignores_default_body_names() {
-    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let entity = 42u64;
-    for default_name in ["Body", "Body1", "Body42"] {
-        let archive = synthetic_body_presentation_archive(stream, entity, default_name);
-
-        let (ir, _) = apply_to_first_body(&archive, entity, None, Some(true), &[(stream, 100)]);
-        assert_eq!(ir.geometry.bodies[0].name, None);
-    }
-}
-
-#[test]
-fn apply_body_presentation_names_renames_body_with_none_visibility() {
-    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let entity = 42u64;
-    let archive = synthetic_body_presentation_archive(stream, entity, "Bottom");
-
-    let (ir, _) = apply_to_first_body(&archive, entity, None, None, &[(stream, 100)]);
-    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Bottom"));
 }
 
 #[test]

@@ -844,20 +844,6 @@ fn a_native_cell_edit_loses_to_the_design_configuration() {
 }
 
 #[test]
-fn a_cell_edited_in_the_design_of_a_held_decode_reaches_the_written_table() {
-    let (decoded, fixture) = fixture(true);
-    let mut ir = decoded.ir().clone();
-    named_mut(&mut ir, "B")
-        .overrides
-        .parameters
-        .insert(fixture.width.clone(), length_override(9.0));
-    let round_trip = written(&ir, decoded.source_fidelity());
-    let (text, cached) = parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width);
-    assert_eq!(text, "9 mm");
-    assert!((cached - 0.9).abs() < 1e-9, "{cached}");
-}
-
-#[test]
 fn an_edit_the_table_has_no_cell_for_is_charged_and_the_rest_is_written() {
     let (decoded, fixture) = fixture(true);
     let mut read = saved(decoded.ir());

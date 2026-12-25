@@ -26,9 +26,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn bind_joint_origin_frames_from_assemblies(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],

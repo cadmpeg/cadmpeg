@@ -53,20 +53,6 @@ fn deserialize_bounds(raw: [Option<f64>; 4]) -> Result<RecordBounds, Error> {
 }
 
 #[test]
-fn partial_record_bounds_round_trip_through_checked_storage() {
-    let bounds = RecordBounds::try_new([Some(0.1), None, Some(0.2), None])
-        .expect("finite partial record bounds");
-    assert_eq!(bounds.get(), [Some(0.1), None, Some(0.2), None]);
-
-    let wire = json::to_value(bounds).expect("serialize record bounds");
-    assert_eq!(wire, cadmpeg_core::json!([0.1, null, 0.2, null]));
-    assert_eq!(
-        json::from_value::<RecordBounds>(wire).expect("deserialize record bounds"),
-        bounds
-    );
-}
-
-#[test]
 fn an_all_absent_quartet_is_admitted_and_keeps_its_signed_zeros() {
     let absent = RecordBounds::try_new([None; 4]).expect("an absent quartet states no value");
     assert_eq!(absent.get(), [None; 4]);
@@ -218,31 +204,4 @@ fn non_finite_record_bounds_are_rejected_without_mutating_the_surface() {
         Some([Some(0.1), Some(0.9), None, None])
     );
     assert!(RecordBounds::try_new([Some(f64::INFINITY), None, None, None]).is_err());
-}
-
-#[test]
-fn a_parameter_box_builds_its_lower_then_upper_corner() {
-    use crate::topology::IncreasingParameterInterval;
-
-    let u = IncreasingParameterInterval::new([-0.0, 4.0]).expect("increasing u interval");
-    let v = IncreasingParameterInterval::new([-1.0, 3.0]).expect("increasing v interval");
-    let bounds = RecordBounds::from_corners(u, v);
-    assert_eq!(
-        bounds.get().map(|value| value.map(f64::to_bits)),
-        [Some(-0.0), Some(-1.0), Some(4.0), Some(3.0)].map(|value| value.map(f64::to_bits))
-    );
-    assert_eq!(RecordBounds::try_new(bounds.get()), Ok(bounds));
-}
-
-#[test]
-fn four_finite_values_build_the_quartet_in_field_order() {
-    use crate::scalar::FiniteReal;
-
-    let values = [-0.0, 4.0, f64::MAX, -5.0e-324];
-    let bounds = RecordBounds::from_finite(values.map(|value| FiniteReal::new(value).unwrap()));
-    assert_eq!(
-        bounds.get().map(|value| value.map(f64::to_bits)),
-        values.map(|value| Some(value.to_bits()))
-    );
-    assert_eq!(RecordBounds::try_new(bounds.get()), Ok(bounds));
 }

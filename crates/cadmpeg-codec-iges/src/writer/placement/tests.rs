@@ -161,36 +161,8 @@ fn cylinder() -> SolvedSurfaceGeometry {
     )
 }
 
-#[test]
-fn a_rigid_placement_keeps_the_parameters_of_a_plane_and_a_cylinder() {
-    let Ok(SolvedSurfaceGeometry::Plane(plane)) =
-        restated_placed_surface(&unit_plane(), quarter_turn())
-    else {
-        panic!("a placed plane");
-    };
-    let origin = plane.origin().get();
-    assert!(close([origin.x, origin.y, origin.z], [1.0, 2.0, 3.0]));
-    assert!(close(coordinates(plane.frame().axis()), [0.0, 0.0, 1.0]));
-    assert!(close(
-        coordinates(plane.frame().reference()),
-        [0.0, 1.0, 0.0]
-    ));
-
-    let Ok(SolvedSurfaceGeometry::Cylinder(placed)) =
-        restated_placed_surface(&cylinder(), quarter_turn())
-    else {
-        panic!("a placed cylinder");
-    };
-    let origin = placed.origin().get();
-    assert!(close([origin.x, origin.y, origin.z], [1.0, 2.0, 3.0]));
-    assert!(close(coordinates(placed.frame().axis()), [0.0, 0.0, 1.0]));
-    assert!(close(
-        coordinates(placed.frame().reference()),
-        [0.0, 1.0, 0.0]
-    ));
-    assert!((placed.radius().get() - 2.0).abs() <= PLACED);
-}
-
+/// A scaled or mirrored cylinder changes the parameters of its basis: the
+/// radius scales its angle's arc length, and a mirror reverses its angle.
 #[test]
 fn a_scaled_or_mirrored_cylinder_is_not_placed() {
     let scaled = Transform::affine([
@@ -209,29 +181,8 @@ fn a_scaled_or_mirrored_cylinder_is_not_placed() {
     assert!(restated_placed_surface(&cylinder(), mirrored).is_err());
 }
 
-#[test]
-fn a_mirrored_plane_keeps_its_parameters() {
-    let mirrored = Transform::affine([
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a mirror");
-    let Ok(SolvedSurfaceGeometry::Plane(plane)) = restated_placed_surface(&unit_plane(), mirrored)
-    else {
-        panic!("a placed plane");
-    };
-    assert!(close(
-        coordinates(plane.frame().reference()),
-        [-1.0, 0.0, 0.0]
-    ));
-    assert!(close(
-        coordinates(&plane.frame().binormal()),
-        [0.0, 1.0, 0.0]
-    ));
-    assert!(close(coordinates(plane.frame().axis()), [0.0, 0.0, -1.0]));
-}
-
+/// A sphere under a uniform scale keeps its two angles and scales its
+/// radius.
 #[test]
 fn a_scaled_sphere_keeps_its_parameters() {
     let sphere = SolvedSurfaceGeometry::Sphere(

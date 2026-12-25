@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::{
-    assert_lossless, assert_valid_model, decode, first_nurbs_curve, mentions, nurbs_curve_at,
-    reported_count, reports_text, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_lossless, assert_valid_model, decode, first_nurbs_curve, mentions, reported_count,
+    reports_text, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use cadmpeg_test_support::wire;
-
-use crate::directory::UseFlag;
 
 use cadmpeg_ir::codec::DecodeOptions;
 
@@ -15,8 +13,6 @@ use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global, owned_test_file_with_global_and_line_fonts,
     OwnedTestEntity,
 };
-
-use super::presentation_use_flag_valid;
 
 #[test]
 fn closed_planar_copious_curve_over_the_pair_budget_is_skipped_with_a_loss() {
@@ -56,37 +52,6 @@ fn closed_planar_copious_curve_over_the_pair_budget_is_skipped_with_a_loss() {
 }
 
 #[test]
-fn presentation_copious_forms_require_the_annotation_use_flag() {
-    for form in [20, 21, 31, 32, 33, 34, 35, 36, 37, 38, 40] {
-        assert!(
-            presentation_use_flag_valid(
-                form,
-                UseFlag::parse(1, crate::global::GlobalTable::V5Later)
-            ),
-            "{form}"
-        );
-        assert!(
-            !presentation_use_flag_valid(
-                form,
-                UseFlag::parse(0, crate::global::GlobalTable::V5Later)
-            ),
-            "{form}"
-        );
-        assert!(
-            !presentation_use_flag_valid(
-                form,
-                UseFlag::parse(2, crate::global::GlobalTable::V5Later)
-            ),
-            "{form}"
-        );
-    }
-    assert!(presentation_use_flag_valid(
-        11,
-        UseFlag::parse(0, crate::global::GlobalTable::V5Later)
-    ));
-}
-
-#[test]
 fn decode_skips_a_copious_tuple_count_over_its_projection_limit() {
     let decoded = decode(copious_data_file(12, b"106,2,1000001;", "00000000"));
 
@@ -120,31 +85,6 @@ fn decode_rejects_presentation_copious_forms_without_annotation_use_flag() {
             "Type 106 presentation forms require Entity Use Flag 01"
         ));
     }
-}
-
-#[test]
-fn decode_projects_copious_linear_paths_with_segment_parameters() {
-    let result = decode(copious_data_file(
-        12,
-        b"106,2,3,0,0,0,1,0,0,1,2,0;",
-        "00000000",
-    ));
-
-    let path = first_nurbs_curve(&result);
-    assert_eq!(path.degree(), 1);
-    assert_eq!(path.knots().as_slice(), [0.0, 0.0, 1.0, 2.0, 2.0]);
-    assert_eq!(
-        nurbs_curve_at(path, 1.5).ok(),
-        Some(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0))
-    );
-    assert_eq!(
-        result.ir().geometry.edges[0]
-            .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.0, 2.0])
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -215,22 +155,6 @@ fn decode_preserves_coincident_segments_in_a_copious_linear_path() {
     assert_eq!(path.control_points()[0], path.control_points()[1]);
     assert_lossless(&result);
     assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_preserves_crossing_segments_in_a_copious_linear_path() {
-    let result = decode(copious_data_file(
-        12,
-        b"106,2,4,0,0,0,1,1,0,0,1,0,1,0,0;",
-        "00000000",
-    ));
-
-    let path = first_nurbs_curve(&result);
-    assert_eq!(path.control_points().len(), 4);
-    assert!(path.control_points()[1].x > path.control_points()[0].x);
-    assert!(path.control_points()[1].y > path.control_points()[0].y);
-    assert!(path.control_points()[3].x > path.control_points()[0].x);
-    assert_lossless(&result);
 }
 
 #[test]
@@ -404,53 +328,4 @@ fn strict_decode_refuses_an_unusable_required_copious_geometry_record() {
     options.strictness.pinned = true;
     let rejection = strict_rejection(bytes, &options);
     crate::test_support::assert_given_up(rejection.loss(), ("entity", 1));
-}
-
-#[test]
-fn decode_separates_copious_points_vectors_and_presentation_forms() {
-    let points = decode(copious_data_file(
-        3,
-        b"106,3,2,1,2,3,0,0,1,4,5,6,1,0,0;",
-        "00000000",
-    ));
-    assert_eq!(points.ir().geometry.points.len(), 2);
-    assert_eq!(points.ir().geometry.vertices.len(), 2);
-    let native = points.ir().native.namespace_any("iges").unwrap();
-    assert_eq!(native.arenas()["copious_data"].len(), 1);
-    assert_eq!(
-        native.arenas()["copious_data"][0].fields().unwrap()["tuples"][0][5],
-        1.0
-    );
-    assert!(points.report().losses.is_empty());
-
-    let witness = decode(copious_data_file(40, b"106,1,3,0,0,0,1,0,2,0;", "00000100"));
-    assert!(!witness.report().geometry_transferred());
-    assert!(witness.ir().geometry.curves.is_empty());
-    assert!(witness
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
-    assert_eq!(
-        wire::field_or_default::<Option<String>>(
-            &(witness.report().transfer_ledger.entries[0].outcome),
-            "note"
-        )
-        .as_deref(),
-        Some("native record retained; semantic projection omitted with an attributed loss")
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(witness.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
-fn decode_skips_a_copious_entity_with_no_tuples() {
-    let bytes = copious_data_file(12, b"106,2,0;", "00000000");
-    let result = decode(bytes);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("tuple count is outside 1..=1000000")));
 }

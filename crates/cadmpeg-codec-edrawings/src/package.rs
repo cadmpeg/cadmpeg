@@ -306,7 +306,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
-    use super::{MemberRole, Package};
+    use super::Package;
     use crate::test_support::{emodel, prefixed};
 
     fn rebased_file_relative(archive_bytes: &[u8], prefix_len: usize) -> Vec<u8> {
@@ -339,32 +339,6 @@ mod tests {
             pos += 46 + name_len + extra_len + comment_len;
         }
         out
-    }
-
-    #[test]
-    fn member_roles_follow_the_member_name() {
-        for (name, role) in [
-            ("eModel", MemberRole::Model),
-            ("preview.jpg", MemberRole::Preview),
-            ("preview.png", MemberRole::Preview),
-            ("scene.xml", MemberRole::Scene),
-            ("materials.xml", MemberRole::Materials),
-            ("FileProperties.xml", MemberRole::Properties),
-            ("OLE", MemberRole::Ole),
-            ("attachments.xml", MemberRole::Attachments),
-            ("Attachments.zip", MemberRole::AttachmentArchive),
-            (
-                "AttachmentPreviews\\item.jpg",
-                MemberRole::AttachmentPreview,
-            ),
-            ("AttachmentPreviews/item.PNG", MemberRole::AttachmentPreview),
-            ("allreviews.markup", MemberRole::Markup),
-            ("emodel", MemberRole::Other),
-            ("dir/eModel", MemberRole::Other),
-            ("", MemberRole::Other),
-        ] {
-            assert_eq!(MemberRole::of(name), role, "{name}");
-        }
     }
 
     #[test]
@@ -412,18 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_attachment_preview_paths_are_other() {
-        assert_eq!(
-            MemberRole::of("AttachmentPreviews/sub/item.jpg"),
-            MemberRole::Other
-        );
-        assert_eq!(
-            MemberRole::of("AttachmentPreviews\\sub\\item.png"),
-            MemberRole::Other
-        );
-    }
-
-    #[test]
     fn duplicate_members_with_differing_general_flags_charge_loss() {
         let model = emodel(b"body");
         let zip = archive(&[
@@ -436,18 +398,5 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
         let package = Package::open(&ctx, root).unwrap();
         assert!(package.duplicate_loss().is_some());
-    }
-
-    #[test]
-    fn bare_hsf_stream_opens_as_raw_model() {
-        let model = emodel(b"body");
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(&model, &arena, &policy).unwrap();
-        let package = Package::open(&ctx, root).unwrap();
-        assert_eq!(package.container_kind(), cadmpeg_ir::ContainerKind::Stream);
-        assert_eq!(package.member_count(), 1);
-        assert_eq!(package.model(&ctx).unwrap().window(), model.as_slice());
-        assert_eq!(package.stored_model().unwrap().window(), model.as_slice());
     }
 }

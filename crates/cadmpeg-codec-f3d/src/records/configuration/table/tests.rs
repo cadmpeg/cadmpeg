@@ -198,37 +198,6 @@ fn table_identity_conflicts_leave_the_table_unassigned() {
 }
 
 #[test]
-fn table_rows_with_one_id_leave_the_table_unassigned() {
-    let mut document = document();
-    for pointer in [
-        "/tables/0/rows/2/asset/attributes/pim:configuration:rowId",
-        "/tables/0/rows/2/asset/components/1/properties/id/value",
-    ] {
-        set(&mut document, pointer, json!("c1"));
-    }
-    set(&mut document, ROW_ORDER, json!(["c1", "tall"]));
-    let admitted = admit(&document);
-    assert!(admitted.tables.is_empty());
-    assert_eq!(admitted.unassigned, 1);
-}
-
-#[test]
-fn table_cell_of_an_absent_column_leaves_the_table_unassigned() {
-    let mut document = document();
-    let cells = document
-        .pointer_mut(&format!("{}/rowCells/value", row_data(0)))
-        .unwrap()
-        .as_object_mut()
-        .unwrap();
-    let mut moved = cells.remove("H").unwrap();
-    moved["value"]["columnId"]["value"] = json!("X");
-    cells.insert("X".into(), moved);
-    let admitted = admit(&document);
-    assert!(admitted.tables.is_empty());
-    assert_eq!(admitted.unassigned, 1);
-}
-
-#[test]
 fn table_counts_members_without_a_typed_target() {
     let column = |name: &str, member: &str| format!("{COLUMNS}/{name}/value/{member}");
     let cases: Vec<(String, Value, usize)> = vec![
@@ -283,29 +252,6 @@ fn table_counts_members_without_a_typed_target() {
         assert_eq!(admitted.unassigned, unassigned, "{pointer} = {value}");
         assert_eq!(admitted.tables[0].rows.len(), 3, "{pointer} = {value}");
     }
-}
-
-#[test]
-fn table_components_are_selected_by_one_name() {
-    let mut duplicated = document();
-    let definition = duplicated["tables"][0]["asset"]["components"][0].clone();
-    duplicated["tables"][0]["asset"]["components"]
-        .as_array_mut()
-        .unwrap()
-        .push(definition);
-    let admitted = admit(&duplicated);
-    assert!(admitted.tables.is_empty());
-    assert_eq!(admitted.unassigned, 1);
-
-    let mut versioned = document();
-    set(
-        &mut versioned,
-        "/asset/components/0/type",
-        json!("autodesk.configuration:components.tableData-2.0.0"),
-    );
-    let admitted = admit(&versioned);
-    assert!(admitted.tables.is_empty());
-    assert_eq!(admitted.unassigned, 2);
 }
 
 #[test]

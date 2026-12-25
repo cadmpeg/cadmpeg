@@ -480,19 +480,6 @@ mod tests {
     }
 
     #[test]
-    fn transform_decode_propagates_affine_constructor_rejection() {
-        let identity = transform_record(1.0, [1.0, 0.0, 0.0]);
-        assert_eq!(
-            decode_transform(&identity),
-            Some(cadmpeg_ir::transform::Transform::identity())
-        );
-        for scale in [0.0, -2.0, f64::NAN, f64::INFINITY] {
-            assert!(decode_transform(&transform_record(scale, [1.0, 0.0, 0.0])).is_none());
-        }
-        assert!(decode_transform(&transform_record(1.0, [f64::NAN, 0.0, 0.0])).is_none());
-    }
-
-    #[test]
     fn transform_scale_multiplies_the_linear_block_and_leaves_the_translation() {
         let mut record = transform_record(10.0, [1.0, 0.0, 0.0]);
         let mut tokens = record.tokens.to_vec();

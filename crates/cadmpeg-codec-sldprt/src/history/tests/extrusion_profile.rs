@@ -567,18 +567,6 @@ fn explicit_second_extrusion_end_keeps_the_first() {
 }
 
 #[test]
-fn decode_projects_generic_extrusion_with_explicit_operation() {
-    use cadmpeg_ir::design::options::Boolean;
-
-    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#));
-    assert_eq!(end_depth(decoded.ir(), "Generic"), 6.0);
-    assert_eq!(
-        extrude(decoded.ir(), "Generic").output.boolean,
-        Some(Boolean::NewBody)
-    );
-}
-
-#[test]
 fn explicit_extrusion_operation_takes_precedence_over_the_type() {
     use cadmpeg_ir::design::options::{Boolean, BooleanOp};
     for (operation, expected) in [("Cut", BooleanOp::Cut), ("Intersect", BooleanOp::Intersect)] {

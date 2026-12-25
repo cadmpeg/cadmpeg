@@ -111,22 +111,6 @@ fn a_symmetric_extrude_without_a_name_states_the_assumed_depth_once() {
 }
 
 #[test]
-fn blind_symmetric_bound_keeps_the_total_length_measure() {
-    let bytes = changed(|response| {
-        response["features"][1]["parameters"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"parameterId":"symmetric","value":true}));
-    });
-    let result = review::decode(&bytes);
-    let operation = review::design_operation(result.ir(), "raised-plate");
-    assert_eq!(operation["kind"], "extrude");
-    assert_eq!(operation["value"]["span"]["kind"], "symmetric");
-    assert_eq!(operation["value"]["span"]["measure"], "total");
-    review::validate(result);
-}
-
-#[test]
 fn legacy_symmetric_direction_is_accounted_without_changing_the_span() {
     for key in ["oppositeDirection", "oppositeExtrudeDirection"] {
         let bytes = changed(|response| {

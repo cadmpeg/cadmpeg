@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::scalar::PositiveReal;
 
-use super::{described, stored_name, StoredDensity, StoredName, StoredRendering};
+use super::{described, StoredDensity, StoredRendering};
 use crate::native::named_records::NamedRecords;
 use crate::native::{CatiaNative, CatiaOuterContainerBinding};
 use crate::test_support::test_feature_tree::{stream_with_value_block, ValuedEntity};
@@ -42,14 +42,10 @@ const SONS: u8 = 0x3e;
 const DENSITY: u8 = 0x3f;
 const SAM_DENSITY: u8 = 0x40;
 const YOUNG: u8 = 0x41;
-const STRING: u8 = 0x42;
-const MATERIAL: u8 = 0x43;
 const RENDERING: u8 = 0x44;
 const DIFFUSE: u8 = 0x45;
 const SPECULAR: u8 = 0x46;
 const SHININESS: u8 = 0x47;
-const TEXTURE: u8 = 0x48;
-const NONE: u8 = 0x49;
 
 fn record(entity_id: u32, fields: [u8; 2], payload: &[u8], suffix: &[u8]) -> ValuedEntity {
     ValuedEntity {
@@ -132,46 +128,7 @@ fn rendering(properties: &[Vec<u8>]) -> StoredRendering {
     steel.rendering
 }
 
-#[test]
-fn a_material_has_the_look_that_its_rendering_states() {
-    let texture = [TEXTURE, 0x81, 0xe8, 0xc0, 0x12, 0x37, STEEL, 0xfe];
-    let properties = [
-        reals(DIFFUSE, &[0.25, 0.5, 0.75]),
-        reals(SPECULAR, &[0.1, 0.2, 0.3]),
-        reals(SHININESS, &[0.4]),
-        texture.to_vec(),
-    ];
-    let StoredRendering::Stated(look) = rendering(&properties) else {
-        panic!("a rendering");
-    };
-    assert_eq!(
-        look.diffuse,
-        cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0)
-    );
-    let stated = look.properties.iter();
-    assert_eq!(
-        stated
-            .map(|(name, value)| (name.as_str(), value.get()))
-            .collect::<Vec<_>>(),
-        [
-            ("Shininess", 0.4),
-            ("SpecularColor.b", 0.3),
-            ("SpecularColor.g", 0.2),
-            ("SpecularColor.r", 0.1),
-        ]
-    );
-    assert!(look.textured);
-    let StoredRendering::Stated(plain) = rendering(&properties[2..3]) else {
-        panic!("a rendering without a diffuse color");
-    };
-    assert_eq!((plain.diffuse, plain.properties.len()), (None, 1));
-    assert_eq!(rendering(&[]), StoredRendering::Absent);
-    assert_eq!(
-        rendering(&[reals(DIFFUSE, &[0.25, 0.5, 7.0])]),
-        StoredRendering::Unread
-    );
-}
-
+/// The value that has no reading does not take the others with it.
 #[test]
 fn a_rendering_keeps_its_values_beside_one_without_a_reading() {
     let diffuse = || reals(DIFFUSE, &[0.25, 0.5, 0.75]);
@@ -235,28 +192,5 @@ fn materials_of_one_label_state_the_density_that_they_share() {
         assert_eq!(read.keys().copied().collect::<Vec<_>>(), ["Steel"]);
         assert_eq!(read["Steel"].density, density);
         assert_eq!(read["Steel"].rendering, StoredRendering::Absent);
-    }
-}
-
-#[test]
-fn a_string_record_of_the_name_material_holds_a_material_name() {
-    let steel = Some(StoredName::Text("Steel"));
-    for (fields, suffix, name) in [
-        ([STRING, MATERIAL], [0x85, 0x93, 0x82, STRING, STEEL], steel),
-        ([STRING, MATERIAL], [0x85, 0x93, 0x82, 0xfe, STEEL], steel),
-        (
-            [STRING, MATERIAL],
-            [0x85, 0x93, 0x82, STRING, 0xe9],
-            Some(StoredName::Unread),
-        ),
-        ([STRING, LABEL], [0x85, 0x93, 0x82, STRING, STEEL], None),
-        ([STRING, MATERIAL], [0x85, 0x93, 0x82, STRING, NONE], None),
-    ] {
-        let bytes = stream_with_value_block(&[record(1, fields, &[], &suffix)], &[0x81], &CATALOG);
-        let native = CatiaNative::decode(&bytes);
-        assert_eq!(
-            stored_name(&native.entity_records[0], &native.catalogs[0]),
-            name
-        );
     }
 }

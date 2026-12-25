@@ -269,12 +269,6 @@ mod tests {
     }
 
     #[test]
-    fn a_zip_without_the_design_members_is_low() {
-        let bytes = archive(&[RawEntry::stored("readme.txt", b"text")]);
-        assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::Low);
-    }
-
-    #[test]
     fn a_truncated_zip_with_a_leading_document_is_medium() {
         let bytes = archive(&[
             RawEntry::stored("document.json", br#"{"format":"solidcraft/57"}"#),

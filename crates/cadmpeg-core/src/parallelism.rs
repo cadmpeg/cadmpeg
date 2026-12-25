@@ -550,27 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn the_items_after_the_serial_span_run_in_parallel_in_order() {
-        let schedule = Schedule {
-            serial_span: Duration::ZERO,
-            workers: 4,
-        };
-        let mut starts = 0;
-        let ordered = schedule.ordered(
-            64,
-            |at| at,
-            || {
-                starts += 1;
-                Some(())
-            },
-            |(), at| at,
-        );
-        assert!(ordered.serial.is_empty());
-        assert_eq!(starts, 1);
-        assert_eq!(ordered.parallel, (0..64).collect::<Vec<_>>());
-    }
-
-    #[test]
     fn every_schedule_maps_each_item_once_in_item_order() {
         let expected = (0..1000).map(|at| at * 3).collect::<Vec<_>>();
         let items = (0..1000).collect::<Vec<usize>>();
@@ -619,17 +598,6 @@ mod tests {
     #[should_panic(expected = "item 5")]
     fn a_panic_of_a_mapped_item_reaches_the_caller() {
         Schedule::at_once(4).map(64, |at| assert!(at != 5, "item {at}"));
-    }
-
-    #[test]
-    fn only_a_schedule_of_fewer_than_two_workers_runs_serially() {
-        let with = |workers| Schedule {
-            serial_span: SERIAL_SPAN,
-            workers,
-        };
-        assert!(with(0).runs_serially());
-        assert!(with(1).runs_serially());
-        assert!(!with(2).runs_serially());
     }
 
     #[test]

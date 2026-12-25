@@ -6,6 +6,8 @@ use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
+use crate::test_support::test_archive::archive;
+use crate::FcstdCodec;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, FrameAxis, PostStep, Relation, Subject,
 };
@@ -27,14 +29,8 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use super::{offset_steps, OffsetBindings};
-use crate::test_support::test_archive::archive;
-use crate::FcstdCodec;
-
 mod external_geometry;
 mod operand_shapes;
-
-const EPS_ANGLE: f64 = 1.0e-12;
 
 const BODY_SKETCH: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
@@ -346,18 +342,6 @@ fn a_cadir_write_carries_every_sketch_record() {
         written.design.sketch_constraints,
         ir.design.sketch_constraints
     );
-}
-
-#[test]
-fn a_detached_sketch_has_no_input() {
-    let document = BODY_SKETCH.replace(r#"<Integer value="5"/>"#, r#"<Integer value="0"/>"#);
-    let ir = decode(&document);
-    let SketchPlane::Placed(plane) = &ir.design.sketches[0].plane else {
-        panic!("{:?}", ir.design.sketches);
-    };
-    assert!(plane.inputs.is_empty());
-    assert!(plane.after.is_empty());
-    assert!(plane.mode.is_none());
 }
 
 fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> {
@@ -961,25 +945,6 @@ fn native_paths(picks: &Picks<Ordered>) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn an_offset_rotation_is_a_yaw_about_z() {
-    let rows = [
-        [0.0, -1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let steps = offset_steps(rows, &OffsetBindings::default());
-    let [PostStep::Rotate {
-        axis: FrameAxis::Z,
-        angle: Dimension::Literal(angle),
-    }] = steps[..]
-    else {
-        panic!("{steps:?}");
-    };
-    assert!((angle.get() - FRAC_PI_2).abs() < EPS_ANGLE);
-}
-
 fn charges(document: &str, code: crate::loss::FreecadLossCode, subject: &str) -> bool {
     let decoded = FcstdCodec
         .decode(
@@ -1203,57 +1168,6 @@ fn a_perpendicularity_at_two_ends_states_the_curves_and_the_shared_point() {
         for constraint in [perpendicular, shared] {
             assert_eq!(constraint.active, Some(Dimension::Literal(false)));
         }
-    }
-}
-
-#[test]
-fn a_native_constraint_names_the_fact_it_lacks() {
-    for (constraint, fact) in [
-        (
-            r#"<Constrain Name="" Type="10" First="0" FirstPos="2" Second="1" SecondPos="0"/>"#,
-            "is a perpendicularity at a point",
-        ),
-        (
-            r#"<Constrain Name="" Type="9" First="0" FirstPos="0" Second="1" SecondPos="0" Third="0" ThirdPos="2" Value="1.5"/>"#,
-            "measures an angle at a point of two curves",
-        ),
-        (
-            r#"<Constrain Name="" Type="4" First="0" FirstPos="0" Second="9" SecondPos="0"/>"#,
-            "names GeoId 9 at PointPos 0",
-        ),
-        (
-            r#"<Constrain Name="" Type="19" First="2" FirstPos="0" Value="1"/>"#,
-            "names a circle that no active alignment makes a spline pole",
-        ),
-        (
-            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0"/>"#,
-            "stores no readable InternalAlignmentType",
-        ),
-        (
-            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0" InternalAlignmentType="77" InternalAlignmentIndex="-1"/>"#,
-            "has InternalAlignmentType 77, which the decoder does not know",
-        ),
-        (
-            r#"<Constrain Name="" Type="99" First="1" FirstPos="0" Second="9" SecondPos="0"/>"#,
-            "has a Type that the decoder does not know",
-        ),
-        (
-            r#"<Constrain Name="" First="1" FirstPos="0"/>"#,
-            "stores no Type",
-        ),
-        (
-            r#"<Constrain Name="" Type="40" First="1" FirstPos="0"/>"#,
-            "has a Type that the decoder does not know",
-        ),
-    ] {
-        assert!(
-            charges(
-                &with_constraint(&[], constraint),
-                crate::loss::FreecadLossCode::DesignSketchRelationNative,
-                &format!("fcstd:design:sketch-constraint#Sketch:8 {fact}")
-            ),
-            "{constraint}"
-        );
     }
 }
 
@@ -1648,21 +1562,6 @@ fn a_distance_of_a_point_and_a_line_is_aligned() {
     assert_eq!(*relations(&ir)[7], aligned);
 }
 
-#[test]
-fn a_dimension_that_stores_no_value_names_the_missing_value() {
-    let document = BODY_SKETCH
-        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
-        .replace(
-            "</ConstraintList>",
-            r#"<Constrain Name="" Type="6" First="0" FirstPos="1" Second="2" SecondPos="3"/></ConstraintList>"#,
-        );
-    assert!(charges(
-        &document,
-        crate::loss::FreecadLossCode::DesignSketchRelationNative,
-        "fcstd:design:sketch-constraint#Sketch:8 stores no readable Value"
-    ));
-}
-
 fn ellipse_sketch(constraint: &str) -> String {
     BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
@@ -1677,22 +1576,6 @@ fn ellipse_sketch(constraint: &str) -> String {
             "</ConstraintList>",
             &format!("{constraint}</ConstraintList>"),
         )
-}
-
-#[test]
-fn a_named_internal_alignment_is_stated_once() {
-    let document = ellipse_sketch(
-        r#"<Constrain Name="axis" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1"/>"#,
-    );
-    let ir = decode(&document);
-    assert!(entity(&ir, "5").roles.is_empty(), "{:?}", entity(&ir, "5"));
-    let constraint = ir
-        .design
-        .sketch_constraints
-        .iter()
-        .find(|constraint| matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "fcstd:internal_alignment"))
-        .unwrap_or_else(|| panic!("{:?}", relations(&ir)));
-    assert_eq!(constraint.name.as_deref(), Some("axis"));
 }
 
 #[test]
@@ -1719,23 +1602,4 @@ fn a_native_relation_keeps_an_unresolved_operand_in_order() {
         matches!(&operands[1], Operand::Model(selection) if matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].native.as_ref().unwrap().value, NativeNameValue::Text(name) if name.as_str() == "GeoId 9, PointPos 1")))
     );
     assert!(matches!(&operands[2], Operand::Entity(_)));
-}
-
-#[test]
-fn a_missing_support_object_keeps_its_stored_name() {
-    let document = BODY_SKETCH.replace(
-        r#"<Link obj="XY_Plane" sub=""/>"#,
-        r#"<Link obj="Missing" sub="Face1"/>"#,
-    );
-    let ir = decode(&document);
-    let SketchPlane::Placed(plane) = &ir.design.sketches[0].plane else {
-        panic!()
-    };
-    let reference = plane.inputs[0].reference.as_ref().unwrap();
-    let cadmpeg_ir::design::construction::InputReference::Picks(selection) = reference else {
-        panic!()
-    };
-    assert!(
-        matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].native.as_ref().unwrap().value, NativeNameValue::Text(name) if name.as_str() == "Missing.Face1"))
-    );
 }

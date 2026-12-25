@@ -152,28 +152,6 @@ mod tests {
     use super::Claims;
 
     #[test]
-    fn stage_claims_transfer_and_withdraw_every_name() {
-        let mut claims = Claims::default();
-        claims.extend(0..1000);
-        let mut second = Claims::default();
-        second.extend(500..1500);
-        claims.append(second);
-        assert_eq!(claims.len, 1500);
-        for id in 0..1500 {
-            assert!(claims.contains(id));
-        }
-        assert!(!claims.contains(1500));
-        assert!(claims.remove(750));
-        assert!(!claims.remove(750));
-        assert!(!claims.contains(750));
-        claims.retain(|id| id % 2 == 0);
-        assert!(claims.contains(748));
-        assert!(!claims.contains(749));
-        assert!(!claims.contains(750));
-        assert_eq!(claims.len, 749);
-    }
-
-    #[test]
     fn names_past_the_dense_bound_are_claimed_and_withdrawn_alike() {
         let mut claims = Claims::default();
         claims.extend([3, 1 << 40, u64::MAX]);

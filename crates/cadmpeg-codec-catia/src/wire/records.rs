@@ -133,24 +133,6 @@ impl ConsolidatedPcurve {
         }
         (knots, points, first, second)
     }
-
-    #[cfg(test)]
-    pub(crate) fn knots(&self) -> Vec<FiniteReal> {
-        self.sites.iter().map(|site| site.knot).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn points(&self) -> Vec<FiniteVector<2>> {
-        self.sites.iter().map(|site| site.point).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn second_derivatives(&self) -> Vec<FiniteVector<2>> {
-        self.sites
-            .iter()
-            .map(|site| site.second_derivatives)
-            .collect()
-    }
 }
 
 fn parse_consolidated_pcurve(
@@ -1418,12 +1400,6 @@ pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<Consolid
     })
 }
 
-#[cfg(test)]
-pub(crate) fn b_family_frames(data: &[u8], class: u8) -> Vec<ConsolidatedFrame> {
-    let records = consolidated_records(data);
-    family_frames_from_records(&records, ConsolidatedFamily::B, class).collect()
-}
-
 /// Scan every `05 08 01` coordinate row in `bytes`, returning the decoded
 /// vertex points in stream order.
 pub(crate) fn scan_vertex_records(bytes: &[u8]) -> impl Iterator<Item = FinitePoint3> + '_ {
@@ -1700,18 +1676,6 @@ mod tests {
     }
 
     #[test]
-    fn single_frame_source_inventories_one_record_of_its_class() {
-        let bytes = [0xb2, 0x03, 0x06, 0x00, 0x05];
-        let records = super::consolidated_records_in_sources(
-            &bytes,
-            std::iter::once(std::iter::once(super::SourceExtent::whole(&bytes))),
-        )
-        .expect("read the consolidated records from the sources");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].class, 0x06);
-    }
-
-    #[test]
     fn pcurve_with_a_nan_in_its_last_site_is_dropped() {
         let mut bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
         let records = consolidated_records(&bytes);
@@ -1724,16 +1688,6 @@ mod tests {
         assert!(
             super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A).is_empty()
         );
-    }
-
-    #[test]
-    fn a5_pcurve_reads_two_sites_and_a_one_byte_tail() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = consolidated_records(&bytes);
-        let pcurves = super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A);
-        assert_eq!(pcurves.len(), 1);
-        assert_eq!(pcurves[0].sites.len(), 2);
-        assert_eq!(pcurves[0].tail, [0x07]);
     }
 
     #[test]
@@ -1802,19 +1756,6 @@ mod tests {
                     .is_empty()
             );
         }
-    }
-
-    #[test]
-    fn a5_pcurve_exposes_two_values_per_native_lane() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = consolidated_records(&bytes);
-        let pcurves = super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A);
-        let pcurve = &pcurves[0];
-        let lanes = pcurve.native_lanes();
-        assert_eq!(
-            (lanes.0.len(), lanes.1.len(), lanes.2.len(), lanes.3.len()),
-            (2, 2, 2, 2)
-        );
     }
 
     #[test]

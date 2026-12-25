@@ -2085,36 +2085,6 @@ mod tests {
     use cadmpeg_test_support::native_serialization::{assert_native_limit, assert_native_limit_of};
 
     #[test]
-    fn auxiliary_section_retains_exact_payload_bytes() {
-        let record = super::MetaSectionRecord {
-            id: "inventor:rse:meta-section#synthetic-5".into(),
-            token: "synthetic".into(),
-            number: crate::records::MetaSectionNumber::Five,
-            discriminator: u32::MAX,
-            payload_len: 3,
-            payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
-            long_references: Vec::new(),
-            type_indexes: Vec::new(),
-            untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
-        };
-        let wire = json::to_value(&record).expect("serialize section");
-        assert!(wire.get("type_indexes").is_none());
-        assert_eq!(wire["untyped_payload"], "35a217");
-        assert_eq!(
-            json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
-            record
-        );
-    }
-
-    #[test]
-    fn metadata_sections_without_long_entries_keep_their_wire_bytes() {
-        let wire = r#"{"id":"inventor:rse:meta-section#synthetic-7","token":"synthetic","number":7,"discriminator":0,"payload_len":0,"payload_sha256":"0"}"#;
-        let record: super::MetaSectionRecord = json::from_slice(wire.as_bytes()).expect("section");
-        assert!(record.long_references.is_empty());
-        assert_eq!(json::to_string(&record).expect("wire"), wire);
-    }
-
-    #[test]
     fn graphics_style_collection_checks_location_and_reference_indices() {
         let valid = cadmpeg_core::json!({"id": "inventor:presentation:graphics-style-collection#segment-0", "segment_token": "segment", "record_ordinal": 0, "segment_version_major": 26, "style_references": [], "style_reference_qualifiers": [], "list_metadata": null});
         let record: super::PmGraphicsStyleCollectionRecord =

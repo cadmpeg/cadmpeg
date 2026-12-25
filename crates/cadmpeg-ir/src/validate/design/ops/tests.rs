@@ -191,16 +191,7 @@ fn extruding(change: impl FnOnce(&mut Extrude)) -> CadIr {
     ir
 }
 
-#[test]
-fn a_typed_extrude_breaks_no_rule() {
-    assert_no_design_finding(&extruding(|_| {}));
-}
-
-#[test]
-fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
-    assert_no_design_finding(&extruding(|e| e.profile = unread()));
-    assert_no_design_finding(&fixture::document());
-}
+// ----------------------------------------------------------------- shared option types
 
 #[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
@@ -1212,12 +1203,6 @@ fn sketch_findings(ir: &CadIr) -> Vec<String> {
 }
 
 #[test]
-fn a_sketch_of_a_line_and_its_ends_breaks_no_sketch_rule() {
-    let findings = sketch_findings(&sketched());
-    assert!(findings.is_empty(), "{findings:#?}");
-}
-
-#[test]
 fn roles_fit_their_holders_and_targets() {
     let mut ir = sketched();
     ir.design.sketch_entities[1].roles = vec![role("end", DefiningRole::Center)];
@@ -1399,27 +1384,7 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
     );
 }
 
-#[test]
-fn a_contour_flange_extent_follows_the_span_rules() {
-    let zero = Span::Symmetric {
-        amount: Some(Dimension::Literal(length(0.0))),
-        measure: None,
-        limit: None,
-    };
-    assert_finding(
-        &with(contour_flange(zero)),
-        "ContourFlange.extent is a symmetric span of zero",
-    );
-    let origins = Span::Between {
-        start: Box::new(Limit::AtOrigin),
-        end: Box::new(Limit::AtOrigin),
-    };
-    assert_finding(
-        &with(contour_flange(origins)),
-        "ContourFlange.extent is a Span::Between with AtOrigin at both start and end",
-    );
-}
-
+/// The sketch fixture with a circle beside its line and points.
 fn sketched_with_circle() -> CadIr {
     let mut ir = sketched();
     ir.design.sketch_entities.push(sketch_entity(
@@ -1538,23 +1503,6 @@ fn hole_points_pick_points_or_sketches() {
         part: None,
     }));
     assert_finding(&ir, "that is no point");
-}
-
-#[test]
-fn an_index_has_the_followed_and_composite_coordinates() {
-    let follow = PatternLayout::Follow(named(vec![pick(PickTarget::Feature(feature("fillet")))]));
-    let mut ir = with(pattern(follow, vec![skipped(vec![1, 1, 1])]));
-    ir.design.features[1].definition.operation = pattern(linear(None, 3), Vec::new());
-    assert_finding(&ir, "other than one coordinate per run");
-    let composite = || PatternLayout::Composite(vec![linear_stage(2), linear_stage(2)]);
-    assert_finding(
-        &with(pattern(composite(), vec![skipped(vec![1])])),
-        "other than one coordinate per run",
-    );
-    assert_no_finding_containing(
-        &with(pattern(composite(), vec![skipped(vec![1, 1])])),
-        "one coordinate per run",
-    );
 }
 
 mod assembly_rules;

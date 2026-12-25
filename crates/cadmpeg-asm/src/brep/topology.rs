@@ -1580,30 +1580,6 @@ pub(super) fn shell_faces(
 }
 
 #[cfg(test)]
-pub(super) fn shell_wire_roots(
-    shell: &Record,
-    by_index: &FastMap<i64, &Record>,
-    subshell_shells: &FastMap<i64, i64>,
-) -> Vec<i64> {
-    let records_vec = records_by_index(by_index);
-    let Ok(view) = RecordTableView::new(None, &records_vec) else {
-        return Vec::new();
-    };
-    let Some(shell_pos) = pos_of_record(&view, shell) else {
-        return Vec::new();
-    };
-    let mut visited = VisitedMarks::new(&view);
-    shell_wire_roots_dense(
-        shell_pos,
-        shell,
-        &records_vec,
-        &view,
-        subshell_shells,
-        &mut visited,
-    )
-}
-
-#[cfg(test)]
 pub(super) fn shell_chain<S: std::hash::BuildHasher>(
     region_rec: &Record,
     by_index: &FastMap<i64, &Record>,

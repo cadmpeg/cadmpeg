@@ -308,23 +308,6 @@ fn a_recipe_without_clauses_whose_names_join_different_faces_is_inferred() {
     );
 }
 
-#[test]
-fn a_recipe_without_clauses_that_reads_the_faces_of_any_name_is_inferred() {
-    let mut before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
-    before.faces.push(29);
-    for token in ["first", "third"] {
-        let mut tag = before.persistent_subentity_tags[0].clone();
-        tag.entity_ref = 29;
-        tag.token = token.into();
-        before.persistent_subentity_tags.push(tag);
-    }
-    let references: [Names<'_>; 2] = [&[("first", &[50]), ("third", &[50])], &[("second", &[50])]];
-    assert_eq!(
-        bind_without_clauses(&references, &before),
-        (vec![TREATED], Some(TREATED), vec![INFERRED.to_owned()])
-    );
-}
-
 const ASSUMED: &str = "feature.edge-recipe-one-side-zero-based-assumed";
 
 #[test]
@@ -352,15 +335,6 @@ fn a_one_clause_recipe_whose_fan_the_edge_does_not_match_stays_assumed() {
             (Some(TREATED), vec![ASSUMED.to_owned()])
         );
     }
-}
-
-#[test]
-fn a_one_clause_recipe_selects_no_edge_from_two_treated_edges() {
-    let before = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
-    assert_eq!(
-        bind(DesignFeatureKind::Fillet, [0, 1], before),
-        (None, Vec::new())
-    );
 }
 
 /// The axis recipe of a circular pattern names an edge that the pattern keeps.

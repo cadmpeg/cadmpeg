@@ -132,16 +132,6 @@ pub(crate) fn placed_uniform_offset_circle_file(form: i64, matrix: &[u8]) -> Vec
     )
 }
 
-pub(crate) fn placed_uniform_offset_line_file(form: i64, matrix: &[u8]) -> Vec<u8> {
-    placed_uniform_offset_file(
-        110,
-        b"110,0,0,0,2,0,0;",
-        b"130,1,1,0,,,0.5,,,,0,0,1,0,1;",
-        form,
-        matrix,
-    )
-}
-
 fn placed_uniform_offset_file(
     source_type: i64,
     source_parameters: &[u8],
@@ -230,17 +220,6 @@ pub(crate) fn function_offset_line_file() -> Vec<u8> {
                 "00000000",
                 "130,1,3,3,2,2,0,0,0,0,0,0,1,0,1;",
             ),
-        ],
-        FIXTURE_GLOBAL,
-    )
-}
-
-pub(crate) fn composite_curve_file() -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(110, 0, "CHILD1", "00010000", "110,0,0,0,1,0,0;"),
-            OwnedTestEntity::new(110, 0, "CHILD2", "00010000", "110,1,0,0,1,1,0;"),
-            OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,2,1,3;"),
         ],
         FIXTURE_GLOBAL,
     )

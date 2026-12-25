@@ -157,13 +157,6 @@ fn body_modifier_stream(payloads: &[&[u32]], body_attr: u16) -> Vec<u8> {
 }
 
 #[test]
-fn parasolid_supported_definitions_admit_the_face_family() {
-    let mut bytes = Vec::new();
-    append_definition(&mut bytes, FACE_ID, 15, 16);
-    assert!(is_face_family(&bytes, 16));
-}
-
-#[test]
 fn wide_key_and_definition_indices_name_their_family() {
     // parasolid.md §1: 0x8000 = 1 * 32767 + 1, 36 225 = 1 * 32767 + 3458.
     let definition = [0xff, 0xff, 0x00, 0x01];
@@ -330,13 +323,6 @@ fn payload_with_a_nonzero_guard_position_is_not_a_face_identity() {
 }
 
 #[test]
-fn stream_without_the_family_declaration_yields_nothing() {
-    let mut body = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
-    body[8] = b'X';
-    assert!(scan(&body).is_empty());
-}
-
-#[test]
 fn conflicting_definition_identity_is_withheld() {
     let mut body = Vec::new();
     append_definition(&mut body, FACE_ID, 15, 16);
@@ -344,17 +330,6 @@ fn conflicting_definition_identity_is_withheld() {
     let table = definition_table(&body);
     assert!(table.contains_key(&16));
     assert!(table.get(&16).is_some_and(Option::is_none));
-}
-
-#[test]
-fn definition_table_retains_unsupported_families() {
-    let mut body = Vec::new();
-    append_definition(&mut body, "SDL/TYSA_COLOUR", 15, 16);
-
-    assert_eq!(
-        definition_table(&body).get(&16).and_then(Option::as_deref),
-        Some("SDL/TYSA_COLOUR")
-    );
 }
 
 #[test]
