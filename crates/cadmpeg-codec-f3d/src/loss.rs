@@ -499,6 +499,7 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeOneSideBaseAssumed,
     HistoricalEdgeSelectionDeletedSetAssumed,
     HistoricalEdgeSelectionLeftoverAssumed,
+    /// share, or members that share their candidate edges take all of them.
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
     HistoricalEdgeSelectionTwoClauseTailAssumed,
