@@ -920,3 +920,112 @@ fn verifies_backward_main_line_deltas_and_allows_offline_branch_links() {
         .iter()
         .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
 }
+
+#[test]
+fn excludes_consumed_partitions_from_persisted_calls_across_layouts() {
+    let cube = cube_stream();
+    // Root node 1 with child nodes [10, 11].
+    let root_props = br#"{"children":[10,11]}"#;
+    // 6-slot PersistedCalls key [10, [0]] and [11, [0]].
+    // Entry helper: [pid, [true, [[true, 2], after]]]
+    // pid 1: after = [false] in call 10, stays removed.
+    // pid 2: after = [false] in call 10, revived with [true, 5] in call 11.
+    // pid 3: after = [true, 3] in call 10, kept.
+    let key_10: [u8; 4] = [0x92, 10, 0x91, 0];
+    let key_11: [u8; 4] = [0x92, 11, 0x91, 0];
+    // [0, [0], [true, [[], [[1,[true,[[true,2],[false]]]], [2,[true,[[true,2],[false]]]], [3,[true,[[true,2],[true,3]]]]]]], [false], [false], [false]]
+    let call_10: Vec<u8> = vec![
+        0x96, 0, 0x91, 0, 0x92, 0xc3, 0x93, 0x90, 0x93, 0x92, 1, 0x92, 0xc3, 0x92, 0x92, 0xc3, 2,
+        0x91, 0xc2, 0x92, 2, 0x92, 0xc3, 0x92, 0x92, 0xc3, 2, 0x91, 0xc2, 0x92, 3, 0x92, 0xc3,
+        0x92, 0x92, 0xc3, 2, 0x92, 0xc3, 3, 0x90, 0x91, 0xc2, 0x91, 0xc2, 0x91, 0xc2,
+    ];
+    let call_11: Vec<u8> = vec![
+        0x96, 0, 0x91, 0, 0x92, 0xc3, 0x93, 0x90, 0x91, 0x92, 2, 0x92, 0xc3, 0x92, 0x92, 0xc3, 4,
+        0x92, 0xc3, 5, 0x90, 0x91, 0xc2, 0x91, 0xc2, 0x91, 0xc2,
+    ];
+    let db_brb = sqlite_db_with_tables(&[
+        TableData {
+            name: "BodyRevisionBlocks",
+            sql: "CREATE TABLE BodyRevisionBlocks(PartitionID INTEGER, ChunkIndex INTEGER, Block BLOB, Phase INTEGER, IsDeleted INTEGER)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Int(1), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+                (2, vec![Field::Int(2), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+                (3, vec![Field::Int(3), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(0), Field::Blob(root_props)])],
+        },
+        TableData {
+            name: "PersistedCalls",
+            sql: "CREATE TABLE PersistedCalls(RowID INTEGER PRIMARY KEY, CallKey BLOB, CallData BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Int(1), Field::Blob(&key_10), Field::Blob(&call_10)]),
+                (2, vec![Field::Int(2), Field::Blob(&key_11), Field::Blob(&call_11)]),
+            ],
+        },
+    ]);
+    let archive_brb = zip_archive(&[("workspace", &db_brb)], true);
+    let decoded_brb = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive_brb), &DecodeOptions::default())
+        .unwrap();
+    let mut ids: Vec<&str> = decoded_brb
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["shapr3d:p2:body#2", "shapr3d:p3:body#2"]);
+
+    // 3-slot PersistedCalls with IsDeleted=0 and mark=i32::MAX still drops records with after=[false].
+    // [0, [0], [true, [[[1, 2147483647], [2, 2147483647]], [], [[0, [true, 4], [false]], [1, [true, 2], [true, 3]]]]]]
+    let mut call_3slot: Vec<u8> = vec![0x93, 0, 0x91, 0, 0x92, 0xc3, 0x93, 0x92, 0x92, 1, 0xd2];
+    call_3slot.extend_from_slice(&i32::MAX.to_be_bytes());
+    call_3slot.extend_from_slice(&[0x92, 2, 0xd2]);
+    call_3slot.extend_from_slice(&i32::MAX.to_be_bytes());
+    call_3slot.extend_from_slice(&[
+        0x90, 0x92, 0x93, 0, 0x92, 0xc3, 4, 0x91, 0xc2, 0x93, 1, 0x92, 0xc3, 2, 0x92, 0xc3, 3,
+    ]);
+    let db_brp = sqlite_db_with_tables(&[
+        TableData {
+            name: "BodyRevisionPartitions",
+            sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB, Phase INTEGER, IsDeleted INTEGER)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Int(1), Field::Blob(&cube), Field::Null, Field::Int(2), Field::Int(0)]),
+                (2, vec![Field::Int(2), Field::Blob(&cube), Field::Null, Field::Int(2), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(0), Field::Blob(root_props)])],
+        },
+        TableData {
+            name: "PersistedCalls",
+            sql: "CREATE TABLE PersistedCalls(RowID INTEGER PRIMARY KEY, CallKey BLOB, CallData BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Blob(&key_10), Field::Blob(&call_3slot)])],
+        },
+    ]);
+    let archive_brp = zip_archive(&[("workspace", &db_brp)], true);
+    let decoded_brp = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive_brp), &DecodeOptions::default())
+        .unwrap();
+    let ids_brp: Vec<&str> = decoded_brp
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.as_str())
+        .collect();
+    assert_eq!(ids_brp, vec!["shapr3d:p2:body#2"]);
+}

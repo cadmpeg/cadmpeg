@@ -230,8 +230,12 @@ fn collect_chunked_revisions(
         *scan_capped |= outcome == ScanOutcome::Capped;
     }
 
+    let removed = removed_partitions_from_calls(db)?;
     let mut sources = Vec::new();
     for (pid, chunks) in stable_chunks {
+        if removed.contains(&pid) {
+            continue;
+        }
         let Some(bytes) = assemble_chunks(pid, "Block", chunks, allowance, losses) else {
             continue;
         };
@@ -323,13 +327,9 @@ fn collect_single_partitions(
     }
 
     let mut rows: BTreeMap<i64, PartitionRow> = BTreeMap::new();
-    let mut has_is_deleted = false;
     let outcome = db.scan_table("BodyRevisionPartitions", |row| {
-        if row.has_column("IsDeleted") {
-            has_is_deleted = true;
-            if row.get_bool("IsDeleted").unwrap_or(false) {
-                return Ok(());
-            }
+        if row.has_column("IsDeleted") && row.get_bool("IsDeleted").unwrap_or(false) {
+            return Ok(());
         }
         let Some(pid) = row.get_i64("PartitionID") else {
             return Ok(());
@@ -370,11 +370,7 @@ fn collect_single_partitions(
     })?;
     *scan_capped |= outcome == ScanOutcome::Capped;
 
-    let removed = if has_is_deleted {
-        BTreeSet::new()
-    } else {
-        removed_partitions_from_calls(db)?
-    };
+    let removed = removed_partitions_from_calls(db)?;
     let mut sources = Vec::new();
     for (pid, entry) in rows {
         if removed.contains(&pid) {
@@ -1255,12 +1251,13 @@ fn decode_call_outputs(bytes: &[u8], is_effects: bool) -> Vec<(i64, i64)> {
     let Some(MpValue::Array(items)) = decode_msgpack_value(bytes) else {
         return Vec::new();
     };
-    let outs = if is_effects {
-        match items.first() {
-            Some(MpValue::Array(list)) => list.as_slice(),
-            _ => return Vec::new(),
-        }
-    } else if items.len() == 3 {
+    if is_effects {
+        let Some(MpValue::Array(outs)) = items.first() else {
+            return Vec::new();
+        };
+        return decode_partition_marks(outs);
+    }
+    if items.len() == 3 {
         let Some(MpValue::Array(slot)) = items.get(2) else {
             return Vec::new();
         };
@@ -1270,14 +1267,79 @@ fn decode_call_outputs(bytes: &[u8], is_effects: bool) -> Vec<(i64, i64)> {
         let Some(MpValue::Array(inner)) = slot.get(1) else {
             return Vec::new();
         };
-        match inner.first() {
-            Some(MpValue::Array(list)) => list.as_slice(),
-            _ => return Vec::new(),
+        let Some(MpValue::Array(outs)) = inner.first() else {
+            return Vec::new();
+        };
+        let mut pairs = decode_partition_marks(outs);
+        if let Some(MpValue::Array(records)) = inner.get(2) {
+            for rec in records {
+                let MpValue::Array(fields) = rec else {
+                    continue;
+                };
+                let Some(idx) = fields
+                    .first()
+                    .and_then(MpValue::as_i64)
+                    .and_then(|v| usize::try_from(v).ok())
+                else {
+                    continue;
+                };
+                let Some(MpValue::Array(after)) = fields.get(2) else {
+                    continue;
+                };
+                if matches!(after.first(), Some(MpValue::Bool(false))) {
+                    if let Some(pair) = pairs.get_mut(idx) {
+                        pair.1 = -1;
+                    }
+                }
+            }
         }
-    } else {
-        return Vec::new();
-    };
+        return pairs;
+    }
+    if items.len() == 5 || items.len() == 6 {
+        let Some(MpValue::Array(slot)) = items.get(2) else {
+            return Vec::new();
+        };
+        if !matches!(slot.first(), Some(MpValue::Bool(true))) {
+            return Vec::new();
+        }
+        let Some(MpValue::Array(inner)) = slot.get(1) else {
+            return Vec::new();
+        };
+        let Some(MpValue::Array(entries)) = inner.get(1) else {
+            return Vec::new();
+        };
+        let mut pairs = Vec::new();
+        for entry in entries {
+            let MpValue::Array(pair) = entry else {
+                continue;
+            };
+            let Some(pid) = pair.first().and_then(MpValue::as_i64) else {
+                continue;
+            };
+            let Some(MpValue::Array(opt)) = pair.get(1) else {
+                continue;
+            };
+            if !matches!(opt.first(), Some(MpValue::Bool(true))) {
+                continue;
+            }
+            let Some(MpValue::Array(state)) = opt.get(1) else {
+                continue;
+            };
+            let Some(MpValue::Array(after)) = state.get(1) else {
+                continue;
+            };
+            match after.first() {
+                Some(MpValue::Bool(false)) => pairs.push((pid, -1)),
+                Some(MpValue::Bool(true)) => pairs.push((pid, 0)),
+                _ => {}
+            }
+        }
+        return pairs;
+    }
+    Vec::new()
+}
 
+fn decode_partition_marks(outs: &[MpValue]) -> Vec<(i64, i64)> {
     let mut pairs = Vec::new();
     for entry in outs {
         if let MpValue::Array(pair) = entry {
