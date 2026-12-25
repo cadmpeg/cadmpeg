@@ -17,6 +17,7 @@ use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
 use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
+use crate::axis_tail::AxisTail;
 use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
 
@@ -685,7 +686,6 @@ const HELD_LINE_REACH: usize = 64;
 const HELD_LINE_LEAD: usize = 32;
 /// Those bytes where no i32 `-1` follows the version.
 const HELD_LINE_SHORT_LEAD: usize = 28;
-const EPS_HELD_DIRECTION: f64 = 1.0e-9;
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 const CONTACT_CLASSES: &[&str] = &[
@@ -715,9 +715,8 @@ pub(crate) struct WalkedLine {
     pub(crate) at: usize,
     pub(crate) sketch: u32,
     pub(crate) slot: u16,
-    /// The seven f64 after the handle block of the component: the length of the line, its start
-    /// and its direction, in metres and model coordinates.
-    pub(crate) held: [f64; 7],
+    /// The seven f64 after the handle block of the component, in model coordinates.
+    pub(crate) held: AxisTail,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2327,7 +2326,7 @@ impl<'b> Reader<'b> {
         }
     }
 
-    fn held_line(&self, from: usize) -> Option<[f64; 7]> {
+    fn held_line(&self, from: usize) -> Option<AxisTail> {
         let run = self.find(&HANDLE_RUN, from, from + HELD_LINE_REACH)?;
         let tail = run + HANDLE_RUN.len();
         if !self.zeros(tail, 4) || !self.zeros(tail + 8, 12) {
@@ -2340,16 +2339,8 @@ impl<'b> Reader<'b> {
         } else {
             return None;
         };
-        let mut held = [0.0; 7];
-        for (index, value) in held.iter_mut().enumerate() {
-            *value = self
-                .pf64(values + 8 * index)
-                .ok()
-                .filter(|value| value.is_finite())?;
-        }
-        let [length, .., x, y, z] = held;
-        let unit = (x * x + y * y + z * z - 1.0).abs() <= EPS_HELD_DIRECTION;
-        (unit && length > 0.0).then_some(held)
+        self.check_depth_stop().ok()?;
+        AxisTail::at(self.b, values)
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {

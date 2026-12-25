@@ -269,6 +269,60 @@ fn the_extrude_replaces_the_base_feature() {
     );
 }
 
+/// [`sketch_and_extrude`] with `state` on the extrude.
+fn extrude_with(state: impl Fn(&mut cadmpeg_ir::design::feature::Feature)) -> CadIr {
+    let mut ir = sketch_and_extrude(blind(), false);
+    let mut features = ir.design.features.iter_mut();
+    state(features.find(|held| held.id.as_str() == EXTRUDE).unwrap());
+    ir
+}
+
+#[test]
+fn an_extrude_with_a_state_that_no_item_holds_is_not_written_as_complete() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::assembly::AssemblyContext;
+
+    let placement = Construction::new(Vec::new(), None);
+    let assembly = AssemblyContext {
+        participants: std::collections::BTreeMap::new(),
+    };
+    for ir in [
+        extrude_with(|held| held.unstated = Some(cadmpeg_ir::topology::Unstated::Members)),
+        extrude_with(|held| held.placement = Some(Box::new(placement.clone()))),
+        extrude_with(|held| held.definition.assembly = Some(assembly.clone())),
+    ] {
+        let (report, decoded) = write(&ir);
+        assert!(!kinds(&decoded).contains(&"extrude"));
+        let missing = loss(&report, EVALUATION_MISSING).join("\n");
+        assert!(missing.contains(EXTRUDE), "{missing}");
+    }
+}
+
+#[test]
+fn a_written_extrude_names_the_treatment_of_its_result_that_no_record_holds() {
+    use cadmpeg_ir::design::feature::FuzzyTolerance;
+
+    let named = |ir: &CadIr| {
+        let (report, decoded) = write(ir);
+        assert_eq!(kinds(&decoded), ["sketch", "extrude"]);
+        let mut losses = report.losses.iter();
+        losses.any(|loss| {
+            loss.message.contains("splitter boundaries") && loss.message.contains(EXTRUDE)
+        })
+    };
+    let tolerance = |stated: FuzzyTolerance| {
+        extrude_with(move |held| held.definition.fuzzy_tolerance = Some(stated.clone()))
+    };
+    assert!(named(&extrude_with(
+        |held| held.definition.refine = Some(true)
+    )));
+    assert!(named(&tolerance(FuzzyTolerance::Automatic)));
+    assert!(!named(&extrude_with(
+        |held| held.definition.refine = Some(false)
+    )));
+    assert!(!named(&tolerance(FuzzyTolerance::KernelDefault)));
+}
+
 /// The decode of a written design holds native feature scopes, which hold
 /// no byte form without the source file: the rewrite takes the design from
 /// its neutral records and names that reason (cadir-v11.md §3.4, W2).

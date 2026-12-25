@@ -91,7 +91,7 @@ use crate::families::standard::fbb;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
-use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::places::Places;
 use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
@@ -5766,7 +5766,7 @@ fn point_on_nurbs_surface(
     if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
-    let mut parameters = nearest_pole_parameters(surface, point);
+    let mut parameters = surface.nearest_pole_parameters(point);
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
