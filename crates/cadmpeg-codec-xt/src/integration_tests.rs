@@ -327,6 +327,11 @@ fn an_assembly_places_its_body_once_per_instance() {
             && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
                 && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
     }));
+    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
 /// The millimetre tolerance of a position that passes through metres.
