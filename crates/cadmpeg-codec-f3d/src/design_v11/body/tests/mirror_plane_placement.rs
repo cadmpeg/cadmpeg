@@ -237,9 +237,9 @@ fn part() -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{PART_UUID}")).unwrap()
 }
 
-fn owned_by(uuid: &str) -> Option<DesignScopeOwner> {
+fn owner(uuid: &str) -> DesignScopeOwner {
     let id = ProductDefinitionId::mint(format!("f3d:model:component#{uuid}")).unwrap();
-    Some(DesignScopeOwner::Component(id))
+    DesignScopeOwner::Component(id)
 }
 
 /// A Mirror of the part, where `in_part`, or of the root component, whose plane
@@ -248,9 +248,9 @@ fn owned_by(uuid: &str) -> Option<DesignScopeOwner> {
 fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Document {
     let meta_stream = "f3d:Design/MetaStream.dat";
     let mut mirror = mirror_scope(construction(identity.is_none().then_some(41)));
-    mirror.product_owner = owned_by(if in_part { PART_UUID } else { ROOT_UUID });
+    mirror.product_owner = Some(owner(if in_part { PART_UUID } else { ROOT_UUID }));
     let mut plane = work_plane(41);
-    plane.product_owner = owned_by(ROOT_UUID);
+    plane.product_owner = Some(owner(ROOT_UUID));
     let mut document = Document::new([mirror, plane])
         .groups([
             super::group(0, 20, &[21], DesignOperandRole::BODIES_B),
