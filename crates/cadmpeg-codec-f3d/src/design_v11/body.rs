@@ -821,8 +821,8 @@ pub(super) fn project(
         })
         .collect();
     let workers = cadmpeg_core::parallelism();
-    if workers > 1 && features.len() >= 32 && work.len() >= 16 {
-        let chunk_size = work.len().div_ceil(workers).max(8);
+    if workers > 1 && features.len() >= 64 && work.len() >= 64 {
+        let chunk_size = work.len().div_ceil(workers).max(16);
         let chunks: Vec<&[(usize, &DesignParameterScope)]> = work.chunks(chunk_size).collect();
         let outcomes = {
             let shared_features = &*features;
@@ -1839,7 +1839,7 @@ mod parallel_project_tests {
 
     #[test]
     fn parallel_project_matches_serial_eval_and_preserves_refusals() {
-        let count = 40_u32;
+        let count = 64_u32;
         let scopes: Vec<DesignParameterScope> = (1..=count)
             .map(|record| {
                 DesignParameterScope::empty(

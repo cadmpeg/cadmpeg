@@ -861,7 +861,9 @@ pub(super) fn project(
         });
     }
     let workers = cadmpeg_core::parallelism();
-    if workers > 1 && tasks.len() >= 8 {
+    if workers > 1 && tasks.len() >= 64 {
+        let chunk_size = tasks.len().div_ceil(workers).max(16);
+        let chunks: Vec<&[SketchTask<'_>]> = tasks.chunks(chunk_size).collect();
         let Scope {
             placed,
             ctx,
@@ -872,7 +874,7 @@ pub(super) fn project(
             unordered,
             parameters,
         } = *scope;
-        let forks = ctx.fork_each(workers, &tasks, |local, task| {
+        let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
             let local_scope = Scope {
                 placed,
                 ctx: local,
@@ -883,20 +885,35 @@ pub(super) fn project(
                 unordered,
                 parameters,
             };
-            run_sketch_task(task, &local_scope).ok()
+            let mut batch = Vec::with_capacity(chunk.len());
+            for (offset, task) in chunk.iter().enumerate() {
+                let (local_out, local_losses) = run_sketch_task(task, &local_scope).ok()?;
+                batch.push((offset, local_out, local_losses));
+            }
+            Some(batch)
         });
-        let mut done = 0;
-        for (task, fork) in tasks.iter().zip(forks) {
+        let mut committed_chunks = 0;
+        for (chunk, fork) in chunks.iter().zip(forks) {
             if !scope.ctx.commit_fork(&fork) {
                 break;
             }
-            let (local_out, local_losses) = fork.value;
-            apply_sketch_task(features, task, local_out, local_losses, out, losses);
-            done += 1;
+            for (offset, local_out, local_losses) in fork.value {
+                apply_sketch_task(
+                    features,
+                    &chunk[offset],
+                    local_out,
+                    local_losses,
+                    out,
+                    losses,
+                );
+            }
+            committed_chunks += 1;
         }
-        for task in &tasks[done..] {
-            let (local_out, local_losses) = run_sketch_task(task, scope)?;
-            apply_sketch_task(features, task, local_out, local_losses, out, losses);
+        for chunk in &chunks[committed_chunks..] {
+            for task in *chunk {
+                let (local_out, local_losses) = run_sketch_task(task, scope)?;
+                apply_sketch_task(features, task, local_out, local_losses, out, losses);
+            }
         }
         return Ok(());
     }
@@ -1317,7 +1334,7 @@ mod parallel_project_tests {
 
     #[test]
     fn parallel_project_matches_serial_and_deduplicates_sketches() {
-        let count = 12_usize;
+        let count = 64_usize;
         let planar_records: Vec<sketches::Sketch> = (0..count)
             .map(|idx| sketches::Sketch {
                 id: SketchId::mint(format!("f3d:model:sketch#{idx}")).unwrap(),

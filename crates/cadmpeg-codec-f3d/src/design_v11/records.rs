@@ -298,17 +298,35 @@ impl BodySlotIndex {
             }
         }
         if !needed_topologies.is_empty() {
-            let tasks: Vec<(usize, usize)> = needed_topologies.into_iter().collect();
+            let total_tasks = needed_topologies.len();
+            let mut by_history: std::collections::BTreeMap<usize, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (h_idx, state_idx) in needed_topologies {
+                by_history.entry(h_idx).or_default().push(state_idx);
+            }
+            let groups: Vec<(usize, Vec<usize>)> = by_history.into_iter().collect();
             let workers = cadmpeg_core::parallelism();
-            let resolved = Schedule::at_once(workers).map(tasks.len(), |idx| {
-                let (h_idx, state_idx) = tasks[idx];
-                let history = &histories[h_idx];
-                history
-                    .topology(&history.states()[state_idx])
-                    .map(|topology| topology.bodies.to_vec())
-            });
-            for ((h_idx, state_idx), bodies) in tasks.into_iter().zip(resolved) {
-                out.histories[h_idx].states[state_idx].bodies = bodies;
+            let resolve_group = |(h_idx, states): &(usize, Vec<usize>)| {
+                let history = &histories[*h_idx];
+                states
+                    .iter()
+                    .map(|&state_idx| {
+                        let bodies = history
+                            .topology(&history.states()[state_idx])
+                            .map(|topology| topology.bodies.to_vec());
+                        (state_idx, bodies)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let resolved = if workers > 1 && groups.len() >= 2 && total_tasks >= 16 {
+                Schedule::at_once(workers).map(groups.len(), |idx| resolve_group(&groups[idx]))
+            } else {
+                groups.iter().map(resolve_group).collect()
+            };
+            for ((h_idx, _), entries) in groups.into_iter().zip(resolved) {
+                for (state_idx, bodies) in entries {
+                    out.histories[h_idx].states[state_idx].bodies = bodies;
+                }
             }
         }
         out
