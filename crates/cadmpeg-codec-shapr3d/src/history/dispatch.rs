@@ -11,12 +11,17 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::Shapr3dLossCode;
+use crate::names::HistoryNameTable;
 
+use super::expr::VariableScope;
 use super::ids::{step_feature_id, step_native_ref};
+use super::ops;
+use super::outputs::StepOutputs;
 use super::tree::{HistoryNode, HistoryTree, StepNode};
 use super::value::insert_native_option;
 
@@ -46,7 +51,6 @@ impl StepOutcome {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn with_feature_id(mut self, feature_id: FeatureId) -> Self {
         self.feature_id = Some(feature_id);
         self
@@ -59,32 +63,53 @@ impl StepOutcome {
 }
 
 /// Shared context passed to every step reader.
-#[allow(dead_code)]
 pub(crate) struct HistoryContext<'a> {
     pub(crate) tree: &'a HistoryTree,
     pub(crate) scope_id: ProductDefinitionId,
     pub(crate) params_by_name: BTreeMap<String, ParameterId>,
     pub(crate) step_outputs: BTreeMap<i64, Vec<BodyId>>,
     pub(crate) losses: &'a mut Vec<LossNote>,
+    pub(crate) names: Option<&'a HistoryNameTable>,
+    pub(crate) vars: &'a VariableScope,
+    pub(crate) extra_params: Vec<DesignParameter>,
+    pub(crate) outputs: Option<&'a StepOutputs>,
+    pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
 }
 
 impl<'a> HistoryContext<'a> {
     pub(crate) fn new(
         tree: &'a HistoryTree,
         scope_id: ProductDefinitionId,
+        vars: &'a VariableScope,
+        names: Option<&'a HistoryNameTable>,
+        outputs: Option<&'a StepOutputs>,
+        bodies_by_partition: &'a BTreeMap<i64, BodyId>,
         losses: &'a mut Vec<LossNote>,
     ) -> Self {
+        let mut step_outputs = BTreeMap::new();
+        if let Some(step_out) = outputs {
+            for step in &tree.steps {
+                let bodies = step_out.bodies_for_step(step.id, bodies_by_partition);
+                if !bodies.is_empty() {
+                    step_outputs.insert(step.id, bodies);
+                }
+            }
+        }
         Self {
             tree,
             scope_id,
-            params_by_name: BTreeMap::new(),
-            step_outputs: BTreeMap::new(),
+            params_by_name: vars.params_by_name.clone(),
+            step_outputs,
             losses,
+            names,
+            vars,
+            extra_params: Vec::new(),
+            outputs,
+            bodies_by_partition,
         }
     }
 
     /// Look up a step parameter as a literal [`super::value::TypedValue`].
-    #[allow(dead_code)]
     pub(crate) fn param_literal(
         &self,
         step: &StepNode,
@@ -95,15 +120,42 @@ impl<'a> HistoryContext<'a> {
     }
 
     /// Look up the body outputs attributed to a step node, if exact.
-    #[allow(dead_code)]
     pub(crate) fn outputs_for_step(&self, node_id: i64) -> Option<&[BodyId]> {
         self.step_outputs.get(&node_id).map(Vec::as_slice)
+    }
+
+    /// Resolve exact live [`BodyId`] outputs for a `MaterializeImportedBodies`
+    /// step from cached call records.
+    pub(crate) fn imported_body_outputs(&self, imported_ids: &[u64]) -> Option<Vec<BodyId>> {
+        let outputs = self.outputs?;
+        Some(outputs.imported_bodies(imported_ids, self.bodies_by_partition))
     }
 }
 
 /// Built-in operation table for the history frame. Later commits and sibling
 /// slices extend this slice additively.
-pub(crate) const OP_TABLE: &[OpEntry] = &[];
+pub(crate) const OP_TABLE: &[OpEntry] = &[
+    OpEntry {
+        op_name: "MaterializeSketchPlane",
+        reader: ops::read_sketch_plane,
+    },
+    OpEntry {
+        op_name: "Extrude",
+        reader: ops::read_extrude,
+    },
+    OpEntry {
+        op_name: "MaterializeImportedBodies",
+        reader: ops::read_imported_bodies,
+    },
+    OpEntry {
+        op_name: "Delete",
+        reader: ops::read_delete,
+    },
+    OpEntry {
+        op_name: "Transform",
+        reader: ops::read_transform,
+    },
+];
 
 /// Look up a reader function for `op_name`.
 pub(crate) fn lookup_op(op_name: &str) -> Option<OpReader> {

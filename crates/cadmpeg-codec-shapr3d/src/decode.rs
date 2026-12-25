@@ -89,6 +89,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 Ok((db, summary)) => {
                     record_workspace_metadata(&summary, &mut attributes, &mut declared);
                     let mut scan_capped = summary.scan_capped;
+                    let mut bodies_by_partition = BTreeMap::new();
                     if ctx.depth().scope().holds(ArenaClass::Model) {
                         let outcome = bodies::decode_bodies(
                             ctx,
@@ -99,6 +100,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         )?;
                         model_transferred = outcome.transferred;
                         scan_capped |= outcome.scan_capped;
+                        bodies_by_partition = outcome.bodies_by_partition;
                     }
                     if model_transferred {
                         if let Some(root) = ir.state_root_definition(
@@ -126,8 +128,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     }
                     if summary.has_history_tables {
                         if ctx.depth().scope().holds(ArenaClass::Design) {
-                            let loaded =
-                                history::decode_into(&db, &summary.settings, &mut ir, &mut losses)?;
+                            let loaded = history::decode_into_with_bodies(
+                                &db,
+                                &summary.settings,
+                                &bodies_by_partition,
+                                &mut ir,
+                                &mut losses,
+                            )?;
                             if !loaded {
                                 losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                                     "workspace carries history tables without a HistoryTreeNodes table",

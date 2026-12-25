@@ -19,10 +19,13 @@ pub(crate) enum Shapr3dLossCode {
     BodyRevisionUncommitted,
     BodyTransformUnreadable,
     BodySourceUnsupported,
+    HistoryExpressionPartial,
+    HistoryExtrudeOptionPartial,
     HistoryNodeDamaged,
+    HistoryReferenceUnresolved,
     HistoryStepNative,
+    HistoryTransformPartial,
     HistoryTreeIncomplete,
-    HistoryVariablesPending,
     SketchRowUnreadable,
     SketchCurveUnsupported,
     SketchCurveUnverified,
@@ -67,17 +70,29 @@ impl Shapr3dLossCode {
                 "body.source-unsupported",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::HistoryExpressionPartial => (
+                "history.expression-partial",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::HistoryExtrudeOptionPartial => (
+                "history.extrude-option-partial",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
             Self::HistoryNodeDamaged => ("history.node-damaged", LossTaxonomy::DecodeDiagnostic),
+            Self::HistoryReferenceUnresolved => (
+                "history.reference-unresolved",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
             Self::HistoryStepNative => {
                 ("history.step-native", LossTaxonomy::FeatureHistoryRetained)
             }
+            Self::HistoryTransformPartial => (
+                "history.transform-partial",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
             Self::HistoryTreeIncomplete => {
                 ("history.tree-incomplete", LossTaxonomy::DecodeDiagnostic)
             }
-            Self::HistoryVariablesPending => (
-                "history.variables-pending",
-                LossTaxonomy::FeatureHistoryRetained,
-            ),
             Self::SketchRowUnreadable => ("sketch.row-unreadable", LossTaxonomy::DecodeDiagnostic),
             Self::SketchCurveUnsupported => (
                 "sketch.curve-unsupported",
@@ -168,15 +183,27 @@ mod tests {
                 Shapr3dLossCode::BodySourceUnsupported,
                 "body.source-unsupported",
             ),
+            (
+                Shapr3dLossCode::HistoryExpressionPartial,
+                "history.expression-partial",
+            ),
+            (
+                Shapr3dLossCode::HistoryExtrudeOptionPartial,
+                "history.extrude-option-partial",
+            ),
             (Shapr3dLossCode::HistoryNodeDamaged, "history.node-damaged"),
+            (
+                Shapr3dLossCode::HistoryReferenceUnresolved,
+                "history.reference-unresolved",
+            ),
             (Shapr3dLossCode::HistoryStepNative, "history.step-native"),
+            (
+                Shapr3dLossCode::HistoryTransformPartial,
+                "history.transform-partial",
+            ),
             (
                 Shapr3dLossCode::HistoryTreeIncomplete,
                 "history.tree-incomplete",
-            ),
-            (
-                Shapr3dLossCode::HistoryVariablesPending,
-                "history.variables-pending",
             ),
             (
                 Shapr3dLossCode::SketchRowUnreadable,

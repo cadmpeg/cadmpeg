@@ -2,34 +2,43 @@
 //! `Shapr3D` parametric modeling history decoder (`HistoryTreeNodes`).
 
 pub(crate) mod dispatch;
+pub(crate) mod expr;
 pub(crate) mod ids;
 pub(crate) mod json_nodes;
 pub(crate) mod mp_nodes;
+pub(crate) mod ops;
+pub(crate) mod outputs;
 pub(crate) mod tree;
 pub(crate) mod value;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::container::{Container, OrderedKind};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::Shapr3dLossCode;
+use crate::names::{self, HistoryNameTable};
 use crate::sqlite::SqliteDb;
 
 use self::dispatch::{decode_step, HistoryContext};
-use self::ids::{root_definition_id, timeline_container_id};
+use self::expr::build_variable_scope;
+use self::ids::timeline_container_id;
+use self::outputs::StepOutputs;
 use self::tree::HistoryTree;
 
-/// Decode `HistoryTreeNodes` into CADIR design containers and features.
-/// Returns `Ok(true)` when a `HistoryTreeNodes` table was present.
-pub(crate) fn decode_into(
+/// Decode `HistoryTreeNodes` with an optional `PartitionID -> BodyId` map so
+/// exact body outputs attach to features and imports.
+pub(crate) fn decode_into_with_bodies(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
+    bodies_by_partition: &BTreeMap<i64, BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -37,17 +46,20 @@ pub(crate) fn decode_into(
         return Ok(false);
     };
 
+    let encoding_label = match tree.encoding {
+        Some(tree::HistoryEncoding::Json) => "JSON",
+        Some(tree::HistoryEncoding::MessagePack) => "MessagePack",
+        None => "unknown-encoding",
+    };
     if tree.scan_capped {
-        losses.push(
-            Shapr3dLossCode::HistoryTreeIncomplete.note(
-                "HistoryTreeNodes scan reached the local work cap; timeline may be incomplete",
-            ),
-        );
+        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(format!(
+            "{encoding_label} HistoryTreeNodes scan reached the local work cap; timeline may be incomplete"
+        )));
     }
     if tree.root_id.is_none() && !tree.nodes.is_empty() {
-        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
-            "HistoryTreeNodes contains no readable type-0 root node; step order unavailable",
-        ));
+        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(format!(
+            "{encoding_label} HistoryTreeNodes contains no readable type-0 root node; step order unavailable"
+        )));
     }
     for (node_id, reason) in &tree.damaged_nodes {
         losses.push(
@@ -55,21 +67,113 @@ pub(crate) fn decode_into(
                 .note(format!("HistoryTreeNodes row {node_id} skipped: {reason}")),
         );
     }
-    if !tree.var_defs.is_empty() {
-        losses.push(Shapr3dLossCode::HistoryVariablesPending.note(format!(
-            "{} Shapr3D history variable definition(s) not yet decoded",
-            tree.var_defs.len()
-        )));
-    }
+
+    let name_table = if db.has_table("HistoryNames") {
+        let table = HistoryNameTable::load(db)?;
+        if table.scan_capped() {
+            losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                "HistoryNames scan reached the local work cap; references may be incomplete",
+            ));
+        }
+        Some(table)
+    } else {
+        None
+    };
+
+    let step_outputs = if db.has_table("PersistedCalls") || db.has_table("ModelerEffects") {
+        let calls = names::read_calls(db)?;
+        if calls.scan_capped {
+            losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                "cached modeling call scan reached the local work cap; outputs may be incomplete",
+            ));
+        }
+        Some(StepOutputs::from_calls(&calls, name_table.as_ref()))
+    } else {
+        None
+    };
 
     let scope_id = ensure_root_scope(ir);
-    let mut ctx = HistoryContext::new(&tree, scope_id.clone(), losses);
+    let vars = build_variable_scope(&tree, &scope_id, losses);
+    let mut ctx = HistoryContext::new(
+        &tree,
+        scope_id.clone(),
+        &vars,
+        name_table.as_ref(),
+        step_outputs.as_ref(),
+        bodies_by_partition,
+        losses,
+    );
+    let sketch_owners: BTreeMap<SketchId, FeatureId> = ir
+        .design
+        .sketches
+        .iter()
+        .map(|sketch| (sketch.id.clone(), sketch.owner.clone()))
+        .collect();
+    let mut claimed_sketches: BTreeSet<SketchId> = BTreeSet::new();
+    let mut promoted_feature_ids: BTreeSet<FeatureId> = BTreeSet::new();
+
     let mut features: Vec<Feature> = Vec::with_capacity(tree.steps.len());
     let mut members: Vec<Member> = Vec::with_capacity(tree.steps.len());
+    let mut import_step_ids: BTreeSet<i64> = BTreeSet::new();
+    let mut step_output_map: BTreeMap<i64, Vec<BodyId>> = BTreeMap::new();
     for step in &tree.steps {
-        let feature = decode_step(&mut ctx, step);
+        if step.op_name == "MaterializeImportedBodies" {
+            import_step_ids.insert(step.id);
+        }
+        let mut feature = decode_step(&mut ctx, step);
+        if let FeatureOperation::Sketch(sketch_id) = &feature.definition.operation {
+            if let Some(owner) = sketch_owners.get(sketch_id) {
+                if claimed_sketches.insert(sketch_id.clone()) {
+                    feature.id = owner.clone();
+                    promoted_feature_ids.insert(owner.clone());
+                }
+            }
+        }
+        if let Some(bodies) = ctx.outputs_for_step(step.id) {
+            step_output_map.insert(step.id, bodies.to_vec());
+        }
         members.push(Member::Feature(feature.id.clone()));
         features.push(feature);
+    }
+    let extra_params = ctx.extra_params;
+
+    if !promoted_feature_ids.is_empty() {
+        ir.design
+            .features
+            .retain(|f| !promoted_feature_ids.contains(&f.id));
+        let mut empty_containers: BTreeSet<ContainerId> = BTreeSet::new();
+        for container in &mut ir.design.containers {
+            if let Container::Unordered {
+                id,
+                members: container_members,
+                ..
+            } = container
+            {
+                container_members.retain(|member| {
+                    !matches!(member, Member::Feature(fid) if promoted_feature_ids.contains(fid))
+                });
+                if container_members.is_empty() {
+                    empty_containers.insert(id.clone());
+                }
+            }
+        }
+        if !empty_containers.is_empty() {
+            ir.design.containers.retain(|container| {
+                let id = match container {
+                    Container::Ordered { id, .. }
+                    | Container::Unordered { id, .. }
+                    | Container::Unstated { id, .. } => id,
+                };
+                !empty_containers.contains(id)
+            });
+            let scope = ir.scope_entry(&scope_id);
+            scope.roots.retain(|cid| !empty_containers.contains(cid));
+        }
+    }
+
+    if !vars.parameters.is_empty() || !extra_params.is_empty() {
+        ir.design.parameters.extend(vars.parameters.clone());
+        ir.design.parameters.extend(extra_params);
     }
 
     if !members.is_empty() || tree.root_id.is_some() {
@@ -88,6 +192,16 @@ pub(crate) fn decode_into(
         if !scope.roots.contains(&container_id) {
             scope.roots.push(container_id);
         }
+        if let Some(outputs) = step_outputs.as_ref() {
+            outputs.attach_outputs(
+                &tree.steps,
+                &step_output_map,
+                &import_step_ids,
+                bodies_by_partition,
+                &scope_id,
+                ir,
+            );
+        }
     }
 
     Ok(true)
@@ -99,7 +213,7 @@ pub(crate) fn ensure_root_scope(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefin
     if let Some(existing) = ir.design.scopes.first() {
         return existing.definition.clone();
     }
-    let id = root_definition_id();
+    let id = crate::decode::root_definition_id();
     if !ir.model.product_definitions.iter().any(|def| def.id == id) {
         ir.model.product_definitions.push(ProductDefinition::root(
             id.clone(),

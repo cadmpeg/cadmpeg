@@ -18,6 +18,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
@@ -63,11 +64,13 @@ const TRANSFORM_TOL: f64 = 1e-9;
 pub(crate) struct BodyDecodeOutcome {
     pub(crate) transferred: bool,
     pub(crate) scan_capped: bool,
+    pub(crate) bodies_by_partition: BTreeMap<i64, BodyId>,
 }
 
 struct BodySource {
     label: String,
     scope: String,
+    partition_id: Option<i64>,
     bytes: Vec<u8>,
     visible: Option<bool>,
     transform: Option<Transform>,
@@ -83,25 +86,21 @@ pub(crate) fn decode_bodies(
     let mut scan_capped = false;
     let sources = collect_body_sources(ctx, db, losses, &mut scan_capped)?;
 
-    let mut unknowns = Vec::new();
-    let mut given_up = Vec::new();
+    let mut state = BodyDecodeState::default();
     for source in sources {
-        decode_one_body(
-            ctx,
-            &source,
-            ir,
-            source_fidelity,
-            &mut unknowns,
-            &mut given_up,
-            losses,
-        )?;
+        decode_one_body(ctx, &source, ir, source_fidelity, &mut state, losses)?;
     }
 
-    if !unknowns.is_empty() {
-        source_fidelity.attach_native_unknown_records(ir, "shapr3d", unknowns, ctx)?;
+    if !state.unknowns.is_empty() {
+        source_fidelity.attach_native_unknown_records(ir, "shapr3d", state.unknowns, ctx)?;
     }
-    if !given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity)?);
+    if !state.given_up.is_empty() {
+        losses.extend(GivenUpPart::commit_all(
+            state.given_up,
+            ctx,
+            ir,
+            source_fidelity,
+        )?);
     }
 
     let transferred = !ir.geometry.bodies.is_empty()
@@ -111,7 +110,15 @@ pub(crate) fn decode_bodies(
     Ok(BodyDecodeOutcome {
         transferred,
         scan_capped,
+        bodies_by_partition: state.bodies_by_partition,
     })
+}
+
+#[derive(Default)]
+struct BodyDecodeState {
+    unknowns: Vec<UnknownRecord>,
+    given_up: Vec<GivenUpPart>,
+    bodies_by_partition: BTreeMap<i64, BodyId>,
 }
 
 fn collect_body_sources(
@@ -239,6 +246,7 @@ fn collect_chunked_revisions(
         sources.push(BodySource {
             label: format!("partition {pid}"),
             scope: signed_scope('p', pid),
+            partition_id: Some(pid),
             bytes,
             visible: None,
             transform: None,
@@ -371,6 +379,7 @@ fn collect_single_partitions(
         sources.push(BodySource {
             label: format!("partition {pid}"),
             scope: signed_scope('p', pid),
+            partition_id: Some(pid),
             bytes: entry.block,
             visible: None,
             transform: None,
@@ -407,6 +416,7 @@ fn collect_shapes(
         sources.push(BodySource {
             label: format!("shape {key}"),
             scope: format!("s{key}"),
+            partition_id: None,
             bytes: bytes.to_vec(),
             visible,
             transform: None,
@@ -491,6 +501,7 @@ fn collect_imported_bodies(
         sources.push(BodySource {
             label: format!("import {import_id}"),
             scope: signed_scope('i', import_id),
+            partition_id: None,
             bytes,
             visible: None,
             transform,
@@ -879,8 +890,7 @@ fn decode_one_body(
     source: &BodySource,
     ir: &mut CadIr,
     source_fidelity: &mut SourceFidelity,
-    unknowns: &mut Vec<UnknownRecord>,
-    given_up: &mut Vec<GivenUpPart>,
+    state: &mut BodyDecodeState,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let label = &source.label;
@@ -999,7 +1009,7 @@ fn decode_one_body(
                 Shapr3dLossCode::BodyUnreadable
                     .note(format!("{label}: Parasolid decode refused the stream")),
             );
-            given_up.extend(refused.given_up);
+            state.given_up.extend(refused.given_up);
             return Ok(());
         }
         Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
@@ -1040,7 +1050,7 @@ fn decode_one_body(
         |fact| Shapr3dLossCode::BodyPartial.note(format!("{label}: {fact}")),
         &mut local_given_up,
     )?);
-    given_up.extend(local_given_up);
+    state.given_up.extend(local_given_up);
 
     let facts = &decoded.losses;
     for fact in facts
@@ -1082,6 +1092,9 @@ fn decode_one_body(
         )));
     }
 
+    if let (Some(pid), [body]) = (source.partition_id, geometry.bodies.as_slice()) {
+        state.bodies_by_partition.insert(pid, body.id.clone());
+    }
     ir.geometry.bodies.append(&mut geometry.bodies);
     ir.geometry.regions.append(&mut geometry.regions);
     ir.geometry.shells.append(&mut geometry.shells);
@@ -1101,7 +1114,7 @@ fn decode_one_body(
         .append(&mut geometry.procedural_curves);
     ir.geometry.pcurves.append(&mut geometry.pcurves);
     ir.geometry.subds.append(&mut geometry.subds);
-    unknowns.extend(decoded.unknowns);
+    state.unknowns.extend(decoded.unknowns);
     source_fidelity.annotations.append(decoded.annotations)?;
     Ok(())
 }

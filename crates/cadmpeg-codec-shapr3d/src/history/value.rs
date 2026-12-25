@@ -62,7 +62,6 @@ pub(crate) enum TypedValue {
     Map(BTreeMap<String, TypedValue>),
 }
 
-#[allow(dead_code)]
 impl TypedValue {
     /// Returns `true` when this value is `Unset`.
     pub(crate) const fn is_unset(&self) -> bool {
@@ -97,15 +96,6 @@ impl TypedValue {
     pub(crate) const fn as_angle_rad(&self) -> Option<f64> {
         match self {
             Self::Angle(v) | Self::RawFloat(v) => Some(*v),
-            _ => None,
-        }
-    }
-
-    /// Returns a dimensionless real from a tagged real or untyped float.
-    pub(crate) fn as_real(&self) -> Option<f64> {
-        match self {
-            Self::Real(v) | Self::RawFloat(v) => Some(*v),
-            Self::Int(v) => int_to_f64(*v),
             _ => None,
         }
     }
@@ -272,7 +262,6 @@ pub(crate) fn insert_native_option(options: &mut NativeOptions, key: &str, value
 }
 
 /// Convert an integer to `f64` only when representable without lossy cast.
-#[allow(dead_code)]
 pub(crate) fn int_to_f64(value: i64) -> Option<f64> {
     const EXACT_LIMIT: i64 = 1_i64 << 53;
     if (-EXACT_LIMIT..=EXACT_LIMIT).contains(&value) {

@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Exact body creation and last-change attribution from cached modeling calls.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::CadIr;
+
+use crate::names::{CallKind, CallTable, HistoryNameTable, TouchState};
+
+use super::ids::step_feature_id;
+use super::tree::StepNode;
+
+/// Per-step body attribution derived from `ModelerEffects` / `PersistedCalls`.
+#[derive(Debug, Default)]
+pub(crate) struct StepOutputs {
+    /// Current live partitions created by each step node.
+    pub(crate) created_by_step: BTreeMap<i64, Vec<i64>>,
+    /// Current live partitions last modified by each step node.
+    pub(crate) last_changed_by_step: BTreeMap<i64, Vec<i64>>,
+    /// Exact mapping from `ImportedBodyID` to `PartitionID` when proven.
+    pub(crate) import_partitions: BTreeMap<i64, i64>,
+    /// Live partition IDs still active at the end of replay.
+    pub(crate) live_partitions: BTreeSet<i64>,
+}
+
+impl StepOutputs {
+    /// Build exact step-to-body attribution from `calls` and `names`.
+    /// `known_bodies` maps `PartitionID` -> `BodyId` for bodies present in the
+    /// decoded geometry (or `None` to retain partition IDs without filtering).
+    pub(crate) fn from_calls(calls: &CallTable, names: Option<&HistoryNameTable>) -> Self {
+        let mut out = Self::default();
+        if calls.kind == CallKind::None || calls.kind == CallKind::Other {
+            return out;
+        }
+
+        let mut creator: BTreeMap<i64, i64> = BTreeMap::new();
+        let mut last_changer: BTreeMap<i64, i64> = BTreeMap::new();
+        let mut deleted: BTreeSet<i64> = BTreeSet::new();
+        let mut seen: BTreeSet<i64> = BTreeSet::new();
+
+        for record in &calls.records {
+            let step_id = record.key.node_id;
+            match calls.kind {
+                CallKind::ModelerEffects | CallKind::PersistedCalls3 => {
+                    for &(pid, mark) in &record.partitions {
+                        seen.insert(pid);
+                        if mark == -1 {
+                            deleted.insert(pid);
+                        } else {
+                            creator.entry(pid).or_insert(step_id);
+                            last_changer.insert(pid, step_id);
+                        }
+                    }
+                    // Legacy import pairing via HistoryNames t0 -> t11.bodyID.
+                    if record.op_name.as_deref() == Some("MaterializeImportedBodies") {
+                        if let Some(table) = names {
+                            for &(pid, name_id) in &record.record_first_names {
+                                if let Some((_, imported_id)) =
+                                    table.unwrap_import_body_name(name_id)
+                                {
+                                    out.import_partitions.insert(imported_id, pid);
+                                }
+                            }
+                        }
+                    }
+                }
+                CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
+                    for entry in &record.created {
+                        seen.insert(entry.partition_id);
+                        creator.entry(entry.partition_id).or_insert(step_id);
+                        last_changer.insert(entry.partition_id, step_id);
+                        if record.op_name.as_deref() == Some("MaterializeImportedBodies") {
+                            out.import_partitions
+                                .insert(entry.first_id, entry.partition_id);
+                        }
+                    }
+                    for entry in &record.touched {
+                        seen.insert(entry.partition_id);
+                        match entry.state {
+                            TouchState::Changed => {
+                                creator.entry(entry.partition_id).or_insert(step_id);
+                                last_changer.insert(entry.partition_id, step_id);
+                            }
+                            TouchState::UsedUp => {
+                                deleted.insert(entry.partition_id);
+                            }
+                            TouchState::Kept => {}
+                        }
+                    }
+                    for entry in &record.forked {
+                        seen.insert(entry.new_partition_id);
+                        creator.entry(entry.new_partition_id).or_insert(step_id);
+                        last_changer.insert(entry.new_partition_id, step_id);
+                    }
+                }
+                CallKind::None | CallKind::Other => {}
+            }
+        }
+
+        for pid in seen {
+            if !deleted.contains(&pid) {
+                out.live_partitions.insert(pid);
+                if let Some(&step_id) = creator.get(&pid) {
+                    out.created_by_step.entry(step_id).or_default().push(pid);
+                }
+                if let Some(&step_id) = last_changer.get(&pid) {
+                    out.last_changed_by_step
+                        .entry(step_id)
+                        .or_default()
+                        .push(pid);
+                }
+            }
+        }
+        out
+    }
+
+    /// Resolve the live [`BodyId`] list attributed to `step_id` against
+    /// `bodies_by_partition`.
+    pub(crate) fn bodies_for_step(
+        &self,
+        step_id: i64,
+        bodies_by_partition: &BTreeMap<i64, BodyId>,
+    ) -> Vec<BodyId> {
+        let Some(pids) = self.created_by_step.get(&step_id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for pid in pids {
+            if let Some(body_id) = bodies_by_partition.get(pid) {
+                out.push(body_id.clone());
+            }
+        }
+        out
+    }
+
+    /// Resolve the live [`BodyId`] list for a `MaterializeImportedBodies` step
+    /// given its ordered `ImportedBodyID` list.
+    pub(crate) fn imported_bodies(
+        &self,
+        imported_ids: &[u64],
+        bodies_by_partition: &BTreeMap<i64, BodyId>,
+    ) -> Vec<BodyId> {
+        let mut out = Vec::new();
+        for &imp_id in imported_ids {
+            if let Ok(key) = i64::try_from(imp_id) {
+                if let Some(pid) = self.import_partitions.get(&key) {
+                    if self.live_partitions.contains(pid) {
+                        if let Some(body_id) = bodies_by_partition.get(pid) {
+                            out.push(body_id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Attach exact created-body names (`TopoName::Generated`) and last-changed
+    /// states (`CurrentState`) to `ir` for live bodies resolved in
+    /// `bodies_by_partition`.
+    pub(crate) fn attach_outputs(
+        &self,
+        steps: &[StepNode],
+        step_outputs: &BTreeMap<i64, Vec<BodyId>>,
+        import_step_ids: &BTreeSet<i64>,
+        bodies_by_partition: &BTreeMap<i64, BodyId>,
+        scope_id: &ProductDefinitionId,
+        ir: &mut CadIr,
+    ) {
+        let mut names = std::mem::take(&mut ir.design.names).into_entries();
+        for step in steps {
+            if import_step_ids.contains(&step.id) {
+                continue;
+            }
+            let Some(bodies) = step_outputs.get(&step.id) else {
+                continue;
+            };
+            let feature = step_feature_id(step.id);
+            for body_id in bodies {
+                let entry = names
+                    .entry(EntityRef::Body(body_id.clone()))
+                    .or_insert(NameEntry {
+                        name: None,
+                        native: None,
+                    });
+                if entry.name.is_none() {
+                    entry.name = Some(TopoName::Generated {
+                        kind: NameKind::Body,
+                        feature: feature.clone(),
+                        role: Some(GenerationRole::Body),
+                        generator: None,
+                        index: None,
+                    });
+                }
+            }
+        }
+        ir.design.names = NameTable::from(names);
+
+        let mut current = Vec::new();
+        for step in steps {
+            let Some(pids) = self.last_changed_by_step.get(&step.id) else {
+                continue;
+            };
+            let mut bodies = Vec::new();
+            let mut seen = BTreeSet::new();
+            for pid in pids {
+                if let Some(body_id) = bodies_by_partition.get(pid) {
+                    if seen.insert(body_id.clone()) {
+                        bodies.push(body_id.clone());
+                    }
+                }
+            }
+            if !bodies.is_empty() {
+                current.push(CurrentState {
+                    at: Position::After(Member::Feature(step_feature_id(step.id))),
+                    bodies,
+                    poses: BTreeMap::new(),
+                    status: EvaluationStatus::Current,
+                    native_ref: None,
+                });
+            }
+        }
+        if !current.is_empty() {
+            ir.scope_entry(scope_id).current.extend(current);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::names::{CallCreated, CallForked, CallKey, CallRecord, CallTouched};
+    use cadmpeg_ir::identity_component;
+    use cadmpeg_ir::ids::IdentityNamespace;
+
+    fn test_body_id(key: &str) -> BodyId {
+        let fmt = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
+        let ns = IdentityNamespace::from_components(
+            fmt,
+            &identity_component!("p1"),
+            &identity_component!("body"),
+        );
+        BodyId::compose(&ns, cadmpeg_ir::ids::IdentityKey::try_new(key).unwrap())
+    }
+
+    fn mk_step(id: i64, order_index: usize, op_name: &str) -> StepNode {
+        StepNode {
+            id,
+            order_index,
+            version: Some(72),
+            secondary_version: Some(72),
+            step_name: op_name.to_owned(),
+            op_name: op_name.to_owned(),
+            params: Vec::new(),
+            suppressed: false,
+        }
+    }
+
+    fn mk_record(node_id: i64, op_name: &str) -> CallRecord {
+        CallRecord {
+            key: CallKey {
+                node_id,
+                indices: vec![0],
+            },
+            op_name: Some(op_name.to_owned()),
+            kind: CallKind::PersistedCalls5,
+            slot1_frame: None,
+            frames: Vec::new(),
+            partitions: Vec::new(),
+            record_first_names: Vec::new(),
+            record_entries: Vec::new(),
+            touched: Vec::new(),
+            created: Vec::new(),
+            forked: Vec::new(),
+            placements: Vec::new(),
+            complete_tags: true,
+        }
+    }
+
+    #[test]
+    fn tracks_live_created_last_changed_deleted_and_imported_outputs() {
+        let mut r_imp = mk_record(10, "MaterializeImportedBodies");
+        r_imp.created.push(CallCreated {
+            first_id: 9,
+            partition_id: 100,
+            field2: None,
+            tag: 1,
+        });
+        let mut r_ext = mk_record(20, "Extrude");
+        r_ext.created.push(CallCreated {
+            first_id: 1,
+            partition_id: 200,
+            field2: None,
+            tag: 2,
+        });
+        let mut r_mod = mk_record(30, "Transform");
+        r_mod.touched.push(CallTouched {
+            tag: 2,
+            partition_id: 200,
+            state: TouchState::Changed,
+            own_body_name: None,
+            joined_tags: Vec::new(),
+            tags: Vec::new(),
+            name_ids: Vec::new(),
+        });
+        r_mod.forked.push(CallForked {
+            tag: 3,
+            new_partition_id: 300,
+        });
+        let mut r_del = mk_record(40, "Delete");
+        r_del.touched.push(CallTouched {
+            tag: 4,
+            partition_id: 400,
+            state: TouchState::UsedUp,
+            own_body_name: None,
+            joined_tags: Vec::new(),
+            tags: Vec::new(),
+            name_ids: Vec::new(),
+        });
+        let mut r_dead_create = mk_record(5, "Extrude");
+        r_dead_create.created.push(CallCreated {
+            first_id: 2,
+            partition_id: 400,
+            field2: None,
+            tag: 4,
+        });
+
+        let calls = CallTable {
+            kind: CallKind::PersistedCalls5,
+            records: vec![r_dead_create, r_imp, r_ext, r_mod, r_del],
+            step_ops: BTreeMap::new(),
+            step_names: BTreeMap::new(),
+            import_transforms: BTreeMap::new(),
+            scan_capped: false,
+        };
+        let outputs = StepOutputs::from_calls(&calls, None);
+        assert_eq!(outputs.import_partitions.get(&9), Some(&100));
+        assert!(outputs.live_partitions.contains(&100));
+        assert!(outputs.live_partitions.contains(&200));
+        assert!(outputs.live_partitions.contains(&300));
+        assert!(!outputs.live_partitions.contains(&400));
+        assert_eq!(outputs.created_by_step.get(&20), Some(&vec![200]));
+        assert_eq!(outputs.last_changed_by_step.get(&30), Some(&vec![200, 300]));
+
+        let b100 = test_body_id("b100");
+        let b200 = test_body_id("b200");
+        let b300 = test_body_id("b300");
+        let map = BTreeMap::from([
+            (100, b100.clone()),
+            (200, b200.clone()),
+            (300, b300.clone()),
+        ]);
+        assert_eq!(outputs.imported_bodies(&[9], &map), vec![b100]);
+
+        let steps = [
+            mk_step(10, 0, "MaterializeImportedBodies"),
+            mk_step(20, 1, "Extrude"),
+            mk_step(30, 2, "Transform"),
+        ];
+        let mut ir = CadIr::empty();
+        let scope_id = super::super::ensure_root_scope(&mut ir);
+        let step_out_map = BTreeMap::from([(20, vec![b200.clone()]), (30, vec![b300.clone()])]);
+        let imports = BTreeSet::from([10]);
+        outputs.attach_outputs(&steps, &step_out_map, &imports, &map, &scope_id, &mut ir);
+
+        assert!(matches!(
+            ir.design.names.entries().get(&EntityRef::Body(b200.clone())),
+            Some(NameEntry {
+                name: Some(TopoName::Generated {
+                    kind: NameKind::Body,
+                    feature,
+                    role: Some(GenerationRole::Body),
+                    ..
+                }),
+                ..
+            }) if *feature == step_feature_id(20)
+        ));
+        assert_eq!(ir.design.scopes[0].current.len(), 2);
+        assert_eq!(ir.design.scopes[0].current[1].bodies, vec![b200, b300]);
+    }
+}

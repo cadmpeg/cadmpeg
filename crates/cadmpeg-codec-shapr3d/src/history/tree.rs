@@ -82,7 +82,6 @@ pub(crate) struct VarDefNode {
 /// Complete decoded `HistoryTreeNodes` graph for one workspace.
 #[derive(Debug, Clone)]
 pub(crate) struct HistoryTree {
-    #[allow(dead_code)]
     pub(crate) encoding: Option<HistoryEncoding>,
     pub(crate) root_id: Option<i64>,
     pub(crate) nodes: BTreeMap<i64, HistoryNode>,
@@ -177,7 +176,6 @@ impl HistoryTree {
     }
 
     /// Look up a literal value node by identifier.
-    #[allow(dead_code)]
     pub(crate) fn literal(&self, node_id: i64) -> Option<&TypedValue> {
         match self.nodes.get(&node_id)? {
             HistoryNode::Literal(value) => Some(value),

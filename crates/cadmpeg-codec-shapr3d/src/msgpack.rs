@@ -3,6 +3,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 // resource-cap: MAX_MSGPACK_DEPTH = 2
@@ -73,6 +74,7 @@ impl MsgPackValue {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn as_bytes(&self) -> Option<&[u8]> {
         match self {
             Self::Bin(bytes) => Some(bytes.as_slice()),
@@ -88,10 +90,12 @@ impl MsgPackValue {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&self, index: usize) -> Option<&Self> {
         self.as_array()?.get(index)
     }
 
+    #[cfg(test)]
     pub(crate) fn is_nil(&self) -> bool {
         matches!(self, Self::Nil)
     }
@@ -105,9 +109,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<MsgPackValue, CodecError> {
     let consumed = usize::try_from(cursor.position())
         .map_err(|_| CodecError::malformed("MessagePack cursor position overflows usize"))?;
     if consumed != bytes.len() {
+        let trailing = bytes
+            .len()
+            .checked_sub(consumed)
+            .ok_or_else(|| CodecError::malformed("MessagePack cursor past end of payload"))?;
         return Err(CodecError::malformed(format!(
-            "MessagePack payload has {} trailing byte(s)",
-            bytes.len().saturating_sub(consumed)
+            "MessagePack payload has {trailing} trailing byte(s)"
         )));
     }
     Ok(value)
@@ -222,7 +229,10 @@ fn decode_value(
                 .map_err(|_| CodecError::malformed("MessagePack map length overflows usize"))?;
             read_map(cursor, len, total_len, depth, budget)
         }
-        0xe0..=0xff => Ok(MsgPackValue::Int(i64::from(i8::from_be_bytes([marker])))),
+        0xe0..=0xff => {
+            let signed = i64::from(marker) - 256;
+            Ok(MsgPackValue::Int(signed))
+        }
     }
 }
 
@@ -341,58 +351,63 @@ fn read_u8_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u8, CodecE
 
 fn read_i8_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i8, CodecError> {
     let bytes = read_raw_slice(cursor, 1, total_len)?;
-    let array: [u8; 1] = bytes
-        .try_into()
+    let raw = View::over_retained(bytes)
+        .req_u8()
         .map_err(|_| CodecError::malformed("MessagePack i8 truncated"))?;
-    Ok(i8::from_be_bytes(array))
+    i8::try_from(if raw >= 0x80 {
+        i16::from(raw) - 256
+    } else {
+        i16::from(raw)
+    })
+    .map_err(|_| CodecError::malformed("MessagePack i8 out of range"))
 }
 
 fn read_u16_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u16, CodecError> {
     let bytes = read_raw_slice(cursor, 2, total_len)?;
-    let array: [u8; 2] = bytes
-        .try_into()
-        .map_err(|_| CodecError::malformed("MessagePack u16 truncated"))?;
-    Ok(u16::from_be_bytes(array))
+    View::over_retained(bytes)
+        .u16_be()
+        .ok_or_else(|| CodecError::malformed("MessagePack u16 truncated"))
 }
 
 fn read_i16_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i16, CodecError> {
     let bytes = read_raw_slice(cursor, 2, total_len)?;
-    let array: [u8; 2] = bytes
-        .try_into()
-        .map_err(|_| CodecError::malformed("MessagePack i16 truncated"))?;
-    Ok(i16::from_be_bytes(array))
+    View::over_retained(bytes)
+        .i16_be()
+        .ok_or_else(|| CodecError::malformed("MessagePack i16 truncated"))
 }
 
 fn read_u32_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u32, CodecError> {
     let bytes = read_raw_slice(cursor, 4, total_len)?;
-    let array: [u8; 4] = bytes
-        .try_into()
-        .map_err(|_| CodecError::malformed("MessagePack u32 truncated"))?;
-    Ok(u32::from_be_bytes(array))
+    View::over_retained(bytes)
+        .req_u32_be()
+        .map_err(|_| CodecError::malformed("MessagePack u32 truncated"))
 }
 
 fn read_i32_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i32, CodecError> {
-    let bytes = read_raw_slice(cursor, 4, total_len)?;
-    let array: [u8; 4] = bytes
-        .try_into()
-        .map_err(|_| CodecError::malformed("MessagePack i32 truncated"))?;
-    Ok(i32::from_be_bytes(array))
+    let raw = read_u32_be(cursor, total_len)?;
+    let wide = if raw >= 0x8000_0000 {
+        i64::from(raw) - (1_i64 << 32)
+    } else {
+        i64::from(raw)
+    };
+    i32::try_from(wide).map_err(|_| CodecError::malformed("MessagePack i32 out of range"))
 }
 
 fn read_u64_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u64, CodecError> {
     let bytes = read_raw_slice(cursor, 8, total_len)?;
-    let array: [u8; 8] = bytes
-        .try_into()
-        .map_err(|_| CodecError::malformed("MessagePack u64 truncated"))?;
-    Ok(u64::from_be_bytes(array))
+    View::over_retained(bytes)
+        .u64_be()
+        .ok_or_else(|| CodecError::malformed("MessagePack u64 truncated"))
 }
 
 fn read_i64_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i64, CodecError> {
-    let bytes = read_raw_slice(cursor, 8, total_len)?;
-    let array: [u8; 8] = bytes
-        .try_into()
-        .map_err(|_| CodecError::malformed("MessagePack i64 truncated"))?;
-    Ok(i64::from_be_bytes(array))
+    let raw = read_u64_be(cursor, total_len)?;
+    let wide = if raw >= 0x8000_0000_0000_0000 {
+        i128::from(raw) - (1_i128 << 64)
+    } else {
+        i128::from(raw)
+    };
+    i64::try_from(wide).map_err(|_| CodecError::malformed("MessagePack i64 out of range"))
 }
 
 fn remaining_len(cursor: &Cursor<&[u8]>, total_len: usize) -> Result<usize, CodecError> {

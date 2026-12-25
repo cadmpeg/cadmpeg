@@ -18,9 +18,7 @@ mod decode;
 mod dialect;
 mod history;
 mod loss;
-#[allow(dead_code)]
 mod msgpack;
-#[cfg(test)]
 mod names;
 mod sketch;
 mod sqlite;
