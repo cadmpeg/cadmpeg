@@ -68,10 +68,6 @@ fn cubic(bytes: &mut Vec<u8>, pole_count: u32, t0: f64) {
     word(bytes, 8);
 }
 
-pub(crate) fn open_cubic_bytes() -> Vec<u8> {
-    cubic_bytes(4, 0.0)
-}
-
 /// A spline record outside the two settled forms: save version 29, no entity
 /// flags, curve state 6, a gate `1, 0` curve tail whose second list holds one
 /// reference, and an order list that selects the two end points.
@@ -110,8 +106,6 @@ pub(crate) fn stored_spline_bytes_with_gate(gate: u32) -> Vec<u8> {
     bytes
 }
 
-/// The point records and the stored-form spline record of
-/// [`stored_spline_bytes`], which projects through the point-order list.
 pub(crate) fn stored_spline_entities() -> Vec<PmDcSketchEntity> {
     let spline = parse(&stored_spline_bytes(), |ctx, source| {
         crate::sketch::spline::parse(ctx, source, 29).expect("synthetic stored spline")
@@ -147,8 +141,6 @@ fn cubic_bytes(pole_count: u32, t0: f64) -> Vec<u8> {
     bytes
 }
 
-/// The endpoint points at ordinals 3 and 4 of a cubic, then its spline record
-/// at ordinal 7.
 fn with_endpoints(
     spline: PmDcSketchEntityPayload,
     version: u8,

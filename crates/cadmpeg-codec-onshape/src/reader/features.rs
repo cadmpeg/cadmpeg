@@ -56,7 +56,6 @@ fn symmetric_depth_assumed(feature: &Value, report: &mut Report) -> Reading<()> 
     Ok(())
 }
 
-/// The profile of a solid or thin extrude, or none where it is a body face.
 fn extrude_profile(
     feature: &Value,
     thin: bool,
@@ -80,7 +79,6 @@ fn extrude_profile(
     )?)))
 }
 
-/// The row that states whether an extrude runs against its profile normal.
 pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     const CURRENT: &str = "oppositeExtrudeDirection";
     if parameter(feature, CURRENT).is_ok() {
@@ -90,7 +88,6 @@ pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     }
 }
 
-/// The second row that a versioned hole can store for each of these parameters.
 const VERSIONED_HOLE_ROWS: [(&str, &str); 14] = [
     ("style", "styleV2"),
     ("endStyle", "endStyleV2"),
@@ -108,21 +105,17 @@ const VERSIONED_HOLE_ROWS: [(&str, &str); 14] = [
     ("isTappedThrough", "isTappedThroughV2"),
 ];
 
-/// Whether `key` names a second row that `hole_key` reads.
 pub(super) fn versioned_hole_row(key: &str) -> bool {
     VERSIONED_HOLE_ROWS
         .iter()
         .any(|(_, versioned)| *versioned == key)
 }
 
-/// Whether a hole's V2 rows take precedence over its legacy rows.
 pub(super) fn versioned_hole(feature: &Value) -> bool {
     feature.get("featureType").and_then(Value::as_str) == Some("hole")
         && (enabled(feature, "isV2") == Ok(true) || value(feature, "holeVersion") == Some("V3"))
 }
 
-/// The parameter that the row `key` of `feature` states, or none where another
-/// row states it.
 pub(super) fn stated_parameter<'k>(feature: &Value, key: &'k str) -> Option<&'k str> {
     let parameter = VERSIONED_HOLE_ROWS
         .iter()
@@ -132,8 +125,6 @@ pub(super) fn stated_parameter<'k>(feature: &Value, key: &'k str) -> Option<&'k 
     (hole_key(feature, parameter) == key).then_some(parameter)
 }
 
-/// The id of the row that states the parameter `key` of `feature`: in a versioned hole the
-/// V2 row, where the record has one.
 pub(super) fn hole_key<'k>(feature: &Value, key: &'k str) -> &'k str {
     if !versioned_hole(feature) {
         return key;
@@ -230,7 +221,6 @@ pub(super) fn queries<'a>(feature: &'a Value, key: &str) -> Reading<&'a [Value]>
     }
 }
 
-/// A feature from a `FeatureScript` namespace rather than a built-in feature.
 pub(super) fn is_custom(feature: &Value) -> bool {
     feature
         .get("namespace")
@@ -419,8 +409,6 @@ fn single_region_subset(query: &Value, inputs: &topology::Inputs<'_>) -> Reading
     Ok(Profile::Sketch(sketch))
 }
 
-/// A plain `BTMIndividualQuery-138` whose string is `qSketchRegion(id + "<sketch>", <flag>)` as the
-/// `BTMIndividualSketchRegionQuery-140` that states the same sketch and flag.
 fn region_query(query: &Value) -> Cow<'_, Value> {
     let parsed = (query.get("btType").and_then(Value::as_str) == Some("BTMIndividualQuery-138"))
         .then(|| query.get("queryString").and_then(Value::as_str))
@@ -436,7 +424,6 @@ fn region_query(query: &Value) -> Cow<'_, Value> {
     Cow::Owned(region)
 }
 
-/// The sketch feature id and the flag of `query = qSketchRegion(id + "<sketch>", <flag>);`.
 fn sketch_region_string(string: &str) -> Option<(String, bool)> {
     let rest = string.trim().strip_prefix("query")?.trim_start();
     let rest = rest.strip_prefix('=')?.trim_start();
@@ -462,9 +449,6 @@ fn sketch_region_string(string: &str) -> Option<(String, bool)> {
         .then(|| (sketch.to_owned(), flag))
 }
 
-/// A sketch-region query whose query string selects every region of its sketch. Its
-/// `deterministicIds` are the regions that string resolved to at the last regeneration, so the
-/// string, not the list, is the selection.
 fn whole_sketch_region_query(query: &Value) -> bool {
     let (Some("BTMIndividualSketchRegionQuery-140"), Some(sketch), Some(string)) = (
         query.get("btType").and_then(Value::as_str),
@@ -479,7 +463,6 @@ fn whole_sketch_region_query(query: &Value) -> bool {
     };
     let expected = format!("query=qSketchRegion(id+\"{sketch}\",{inner});");
     let stripped: String = string.chars().filter(|c| !c.is_whitespace()).collect();
-    // The literal keeps its exact text, so ids that differ only in whitespace stay distinct.
     string.contains(&format!("\"{sketch}\""))
         && stripped == expected.replace(char::is_whitespace, "")
 }
@@ -590,7 +573,6 @@ pub(super) fn datum_plane(feature: &Value, key: &str) -> Reading<Option<String>>
         .map(str::to_owned))
 }
 
-/// The construction planes that bound an extrude, by the parameter that names them.
 pub(super) fn plane_bounds(
     feature: &Value,
     history: &History,
@@ -623,8 +605,6 @@ pub(super) fn plane_bounds(
     bounds
 }
 
-/// The selected sketch line of a revolve axis, a construction line or a line that a sketch
-/// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     line_axis(feature, sketches).map_err(|refusal| Refusal::new(Cause::Axis, refusal))
 }
@@ -699,8 +679,6 @@ pub(super) fn owned_formula(
     Ok(())
 }
 
-/// The quantity `key` of `feature`, the one after the `owned` quantities of
-/// the feature, where the record states it by a formula.
 pub(super) fn formula(
     feature: &Value,
     ordinal: usize,
@@ -984,9 +962,6 @@ pub(super) fn validate_dependencies(
                         .any(|operand| operand.get("deterministicIds").is_some()))
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
-                // A creation query names the feature that made the operand; a later
-                // feature may have re-identified it, and that feature produces the
-                // stored id.
                 let created = source.get("historyType").and_then(Value::as_str) == Some("CREATION")
                     || named.iter().any(|operand| {
                         operand.get("historyType").and_then(Value::as_str) == Some("CREATION")
@@ -1112,9 +1087,6 @@ pub(super) fn validate_dependencies(
     })
 }
 
-/// The producers that the other queries of `parameter` name for the same deterministic ids. An id
-/// names one entity, so a query that this reader cannot state shares the producer of a stated
-/// query with the same ids.
 fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
     let mut producers = Vec::new();
     for source in rows(parameter, "queries")? {
@@ -1142,7 +1114,6 @@ fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
     Ok(producers)
 }
 
-/// Refuse a negative revolve angle.
 pub(super) fn negative_angle() -> Refusal {
     Refusal::new(
         Cause::NegativeAngle,
@@ -1150,7 +1121,6 @@ pub(super) fn negative_angle() -> Refusal {
     )
 }
 
-/// The stored state before `feature`.
 pub(super) fn load(
     inputs: &topology::Inputs<'_>,
     ordinal: usize,
@@ -1395,7 +1365,6 @@ pub(super) fn map(
             let profile = extrude_profile(feature, thin, ordinal, inputs);
             check_symmetric_bound(feature)?;
             if profile.is_err() && value(feature, "endBound") == Some("SYMMETRIC") {
-                // The design layer can still state this extrude.
                 symmetric_depth_assumed(feature, report)?;
             }
             let profile = profile?;
@@ -1569,7 +1538,6 @@ pub(super) fn map(
     }
 }
 
-/// Shell parameters named by the Onshape `shell` feature specification.
 const SHELL_PARAMETERS: [&str; 5] = [
     "isHollow",
     "entities",
@@ -1578,7 +1546,6 @@ const SHELL_PARAMETERS: [&str; 5] = [
     "oppositeDirection",
 ];
 
-/// Whether every parameter key of a shell record is a specified key.
 pub(super) fn shell_record_valid(feature: &Value) -> bool {
     rows(feature, "parameters").is_ok_and(|rows| {
         rows.iter().all(|row| {
@@ -1589,8 +1556,6 @@ pub(super) fn shell_record_valid(feature: &Value) -> bool {
     })
 }
 
-/// Admits the hole locations and scope, and reports the rows that the design
-/// does not state. The design layer reads the form and the dimensions.
 fn hole(
     feature: &Value,
     ordinal: usize,
@@ -1619,8 +1584,6 @@ fn hole(
     Ok(Operation::Hole)
 }
 
-/// The `standard*` row that resolves a hole: `standardTappedOrClearance` when it holds a
-/// value, otherwise the first other `standard*` lookup row.
 pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
     let rows = rows(feature, "parameters").ok()?;
     let lookups = || {
@@ -1635,8 +1598,6 @@ pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
         .or_else(|| lookups().next())
 }
 
-/// Charges `record.malformed` for a second `standard*` row that names another
-/// table entry than the one in use, and for a thread pitch that has no value.
 fn report_standard_rows(feature: &Value, report: &mut Report) -> Reading<()> {
     let Some((used_id, used)) = standard_row(feature) else {
         return Ok(());
@@ -1674,8 +1635,6 @@ fn report_standard_rows(feature: &Value, report: &mut Report) -> Reading<()> {
     Ok(())
 }
 
-/// Whether a hole record states no drill-point row at all: the reader takes
-/// the 118 degree Onshape default drill point, measured to the shoulder.
 pub(super) fn tip_angle_omitted(feature: &Value) -> bool {
     let stated = |key| {
         rows(feature, "parameters").is_ok_and(|rows| {
@@ -1688,7 +1647,6 @@ pub(super) fn tip_angle_omitted(feature: &Value) -> bool {
         .any(stated)
 }
 
-/// The drill-point angle of a blind hole that states no tip row.
 pub(super) const DEFAULT_DRILL_POINT_DEGREES: f64 = 118.0;
 
 pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {

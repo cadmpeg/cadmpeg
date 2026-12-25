@@ -57,16 +57,13 @@ use cadmpeg_parasolid::deltas::group::GroupReferenceStatus;
 use cadmpeg_parasolid::records::group::GroupSelector;
 use group_record::GroupOrigin;
 
-use cadmpeg_parasolid::xt::attribute::{
-    attribute_facts_with_primary, AttributeFacts, LegalOwnerFlags,
-};
+use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeFacts};
 use cadmpeg_parasolid::xt::graph::{ParsedStreams, StreamView};
 
 use std::collections::BTreeMap;
 
 /// One complete Parasolid GROUP record with its primary or Deltas source scope.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "group_record::GroupWire")]
 pub(super) struct ParasolidGroupRecord {
     /// Globally unique source-record identity.
@@ -87,31 +84,8 @@ pub(super) struct ParasolidGroupRecord {
     pub(super) inflated_offset: u64,
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static GROUP_RECORD_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ParasolidGroupRecord {
-    fn clone(&self) -> Self {
-        GROUP_RECORD_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            origin: self.origin,
-            xmt: self.xmt,
-            node_id: self.node_id,
-            references: self.references,
-            selector: self.selector,
-            byte_len: self.byte_len,
-            inflated_offset: self.inflated_offset,
-        }
-    }
-}
-
 /// One entity member in a fully closed current Parasolid GROUP chain.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "group_member::MemberWire")]
 pub(super) struct ParasolidGroupMember {
     /// Globally unique membership identity.
@@ -132,33 +106,6 @@ pub(super) struct ParasolidGroupMember {
     pub(super) target: GroupMemberTarget,
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static GROUP_MEMBER_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ParasolidGroupMember {
-    fn clone(&self) -> Self {
-        GROUP_MEMBER_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            primary_stream_ordinal: self.primary_stream_ordinal,
-            group_xmt: self.group_xmt,
-            group_node_id: self.group_node_id,
-            ordinal: self.ordinal,
-            list_record_xmt: self.list_record_xmt,
-            member_xmt: self.member_xmt,
-            target: self.target,
-        }
-    }
-}
-
-/// Retain primary GROUP records and closed membership from one source cursor.
-///
-/// Deltas records use partition pairing only for source namespace attribution.
-/// A record in an unpaired deltas stream remains exact native
-/// evidence but has no partition-local namespace assignment.
 #[cfg(test)]
 pub(super) fn parasolid_groups(
     streams: &[Stream],
@@ -430,36 +377,6 @@ impl TryFrom<ParasolidDeltasRecordWire> for ParasolidDeltasRecord {
     }
 }
 
-#[cfg(test)]
-mod deltas_record_wire_tests {
-    use super::ParasolidDeltasRecord;
-    use crate::test_support::test_wire::assert_canonical_wire;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn group_and_region_projections_preserve_values_and_reject_conflicting_controls() {
-        for json in [
-            r#"{"id":"nx:test:group#0","stream_ordinal":0,"family":"GROUP","kind":90,"xmt":10,"node_id":7,"references":[3,4,5,6,30],"group_selector":4,"group_linked_reference_status":0,"byte_len":22,"inflated_offset":0}"#,
-            r#"{"id":"nx:test:region#0","stream_ordinal":0,"family":"REGION","kind":19,"xmt":10,"node_id":7,"references":[3,4,5,6,30],"region_type":83,"byte_len":24,"inflated_offset":0}"#,
-        ] {
-            let value = assert_canonical_wire::<ParasolidDeltasRecord>(json);
-            cadmpeg_test_support::native_serialization::assert_native_limit(
-                &value,
-                serde_json::from_str::<serde_json::Value>(json).unwrap(),
-            );
-            for (field, invalid) in [
-                ("kind", cadmpeg_core::json!(12)),
-                ("xmt", cadmpeg_core::json!(1)),
-                ("references", cadmpeg_core::json!([0, 1, 1, 1, 1])),
-            ] {
-                let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-                wire[field] = invalid;
-                assert!(json::from_value::<ParasolidDeltasRecord>(wire).is_err());
-            }
-        }
-    }
-}
-
 /// Parasolid transmit header at the start of a deltas stream.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "TransmitHeaderWire")]
@@ -518,7 +435,6 @@ pub(in crate::native) struct ParasolidDeltasEvents {
     pub(super) metadata: Vec<ParasolidDeltasMetadata>,
 }
 
-/// Retain every completely bounded event in every Parasolid deltas stream.
 #[cfg(test)]
 fn parasolid_deltas_events(streams: &[Stream]) -> ParasolidDeltasEvents {
     let delta_records = streams
@@ -535,7 +451,6 @@ fn parasolid_deltas_events(streams: &[Stream]) -> ParasolidDeltasEvents {
     parasolid_deltas_events_from_records(streams, delta_records).expect("bounded test deltas")
 }
 
-/// Format one deltas event identity.
 fn deltas_event_id(
     stream_ordinal: usize,
     kind: &'static str,
@@ -548,7 +463,6 @@ fn deltas_event_id(
     }
 }
 
-/// Materialize native records exclusively from the shared sequential owner.
 pub(super) fn parasolid_deltas_events_from_records(
     streams: &[Stream],
     mut owners: Vec<Option<DeltasRecords<'_>>>,
@@ -676,10 +590,6 @@ fn push_deltas_residual_span(
     Ok(())
 }
 
-/// Shared skeleton for Parasolid record families read from the cached per-stream
-/// record view. It owns the stream loop, the `nx:s{ordinal}:{ID_STEM}#{xmt}`
-/// identity, and the sort by identity; each family supplies only its cached row
-/// slice and its record constructor.
 pub(super) trait ParasolidStreamRecords {
     /// Cached row type read from the stream's record [`StreamView`].
     type Row: Copy;
@@ -710,9 +620,6 @@ fn parasolid_offset_record_id(
     format!("nx:s{stream_ordinal}:{stem}#{xmt}-{offset}")
 }
 
-/// Run the cached-view record skeleton for one family: map every cached row of
-/// every stream to a record, then sort by identity. Deltas and non-Parasolid
-/// streams hold empty views, so no per-stream guard is needed.
 pub(super) fn per_parasolid_stream<P: ParasolidStreamRecords>(
     parsed: &ParsedStreams,
 ) -> Result<Vec<P::Record>, CodecError> {
@@ -750,8 +657,6 @@ trait ParasolidScanRecords {
     fn id(record: &Self::Record) -> &str;
 }
 
-/// Run the fresh-scan record skeleton for one family on primary Parasolid
-/// streams, map each scanned row to a record, then sort by identity.
 fn per_parasolid_scan<P: ParasolidScanRecords>(
     streams: &[Stream],
 ) -> Result<Vec<P::Record>, CodecError> {
@@ -910,7 +815,6 @@ pub(super) struct ParasolidBlendBoundRecord {
     pub(super) inflated_offset: u64,
 }
 
-/// Decode complete typed source records for Parasolid blend-bound bridges.
 pub(super) fn parasolid_blend_bound_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidBlendBoundRecord>, CodecError> {
@@ -1049,7 +953,6 @@ impl TryFrom<ParasolidTermUseRecordWire> for ParasolidTermUseRecord {
 mod term_use_wire_tests {
     use super::ParasolidTermUseRecord;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -1089,31 +992,8 @@ mod term_use_wire_tests {
             );
         }
     }
-
-    #[test]
-    fn term_use_native_limit_refuses_before_id_copy() {
-        let json = r#"{"id":"nx:parasolid:term-use#0","stream_ordinal":0,"xmt":2,"count":2,"form":"TF","data":{"layout":"xyz3","hvecs":[[0.0,-0.0,1.0],[0.0,-0.0,1.0]]},"framing":"direct","inflated_offset":10}"#;
-        assert_wire_native_limit::<ParasolidTermUseRecord>(json);
-    }
 }
 
-#[cfg(test)]
-mod term_use_identity_tests {
-    #[test]
-    fn term_use_wire_rejects_reserved_record_identities() {
-        for identity in [0, 1] {
-            let json = format!(
-                r#"{{"id":"term","stream_ordinal":0,"xmt":{identity},"count":2,"form":"TF","data":{{"layout":"xyz3","hvecs":[[0.0,0.0,1.0],[0.0,0.0,1.0]]}},"framing":"direct","inflated_offset":10}}"#
-            );
-            assert!(serde_json::from_str::<super::ParasolidTermUseRecord>(&json)
-                .unwrap_err()
-                .to_string()
-                .contains("xmt"));
-        }
-    }
-}
-
-/// Decode complete typed source records for Parasolid `term_use` endpoints.
 pub(super) fn parasolid_term_use_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -1178,7 +1058,6 @@ pub(super) struct ParasolidSupportUvRecord {
     pub(super) inflated_offset: u64,
 }
 
-/// Decode complete typed source records for Parasolid support-UV arrays.
 pub(super) fn parasolid_support_uv_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidSupportUvRecord>, CodecError> {
@@ -1230,7 +1109,6 @@ pub(super) struct ParasolidChartRecord {
     pub(super) inflated_offset: u64,
 }
 
-/// Decode every complete physical Parasolid chart source record.
 pub(super) fn parasolid_chart_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidChartRecord>, CodecError> {
@@ -1360,12 +1238,20 @@ mod blend_surface_wire_tests {
     }
 }
 
-fn default_legal_owner_flag_count() -> u8 {
+fn default_legal_owner_flag_count() -> usize {
     16
 }
 
-fn is_default_legal_owner_flag_count(value: impl std::borrow::Borrow<u8>) -> bool {
+fn is_default_legal_owner_flag_count(value: impl std::borrow::Borrow<usize>) -> bool {
     *value.borrow() == default_legal_owner_flag_count()
+}
+
+fn legal_owner_flag_bytes(flags: &[bool]) -> impl Iterator<Item = u8> + Clone + '_ {
+    flags
+        .iter()
+        .map(|flag| u8::from(*flag))
+        .chain(std::iter::repeat(0))
+        .take(flags.len().max(default_legal_owner_flag_count()))
 }
 
 /// Named Parasolid attribute class declared in one inflated body stream.
@@ -1393,7 +1279,7 @@ pub(super) struct ParasolidAttributeDefinition {
     /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
     /// Ordered legal-owner flags.
-    pub(super) legal_owner_flags: LegalOwnerFlags,
+    pub(super) legal_owner_flags: Vec<bool>,
     /// One serialized code for every declared field.
     pub(super) field_codes: Vec<AttributeField>,
     /// Offset of the declaration in the inflated stream.
@@ -1401,7 +1287,7 @@ pub(super) struct ParasolidAttributeDefinition {
 }
 
 #[derive(Serialize)]
-struct ParasolidAttributeDefinitionRef<'a> {
+struct ParasolidAttributeDefinitionRef<'a, F> {
     id: &'a str,
     stream_ordinal: u32,
     xmt: u32,
@@ -1412,9 +1298,9 @@ struct ParasolidAttributeDefinitionRef<'a> {
     type_id: u32,
     action_codes: [AttributeAction; 8],
     field_names_xmt: u32,
-    legal_owner_flags: NativeBytes<[u8; 16]>,
+    legal_owner_flags: F,
     #[serde(skip_serializing_if = "is_default_legal_owner_flag_count")]
-    legal_owner_flag_count: u8,
+    legal_owner_flag_count: usize,
     field_count: usize,
     field_codes: &'a [AttributeField],
     inflated_offset: u64,
@@ -1433,9 +1319,10 @@ impl Serialize for ParasolidAttributeDefinition {
             type_id: self.type_id.get(),
             action_codes: self.action_codes,
             field_names_xmt: XmtTarget::to_wire(self.field_names_xmt),
-            legal_owner_flags: (self.legal_owner_flags.padded()).into(),
-            legal_owner_flag_count: u8::try_from(self.legal_owner_flags.as_slice().len())
-                .map_err(serde::ser::Error::custom)?,
+            legal_owner_flags: NativeBytes::iter_wire(legal_owner_flag_bytes(
+                &self.legal_owner_flags,
+            )),
+            legal_owner_flag_count: self.legal_owner_flags.len(),
             field_count: self.field_codes.len(),
             field_codes: &self.field_codes,
             inflated_offset: self.inflated_offset,
@@ -1467,13 +1354,13 @@ struct ParasolidAttributeDefinitionWire {
     /// Stream-local field-name-list identity; `1` is null.
     field_names_xmt: u32,
     /// Ordered legal-owner flags.
-    legal_owner_flags: NativeBytes<[u8; 16]>,
+    legal_owner_flags: NativeBytes,
     /// Number of legal-owner flags serialized by the definition.
     #[serde(
         default = "default_legal_owner_flag_count",
         skip_serializing_if = "is_default_legal_owner_flag_count"
     )]
-    legal_owner_flag_count: u8,
+    legal_owner_flag_count: usize,
     /// Declared number of fields.
     field_count: usize,
     /// One serialized code for every declared field.
@@ -1486,9 +1373,8 @@ struct ParasolidAttributeDefinitionWire {
 impl From<ParasolidAttributeDefinition> for ParasolidAttributeDefinitionWire {
     fn from(value: ParasolidAttributeDefinition) -> Self {
         Self {
-            legal_owner_flag_count: u8::try_from(value.legal_owner_flags.as_slice().len())
-                .expect("fixture value fits u8"),
-            legal_owner_flags: (value.legal_owner_flags.padded()).into(),
+            legal_owner_flag_count: value.legal_owner_flags.len(),
+            legal_owner_flags: legal_owner_flag_bytes(&value.legal_owner_flags).collect(),
             field_count: value.field_codes.len(),
             id: value.id,
             stream_ordinal: value.stream_ordinal,
@@ -1509,14 +1395,22 @@ impl From<ParasolidAttributeDefinition> for ParasolidAttributeDefinitionWire {
 impl TryFrom<ParasolidAttributeDefinitionWire> for ParasolidAttributeDefinition {
     type Error = &'static str;
     fn try_from(wire: ParasolidAttributeDefinitionWire) -> Result<Self, Self::Error> {
-        let count = usize::from(wire.legal_owner_flag_count);
-        let flags = wire
+        if !wire
             .legal_owner_flags
-            .get(..count)
-            .ok_or("attribute owner flag count exceeds the wire array")?;
-        let legal_owner_flags = LegalOwnerFlags::try_from(flags)?;
-        if wire.legal_owner_flags != legal_owner_flags.padded() {
-            return Err("attribute owner flag padding is nonzero");
+            .iter()
+            .all(|flag| matches!(flag, 0 | 1))
+        {
+            return Err("attribute owner flags must be binary");
+        }
+        let legal_owner_flags = wire
+            .legal_owner_flags
+            .get(..wire.legal_owner_flag_count)
+            .ok_or("attribute owner flag count exceeds the stored flags")?
+            .iter()
+            .map(|flag| *flag == 1)
+            .collect::<Vec<_>>();
+        if !legal_owner_flag_bytes(&legal_owner_flags).eq(wire.legal_owner_flags.iter().copied()) {
+            return Err("attribute owner flags have other bytes than their padding");
         }
         if wire.field_count != wire.field_codes.len() {
             return Err("attribute field count disagrees with field codes");
@@ -1844,7 +1738,6 @@ impl TryFrom<ParasolidEntity62UnicodeRecordWire> for ParasolidEntity62UnicodeRec
     }
 }
 
-/// Attribute-value records discovered by one pass over the Parasolid streams.
 pub(in crate::native) struct ParasolidEntityValueRecords {
     pub(super) integers: Vec<ParasolidEntity52IntegerRecord>,
     pub(super) doubles: Vec<ParasolidEntity53DoubleRecord>,
@@ -1929,42 +1822,15 @@ pub(super) struct ParasolidEntity51StructuredUse {
     pub(super) inflated_offset: u64,
 }
 
-/// Resolved registered class of one Parasolid type-81 attribute instance.
-#[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ParasolidAttributeClassUse {
-    /// Globally unique relation identity.
     pub(super) id: String,
     /// Zero-based inflated Parasolid stream ordinal.
     pub(super) stream_ordinal: u32,
-    /// Type-81 attribute-instance record.
     entity_51_record: String,
-    /// Stream-local XMT of the matched type-80 definition.
     definition_xmt: NonNullXmt,
-    /// Uniquely matched attribute definition.
     attribute_definition: String,
-    /// Offset of the owning type-81 record in the inflated stream.
     pub(super) inflated_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ATTRIBUTE_CLASS_USE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ParasolidAttributeClassUse {
-    fn clone(&self) -> Self {
-        ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            stream_ordinal: self.stream_ordinal,
-            entity_51_record: self.entity_51_record.clone(),
-            definition_xmt: self.definition_xmt,
-            attribute_definition: self.attribute_definition.clone(),
-            inflated_offset: self.inflated_offset,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -1986,29 +1852,6 @@ impl Serialize for ParasolidAttributeClassUse {
             attribute_definition: &self.attribute_definition,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-#[derive(Serialize, Deserialize)]
-struct ParasolidAttributeClassUseWire {
-    id: String,
-    stream_ordinal: u32,
-    entity_51_record: String,
-    definition_xmt: NonNullXmt,
-    attribute_definition: String,
-}
-
-#[cfg(test)]
-impl From<ParasolidAttributeClassUse> for ParasolidAttributeClassUseWire {
-    fn from(value: ParasolidAttributeClassUse) -> Self {
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            entity_51_record: value.entity_51_record,
-            definition_xmt: value.definition_xmt,
-            attribute_definition: value.attribute_definition,
-        }
     }
 }
 
@@ -2053,8 +1896,7 @@ impl ParasolidAttributeFieldValueKind {
 }
 
 /// One uniquely typed type-81 field reference joined to its type-80 declaration.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "FieldUseWire")]
 pub(super) struct ParasolidAttributeFieldUse {
     /// Globally unique relation identity.
@@ -2079,72 +1921,16 @@ pub(super) struct ParasolidAttributeFieldUse {
     pub(super) inflated_offset: u64,
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static ATTRIBUTE_FIELD_USE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ParasolidAttributeFieldUse {
-    fn clone(&self) -> Self {
-        ATTRIBUTE_FIELD_USE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            stream_ordinal: self.stream_ordinal,
-            attribute_class_use: self.attribute_class_use.clone(),
-            entity_51_record: self.entity_51_record.clone(),
-            attribute_definition: self.attribute_definition.clone(),
-            position: self.position,
-            value_kind: self.value_kind,
-            value_use: self.value_use.clone(),
-            value_record: self.value_record.clone(),
-            inflated_offset: self.inflated_offset,
-        }
-    }
-}
-
-/// Resolved class of one topology-owned Parasolid attribute instance.
-#[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ParasolidTopologyAttributeClassUse {
-    /// Globally unique relation identity.
     pub(super) id: String,
-    /// Owning topology-to-attribute relation.
     pub(super) topology_attribute_reference: String,
-    /// Topology-owned type-81 attribute-instance record.
     pub(super) entity_51_record: String,
-    /// Resolved class relation for the attribute instance.
     pub(super) attribute_class_use: String,
-    /// Stream-local XMT of the matched type-80 definition.
     pub(super) definition_xmt: NonNullXmt,
-    /// Uniquely matched attribute definition.
     pub(super) attribute_definition: String,
-    /// Zero-based source stream ordinal.
     pub(super) stream_ordinal: u32,
-    /// Offset of the owning type-81 record in the inflated stream.
     pub(super) inflated_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ParasolidTopologyAttributeClassUse {
-    fn clone(&self) -> Self {
-        TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            topology_attribute_reference: self.topology_attribute_reference.clone(),
-            entity_51_record: self.entity_51_record.clone(),
-            attribute_class_use: self.attribute_class_use.clone(),
-            definition_xmt: self.definition_xmt,
-            attribute_definition: self.attribute_definition.clone(),
-            stream_ordinal: self.stream_ordinal,
-            inflated_offset: self.inflated_offset,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -2171,31 +1957,6 @@ impl Serialize for ParasolidTopologyAttributeClassUse {
     }
 }
 
-#[cfg(test)]
-#[derive(Serialize, Deserialize)]
-struct ParasolidTopologyAttributeClassUseWire {
-    id: String,
-    topology_attribute_reference: String,
-    entity_51_record: String,
-    attribute_class_use: String,
-    definition_xmt: NonNullXmt,
-    attribute_definition: String,
-}
-
-#[cfg(test)]
-impl From<ParasolidTopologyAttributeClassUse> for ParasolidTopologyAttributeClassUseWire {
-    fn from(value: ParasolidTopologyAttributeClassUse) -> Self {
-        Self {
-            id: value.id,
-            topology_attribute_reference: value.topology_attribute_reference,
-            entity_51_record: value.entity_51_record,
-            attribute_class_use: value.attribute_class_use,
-            definition_xmt: value.definition_xmt,
-            attribute_definition: value.attribute_definition,
-        }
-    }
-}
-
 /// The settled attribute facts of every Parasolid stream outside a deltas
 /// sequence, with the stream ordinal.
 pub(super) fn parasolid_attribute_facts(
@@ -2214,8 +1975,6 @@ pub(super) fn parasolid_attribute_facts(
     Ok(facts)
 }
 
-/// Retain the settled attribute-class declarations. A declaration whose
-/// owner-flag extent the native layout does not hold gives no row.
 pub(super) fn parasolid_attribute_definitions(
     facts: &[(usize, AttributeFacts)],
 ) -> Result<Vec<ParasolidAttributeDefinition>, CodecError> {
@@ -2224,14 +1983,6 @@ pub(super) fn parasolid_attribute_definitions(
         let ordinal = u32::try_from(*stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
         for class in &facts.classes {
-            let flags = class
-                .legal_owner_flags
-                .iter()
-                .map(|flag| u8::from(*flag))
-                .collect::<Vec<_>>();
-            let Ok(legal_owner_flags) = LegalOwnerFlags::try_from(flags.as_slice()) else {
-                continue;
-            };
             records.push(ParasolidAttributeDefinition {
                 id: parasolid_record_id(
                     *stream_ordinal,
@@ -2250,7 +2001,7 @@ pub(super) fn parasolid_attribute_definitions(
                 type_id: class.type_id,
                 action_codes: class.actions,
                 field_names_xmt: class.field_names_xmt,
-                legal_owner_flags,
+                legal_owner_flags: class.legal_owner_flags.clone(),
                 field_codes: class.field_codes.clone(),
                 inflated_offset: cadmpeg_core::decode::u64_from_index(class.offset),
             });
@@ -2259,7 +2010,6 @@ pub(super) fn parasolid_attribute_definitions(
     Ok(records)
 }
 
-/// Decode every counted type-99 attribute field-name record.
 pub(super) fn parasolid_field_names_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -2296,8 +2046,6 @@ pub(super) fn parasolid_field_names_records(
     Ok(records)
 }
 
-/// Name the type-99 list row and the value rows of every settled declaration
-/// whose field names resolve.
 pub(super) fn parasolid_attribute_field_names(
     facts: &[(usize, AttributeFacts)],
     definitions: &[ParasolidAttributeDefinition],
@@ -2386,7 +2134,6 @@ impl ParasolidStreamRecords for ParasolidBlendSurfaceRecord {
     }
 }
 
-/// Retain every non-null topology-to-attribute-list reference.
 pub(super) fn parasolid_topology_attribute_list_references(
     parsed: &ParsedStreams,
     entity_records: &[ParasolidEntity51Record],
@@ -2455,7 +2202,6 @@ pub(super) fn parasolid_topology_attribute_list_references(
     Ok(references)
 }
 
-/// Decode every framed type-81 entity/attribute-list record.
 pub(super) fn parasolid_entity_51_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -2694,7 +2440,6 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
     Ok(records)
 }
 
-/// Index values by `(stream ordinal, XMT)`; an identity seen twice maps to `None`.
 fn unique_by_identity<T: Copy>(
     entries: impl IntoIterator<Item = ((u32, u32), T)>,
 ) -> BTreeMap<(u32, u32), Option<T>> {
@@ -2710,7 +2455,6 @@ fn unique_by_identity<T: Copy>(
     values
 }
 
-/// A type-81 field reference that names a value record of its stream.
 struct Entity51ValueUse<'a, K> {
     id: String,
     entity: &'a ParasolidEntity51Record,
@@ -2720,9 +2464,6 @@ struct Entity51ValueUse<'a, K> {
     value_record: &'a str,
 }
 
-/// Join type-81 field references to the value records whose identity is unique
-/// in their stream, in the order of the use ids. A value states its stream
-/// ordinal, its identity, its kind and its record id.
 fn entity_51_value_uses<'a, K: Copy>(
     stem: &'static str,
     entities: &'a [ParasolidEntity51Record],
@@ -2759,7 +2500,6 @@ fn entity_51_value_uses<'a, K: Copy>(
     uses
 }
 
-/// Join type-81 reference slots to unique same-stream numeric value records.
 pub(super) fn parasolid_entity_51_numeric_uses(
     entities: &[ParasolidEntity51Record],
     integers: &[ParasolidEntity52IntegerRecord],
@@ -2797,7 +2537,6 @@ pub(super) fn parasolid_entity_51_numeric_uses(
         .collect()
 }
 
-/// Join type-81 reference slots to unique same-stream type-84 strings.
 pub(super) fn parasolid_entity_51_string_uses(
     entities: &[ParasolidEntity51Record],
     strings: &[ParasolidEntity54StringRecord],
@@ -2819,7 +2558,6 @@ pub(super) fn parasolid_entity_51_string_uses(
         .collect()
 }
 
-/// Join type-81 reference slots to unique same-stream structured value records.
 pub(super) fn parasolid_entity_51_structured_uses(
     entities: &[ParasolidEntity51Record],
     vectors: &[ParasolidEntityVectorRecord],
@@ -2879,7 +2617,6 @@ pub(super) fn parasolid_entity_51_structured_uses(
     .collect()
 }
 
-/// Resolve topology-owned attribute instances through their type-80 definition.
 pub(super) fn parasolid_topology_attribute_class_uses(
     topology_references: &[ParasolidTopologyAttributeListReference],
     entity_records: &[ParasolidEntity51Record],
@@ -2972,7 +2709,6 @@ pub(super) fn parasolid_topology_attribute_class_uses(
     uses
 }
 
-/// Resolve every type-81 attribute instance through its type-80 definition reference.
 pub(super) fn parasolid_attribute_class_uses(
     entities: &[ParasolidEntity51Record],
     definitions: &[ParasolidAttributeDefinition],
@@ -3010,7 +2746,6 @@ pub(super) fn parasolid_attribute_class_uses(
     uses
 }
 
-/// Assign uniquely resolved attribute values to declared type-80 fields.
 pub(super) fn parasolid_attribute_field_uses(
     class_uses: &[ParasolidAttributeClassUse],
     definitions: &[ParasolidAttributeDefinition],
@@ -3153,7 +2888,6 @@ pub(super) fn parasolid_attribute_field_uses(
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_region_type,
     cadmpeg_parasolid::deltas::region::RegionType,

@@ -4,19 +4,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The curve of a roster member of `class` with the scalars `values`.
 fn element_curve(class: &str, values: &[f64]) -> Option<PlanarCurve> {
     let scalars = values.iter().map(|value| FiniteReal::new(*value));
     super::element_curve(class, scalars.collect::<Option<_>>()?)
-}
-
-#[test]
-fn a_point_has_local_coordinates() {
-    let curve = element_curve("2DPoint", &[1.5, -2.0]).expect("point");
-    assert_eq!(
-        curve,
-        PlanarCurve::Point(cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.5, -2.0)).unwrap())
-    );
 }
 
 #[test]
@@ -166,6 +156,40 @@ fn the_first_mark_octet_states_construction_and_axis() {
         assert_eq!(
             super::marks(octets, curve),
             marks,
+            "{octets:02x?} {curve:?}"
+        );
+    }
+}
+
+#[test]
+fn unsettled_curve_marks_ignore_settled_bits_construction_and_points() {
+    let line = element_curve("2DLine", &[0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0]).expect("line");
+    let point = element_curve("2DPoint", &[1.5, -2.0]).expect("point");
+    let circle = element_curve(
+        "2DCircle",
+        &[0.0, 0.0, 0.0, 5.0, 0.0, std::f64::consts::TAU, 1.0],
+    )
+    .expect("circle");
+    for (octets, curve, expected) in [
+        (&[][..], &line, false),
+        (&[0x00], &line, false),
+        (&[0x08], &line, false),
+        (&[0x40], &line, false),
+        (&[0x48], &line, false),
+        (&[0x01], &line, false),
+        (&[0x02], &line, false),
+        (&[0x1a], &line, false),
+        (&[0x5a], &line, false),
+        (&[0x18], &line, true),
+        (&[0x10], &line, true),
+        (&[0x04], &line, true),
+        (&[0x20], &circle, true),
+        (&[0x80], &circle, true),
+        (&[0x18], &point, false),
+    ] {
+        assert_eq!(
+            super::has_unread_mark(octets, curve),
+            expected,
             "{octets:02x?} {curve:?}"
         );
     }

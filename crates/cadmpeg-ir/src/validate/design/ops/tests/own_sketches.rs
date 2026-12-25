@@ -29,7 +29,7 @@ fn a_feature_picks_a_sketch_of_its_own() {
     assert_no_design_finding(&owned(unread()));
     assert_warning(
         &owned(named(vec![sketch_pick()])),
-        "depend on each other in a cycle",
+        "design.features-depend-each-other-cycle",
     );
 }
 
@@ -53,10 +53,9 @@ fn a_record_of_a_sketch_picks_an_entity_of_that_sketch() {
         ir.design.sketch_entities.push(derived);
         let findings = design_findings(&ir);
         assert!(
-            !findings.iter().any(|finding| finding
-                .message
-                .contains("depend on each other in a cycle")
-                || finding.message.contains("does not depend-order before")),
+            !findings.iter().any(|finding| finding.rule.as_str()
+                == "design.features-depend-each-other-cycle"
+                || finding.rule.as_str() == "design.pick-names-feature-does-not-depend"),
             "{findings:#?}"
         );
     }
@@ -66,16 +65,16 @@ fn a_record_of_a_sketch_picks_an_entity_of_that_sketch() {
 fn a_sketch_is_owned_by_the_feature_that_holds_it() {
     let mut ir = sketched();
     ir.design.sketches[0].owner = feature("absent");
-    assert_finding(&ir, "is no feature of the design");
+    assert_finding(&ir, "design.sketch-owner-no-feature-design");
     let mut ir = sketched();
     ir.design.sketches[0].owner = feature("fillet");
-    assert_no_finding_containing(&ir, "neither holds it as its operation nor names it");
+    assert_no_finding(&ir, "design.sketch-owner-neither-holds-operation-nor");
     let holder = ir
         .design
         .features
         .iter_mut()
         .find(|f| f.id == feature("fillet"));
     holder.unwrap().definition.operation = fillet(Vec::new(), Vec::new());
-    assert_finding(&ir, "neither holds it as its operation nor names it");
-    assert_finding(&ir, "which is no sketch it owns");
+    assert_finding(&ir, "design.sketch-owner-neither-holds-operation-nor");
+    assert_finding(&ir, "design.feature-sketch-operation-names-no-sketch");
 }

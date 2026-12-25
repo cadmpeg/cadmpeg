@@ -157,8 +157,8 @@ impl PlanarCurve {
     }
 
     /// Whether `point` lies within `tolerance` of the curve and of its bounds.
-    /// A curve without an end, a periodic spline, a parabola, a hyperbola and
-    /// a spatial curve have no answer here and give `false`.
+    /// A curve without an end, a parabola, a hyperbola and a spatial curve have
+    /// no answer here and give `false`.
     #[must_use]
     pub fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
         let gap = |other: Point2| (point.u - other.u).portable_hypot(point.v - other.v);
@@ -211,7 +211,6 @@ impl PlanarCurve {
         }
     }
 
-    /// The end `index` of [`Self::ends`].
     fn end(&self, index: usize) -> Option<FinitePoint2> {
         let parameter = match self {
             Self::Line { start, end } => return Some([*start, *end][index]),
@@ -229,9 +228,6 @@ impl PcurveNurbs {
     /// [`PlanarCurve::passes_through`] for a spline.
     #[must_use]
     pub fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
-        if self.periodic() {
-            return false;
-        }
         let lanes = PcurveEvaluatorLanes::new(self.pole_rows());
         nurbs_pcurve_contains_point(
             self.degree(),
@@ -244,7 +240,6 @@ impl PcurveNurbs {
     }
 }
 
-/// The point of `spline` at an end of its knot domain.
 fn evaluated_end(
     ctx: &DecodeContext<'_>,
     spline: &PcurveNurbs,

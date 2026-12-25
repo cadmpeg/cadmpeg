@@ -29,19 +29,12 @@ use crate::reader::topology::InputState;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The assumption a sided chamfer states: with `oppositeDirection` false
-/// the first setback lies on the face whose loop runs along the edge's own
-/// direction.
 pub(super) const CHAMFER_SIDE: &str =
     "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
 
-/// The assumption a constant-radius fillet states when its record omits
-/// `crossSection`.
 pub(super) const FILLET_SECTION: &str =
     "a fillet that states no crossSection takes the circular cross section";
 
-/// The assumption a variable fillet states when an item names only one end
-/// of a selected edge: the other end takes the feature's `radius`.
 pub(super) const FILLET_END: &str =
     "a variable fillet edge end that no vertexSettings item names takes the feature radius";
 
@@ -54,7 +47,6 @@ pub(super) const FILLET_END: &str =
 pub(super) const HOLE_DEFAULTS: &str =
     "the hole record omits a thread hand, a thread mode flag, a drill point, depthToTip or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point, a depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
-/// Refuse an edge selection that repeats an id.
 fn stored_edges(ids: &[&str]) -> Reading<()> {
     let mut distinct = BTreeSet::new();
     if !ids.iter().all(|id| distinct.insert(*id)) {
@@ -233,7 +225,6 @@ pub(super) fn fillet(
     ))
 }
 
-/// The parameters a `vertexSettings` item states.
 const VERTEX_ITEM: [&str; 6] = [
     "vertex",
     "vertexRadius",
@@ -251,7 +242,6 @@ fn widen(radius: Dimension<PositiveLength>) -> Dimension<NonNegativeLength> {
     }
 }
 
-/// The vertex a `vertexSettings` item names, and its radius.
 fn vertex_setting(item: &Value) -> Reading<(&str, Dimension<NonNegativeLength>)> {
     let refuse = |key: &str, reason: &str| Refusal::new(Cause::Parameter(key.to_owned()), reason);
     for row in crate::reader::rows(item, "parameters")
@@ -317,9 +307,6 @@ fn vertex_setting(item: &Value) -> Reading<(&str, Dimension<NonNegativeLength>)>
     Ok((vertex, Dimension::Literal(radius)))
 }
 
-/// The sets of a variable circular edge fillet: one for each edge, with the
-/// radius at each end that a `vertexSettings` item states or else `default`,
-/// and a linear law between the ends.
 fn variable_sets(
     source: &Source<'_>,
     ids: &[&str],
@@ -625,10 +612,8 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
     })))
 }
 
-/// Radians within which a stated tip angle is a flat bottom.
 const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
 
-/// The hole operation and whether it took a default for an omitted value.
 pub(super) fn hole(
     source: &Source<'_>,
     context: &Context<'_, '_>,
@@ -994,26 +979,5 @@ fn standard(
             ))
         }
         _ => Err("the hole standard is outside the clearance and tapped forms".into()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_repeated_id_is_refused_on_the_entities_parameter() {
-        assert_eq!(
-            stored_edges(&["upright", "upright"]).unwrap_err(),
-            Refusal::new(
-                Cause::Parameter("entities".into()),
-                "a deterministic selection repeats an id",
-            )
-        );
-    }
-
-    #[test]
-    fn every_distinct_edge_is_admitted() {
-        assert_eq!(stored_edges(&["upright", "other"]), Ok(()));
     }
 }

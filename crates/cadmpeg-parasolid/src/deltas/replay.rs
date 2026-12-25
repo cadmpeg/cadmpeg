@@ -227,7 +227,6 @@ impl std::fmt::Display for TransmitError {
 
 impl std::error::Error for TransmitError {}
 
-/// The content of one delta.
 #[derive(Debug, Clone, Default)]
 struct Content<'r> {
     restored: Vec<DeltasNode<'r>>,
@@ -312,7 +311,6 @@ impl Delta<'_> {
     }
 }
 
-/// One closed section of a Deltas stream.
 struct Section<'r> {
     kind: SectionKind,
     marks: Vec<PmarkState>,
@@ -331,7 +329,6 @@ impl Section<'_> {
     }
 }
 
-/// The closed sections of `records` and the prefix's current mark.
 fn sections<'r>(
     records: &'r DeltasRecords<'_>,
 ) -> Result<(PmarkState, Vec<Section<'r>>), MainLineError> {
@@ -359,8 +356,6 @@ fn sections<'r>(
     Ok((current.ok_or(MainLineError::MissingPrefix)?, out))
 }
 
-/// The marks from the one at node index `current` to the initial mark, or the
-/// `preceding` link that leads to none.
 fn preceding_marks(
     current: u32,
     marks: &BTreeMap<u32, PmarkState>,
@@ -647,7 +642,6 @@ impl StateNode<'_> {
         }
     }
 
-    /// The node type.
     #[must_use]
     pub(crate) fn kind(&self) -> u16 {
         match self {
@@ -664,8 +658,6 @@ pub struct State<'r> {
     order: OnceCell<TransmitOrder<'r>>,
 }
 
-/// Partition records keep stream order. Replacements and restored images
-/// follow them in XMT order. Only a replay that writes needs this index.
 #[derive(Debug, Clone, Default)]
 struct TransmitOrder<'r> {
     partition: BTreeMap<usize, (Node<'r>, Arc<OnceLock<FieldLayout>>)>,
@@ -767,7 +759,6 @@ impl<'r> State<'r> {
         })
     }
 
-    /// Every node, in node-index order.
     pub(crate) fn nodes(&self) -> impl Iterator<Item = &StateNode<'r>> + '_ {
         self.nodes.values()
     }
@@ -778,7 +769,6 @@ impl<'r> State<'r> {
         self.nodes.is_empty()
     }
 
-    /// Apply `delta` when every entry is consistent with the state.
     fn apply(&mut self, delta: &Delta<'r>) -> Result<(), ReplayError> {
         let mark = delta.mark.identifier();
         let mut removed = BTreeMap::new();
@@ -860,15 +850,10 @@ pub struct Replay<'a, 'r> {
     cached_plans: RefCell<Option<Arc<BTreeMap<u16, SchemaPlan>>>>,
 }
 
-/// The partition bytes a written state reuses.
 #[derive(Debug, Clone)]
 struct Frame<'r> {
-    /// The bytes before the partition's first node.
     header: &'r [u8],
-    /// The partition's terminator and the bytes after it.
     end: &'r [u8],
-    /// The declaration of each node type, from its first node in the
-    /// partition.
     declarations: BTreeMap<u16, Option<&'r [u8]>>,
 }
 
@@ -1047,9 +1032,6 @@ pub struct Written {
     plans: Arc<BTreeMap<u16, SchemaPlan>>,
 }
 
-/// Widths from the first successful framing of this immutable encoding.
-/// A declaration can move between records, so absolute offsets are local
-/// to the current transmit.
 #[derive(Debug)]
 pub(crate) struct FieldLayout {
     pub(crate) count: Option<u32>,

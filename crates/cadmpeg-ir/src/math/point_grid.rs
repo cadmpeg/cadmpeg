@@ -8,7 +8,6 @@ use cadmpeg_core::convert::truncate_f64_to_i64;
 use super::portable::Portable;
 use crate::index::FastBuildHasher;
 
-/// The least width of a cell.
 const MIN_CELL: f64 = 1.0e-6;
 
 /// Numbered points, each found again by a point within one tolerance of it.
@@ -20,9 +19,7 @@ const MIN_CELL: f64 = 1.0e-6;
 pub struct PointGrid<P, const N: usize> {
     tolerance: f64,
     points: Vec<P>,
-    /// The last point of each cell.
     cells: HashMap<[i64; N], usize, FastBuildHasher>,
-    /// For each point, the point before it in its cell.
     before: Vec<Option<usize>>,
 }
 
@@ -99,8 +96,6 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
     /// point near it, and points that are farther away. A caller with a limit
     /// on its work counts these.
     pub fn around(&self, point: P) -> impl Iterator<Item = usize> + '_ {
-        // The reach is half a tolerance beyond the points that are near, so
-        // that no rounding of a cell number hides one of them.
         let reach = 1.5 * self.tolerance;
         let low = self.cell(point.into(), -reach);
         let high = self.cell(point.into(), reach);
@@ -121,7 +116,6 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         })
     }
 
-    /// The cell that holds the point `offset` beyond `point` on each axis.
     fn cell(&self, point: [f64; N], offset: f64) -> [i64; N] {
         let width = (4.0 * self.tolerance).max(MIN_CELL);
         if !width.is_finite() {
@@ -129,9 +123,6 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         }
         point.map(|coordinate| {
             let step = ((coordinate + offset) / width).floor();
-            // A step too large for a number is wider than the tolerance, so
-            // that only equal coordinates are near, and one bit pattern names
-            // them.
             truncate_f64_to_i64(step).unwrap_or(step.to_bits().cast_signed())
         })
     }

@@ -5,16 +5,15 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::component_body_fixture::{body_type, container_type};
 use super::{indexed_header, lp_utf16};
-use crate::records::body_ownership::roster::{OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID};
-use crate::records::body_ownership::{COMPONENT_GUID, CONTAINER_BASE_GUID};
-use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+use cadmpeg_f3d_native::records::body_ownership::roster::{
+    OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID,
+};
+use cadmpeg_f3d_native::records::body_ownership::{COMPONENT_GUID, CONTAINER_BASE_GUID};
 
 pub(crate) const COMPONENT: u32 = 40;
 pub(crate) const OTHER_COMPONENT: u32 = 41;
-/// The naming space of `COMPONENT`.
 pub(crate) const COMPONENT_CONTEXT: &str = "00000000-0000-4000-8000-000000000040";
 const OTHER_COMPONENT_CONTEXT: &str = "00000000-0000-4000-8000-000000000041";
-/// A component root entity is its component definition record plus this.
 const ROOT_OF_COMPONENT: u64 = 1000;
 pub(crate) const ROSTER: u32 = 60;
 pub(crate) const OTHER_ROSTER: u32 = 61;
@@ -33,10 +32,8 @@ pub(crate) enum Form {
     Paired,
     Single,
     SingleZero,
-    InlineTyped,
 }
 
-/// A Body container that lists one body and names one owner.
 #[derive(Clone, Copy)]
 pub(crate) struct Container {
     pub(crate) record: u32,
@@ -61,21 +58,16 @@ pub(crate) const fn second_container(record: u32, body: u32, owner: u32) -> Cont
     }
 }
 
-/// One Body container that names an owner record, and the records that join
-/// that owner to a component definition.
 #[derive(Clone)]
 pub(crate) struct RosterDesign {
     pub(crate) containers: Vec<Container>,
-    /// The Body container that the listed body's own record names.
     pub(crate) back_reference: Option<u32>,
     pub(crate) owner_module: &'static str,
     pub(crate) owner_base: &'static str,
     pub(crate) roster_module: &'static str,
     pub(crate) roster_base: &'static str,
     pub(crate) unread_roster: bool,
-    /// Whether each component definition stores its naming space.
     pub(crate) naming_spaces: bool,
-    /// The body selectors of the listed and the unlisted body.
     pub(crate) selectors: [u64; 2],
     pub(crate) owner_container: u32,
     pub(crate) owner_roster: u32,
@@ -121,14 +113,6 @@ fn local(bulk: &mut Vec<u8>, target: u32) {
     bulk.extend_from_slice(&[0, 0]);
 }
 
-fn typed(bulk: &mut Vec<u8>, target: u32, guid: &str) {
-    bulk.push(1);
-    bulk.extend_from_slice(&u64::from(target).to_le_bytes());
-    bulk.extend_from_slice(&36_u32.to_le_bytes());
-    bulk.extend_from_slice(guid.as_bytes());
-    bulk.extend_from_slice(&[0, 0]);
-}
-
 fn container_record(bulk: &mut Vec<u8>, container: Container) {
     let Container {
         record,
@@ -139,11 +123,6 @@ fn container_record(bulk: &mut Vec<u8>, container: Container) {
     indexed_header(bulk, *b"260", record);
     bulk.extend_from_slice(&[7; 9]);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
-    if matches!(form, Form::InlineTyped) {
-        typed(bulk, body, BODY_PRESENTATION_TYPE_GUID);
-        typed(bulk, owner, COMPONENT_GUID);
-        return;
-    }
     local(bulk, body);
     match form {
         Form::Paired => {
@@ -152,7 +131,7 @@ fn container_record(bulk: &mut Vec<u8>, container: Container) {
             bulk.extend_from_slice(&1_u32.to_le_bytes());
         }
         Form::SingleZero => bulk.extend_from_slice(&0_u32.to_le_bytes()),
-        Form::Single | Form::InlineTyped => {}
+        Form::Single => {}
     }
     local(bulk, owner);
 }
@@ -303,9 +282,9 @@ impl RosterDesign {
                 &[900][..],
             ),
             (
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 "Fusion",
                 &[100][..],
             ),

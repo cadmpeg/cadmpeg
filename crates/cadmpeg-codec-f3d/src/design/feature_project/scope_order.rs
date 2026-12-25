@@ -7,53 +7,41 @@ use crate::design::feature_project::thread_companions;
 
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::design_feature_family;
-use crate::ids;
-use crate::ids::native_stream;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Default)]
 pub(crate) struct ScopeOrder<'a> {
     pub(crate) positions: HashMap<(&'a str, u32), u64>,
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
-    /// The position of the timeline item of each record of the timeline run:
-    /// that of an item itself, also of one without a scope, and that of its
-    /// item for a linked scope that stands after the item.
     pub(crate) items: HashMap<(&'a str, u64), u64>,
-    /// The timeline item of each linked scope that repeats the operation of
-    /// the item in another component.
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
 }
 
 impl ScopeOrder<'_> {
-    /// The position of the timeline item that `record` is or belongs to.
     pub(crate) fn item_position(&self, stream: &str, record: u32) -> Option<u64> {
         let own = *self.positions.get(&(stream, record))?;
         let item = self.items.get(&(stream, u64::from(record))).copied();
         Some(item.unwrap_or(own))
     }
 
-    /// Whether `record` stands at the position of a timeline item. A linked
-    /// scope stands after its item.
     pub(crate) fn is_item(&self, stream: &str, record: u32) -> bool {
         let own = self.positions.get(&(stream, record)).copied();
         own.is_some() && own == self.item_position(stream, record)
     }
 }
 
-/// The authored positions of the records of a timeline run.
 #[derive(Default)]
 pub(crate) struct TimelineRun {
     pub(crate) ordinals: HashMap<u64, u64>,
-    /// The position of the item of each record.
     pub(crate) items: HashMap<u64, u64>,
-    /// The item of each linked scope that repeats its operation.
     pub(crate) leaders: HashMap<u32, u32>,
 }
 
-/// Authored scope ordinals evaluated independently for every Design stream.
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -107,8 +95,6 @@ pub(crate) fn unplaced_positions(
     counts
 }
 
-/// The scopes that state an order in a stream without a timeline. A Position
-/// without ordered references does not disturb the order of the other scopes.
 fn without_unlisted_positions<'a>(
     scopes: &[&'a DesignParameterScope],
 ) -> Vec<&'a DesignParameterScope> {
@@ -144,7 +130,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     for scope in scopes {
         let Some(target_record_index) = scope
             .assembly_alignment()
-            .and_then(crate::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
+            .and_then(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
         else {
             continue;
         };
@@ -153,8 +139,9 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
                 "Design assembly datum envelope has no JointOrigin target".into(),
             ));
         };
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Assemble
-            || target.kind() != crate::records::feature::scope::DesignFeatureKind::JointOrigin
+        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
+            || target.kind()
+                != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
             || target.joint_origin_transform().is_none()
         {
             return Err(CodecError::Malformed(
@@ -261,7 +248,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
     for scope in scopes {
         let Some(owner) = scope.base_feature_construction().and_then(
-            crate::records::feature::base_feature::DesignBaseFeatureConstruction::timeline_owner,
+            cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction::timeline_owner,
         ) else {
             continue;
         };
@@ -272,7 +259,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             let _ = out.insert((stream, scope.record_index), ordinal);
         }
     }
-    crate::records::feature::derived_base::take_owner_positions(
+    cadmpeg_f3d_native::records::feature::derived_base::take_owner_positions(
         stream,
         scopes,
         &item_ordinals,
@@ -281,7 +268,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     for scope in scopes {
         let Some(target_record_index) = scope
             .assembly_alignment()
-            .and_then(crate::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
+            .and_then(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
         else {
             continue;
         };
@@ -318,10 +305,6 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     })
 }
 
-/// The authored position of every record of a Design stream's timeline run:
-/// each item in run order, and directly after it the linked scopes that are
-/// features of their own and no items. `items` are the item records of the
-/// stream's timelines in order.
 pub(crate) fn timeline_item_ordinals(
     scopes: &[&DesignParameterScope],
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,

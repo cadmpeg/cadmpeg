@@ -4,14 +4,14 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
-use crate::ids::{native_scope, native_stream};
 use crate::layout::{compact_owner_body_carrier as carrier, compact_owner_body_wrapper as wrapper};
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
-};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::{native_scope, native_stream};
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
+};
 use std::collections::HashMap;
 
 fn typed(frame: &DesignPrimaryFrame<'_>, guid: &str, base: &str, version: u32) -> bool {
@@ -123,19 +123,19 @@ mod tests {
     use super::{source_selectors, suffix};
     use crate::design::decode::meta::DesignPrimaryFrame;
     use crate::design::test_support::design_type;
-    use crate::records::entity_header::SegmentTypeData;
-    use crate::records::topology::construction::{
-        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-        DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-        DesignConstructionOperandIdentity, DesignConstructionOperandIdentityDraft,
-        DesignConstructionOperandRole,
-    };
     use crate::test_support::streams_fixture::{
         design_metastream_with_records, generated_design_bulkstream, generated_design_types,
         GeneratedDesignMetastreamVariant,
     };
     use crate::test_support::zip_fixture::{
         f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
+    };
+    use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+    use cadmpeg_f3d_native::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
+        DesignConstructionOperandIdentity, DesignConstructionOperandIdentityDraft,
+        DesignConstructionOperandRole,
     };
 
     const OWNER: (&str, &str) = (
@@ -190,7 +190,7 @@ mod tests {
                     scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
                 })
                 .unwrap();
-            let stream = crate::ids::native_scope(&entry.name);
+            let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
             let group =
                 DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
                     id: format!("{stream}:construction-group#90"),
@@ -199,14 +199,14 @@ mod tests {
                     record_index: GROUP,
                     byte_offset: 1000,
                     class_tag: "289".to_owned().try_into().unwrap(),
-                    members: vec![crate::records::identity::Located {
+                    members: vec![cadmpeg_f3d_native::records::identity::Located {
                         value: 100,
                         offset: 1026,
                     }],
                     lost_edge_references: Vec::new(),
                     frame: DesignConstructionOperandGroupFrame::try_from(
                         DesignConstructionOperandGroupFrameDraft {
-                            trailing_records: vec![crate::records::identity::Located {
+                            trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
                                 value: 300,
                                 offset: 1100,
                             }],
@@ -217,7 +217,7 @@ mod tests {
                     )
                     .unwrap(),
                     operand_role: DesignConstructionOperandRole::Other(
-                        crate::records::topology::extrude_selection::DesignOperandRole::PROFILE,
+                        cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::PROFILE,
                     ),
                     role_offset: 1110,
                     paired_class_tag: "259".to_owned().try_into().unwrap(),

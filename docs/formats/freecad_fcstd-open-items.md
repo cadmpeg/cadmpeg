@@ -156,18 +156,6 @@ that identify the side of the travel.
 
 **Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
 
-## AX-01. Pull direction of a draft from a selected line
-
-**Question.** When `PullDirection` of a draft selects `AxisN` of a sketch or a straight `EdgeN`, which line does the draft use, and which way does the pull direction point along it?
-
-**Known.** Patterns, revolutions, grooves, and helices read the two selectors as [the specification](freecad_fcstd.md) states. The decoder reads the pull direction of a draft the same way and charges `fcstd/feature.axis-line-assumed` for it.
-
-**Need.** A saved document with two drafts of the same faces about the same neutral plane. One selects a sketch construction line that is not the first as `PullDirection`, the other a straight edge. The stored result shapes identify the line and the direction.
-
-**Conflict.** None.
-
-**Note.** `crates/cadmpeg-codec-freecad/src/design/dressup.rs` reads the pull direction.
-
 ## EX-01. Concurrent index and name constraint bindings
 
 **Question.** How do concurrent index and name paths select the expression of one constraint?
@@ -218,11 +206,11 @@ that identify the side of the travel.
 
 ## EX-4065. References of a formula with no parameter
 
-**Question.** Which record holds the value of a formula reference to a `VarSet` member, an indexed constraint, a component of a vector property, or a property of another document?
+**Question.** Which record holds the value of a formula reference to an indexed constraint, a computed geometry property, a link-target label, or a property of another document?
 
-**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
+**Known.** Dynamic scalar properties (`Length`, `Distance`, `Angle`, `Area`, `Volume`, `Float`, `Integer`, `Percent`, `Bool`, `String`) of an `App::VarSet` and of design features, as well as `.x`/`.y`/`.z` components of `PropertyVectorDistance`, `PropertyPosition`, and `PropertyVector` on design features, project as design parameters (`freecad_fcstd.md` §8). For an indexed constraint (`Constraints[i]`), a computed shape property (such as `.Shape.Face1.Area`), a link-target label, or a property of another document, the decoder keeps the formula text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
 
-**Need.** A saved document with an `App::VarSet` that has a length, an angle, an integer, and a Boolean property, and one bound feature property for each of them. Formulas that read `Sketch.Constraints[0]`, `.x` of a vector property, and `Document#Object.Property`, with the second document. Each file must hold the stored result.
+**Need.** Saved documents with formulas that read `Sketch.Constraints[0]` and `Document#Object.Property`, with the second document. Each file must hold the stored result.
 
 **Conflict.** None.
 
@@ -275,7 +263,7 @@ that identify the side of the travel.
 
 **Question.** Which design state owns the output body of a feature whose stored shape body is not identified by any state record?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
+**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its results. A top-level `Sketcher::SketchObject` outside every Body is stateless in CADIR and keeps its cached wire body in the scope's `unproduced` set (where structured `TopoName::Generated` entries are forbidden by CADIR validation), so its wire body continues to report `fcstd/feature.output-not-stated`.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
 

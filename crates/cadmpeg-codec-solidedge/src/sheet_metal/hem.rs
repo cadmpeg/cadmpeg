@@ -29,10 +29,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function of a hem.
 const FUNCTION: &str = "JMHemAssocFunction";
 
-/// The form code of a single hem.
 const FORM_SINGLE: f64 = 208.0;
 
 fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
@@ -73,8 +71,6 @@ fn length_option(
     }
 }
 
-/// State each hem feature. A slot that does not read adds
-/// `sheet-metal.hem-field-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

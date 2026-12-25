@@ -1,6 +1,5 @@
 use super::{BTreeMap, BodyId, BodyOperand, Definition};
 
-/// Identity namespace used to prove that two Boolean selections are disjoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FeatureBodyIdentity {
     Segment(u32),
@@ -44,13 +43,10 @@ impl FeatureBodySelection {
     }
 }
 
-/// The record of the body object a segment alias root names.
 fn body_object(root: u32) -> String {
     format!("nx:om-body-object#{root}")
 }
 
-/// The records and current bodies of `roots`, where each root names one
-/// current body and no two name the same one.
 fn resolved_bodies(
     roots: &[u32],
     bodies_by_object_index: &BTreeMap<u32, Vec<BodyId>>,
@@ -68,13 +64,6 @@ fn resolved_bodies(
     Some(resolved)
 }
 
-/// Resolve a complete object-index selection only when every alias root owns one
-/// decoded body image. Retain the complete feature-input-local identities when
-/// current topology cannot represent a consumed historical body. An offset-store
-/// selection uses the exact data-block identities from its feature-history
-/// section. A complete operation-local offset-store map takes precedence over
-/// a segment alias with the same integer; mixed namespace coverage remains
-/// native.
 pub(super) fn feature_body_selection(
     object_indices: &[u32],
     body_alias_roots: &BTreeMap<u32, u32>,
@@ -170,9 +159,6 @@ pub(super) fn feature_body_selection_with_offset_blocks(
     }
 }
 
-/// Resolve one complete body set when possible. Otherwise retain every exact
-/// input-local object identity. A body set needs no cross-role disjointness
-/// proof, so an identity outside the segment alias table remains its own root.
 pub(super) fn feature_body_set_selection(
     object_indices: &[u32],
     body_alias_roots: &BTreeMap<u32, u32>,
@@ -237,9 +223,6 @@ pub(super) fn atomic_disjoint_body_selections(
     }
 }
 
-/// Register a Boolean's target in the namespace established by its complete
-/// target selection. An offset-store target must not create a native writer
-/// Find the preceding writer in the namespace of a Boolean operand.
 pub(super) fn boolean_participant_writer<'a>(
     operand: &BodyOperand,
     object_index: u32,
@@ -262,7 +245,6 @@ pub(super) fn boolean_participant_writer<'a>(
     )
 }
 
-/// for the same integer object index.
 pub(super) fn boolean_target_writer(
     definition: &Definition,
     native_body: u32,

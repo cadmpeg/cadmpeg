@@ -8,7 +8,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
 
-/// Build a display-list descriptor header followed by its payload bytes.
 pub(crate) fn descriptor(item_size: u32, kind: u32, count: u32, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(item_size.to_le_bytes());
@@ -19,14 +18,12 @@ pub(crate) fn descriptor(item_size: u32, kind: u32, count: u32, data: &[u8]) -> 
     out
 }
 
-/// The corners of the triangle with legs of one metre along x and y.
 pub(crate) const UNIT_TRIANGLE: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 pub(crate) fn display_list_payload() -> Vec<u8> {
     display_list_payload_with_positions(UNIT_TRIANGLE)
 }
 
-/// One compact triangle table with three positions, in metres.
 pub(crate) fn display_list_payload_with_positions(positions: [f32; 9]) -> Vec<u8> {
     let mut b = b"uoTempBodyTessData_c".to_vec();
     b.extend_from_slice(&[0u8; 8]);
@@ -37,8 +34,6 @@ pub(crate) fn display_list_payload_with_positions(positions: [f32; 9]) -> Vec<u8
     b
 }
 
-/// The descriptors of one compact triangle table with the three `positions`,
-/// in metres.
 pub(crate) fn face_table(positions: [f32; 9]) -> Vec<u8> {
     let mut out = descriptor(4, 8, 1, &3u32.to_le_bytes());
     let positions = positions
@@ -53,7 +48,6 @@ pub(crate) fn face_table(positions: [f32; 9]) -> Vec<u8> {
     out
 }
 
-/// Table metadata after the sixth descriptor: `state` at `M+0x60` and `key` at `M+0x64`.
 pub(crate) fn face_key_metadata_with_state(state: u32, key: u32) -> Vec<u8> {
     let mut metadata = vec![0; 0x80];
     metadata[0x60..0x64].copy_from_slice(&state.to_le_bytes());
@@ -61,7 +55,6 @@ pub(crate) fn face_key_metadata_with_state(state: u32, key: u32) -> Vec<u8> {
     metadata
 }
 
-/// Table metadata after the sixth descriptor: `1` at `M+0x60` and `key` at `M+0x64`.
 pub(crate) fn face_key_metadata(key: u32) -> Vec<u8> {
     face_key_metadata_with_state(1, key)
 }
@@ -105,8 +98,6 @@ pub(crate) fn class_with_sources(payload: &mut Vec<u8>, name: &str, sources: &[u
     }
 }
 
-/// A mesh of the top face of the first body, the plane `z = 10`, that leaves the square `inner`
-/// open in the square from `(0, 0)` to `(10, 10)`.
 pub(crate) fn open_top_mesh(geometry: &Topology, id: &str, inner: [(f64, f64); 4]) -> Tessellation {
     let top = geometry
         .faces

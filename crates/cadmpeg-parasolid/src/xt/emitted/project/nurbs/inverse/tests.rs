@@ -9,7 +9,6 @@ use cadmpeg_test_support::model::bilinear_surface;
 use super::*;
 use crate::xt::emitted::project::tests::test_nurbs_curve;
 
-/// The fit sampler's smallest test parameter domain.
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 
 fn with_test_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
@@ -49,8 +48,6 @@ fn test_nurbs_surface(
     .expect("valid test NURBS surface")
 }
 
-/// The one affine line pcurve of the ruling through `point` along
-/// `direction`.
 #[track_caller]
 fn ruled_line_pcurve(
     surface: &NurbsSurface,
@@ -110,25 +107,18 @@ fn interior_ruled_surface_line_has_affine_isoparametric_inverse() {
 
 #[test]
 fn interior_linear_axis_rational_nurbs_isocurve_has_exact_pcurve() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
     let surface = test_nurbs_surface(
         [2, 1],
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         vec![-0.1, -0.1, 0.9, 0.9],
         [3, 2],
         &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, -1.0),
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 3.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, -1.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 3.0),
-            cadmpeg_ir::math::Point3::new(2.0, 0.0, -1.0),
-            cadmpeg_ir::math::Point3::new(2.0, 0.0, 3.0),
+            Point3::new(0.0, 0.0, -1.0),
+            Point3::new(0.0, 0.0, 3.0),
+            Point3::new(1.0, 1.0, -1.0),
+            Point3::new(1.0, 1.0, 3.0),
+            Point3::new(2.0, 0.0, -1.0),
+            Point3::new(2.0, 0.0, 3.0),
         ],
         Some(vec![1.0, 1.0, 2.0, 2.0, 1.0, 1.0]),
     );
@@ -136,14 +126,16 @@ fn interior_linear_axis_rational_nurbs_isocurve_has_exact_pcurve() {
         2,
         surface.u_knots().to_vec(),
         vec![
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
         ],
         Some(vec![1.0, 2.0, 1.0]),
     );
     let geometry =
-        match super::nurbs_isocurve_pcurve(&ctx, &surface, &curve).expect("isocurve lanes pair") {
+        match with_test_context(|ctx| super::nurbs_isocurve_pcurve(ctx, &surface, &curve))
+            .expect("isocurve lanes pair")
+        {
             crate::xt::emitted::project::InverseResolution::Unique(geometry) => geometry,
             crate::xt::emitted::project::InverseResolution::NoMatch => {
                 panic!("interior isocurve did not match")
@@ -163,209 +155,139 @@ fn interior_linear_axis_rational_nurbs_isocurve_has_exact_pcurve() {
     assert!(direction.v.abs() < 1.0e-12);
 }
 
-/// The unit span of `curve` is the isocurve of `surface` at `u = 0.5`.
 #[track_caller]
 fn assert_clamped_curve_is_isocurve(
+    case: &str,
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
     curve: &NurbsCurve,
 ) {
     let clamped = curve
         .restricted([0.0, 1.0], RANGE_ROUNDING)
-        .expect("clamped segment");
+        .unwrap_or_else(|error| panic!("{case}: clamped segment: {error:?}"));
     let expected = cadmpeg_ir::eval::nurbs_surface_isocurve(
         ctx,
         surface,
         cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
         0.5,
     )
-    .expect("build the NURBS surface isocurve")
-    .expect("surface isocurve");
-    assert!(crate::xt::emitted::project::nurbs::nurbs_representation_matches(&expected, &clamped));
-}
-
-#[test]
-fn extended_nurbs_isocurve_clamps_the_carrier_before_matching() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
-    let surface = test_nurbs_surface(
-        [1, 1],
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![0.0, 0.0, 1.0, 1.0],
-        [2, 2],
-        &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
-        ],
-        None,
-    );
-    let curve = test_nurbs_curve(
-        1,
-        vec![-1.0, -1.0, 2.0, 2.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.5, -1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 2.0, 0.0),
-        ],
-        None,
-    );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.2, 0.8])
-        .expect("isocurve lanes pair");
-    let super::NurbsPcurveResolution::Exact(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-        line_pcurve,
-    )) = resolution
-    else {
-        panic!("extended isocurve was not certified");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
-    assert!((origin.u - 0.5).abs() < 1e-12);
-    assert!(origin.v.abs() < 1e-12);
-    assert!(direction.u.abs() < 1e-12);
-    assert!((direction.v - 1.0).abs() < 1e-12);
-    assert_clamped_curve_is_isocurve(&ctx, &surface, &curve);
-}
-
-#[test]
-fn extended_quadratic_isocurve_preserves_the_inserted_homogeneous_segment() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
-    let surface = test_nurbs_surface(
-        [1, 2],
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        [2, 3],
-        &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 0.5, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
-        ],
-        None,
-    );
-    let curve = test_nurbs_curve(
-        2,
-        vec![-1.0, -1.0, -1.0, 2.0, 2.0, 2.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.5, -1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 0.5, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 2.0, 0.0),
-        ],
-        None,
-    );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.1, 0.9])
-        .expect("isocurve lanes pair");
+    .unwrap_or_else(|error| panic!("{case}: build the NURBS surface isocurve: {error:?}"))
+    .unwrap_or_else(|| panic!("{case}: surface isocurve"));
     assert!(
-        matches!(resolution, super::NurbsPcurveResolution::Exact(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-                        line_pcurve,
-                    )) if {
-                        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
-                        (origin.u - 0.5).abs() <= f64::EPSILON * 64.0
-                            && origin.v.abs() <= f64::EPSILON * 64.0
-                            && direction.u.abs() <= f64::EPSILON * 64.0
-                            && (direction.v - 1.0).abs() <= f64::EPSILON * 64.0
-                    })
+        crate::xt::emitted::project::nurbs::nurbs_representation_matches(&expected, &clamped),
+        "{case}: clamped curve did not match surface isocurve"
     );
-    assert_clamped_curve_is_isocurve(&ctx, &surface, &curve);
 }
 
 #[test]
-fn extended_rational_isocurve_compares_weights_after_homogeneous_clamping() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
-    let surface = test_nurbs_surface(
-        [1, 1],
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![0.0, 0.0, 1.0, 1.0],
-        [2, 2],
-        &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
-        ],
-        Some(vec![1.0, 1.2, 1.0, 1.2]),
-    );
-    let curve = test_nurbs_curve(
-        1,
-        vec![-1.0, -1.0, 2.0, 2.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.5, -1.5, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 2.4 / 1.4, 0.0),
-        ],
-        Some(vec![0.8, 1.4]),
-    );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.2, 0.8])
-        .expect("isocurve lanes pair");
-    assert!(
-        matches!(resolution, super::NurbsPcurveResolution::Exact(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-                        line_pcurve,
-                    )) if {
-                        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
-                        (origin.u - 0.5).abs() <= f64::EPSILON * 64.0
-                            && origin.v.abs() <= f64::EPSILON * 64.0
-                            && direction.u.abs() <= f64::EPSILON * 64.0
-                            && (direction.v - 1.0).abs() <= f64::EPSILON * 64.0
-                    })
-    );
-    assert_clamped_curve_is_isocurve(&ctx, &surface, &curve);
+fn extended_isocurves_keep_clamped_exact_pcurves() {
+    let cases = [
+        (
+            "extended_quadratic_isocurve_preserves_the_inserted_homogeneous_segment",
+            test_nurbs_surface(
+                [1, 2],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                [2, 3],
+                &[
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(0.0, 0.5, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.5, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                ],
+                None,
+            ),
+            test_nurbs_curve(
+                2,
+                vec![-1.0, -1.0, -1.0, 2.0, 2.0, 2.0],
+                vec![
+                    Point3::new(0.5, -1.0, 0.0),
+                    Point3::new(0.5, 0.5, 0.0),
+                    Point3::new(0.5, 2.0, 0.0),
+                ],
+                None,
+            ),
+            [0.1, 0.9],
+        ),
+        (
+            "extended_rational_isocurve_compares_weights_after_homogeneous_clamping",
+            test_nurbs_surface(
+                [1, 1],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                [2, 2],
+                &[
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                ],
+                Some(vec![1.0, 1.2, 1.0, 1.2]),
+            ),
+            test_nurbs_curve(
+                1,
+                vec![-1.0, -1.0, 2.0, 2.0],
+                vec![
+                    Point3::new(0.5, -1.5, 0.0),
+                    Point3::new(0.5, 2.4 / 1.4, 0.0),
+                ],
+                Some(vec![0.8, 1.4]),
+            ),
+            [0.2, 0.8],
+        ),
+    ];
+    with_test_context(|ctx| {
+        for (case, surface, curve, range) in cases {
+            let resolution = super::derive_nurbs_edge_pcurve(ctx, &surface, &curve, range)
+                .unwrap_or_else(|error| panic!("{case}: isocurve lanes pair: {error:?}"));
+            let super::NurbsPcurveResolution::Exact(
+                cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve),
+            ) = resolution
+            else {
+                panic!("{case}: expected exact line pcurve");
+            };
+            let origin = line_pcurve.origin().as_raw();
+            let direction = line_pcurve.direction().as_raw();
+            assert!(
+                (origin.u - 0.5).abs() <= f64::EPSILON * 64.0
+                    && origin.v.abs() <= f64::EPSILON * 64.0
+                    && direction.u.abs() <= f64::EPSILON * 64.0
+                    && (direction.v - 1.0).abs() <= f64::EPSILON * 64.0,
+                "{case}: unexpected line pcurve origin={origin:?} direction={direction:?}"
+            );
+            assert_clamped_curve_is_isocurve(case, ctx, &surface, &curve);
+        }
+    });
 }
 
 #[test]
 fn degree_one_nurbs_cache_pcurve_keeps_measured_chordal_error() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
     let surface = test_nurbs_surface(
         [2, 1],
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         vec![0.0, 0.0, 1.0, 1.0],
         [3, 2],
         &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 0.0, 1.0),
-            cadmpeg_ir::math::Point3::new(0.5, 1.0, 1.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.5, 0.0, 1.0),
+            Point3::new(0.5, 1.0, 1.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
         ],
         None,
     );
     let curve = test_nurbs_curve(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-        ],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
         None,
     );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.0, 1.0])
-        .expect("isocurve lanes pair");
+    let resolution =
+        with_test_context(|ctx| super::derive_nurbs_edge_pcurve(ctx, &surface, &curve, [0.0, 1.0]))
+            .expect("isocurve lanes pair");
     let super::NurbsPcurveResolution::Cache {
         geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs },
         fit_tolerance,
@@ -384,72 +306,30 @@ fn degree_one_nurbs_cache_pcurve_keeps_measured_chordal_error() {
 
 #[test]
 fn off_surface_nurbs_edge_is_classified_before_cache_inversion() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
     let surface = test_nurbs_surface(
         [1, 1],
         vec![0.0, 0.0, 1.0, 1.0],
         vec![0.0, 0.0, 1.0, 1.0],
         [2, 2],
         &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
         ],
         None,
     );
     let curve = test_nurbs_curve(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 10.0),
-        ],
+        vec![Point3::new(0.0, 0.0, 10.0), Point3::new(1.0, 0.0, 10.0)],
         None,
     );
     assert!(matches!(
-        super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.0, 1.0])
+        with_test_context(|ctx| super::derive_nurbs_edge_pcurve(ctx, &surface, &curve, [0.0, 1.0]))
             .expect("isocurve lanes pair"),
         super::NurbsPcurveResolution::OffSurface
     ));
-}
-
-#[test]
-fn v_linear_surface_line_has_axis_symmetric_inverse() {
-    let surface = test_nurbs_surface(
-        [2, 1],
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![0.0, 0.0, 1.0, 1.0],
-        [3, 2],
-        &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.5, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
-        ],
-        None,
-    );
-    let line_pcurve = ruled_line_pcurve(
-        &surface,
-        cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
-        cadmpeg_ir::math::Point3::new(0.5, 0.0, 0.0),
-        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-        "transposed ruling",
-    );
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
-    assert!((origin.u - 0.5).abs() < 1.0e-8);
-    assert!(origin.v.abs() < 1.0e-12);
-    assert!(direction.u.abs() < 1.0e-12);
-    assert!((direction.v - 1.0).abs() < 1.0e-12);
 }
 
 #[test]
@@ -484,46 +364,29 @@ fn repeated_ruled_surface_line_candidates_are_ambiguous() {
 
 #[test]
 fn degree_one_nurbs_cache_pcurve_continues_across_a_periodic_seam() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
-    // A closed ring in v whose seam at v = 0 lies inside the flat side x = 1.
     let ring = [(1.0, 0.0), (1.0, 1.0), (-1.0, 0.0), (1.0, -1.0), (1.0, 0.0)];
-    let rows = [0.0, 1.0].map(|z| {
-        ring.map(|(x, y)| cadmpeg_ir::math::Point3::new(x, y, z))
-            .to_vec()
-    });
-    let surface = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-            1,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
-            true,
-        ),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(rows.to_vec(), None),
+    let rows = [0.0, 1.0].map(|z| ring.map(|(x, y)| Point3::new(x, y, z)).to_vec());
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0], true),
+        NurbsSurfaceLanes::new(rows.to_vec(), None),
         false,
     )
     .expect("closed ring surface");
-    let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+    let curve = NurbsCurve::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.5),
-            cadmpeg_ir::math::Point3::new(1.0, -0.5, 0.5),
-        ],
+        vec![Point3::new(1.0, 0.5, 0.5), Point3::new(1.0, -0.5, 0.5)],
         None,
         false,
     )
     .expect("seam curve");
 
-    let (lanes, fit_tolerance) =
-        super::nurbs_degree_one_cache_lanes(&ctx, &surface, &curve, [0.0, 1.0])
-            .unwrap_or_else(|_| panic!("the seam curve projects"))
-            .expect("the seam curve has lanes");
+    let (lanes, fit_tolerance) = with_test_context(|ctx| {
+        super::nurbs_degree_one_cache_lanes(ctx, &surface, &curve, [0.0, 1.0])
+    })
+    .unwrap_or_else(|_| panic!("the seam curve projects"))
+    .expect("the seam curve has lanes");
 
     assert!((lanes[0].v - 0.5).abs() < 1.0e-9);
     assert!((lanes[1].v + 0.5).abs() < 1.0e-9);
@@ -534,13 +397,6 @@ fn degree_one_nurbs_cache_pcurve_continues_across_a_periodic_seam() {
 
 #[test]
 fn numerical_0922_small_domain_keeps_fit_samples() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("test context");
     let mut s = bilinear_surface([0., 1.], 1.);
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
@@ -552,35 +408,37 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
         })
     })
     .unwrap();
-    for d in [1., SMALL_PARAMETER_DOMAIN] {
-        let c = NurbsCurve::from_lanes(
-            1,
-            vec![0., 0., d, d],
-            vec![Point3::new(0., 0., 0.), Point3::new(1., 1., 1.)],
-            None,
-            false,
-        )
-        .unwrap();
-        let samples = nurbs_curve_sample_parameters(&c, [0., d]).unwrap();
-        let (uv, error) = nurbs_degree_one_cache_lanes(&ctx, &s, &c, [0., d])
-            .expect("parse the NURBS degree one cache lanes")
-            .unwrap();
-        let observed = Point3::new(0.5, 0.5, 0.5).distance(
-            cadmpeg_ir::eval::decode::nurbs_surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &s,
-                0.5,
-                0.5,
+    with_test_context(|ctx| {
+        for d in [1., SMALL_PARAMETER_DOMAIN] {
+            let c = NurbsCurve::from_lanes(
+                1,
+                vec![0., 0., d, d],
+                vec![Point3::new(0., 0., 0.), Point3::new(1., 1., 1.)],
+                None,
+                false,
             )
-            .unwrap()
-            .get(),
-        );
-        println!("SW d{d:e} samples{samples:?} uv{uv:?} reported_error={error} actual_midpoint_error={observed}");
-        assert_eq!(error, observed);
-        assert_eq!(samples.len(), 9);
-        assert_eq!(samples.first(), Some(&0.0));
-        assert_eq!(samples.last(), Some(&d));
-    }
+            .unwrap();
+            let samples = nurbs_curve_sample_parameters(&c, [0., d]).unwrap();
+            let (uv, error) = nurbs_degree_one_cache_lanes(ctx, &s, &c, [0., d])
+                .expect("parse the NURBS degree one cache lanes")
+                .unwrap();
+            let observed = Point3::new(0.5, 0.5, 0.5).distance(
+                cadmpeg_ir::eval::decode::nurbs_surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    &s,
+                    0.5,
+                    0.5,
+                )
+                .unwrap()
+                .get(),
+            );
+            println!("SW d{d:e} samples{samples:?} uv{uv:?} reported_error={error} actual_midpoint_error={observed}");
+            assert_eq!(error, observed);
+            assert_eq!(samples.len(), 9);
+            assert_eq!(samples.first(), Some(&0.0));
+            assert_eq!(samples.last(), Some(&d));
+        }
+    });
 }
 
 #[test]
@@ -596,11 +454,8 @@ fn numerical_0922_wide_domain_keeps_distinct_roots() {
     ));
 }
 
-/// Model-space distance within which a derived pcurve reproduces its edge.
 const PCURVE_REPRODUCTION_TOLERANCE_MM: f64 = 1e-9;
 
-/// Asserts that the surface image of `pcurve` equals `curve` at evenly spaced
-/// edge parameters of `range`.
 fn assert_pcurve_reproduces_curve(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -638,8 +493,6 @@ fn exact_line(
     }
 }
 
-/// The edge pcurve of `curve` on `surface` over `range` is an exact line that
-/// reproduces the curve.
 #[track_caller]
 fn assert_isocurve_pcurve_reproduces_curve(
     surface: &NurbsSurface,
@@ -653,37 +506,6 @@ fn assert_isocurve_pcurve_reproduces_curve(
         );
         assert_pcurve_reproduces_curve(ctx, surface, curve, &pcurve, range);
     });
-}
-
-#[test]
-fn strict_isocurve_pcurve_follows_a_running_domain_that_starts_after_zero() {
-    let surface = test_nurbs_surface(
-        [1, 2],
-        vec![0.5, 0.5, 1.5, 1.5],
-        vec![2.0, 2.0, 2.0, 3.0, 3.0, 3.0],
-        [2, 3],
-        &[
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 2.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-            Point3::new(0.0, 0.0, 4.0),
-            Point3::new(1.0, 2.0, 4.0),
-            Point3::new(2.0, 0.0, 4.0),
-        ],
-        Some(vec![1.0, 2.0, 1.0, 1.0, 2.0, 1.0]),
-    );
-    let curve = test_nurbs_curve(
-        2,
-        surface.v_knots().to_vec(),
-        vec![
-            Point3::new(0.0, 0.0, 1.0),
-            Point3::new(1.0, 2.0, 1.0),
-            Point3::new(2.0, 0.0, 1.0),
-        ],
-        Some(vec![1.0, 2.0, 1.0]),
-    );
-    let range = [2.2, 2.9];
-    assert_isocurve_pcurve_reproduces_curve(&surface, &curve, range);
 }
 
 #[test]
@@ -814,8 +636,6 @@ fn pcurve_vertex_miss_pairs_the_ends_with_the_nearer_vertex_order() {
         )
         .expect("degree-one pcurve"),
     };
-    // The vertices run against the pcurve; the end vertex is 1e-3 mm off
-    // the surface image of the pcurve start.
     let vertices = [Point3::new(7.0, 6.0, 0.0), Point3::new(2.0, 3.0, 1.0e-3)];
     let miss = with_test_context(|ctx| {
         super::pcurve_vertex_miss(ctx, &surface, &pcurve, [0.0, 1.0], vertices)

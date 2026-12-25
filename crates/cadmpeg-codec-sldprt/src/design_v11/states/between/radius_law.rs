@@ -27,10 +27,6 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_v11::edge_flange::length_of;
 
-/// State the law of the radius of each set of `features` where the blend that
-/// the feature made in `geometry` proves it and has the radii that the set
-/// binds to `parameters`. `makers` holds the position of the feature that made
-/// each face. The result names each stated field.
 pub(super) fn apply(
     features: &mut [Feature],
     parameters: &[DesignParameter],
@@ -76,7 +72,6 @@ pub(super) fn apply(
     Ok(stated)
 }
 
-/// Whether `stations` state no law and one radius at each end of the chain.
 fn unstated<Q>(stations: &Stations<Q>) -> bool {
     let ends = |at: &StationAt| {
         let StationAt::Parameter {
@@ -94,10 +89,6 @@ fn unstated<Q>(stations: &Stations<Q>) -> bool {
     stations.law.is_none() && ends(&first.at) == Some(0.0) && ends(&last.at) == Some(1.0)
 }
 
-/// Whether the radii `shown` at the two ends of a blend are the two radii of
-/// `stations`, in either order, because the first edge can be stored against
-/// the direction of the chain. A radius that is not known on one of the two
-/// sides contradicts nothing.
 fn has_radii(
     stations: &Stations<NonNegativeLength>,
     shown: Option<[f64; 2]>,
@@ -118,8 +109,6 @@ fn has_radii(
     (same(first, start) && same(last, end)) || (same(first, end) && same(last, start))
 }
 
-/// The edges of `edges` in their order, where each is a line or an arc between
-/// two points.
 fn chain(edges: &OrderedSelection) -> Option<Vec<BlendEdge>> {
     let Picks::Named(members) = &edges.picks else {
         return None;

@@ -13,15 +13,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
-use crate::history_records::face_points::FacePoints;
-use crate::history_records::keyed_rows::KeyedRows;
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::face_points::FacePoints;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 
-/// Two outward normals that differ by less than this agree.
 const EPS_SAME_NORMAL: f64 = 1.0e-9;
 
-/// State, for each revolution with a planar face profile and an axis, whether
-/// the axis runs against the turn.
 pub(crate) fn orient_face_profiles(
     revolutions: &mut [Revolution<'_>],
     scope_histories: &HashMap<String, String>,
@@ -64,8 +61,6 @@ pub(crate) fn orient_face_profiles(
     }
 }
 
-/// Whether `axis` runs against the turn that carries the planar faces `slots`
-/// of `topology` toward their common outward normal.
 fn against(
     topology: &AsmHistoricalTopology,
     slots: &[i64],

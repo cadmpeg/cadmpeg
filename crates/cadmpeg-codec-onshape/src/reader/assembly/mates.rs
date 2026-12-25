@@ -21,7 +21,6 @@ use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// One evaluated mate, as the assembly record stores it.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct Mate {
     pub(in crate::reader) id: JointId,
@@ -34,14 +33,11 @@ pub(in crate::reader) struct Mate {
     pub(in crate::reader) listed: Vec<String>,
     pub(in crate::reader) suppressed: bool,
     pub(in crate::reader) nested: bool,
-    /// Whether the record stores a quantity of the mate that is not read.
     pub(in crate::reader) unread: bool,
 }
 
 const MATE_AXIS_DOT_TOLERANCE: f64 = 1e-12;
 
-/// Projects the mates of the assembly `assembly`, the source record at
-/// `source`, at the occurrence path `path`.
 pub(super) fn project(
     structure: &mut Structure<'_, '_>,
     assembly: &Value,
@@ -154,7 +150,6 @@ pub(super) fn project(
     Ok(())
 }
 
-/// The mate types that map to a paired joint.
 const PAIRED_MATE_TYPES: [&str; 7] = [
     "FASTENED",
     "REVOLUTE",
@@ -165,12 +160,6 @@ const PAIRED_MATE_TYPES: [&str; 7] = [
     "BALL",
 ];
 
-/// The joint that the mate `feature` at the occurrence path `path` maps to
-/// where the instance that one of its connectors names is given up, and
-/// the source address of that instance. A mate names such a joint where
-/// each of its two connectors states a valid occurrence path and frame, and
-/// each connector under no given-up instance resolves. A planar mate takes
-/// its sense from the placements of both connectors, so it names none.
 fn dropped_joint(
     structure: &Structure<'_, '_>,
     feature: &Value,
@@ -209,7 +198,6 @@ struct Connector {
     frame: Transform,
     world: Option<Transform>,
     nested: bool,
-    /// The native path from the root to the mated occurrence.
     steps: Vec<String>,
 }
 type MateResult = Result<Mate, (OnshapeLossCode, String)>;
@@ -300,7 +288,6 @@ fn alignment(first: Option<Transform>, second: Option<Transform>) -> Option<Alig
         None
     }
 }
-/// The occurrence path that the mated `entity` of a mate at `parent` names.
 fn occurrence_path(entity: &Value, parent: &[String]) -> Mapping<Vec<String>> {
     let mut path = parent.to_vec();
     let components = rows(entity, "matedOccurrence")?;
@@ -343,7 +330,6 @@ fn connector(
     })
 }
 
-/// The frame that the mated `entity` states in its occurrence.
 fn mated_frame(entity: &Value) -> Mapping<Transform> {
     let cs = entity
         .get("matedCS")
@@ -375,11 +361,9 @@ fn mated_frame(entity: &Value) -> Mapping<Transform> {
     Ok(frame)
 }
 
-/// The stored quantities of a mate that are not read.
 #[derive(Default)]
 struct Unread {
     ids: Vec<String>,
-    /// Whether a list of quantities is not read, or not read to its end.
     partial: bool,
 }
 
@@ -534,7 +518,6 @@ fn quantities(
             if switches.iter().any(|switch| switch.governs(&tokens)) {
                 continue;
             }
-            // A boolean enable switch states a mode. It is not a limit value.
             if value.is_boolean() && Switch::new(&name).is_some() {
                 continue;
             }
@@ -591,7 +574,6 @@ fn quantities(
     })
 }
 
-/// Binds the lower or upper bound of one axis to `parameter`.
 fn bind<Q>(
     entry: std::collections::btree_map::Entry<'_, FrameAxis, Bounds<Q>>,
     minimum: bool,
@@ -609,8 +591,6 @@ fn bind<Q>(
     }
 }
 
-/// Lowercase words of a parameter name, split at separators and camel-case
-/// boundaries, with a plural `s` removed.
 fn name_tokens(name: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut word = String::new();
@@ -636,15 +616,12 @@ fn name_tokens(name: &str) -> Vec<String> {
     tokens
 }
 
-/// An `enable` switch: the limit or offset family it names and the
-/// qualifying words of its own name.
 struct Switch {
     families: Vec<String>,
     qualifiers: Vec<String>,
 }
 
 impl Switch {
-    /// The switch a parameter name states, if it names a limit or offset.
     fn new(name: &str) -> Option<Self> {
         let tokens = name_tokens(name);
         if !tokens.iter().any(|token| token.starts_with("enable")) {
@@ -660,11 +637,6 @@ impl Switch {
         })
     }
 
-    /// Whether the switch governs the limit or offset whose name has `tokens`:
-    /// the same family, and qualifiers that the switch's name and the name
-    /// share. A switch without qualifiers governs the whole family. A switch
-    /// with more words than the name governs a name with qualifiers that all
-    /// occur in the switch.
     fn governs(&self, tokens: &[String]) -> bool {
         if !self.families.iter().all(|family| tokens.contains(family)) {
             return false;
@@ -711,8 +683,6 @@ fn limit_parameter(
     })
 }
 
-/// The freedom that the parameter `name` bounds, and whether it is the lower
-/// bound.
 fn limit_axis(name: &str) -> Option<(DriveAxis, bool)> {
     let name = name.strip_prefix("limit")?;
     let (name, minimum) = match name.strip_suffix("Min") {
@@ -737,8 +707,6 @@ fn limit_axis(name: &str) -> Option<(DriveAxis, bool)> {
     Some((freedom, minimum))
 }
 
-/// Whether a mate with `motion` limits `freedom`. A ball mate limits its cone
-/// angle in place of its rotations.
 fn limits_freedom(motion: &JointMotion, freedom: DriveAxis) -> bool {
     !matches!(motion, JointMotion::Ball) && motion.leaves(freedom) == Some(true)
 }

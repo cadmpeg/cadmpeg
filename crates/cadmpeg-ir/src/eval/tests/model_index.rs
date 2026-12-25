@@ -20,13 +20,10 @@ use crate::CadIr;
 
 #[test]
 fn procedural_surface_points_read_the_callers_index() {
-    // Indexing every entity again per point would be 2^29 insertions.
     const POINTS: usize = 1 << 17;
     const EVALUATIONS: usize = 1 << 12;
     let directrix_id = CurveId::mint("test:model:entity#indexed-profile").unwrap();
     let surface_id = SurfaceId::mint("test:model:entity#indexed-revolution").unwrap();
-    // A construction that the by-id evaluator hands to the model surface
-    // point, which has no value for it.
     let unknown_id = SurfaceId::mint("test:model:entity#indexed-unknown").unwrap();
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {

@@ -8,14 +8,12 @@ mod capacity;
 pub(crate) mod configuration_carriers;
 mod digests;
 mod edit_refusals;
-mod flex_history;
 mod foreign_carriers;
 mod helix_surfaces;
 mod history_names;
 mod history_notes;
 mod lane_members;
 mod metadata_members;
-mod normalization;
 mod nurbs_edges;
 mod parameters_extrude;
 mod partial_writes;
@@ -32,7 +30,6 @@ mod thicken_reference;
 mod unbakeable_placements;
 mod vertex_records;
 
-/// The losses that planning a write of `ir` reports.
 fn plan_losses(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     SldprtCodec
         .plan(EncodeInput::new(ir, None))
@@ -42,7 +39,6 @@ fn plan_losses(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote
         .clone()
 }
 
-/// The first loss of the local code `code`.
 fn loss<'a>(
     losses: &'a [cadmpeg_ir::report::loss::LossNote],
     code: &str,

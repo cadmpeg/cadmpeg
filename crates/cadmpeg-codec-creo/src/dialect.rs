@@ -46,26 +46,13 @@ use self::registry_ids::{CREO_DEPDB, CREO_LEGACY_ASCII, CREO_ND, CREO_UNKNOWN};
 /// container magic and a producer token; it is evidence, and this codec
 /// branches on none of it beyond the magic that `detect` already tested.
 const DECLARED_VERSION_LINE: &str = "version_line";
-/// Key of the legacy ASCII persistence-schema token in
-/// [`DialectMatch::declared`]. Absent outside the legacy ASCII layout.
-///
-/// The decimal token following `#P_OBJECT`. Present exactly when a complete
-/// legacy ASCII frame was validated, because the container discards a parsed
-/// framing whenever the layout is not [`Layout::LegacyAscii`].
 const DECLARED_LEGACY_ASCII_SCHEMA: &str = "legacy_ascii_schema";
-/// Key of the legacy ASCII product-release token in
-/// [`DialectMatch::declared`]. Absent when the `#Pro/ENGINEER` banner carries
-/// no `Version` or `Release` word.
 const DECLARED_LEGACY_ASCII_PRODUCT_RELEASE: &str = "legacy_ascii_product_release";
 
-/// A completed host classification whose recovery cause cannot drift from its match.
 pub(crate) struct DialectClassification(ClassificationState);
 
 enum ClassificationState {
-    /// A named layout and the admitted identity it produced.
     Admitted(DialectMatch),
-    /// The residual layout identity and the exact recovery cause selected by
-    /// the container classifier.
     Recovered {
         matched: DialectMatch,
         cause: UnknownLayout,
@@ -87,7 +74,6 @@ impl DialectClassification {
         }
     }
 
-    /// The loss charged exactly for the recovered variant.
     pub(crate) fn loss(&self) -> Option<LossNote> {
         let ClassificationState::Recovered { cause, .. } = &self.0 else {
             return None;
@@ -132,16 +118,6 @@ impl Layout {
     }
 }
 
-/// Classifies one container scan. The single construction path for a
-/// [`DialectMatch`] in this codec, so a classification bug and the report
-/// can never disagree.
-///
-/// # No substituted grammar on the unclassified path
-///
-/// Creo's unclassified path substitutes nothing: it skips every layout gate,
-/// so the admission is [`cadmpeg_core::dialect::Admission::Residual`]. Naming
-/// `creo:nd`, `creo:depdb`, or the residual row itself as a grammar would assert
-/// a substitution that did not happen.
 pub(crate) fn classify(
     scan: &ContainerScan,
 ) -> Result<DialectClassification, cadmpeg_core::CodecError> {

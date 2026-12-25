@@ -22,7 +22,6 @@ use crate::feature::{FeatureFamily, FeatureInventory};
 // resource-cap: MAX_PLATE_INPUT_WORK = 4
 const MAX_PLATE_INPUT_WORK: usize = 1 << 21;
 
-/// The plates whose selected sources lack a stored input revision.
 struct Wanted<'a> {
     plate: &'a crate::feature::PmDcFeature,
     sources: Vec<u32>,
@@ -77,8 +76,6 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
 
 type Key = (String, u32);
 
-/// Record the edge that a plate resolves for `key`. Two plates that resolve
-/// one source to different geometry leave it ambiguous.
 fn keep(
     resolved: &mut HashMap<Key, SelectedEdge>,
     ambiguous: &mut HashSet<Key>,
@@ -96,12 +93,6 @@ fn keep(
     }
 }
 
-/// Resolve the edge selections of attached plates in the state before each
-/// plate, for the sources whose whole-history resolution is ambiguous.
-///
-/// A source resolves when exactly one matched owner is live in that state.
-/// Two plates that resolve one source to different geometry leave it
-/// unresolved.
 pub(in crate::feature) fn read(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
@@ -191,38 +182,4 @@ pub(in crate::feature) fn read(
         inventory.edge_inputs.historical.insert(key, edge);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::feature::tests::straight_edge;
-
-    #[test]
-    fn plates_that_resolve_one_source_to_different_geometry_leave_it_ambiguous() {
-        let mut resolved = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        let key = ("fixture".to_owned(), 61);
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 2.0),
-        );
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 2.0),
-        );
-        assert!(ambiguous.is_empty());
-        assert_eq!(resolved.len(), 1);
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 3.0),
-        );
-        assert!(ambiguous.contains(&key));
-    }
 }

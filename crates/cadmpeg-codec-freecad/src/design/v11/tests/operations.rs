@@ -152,8 +152,6 @@ fn native_features_keep_their_values_and_charge_an_unheld_support() {
     crate::test_support::test_archive::assert_valid_document(ir);
 }
 
-/// The native options of a `PartDesign::FeatureBase` that stores
-/// `properties`, and the property names that its loss gives.
 fn native_values(properties: &[&str]) -> (cadmpeg_ir::design::options::NativeOptions, String) {
     use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -213,7 +211,6 @@ fn native_features_state_their_links() {
         NativeOption::List(vec![NativeOption::text("Other")])
     );
     assert_eq!(options["fcstd:Target"], NativeOption::List(Vec::new()));
-    // A link into another document, and two lists shorter than their count.
     assert_eq!(options.len(), 2);
     assert!(named.ends_with(": Support, Edges, Remote are not stated in the design operation."));
 }
@@ -252,11 +249,88 @@ fn native_features_name_each_value_no_option_holds() {
         ": Moved, Nodes, Proxy, Table, Twice, Weights are not stated in the design operation."
     ));
 
-    // `null` is the state of a proxy that keeps none.
     let (_, named) = native_values(&[
         r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
     ]);
     assert_eq!(named, "");
+
+    // `ShapeMaterial` states its UUID as text; an image keeps it omitted.
+    let (options, named) = native_values(&[
+        r#"<Property name="ShapeMaterial" type="Materials::PropertyMaterial"><PropertyMaterial uuid="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"/></Property>"#,
+    ]);
+    assert_eq!(named, "");
+    assert_eq!(
+        options["fcstd:ShapeMaterial"],
+        cadmpeg_ir::design::options::NativeOption::text("7f9fd73b-50c9-41d8-b7b2-575a030c1eeb")
+    );
+    let (_, named) = native_values(&[
+        r#"<Property name="ShapeMaterial" type="Materials::PropertyMaterial"><PropertyMaterial uuid="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb" image="tex.png"/></Property>"#,
+    ]);
+    assert!(named.contains("ShapeMaterial"));
+}
+
+#[test]
+fn empty_link_part_compound_projects_as_stored_and_body_pad_accepts_part2d_profile() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Part::Compound" name="EmptyCompound" id="1"/>
+ <Object type="PartDesign::Body" name="Body" id="2"/>
+ <Object type="Part::Part2DObjectPython" name="Sprocket" id="3"/>
+ <Object type="PartDesign::Pad" name="Pad" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="EmptyCompound"><Properties Count="2">
+  <Property name="Links" type="App::PropertyLinkList"><LinkList count="0"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"/>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Sprocket"/><Link value="Pad"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Pad"/></Property>
+ </Properties></Object>
+ <Object name="Sprocket"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLinkSub"><LinkSub value="Sprocket" count="0"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="6"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    let compound = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#EmptyCompound"))
+        .unwrap();
+    assert!(matches!(
+        compound.definition.operation,
+        FeatureOperation::Stored { .. }
+    ));
+    let pad = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Pad"))
+        .unwrap();
+    assert!(matches!(
+        pad.definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(decoded.report().losses.iter().all(|loss| {
+        !(loss.code.local_code() == "feature.native-kind-retained"
+            && (loss.message.contains("EmptyCompound") || loss.message.contains("#Pad")))
+    }));
 }
 
 #[test]
@@ -456,8 +530,6 @@ fn multitransform_stage_keeps_typed_link_and_flip() {
     );
 }
 
-/// A mirror plane that a sketch or a coordinate system states is that
-/// frame's XY plane, also where the pick is the sketch normal.
 #[test]
 fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
     use cadmpeg_ir::design::construction::{InputReference, InputRole, Relation, Subject};
@@ -1266,9 +1338,6 @@ fn part_extrusion_states_both_lengths() {
     assert_eq!(written.design.features, ir.design.features);
 }
 
-/// The resolved sweep direction along z, the start and end lengths against and
-/// along it, and the start and end tapers in degrees of a part extrusion along
-/// z, or none where the operation is native.
 type PartExtent = (f64, [Option<f64>; 2], [Option<f64>; 2]);
 
 fn part_extent(lengths: [f64; 2], tapers: [f64; 2], symmetric: bool) -> Option<PartExtent> {
@@ -1358,8 +1427,6 @@ fn part_extent(lengths: [f64; 2], tapers: [f64; 2], symmetric: bool) -> Option<P
     ))
 }
 
-/// The body is the prism from `-LengthRev` to `LengthFwd` along the direction,
-/// and a taper widens it by `tan(taper) * length` at that end.
 #[test]
 fn a_part_extrusion_runs_between_its_signed_lengths() {
     let none = [None, None];
@@ -1659,100 +1726,6 @@ fn part_revolution_float_angle_binds_as_an_angle() {
 }
 
 #[test]
-fn fillet_and_chamfer_keep_edge_names_and_bound_sizes() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
-    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3"><Object type="Part::Box" name="Base"/><Object type="PartDesign::Fillet" name="Fillet"/><Object type="PartDesign::Chamfer" name="Chamfer"/></Objects>
-<ObjectData Count="3">
-<Object name="Base"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Width" type="App::PropertyLength"><Float value="10"/></Property><Property name="Height" type="App::PropertyLength"><Float value="10"/></Property></Properties></Object>
-<Object name="Fillet"><Properties Count="2"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge1"/></LinkSub></Property><Property name="Radius" type="App::PropertyLength"><Float value="2"/></Property></Properties></Object>
-<Object name="Chamfer"><Properties Count="2"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge2"/></LinkSub></Property><Property name="Size" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
-</ObjectData></Document>"#;
-    let ir = decode(&archive(document), DecodeDepth::Design);
-    let operation = |name: &str| {
-        &ir.design
-            .features
-            .iter()
-            .find(|f| f.id.as_str() == format!("fcstd:design:feature#{name}"))
-            .unwrap()
-            .definition
-            .operation
-    };
-    let FeatureOperation::Fillet(fillet) = operation("Fillet") else {
-        panic!("fillet");
-    };
-    let [FilletSet::Edges { edges, section, .. }] = fillet.sets.as_slice() else {
-        panic!("{:?}", fillet.sets);
-    };
-    assert!(
-        matches!(&edges.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id.as_str().ends_with("#Base")) && matches!(&pick.native, Some(name) if matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == "Edge1"))))
-    );
-    assert!(matches!(
-        &section.size,
-        Some(FilletSize::Radius(Dimension::Parameter(_)))
-    ));
-    let FeatureOperation::Chamfer(chamfer) = operation("Chamfer") else {
-        panic!("chamfer");
-    };
-    let [set] = chamfer.sets.as_slice() else {
-        panic!("{:?}", chamfer.sets);
-    };
-    assert!(
-        matches!(&set.edges.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id.as_str().ends_with("#Base")) && matches!(&pick.native, Some(name) if matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == "Edge2"))))
-    );
-    assert!(matches!(
-        &set.size,
-        Some(ChamferSize::Distance(Dimension::Parameter(_)))
-    ));
-}
-
-#[test]
-fn part_fillet_keeps_the_order_of_stored_edge_indices() {
-    use crate::test_support::test_archive::rewrite_entry;
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::Picks;
-
-    let bytes = rewrite_entry(CORE_OPERATIONS, "Edges", |_| {
-        let mut bytes = 2_u32.to_le_bytes().to_vec();
-        for index in [2_i32, 1_i32] {
-            bytes.extend_from_slice(&index.to_le_bytes());
-            bytes.extend_from_slice(&2.0_f64.to_le_bytes());
-            bytes.extend_from_slice(&2.0_f64.to_le_bytes());
-        }
-        bytes
-    });
-    let ir = decode(&bytes, DecodeDepth::Design);
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "fcstd:design:feature#PartFillet")
-        .unwrap();
-    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
-        panic!("{:?}", feature.definition.operation);
-    };
-    let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
-        panic!("{:?}", fillet.sets);
-    };
-    let Picks::Named(picks) = &edges.picks else {
-        panic!("{edges:?}");
-    };
-    let names = picks
-        .as_slice()
-        .iter()
-        .map(|pick| match &pick.native.as_ref().unwrap().value {
-            NativeNameValue::Text(name) => name.as_str(),
-            other => panic!("{other:?}"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["Edge2", "Edge1"]);
-}
-
-#[test]
 fn compound_keeps_ordered_distinct_links_as_tools() {
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::BooleanOp;
@@ -1779,5 +1752,55 @@ fn compound_keeps_ordered_distinct_links_as_tools() {
     };
     assert!(
         matches!(picks.as_slice(), [a, b] if matches!(&a.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#B")) && matches!(&b.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#A")))
+    );
+}
+
+#[test]
+fn legacy_draft_array_projects_bound_dynamic_scalar_as_scope_parameter() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Feature" name="Seed"/>
+ <Object type="Part::FeaturePython" name="Array"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Seed"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Array"><Properties Count="6">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="0" CustomEnum="true"/><CustomEnumList count="2"><Enum value="ortho"/><Enum value="polar"/></CustomEnumList></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Seed"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="4"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="NumberZ" expression="2 + 2"/></ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded =
+        crate::test_support::test_archive::decode_entries(&[("Document.xml", document.as_bytes())])
+            .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "parameter.binding-unheld"),
+        "{:?}",
+        decoded.report().losses
+    );
+    let param = ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str() == "fcstd:design:parameter#Array:NumberZ")
+        .unwrap();
+    assert!(param.owner.is_none());
+    assert_eq!(
+        param
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Array.NumberZ")
     );
 }

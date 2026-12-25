@@ -77,6 +77,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | IronCAD `.ics`                                     | L3    |
 | Onshape bundle                                     | L4    |
 | Parasolid transmit files                           | L0    |
+| Shapr3D `.shapr`                                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -638,12 +639,12 @@ Connected neutral B-rep from the container model cache, body and face appearance
 - **Sketches:** Sketch pattern, arc-length, slot, circle-distance, linear-diameter, offset, pierce, and point-along constraints stay native (`solidcraft/history.sketch-constraint-native`), and constraints on spline control points or ellipse axis ends stay in the retained document. Sketch profiles are not computed. Conics decode as rational quadratics and control splines with knots/weights as NURBS, while periodic splines and fit splines with tangent handles lack sketch entities (`solidcraft/history.sketch-curve-untyped`, `SC-05`). Sketches on a datum or midplane are unplaced (`solidcraft/history.sketch-plane-unresolved`).
 - **Caches and blobs:** Model states prior to the final state are retained undecoded (`solidcraft/cache.model-undecoded`), designs without a cache lack evaluated geometry (`solidcraft/cache.model-absent`), blob payloads remain undecoded (`solidcraft/blob.payload-undecoded`), and drawing containers remain undecoded (`solidcraft/document.drawing-undecoded`).
 - **Assemblies:** Joints snapping to geometry (face or circular-edge centers) and pin-slot, planar, point-on-plane, point-on-line, and line-on-plane joints remain in the retained document (`SC-07`, `solidcraft/assembly.joint-unresolved`), while parallel, perpendicular, and angle joints map to neutral families. Joint links, motion studies, and drive values stay undecoded (`solidcraft/assembly.links-undecoded`), body transfers between components stay native, and edge names are not neutral names.
-- **Surfaces:** Face NURBS-form pcurves are omitted where the face retains its analytic carrier (`solidcraft/geometry.pcurve-omitted`), blend faces retain their net without their definition (`solidcraft/geometry.blend-reduced`), and placed revolution faces without a NURBS form lack a carrier (`solidcraft/geometry.surface-untyped`).
+- **Surfaces:** Face NURBS-form pcurves are omitted where the face retains its analytic carrier (`solidcraft/geometry.pcurve-omitted`), blend, sweep, ball patch, and placed revolution faces retain their net without their definition (`solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, `solidcraft/geometry.revolution-reduced`), and placed revolution faces without a NURBS form lack a carrier (`solidcraft/geometry.surface-untyped`).
 - **Application data and evaluations:** Notes become anchored PMI notes, canvas images become embedded assets (placements stay in the section), and point clouds become placed neutral clouds (segments, triangles, file properties, filters, and display settings stay in the section). Component-wide looks, named views, render setups, metadata, plugin data, browser groups, and other application sections retain per-section identity (`solidcraft/document.section-undecoded`). No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Write and round trip
 
-- **Native write:** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Another edit of a `solidcraft/87` source is written by synthesis; in a source of an earlier format, `export:edit.dropped` names it. Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
+- **Native write:** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Another edit of a `solidcraft/87` source is written by synthesis; in a source of an earlier format, `export:edit.dropped` names it. Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. Sketch curve ends that lie at one place and that the source does not join get a `coincident` constraint (`solidcraft/writer.sketch-joint-assumed`). It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
 - **Round trip (Verified):** Edited and generated designs re-decode cleanly and are verified against `solidcraft-cli` ([`scripts/verify-solidcraft-cli.py`](../scripts/verify-solidcraft-cli.py), [`formats/solidcraft-profile.json`](formats/solidcraft-profile.json)).
 
 See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md), and [`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md).
@@ -847,6 +848,30 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.product-definition-omitted` | Product definitions omitted in an empty bodyless/occurrenceless model. |
 
 See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and §3.2) and [`formats/parasolid-open-items.md`](formats/parasolid-open-items.md).
+
+## Shapr3D `.shapr`
+
+**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, or `Shapes`) and an optional `.metadata` JSON sidecar.
+
+<!-- generated: dialects shapr3d -->
+
+**Ladder: L0.**
+
+| Dialect             | Read     | Write |
+| ------------------- | -------- | ----- |
+| `shapr3d:workspace` | detected | none  |
+| `shapr3d:unknown`   | refused  | none  |
+
+<!-- /generated: dialects shapr3d -->
+
+Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+
+### Read profile
+
+- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/history.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Write:** None.
+
+See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).
 
 ## Maintaining these profiles
 

@@ -2,7 +2,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::records::feature::scope_joint::OperandContainer;
+use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
 
 #[test]
 fn joint_placed_identity_occurrences_count_each_inserted_design_once() {
@@ -45,7 +45,6 @@ fn joint_placed_identity_occurrences_count_each_inserted_design_once() {
         ),
         1
     );
-    // One inserted design named twice accounts for one occurrence.
     assert_eq!(
         crate::design::assembly::joint_placed_identity_occurrences(
             &occurrences,
@@ -90,7 +89,6 @@ fn placed_occurrences_leave_the_joint_placed_count() {
     assert_eq!(losses, notes(3));
     crate::design::assembly::release_joint_placed(&mut losses, 2);
     assert_eq!(losses, notes(1));
-    // A count that reaches zero removes the note and keeps the others.
     crate::design::assembly::release_joint_placed(&mut losses, 4);
     assert_eq!(losses, std::slice::from_ref(&other));
     crate::design::assembly::release_joint_placed(&mut losses, 1);

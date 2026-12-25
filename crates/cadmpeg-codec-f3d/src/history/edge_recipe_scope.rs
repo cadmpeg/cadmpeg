@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::brep_source::{entity_in_brep_source, sole_history};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistory;
-use crate::records::{
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::{
     feature::scope::DesignParameterScope, recipes::ConstructionRecipe,
     sketch_links::PersistentSubentityTag, topology::edge_identity::DesignEdgeOperand,
 };
@@ -25,22 +25,23 @@ pub(super) struct Index<'a> {
     recipes: FastMap<&'a str, Option<i64>>,
     tags: FastMap<(Option<&'a str>, i64), Vec<TaggedFace<'a>>>,
     discriminated: HashSet<&'a str>,
-    /// The faces of the bodies outside the current model.
     past: HashSet<&'a str>,
 }
 
 impl<'a> Index<'a> {
     pub(super) fn new(sources: Sources<'a>) -> Self {
         let mut index = Self {
-            discriminated: crate::records::sketch_links::discriminated_attributes(sources.tags),
-            past: crate::records::sketch_links::past_faces(sources.tags),
+            discriminated: cadmpeg_f3d_native::records::sketch_links::discriminated_attributes(
+                sources.tags,
+            ),
+            past: cadmpeg_f3d_native::records::sketch_links::past_faces(sources.tags),
             ..Self::default()
         };
         for operand in sources.operands {
             index
                 .operands
                 .entry((
-                    crate::ids::native_stream(&operand.id),
+                    cadmpeg_f3d_native::ids::native_stream(&operand.id),
                     operand.scope_record_index,
                 ))
                 .or_default()
@@ -56,7 +57,7 @@ impl<'a> Index<'a> {
         }
         for tag in sources.tags {
             if let AttributeTarget::Face(face) = &tag.target {
-                let member = crate::ids::member_key(&tag.id);
+                let member = cadmpeg_f3d_native::ids::member_key(&tag.id);
                 for &reference in &tag.design_references {
                     index
                         .tags
@@ -69,15 +70,12 @@ impl<'a> Index<'a> {
         index
     }
 
-    /// The tagged faces of `member` that `reference` joins.
     fn joined(&self, member: Option<&'a str>, reference: Option<i64>) -> &[TaggedFace<'a>] {
         reference
             .and_then(|reference| self.tags.get(&(member, reference)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Whether `face` joins `reference` only through attributes that hold a
-    /// nonzero discriminator.
     fn is_discriminated(
         &self,
         member: Option<&'a str>,
@@ -96,10 +94,6 @@ impl<'a> Index<'a> {
             && tags.all(|(tag, _)| self.discriminated.contains(tag.attribute_id()))
     }
 
-    /// The faces of the edge recipes of `scope` that name their B-rep, those
-    /// of bodies outside the current model included. The faces that only
-    /// attributes with a nonzero discriminator supply count where there are no
-    /// others.
     fn qualified_faces(&self, scope: &DesignParameterScope) -> Vec<&'a FaceId> {
         let mut faces = Vec::new();
         let mut discriminated = Vec::new();
@@ -113,9 +107,12 @@ impl<'a> Index<'a> {
                 faces.push(face);
             }
         };
-        let key = (crate::ids::native_stream(&scope.id), scope.record_index);
+        let key = (
+            cadmpeg_f3d_native::ids::native_stream(&scope.id),
+            scope.record_index,
+        );
         for operand in self.operands.get(&key).into_iter().flatten() {
-            let member = crate::ids::member_key(&operand.id);
+            let member = cadmpeg_f3d_native::ids::member_key(&operand.id);
             let recipe = self
                 .recipes
                 .get(operand.recipe_id.as_str())

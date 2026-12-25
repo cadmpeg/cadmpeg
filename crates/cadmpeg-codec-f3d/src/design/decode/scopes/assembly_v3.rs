@@ -5,38 +5,38 @@ pub(super) mod separate_joint;
 
 use super::assembly_operand_paths::exact_assembly_operand_paths;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
-use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
 use crate::design::assembly::{
     path_has_wrapper_gap, variable_reference_assembly_generation, AssemblyScopeGeneration,
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
-use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
 use crate::layout::assembly_version_four_guid_scope as four_guid;
 use crate::layout::assembly_version_four_prologue as four;
 use crate::layout::assembly_version_three_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{local_reference_target, lp_ascii_filtered_view};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
     DesignAssemblyOperandPath, DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun,
     DesignJointFrameSense,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::scope_layout::{
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope_layout::{
     assemble_short_closing_previous_history_offset, assemble_short_closing_slot,
     OptionalTailReference,
 };
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 pub(crate) const TYPE_GUID: &str = "8DFDD543-F823-43AA-BDAF-C638E023F0A0";
-/// UTF-16 code units of the English family name that the span formula counts.
 const ASSEMBLE_NAME_UNITS: usize = 8;
-const ADDITIONAL_TAIL_TYPE_GUID: &str = crate::records::body_ownership::roster::OWNER_GUID;
+const ADDITIONAL_TAIL_TYPE_GUID: &str =
+    cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 
 pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     scope.kind() == DesignFeatureKind::Assemble
@@ -47,8 +47,6 @@ pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) 
             })
 }
 
-/// The reference slot form of the unlabeled short closing tail of `scope`:
-/// the tail length gives the form, and the previous-history offset confirms it.
 pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<OptionalTailReference> {
     let start = scope.feature_ordinal_offset();
     let tail = usize::try_from(scope.paired_byte_offset().checked_sub(start)?).ok()?;
@@ -58,9 +56,6 @@ pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<Optiona
         .flatten()
 }
 
-/// The loss for a scope of the registered `Assemble` type whose short closing
-/// tail stores a reference in its slot, when the version-three grammar, which
-/// checks the type of that reference, does not read the scope.
 pub(crate) fn unverified_slot_reference(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -79,8 +74,6 @@ pub(crate) fn unverified_slot_reference(
     })
 }
 
-/// The losses for the readings of the tail state of a joint scope that its
-/// version is not known to store.
 pub(crate) fn assumed_tail_state(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -339,8 +332,6 @@ fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     version(scope, types) == Some(5)
 }
 
-/// Whether a scope's joint binds its feature only after archive merge, which
-/// can still refuse a joint whose occurrence path does not complete.
 pub(crate) fn joint_binds_after_merge(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
@@ -366,27 +357,20 @@ pub(crate) struct ScopeGrammar {
     pub(crate) stride: usize,
     pub(crate) facing: DesignJointFrameSense,
     pub(crate) joint: u32,
-    /// The no-result flag and the rolled-back flag of the feature.
     pub(crate) tail_state: [u8; 2],
-    /// The three state bytes of the feature.
     pub(crate) state: [u8; 3],
-    /// The byte before the two flags, where the version stores one.
     tail_marker: Option<u8>,
 }
 
 impl ScopeGrammar {
-    /// Whether state byte 0 or 1 marks the feature suppressed.
     fn suppressed(&self) -> bool {
         self.state[..2].contains(&1)
     }
 
-    /// Whether the joint record of the scope is the record before it.
     fn names_adjacent_joint(&self, scope: &DesignParameterScope) -> bool {
         self.joint.checked_add(1) == Some(scope.record_index)
     }
 
-    /// Whether the occurrence paths of a scope of `version` name the operands
-    /// of its connectors. A suppressed feature has no current result.
     fn paths_name_operands(&self, version: u32) -> bool {
         self.tail_state == [0, 0]
             || self.tail_state == [1, 0] && (self.suppressed() || version == 5)
@@ -428,12 +412,12 @@ impl Fields<'_, '_> {
         let target = local_reference_target(
             self.bytes,
             at,
-            self.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+            self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
         )?;
         if target == 0 {
             return None;
         }
-        if self.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN {
+        if self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN {
             let (guid, _) =
                 lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
             let (expected, _) = self.types.get(u64::from(target))?;
@@ -543,7 +527,7 @@ fn parse_with_layout(
         .all(|byte| *byte == 0)
         .then_some(())?;
     let stride = if View::u32_le_at(bytes, view.position().checked_add(9)?) == Some(36) {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         11
     };
@@ -628,8 +612,6 @@ fn parse_with_layout(
     {
         return None;
     }
-    // Eight zero bytes, a counted run of references (empty in most scopes) and
-    // the three state bytes of the feature precede the tail reference.
     fields.zero(8)?;
     let tail_link_count = Located {
         offset: u64_from_index(fields.view.position()),
@@ -646,8 +628,6 @@ fn parse_with_layout(
             offset,
         });
     }
-    // The associated references name the scope itself and the record that
-    // carries the second connector's frame, in that order.
     if tail_link_count.value != 0
         && (tail_link_references.len() != 2
             || tail_link_references[0].value != scope.record_index
@@ -709,8 +689,6 @@ fn parse_with_layout(
                     return None;
                 }
                 fields.reference()?;
-                // Two zero bytes, or a closing reference to the scope itself and
-                // one zero byte.
                 let closing = if fields.view.position().checked_add(2) == Some(end) {
                     fields.zero(2)?;
                     0
@@ -946,13 +924,16 @@ fn alignment_layout_with_layout(
     let first_table = *scope.reference_members().offsets().next()?;
     let last_table = *scope.reference_members().offsets().next_back()?;
     let table_span = u64::try_from(scope.reference_members().len().checked_sub(1)?).ok()?;
-    let stride = [11_usize, crate::bytes::TYPED_LOCAL_REFERENCE_LEN]
-        .into_iter()
-        .find(|stride| {
-            scope.kind_offset().checked_sub(last_table) == Some(u64_from_index(*stride + 7))
-                && last_table.checked_sub(first_table)
-                    == table_span.checked_mul(u64_from_index(*stride))
-        })?;
+    let stride = [
+        11_usize,
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
+    ]
+    .into_iter()
+    .find(|stride| {
+        scope.kind_offset().checked_sub(last_table) == Some(u64_from_index(*stride + 7))
+            && last_table.checked_sub(first_table)
+                == table_span.checked_mul(u64_from_index(*stride))
+    })?;
     if layout.reference_width.is_some_and(|width| stride != width) {
         return None;
     }
@@ -965,7 +946,7 @@ fn alignment_layout_with_layout(
         at = at.checked_add(stride)?.checked_add(layout.frame_zeros)?;
         if frame.transform_offset == start.checked_add(u64_from_index(at))? {
             at = at.checked_add(1)?;
-            let identity: crate::records::sketch_placement::SketchPlacementMatrix =
+            let identity: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix =
                 std::array::from_fn(|i| std::array::from_fn(|j| f64::from(u8::from(i == j))))
                     .try_into()
                     .ok()?;
@@ -1029,8 +1010,6 @@ fn alignment_layout_with_layout(
     if scope.reference_count_offset() != start.checked_add(u64_from_index(reference_count))? {
         return None;
     }
-    // A closing reference to the scope replaces one of the two closing zero
-    // bytes; the tail length says whether it is there.
     let tail_length = usize::try_from(
         scope
             .paired_byte_offset()
@@ -1039,7 +1018,7 @@ fn alignment_layout_with_layout(
     .ok()?;
     let closing = if short_closing_slot(scope).is_some()
         || matches!(
-            crate::records::feature::scope_layout::assemble_extended_tail(tail_length),
+            cadmpeg_f3d_native::records::feature::scope_layout::assemble_extended_tail(tail_length),
             Some((_, true))
         ) {
         stride - 1
@@ -1259,6 +1238,3 @@ pub(crate) fn valid_alignment(
     }
     true
 }
-
-#[cfg(test)]
-mod tests;

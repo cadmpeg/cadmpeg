@@ -18,12 +18,6 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One admitted annotation shape per variant.
-///
-/// [`classify`] is the single owner of annotation admission: the native
-/// retention pass and the semantic projection both dispatch on its result,
-/// so a new form is admitted by adding one `classify` arm and handling the
-/// variant everywhere the compiler then requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnnotationKind {
     AngularDimension,
@@ -100,8 +94,6 @@ fn sectioned_area_curves_coplanar(
     Ok(true)
 }
 
-/// Maps a directory entry's type and form to its annotation kind, or `None`
-/// for every shape the annotation concern does not admit.
 pub(crate) fn classify(entity_type: i64, form: i64) -> Option<AnnotationKind> {
     match (entity_type, form) {
         (202, 0) => Some(AnnotationKind::AngularDimension),
@@ -246,10 +238,6 @@ fn general_note_valid_for_global_table(
 }
 
 fn general_note_suffix_structurally_valid(record: &ParameterRecord, primary_end: usize) -> bool {
-    // A malformed pointer target must not invalidate the note's own primary
-    // fields, but arbitrary tokens after that primary span are not a suffix.
-    // Check the two counted group shapes without requiring their targets to
-    // resolve; reference validation owns that separate decision.
     if record.tokens().len() == primary_end || record.parameter_end() == primary_end {
         return true;
     }
@@ -431,25 +419,18 @@ pub(crate) fn is_witness_line(entry: &DirectoryEntry) -> bool {
     (entry.entity_type, entry.form) == (106, 40)
 }
 
-/// What a parameter of an annotation points to.
 #[derive(Clone, Copy)]
 enum Child {
     Note,
     Leader,
-    /// The leader to the centre of a radius dimension.
     CenterLeader,
     Witness,
-    /// The witness line or the leader of an ordinate dimension.
     Ordinate,
-    /// A curve that a curve dimension measures.
     Curve,
-    /// The circle or the closed curve around the note of a point dimension.
     Enclosure,
-    /// The geometry of a general symbol.
     Geometry,
 }
 
-/// The records that the pointers of an annotation resolve in.
 #[derive(Clone, Copy)]
 struct Children<'a> {
     record: &'a ParameterRecord,
@@ -471,8 +452,6 @@ impl<'a> Children<'a> {
             .copied()
     }
 
-    /// Whether parameter `index` points to a valid `child` that depends on the
-    /// annotation.
     fn valid(&self, index: usize, child: Child) -> bool {
         let table = self.global_table;
         let Some(entry) = self.entry(index).filter(|entry| {
@@ -579,8 +558,6 @@ pub(crate) fn parameterized_curve_type(entry: &DirectoryEntry) -> bool {
     )
 }
 
-/// The children of a dimension after its note, which is parameter 1: the
-/// parameter index, what it points to, and whether zero is a value of it.
 const fn dimension_layout(entity_type: i64, form: i64) -> &'static [(usize, Child, bool)] {
     use Child::{CenterLeader, Curve, Enclosure, Leader, Ordinate, Witness};
     match (entity_type, form) {
@@ -888,8 +865,7 @@ pub(super) fn project(
                     entry,
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     ctx,
                 ) {
                     Ok(transform) => Some(transform),

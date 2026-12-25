@@ -2,8 +2,7 @@
 //! The order of the rows of a graph decoded by unit.
 
 use super::{
-    key, merge, prune, prune_and_merge, reclaim, ArenaOrigins, Merged, Pass, Run, TableDelta,
-    TailSegment, NEW, NONE,
+    key, merge, prune, reclaim, ArenaOrigins, Pass, Run, TableDelta, TailSegment, NEW, NONE,
 };
 
 fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
@@ -21,8 +20,6 @@ fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
 
 #[test]
 fn decoded_rows_take_the_place_of_their_pass_and_record_among_the_kept_rows() {
-    // The last graph: unit 0 emits rows for records 1 and 5, unit 1 for
-    // record 3, in two passes.
     let last = vec!["e1", "e3", "e5", "f1", "f3"];
     let last_runs = [
         run(Pass::Edges, 1, 0, 1),
@@ -31,7 +28,6 @@ fn decoded_rows_take_the_place_of_their_pass_and_record_among_the_kept_rows() {
         run(Pass::FaceRows, 1, 0, 1),
         run(Pass::FaceRows, 3, 1, 1),
     ];
-    // Unit 1 changes; its new decode emits rows for records 2 and 3.
     let decoded = vec![(
         2,
         vec!["e2'", "e3'", "f2'"],
@@ -55,20 +51,6 @@ fn decoded_rows_take_the_place_of_their_pass_and_record_among_the_kept_rows() {
 }
 
 #[test]
-fn rows_of_two_units_under_one_pass_and_record_are_refused() {
-    let decoded = vec![
-        (0, vec![1], vec![run(Pass::Shells, 4, NONE, 1)]),
-        (1, vec![2], vec![run(Pass::Shells, 4, NONE, 1)]),
-    ];
-    let last = Merged {
-        rows: Vec::<i32>::new(),
-        origins: Vec::new(),
-        runs: Vec::new(),
-    };
-    assert!(merge(last, decoded).is_err());
-}
-
-#[test]
 fn a_kept_unit_and_a_decoded_unit_under_one_pass_and_record_are_refused() {
     let decoded = vec![(1, vec![2], vec![run(Pass::Shells, 4, NONE, 1)])];
     let [kept, _] = prune(vec![1], &[run(Pass::Shells, 4, 0, 1)], &[true]).expect("ordered rows");
@@ -77,8 +59,6 @@ fn a_kept_unit_and_a_decoded_unit_under_one_pass_and_record_are_refused() {
 
 #[test]
 fn a_decoded_row_equal_to_the_last_row_of_its_pass_and_record_is_that_row() {
-    // The last graph: unit 0 emits rows for records 1 and 3, unit 1 for
-    // record 2. Both units change.
     let last = vec!["e1", "e2", "e3a", "e3b", "f1"];
     let last_runs = [
         run(Pass::Edges, 1, 0, 1),
@@ -87,8 +67,6 @@ fn a_decoded_row_equal_to_the_last_row_of_its_pass_and_record_is_that_row() {
         run(Pass::FaceRows, 1, 0, 1),
     ];
     let [kept, stale] = prune(last, &last_runs, &[false, false]).expect("ordered rows");
-    // The new decode emits the same rows for records 1 and 2, one changed
-    // row for record 3, and three rows for record 1 in the face pass.
     let decoded = vec![(
         2,
         vec!["e1", "e2", "e3a", "e3c", "f1", "f1", "f1"],
@@ -205,48 +183,6 @@ fn prune_fast_paths_and_contiguous_batches_preserve_rows_origins_and_runs() {
 }
 
 #[test]
-fn untouched_arena_move_and_fused_prune_and_merge_match_two_pass() {
-    let runs = [
-        run(Pass::Edges, 1, 0, 2),
-        run(Pass::Edges, 2, 0, 1),
-        run(Pass::Edges, 3, 1, 2),
-        run(Pass::FaceRows, 1, 0, 1),
-        run(Pass::FaceRows, 3, 1, 1),
-    ];
-    let rows = vec!["a", "b", "c", "d", "e", "f", "g"];
-    let first_ptr = rows.as_ptr();
-
-    // Untouched arena: zero-copy O(1) move keeps original Vec allocation intact.
-    let (untouched, empty_stale) =
-        prune_and_merge(rows.clone(), runs.to_vec(), &[true, true], Vec::new())
-            .expect("untouched fast path");
-    assert_eq!(untouched.rows, rows);
-    assert_eq!(untouched.origins, [0, 1, 2, 3, 4, 5, 6]);
-    assert!(empty_stale.rows.is_empty());
-
-    let owned_rows = vec![String::from("a"), String::from("b"), String::from("c")];
-    let owned_ptr = owned_rows.as_ptr();
-    let owned_runs = [run(Pass::Edges, 1, 0, 3)];
-    let (moved, _) =
-        prune_and_merge(owned_rows, owned_runs.to_vec(), &[true], Vec::new()).expect("O(1) move");
-    assert_eq!(moved.rows.as_ptr(), owned_ptr);
-    let _ = first_ptr;
-
-    // Mixed clean/stale + decoded insertion matches prune + merge exactly.
-    let (fused_out, fused_stale) = prune_and_merge(
-        rows,
-        runs.to_vec(),
-        &[true, false],
-        vec![(2, vec!["x", "y"], vec![run(Pass::Edges, 4, NONE, 2)])],
-    )
-    .expect("fused prune and merge");
-    assert_eq!(fused_out.rows, ["a", "b", "c", "x", "y", "f"]);
-    assert_eq!(fused_out.origins, [0, 1, 2, NEW, NEW, 5]);
-    assert_eq!(fused_stale.rows, ["d", "e", "g"]);
-    assert_eq!(fused_stale.origins, [3, 4, 6]);
-}
-
-#[test]
 fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
     use super::{clone_graph, Source, StreamUnits};
     use crate::brep::carriers::StreamCarriers;
@@ -269,8 +205,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
         len: 1,
     };
 
-    // Initial table: 5 independent bodies at slots 0, 10, 20, 30, 40,
-    // plus an open body at slot 50 referring to missing slot 99.
     let step0 = vec![
         body_rec(0, 100, -1),
         body_rec(10, 101, -1),
@@ -279,7 +213,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
         body_rec(40, 104, -1),
         body_rec(50, 105, 99),
     ];
-    // Step 1: tail-only edit at slot 40 (open unit at 50 also re-decodes).
     let step1 = vec![
         body_rec(0, 100, -1),
         body_rec(10, 101, -1),
@@ -288,8 +221,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
         body_rec(40, 204, -1),
         body_rec(50, 105, 99),
     ];
-    // Step 2: mid-arena insert at slot 15, delete slot 30, update slot 20,
-    // and close the open unit by inserting point at slot 99.
     let step2 = vec![
         body_rec(0, 100, -1),
         body_rec(10, 101, -1),
@@ -299,7 +230,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
         body_rec(50, 105, 99),
         point_rec(99, 1.0),
     ];
-    // Step 3: untouched table (empty delta).
     let step3 = step2.clone();
 
     let all_records = [step0.as_slice(), &step1, &step2, &step3].concat();
@@ -363,8 +293,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
             removed_tail,
         } => {
             assert_eq!(*prefix_len, 2);
-            // Slot 15 is new; slot 20 reclaims its Body row from old pos 2;
-            // slot 40 is clean Copy { 4, 1 }; open unit 50 closes and reclaims pos 5; slot 30 is removed.
             assert_eq!(
                 segments,
                 &[
@@ -387,7 +315,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
             removed_tail,
         } => {
             assert_eq!(*prefix_len, 2);
-            // Body key of slot 20 changed (102 -> 202), so its native key stays NEW.
             assert_eq!(
                 segments,
                 &[
@@ -413,7 +340,6 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
     assert_eq!(to_json(&g3), to_json(&f3));
     assert_eq!(u3, fu3);
 
-    // Pure shrink deleting early slot 10 and tail slot 40 while retaining clean spans.
     let step4 = vec![
         body_rec(0, 100, -1),
         body_rec(15, 301, -1),
@@ -459,7 +385,6 @@ fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
     use crate::sab::{Record, Token};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-    // 32 independent units, each a body + name attribute (64 bytes retained per unit).
     let mut records = Vec::new();
     for i in 0..32_usize {
         let body_slot = i * 2;

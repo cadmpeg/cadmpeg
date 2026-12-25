@@ -3,7 +3,7 @@
 
 use super::work_point_rules::vertex_recipe;
 use super::*;
-use crate::records::feature::work_geometry::DesignWorkPlaneConstruction;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPlaneConstruction;
 
 /// A plane through three vertices whose stored frame has its origin at `x`
 /// centimetres along the x axis.

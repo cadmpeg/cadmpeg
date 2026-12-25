@@ -1,20 +1,20 @@
-use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
 use crate::layout::base_feature_class_452_262_expanded as class_452_expanded;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::base_feature::DesignBaseFeatureEntry;
-use crate::records::feature::base_feature::DesignLegacyBaseFeatureBody;
-use crate::records::feature::base_feature::DesignPasteSource;
-use crate::records::feature::base_feature::{
-    local_reference_field, DesignBaseFeatureBodyReferenceForm,
-};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignLegacyBaseFeatureBody;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignPasteSource;
+use cadmpeg_f3d_native::records::feature::base_feature::{
+    local_reference_field, DesignBaseFeatureBodyReferenceForm,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashMap;
 
 use super::parameter_scope::tail_label;
@@ -31,8 +31,6 @@ fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) ->
     View::u64_le_at(bytes, marker_offset + 1)
 }
 
-/// Whether the block at `at` stores only a true `TagBodyBasedOnFaces` and a
-/// zero byte follows it.
 fn is_body_based_on_faces(bytes: &[u8], at: usize) -> bool {
     PropertyBlock::read(bytes, at).is_some_and(|properties| {
         properties.count() == 1
@@ -167,7 +165,7 @@ fn exact_base_feature_legacy_compact(
         ) {
             return None;
         }
-        let mode = crate::records::feature::base_feature::DesignBaseFeatureCompactMode::try_from(
+        let mode = cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureCompactMode::try_from(
             *bytes.get(start + class_452_compact::MODE)?,
         )
         .ok()?;
@@ -623,7 +621,7 @@ fn exact_base_feature_direct_body_based_on_faces(
             return None;
         }
         Some(Ok(DesignBaseFeatureConstruction::BodyBasedOnFaces {
-            body: crate::records::identity::Located {
+            body: cadmpeg_f3d_native::records::identity::Located {
                 value: body_entity_suffix,
                 offset: scope.byte_offset() + u64::try_from(class_377::BODY_ENTITY_SUFFIX).ok()?,
             },
@@ -666,7 +664,7 @@ use crate::layout::timeline_body_owner_marked_prefix as owner_marked_prefix;
 use crate::layout::timeline_body_owner_prefix as owner_prefix;
 use crate::layout::timeline_owned_paste_source_pairs as paste_pairs;
 use crate::layout::timeline_paste_name_prefix as name_prefix;
-use crate::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope;
 
 fn read_base_feature_entry_at(
     bytes: &[u8],
@@ -688,7 +686,6 @@ fn read_base_feature_entry_at(
     Some(entry)
 }
 
-/// Reads the marked null reference at `at` and returns its flag.
 fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
     if bytes.get(at + null_count::NULL_REFERENCE_MARKER) != Some(&1)
         || bytes.get(at + null_count::NULL_REFERENCE..at + null_count::NULL_REFERENCE_FLAG)
@@ -704,8 +701,6 @@ fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
     }
 }
 
-/// Repeated-run form selected by the count field of a result-body envelope
-/// whose class pair has no row of its own.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnclassedResultBodyCount {
     /// `u8 1`, six zero bytes, u32 count: the passive references repeat.
@@ -739,23 +734,12 @@ fn unclassed_result_body_count(
     }
 }
 
-/// Distance from the null GUID length field of the typed zero-body form to
-/// the scope kind.
 const TYPED_ZERO_BODY_GUID_COUNT_BEFORE_KIND: usize = 142;
-/// Offset of the kind payload in a zero-body frame with a 76-byte scope tail.
 const ZERO_BODY_SHORT_TAIL_KIND_OFFSET: u64 = 157;
-/// Distance from the end of the kind payload to the previous history-state
-/// identity in a 76-byte scope tail.
 const SHORT_TAIL_PREVIOUS_STATE: u64 = 30;
-/// Length of a zero-body frame with a 77-byte scope tail, less its kind
-/// payload.
 const ZERO_BODY_LENGTH: u64 = 234;
-/// UTF-16 length in bytes of the kind `Base Feature`.
 const ENGLISH_KIND_LENGTH: u64 = 24;
 
-/// Length in bytes of the kind payload of `scope`: the stored code-unit count
-/// where the payload ends at the feature ordinal, else that of `Base Feature`.
-/// The kind name follows the language of the design.
 fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
     usize::try_from(scope.kind_offset())
         .ok()
@@ -767,7 +751,6 @@ fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
         .unwrap_or(ENGLISH_KIND_LENGTH)
 }
 
-/// Length of the frame of `scope` less its kind payload.
 fn length_without_kind(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
     scope.frame_length().checked_sub(kind_length(bytes, scope))
 }
@@ -789,10 +772,11 @@ fn exact_typed_zero_body_base_feature(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    use crate::records::feature::base_feature::DesignBaseFeatureResults;
+    use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureResults;
 
     let reference_at = start + typed_zero_body::SHARED_METADATA_MARKER;
-    let metadata_record = crate::bytes::typed_local_reference_target(bytes, reference_at)?;
+    let metadata_record =
+        cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, reference_at)?;
     let reference_end = start + typed_zero_body::LEN;
     let guid_count_at = usize::try_from(scope.kind_offset())
         .ok()?
@@ -830,29 +814,18 @@ fn exact_typed_zero_body_base_feature(
     })
 }
 
-/// Paste object whose owned scope stores the pasted bodies.
 pub(crate) const PASTE_BODIES_TYPE_GUID: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
-/// Body-to-component object whose owned scope stores the moved bodies.
 pub(crate) const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
 
-/// A timeline object's reference to the Base Feature scope it owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TimelineBodyOwner {
     record: u32,
     body_count: usize,
-    /// Offset of the first of the `body_count` counted references. Those of a
-    /// paste object name one body group for each pasted body.
     groups_at: usize,
     reference_offset: u64,
-    /// A same-index paired header closes the object's frame.
     paired: bool,
-    /// The object is a paste object: its scope stores a source pair per body.
     pastes: bool,
-    /// The paste object stores a null removal key: it pastes copies and keeps
-    /// its source bodies.
     keeps_sources: bool,
-    /// The bytes from the owned-scope reference of a paired object to the end
-    /// of its frame, which hold its kind and ordinal.
     tail: Option<(usize, usize)>,
 }
 
@@ -861,8 +834,6 @@ impl TimelineBodyOwner {
         self.keeps_sources
     }
 
-    /// Whether this is the paste object `record`, whose owned scope states
-    /// the source and the copy of each pasted body.
     pub(super) fn is_copy_paste(&self, record: u32) -> bool {
         self.keeps_sources && self.record == record
     }
@@ -871,29 +842,31 @@ impl TimelineBodyOwner {
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const GUID_CODE_UNITS: usize = 36;
 
-/// Whether an LP-UTF16 null-GUID key ends inside `envelope`, which is zero from
-/// `at` up to it.
 fn names_null_removal_key(envelope: &[u8], at: usize) -> bool {
     envelope
         .get(at..)
         .and_then(|rest| rest.iter().position(|byte| *byte != 0))
         .and_then(|key_at| {
-            crate::bytes::lp_utf16_bounded(envelope, at + key_at, GUID_CODE_UNITS..=GUID_CODE_UNITS)
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded(
+                envelope,
+                at + key_at,
+                GUID_CODE_UNITS..=GUID_CODE_UNITS,
+            )
         })
         .is_some_and(|(key, _)| key == NULL_GUID)
 }
 
-/// The name of the timeline object whose bytes after the owned-scope reference
-/// are `at..frame_end`: the only one that [`name_after_key`] reads after an
-/// LP-UTF16 removal key in them.
 fn owner_timeline_name(
     bytes: &[u8],
     (at, frame_end): (usize, usize),
-) -> Option<crate::records::feature::base_feature::DesignTimelineName> {
+) -> Option<cadmpeg_f3d_native::records::feature::base_feature::DesignTimelineName> {
     let bytes = bytes.get(..frame_end)?;
     let mut names = (at..frame_end).filter_map(|key_at| {
-        let (_, after_key) =
-            crate::bytes::lp_utf16_bounded_view(bytes, key_at, GUID_CODE_UNITS..=GUID_CODE_UNITS)?;
+        let (_, after_key) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            bytes,
+            key_at,
+            GUID_CODE_UNITS..=GUID_CODE_UNITS,
+        )?;
         name_after_key(bytes, after_key)
     });
     let name = names.next()?;
@@ -907,7 +880,7 @@ fn owner_timeline_name(
 fn name_after_key(
     bytes: &[u8],
     after_key: usize,
-) -> Option<crate::records::feature::base_feature::DesignTimelineName> {
+) -> Option<cadmpeg_f3d_native::records::feature::base_feature::DesignTimelineName> {
     if bytes.get(after_key + name_prefix::ZERO_RUN_3..after_key + name_prefix::REFERENCE_COUNT)?
         != [0; 3]
     {
@@ -923,39 +896,39 @@ fn name_after_key(
         bytes.len().checked_sub(cursor)?,
     )?;
     for _ in 0..references {
-        crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
     }
     if View::u32_le_at(bytes, cursor)? != u32::MAX {
         return None;
     }
     let kind_at = cursor + 4;
-    let (kind, after_kind) = crate::bytes::lp_utf16_bounded(bytes, kind_at, 1..=64)?;
+    let (kind, after_kind) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(bytes, kind_at, 1..=64)?;
     let ordinal = View::u32_le_at(bytes, after_kind)?;
-    Some(crate::records::feature::base_feature::DesignTimelineName {
-        kind: Located {
-            value: kind,
-            offset: u64::try_from(kind_at).ok()?,
+    Some(
+        cadmpeg_f3d_native::records::feature::base_feature::DesignTimelineName {
+            kind: Located {
+                value: kind,
+                offset: u64::try_from(kind_at).ok()?,
+            },
+            ordinal: Located {
+                value: ordinal,
+                offset: u64::try_from(after_kind).ok()?,
+            },
+            label: tail_label(bytes, after_kind).and_then(|(value, end)| {
+                let units = value.encode_utf16().count();
+                Some(Located {
+                    offset: u64::try_from(after_kind + end - 2 * units).ok()?,
+                    value,
+                })
+            }),
         },
-        ordinal: Located {
-            value: ordinal,
-            offset: u64::try_from(after_kind).ok()?,
-        },
-        label: tail_label(bytes, after_kind).and_then(|(value, end)| {
-            let units = value.encode_utf16().count();
-            Some(Located {
-                offset: u64::try_from(after_kind + end - 2 * units).ok()?,
-                value,
-            })
-        }),
-    })
+    )
 }
 
-/// Index the paste and body-to-component timeline objects that name each
-/// scope, in ascending object record order.
 pub(super) fn timeline_body_owners<'a>(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
-    types: impl Iterator<Item = &'a crate::records::entity_header::SegmentType>,
+    types: impl Iterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> HashMap<u32, Vec<TimelineBodyOwner>> {
     let mut owners = HashMap::<u32, Vec<TimelineBodyOwner>>::new();
     for design_type in types.filter(|design_type| {
@@ -989,7 +962,6 @@ fn parse_timeline_body_owner(
 ) -> Option<(u32, TimelineBodyOwner)> {
     let offsets = records.offsets(record);
     let start = *offsets.first()?;
-    // The object's frame ends at its next same-index header.
     let end = offsets.iter().copied().find(|offset| *offset > start);
     let bytes = match end {
         Some(end) => bytes.get(..end)?,
@@ -1019,10 +991,10 @@ fn parse_timeline_body_owner(
     let groups_at = count_at + 4;
     let mut cursor = groups_at;
     for _ in 0..body_count {
-        crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
     }
     let reference_offset = u64::try_from(cursor.checked_add(1)?).ok()?;
-    let (scope, _) = crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+    let (scope, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
     let keeps_sources = pastes && end.is_some() && names_null_removal_key(bytes, cursor);
     Some((
         u32::try_from(scope).ok()?,
@@ -1039,8 +1011,6 @@ fn parse_timeline_body_owner(
     ))
 }
 
-/// Read the counted GUID pair of each pasted body after the body runs: the
-/// first GUID of each pair and the offset of its code units.
 fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<PasteGuidPair>> {
     if bytes.get(at + paste_pairs::MARKER) != Some(&1)
         || bytes.get(at + paste_pairs::ZERO_RUN_4..at + paste_pairs::PAIR_COUNT)? != [0; 4]
@@ -1051,9 +1021,12 @@ fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<
     }
     let mut cursor = at + paste_pairs::LEN;
     let mut guid = || {
-        let (guid, after) =
-            crate::bytes::lp_utf16_bounded(bytes, cursor, GUID_CODE_UNITS..=GUID_CODE_UNITS)
-                .filter(|(guid, _)| crate::bytes::is_guid_prefix(guid))?;
+        let (guid, after) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
+            bytes,
+            cursor,
+            GUID_CODE_UNITS..=GUID_CODE_UNITS,
+        )
+        .filter(|(guid, _)| cadmpeg_f3d_native::bytes::is_guid_prefix(guid))?;
         let code_units = u64::try_from(after - 2 * GUID_CODE_UNITS).ok()?;
         cursor = after;
         Some((guid, code_units))
@@ -1071,31 +1044,19 @@ fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<
         .collect()
 }
 
-/// One GUID pair of a paste: the browser-node GUID of the source body and the
-/// scene-node GUID that the copy's body presentation stores.
 struct PasteGuidPair {
     source: String,
     source_offset: u64,
     copy: String,
 }
 
-/// The joins that name the source and the copy of each pasted body.
 #[derive(Default)]
 pub(super) struct PasteNodes {
-    /// Browser-node GUID, in lower case, to the Design entity suffix of the
-    /// node; `None` when two typed browser-node frames store the GUID.
     pub(super) sources: HashMap<String, Option<u64>>,
-    /// Body-presentation entity to the scene-node GUID it stores, in lower
-    /// case.
     pub(super) copies: HashMap<u64, String>,
-    /// Body group to the source body that its one member selects.
     pub(super) groups: HashMap<u64, DesignPasteSource>,
 }
 
-/// The source of each pasted body, in the order of the scope's body runs.
-/// Each pair's copy GUID names the copy's parameter-body presentation, and
-/// every pair joins one distinct copy and one source. The one pair of a
-/// one-body scope belongs to its body.
 fn paste_sources(
     pairs: Vec<PasteGuidPair>,
     parameter_bodies: &[DesignBaseFeatureEntry<u64>],
@@ -1127,10 +1088,6 @@ fn paste_sources(
     sources.into_iter().collect()
 }
 
-/// The owned construction of the first object, in record order, whose owned
-/// runs read. Several objects add a loss and leave the copy sources empty; a
-/// paste object without a paired header and copy sources that do not resolve
-/// each add a loss.
 pub(super) fn timeline_owned_base_feature(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
@@ -1264,9 +1221,6 @@ pub(super) fn exact_timeline_owned_base_feature(
     )))
 }
 
-/// The source of each copy of a paste object that keeps its sources: the
-/// source that its GUID pair names, else the one that its body group selects.
-/// `runs_end` is the offset after the body runs of `scope`.
 fn copy_sources(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -1311,7 +1265,7 @@ fn exact_wide_zero_body_base_feature(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    use crate::records::feature::base_feature::DesignBaseFeatureResults;
+    use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureResults;
     if scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
         || bytes
             .get(start + wide_zero_body::ZERO_RUN_9..start + wide_zero_body::ZERO_BODY_MARKER)?
@@ -1379,7 +1333,6 @@ fn exact_wide_shifted_zero_body_base_feature(
     shifted_zero_body_construction(bytes, scope, start)
 }
 
-/// Read the zero-body frame that stores a `TagBodyBasedOnFaces` property block.
 fn exact_property_zero_body_base_feature(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -1408,14 +1361,12 @@ fn exact_property_zero_body_base_feature(
     )
 }
 
-/// Read a zero-body frame from its shared-metadata marker on, where the marker
-/// is at its offset in the shifted wide form counted from `base`.
 fn shifted_zero_body_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
     base: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    use crate::records::feature::base_feature::DesignBaseFeatureResults;
+    use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureResults;
     if scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
         || bytes.get(base + shifted_zero_body::SHARED_METADATA_MARKER) != Some(&1)
         || bytes.get(
@@ -1487,8 +1438,6 @@ fn shifted_zero_body_construction(
     })
 }
 
-/// Body entity suffixes of each Base Feature in one Design `BulkStream` whose
-/// ordinary result run stores `1` in the byte before its shared metadata record.
 pub(crate) fn flagged_base_feature_body_entities(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -1496,14 +1445,9 @@ pub(crate) fn flagged_base_feature_body_entities(
     let records = crate::metastream::IndexedRecordOffsets::build(bytes);
     let mut entities = std::collections::HashSet::new();
     for header in super::parameter_scope::parameter_scope_candidate_headers(bytes, &records)? {
-        let type_guid = header
-            .class_tag
-            .as_str()
-            .parse::<usize>()
-            .ok()
-            .and_then(|tag| tag.checked_sub(256))
-            .and_then(|ordinal| metadata.types.get(ordinal))
-            .map(|row| row.type_guid.as_str());
+        let type_guid = metadata
+            .tagged_type(header.class_tag.as_str())
+            .map(|(_, row)| row.type_guid.as_str());
         let Some(scope) = super::parameter_scope::parse_parameter_scope_with_type_guid(
             bytes,
             &records,
@@ -1530,13 +1474,11 @@ pub(super) fn exact_base_feature_construction(
     exact_base_feature_construction_flagged(bytes, scope).map(|found| found.map(|(value, _)| value))
 }
 
-/// The construction of a Base Feature scope and whether its ordinary result-run
-/// form stores `1` in the byte before the shared metadata record.
 pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Result<Option<(DesignBaseFeatureConstruction, bool)>, CodecError> {
-    use crate::records::feature::base_feature::{
+    use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureEntry, DesignBaseFeatureResultBody, DesignBaseFeatureResults,
     };
     let mut edited = false;
@@ -1558,7 +1500,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         if let Some(construction) = exact_typed_zero_body_base_feature(bytes, scope, start) {
             return Some(Ok(construction));
         }
-        // Another kind name can give a frame of another form this length.
         if scope.frame_length() == 267 && kind_length(bytes, scope) == ENGLISH_KIND_LENGTH {
             return Some(Ok(DesignBaseFeatureConstruction::ResultBodies {
                 null_reference_flag_offset: None,
@@ -1791,7 +1732,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let expanded = class_expanded || unclassed_count == Some(UnclassedResultBodyCount::Passive);
         let compact =
             class_compact || unclassed_count == Some(UnclassedResultBodyCount::BodySuffix);
-        // Length for no bodies, and whether the 76-byte scope tail can end it.
         let base_length = if legacy_290_261 {
             Some((261, false))
         } else if expanded || compact || legacy_444_263 {
@@ -1799,9 +1739,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         } else {
             None
         };
-        // The ordinary form is measured to its scope kind, which the fixed
-        // scope tail of either length follows; the kind position selects the
-        // width of its metadata field.
         let ordinary_metadata_width = match base_length {
             Some((base_length, short_tail)) => {
                 let length = length_without_kind(bytes, scope)?;
@@ -2010,25 +1947,23 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
 /// Distance from the LP-UTF16 GUID length of the scope tail to its reference
 /// count.
 const TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT: u64 = 79;
-/// Distance from the reference count to the scope kind with one typed
-/// reference in the table: the count, the reference, and eight bytes.
 const TYPED_RESULT_BODY_KIND_AFTER_REFERENCE_COUNT: u64 = 12 + 51;
 
-/// The 51-byte typed local reference at `at`: its u64 target and type GUID.
 fn typed_local_target(bytes: &[u8], at: usize) -> Option<(u64, &str)> {
-    use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
+    use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut next = at;
     let (target, guid) = take_reference(bytes, &mut next)?.into_local()?;
     (next.checked_sub(at)? == TYPED_LOCAL_REFERENCE_LEN).then_some(())?;
     Some((target, guid?))
 }
 
-/// One 55-byte body-run element: a typed Body reference and its member.
 fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
     use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
     let at = *cursor;
     let (target, guid) = typed_local_target(bytes, at)?;
-    if !guid.eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID) {
+    if !guid.eq_ignore_ascii_case(
+        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+    ) {
         return None;
     }
     let end = at.checked_add(typed_row::LEN)?;
@@ -2048,7 +1983,7 @@ fn typed_plain_entry<'a>(
     bytes: &'a [u8],
     cursor: &mut usize,
 ) -> Option<(DesignBaseFeatureEntry<u32>, &'a str)> {
-    use crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+    use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
     let at = *cursor;
     let (target, guid) = typed_local_target(bytes, at)?;
     *cursor = at.checked_add(TYPED_LOCAL_REFERENCE_LEN)?;
@@ -2062,7 +1997,6 @@ fn typed_plain_entry<'a>(
     ))
 }
 
-/// The length of a `TagBodyBasedOnFaces` property block with its marker.
 const BODY_BASED_ON_FACES_PROPERTY_LENGTH: usize =
     class_377::PARAMETER_REFERENCE_GROUP_MARKER - class_377::TAG_BODY_BASED_ON_FACES_MARKER;
 
@@ -2078,7 +2012,7 @@ fn exact_typed_result_bodies(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<Result<(DesignBaseFeatureConstruction, bool), CodecError>> {
-    use crate::records::feature::base_feature::{
+    use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureResultBody, DesignBaseFeatureResults,
     };
     if scope.kind() != scope::DesignFeatureKind::BaseFeature
@@ -2150,7 +2084,9 @@ fn exact_typed_result_bodies(
     let mut repeated_run = Vec::new();
     for _ in 0..body_count {
         let (repeated, guid) = typed_plain_entry(bytes, &mut cursor)?;
-        if !guid.eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID) {
+        if !guid.eq_ignore_ascii_case(
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+        ) {
             return None;
         }
         repeated_run.push(repeated);
@@ -2263,12 +2199,8 @@ fn exact_typed_result_bodies(
     )))
 }
 
-/// Kind-offset increase per body of a suffix result-body frame: one entity
-/// entry, one repeated entry and one result entry.
 const SUFFIX_RESULT_BODY_KIND_STRIDE: usize = 37;
-/// Kind offset of a suffix result-body frame less one stride per body.
 const SUFFIX_RESULT_BODY_KIND_BASE: usize = 169;
-/// Distance from the end of the zero tail to the scope kind.
 const SUFFIX_RESULT_BODY_TAIL_END_BEFORE_KIND: usize = 102;
 
 /// The suffix result-body form: u32 `N` at offset 20, `N` body entries, the
@@ -2377,8 +2309,6 @@ fn exact_base_feature_body_snapshot(
     scope: &DesignParameterScope,
 ) -> Result<Option<DesignBaseFeatureConstruction>, CodecError> {
     (|| {
-        // Fixed prefix, linkage and GUID blocks, generic scope prefix, kind
-        // prefix, ordinal, and closing tail; the kind payload adds 2L bytes.
         const FIXED_FRAME_LENGTH: u64 = 431;
         if scope.class_tag.as_str() != "314"
             || scope.paired_class_tag.as_str() != "259"
@@ -2412,7 +2342,7 @@ fn exact_base_feature_body_snapshot(
                 return None;
             }
             bodies.push(
-                crate::records::feature::base_feature::DesignBaseFeatureEntry {
+                cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry {
                     value: View::u64_le_at(bytes, cursor + snapshot_entry::BODY_ENTITY_SUFFIX)?,
                     offset: u64::try_from(cursor + snapshot_entry::BODY_ENTITY_SUFFIX).ok()?,
                     field: local_reference_field(bytes.get(
@@ -2571,6 +2501,3 @@ fn exact_base_feature_body_snapshot(
     })()
     .transpose()
 }
-
-#[cfg(test)]
-mod tests;

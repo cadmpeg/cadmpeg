@@ -52,8 +52,6 @@ const UNIT_DIMENSIONS: [(&str, [f64; 7]); 12] = [
     ("VOLUME_UNIT", [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
 ];
 
-/// The `DIMENSIONAL_EXPONENTS` records that state no more than the kind of
-/// every `NAMED_UNIT` that references them.
 pub(super) fn redundant_exponents(exchange: &Exchange) -> BTreeSet<u64> {
     let mut redundant = BTreeSet::new();
     let mut differing = BTreeSet::new();
@@ -93,14 +91,12 @@ pub(super) fn redundant_exponents(exchange: &Exchange) -> BTreeSet<u64> {
     redundant
 }
 
-/// Document length-unit scale for unscoped geometry, native record, and optional loss.
 pub(super) struct DocumentLengthUnitOutcome {
     pub(super) scale: PositiveReal,
     pub(super) record: StepLengthUnitRecord,
     pub(super) loss: Option<LossNote>,
 }
 
-/// The units that a representation context assigns.
 pub(super) fn assigned_units(context: &RawRecord) -> impl Iterator<Item = u64> + '_ {
     context
         .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
@@ -111,8 +107,6 @@ pub(super) fn assigned_units(context: &RawRecord) -> impl Iterator<Item = u64> +
         .filter_map(Value::reference)
 }
 
-/// The units of `kind`, such as `LENGTH_UNIT`, that a representation context
-/// assigns.
 pub(in crate::reader) fn assigned_units_of<'a>(
     context: &'a RawRecord,
     kind: &'a str,
@@ -126,15 +120,12 @@ pub(in crate::reader) fn assigned_units_of<'a>(
     })
 }
 
-/// The one symbol that all of `symbols` are; `None` where one is unknown or
-/// they differ.
 fn common_symbol(symbols: impl IntoIterator<Item = Option<UnitSymbol>>) -> Option<UnitSymbol> {
     let mut symbols = symbols.into_iter();
     let first = symbols.next()??;
     symbols.all(|symbol| symbol == Some(first)).then_some(first)
 }
 
-/// Resolve the document's length unit declarations across contexts and unscoped records.
 pub(super) fn resolve_document_length_unit(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -263,8 +254,6 @@ pub(super) fn resolve_document_length_unit(
         });
     }
 
-    // No `GLOBAL_UNIT_ASSIGNED_CONTEXT` supplied a `LENGTH_UNIT`. Examine unscoped
-    // `LENGTH_UNIT` records if any exist; otherwise assume millimetre default.
     let mut unscoped_units = Vec::new();
     let mut unscoped_scales = Vec::new();
     let mut first_unscoped_id = None;
@@ -302,7 +291,6 @@ pub(super) fn resolve_document_length_unit(
                 contexts,
                 unscoped_units,
             },
-            // An exchange with no instance states no length to scale.
             loss: (!exchange.records().is_empty())
                 .then(|| StepLossCode::DocumentLengthUnitAssumed.note(ASSUMED_MESSAGE)),
         });
@@ -389,7 +377,6 @@ fn with_record_provenance(
     )
 }
 
-/// Resolve one STEP `LENGTH_UNIT` entity to its structured declaration and mm scale.
 pub(super) fn describe_length_unit(
     id: u64,
     exchange: &Exchange,
@@ -604,7 +591,6 @@ fn describe_length_unit_inner(
     ))
 }
 
-/// Neutral length symbol for a resolved STEP `LENGTH_UNIT`, when one exists.
 pub(super) fn length_unit_symbol(decl: &StepLengthUnitDecl) -> Option<UnitSymbol> {
     match decl {
         StepLengthUnitDecl::Si { unit, prefix, .. } if unit == "METRE" => match prefix.as_deref() {
@@ -652,8 +638,6 @@ pub(super) fn length_unit_symbol(decl: &StepLengthUnitDecl) -> Option<UnitSymbol
     }
 }
 
-/// Neutral length symbol for one representation context when every `LENGTH_UNIT`
-/// in that context resolves to the same [`UnitSymbol`].
 pub(in crate::reader) fn context_length_unit_symbol(
     context_id: u64,
     exchange: &Exchange,
@@ -670,8 +654,6 @@ pub(in crate::reader) fn context_length_unit_symbol(
     Ok(common_symbol(symbols))
 }
 
-/// Neutral plane-angle symbol for one representation context when every
-/// `PLANE_ANGLE_UNIT` in that context resolves to the same [`UnitSymbol`].
 pub(in crate::reader) fn context_angle_unit_symbol(
     context_id: u64,
     exchange: &Exchange,

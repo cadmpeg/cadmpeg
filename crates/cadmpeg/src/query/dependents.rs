@@ -57,7 +57,6 @@ pub(crate) struct DependentsArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query dependents`.
 pub(super) fn run(inputs: &InputCatalog, args: &DependentsArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "dependents")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -116,9 +115,6 @@ impl Query<'_> {
         self.scope.is_none_or(|wanted| scope == Some(wanted))
     }
 
-    /// Whether an evaluation of `of` belongs in the result. Downstream, the
-    /// evaluation's state reads a reached feature. Upstream, the state is
-    /// not the seed's own output.
     fn keeps(&self, impact: &DependencyImpact, of: &Evaluated) -> bool {
         if !self.upstream {
             return self.dependencies.invalidates(&impact.features, of);

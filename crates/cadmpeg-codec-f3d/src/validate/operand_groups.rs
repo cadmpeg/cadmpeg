@@ -2,16 +2,14 @@
 //! Validation of edge identity, body recipe, and operand group carriers.
 
 use super::assembly::body_recipe_reference_table_is_admitted;
-use super::{
-    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
-};
-use crate::{design, history, records};
+use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::{design, history};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
-/// Validate edge identity operands; returns their backing record set.
 pub(super) fn validate_edge_identity_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -23,12 +21,16 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let mut expected_edge_identity_operands = ctx.documents.bind(
-        reload_native_arena::<records::topology::edge_identity::DesignEdgeIdentityOperand>(
-            ctx.decode,
-            ctx.token,
-            ctx.ir,
-            "design_edge_identity_operands",
-        )?,
+        match ctx.ir.native.own(ctx.token) {
+            Some(namespace) => {
+                cadmpeg_f3d_native::native::load_edge_identity_operands_for_validate(
+                    ctx.decode,
+                    namespace,
+                    ctx.ir.fragment,
+                )?
+            }
+            None => Vec::new(),
+        },
         |operand| &operand.id,
         |operands, histories| {
             history::selection::bind_edge_identity_history(
@@ -90,7 +92,6 @@ pub(super) fn validate_edge_identity_operands<'a>(
     Ok(edge_identity_records)
 }
 
-/// Validate whole-body recipe operands; returns their backing record set.
 pub(super) fn validate_body_recipe_operands<'a>(
     decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
@@ -101,8 +102,14 @@ pub(super) fn validate_body_recipe_operands<'a>(
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
-    let mut expected_operands =
-        reload_native_arena(decode, ctx.token, ctx.ir, "design_body_recipe_operands")?;
+    let mut expected_operands = match ctx.ir.native.own(ctx.token) {
+        Some(namespace) => cadmpeg_f3d_native::native::load_body_recipe_operands_for_validate(
+            decode,
+            namespace,
+            ctx.ir.fragment,
+        )?,
+        None => Vec::new(),
+    };
     design::decode::operands::body_recipes::bind_body_recipe_operand_candidates(
         &mut expected_operands,
         &native.construction_recipes,
@@ -152,7 +159,8 @@ pub(super) fn validate_body_recipe_operands<'a>(
             records::topology::body_recipe::DesignOperandOwner::ScopeReference {
                 scope_reference_ordinal,
             } => {
-                (scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+                (scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
                     || (!scope_reference_ordinal.is_multiple_of(2)
                         && scope.combine_operation().is_some_and(|operation| {
                             operation.target_record_index == operand.record_index()
@@ -226,7 +234,6 @@ pub(super) fn validate_body_recipe_operands<'a>(
     Ok(operand_records)
 }
 
-/// Report operand groups lacking a typed member carrier.
 pub(super) fn validate_operand_group_carriers<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -377,8 +384,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
                                 .eq([profile.record_index])
                         })
                 });
-        // A profile group of several sketch-profile operands: each member is an
-        // operand that the scope retains as a native profile.
         let has_exact_native_profile_members = group.extrude_role()
             == Some(records::topology::extrude_selection::DesignExtrudeOperandRole::Profile)
             && ctx
@@ -402,6 +407,19 @@ pub(super) fn validate_operand_group_carriers<'a>(
                         .get(&(native_stream, group.scope_record_index, *record_index))
                         .is_some_and(|ordinal| *ordinal > group.scope_reference_ordinal)
                 });
+        let has_exact_full_round_member = ctx
+            .scopes_by_index
+            .get(&(native_stream, group.scope_record_index))
+            .and_then(|scope| scope.full_rounds())
+            .is_some_and(|list| {
+                list.round(group.record_index).is_none_or(|round| {
+                    group
+                        .members()
+                        .iter()
+                        .map(|member| member.value)
+                        .eq([round.selection.record_index])
+                })
+            });
         let has_exact_trailing_carrier = group.frame.trailing_records().is_empty()
             || operand_identity_groups.contains(&(native_stream, group.record_index))
             || (group.frame.trailing_transforms().len()
@@ -439,6 +457,7 @@ pub(super) fn validate_operand_group_carriers<'a>(
             || has_exact_topology_recipe_members
             || has_exact_sketch_profile_member
             || has_exact_native_profile_members
+            || has_exact_full_round_member
             || has_exact_group_members;
         if !has_exact_member_carrier {
             push_unread_operand_finding(
@@ -459,10 +478,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
     }
 }
 
-/// Bytes from a face recipe header to the recipe program, by recipe kind.
-///
-/// `None` states a recipe kind that carries no face operand: it states no
-/// program offset at all.
 pub(super) fn recipe_program_operand_length(
     kind: records::recipes::ConstructionRecipeKind,
 ) -> Option<u64> {

@@ -15,23 +15,15 @@ use crate::records::fields::NULL_REAL;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-/// The most bytes of one decimal token. A binary64 value in the shortest
-/// round-trip decimal form takes at most 17 digits, a sign, a point, and a
-/// signed three-digit exponent.
 // resource-cap: MAX_NUMBER_TOKEN_BYTES = 1
 const MAX_NUMBER_TOKEN_BYTES: usize = 32;
 
-/// The text byte that opens a text transmit stream.
 const TEXT_SIGNATURE: u8 = b'T';
 
-/// The separator byte that ends each decimal token.
 const SEPARATOR: u8 = b' ';
 
-/// The token of a null real, and of a composite real value whose reals are
-/// all null.
 const NULL_TOKEN: u8 = b'?';
 
-/// The logical tokens.
 const TRUE_TOKEN: u8 = b'T';
 const FALSE_TOKEN: u8 = b'F';
 
@@ -101,12 +93,8 @@ pub fn binary_header(text: View<'_>) -> Option<Vec<u8>> {
     transcode::binary_header(&mut Tokens::new(text))
 }
 
-/// Token reads over one text stream. Line terminators are line wrapping: a
-/// reader deletes them before it reads tokens.
 struct Tokens<'v> {
     view: View<'v>,
-    /// Interval, Hvec, and box values whose leading null token stated null
-    /// reals.
     null_composites: usize,
 }
 
@@ -139,8 +127,6 @@ impl<'v> Tokens<'v> {
         self.view.u8().ok_or(TransmitStopReason::Truncated)
     }
 
-    /// One decimal token and its separator. The last token of the stream can
-    /// end at the end of input.
     fn number(&mut self) -> Result<NumberToken, TransmitStopReason> {
         let mut token = NumberToken {
             bytes: [0; MAX_NUMBER_TOKEN_BYTES],
@@ -182,7 +168,6 @@ impl<'v> Tokens<'v> {
         T::try_from(self.decimal()?).map_err(|_| TransmitStopReason::InvalidToken)
     }
 
-    /// One real: the null token or a decimal token.
     fn real(&mut self) -> Result<[u8; 8], TransmitStopReason> {
         if self.peek() == Some(NULL_TOKEN) {
             self.stored_byte()?;
@@ -191,8 +176,6 @@ impl<'v> Tokens<'v> {
         Ok(self.number()?.real()?.to_be_bytes())
     }
 
-    /// Writes the `count` reals of one composite value and returns whether a
-    /// null token in place of the first real stated the whole value.
     fn reals(&mut self, count: usize, out: &mut Vec<u8>) -> Result<bool, TransmitStopReason> {
         if self.peek() == Some(NULL_TOKEN) {
             self.stored_byte()?;
@@ -207,7 +190,6 @@ impl<'v> Tokens<'v> {
         Ok(false)
     }
 
-    /// Writes one field element of `data_type`.
     fn element(
         &mut self,
         data_type: DataType,
@@ -321,7 +303,6 @@ impl Encoding for Tokens<'_> {
     }
 }
 
-/// The bytes of one decimal token.
 struct NumberToken {
     bytes: [u8; MAX_NUMBER_TOKEN_BYTES],
     len: usize,

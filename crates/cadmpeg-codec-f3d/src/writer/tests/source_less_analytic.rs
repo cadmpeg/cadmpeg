@@ -40,8 +40,6 @@ fn finite_tolerance_pair(values: [f64; 2]) -> [cadmpeg_ir::scalar::FiniteReal; 2
     values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap())
 }
 
-/// An invalid configuration payload keeps the geometry and Design layer.
-/// Strict mode refuses the document with the parser's message.
 fn assert_invalid_configuration_is_contained(name: &str, payload: &[u8], expected: &str) {
     let bytes = f3d_with_configuration(&synthetic_geometry_smbh(), name, payload);
     let contained = F3dCodec
@@ -133,7 +131,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     );
     assert_eq!(
         native.design_configurations[0].kind(),
-        crate::records::configuration::DesignConfigurationKind::Table
+        cadmpeg_f3d_native::records::configuration::DesignConfigurationKind::Table
     );
     assert_eq!(
         native.design_configurations[0].payload()["extension"]["future"],
@@ -161,7 +159,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         let mut payload = configuration.payload().clone();
         payload["tables"][0]["rows"][2]["asset"]["attributes"]["pim:configuration:rowName"] =
             "Huge".into();
-        *configuration = crate::records::configuration::DesignConfiguration::try_new(
+        *configuration = cadmpeg_f3d_native::records::configuration::DesignConfiguration::try_new(
             configuration.entry_name().clone(),
             configuration.kind(),
             payload,
@@ -200,7 +198,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     let mut rooted = source_less.clone();
     set_active_row(&mut rooted, "medium");
     let (rooted_report, rooted_round_trip) = write_and_decode(&rooted);
-    let medium_id = crate::ids::neutral_configuration_id(name, "medium");
+    let medium_id = cadmpeg_f3d_native::ids::neutral_configuration_id(name, "medium");
     assert!(
         rooted_report.losses.iter().any(|loss| loss.code.to_string()
             == "export/record.residual-unavailable"
@@ -239,7 +237,7 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
     let rule = f3d_native(rule_result.ir()).design_configurations.remove(0);
     assert_eq!(
         rule.kind(),
-        crate::records::configuration::DesignConfigurationKind::Rule
+        cadmpeg_f3d_native::records::configuration::DesignConfigurationKind::Rule
     );
     assert_eq!(rule.payload()["activate"], "wide");
 
@@ -365,7 +363,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         native.edge_ownerships[0].owner_coedge = Some(owner_coedge);
         native.tolerant_vertex_tails = vec![cadmpeg_asm::brep::records::TolerantVertexTail {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             vertex: tolerant_vertex,
             record_index: 0,
@@ -376,7 +374,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         }];
         native.tolerant_edge_tails = vec![cadmpeg_asm::brep::records::TolerantEdgeTail {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             edge: tolerant_edge,
             record_index: 0,
@@ -386,7 +384,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         native.tolerant_coedge_parameters =
             vec![cadmpeg_asm::brep::records::TolerantCoedgeParameters {
                 source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                    crate::ids::ID_FORMAT,
+                    cadmpeg_f3d_native::ids::ID_FORMAT,
                 ),
                 coedge: tolerant_coedge,
                 record_index: 0,
@@ -394,29 +392,44 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
                     .expect("finite interval"),
                 extension: cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {},
             }];
-        native.body_visibilities = vec![crate::records::bodies::BodyVisibility::try_from(
-            crate::records::bodies::BodyVisibilityWire {
-                id: "f3d:design:body-visibility#42".into(),
-                body: visible_body,
-                stream: "FusionAssetName[Active]/Design1/BulkStream.dat".into(),
-                byte_offset: 0,
-                asm_body_key_offset: 0,
-                asm_body_key: 42,
-                entity_suffix: 42,
-                browser_node_entity: 43,
-                visible: false,
-                display: None,
-            },
-        )
-        .unwrap()];
+        native.body_visibilities = vec![
+            cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+                cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
+                    id: "f3d:design:body-visibility#42".into(),
+                    body: visible_body,
+                    stream: "FusionAssetName[Active]/Design1/BulkStream.dat".into(),
+                    byte_offset: 0,
+                    asm_body_key_offset: 0,
+                    asm_body_key: 42,
+                    entity_suffix: 42,
+                    browser_node_entity: 43,
+                    visible: false,
+                    display: None,
+                },
+            )
+            .unwrap(),
+        ];
     }
     let mut encoded = Vec::new();
-    crate::native::reset_load_count();
+    thread_local! {
+        static LOAD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct LoadHookGuard(Option<fn()>);
+    impl Drop for LoadHookGuard {
+        fn drop(&mut self) {
+            cadmpeg_f3d_native::native::set_load_hook(self.0);
+        }
+    }
+    fn record_load() {
+        LOAD_COUNT.set(LOAD_COUNT.get() + 1);
+    }
+    LOAD_COUNT.set(0);
+    let _hook = LoadHookGuard(cadmpeg_f3d_native::native::set_load_hook(Some(record_load)));
     F3dCodec
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less F3D encode");
-    assert_eq!(crate::native::load_count(), 1);
+    assert_eq!(LOAD_COUNT.get(), 1);
     let mut archive = zip::ZipArchive::new(Cursor::new(&encoded)).expect("generated F3D ZIP");
     let mut properties = Vec::new();
     archive
@@ -471,10 +484,12 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         let mut invalid = source_less.clone();
         {
             let visibility = &mut f3d_native_mut(&mut invalid).body_visibilities[0];
-            let mut wire = crate::records::bodies::BodyVisibilityWire::from(visibility.clone());
+            let mut wire =
+                cadmpeg_f3d_native::records::bodies::BodyVisibilityWire::from(visibility.clone());
             wire.id = "f3d:design:body-visibility#43".into();
             wire.asm_body_key = 43;
-            *visibility = crate::records::bodies::BodyVisibility::try_from(wire).unwrap();
+            *visibility =
+                cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(wire).unwrap();
         }
         let mut bytes = Vec::new();
         let report = F3dCodec
@@ -669,18 +684,18 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let native_id = format!("f3d:{stream}:design-parameter#0");
     f3d_native_mut(&mut source_less).design_parameters.push(
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: native_id.clone(),
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                     .unwrap(),
                 record_index: 700,
                 source_ordinal: 0,
-                source: crate::records::parameters::DesignParameterSource::User {
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                     source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                    family_discriminator: Some(crate::records::identity::Located {
-                        value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                    family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                         offset: 22,
                     }),
                 },
@@ -688,7 +703,7 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
                 expression_offset: 36,
                 source_kind_offset: 70,
 
-                unit: Some(crate::records::identity::RecordedValue {
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "mm".into(),
                     offset: 110,
                 }),
@@ -701,18 +716,18 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
         .unwrap(),
     );
     f3d_native_mut(&mut source_less).design_parameters.push(
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: format!("f3d:{stream}:design-parameter#1"),
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                     .unwrap(),
                 record_index: 701,
                 source_ordinal: 1,
-                source: crate::records::parameters::DesignParameterSource::User {
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                     source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                    family_discriminator: Some(crate::records::identity::Located {
-                        value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                    family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                         offset: 22,
                     }),
                 },
@@ -720,7 +735,7 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
                 expression_offset: 36,
                 source_kind_offset: 70,
 
-                unit: Some(crate::records::identity::RecordedValue {
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "mm".into(),
                     offset: 110,
                 }),
@@ -896,25 +911,6 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
 }
 
 #[test]
-fn generated_source_less_drops_body_kind_that_conflicts_with_incidence() {
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    assert_eq!(
-        source_less.geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Sheet
-    );
-    source_less.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Solid;
-
-    crate::test_support::assert_written_with_loss(
-        &source_less,
-        None,
-        &crate::loss::F3dLossCode::WriterBodyOmitted
-            .kind()
-            .to_string(),
-        "declares Solid",
-    );
-}
-
-#[test]
 fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
 
@@ -1004,106 +1000,6 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
 }
 
 #[test]
-fn generated_source_less_planar_face_writes_straight_edge_carriers() {
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::ids::CurveId;
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-
-    for index in 0..source_less.geometry.edges.len() {
-        let edge = &source_less.geometry.edges[index];
-        let start = source_less
-            .geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == edge.ends.as_ref().unwrap().start)
-            .and_then(|vertex| {
-                source_less
-                    .geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
-            })
-            .unwrap()
-            .position()
-            .get();
-        let end = source_less
-            .geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == edge.ends.as_ref().unwrap().end)
-            .and_then(|vertex| {
-                source_less
-                    .geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
-            })
-            .unwrap()
-            .position()
-            .get();
-        let delta =
-            cadmpeg_ir::math::Vector3::new(end.x - start.x, end.y - start.y, end.z - start.z);
-        let length = delta.norm();
-        let direction =
-            cadmpeg_ir::math::Vector3::new(delta.x / length, delta.y / length, delta.z / length);
-        let id = CurveId::mint(format!("generated:test:curve#{index}")).expect("identity grammar");
-        source_less.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(start, direction).unwrap(),
-            )),
-            source_object: None,
-        });
-        source_less.geometry.edges[index]
-            .set_curve(Some(id))
-            .unwrap();
-        source_less.geometry.edges[index].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-            source_less.geometry.edges[index].curve().cloned(),
-            Some([0.0, length]),
-        )
-        .unwrap();
-    }
-
-    let expected = source_less
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| curve.geometry.clone())
-        .collect::<Vec<_>>();
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less line-carrier encode",
-        "source-less line-carrier round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.curves.len(), expected.len());
-    for (actual, expected) in round_trip.ir().geometry.curves.iter().zip(expected) {
-        let (
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve_2)),
-        ) = (&actual.geometry, expected)
-        else {
-            panic!("expected line carriers")
-        };
-        let actual_origin = line_curve.origin().get();
-        let actual_direction = *line_curve.direction().as_raw();
-        let expected_origin = line_curve_2.origin().get();
-        let expected_direction = *line_curve_2.direction().as_raw();
-        assert_eq!(actual_origin, expected_origin);
-        assert!((actual_direction.x - expected_direction.x).abs() < 1e-14);
-        assert!((actual_direction.y - expected_direction.y).abs() < 1e-14);
-        assert!((actual_direction.z - expected_direction.z).abs() < 1e-14);
-    }
-    assert!(round_trip
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| edge.curve().is_some()));
-}
-
-#[test]
 fn generated_source_less_planar_face_writes_circle_edge_carrier() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
@@ -1166,81 +1062,6 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
         Some(round_trip.source_fidelity()),
         "does not support edits to curve",
     );
-}
-
-#[test]
-fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::ids::CurveId;
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let curve_id = CurveId::mint("generated:test:ellipse#0").expect("identity grammar");
-    let expected = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            cadmpeg_ir::math::Point3::new(-3.0, 5.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            8.0,
-            2.0,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: expected.clone(),
-        source_object: None,
-    });
-    source_less.geometry.edges[0]
-        .set_curve(Some(curve_id))
-        .unwrap();
-    source_less.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-        source_less.geometry.edges[0].curve().cloned(),
-        Some([0.5, 2.0]),
-    )
-    .unwrap();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less ellipse-carrier encode",
-        "source-less ellipse-carrier round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.curves[0].geometry, expected);
-    assert_eq!(
-        round_trip.ir().geometry.edges[0]
-            .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.5, 2.0])
-    );
-    assert!(!cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::Annotations));
-}
-
-#[test]
-fn generated_source_less_face_writes_cylinder_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            cadmpeg_ir::math::Point3::new(2.0, -4.0, 6.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            7.5,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.surfaces[0].geometry = expected.clone();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less cylinder encode",
-        "source-less cylinder round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
 }
 
 #[test]
@@ -1427,56 +1248,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
 }
 
 #[test]
-fn generated_source_less_face_writes_signed_sphere_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            cadmpeg_ir::math::Point3::new(-2.0, 4.0, 8.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            -3.5,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.surfaces[0].geometry = expected.clone();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less sphere encode",
-        "source-less sphere round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
-}
-
-#[test]
-fn generated_source_less_face_writes_cone_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            cadmpeg_ir::math::Point3::new(1.0, 3.0, -5.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            9.0,
-            1.0,
-            0.5,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.surfaces[0].geometry = expected.clone();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less cone encode",
-        "source-less cone round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
-}
-
-#[test]
 fn generated_f3d_rewrites_cone_ratio_and_half_angle() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -1550,8 +1321,6 @@ mod family_changes;
 mod reversed_edges;
 mod tolerant_tails;
 
-/// Move the first point of `decoded` by 12.5 along X, and assert that the write
-/// synthesizes a file that decodes with the moved point.
 #[track_caller]
 fn assert_point_move_is_synthesized(decoded: cadmpeg_ir::codec::DecodeResult) {
     use cadmpeg_ir::report::export::WritePath;

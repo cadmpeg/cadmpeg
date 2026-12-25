@@ -2,16 +2,18 @@
 //! Checked, read-only resolution of current states and evaluation states.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::states::State;
 use super::EditError;
-use crate::design::evaluation::{Evaluation, EvaluationStatus};
-use crate::design::ids::{ConfigurationId, EvaluationId};
+use crate::design::container::Container;
+use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+use crate::design::ids::{ConfigurationId, ContainerId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Evaluated, Position};
+use crate::design::refs::{EntityRef, Evaluated, Member, Position};
+use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain;
 use crate::document::Topology;
@@ -39,7 +41,6 @@ pub struct ResolvedStateView<'a> {
 pub type ResolvedState = ResolvedStateView<'static>;
 
 impl<'a> ResolvedStateView<'a> {
-    /// `state` with `records` in place of its own.
     fn new(
         ir: &CadIr,
         scope: &ProductDefinitionId,
@@ -341,6 +342,65 @@ impl CadIr {
         }
         Ok(None)
     }
+
+    /// The current states of `scope` that show the result at one of
+    /// `positions` (§3.4, Features without their state), in stored order.
+    /// `positions` holds the position itself and those that a caller knows to
+    /// hold the same state. The status, the poses and the bodies of a state
+    /// are the caller's to test.
+    pub fn current_results_at<'a>(
+        &'a self,
+        scope: &'a DesignScope,
+        positions: &'a [Position],
+    ) -> impl Iterator<Item = CurrentResult<'a>> {
+        scope.current.iter().filter_map(move |state| {
+            if positions.contains(&state.at) {
+                return Some(CurrentResult::Stated(state));
+            }
+            let Position::After(Member::Container(built)) = &state.at else {
+                return None;
+            };
+            let unstated = self.design.containers.iter().any(|container| {
+                matches!(container, Container::Ordered { id, rollback: None, .. } if id == built)
+            });
+            (unstated && self.container_holds(built, positions))
+                .then_some(CurrentResult::RollbackUnstated(state))
+        })
+    }
+
+    fn container_holds(&self, outer: &ContainerId, positions: &[Position]) -> bool {
+        let mut seen = BTreeSet::from([outer]);
+        let mut open = vec![outer];
+        while let Some(id) = open.pop() {
+            for container in self.design.containers.iter().filter(|held| held.id() == id) {
+                for member in container.members() {
+                    if positions
+                        .iter()
+                        .any(|position| matches!(position, Position::After(at) if at == member))
+                    {
+                        return true;
+                    }
+                    if let Member::Container(inner) = member {
+                        if seen.insert(inner) {
+                            open.push(inner);
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+/// A current state that shows the result at a position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CurrentResult<'a> {
+    /// The document states that the state stands after the position.
+    Stated(&'a CurrentState),
+    /// The state of the ordered container that holds the position's member at
+    /// any depth, whose rollback the document does not state (§5.2). It is the result
+    /// after the last member only where the container is built to its end.
+    RollbackUnstated(&'a CurrentState),
 }
 
 #[cfg(test)]

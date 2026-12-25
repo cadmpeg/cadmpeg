@@ -12,17 +12,14 @@ use crate::design::profile_select::{
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::design::sketches::SketchEntity;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::region_selection::{fixture_with_pieces, line};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The number of curves of one rectangle: four sides and a chord.
 const RECTANGLE_CURVES: usize = 5;
 
-/// Bind an Extrude whose two member rings name the sides of two rectangles.
-/// The chord of each rectangle stores `chord_marker` and is in no ring.
 fn bind(chord_marker: u8) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
     let mut geometry = Vec::new();
     let mut members = Vec::new();
@@ -137,8 +134,9 @@ fn two_named_rings_omit_the_unnamed_chords_with_one_loss() {
         loss.code,
         F3dLossCode::FeatureProfileUnnamedSplitIgnored.kind()
     );
-    let stream = crate::ids::native_stream("f3d:Design/BulkStream.dat:scope#10").unwrap();
-    let feature = crate::ids::neutral_feature_id_parts(stream, "Extrude", 1, 10);
+    let stream =
+        cadmpeg_f3d_native::ids::native_stream("f3d:Design/BulkStream.dat:scope#10").unwrap();
+    let feature = cadmpeg_f3d_native::ids::neutral_feature_id_parts(stream, "Extrude", 1, 10);
     assert!(loss.message.contains(feature.as_str()), "{}", loss.message);
 }
 

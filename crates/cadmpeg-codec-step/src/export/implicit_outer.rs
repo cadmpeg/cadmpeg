@@ -17,28 +17,20 @@ use super::face_emit::{map_sharing_feet, ModelTables};
 use super::natural_bound::{NaturalBound, PatchSides};
 use super::{Builder, FastMap};
 
-/// What a face's implicit outer boundary needs in STEP.
 enum ImplicitOuter<'a> {
-    /// The face's loops state its whole boundary.
     Stated,
-    /// The natural boundary is the parameter rectangle of a NURBS support.
     Rectangle(&'a NurbsSurface),
-    /// STEP has no bound for the natural boundary, for the stated reason.
     Unwritable(&'static str),
 }
 
-/// The STEP outer bound of a face whose outer boundary is implicit.
 #[derive(Clone)]
 pub(super) enum OuterBound {
     Closed(Box<super::closed_surfaces::ClosedBound>),
-    /// The loop along the parameter rectangle of the support.
     Rectangle(Box<NaturalBound>),
-    /// STEP has no bound for the natural boundary, for the stated reason.
     Unwritable(&'static str),
 }
 
 impl<'a> Builder<'a> {
-    /// The outer bound of every face whose outer boundary is implicit.
     pub(super) fn implicit_outer_bounds_parallel(
         &self,
         workers: usize,
@@ -78,7 +70,6 @@ impl<'a> Builder<'a> {
         )?;
         for ((id, face, _), bound) in rect_jobs.into_iter().zip(rectangles) {
             match bound {
-                // A whole spline without a bound can be a member of a geometric set.
                 Some(OuterBound::Unwritable(_))
                     if !self.procedural_surfaces.contains_key(face.surface.as_str()) => {}
                 Some(bound) => {
@@ -91,8 +82,6 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// The implicit outer boundary of `face`, from the curve-bounded
-/// construction of its surface or from the whole spline that the face is.
 fn implicit_outer<'a>(tables: &ModelTables<'a>, face: &Face) -> ImplicitOuter<'a> {
     let Some(procedural) = tables.procedural_surfaces.get(face.surface.as_str()) else {
         let solved = tables
@@ -161,9 +150,6 @@ fn implicit_outer<'a>(tables: &ModelTables<'a>, face: &Face) -> ImplicitOuter<'a
     }
 }
 
-/// The loop along the parameter rectangle of `nurbs`, wound so the face lies
-/// on its left. `None` for a support that closes on itself, which has no
-/// boundary: the loops of the face state all of it.
 fn parameter_rectangle(
     context: &DecodeContext<'_>,
     face: &Face,

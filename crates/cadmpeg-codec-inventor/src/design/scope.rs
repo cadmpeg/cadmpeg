@@ -19,19 +19,12 @@ use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, P
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity, RecordPayload};
 
-/// Type identifier of a `PmDc` model root.
 pub(crate) const MODEL_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d16);
-/// Type identifier of a `PmDc` parameter table.
 pub(crate) const PARAMETER_TABLE_TYPE: [u8; 16] = inventor_id(0x9087_4d63);
 
-/// Number of u32 values between a model root's member list and its segment name.
 const MODEL_ROOT_VALUE_COUNT: usize = 15;
-/// Index of the parameter-table reference among the model root values.
 const MODEL_ROOT_TABLE_VALUE: usize = 3;
-/// Index of the null or repeated parameter-table reference among the model root values.
 const MODEL_ROOT_TABLE_REPEAT_VALUE: usize = 9;
-/// The segment major version whose model roots store identifiers among their
-/// values.
 const MODEL_ROOT_IDENTIFIER_MAJOR: u8 = 10;
 /// Segment major version 10: u32 values before the identifiers, the number of
 /// 16-byte identifiers, and u32 values after them.
@@ -41,10 +34,7 @@ const MODEL_ROOT_V10_TRAILING_VALUES: usize = 5;
 /// Segment major version 10: index of the parameter-table reference among the
 /// model root values.
 const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
-/// The segment major versions whose model roots store four values after the
-/// identifiers and one further u32 after the terminal value.
 const MODEL_ROOT_TRAILING_VALUE_MAJORS: [u8; 2] = [11, 12];
-/// Segment major versions 11 and 12: u32 values after the identifiers.
 const MODEL_ROOT_V12_TRAILING_VALUES: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,52 +117,36 @@ impl RecordPayload for PmDcParameterTablePayload {
     const KIND: &'static str = "parameter-table";
 }
 
-/// The role of a B-rep segment a model root can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrepSegmentRole {
-    /// The `PmBrepSegmentType` segment: the document model.
     Document,
-    /// The `MbBrepSegmentType` segment: the flat-pattern model.
     FlatPattern,
 }
 
-/// One B-rep segment display name and the model role it selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BrepSegmentName {
     pub(crate) display_name: String,
     pub(crate) role: BrepSegmentRole,
 }
 
-/// The owner of the parameters in one parameter table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParameterScope {
-    /// Document parameters.
     Document,
-    /// Parameters owned by the flat-pattern model feature.
     FlatPattern(FeatureId),
 }
 
-/// The scope of one parameter table and the parameters its name map lists.
 #[derive(Debug)]
 struct TableScope {
     scope: ParameterScope,
-    /// Parameter names keyed by the record ordinal the name map references.
     names: HashMap<u32, String>,
 }
 
-/// Parameter scopes keyed by segment token and parameter-table record ordinal.
 #[derive(Debug, Default)]
 pub(crate) struct ParameterScopes {
     tables: HashMap<String, HashMap<u32, TableScope>>,
 }
 
 impl ParameterScopes {
-    /// The scope of the parameter record `parameter_ordinal` named `name`
-    /// whose context reference is `context` in the segment `token`.
-    ///
-    /// The parameter has a scope only when its table has an established owner
-    /// and the table's name map lists the parameter under its own name. `None`
-    /// means the owner is not established.
     pub(crate) fn of(
         &self,
         token: &str,
@@ -205,8 +179,6 @@ impl ParameterScopes {
             .insert(table_ordinal, TableScope { scope, names });
     }
 
-    /// Scopes in which the one table `table_ordinal` of segment `token` holds
-    /// the named document parameters `named`.
     #[cfg(test)]
     pub(crate) fn document_table(
         token: &str,
@@ -335,7 +307,6 @@ pub(crate) fn parse_parameter_table(
     })
 }
 
-/// The role of a model root, from the B-rep segment it names.
 pub(crate) fn root_role(
     root: &PmDcModelRootPayload,
     segments: &[BrepSegmentName],
@@ -348,8 +319,6 @@ pub(crate) fn root_role(
     )
 }
 
-/// The role of the B-rep segment `name`. A name resolves only when exactly
-/// one B-rep segment of the document has it.
 pub(crate) fn named_role<'a>(
     name: &str,
     segments: impl IntoIterator<Item = (&'a str, BrepSegmentRole)>,
@@ -359,7 +328,6 @@ pub(crate) fn named_role<'a>(
     matches.next().is_none().then_some(role)
 }
 
-/// The feature identity of the model a root defines.
 pub(crate) fn model_feature_id(root: &PmDcModelRoot) -> Result<FeatureId, CodecError> {
     Ok(FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
@@ -367,13 +335,6 @@ pub(crate) fn model_feature_id(root: &PmDcModelRoot) -> Result<FeatureId, CodecE
     ))
 }
 
-/// Resolves the owner of every parameter table.
-///
-/// A segment admits scopes only when exactly one of its model roots names the
-/// document B-rep segment. A table whose context is that root holds document
-/// parameters. A table whose context is a root naming the flat-pattern B-rep
-/// segment, and which that root selects as its parameter table, holds the
-/// flat-pattern parameters. Every other table has no established owner.
 pub(crate) fn resolve_scopes(
     roots: &[PmDcModelRoot],
     tables: &[PmDcParameterTable],
@@ -417,12 +378,6 @@ pub(crate) fn resolve_scopes(
     Ok(scopes)
 }
 
-/// Resolve the parameter-table nodes of an assembly's `AmDc` segment. A table
-/// node whose context reference names the segment's single browser root node
-/// owns document parameters, the same rule as a part table whose context names
-/// the document model root. A segment with no browser root or with more than
-/// one resolves no table, and a table whose context names no browser root
-/// resolves no owner.
 pub(crate) fn resolve_assembly_scopes(
     roots: &[RecordIdentity],
     tables: &[PmDcParameterTable],
@@ -455,12 +410,6 @@ pub(crate) fn resolve_assembly_scopes(
     }
 }
 
-/// One flat-pattern node for each flat-pattern model root of a
-/// segment that has exactly one document model root.
-///
-/// The flat-pattern model is derived from the folded document model, so its
-/// features follow every projected document feature. `first_ordinal` is the
-/// first ordinal after them; roots take consecutive ordinals in record order.
 pub(crate) fn project_model_nodes(
     ctx: &DecodeContext<'_>,
     roots: &[PmDcModelRoot],

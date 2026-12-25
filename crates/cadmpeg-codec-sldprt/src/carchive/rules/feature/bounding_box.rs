@@ -6,12 +6,9 @@ use super::{
     SPLIT_ITEMS, V,
 };
 
-/// The most identifiers a body selector in a bounding box's body list holds.
 const BODY_SELECTOR_IDS: u32 = 64;
-/// The most identifiers that can follow a bounding box's body list.
 const BODY_LIST_IDS: u32 = 4096;
 
-/// The words after a bounding box's body list identifiers.
 const BODY_LIST_WORDS: usize = 4;
 
 /// Where a bounding box's body list identifiers starting at `at` end: a u32 count, that many
@@ -38,7 +35,6 @@ pub(super) fn body_selector_at(r: &Reader<'_>, last: bool) -> bool {
         || (last && r.zeros(next - 8, 8) && body_list_end(r, next).is_some())
 }
 
-/// Reads the body selector that [`body_selector_at`] finds: its identifiers and its words.
 pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
     let (ids, [word, second, third]) = super::body_selector(r)?;
     Ok(V::map([
@@ -48,25 +44,18 @@ pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The bytes of a bounding box's longest zero and flag tail before the next
-/// object.
 const BBOX_FLAG_TAIL: usize = 18;
-/// The most bodies the last u16 of a box's 18-byte tail counts.
 const BBOX_TAIL_BODIES: u16 = 64;
 
 /// The words a bounding box writes before the next body chooser in its
 /// short form: u16 `0` and u32 `1`.
 const BBOX_MORE_WORDS: [u8; 6] = [0, 0, 1, 0, 0, 0];
 
-/// The most zero bytes between a short bounding box's name and the next
-/// body chooser.
 const BBOX_SHORT_ZEROS: usize = 6;
 
 /// The words after the back-reference of a bounding box's short form: u16 `0` and two u16 `1`.
 const BBOX_MORE_REFERENCE_FLAGS: [u8; 6] = [0, 0, 1, 0, 1, 0];
 
-/// Where a bounding box's short form with a back-reference ends: [`BBOX_MORE_WORDS`], the
-/// back-reference and [`BBOX_MORE_REFERENCE_FLAGS`] before the next object.
 fn more_reference_end(r: &Reader<'_>) -> Option<usize> {
     let at = r.p + BBOX_MORE_WORDS.len();
     let held = if r.eq(at, &LONG_REF_MARK) {
@@ -96,9 +85,7 @@ fn bbox_short_end(r: &Reader<'_>, at: usize) -> Res<bool> {
     Ok((0..=BBOX_SHORT_ZEROS).any(|z| r.zeros(end, z) && objat(r, end + z)))
 }
 
-/// The u32 that opens a `moBBoxCenterData2_c`.
 const BBOX2_HEAD: u32 = 3;
-/// The zero bytes that end a `moBBoxCenterData2_c`.
 const BBOX2_TAIL_ZEROS: usize = 6;
 
 /// `moBBoxCenterData2_c`: u32 `3`, four f64, u32 `0`, a u32 flag (`0` or
@@ -120,7 +107,6 @@ pub(crate) fn bbox2(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("v", V::List(v)), ("flag", V::from(flag))]))
 }
 
-/// `moBBoxCenterData_c`.
 pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
     if r.u32()? != 1 {
         return Err(bad("bbox u32 1"));
@@ -313,7 +299,6 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The most entries of a box's descending index list.
 const BBOX_INDEX_LIST_MAX: u16 = 64;
 
 /// Whether a box's identifier list at `at` holds descending indices: a
@@ -337,10 +322,8 @@ fn box_tail_tag(w: u16) -> bool {
     w == 0xffff || w == 0x7fff || w & 0x8000 != 0
 }
 
-/// The bytes `0` and `1` that can close a box before the next object (a mark record).
 const BBOX_MARK_TAIL: usize = 14;
 
-/// The most u32 values a box's flag word counts in its low sixteen bits.
 const BBOX_FLAG_WORDS: u32 = 2;
 
 /// The bytes of a box's identifier block in its long form: a little-endian
@@ -348,8 +331,6 @@ const BBOX_FLAG_WORDS: u32 = 2;
 /// and `1`.
 const BBOX_LONG_IDS: usize = 18;
 
-/// The identifier of a box's long identifier block at `at`, when one stands
-/// there before the next object.
 fn bbox_long_ids(r: &Reader<'_>, at: usize) -> Option<(u32, usize)> {
     let (id, len) = if r.eq(at, &LONG_REF_MARK) {
         // A long reference in place of the identifier, u32 `1` and the identifier; u32 `1` can
@@ -381,5 +362,4 @@ fn bbox_long_ids(r: &Reader<'_>, at: usize) -> Option<(u32, usize)> {
         .then_some((id, len + 4))
 }
 
-/// The u16 words `0`, `1` and `1` (or `2`) that end a box's long identifier block.
 const BBOX_LONG_WORDS: [u8; 6] = [0, 0, 1, 0, 1, 0];

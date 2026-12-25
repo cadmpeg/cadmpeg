@@ -6,34 +6,31 @@ use std::collections::HashSet;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
-use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::record_ids::neutral_feature_id;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::derived_base::{projected_derived_base_group, timeline_items};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    projected_derived_base_group, timeline_items,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 use super::feature_project::scope_order::ScopeOrder;
 
 #[cfg(test)]
 mod tests;
 
-/// A feature of a timeline, with the bodies that its records state as its
-/// results. The body history states the results of the others.
 #[derive(Debug)]
 pub(crate) struct Producer<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) id: FeatureId,
-    /// The derived base scopes that are one feature, in record-index order.
     pub(crate) group: Option<Vec<&'a DesignParameterScope>>,
     pub(crate) results: Option<Vec<BodyId>>,
     pub(crate) history_bindings: Option<Vec<&'a DesignBodyBinding>>,
 }
 
-/// The producer of each scope that `ordinals` positions, in the order of
-/// `scopes`.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -63,9 +60,7 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
-/// The features whose records state a result body or to which the body
-/// history binds one.
-pub(crate) fn body_producers(native: &crate::native::F3dNative) -> HashSet<FeatureId> {
+pub(crate) fn body_producers(native: &cadmpeg_f3d_native::native::F3dNative) -> HashSet<FeatureId> {
     let scopes = &native.design_parameter_scopes;
     let timelines = &native.design_feature_timelines;
     read(
@@ -127,7 +122,6 @@ pub(crate) fn history_bindings<'a>(
         .then_some(named)
 }
 
-/// The result body that each scope of a derived base group names.
 pub(crate) fn derived_results(group: &[&DesignParameterScope]) -> Option<Vec<u64>> {
     group
         .iter()
@@ -143,8 +137,6 @@ fn distinct(bodies: &[BodyId]) -> bool {
     bodies.iter().collect::<HashSet<_>>().len() == bodies.len()
 }
 
-/// The distinct current bodies that the entities `suffixes` of the stream of
-/// `scope` bind.
 pub(crate) fn bound_bodies(
     scope: &DesignParameterScope,
     suffixes: impl Iterator<Item = u64>,
@@ -157,8 +149,6 @@ pub(crate) fn bound_bodies(
     distinct(&bodies).then_some(bodies)
 }
 
-/// The sources and the copies of a paste of distinct copies whose every source
-/// and copy are current bodies of one component.
 pub(crate) fn same_component_copies(
     scope: &DesignParameterScope,
     construction: &DesignBaseFeatureConstruction,
@@ -195,8 +185,6 @@ pub(crate) fn same_component_copies(
     .then_some((source_bodies, copy_bodies))
 }
 
-/// The copies of a paste of distinct copies into one component that holds none
-/// of their sources.
 pub(crate) fn cross_component_copies(
     scope: &DesignParameterScope,
     construction: &DesignBaseFeatureConstruction,

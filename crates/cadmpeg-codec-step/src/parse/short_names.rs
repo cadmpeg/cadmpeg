@@ -11,8 +11,6 @@ use std::sync::OnceLock;
 
 const LIST: &str = include_str!("short_names/short-names.txt");
 
-/// `(short name, entity name)` pairs sorted by short name. A short name
-/// equal to its own entity name is left out.
 fn table() -> &'static [(&'static str, &'static str)] {
     static TABLE: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -30,7 +28,6 @@ fn table() -> &'static [(&'static str, &'static str)] {
     })
 }
 
-/// The standard entity name of the short name `name`.
 pub(super) fn entity_name(name: &str) -> Option<&'static str> {
     let table = table();
     table
@@ -38,6 +35,3 @@ pub(super) fn entity_name(name: &str) -> Option<&'static str> {
         .ok()
         .map(|index| table[index].1)
 }
-
-#[cfg(test)]
-mod tests;

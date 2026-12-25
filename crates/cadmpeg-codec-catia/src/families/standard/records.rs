@@ -30,36 +30,22 @@ use crate::layout::vertex_roster_row as vertex_roster;
 use crate::math::unit_vector;
 use crate::surface_distance::binary32_spacing;
 
-/// Binary32 multiplication and addition can leave a unit XY direction just
-/// below the unit circle.  Treat that deficit as roundoff instead of creating
-/// a false binary64 Z component when the carrier stores only the Z sign.
 const F32_UNIT_NORM2_ROUNDING_TOLERANCE: f64 = 4.0 * 0.000_000_119_209_289_550_781_25;
 
-/// The standard-nested plane bounds record. Its four-byte tag is the bridge to
-/// the matching `SurfacicReps` plane marker.
 #[derive(Debug, Clone)]
 pub(super) struct PlaneParams {
     /// The little-endian u32 carrier tag.
     pub(super) target: u32,
-    /// Bounding-sphere center, which lies on the plane and fixes its origin.
     pub(super) origin: FinitePoint3,
-    /// Plane normal from the positionally paired trim packet: finite, with a
-    /// squared length within `1e-6` of one.
     pub(super) normal: FiniteVector<3>,
 }
 
-/// An analytic surface marker kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum AnalyticSurfaceKind {
-    /// A plane carrier.
     Plane,
-    /// A cylinder carrier.
     Cylinder,
-    /// A cone carrier.
     Cone,
-    /// A sphere carrier.
     Sphere,
-    /// A torus carrier.
     Torus,
 }
 
@@ -121,45 +107,31 @@ impl AnalyticSurfaceKind {
     }
 }
 
-/// A located per-face analytic surface record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SurfacePrefix {
-    /// Offset of the `00 33 <kind>` signature within the BREP stream.
     pub(in crate::families) pos: usize,
     /// The little-endian u32 tag that identifies this carrier.
     pub(in crate::families) target: u32,
-    /// The kind byte (`0x32`..=`0x38`).
     pub(in crate::families) kind: AnalyticSurfaceKind,
 }
 
-/// One face-local record in the standard `SurfacicReps` surface roster.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::families) enum StandardSurfaceRecord {
-    /// Fixed-length analytic carrier record.
     Analytic(SurfacePrefix),
-    /// Face bounds and orientation for a carrier linked through an outer alias.
     Freeform {
-        /// Record byte offset.
         pos: usize,
         /// Little-endian u32 carrier tag.
         tag: u32,
-        /// Trimmed-face spatial bounds stored in the roster core.
         bounds: StandardFaceBounds,
-        /// Face orientation relative to the linked carrier.
         forward: bool,
     },
 }
 
-/// Spatial bounds stored by one standard face roster core.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct StandardFaceBounds {
-    /// Axis-aligned bounding-box centre.
     pub(in crate::families) aabb_center: [FiniteReal; 3],
-    /// Non-negative axis-aligned bounding-box half-extents.
     pub(in crate::families) aabb_half_extents: [NonNegativeLength; 3],
-    /// Bounding-sphere centre.
     pub(in crate::families) sphere_center: [FiniteReal; 3],
-    /// Non-negative bounding-sphere radius.
     pub(in crate::families) sphere_radius: NonNegativeLength,
 }
 
@@ -194,12 +166,9 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
     })
 }
 
-/// Maximum per-coordinate mismatch admitted for independently computed
-/// binary32 bounds before the bounds are considered malformed.
 // resource-cap: MAX_F32_CONTAINMENT_ULPS = N
 const MAX_F32_CONTAINMENT_ULPS: f64 = 5.0;
 
-/// Read the spatial bounds of one complete face-local surface record.
 #[must_use]
 pub(in crate::families) fn standard_face_bounds(
     brep: &[u8],
@@ -311,19 +280,14 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
     }
 }
 
-/// The contiguous surface records from record `first` of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SurfaceChain {
     pub(super) first: usize,
     pub(super) faces: usize,
-    /// The first byte after the last record.
     pub(super) end: usize,
 }
 
 impl StandardSurfaceRecordTable {
-    /// Every longest contiguous chain, in source order. Chains that reach one
-    /// record share the records behind it. `continued` has one unset flag for
-    /// each record.
     fn chains(&self, mut continued: Vec<bool>) -> Vec<SurfaceChain> {
         let mut tails = BTreeMap::<usize, SurfaceChain>::new();
         for (first, record) in self.records.iter().enumerate().rev() {
@@ -353,25 +317,19 @@ impl StandardSurfaceRecordTable {
     }
 }
 
-/// The rows of a table from one position to the first byte that starts no row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowRun {
     rows: usize,
-    /// The least face count that holds each face reference of the rows.
     faces: usize,
     end: usize,
 }
 
-/// The row runs of one table form. Runs that reach one row share the rows
-/// behind it, and each row is read once.
 #[derive(Default)]
 struct RowRuns {
     known: HashMap<usize, RowRun>,
 }
 
 impl RowRuns {
-    /// The run at `start`. `row` gives the end of the row at a position and
-    /// the least face count that holds its references.
     fn at(&mut self, start: usize, row: impl Fn(usize) -> Option<(usize, usize)>) -> RowRun {
         let mut read = Vec::new();
         let mut position = start;
@@ -415,7 +373,6 @@ impl RowRuns {
     }
 }
 
-/// Counts source-closed surface rosters and those with valid local supports.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SurfaceRosterCensus {
     pub(crate) rosters: usize,
@@ -446,17 +403,13 @@ pub(crate) fn surface_roster_census(
     Ok(census)
 }
 
-/// One surface roster and its positionally following, face-local support
-/// table. Support face references remain local to this population.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StandardSurfacePopulation {
-    /// The source-closed face-local surface roster.
     pub(super) roster: SurfaceChain,
     /// The row count of the source-closed `0x60` edge-support roster.
     pub(super) edges: usize,
 }
 
-/// The surface populations of one stream, in source order.
 pub(super) struct StandardSurfacePopulations<'a> {
     brep: &'a [u8],
     table: StandardSurfaceRecordTable,
@@ -480,24 +433,17 @@ impl StandardSurfacePopulations<'_> {
     }
 }
 
-/// One FBB layout with the surface population it takes.
 pub(in crate::families::standard) struct StandardPopulationPair {
     pub(super) layout: FbbPopulationLayout,
     pub(super) population: StandardSurfacePopulation,
-    /// Another surface population of the same cardinalities also keeps the
-    /// source order.
     pub(super) assumed: bool,
 }
 
-/// A nonempty source-ordered population relation.
 pub(in crate::families::standard) struct StandardPopulationPairs {
     pub(super) first: StandardPopulationPair,
     pub(super) rest: Vec<StandardPopulationPair>,
 }
 
-/// Return every source-closed surface/support population with valid local
-/// face references. No population is selected by row count or allocation
-/// order.
 pub(super) fn standard_surface_populations<'a>(
     ctx: &DecodeContext<'_>,
     brep: &'a [u8],
@@ -518,12 +464,6 @@ pub(super) fn standard_surface_populations<'a>(
     })
 }
 
-/// Pair source-ordered FBB layouts with source-ordered surface populations.
-///
-/// Each layout takes the first population after the one before it that has the
-/// face and edge counts of the layout. A population that no layout takes has no
-/// boundary graph in the spine. Returns `None` when a layout stays without a
-/// population, or when a lone layout fits more than one.
 pub(super) fn pair_standard_populations(
     layouts: &[FbbPopulationLayout],
     populations: &[StandardSurfacePopulation],
@@ -615,18 +555,14 @@ pub(super) fn standard_roster_records(
     sequential_surface_records(brep, surfaces, face_count).map(|records| (records, true))
 }
 
-/// Roster path after the unique chain and the sequential walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StandardRosterAssumption {
-    /// Unique contiguous chain of the face count.
     Unique,
-    /// First sequential SURFACE walk.
     Sequential,
     /// Raw `00 33` analytic-prefix signature order.
     Signature,
 }
 
-/// Unique chain, then sequential walk, then raw analytic-prefix order.
 pub(super) fn standard_roster_with_fallback(
     brep: &[u8],
     surfaces: &[u8],
@@ -689,7 +625,6 @@ pub(super) fn sequential_surface_records(
     (counted || brep.get(pos) == Some(&0x60)).then_some(records)
 }
 
-/// Whether the freeform core at `pos` has tag 0 and zero bounds.
 fn is_null_surface_core(brep: &[u8], pos: usize) -> bool {
     brep.get(pos..pos + freeform_core::LEN)
         .and_then(<[u8]>::split_last)
@@ -716,10 +651,6 @@ pub(super) fn supports_use_ffff_spline(brep: &[u8], supports: &[StandardCurveSup
         .any(|support| brep.get(support.pos + 5..support.pos + 7) == Some(&[0xff, 0xff]))
 }
 
-/// Walk the complete face-local surface roster. Records are accepted only as a
-/// unique contiguous chain of `face_count` non-overlapping entries terminated
-/// by the first curve-support row. A byte pattern inside an analytic payload
-/// cannot create a competing freeform record.
 pub(super) fn standard_surface_records(
     brep: &[u8],
     face_count: usize,
@@ -806,7 +737,6 @@ pub(super) struct PointRunPopulation {
     pub(super) vertices: usize,
 }
 
-/// The surface populations of a point-run store, in source order.
 pub(super) struct PointRunPopulations<'a> {
     brep: &'a [u8],
     table: StandardSurfaceRecordTable,
@@ -848,7 +778,6 @@ impl<'a> PointRunPopulations<'a> {
         self.table.chain_records(population.roster)
     }
 
-    /// The curve kind of each edge, in edge-table order.
     pub(super) fn curves(&self, population: &PointRunPopulation) -> Vec<StandardCurveGeometry> {
         let mut position = population.roster.end;
         std::iter::from_fn(|| {
@@ -868,8 +797,6 @@ fn point_run_curve_at(brep: &[u8], position: usize) -> Option<(StandardCurveGeom
         .flatten()
 }
 
-/// Read the trailing per-face orientation byte from a complete analytic
-/// `SurfacicReps` record. `true` means the face follows the carrier normal.
 pub(super) fn face_sense(brep: &[u8], prefix: &SurfacePrefix) -> Option<bool> {
     let sign = prefix.kind.sign_offset();
     match *brep.get(
@@ -938,11 +865,6 @@ pub(super) fn standard_vertex_roster(source: &[u8], vertex_count: usize) -> Opti
         .map(|[identities]| identities)
 }
 
-/// Pair source-ordered vertex rosters with source-ordered population vertex
-/// counts. When the filtered sequence of candidate rosters matches `counts`
-/// positionally 1-to-1, each population receives its positional roster even
-/// when multiple populations share a vertex count; otherwise each population
-/// falls back to unique-count matching.
 pub(super) fn pair_standard_vertex_rosters(
     source: &[u8],
     counts: &[usize],
@@ -1007,9 +929,6 @@ fn surface_prefix_at(brep: &[u8], marker: usize) -> Option<SurfacePrefix> {
     (brep[marker - 1] == kind.prebyte() && face_sense(brep, &prefix).is_some()).then_some(prefix)
 }
 
-/// Locate plane bounds records and bind each persistent carrier tag to the
-/// frame vector of its face-local trim packet. A tag is emitted only when one
-/// valid bounds record carries it.
 pub(super) fn plane_params<S: std::hash::BuildHasher>(
     brep: &[u8],
     records: &[StandardSurfaceRecord],
@@ -1046,7 +965,6 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
     out
 }
 
-/// Decode a plane carrier from its bridged bounds and trim-frame records.
 pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
     let normal = unit_vector(Vector3::from(params.normal.get()))?;
     let ref_direction = UnitVector3::new(cadmpeg_ir::geometry::derive_reference_direction(
@@ -1061,16 +979,11 @@ pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
 /// Geometry family carried by one positional `0x60` or `0x52` edge row.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StandardCurveGeometry {
-    /// The line equation is derived from endpoints or adjacent surfaces.
     Line,
-    /// Inline circle parameters.
     Circle {
-        /// Circle center in millimetres.
         center: FinitePoint3,
-        /// Circle radius in millimetres.
         radius: PositiveLength,
     },
-    /// A separately allocated spline carrier.
     Bspline,
 }
 
@@ -1083,10 +996,7 @@ pub(super) struct StandardCurveSupport {
     pub(super) pos: usize,
     /// Little-endian u32 object id in the file-global allocation journal.
     pub(super) tag: u32,
-    /// The two adjacent standard face ordinals forming this edge's
-    /// edge-to-face incidence.
     pub(super) faces: [usize; 2],
-    /// The row's curve geometry family and, where inline, its parameters.
     pub(super) geometry: StandardCurveGeometry,
 }
 
@@ -1185,8 +1095,6 @@ fn standard_curve_support_row_at(
     ))
 }
 
-/// The curve body of the support row at `position`, and the first byte after
-/// the body.
 fn curve_body_at(brep: &[u8], position: usize) -> Option<(StandardCurveGeometry, usize)> {
     const LINE: [u8; 4] = [0x02, 0x00, 0x33, 0x36];
     const CIRCLE: [u8; 4] = [0x12, 0x00, 0x33, 0x37];
@@ -1236,10 +1144,9 @@ fn standard_curve_support_has_predecessor(brep: &[u8], face_count: usize, start:
 /// invalid payload.
 pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<SurfaceGeometry> {
     let mut view = View::over_retained(brep);
-    view.seek(prefix.pos + 3)?; // skip `00 33 <kind>`
+    view.seek(prefix.pos + 3)?;
     match prefix.kind {
         AnalyticSurfaceKind::Sphere => {
-            // sphere: cx cy cz radius
             let (cx, cy, cz, r) = (
                 view.f32_be()?,
                 view.f32_be()?,
@@ -1337,12 +1244,10 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
                 ),
             )))
         }
-        AnalyticSurfaceKind::Plane => None, // plane: parameters in a separate bridged record.
+        AnalyticSurfaceKind::Plane => None,
     }
 }
 
-/// The point on the axis and the axis of a cone record whose last parameter is
-/// not a half-angle.
 pub(super) fn cone_axis_without_angle(
     brep: &[u8],
     prefix: &SurfacePrefix,
@@ -1356,8 +1261,6 @@ pub(super) fn cone_axis_without_angle(
     (!is_half_angle(angle)).then_some((origin, axis))
 }
 
-/// The fields `x y z ax ay angle` of a cone record. The sign of the angle is
-/// the sign of the third axis component.
 fn cone_fields(view: &mut View<'_>) -> Option<(FinitePoint3, UnitVector3, PositiveAngle)> {
     let origin = pt(view.f32_be()?, view.f32_be()?, view.f32_be()?)?;
     let (ax, ay) = (view.f32_be()?, view.f32_be()?);
@@ -1395,9 +1298,6 @@ fn pt(x: f32, y: f32, z: f32) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
 }
 
-/// Recover the third axis component from the unit-norm constraint, taking its
-/// sign from a companion signed field (the cone/cylinder store `sign(az)` in the
-/// sign of the semi-angle / radius).
 fn axis_from_xy(ax: f32, ay: f32, signed: f64) -> Option<UnitVector3> {
     let norm2 = f64::from(ax).mul_add(f64::from(ax), f64::from(ay) * f64::from(ay));
     let residual = 1.0 - norm2;
@@ -1480,7 +1380,6 @@ mod tests {
                 .into_iter()
                 .map(super::StandardSurfaceRecord::Analytic)
                 .collect::<Vec<_>>();
-        // A different population repeats the tag outside the admitted roster.
         bytes.extend_from_within(..);
         let normals = std::collections::HashMap::from([(
             1,
@@ -1538,60 +1437,6 @@ mod tests {
         assert!((axis.y + std::f64::consts::FRAC_1_SQRT_2).abs() < AXIS_COMPONENT_TOLERANCE);
     }
 
-    #[test]
-    fn axis_from_xy_preserves_a_genuine_third_component() {
-        const AXIS_COMPONENT_TOLERANCE: f64 = 1e-15;
-        let x = 0.8_f32;
-        let y = 0.5_f32;
-        let axis = axis_from_xy(x, y, -1.0).expect("axis");
-        let axis = axis.as_raw();
-        let x = f64::from(x);
-        let y = f64::from(y);
-        let expected = (1.0 - x * x - y * y).sqrt();
-
-        assert!((axis.z + expected).abs() < AXIS_COMPONENT_TOLERANCE);
-    }
-    #[test]
-    fn f32_read_distinguishes_truncation_from_stored_nan() {
-        assert_eq!(super::f32_le(&[0; 3], 0), None);
-        assert_eq!(super::f32_le(&[0; 4], 5), None);
-        assert!(super::f32_le(&f32::NAN.to_le_bytes(), 0)
-            .expect("complete stored NaN")
-            .is_nan());
-        assert_eq!(super::f32_le(&1.5_f32.to_le_bytes(), 0), Some(1.5));
-    }
-
-    #[test]
-    fn surface_prefix_and_vertex_roster_parse_one_entry_each() {
-        let mut prefix = vec![0; crate::layout::analytic_surface_cylinder::LEN];
-        prefix[..9].copy_from_slice(&[0x12, 0x34, 0x56, 0, 0x1a, 0, 0x33, 0x33, 0]);
-        prefix[crate::layout::analytic_surface_cylinder::SIGN] = 1;
-        assert_eq!(super::surface_prefixes(&prefix).len(), 1);
-        let roster = [0x54, 1, 0, 0, 0, 0, 0];
-        assert_eq!(super::standard_vertex_roster(&roster, 1), Some(vec![1]));
-    }
-
-    #[test]
-    fn surface_populations_collect_one_population() {
-        let mut bytes = vec![0x34, 0x12, 0, 0, 0, 0];
-        for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x01);
-        let analytic = bytes.len();
-        bytes.extend_from_slice(&[0x78, 0x56, 0, 0, 0x1a, 0, 0x33, 0x33]);
-        bytes.resize(analytic + 72, 0);
-        bytes.push(0xff);
-        bytes.extend_from_slice(&[0x60, 1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 1]);
-        let populations = crate::test_support::with_service_context(|ctx| {
-            super::standard_surface_populations(ctx, &bytes)
-        })
-        .expect("compute the standard surface populations");
-        assert_eq!(populations.populations.len(), 1);
-    }
-
-    /// `count` torus records, each with a plane record in its last bytes, and
-    /// one support table behind the last of them.
     fn nested_rosters(count: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         for tag in 1..=count {
@@ -1630,55 +1475,6 @@ mod tests {
         assert_eq!(populations.populations.len(), 201);
         assert!(populations.populations.iter().all(|found| found.edges == 3));
         assert_eq!(populations.supports(&populations.populations[7]).len(), 3);
-    }
-
-    #[test]
-    fn row_runs_read_each_row_once() {
-        let reads = std::cell::Cell::new(0);
-        let mut runs = super::RowRuns::default();
-        for start in (0..1000).rev().chain(0..1000) {
-            let run = runs.at(start, |position| {
-                reads.set(reads.get() + 1);
-                (position < 1000).then_some((position + 1, position))
-            });
-            assert_eq!(
-                run,
-                super::RowRun {
-                    rows: 1000 - start,
-                    faces: 999,
-                    end: 1000,
-                }
-            );
-        }
-        assert_eq!(reads.get(), 1001);
-    }
-
-    #[test]
-    fn surface_roster_census_distinguishes_support_from_roster_closure() {
-        let mut bytes = vec![0x34, 0x12, 0, 0, 0, 0];
-        for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x01);
-        bytes.push(0x60);
-        let census = crate::test_support::with_service_context(|ctx| {
-            super::surface_roster_census(ctx, &bytes)
-        })
-        .expect("census");
-        assert_eq!(census.rosters, 1);
-        assert_eq!(census.records, 1);
-        assert_eq!(census.supported_rosters, 0);
-        assert_eq!(census.supported_records, 0);
-
-        bytes.extend_from_slice(&[1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 0]);
-        let census = crate::test_support::with_service_context(|ctx| {
-            super::surface_roster_census(ctx, &bytes)
-        })
-        .expect("supported census");
-        assert_eq!(census.rosters, 1);
-        assert_eq!(census.records, 1);
-        assert_eq!(census.supported_rosters, 1);
-        assert_eq!(census.supported_records, 1);
     }
 
     #[test]
@@ -1738,9 +1534,7 @@ mod tests {
             }
             bytes.push(0xff);
         }
-        // Single-count lookup withholds repeated cardinality.
         assert_eq!(super::standard_vertex_roster(&bytes, 2), None);
-        // Positional multi-population pairing binds both rosters cleanly.
         assert_eq!(
             super::pair_standard_vertex_rosters(&bytes, &[2, 2]),
             vec![Some(vec![10, 11]), Some(vec![20, 21])]

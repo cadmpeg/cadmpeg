@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar curve members of a sketch: the record grammar and its retained values.
 
+use std::collections::HashMap;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
+use super::spline::verify_endpoint_points;
 use super::stored_curve::{stored_curve, width, StoredCurve};
-use super::{PmDcSketchEntityKind, PmDcSketchEntityPayload};
+use super::{PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload};
 use crate::pmdc::{content_header, reference_list, PmDcReferenceList};
 use crate::reader::Cursor;
 
@@ -15,11 +19,8 @@ pub(super) const TYPE: [u8; 16] = [
     0x46, 0x73, 0x7b, 0x31, 0xd3, 0x11, 0x7c, 0x7a, 0x60, 0x00, 0x1c, 0xb3, 0xd1, 0xc1, 0xfb, 0xb0,
 ];
 
-/// Body kind of a curve stored in the record.
 const KIND_CURVE: u32 = 4;
-/// Body kind of a curve stored as a reference value.
 const KIND_REFERENCE: u32 = 5;
-/// Marker of a type-2 list.
 const LIST_MARKER: u32 = 0x3000_0002;
 
 /// A planar curve member. The curve rule that selects a neutral curve from the
@@ -41,8 +42,6 @@ enum MemberCurveBody {
     Curve(Box<StoredCurve<[FiniteReal; 2]>>),
 }
 
-/// The auxiliary lists: one type-2 list, or a u32 gate pair. Gate `0, 0`
-/// stores no list. Gate `1, 0` stores one or two type-2 lists.
 fn auxiliary_lists(cursor: &mut Cursor<'_>) -> Result<Vec<PmDcReferenceList>, CodecError> {
     let mut lists = Vec::new();
     if cursor.peek_u32("member curve auxiliary marker")? == LIST_MARKER {
@@ -116,6 +115,29 @@ pub(crate) fn parse(
 }
 
 impl MemberCurveRecord {
+    fn clamped_polynomial_curve(
+        &self,
+        entity: &PmDcSketchEntity,
+        entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    ) -> Option<PcurveNurbs> {
+        if self.state != 0 {
+            return None;
+        }
+        let MemberCurveBody::Curve(curve) = &self.body else {
+            return None;
+        };
+        if curve.form != 1 || curve.values != [1, 1] || curve.terminal_value != FiniteReal::ZERO {
+            return None;
+        }
+        let [first, last] = self.points.references() else {
+            return None;
+        };
+        let nurbs = curve.domain_curve().ok()?;
+        let poles = [*curve.poles.first()?, *curve.poles.last()?];
+        verify_endpoint_points(entity, [*first, *last], poles, nurbs.periodic(), entities).ok()?;
+        Some(nurbs)
+    }
+
     pub(super) fn native_loss_code(&self) -> crate::loss::InventorLossCode {
         match &self.body {
             MemberCurveBody::Curve(curve)
@@ -127,7 +149,6 @@ impl MemberCurveRecord {
         }
     }
 
-    /// Why the record stays native.
     pub(super) fn native_reason(&self) -> &'static str {
         match &self.body {
             MemberCurveBody::Reference { .. } => {
@@ -143,6 +164,31 @@ impl MemberCurveRecord {
             }
         }
     }
+}
+
+pub(crate) fn resolved_curve(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<PcurveNurbs> {
+    if entity.identity.type_id != crate::record_identity::RecordTypeId::from_bytes(TYPE) {
+        return None;
+    }
+    let PmDcSketchEntityKind::MemberCurve { data } = &entity.kind else {
+        return None;
+    };
+    data.clamped_polynomial_curve(entity, entities)
+}
+
+pub(super) fn native_reason(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<&'static str> {
+    let PmDcSketchEntityKind::MemberCurve { data } = &entity.kind else {
+        return None;
+    };
+    resolved_curve(entity, entities)
+        .is_none()
+        .then(|| data.native_reason())
 }
 
 #[cfg(test)]

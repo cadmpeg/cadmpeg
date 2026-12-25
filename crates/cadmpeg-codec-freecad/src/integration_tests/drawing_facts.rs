@@ -23,8 +23,6 @@ const COSMETIC: &[u8] =
 const DISTANCES: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-distances.FCStd");
 
-/// The archive with `from` replaced by `to` in each named property, given as
-/// object and property name.
 #[track_caller]
 fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     rewrite_entry(archive, "Document.xml", |bytes| {
@@ -47,7 +45,6 @@ fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     })
 }
 
-/// Decodes the views fixture with `edits` applied.
 #[track_caller]
 fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
     let result = decode(edited(VIEWS, edits));
@@ -66,7 +63,6 @@ fn definition(result: &DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
 
-/// The option or the setting that states the stored property `property`.
 fn stated(result: &DecodeResult, name: &str, property: &str) -> serde_json::Value {
     let drawing = drawing(result, name);
     let key = format!("fcstd:{property}");
@@ -285,7 +281,6 @@ fn a_view_with_a_value_that_is_not_finite_keeps_the_rest_and_names_the_property(
     }
 }
 
-/// The pictures that the presentation of object `name` shows, with their type.
 fn pictures(result: &DecodeResult, name: &str) -> Vec<(Option<String>, Vec<u8>)> {
     let (_, shown) = crate::test_support::presentation(result.ir(), name);
     let picture = |id: &AssetId| {
@@ -363,7 +358,6 @@ fn each_symbol_of_a_page_has_its_own_picture() {
     }
 }
 
-/// The curves of the cosmetic page's view, as JSON.
 fn cosmetic_curves(result: &DecodeResult) -> Vec<serde_json::Value> {
     definition(result, "View")["curves"]
         .as_array()
@@ -382,9 +376,6 @@ fn assert_point(value: &serde_json::Value, expected: [f64; 2], label: &str) {
     }
 }
 
-/// The lines the view shows at scale 2. The leg of the plate has its middle
-/// line from (-20, 20) to (-20, -15), and the two vertices are at (5, -45) and
-/// (-5, 15).
 #[test]
 fn center_lines_have_their_adjustment_and_y_up() {
     let result = decode(COSMETIC.to_vec());
@@ -394,7 +385,6 @@ fn center_lines_have_their_adjustment_and_y_up() {
         .iter()
         .filter(|curve| curve["source"] == "center_line")
         .collect::<Vec<_>>();
-    // The middle of each line, half its length, and its direction in degrees.
     let leg = -90.0;
     let corners = 60.0_f64.atan2(-10.0).to_degrees();
     let half_corners = 925.0_f64.sqrt();
@@ -476,7 +466,6 @@ fn cosmetic_lines_circles_and_arcs_have_y_up() {
 
 #[test]
 fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
-    // The flipped line through two vertices becomes shorter by its extension.
     let inverted = edited(
         COSMETIC,
         &[(
@@ -496,7 +485,6 @@ fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
     );
 }
 
-/// The definition of annotation `role` of object `name`.
 fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Value {
     let mut annotations = result.ir().model.pmi.iter();
     let annotation = annotations
@@ -505,17 +493,12 @@ fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Valu
     json::to_value(&annotation.definition).expect("definition")
 }
 
-/// A pair of references: the name of its dimensions, the distance, its parts
-/// along the sheet in the upright and the turned view, and the anchors.
 type Pair<'a> = (&'a str, f64, [f64; 2], [f64; 2], &'a [[f64; 2]]);
 
 #[test]
 fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_measures() {
     let result = decode(DISTANCES.to_vec());
     assert_valid_document(result.ir());
-    // The values that FreeCAD computes for the whole distance and for its
-    // parts along the axes of the sheet, upright and turned by 30 degrees,
-    // and the points in the frame of the view.
     let slanted = [[-22.5, -20.0], [-34.956_747, 3.356_401]];
     let foot = [[-15.233_564, 13.875_433], [-2.5, -10.0]];
     let vertices = [[-22.5, -20.0], [-2.5, -10.0]];
@@ -596,8 +579,6 @@ fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_meas
 
 #[test]
 fn a_distance_without_a_value_and_without_points_is_a_loss() {
-    // Without the rotation of its view, a distance along an axis of the sheet
-    // has no value. Between parallel edges it has no points either.
     let turned = [("Turned", "Rotation", "name=\"Rotation\"", "name=\"Unread\"")];
     let result = decode(edited(DISTANCES, &turned));
     let code = FreecadLossCode::DrawingDimensionGeometryNotTransferred

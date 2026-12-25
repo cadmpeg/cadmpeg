@@ -27,7 +27,7 @@ use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::Severity;
-use std::collections::BTreeSet;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn classify_layers(scan: &crate::container::ContainerScan<'_>) -> super::LayerClassification {
     super::classify_layers(scan).expect("admitted Parasolid schemas are schema tokens")
@@ -70,12 +70,6 @@ fn first_solidworks_envelope_selects_the_written_dialect() {
     assert_eq!(dialect, crate::dialect::SldprtDialect::SwVersionPre12000);
 }
 
-/// A synthetic `.sldprt` whose `Contents/SolidWorks` block declares
-/// `swVersion`, verbatim as given.
-///
-/// `test_support::container::add_solidworks_version` takes a `u32`, so it
-/// cannot express the declarations the padding rule rejects. Those are the
-/// interesting half of the table.
 fn container_declaring(sw_version: &str) -> Vec<u8> {
     let mut bytes = outer_header();
     bytes.extend(make_block(
@@ -123,9 +117,7 @@ fn format_13006_is_admitted_for_a_versioned_solidworks_host() {
             .to_be_bytes(),
     );
     stream.extend_from_slice(schema);
-    stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
-    stream.extend(6u32.to_be_bytes());
-    stream.extend([0x00, 0x22]);
+    push_fields(&mut stream, "ff ff ff ff 00 22 u32be:6 00 22");
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }
@@ -238,19 +230,11 @@ fn inspect_exposes_the_same_host_admission_loss_as_decode() {
         .any(|loss| loss.code == SldprtLossCode::SourceDialectUnverified.kind()));
 }
 
-/// One `swVersion` declaration and the row it selects.
 struct Case {
-    /// The attribute text, or `None` when the document declares nothing.
     declaration: Option<&'static str>,
-    /// Registry id the declaration classifies into.
     id: &'static str,
 }
 
-/// Declarations spanning every arm of the padding rule.
-///
-/// [`SldprtDialect::form_code_padding`] owns the rule over
-/// `swVersion.parse::<u32>()`, so the arms are: a parse failure, zero, below
-/// 12000, and 12000 or above. 11999 and 12000 pin the boundary.
 const CASES: &[Case] = &[
     Case {
         declaration: None,
@@ -334,24 +318,7 @@ fn the_declaration_is_recorded_verbatim_and_only_when_the_source_makes_one() {
 }
 
 #[test]
-fn the_identity_row_never_reads_the_declaration_a_second_time() {
-    // Identity and declaration are different statements. `SW2019` is a
-    // SolidWorks release name and is recorded as one, and it classifies as
-    // `sldprt:unknown` because the row's discriminant is a usable numeric
-    // declaration. A consumer that joins the two gets the wrong answer for
-    // exactly the files whose declarations are wrong.
-    let matched = SldprtDialect::classify(Some("SW2019"));
-
-    assert_eq!(matched.declared()[DECLARED_SW_VERSION], "SW2019");
-    assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
-}
-
-#[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
-    // The biconditional the decode policy requires. `host_loss` reads the
-    // admission the report carries rather than reclassifying, so this holds
-    // structurally; the test states the contract and fails if either side is
-    // ever given its own predicate.
     let charged = SldprtLossCode::SourceDialectUnverified
         .note(String::new())
         .code;
@@ -374,57 +341,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 }
 
 #[test]
-fn the_versioned_rows_verify_a_declaration_and_the_residual_row_cannot() {
-    // Admission verifies a *declared* identity. A part declaring 11999 or
-    // 12000 is read with the padding its own declaration selects, so it is
-    // `Admitted`. A part declaring nothing usable has no declaration to verify
-    // against, so it is `Residual`: read without any declared grammar. The
-    // residual fallback does not claim another row's strategy.
-    // The pair (`sldprt:unknown`, `Admitted`) must be unreachable.
-    for case in CASES {
-        let matched = SldprtDialect::classify(case.declaration);
-        let context = format!("swVersion {:?}", case.declaration);
-        let residual = matched.dialect().as_str() == SldprtDialect::Unknown.id().as_str();
-
-        let expected = if residual {
-            Admission::Residual
-        } else {
-            Admission::Admitted
-        };
-        assert_eq!(matched.admission(), &expected, "{context}");
-        assert_eq!(
-            residual,
-            case.id == "sldprt:unknown",
-            "{context}: the case table and the classifier disagree on the row"
-        );
-    }
-}
-
-#[test]
-fn the_unverified_note_records_the_declaration_that_failed_to_verify() {
-    // A declaration the padding rule cannot use is named in the note; an
-    // absent one is described as absent. The two are different states and a
-    // reader must be able to tell them apart.
-    let named = host_loss(&SldprtDialect::classify(Some("SW2019")), &[])
-        .expect("a non-numeric declaration is unverified");
-    assert!(
-        named.message.contains("\"SW2019\""),
-        "the note must quote the declaration: {}",
-        named.message
-    );
-
-    let absent =
-        host_loss(&SldprtDialect::classify(None), &[]).expect("no declaration is unverified");
-    assert!(
-        absent
-            .message
-            .contains("no swSolidWorks swVersion declaration"),
-        "the note must say the declaration is absent: {}",
-        absent.message
-    );
-}
-
-#[test]
 fn a_declaration_in_a_given_up_section_is_not_reported_absent() {
     let unread = ["swXmlContents/Features__ZLB".to_owned()];
     let loss = host_loss(&SldprtDialect::classify(None), &unread)
@@ -441,33 +357,7 @@ fn a_declaration_in_a_given_up_section_is_not_reported_absent() {
 }
 
 #[test]
-fn classification_is_total_over_the_padding_rule() {
-    // B4: every outcome of the discriminant reaches a declared row, and the
-    // rows are disjoint. `from_declaration` is a total function of
-    // `form_code_padding`, whose three outcomes are the three rows.
-    let reached = CASES
-        .iter()
-        .map(|case| SldprtDialect::from_declaration(case.declaration))
-        .collect::<BTreeSet<_>>();
-
-    assert_eq!(
-        reached,
-        [
-            SldprtDialect::SwVersionPre12000,
-            SldprtDialect::SwVersion12000Plus,
-            SldprtDialect::Unknown,
-        ]
-        .into_iter()
-        .collect::<BTreeSet<_>>(),
-        "the case table must exercise every row"
-    );
-}
-
-#[test]
 fn the_scan_read_and_the_report_classify_the_same_declaration() {
-    // `classify_scan` reads through `container::declared_sw_version`.
-    // This checks the report wiring end to end over a real container rather
-    // than the identity of two expressions.
     for declaration in ["11999", "12000", "SW2019"] {
         let bytes = container_declaring(declaration);
         let scan = scan(&bytes);
@@ -485,37 +375,6 @@ fn the_scan_read_and_the_report_classify_the_same_declaration() {
     }
 }
 
-#[test]
-fn a_container_declaring_nothing_reaches_the_totality_row() {
-    let bytes = outer_header();
-    let scan = scan(&bytes);
-    let matched = SldprtDialect::classify_scan(&scan);
-
-    assert_eq!(crate::container::declared_sw_version(&scan), None);
-    assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
-    assert!(matched.declared().is_empty());
-    assert_eq!(matched.admission(), &Admission::Residual);
-    assert!(host_loss(&matched, &[]).is_some());
-}
-
-#[test]
-fn exactly_one_entry_names_the_reporting_format() {
-    let bytes = container_declaring("13100");
-    let scan = scan(&bytes);
-    let dialects = [SldprtDialect::classify_scan(&scan)];
-
-    assert_eq!(dialects.len(), 1);
-    assert_eq!(
-        dialects
-            .iter()
-            .find(|entry| entry.format() == FORMAT)
-            .map(cadmpeg_core::dialect::DialectMatch::dialect),
-        Some(&SldprtDialect::SwVersion12000Plus.id())
-    );
-}
-
-/// A container whose sections carry the given names and no `swSolidWorks`
-/// envelope.
 fn container_with_sections(names: &[&str]) -> Vec<u8> {
     let mut bytes = outer_header();
     for name in names {

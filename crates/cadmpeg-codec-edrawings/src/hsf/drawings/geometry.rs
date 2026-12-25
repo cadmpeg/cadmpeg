@@ -14,6 +14,8 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
@@ -22,37 +24,19 @@ use super::super::shape::MILLIMETRES_PER_METRE;
 use super::super::tree::SegmentTree;
 use super::super::walk::{AxisQuantization, PolyPolyline, Record};
 
-/// Relative tolerance for circumcircle radius agreement across the three points
-/// of a circle or circular arc record.
-const CONIC_RADIUS_TOLERANCE: f64 = 1.0e-7;
-/// Relative tolerance for testing orthogonality of stored ellipse axes.
 const ORTHO_TOLERANCE: f64 = 1.0e-6;
-/// Tolerance for testing axis alignment of a clip polygon edge (metres).
 const RECT_TOLERANCE: f64 = 1.0e-6;
-/// Minimum length squared of a non-degenerate segment vector (mm^2).
 const MIN_LENGTH_SQ: f64 = 1.0e-24;
-/// Minimum positive angle difference (radians) for an arc or ellipse range.
 const MIN_SPAN_RAD: f64 = 1.0e-12;
-/// Relative tolerance comparing two 2D points for equality.
 const POINT_EQ_TOL: f64 = 1.0e-12;
-/// Relative tolerance for testing collinearity of three circle/arc points.
-const COLLINEAR_TOLERANCE: f64 = 1.0e-12;
-/// Operation name for retained drawing curve allocations.
 pub(super) const RETAIN_DRAWING: &str = "edrawings_drawing";
-/// Retained bytes charged per 2D curve point (`FiniteVector<2>`).
 const CURVE_POINT_BYTES: u64 = 16;
-/// Retained bytes charged per drawing curve record.
 pub(super) const CURVE_BYTES: u64 = 64;
-/// Retained bytes charged per NURBS knot value (`f64`).
 const KNOT_BYTES: u64 = 8;
-/// Retained bytes charged per NURBS control point (`WeightedPole2`).
 const POLE_BYTES: u64 = 24;
-/// Maximum points allowed in one poly-polyline batch.
 // resource-cap: MAX_POLY_POLYLINE_POINTS = 2
 const MAX_POLY_POLYLINE_POINTS: u64 = 1 << 24;
 
-/// Row-vector 2D affine `[a, b, c, d, tx, ty]` in metres:
-/// `x' = x * a + y * c + tx`, `y' = x * b + y * d + ty`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Affine2D {
     pub(super) m: [f64; 6],
@@ -71,14 +55,12 @@ impl Affine2D {
         }
     }
 
-    /// Extracts the XY row-vector affine from a 12-float HSF modelling matrix.
     pub(super) fn from_hsf(matrix: &[f32; 12]) -> Option<Self> {
         let m = matrix.map(f64::from);
         let out = [m[0], m[1], m[3], m[4], m[9], m[10]];
         out.iter().all(|v| v.is_finite()).then_some(Self { m: out })
     }
 
-    /// Returns `self` followed by `outer` (`p * self * outer`).
     pub(super) fn then(self, outer: Self) -> Self {
         let [a0, b0, c0, d0, tx0, ty0] = self.m;
         let [a1, b1, c1, d1, tx1, ty1] = outer.m;
@@ -94,7 +76,6 @@ impl Affine2D {
         }
     }
 
-    /// Transforms a 2D point in metres to millimetres.
     pub(super) fn point_mm(self, px_in: f64, py_in: f64) -> Option<[f64; 2]> {
         let [xx, xy, yx, yy, tx, ty] = self.m;
         let px = (px_in * xx + py_in * yx + tx) * MILLIMETRES_PER_METRE;
@@ -102,7 +83,6 @@ impl Affine2D {
         (px.is_finite() && py.is_finite()).then_some([px, py])
     }
 
-    /// Transforms a 2D displacement vector in metres to millimetres.
     pub(super) fn vector_mm(self, dx_in: f64, dy_in: f64) -> Option<[f64; 2]> {
         let [xx, xy, yx, yy, _, _] = self.m;
         let vx = (dx_in * xx + dy_in * yx) * MILLIMETRES_PER_METRE;
@@ -110,7 +90,6 @@ impl Affine2D {
         (vx.is_finite() && vy.is_finite()).then_some([vx, vy])
     }
 
-    /// Returns a copy with translation cleared (`tx = 0, ty = 0`).
     pub(super) const fn linear_only(self) -> Self {
         let [a, b, c, d, _, _] = self.m;
         Self {
@@ -118,15 +97,12 @@ impl Affine2D {
         }
     }
 
-    /// Returns the translation component in millimetres when finite.
     pub(super) fn translation_mm(self) -> Option<[f64; 2]> {
         let px = self.m[4] * MILLIMETRES_PER_METRE;
         let py = self.m[5] * MILLIMETRES_PER_METRE;
         (px.is_finite() && py.is_finite()).then_some([px, py])
     }
 
-    /// Returns `(scale, rotation_rad, position_mm)` if the linear part is a
-    /// positive uniform similarity.
     pub(super) fn decompose_view(self) -> Option<(f64, Option<f64>, [f64; 2])> {
         let [a, b, c, d, _, _] = self.m;
         if a * d - b * c <= 0.0 || !self.is_uniform_similarity() {
@@ -142,8 +118,6 @@ impl Affine2D {
         Some((scale, rotation, pos))
     }
 
-    /// Returns true if the linear part is a uniform similarity (equal row
-    /// lengths and orthogonal axes, permitting reflections).
     pub(super) fn is_uniform_similarity(self) -> bool {
         let [a, b, c, d, _, _] = self.m;
         let sx = f64::hypot(a, b);
@@ -156,7 +130,6 @@ impl Affine2D {
     }
 }
 
-/// Decoded clip region classification in sheet millimetres.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DecodedClip {
     pub(super) center_mm: [f64; 2],
@@ -164,7 +137,6 @@ pub(super) struct DecodedClip {
     pub(super) approximated: bool,
 }
 
-/// Reads an array of `f32` XYZ triples from `bytes` as `[f64; 2]` XY pairs in metres.
 pub(super) fn read_xy_f32(bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
     if !bytes.len().is_multiple_of(12) {
         return None;
@@ -208,7 +180,6 @@ pub(super) fn decode_clip(
         };
         pts.push(p);
     }
-    // Drop repeated closing vertex for classification.
     let open = if pts.len() >= 2 && points_close(pts[0], pts[pts.len() - 1]) {
         &pts[..pts.len() - 1]
     } else {
@@ -244,7 +215,6 @@ pub(super) fn decode_clip(
     }))
 }
 
-/// Checks if two 2D millimetre points coincide within floating tolerance.
 pub(super) fn points_close(a: [f64; 2], b: [f64; 2]) -> bool {
     let scale = a[0]
         .abs()
@@ -255,7 +225,6 @@ pub(super) fn points_close(a: [f64; 2], b: [f64; 2]) -> bool {
     f64::hypot(a[0] - b[0], a[1] - b[1]) <= POINT_EQ_TOL * scale
 }
 
-/// Builds a [`DrawingCurve`] from geometry and optional style classification.
 pub(super) fn make_curve(
     geometry: DrawingCurveGeometry,
     visibility: Option<CurveVisibility>,
@@ -269,7 +238,6 @@ pub(super) fn make_curve(
     }
 }
 
-/// Converts a 2-point line (`l`) record payload.
 pub(super) fn decode_line(bytes: &[u8], transform: Affine2D) -> Option<DrawingCurveGeometry> {
     let pts = read_xy_f32(bytes)?;
     if pts.len() != 2 {
@@ -280,7 +248,6 @@ pub(super) fn decode_line(bytes: &[u8], transform: Affine2D) -> Option<DrawingCu
     line_geometry(start, end)
 }
 
-/// Converts a polyline (`L`) or polygon (`G`) into a `Line` or `Polyline`.
 pub(super) fn decode_poly_record(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
@@ -335,7 +302,6 @@ pub(super) fn decode_poly_polyline(
     decode_poly_polyline_batch(ctx, &batch, transform)
 }
 
-/// Unpacks one quantized coordinate sample matching HSF 32-bit LE MSB-first packing.
 fn unpack_sample(bytes: &[u8], i: u64, width: u8, bits: u8, bounds: [f32; 2]) -> Option<f32> {
     let code = read_quantized_code(bytes, i, bits, width)?;
     let [lo, hi] = bounds;
@@ -513,8 +479,8 @@ pub(super) fn decode_poly_polyline_batch(
     Ok(Some(geometries))
 }
 
-/// Decodes a `Circle` (`C`) or `CircularArc` (`c`) record via exact 2D `f64`
-/// circumcircle computation through the three stored boundary points.
+/// Decodes a `Circle` (`C`) or `CircularArc` (`c`) record as the circle through
+/// the three stored boundary points.
 pub(super) fn decode_circle_or_arc(
     points: &[u8],
     is_arc: bool,
@@ -527,8 +493,9 @@ pub(super) fn decode_circle_or_arc(
     let p0 = transform.point_mm(raw[0][0], raw[0][1])?;
     let p1 = transform.point_mm(raw[1][0], raw[1][1])?;
     let p2 = transform.point_mm(raw[2][0], raw[2][1])?;
-    let (center, radius) = circumcircle_2d(p0, p1, p2)?;
-    let center_v = FiniteVector::new(center)?;
+    let [a, b, c] = [p0, p1, p2].map(Point2::from);
+    let (center, radius) = circle::through(a, b, c)?;
+    let center_v = FiniteVector::new(<[f64; 2]>::from(center.get()))?;
     let rad = PositiveLength::new(radius)?;
     if !is_arc {
         return Some(DrawingCurveGeometry::Circle {
@@ -546,38 +513,6 @@ pub(super) fn decode_circle_or_arc(
     geom.is_valid().then_some(geom)
 }
 
-/// Computes the exact 2D circumcircle of three non-collinear points.
-fn circumcircle_2d(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> Option<([f64; 2], f64)> {
-    let ax = p1[0] - p0[0];
-    let ay = p1[1] - p0[1];
-    let bx = p2[0] - p0[0];
-    let by = p2[1] - p0[1];
-    let d = 2.0 * (ax * by - ay * bx);
-    let scale = f64::hypot(ax, ay) * f64::hypot(bx, by);
-    if !d.is_finite() || scale <= 0.0 || d.abs() <= scale * COLLINEAR_TOLERANCE {
-        return None;
-    }
-    let a2 = ax * ax + ay * ay;
-    let b2 = bx * bx + by * by;
-    let cx = p0[0] + (by * a2 - ay * b2) / d;
-    let cy = p0[1] + (ax * b2 - bx * a2) / d;
-    let r0 = f64::hypot(p0[0] - cx, p0[1] - cy);
-    let r1 = f64::hypot(p1[0] - cx, p1[1] - cy);
-    let r2 = f64::hypot(p2[0] - cx, p2[1] - cy);
-    let radius = (r0 + r1 + r2) / 3.0;
-    if !radius.is_finite() || radius <= 0.0 {
-        return None;
-    }
-    let max_err = (r0 - radius)
-        .abs()
-        .max((r1 - radius).abs())
-        .max((r2 - radius).abs());
-    (max_err <= radius * CONIC_RADIUS_TOLERANCE).then_some(([cx, cy], radius))
-}
-
-/// Decodes an `Ellipse` (`E`) or `EllipticalArc` (`e`) record using orthogonal
-/// axes stored as `[center, axis1_point, axis2_point]` and optional `[0..1]`
-/// parametric limits.
 pub(super) fn decode_ellipse(
     points: &[u8],
     limits: Option<&[u8]>,
@@ -639,7 +574,6 @@ pub(super) fn decode_ellipse(
     geom.is_valid().then_some(geom)
 }
 
-/// Decodes a `NurbsCurve` (`N`) record into a 2D [`DrawingCurveGeometry::Nurbs`].
 pub(super) fn decode_nurbs_curve(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
@@ -743,7 +677,7 @@ pub(super) fn decode_nurbs_curve(
         let Some([px, py]) = transform.point_mm(x, y) else {
             return Ok(None);
         };
-        let Some(pt) = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: px, v: py }) else {
+        let Some(pt) = FinitePoint2::new(Point2 { u: px, v: py }) else {
             return Ok(None);
         };
         pts_mm.push(pt);
@@ -789,8 +723,6 @@ pub(super) fn decode_nurbs_curve(
     Ok(geom.is_valid().then_some(geom))
 }
 
-/// Converts a sequence of 2D millimetre points into `Line` (2 distinct points)
-/// or `Polyline` (3+ points), optionally closing the loop for polygons.
 fn polyline_geometry(mut pts: Vec<[f64; 2]>, closed: bool) -> Option<DrawingCurveGeometry> {
     if pts.len() < 2 {
         return None;
@@ -821,7 +753,6 @@ fn line_geometry(start: [f64; 2], end: [f64; 2]) -> Option<DrawingCurveGeometry>
     })
 }
 
-/// Converts an angle in radians to a CADIR [`Angle`] if nonzero.
 pub(super) fn nonzero_angle(rad: f64) -> Option<Angle> {
     (rad.is_finite() && rad.abs() > MIN_SPAN_RAD)
         .then(|| Angle::new(rad))

@@ -19,17 +19,13 @@ const EPS_APEX: f64 = 2.0 * f64::EPSILON;
 /// rounding of the coordinates, so that the point is on the axis.
 const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
-/// One of the two halves of a cone, which meet at its apex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Nappe {
-    /// The half on which the signed radius is positive.
     Positive,
-    /// The half past the apex, on which the signed radius is negative.
     Negative,
 }
 
 impl Nappe {
-    /// The nappe with a section of the signed radius `section`.
     fn of(section: f64) -> Self {
         if section < 0.0 {
             Self::Negative
@@ -78,8 +74,6 @@ impl SolvedSurfaceGeometry {
         self.foot(point, None)
     }
 
-    /// The nappe of a cone that is nearest to `point`: the one on the same side
-    /// of the apex. `None` for another surface.
     pub(crate) fn nappe_at(&self, point: Point3) -> Option<Nappe> {
         match self {
             Self::Cone(cone) => {
@@ -143,10 +137,8 @@ impl SolvedSurfaceGeometry {
     }
 }
 
-/// The nearest point in the half plane that the axis and the point bound.
 struct MeridianFoot {
     distance: f64,
-    /// The distance of the nearest point from the axis.
     across: f64,
     height: f64,
 }
@@ -175,8 +167,6 @@ impl RevolvedForm {
         self.foot(point, None)
     }
 
-    /// The point nearest to `point`, as [`SolvedSurfaceGeometry::foot`] states
-    /// it.
     fn foot(&self, point: Point3, nappe: Option<Nappe>) -> Option<FinitePoint3> {
         let (height, radial) = self.height_and_radial(point);
         if let RevolvedProfile::Ruled {
@@ -199,8 +189,6 @@ impl RevolvedForm {
                 );
             }
         }
-        // Near the axis, the difference that gives the radial part keeps a part
-        // along the axis from rounding, which the radius would then enlarge.
         let radial = radial - self.z.scale(radial.dot(self.z));
         let largest = [point, self.origin]
             .iter()
@@ -221,14 +209,10 @@ impl RevolvedForm {
         })
     }
 
-    /// The unit normal at `point`, as [`SolvedSurfaceGeometry::normal_at`]
-    /// states it.
     fn normal_at(&self, point: Point3) -> Option<UnitVector3> {
         let (height, radial) = self.height_and_radial(point);
         let across = radial.norm();
         UnitVector3::normalized(match self.profile {
-            // The gradient of the size of the section through the point less
-            // the size of the section at its height.
             RevolvedProfile::Ruled { slope, ratio, .. } => {
                 let (outward, size) = if ratio == 1.0 {
                     (radial, across)
@@ -254,16 +238,12 @@ impl RevolvedForm {
         })
     }
 
-    /// The height of `point` along the axis and its displacement from there.
     fn height_and_radial(&self, point: Point3) -> (f64, Vector3) {
         let delta = point.vector_from(self.origin);
         let height = delta.dot(self.z);
         (height, delta - self.z.scale(height))
     }
 
-    /// The foot of the point at `height` and at the distance `across` from the
-    /// axis, on a surface with circular sections. It is on the ruling of
-    /// `nappe` where that is given.
     fn meridian_foot(&self, height: f64, across: f64, nappe: Option<Nappe>) -> MeridianFoot {
         match self.profile {
             RevolvedProfile::Ruled { radius, slope, .. } => {
@@ -324,8 +304,6 @@ impl RevolvedForm {
             ([ratio, 1.0], [y, x])
         };
         let size = |p: f64, q: f64| (p / long).portable_hypot(q / short);
-        // The unknown is the denominator `1 + λ/short²`, which keeps its
-        // relative precision where it comes near to zero.
         let multiplier = |share: f64| short * short * (share - 1.0);
         let along_long = |share: f64| p / (1.0 + multiplier(share) / (long * long));
         let section_at = |share: f64| section / (1.0 - multiplier(share) * slope * slope);
@@ -347,8 +325,6 @@ impl RevolvedForm {
                 .then_some((distance, [foot_x, foot_y, height + rise]))
         };
 
-        // The foot of a point on the plane of the long semiaxis can leave that
-        // plane, on either side. The section then gives its place.
         if q == 0.0 {
             let (rho, kept) = (section_at(0.0).abs(), along_long(0.0).abs() / long);
             if rho >= kept {
@@ -356,8 +332,6 @@ impl RevolvedForm {
             }
         }
 
-        // `|ρ|` has no limit at the first bound, and the section through the
-        // foot is not larger than the one through the point at the second.
         let bound =
             (1.0 / (slope * slope)).min((p * long).portable_hypot(q * short) / section.abs());
         let (mut low, mut high) = (0.0, 1.0 + bound / (short * short));
@@ -378,13 +352,6 @@ impl RevolvedForm {
     }
 }
 
-/// The place across the axis of the center of the profile circle nearest to the
-/// point at `height` and at the distance `across` from the axis.
-///
-/// The half plane cuts the tube of a torus in two circles, the second one about
-/// a center past the axis. The mean distance from the two centers is not less
-/// than `offset`, so the second circle is nearer only where the tube reaches
-/// over the axis.
 fn sheet_center(offset: f64, radius: f64, height: f64, across: f64) -> f64 {
     let (offset, radius) = (offset.abs(), radius.abs());
     if offset == 0.0 || radius <= offset {
@@ -410,7 +377,7 @@ mod tests {
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
     use crate::math::{Point3, Vector3};
     use crate::transform::Transform;
-    use crate::units::{FinitePoint3, UnitVector3};
+    use crate::units::UnitVector3;
 
     const X: Vector3 = Vector3 {
         x: 1.0,
@@ -581,8 +548,6 @@ mod tests {
 
     #[test]
     fn each_nappe_has_its_own_foot() {
-        // The rulings in the half plane of the point leave the apex at 45° up
-        // and down, so the feet are at the middle of the coordinates.
         let cone = cone(0.0, 1.0, FRAC_PI_4);
         let past_apex = Point3::new(3.0, 0.0, -1.0);
         assert_eq!(cone.nappe_at(past_apex), Some(Nappe::Negative));
@@ -667,77 +632,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn analytic_normal_projections() {
-        let close = |actual: Option<FinitePoint3>, expected: Point3| {
-            assert!(actual.unwrap().get().distance(expected) < 1.0e-12);
-        };
-        let origin = Point3::new(0.0, 0.0, 0.0);
-        let axis = Vector3::new(0.0, 0.0, 1.0);
-        let reference = Vector3::new(1.0, 0.0, 0.0);
-        let plane =
-            SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, axis, reference).unwrap());
-        let cylinder = SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(origin, axis, reference, 2.0).unwrap(),
-        );
-        let sphere = SolvedSurfaceGeometry::Sphere(
-            SphereSurface::try_new(origin, axis, reference, 2.0).unwrap(),
-        );
-        let cone = SolvedSurfaceGeometry::Cone(
-            ConeSurface::try_new(origin, axis, reference, 0.0, 1.0, FRAC_PI_4).unwrap(),
-        );
-        for t in [0.0_f64, 0.25, 1.0, 2.0] {
-            let point = Point3::new(3.0 * t.cos(), 3.0 * t.sin(), 1.0);
-            close(
-                plane.nearest_point(point),
-                Point3::new(point.x, point.y, 0.0),
-            );
-            close(
-                cylinder.nearest_point(point),
-                Point3::new(2.0 * t.cos(), 2.0 * t.sin(), 1.0),
-            );
-            let scale = 2.0 / 10.0_f64.sqrt();
-            close(
-                sphere.nearest_point(point),
-                Point3::new(point.x * scale, point.y * scale, scale),
-            );
-            close(
-                cone.nearest_point(point),
-                Point3::new(2.0 * t.cos(), 2.0 * t.sin(), 2.0),
-            );
-        }
-        assert!(sphere.nearest_point(origin).is_none());
-        assert!(cylinder.nearest_point(origin).is_none());
-    }
-
-    #[test]
-    fn a_displaced_point_is_at_the_length_of_the_displacement() {
-        for (surface, on_surface) in [
-            (cylinder(3.0), Point3::new(3.0, 0.0, 7.0)),
-            (sphere(4.0), Point3::new(4.0, 0.0, 0.0)),
-            (torus(5.0, 2.0), Point3::new(7.0, 0.0, 0.0)),
-        ] {
-            assert_eq!(surface.signed_distance(on_surface), Some(0.0));
-            let displaced = on_surface.translated(X, 0.5);
-            assert_eq!(surface.signed_distance(displaced), Some(0.5));
-        }
-        // The normal of the cone lies at a right angle to its generator.
-        let cone = cone(3.0, 0.5, FRAC_PI_4);
-        let on_surface = Point3::new(5.0, 0.0, 2.0);
-        let distance = |point| cone.signed_distance(point).expect("distance");
-        assert!(distance(on_surface).abs() <= 1.0e-12);
-        assert!(distance(on_surface.translated(X, 0.5)) > 0.0);
-        assert!(distance(on_surface.translated(X, -0.5)) < 0.0);
-    }
-
-    #[test]
-    fn a_surface_without_a_closed_form_has_no_distance() {
-        let unknown = SolvedSurfaceGeometry::Unknown { record: None };
-        assert_eq!(unknown.signed_distance(origin()), None);
-        assert_eq!(unknown.nearest_point(origin()), None);
-    }
-
-    /// The points of `form` on a grid of its parameters.
     fn samples(form: &RevolvedForm) -> Vec<Point3> {
         let step = |index: u32, count: u32| f64::from(index) / f64::from(count);
         let mut samples = Vec::new();

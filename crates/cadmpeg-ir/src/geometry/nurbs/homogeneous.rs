@@ -19,8 +19,6 @@ use cadmpeg_core::decode::index_from_u32;
 /// The slack of a range end that misses a knot by the rounding of its source.
 pub const RANGE_ROUNDING: f64 = 1e-12;
 
-/// The gap, relative to the size of the end point, within which a periodic
-/// spline is closed.
 const SEAM_GAP: f64 = 1e-9;
 
 /// Why a spline has no part over a range.
@@ -79,10 +77,6 @@ pub struct HomogeneousSpline {
     periodic: bool,
 }
 
-/// The rows `[x w, y w, z w, w]` of weighted points.
-///
-/// Where a product overflows or disappears, all weights are divided by one
-/// power of two, which keeps their digits and brings the largest below one.
 fn homogeneous_poles(poles: impl Iterator<Item = (Point3, f64)> + Clone) -> Vec<[f64; 4]> {
     let row =
         |point: Point3, weight: f64| [point.x * weight, point.y * weight, point.z * weight, weight];
@@ -111,12 +105,10 @@ fn homogeneous_poles(poles: impl Iterator<Item = (Point3, f64)> + Clone) -> Vec<
     }
 }
 
-/// The point of a homogeneous pole.
 fn point_of(pole: &[f64; 4]) -> Point3 {
     Point3::new(pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3])
 }
 
-/// Raises a Bezier polygon from `degree` to `target` in place.
 fn raise(poles: &mut Vec<[f64; 4]>, degree: u32, target: u32) {
     for current in degree..target {
         let last = poles.last().copied();
@@ -160,7 +152,6 @@ impl From<&NurbsCurve> for HomogeneousSpline {
 }
 
 impl From<&PcurveNurbs> for HomogeneousSpline {
-    /// The spline of a pcurve in the plane `z = 0`.
     fn from(pcurve: &PcurveNurbs) -> Self {
         let lift = |point: Point2| Point3::new(point.u, point.v, 0.0);
         let (poles, rational) = match pcurve.pole_rows() {
@@ -353,7 +344,6 @@ impl HomogeneousSpline {
         Ok(part)
     }
 
-    /// The knot of the domain within `slack` of `value`, else `value`.
     fn nearest(&self, value: f64, slack: f64) -> f64 {
         let active = &self.knots[index_from_u32(self.degree)..=self.poles.len()];
         let above = active.partition_point(|knot| *knot < value);
@@ -365,13 +355,9 @@ impl HomogeneousSpline {
             .unwrap_or(value)
     }
 
-    /// The clamped part over `[lo, hi]`, a range that increases inside the
-    /// domain, or `None` where a knot insertion has no finite value.
     fn cut(&self, [lo, hi]: [f64; 2]) -> Option<Self> {
         let degree = index_from_u32(self.degree);
         let last = self.poles.len() - 1;
-        // Only the spans that the range meets take part in the insertion. At a
-        // full knot they are the ones inside the range.
         let from = (self.knots.partition_point(|knot| *knot <= lo) - 1).clamp(degree, last);
         let to = (self.knots.partition_point(|knot| *knot < hi) - 1).clamp(degree, last);
         let mut part = BezierWorkingSpline {
@@ -470,7 +456,6 @@ impl HomogeneousSpline {
             return None;
         }
         let degree = index_from_u32(self.degree);
-        // A spline of degree zero has no pole at its ends to share.
         let shared = usize::from(degree > 0);
         self.knots.truncate(self.knots.len() - shared);
         self.knots.extend_from_slice(&next.knots[degree + 1..]);
@@ -480,7 +465,6 @@ impl HomogeneousSpline {
         Some(())
     }
 
-    /// [`Self::append`] across the seam of a periodic spline.
     fn append_closed(&mut self, next: Self) -> Option<Result<(), RestrictionError>> {
         let [last, first] = [self.poles.last()?, next.poles.first()?].map(point_of);
         let gap = last.distance(first);
@@ -556,7 +540,6 @@ impl HomogeneousSpline {
     }
 }
 
-/// Whether `range` is the whole of a spline that is clamped at both ends.
 fn is_clamped_over(degree: u32, knots: &[f64], [first, last]: [f64; 2]) -> bool {
     let repeats = index_from_u32(degree) + 1;
     knots.iter().take(repeats).all(|knot| *knot == first)
@@ -621,8 +604,6 @@ impl NurbsSurface {
                 Some((self.pole(u, v)?.get(), weight))
             })
         }));
-        // Each cut takes the lines of one parameter and gives them back as the
-        // columns of the next grid, so two passes keep the order of the grid.
         let mut cut = |width: usize,
                        degree: u32,
                        knots: &KnotVector,

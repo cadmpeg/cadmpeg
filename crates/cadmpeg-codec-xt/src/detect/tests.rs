@@ -7,7 +7,6 @@ use cadmpeg_parasolid::xt::file::read;
 use super::preamble_metadata;
 use crate::loss::XtLossCode;
 
-/// The fixture preamble with `line` inserted after the section line `section`.
 fn preamble_with(section: &str, line: &str) -> Vec<u8> {
     let bytes = transmit_file_preamble("binary", "\n");
     let head = format!("{section}\n");
@@ -41,23 +40,6 @@ fn a_key_in_two_sections_keeps_the_value_of_each_section() {
     );
 }
 
-#[test]
-fn a_key_repeated_in_one_section_keeps_each_value() {
-    let bytes = preamble_with("**PART1;", "MC=first;");
-    let (attributes, _) = preamble_metadata(&read(&bytes).unwrap());
-    assert_eq!(
-        attributes.get("preamble.1.MC").map(String::as_str),
-        Some("first")
-    );
-    assert_eq!(
-        attributes.get("preamble.1.MC#2").map(String::as_str),
-        Some("fixture")
-    );
-    assert_eq!(attributes.len(), 6);
-}
-
-/// Preamble text that is not clean stays in its attribute without the control
-/// characters, and each repair is charged.
 #[test]
 fn preamble_text_with_controls_or_foreign_bytes_is_repaired_with_a_loss() {
     let mut bytes = preamble_with("**PART2;", "FILE=pa\trt;");

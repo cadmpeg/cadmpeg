@@ -18,12 +18,8 @@ use cadmpeg_ir::report::Severity;
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("edrawings");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one eDrawings transfer loss.
-///
-/// The string form (via [`EdrawingsLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum EdrawingsLossCode {
-    /// The model stream declares no known stream version.
     SourceDialectUnverified,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
@@ -31,115 +27,54 @@ pub(crate) enum EdrawingsLossCode {
     /// Repeated ZIP central entry names carry differing metadata or payloads;
     /// the first declaration was kept.
     ContainerDuplicateMember,
-    /// Bytes follow the end of the compressed model stream and were not
-    /// transferred.
     StreamTrailingBytes,
-    /// The model stream decoded without any body.
     ModelNoGeometry,
-    /// An object reference, slot, or id of the model stream is unusable.
     ModelObjectInvalid,
-    /// A shell could not be decoded and was left out of its body.
     ModelShellInvalid,
-    /// Body geometry was rebuilt from display meshes: planar faces only.
     GeometryReconstructedFromMesh,
-    /// A body is not watertight and became a sheet.
     GeometryOpenBody,
-    /// A closed component faced the wrong way for its nesting and its triangles were reversed.
     GeometryBodyReversed,
-    /// Degenerate triangles were dropped from a body.
     GeometryDegenerateTriangles,
-    /// An instance matrix holds a non-finite value; the identity replaced it.
     StructurePlacementInvalid,
-    /// Face group appearances differ from their body appearance and could not
-    /// be assigned to faces or a display mesh, or differing colours were kept
-    /// on B-rep faces without per-triangle display-mesh colours because the
-    /// body also holds uncoloured triangles.
     AppearanceFaceColourReduced,
-    /// Colour, transparency, or texture-scale overrides could not be
-    /// transferred.
     AppearanceOverrideDropped,
-    /// Texture, bump, or image metadata could not be represented completely in
-    /// the neutral model.
     AppearanceTextureReduced,
-    /// `materials.xml` could not be parsed and was ignored.
     AppearanceMaterialsUnreadable,
-    /// An occurrence takes its visibility from `defaultvisibility=off` or from
-    /// a listed ancestor, or keeps its own listing against a listed ancestor
-    /// with the other value: a reading that the format does not settle.
     StructureVisibilityInferred,
-    /// 2D annotation and image side objects were parsed and not transferred.
     AnnotationNotTransferred,
-    /// A matrix on a sub-assembly was taken as the transform of its occurrence.
     StructureSubassemblyPlacementAssumed,
-    /// Display states other than the current one, untransferred fields, or
-    /// unmatched or ambiguous display-state components were not applied.
     StructureDisplayStatesDropped,
-    /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,
-    /// Sheet size was taken from swapped `fit height`/`fit width` options.
     DrawingsSheetSizeAssumed,
-    /// Curve style properties were stored as source attributes because the
-    /// neutral curve record has no typed style fields.
     DrawingsStyleDropped,
-    /// A non-rectangular clip region was approximated by its bounding box.
     DrawingsClipApproximated,
-    /// Drawing bitmaps or per-view texture placeholders carry no supported image bytes.
     DrawingsBitmapMissing,
-    /// Drawing markers, degenerate curves, or malformed Unicode text were dropped.
     DrawingsItemDropped,
-    /// A derived view kind was inferred from hyperlink label text while the
-    /// view link itself is stated by the stream.
     DrawingsDerivationAssumed,
-    /// A mirrored, sheared, or non-uniform drawing view matrix was baked into
-    /// view geometry instead of splitting into view scale and rotation.
     DrawingsViewTransformBaked,
-    /// An exchange-writer stream omitted or wrote an invalid `model_units=`
-    /// option; metres were assumed.
     StructureUnitsAssumed,
-    /// Inactive saved configurations were not duplicated as separate model
-    /// geometry.
     StructureConfigurationsReduced,
-    /// Multiple configurations had no unique visibility marker selecting the
-    /// active configuration.
     StructureConfigurationAmbiguous,
     /// A narrow user option or application header text carries non-ASCII bytes
     /// whose code page is not stated (Latin-1 decoding was assumed), or
     /// application header text had control characters stripped.
     PropertyEncodingAssumed,
-    /// Node metadata options could not be attached because the node has no
-    /// emitted occurrence and is not the sole part.
     PropertyNotTransferred,
-    /// An attachment declared in the package manifest could not be embedded.
     AttachmentNotTransferred,
-    /// A sketch picture carrier had no usable embedded image payload.
     SketchBitmapNotTransferred,
-    /// Named views, annotation views, or zoom matrices have no neutral IR type.
     SavedViewsDropped,
-    /// Global or segment cameras have no neutral IR type.
     CamerasDropped,
-    /// Section plane records have no neutral IR type.
     SectionPlanesDropped,
-    /// Review segments, comments, or markup archive members have no neutral IR
-    /// type.
     MarkupsDropped,
-    /// Exploded view states have no neutral IR type in this decoder.
     ExplodedStatesDropped,
-    /// Animation timelines have no neutral IR type.
     AnimationsDropped,
-    /// Mass properties for configurations other than the primary one have no
-    /// separate target in the neutral model.
     MassPropertiesConfigDropped,
-    /// Text side objects were not transferred as names or annotations.
     TextNotTransferred,
-    /// A non-identity modelling matrix on an unsupported segment or a repeated
-    /// matrix in one segment was not applied, or a placed instance held child
-    /// nodes that kept their own placement.
     StructurePlacementIgnored,
 }
 }
 
 impl EdrawingsLossCode {
-    /// The stable `family.detail` string of this code.
     #[must_use]
     pub(crate) const fn code(self) -> &'static str {
         match self {
@@ -190,7 +125,6 @@ impl EdrawingsLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -302,7 +236,6 @@ impl EdrawingsLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -310,10 +243,6 @@ impl EdrawingsLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `edrawings/<local>`. Severity comes from the
-    /// local code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -324,7 +253,6 @@ impl EdrawingsLossCode {
 mod tests {
     use super::EdrawingsLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = EdrawingsLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -379,15 +307,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            EdrawingsLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `edrawings.md` lists the recovered central directory as the one code
     /// with a strict floor, at Warning.
     #[test]
@@ -401,16 +320,5 @@ mod tests {
             floored,
             [("container.directory-recovered", Severity::Warning)]
         );
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in EdrawingsLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
     }
 }

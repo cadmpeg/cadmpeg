@@ -22,10 +22,8 @@ use crate::solve::closed_walk::link_directions;
 use crate::wire;
 
 const EPS_PARAMETER_ENDPOINT: f64 = 1.0e-9;
-/// Class of a line in model space: origin, direction, scale, and two limits.
 const SPACE_LINE_CLASS: u8 = 0x64;
 const SPACE_LINE_BYTES: usize = 73;
-/// The supports that one facet reference can pass.
 // resource-cap: MAX_NESTED_SUPPORTS = 2
 const MAX_NESTED_SUPPORTS: usize = 64;
 
@@ -34,7 +32,6 @@ const MAX_NESTED_SUPPORTS: usize = 64;
 /// which returns `None` when that closure does not parse ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct E5Topology {
-    /// The result bodies.
     pub(super) bodies: Vec<E5Body>,
     /// Class-`0x00` advanced-face records, each resolved to its surface and
     /// loops.
@@ -42,11 +39,7 @@ pub(crate) struct E5Topology {
     /// Class-`0xff` trimmed edge-use records, keyed by their `record_id`.
     /// Only edges reachable from a resolved face's loops are retained.
     pub(super) edges: BTreeMap<u32, E5Edge>,
-    /// Pcurve records ([`is_pcurve_class`]) reached from the result body,
-    /// keyed by `record_id`.
     pub(super) pcurves: BTreeMap<u32, E5Pcurve>,
-    /// Class-`0x0e` parameter-bound records reached from the result body,
-    /// keyed by `record_id`.
     pub(super) bounds: BTreeMap<u32, E5Bounds>,
     /// Class-`0xc0`, `0xbf`, and `0xc1` curve-support records reached from the
     /// result body, keyed by `record_id`.
@@ -57,8 +50,6 @@ pub(crate) struct E5Topology {
 }
 
 impl E5Topology {
-    /// State each face of `faces` without its carrier. The face keeps its loops
-    /// and takes its curves and vertices from its neighbours.
     pub(super) fn detach_carriers(&mut self, faces: &HashSet<u32>) {
         for face in &mut self.faces {
             if !faces.contains(&face.record_id) {
@@ -76,7 +67,6 @@ impl E5Topology {
         }
     }
 
-    /// Remove `faces`, and the bodies and records that no other face reaches.
     pub(super) fn remove_faces(&mut self, faces: &HashSet<u32>) {
         self.faces.retain(|face| !faces.contains(&face.record_id));
         for body in &mut self.bodies {
@@ -116,7 +106,6 @@ impl E5Topology {
         self.curve_supports.retain(|id, _| reached.contains(id));
     }
 
-    /// The p-curves that do not lie on a face without a carrier.
     fn carried_pcurves(&self) -> impl Iterator<Item = &E5Pcurve> {
         let detached: HashSet<u32> = self
             .faces
@@ -129,7 +118,6 @@ impl E5Topology {
             .filter(move |pcurve| !detached.contains(&pcurve.surface_record_id()))
     }
 
-    /// The end vertices of the loop edges of `face`.
     pub(super) fn face_vertices(&self, face: &E5Face) -> HashSet<u32> {
         face.loops
             .iter()
@@ -139,9 +127,6 @@ impl E5Topology {
             .collect()
     }
 
-    /// Resolve one edge's start/end parameter records for a referenced
-    /// representation. Each bound must contain that representation exactly
-    /// once.
     pub(super) fn edge_representation_parameters(
         &self,
         edge_ref: u32,
@@ -153,8 +138,6 @@ impl E5Topology {
         ])
     }
 
-    /// Resolve one edge end for a referenced representation. A bound that names
-    /// the edge's curve support states the parameter of its reference facet.
     pub(super) fn edge_representation_parameter(
         &self,
         edge_ref: u32,
@@ -178,8 +161,6 @@ impl E5Topology {
         })
     }
 
-    /// The p-curve that a facet reference reaches: the p-curve it names, or the
-    /// reference facet of the support it names.
     pub(super) fn facet_pcurve(&self, mut reference: u32) -> Option<u32> {
         for _ in 0..MAX_NESTED_SUPPORTS {
             if self.pcurves.contains_key(&reference) {
@@ -190,9 +171,6 @@ impl E5Topology {
         None
     }
 
-    /// One edge end on a p-curve that its bound does not name: the image,
-    /// through the correspondence of the edge's support or of a support that it
-    /// names, of the parameter that the bound names on the other facet.
     pub(super) fn edge_corresponding_parameter(
         &self,
         edge_ref: u32,
@@ -224,7 +202,6 @@ impl E5Topology {
     }
 }
 
-/// The sorted distinct end vertices of `edges`.
 fn edge_vertices(edges: &BTreeMap<u32, E5Edge>) -> Vec<u32> {
     let mut vertices: Vec<u32> = edges
         .values()
@@ -239,31 +216,20 @@ fn edge_vertices(edges: &BTreeMap<u32, E5Edge>) -> Vec<u32> {
 /// references each paired with a bound parameter ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct E5Bounds {
-    /// Ordered `(representation, parameter, code)` entries, one per
-    /// referenced representation.
     pub(super) entries: Vec<E5BoundEntry>,
 }
 
-/// One entry of an [`E5Bounds`] record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct E5BoundEntry {
-    /// Referenced representation's `record_id`.
     pub(super) representation: u32,
-    /// Finite LE-f64 bound parameter for this representation.
     pub(super) parameter: FiniteReal,
-    /// Raw arc-number bits. Jet and NURBS arcs use one-based distinct
-    /// knot spans; the other productions use arc one.
     pub(super) code: u32,
 }
 
-/// One knot of a degree-5 E5 UV jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families::e5) struct E5PcurveJetSite {
-    /// Distinct knot.
     pub(super) knot: FiniteReal,
-    /// Multiplicity of this distinct knot.
     multiplicity: u32,
-    /// `(u, v)` position.
     pub(super) point: [FiniteReal; 2],
     /// `(u, v)` first derivative.
     pub(super) first_derivatives: [FiniteReal; 2],
@@ -309,13 +275,9 @@ pub(super) enum E5Pcurve {
     /// `origin_u, origin_v, dir_u, dir_v, param_lo, param_hi`. The 64-byte
     /// remainder inserts a sentinel after the origin and appends a unit scale.
     Line {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// `(u, v)` origin of the line in surface parameter space.
         origin: [FiniteReal; 2],
-        /// `(u, v)` direction of the line in surface parameter space.
         direction: [FiniteReal; 2],
-        /// `[param_lo, param_hi]` domain along `direction` from `origin`.
         range: [FiniteReal; 2],
     },
     /// Class `0x97`: `<surface_ref>, center_u, center_v, radius, param_lo,
@@ -323,17 +285,10 @@ pub(super) enum E5Pcurve {
     /// remainder stores two tail scalars. The 56-byte remainder stores one
     /// unit scale in their place.
     Circle {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// `(u, v)` center of the circle, local to the knot spans `arcs`.
-        /// [`E5Graph::resolve`] states it in surface parameter space.
         center: [FiniteReal; 2],
-        /// One-based knot spans of the surface that hold the center, one per
-        /// chart axis. A surface without knots has one span.
         arcs: [u32; 2],
-        /// Circle radius in surface parameter units.
         radius: PositiveReal,
-        /// `[param_lo, param_hi]` angular domain.
         range: [FiniteReal; 2],
         /// Trailing scalars after the parameter range. The 64-byte remainder
         /// stores two independent values. The 56-byte remainder stores one
@@ -344,56 +299,35 @@ pub(super) enum E5Pcurve {
     /// fields, the two radii, the axis rotation, the parameter range, and one
     /// unit scale. The 80-byte remainder appends one scalar.
     Ellipse {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// Center, stated as the center of a circle.
         center: [FiniteReal; 2],
-        /// One-based knot spans that hold the center, as for a circle.
         arcs: [u32; 2],
-        /// Radii along the rotated U and V axes.
         radii: [PositiveReal; 2],
-        /// Angle from the U axis to the axis of the first radius.
         rotation: FiniteReal,
-        /// Parameter range. One radian is the hypotenuse of the radii.
         range: [FiniteReal; 2],
     },
     /// Class `0x9b`: one chart function per axis over one parameter.
     Functions {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// The U and the V coordinate.
         chart: [ChartFunction; 2],
-        /// Parameter range of the stored facet.
         range: [FiniteReal; 2],
     },
     /// Class `0xa0`: a nonperiodic degree-5 C2 B-spline p-curve encoded as a
     /// per-knot position/first-derivative/second-derivative jet ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
     Jet {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// Index of the knot where arc one of the parameter bounds starts.
         first_arc: i32,
-        /// Knot-aligned UV jet samples.
         sites: Vec<E5PcurveJetSite>,
-        /// Stored native parameter range. The interval is increasing and
-        /// lies inside the knot domain.
         range: [FiniteReal; 2],
     },
     /// Class `0xaa`: a tensor-product-free NURBS p-curve with one surface
     /// reference, distinct knots and multiplicities, and 2D control points.
     Nurbs {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// B-spline degree.
         degree: u32,
-        /// The full knot vector: each stored distinct knot, in strictly
-        /// increasing order, repeated by its stored multiplicity.
         knots: Vec<FiniteReal>,
-        /// `(u, v)` control points in parameter order.
         control_points: Vec<[FiniteReal; 2]>,
-        /// One weight per control point of a rational p-curve.
         weights: Option<Vec<FiniteReal>>,
-        /// Current parameter interval from the arc-local limit program.
         range: [FiniteReal; 2],
     },
 }
@@ -401,8 +335,6 @@ pub(super) enum E5Pcurve {
 impl E5Pcurve {
     pub(super) const JET_DEGREE: u32 = 5;
 
-    /// The `record_id` of the surface carrier this p-curve lies on, which every
-    /// variant states.
     #[must_use]
     pub(super) fn surface_record_id(&self) -> u32 {
         match self {
@@ -415,7 +347,6 @@ impl E5Pcurve {
         }
     }
 
-    /// Stored native parameter interval of this pcurve.
     pub(super) fn native_range(&self) -> [f64; 2] {
         match self {
             Self::Line { range, .. }
@@ -438,7 +369,6 @@ impl E5Pcurve {
         }
     }
 
-    /// Move a span-local center into the chart of `carrier`.
     fn resolve_center(&mut self, carrier: &Record<'_>) -> Option<()> {
         let (Self::Circle { center, arcs, .. } | Self::Ellipse { center, arcs, .. }) = self else {
             return Some(());
@@ -463,9 +393,7 @@ pub(in crate::families::e5) struct E5Body {
     /// Stream-assigned `record_id` of the class-`0x01` body, or of the
     /// class-`0x08` root when the stream stores no class-`0x01` body.
     pub(super) record_id: u32,
-    /// Whether the root is a skin (`H_root=+3`), which bounds no volume.
     pub(super) skin: bool,
-    /// Faces in root-record order.
     pub(super) faces: Vec<E5BodyFace>,
 }
 
@@ -474,16 +402,12 @@ pub(in crate::families::e5) struct E5Body {
 pub(super) struct E5BodyFace {
     /// Referenced class-`0x00` face identity.
     pub(super) record_id: u32,
-    /// Face-aligned root sign composed with the final root sign.
     pub(super) orientation: Sign,
 }
 
-/// An orientation sign.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum Sign {
-    /// Positive orientation.
     Positive,
-    /// Negative orientation.
     Negative,
 }
 
@@ -515,15 +439,10 @@ impl Sign {
 /// face-local orientation sign ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct E5Face {
-    /// This face record's `record_id`.
     pub(super) record_id: u32,
-    /// `record_id` of the face's surface carrier. A face whose carrier is not
-    /// read states its own `record_id`.
     pub(super) surface: u32,
     /// The final signed word of this class-`0x00` face record.
     pub(super) trailer_sign: Sign,
-    /// The face's loops, first entry outer-bounded, remaining entries
-    /// holes.
     pub(super) loops: Vec<E5Loop>,
 }
 
@@ -537,12 +456,8 @@ impl E5Face {
 /// head-to-tail traversal sense.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct E5LoopMember {
-    /// `record_id` of the member pcurve.
     pub(super) pcurve: u32,
-    /// `record_id` of the member edge-use.
     pub(super) edge_use: u32,
-    /// Traversal sense of the closed walk over the loop edges; `true` means
-    /// the edge is traversed end-to-start.
     pub(super) reversed: bool,
 }
 
@@ -550,26 +465,15 @@ pub(super) struct E5LoopMember {
 /// derived orientation ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct E5Loop {
-    /// This loop record's `record_id`.
     pub(super) record_id: u32,
-    /// `record_id` of the loop's surface, matched against the owning
-    /// face's surface during resolution.
     pub(super) surface: u32,
-    /// Pcurve/edge-use occurrences in serialized order, each with its
-    /// unique head-to-tail traversal sense.
     pub(super) members: Vec<E5LoopMember>,
-    /// Member order and traversal senses after folding in the loop's global
-    /// orientation sign. `None` before the loop takes that sign.
     pub(super) oriented_members: Option<Vec<E5OrientedMember>>,
-    /// Loop role from the complete trailing sign tape: true for an outer
-    /// boundary, false for an inner boundary.
     pub(super) outer: bool,
-    /// Absolute traversal sign from the loop, face and owning root relation.
     pub(super) absolute_orientation: Sign,
 }
 
 impl E5Loop {
-    /// The sense in which the body traverses the edge of `member`.
     fn edge_sense(&self, member: &E5LoopMember) -> Sign {
         if member.reversed {
             self.absolute_orientation.flipped()
@@ -578,19 +482,15 @@ impl E5Loop {
         }
     }
 
-    /// Member order and senses in the traversal of the body.
     #[must_use]
     pub(super) fn resolved_members(&self) -> Option<&[E5OrientedMember]> {
         self.oriented_members.as_deref()
     }
 }
 
-/// One E5 loop member in the traversal order of the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct E5OrientedMember {
-    /// Index of the member in the serialized loop arrays.
     pub(super) serialized_index: usize,
-    /// Whether the physical edge is traversed end-to-start.
     pub(super) reversed: bool,
 }
 
@@ -599,16 +499,12 @@ pub(super) struct E5OrientedMember {
 /// <param_end> <tail>`). The native record keeps the tail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct E5Edge {
-    /// `record_id` of the owning [`E5EdgeSupport`].
     pub(super) support: u32,
     /// `record_id` of the class-`0xfe` start vertex.
     pub(super) start_vertex: u32,
     /// `record_id` of the class-`0xfe` end vertex.
     pub(super) end_vertex: u32,
-    /// Reference to the start-parameter representation on the curve
-    /// support.
     pub(super) parameter_start: u32,
-    /// Reference to the end-parameter representation on the curve support.
     pub(super) parameter_end: u32,
 }
 
@@ -625,26 +521,19 @@ struct RawFace {
     surface: u32,
     loops: Vec<u32>,
     trailer_sign: Sign,
-    /// Whether the byte after the sign is `01`, which marks the face of a datum
-    /// plane when no body names the face.
     datum: bool,
 }
 
 #[derive(Debug)]
 struct RawLoop<'a> {
     id: u32,
-    /// `None` when the loop record omits the surface reference. The face
-    /// reference supplies it.
     surface: Option<u32>,
     pcurves: Vec<u32>,
     edges: Vec<u32>,
     outer: bool,
-    /// Sign words after the repeated edge count.
     signs: &'a [u8],
 }
 
-/// Resolve the result body that the stored rosters alone select, without the
-/// stored coordinates of [`super::select`].
 pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
     let graph = E5Graph::read(bytes)?;
     let rosters = graph.rosters()?;
@@ -653,7 +542,6 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
     unread.is_empty().then_some(topology)
 }
 
-/// The records of one E5 stream, keyed by record identity.
 pub(super) struct E5Graph<'a> {
     records: Vec<Record<'a>>,
     by_id: HashMap<u32, Record<'a>>,
@@ -662,19 +550,14 @@ pub(super) struct E5Graph<'a> {
     aliases: HashMap<u32, u32>,
 }
 
-/// The distinct face rosters of one stream, in record order. Rosters that name
-/// the same face records are one roster.
 pub(super) struct E5Rosters {
-    /// Every distinct roster.
     pub(super) all: Vec<E5Body>,
-    /// Indices in `all` of the rosters the record evidence leaves as results.
     pub(super) candidates: Vec<usize>,
     /// Whether class-`0x01` records name the rosters.
     pub(super) bound: bool,
 }
 
 impl E5Rosters {
-    /// The roster the record evidence selects.
     pub(super) fn result(&self) -> Option<&E5Body> {
         match self.candidates.as_slice() {
             [index] => self.all.get(*index),
@@ -684,7 +567,6 @@ impl E5Rosters {
 }
 
 impl<'a> E5Graph<'a> {
-    /// `None` when two records carry the same identity.
     pub(super) fn read(bytes: &'a [u8]) -> Option<Self> {
         let mut admitted = Vec::new();
         let mut by_id = HashMap::new();
@@ -727,8 +609,6 @@ impl<'a> E5Graph<'a> {
         let candidates = if bound {
             longest_rosters(&all)
         } else {
-            // An unnamed root is a result by itself only when it names every
-            // stored face.
             let stored = boundary_face_ids(&self.records, &self.by_id);
             (0..all.len())
                 .filter(|&index| {
@@ -745,10 +625,6 @@ impl<'a> E5Graph<'a> {
         })
     }
 
-    /// Resolve face→loop→edge-use references of `bodies` and determine each
-    /// serialized loop occurrence's unique head-to-tail traversal from stored
-    /// vertex references. A face whose carrier has no reading stays without it.
-    /// Two faces can state one sense for a shared edge.
     fn resolve(&self, bodies: Vec<E5Body>) -> Option<E5Topology> {
         let Self { by_id, aliases, .. } = self;
         let result_faces: BTreeSet<usize> = bodies
@@ -850,7 +726,6 @@ impl<'a> E5Graph<'a> {
                 }
             }
         }
-        // A p-curve without a carrier states no chart.
         for pcurve in pcurves.values_mut() {
             if let Some(surface) = carrier_of(by_id, aliases, pcurve.surface_record_id()) {
                 pcurve.set_surface(surface);
@@ -1024,8 +899,6 @@ impl<'a> E5Graph<'a> {
         })
     }
 
-    /// The topology of the faces of `bodies` that resolve and that agree on the
-    /// senses of their shared edges, with the record ids of the other faces.
     pub(super) fn resolve_readable(&self, bodies: Vec<E5Body>) -> Option<(E5Topology, Vec<u32>)> {
         let mut dropped = Vec::new();
         let mut topology = if let Some(topology) = self.resolve(bodies.clone()) {
@@ -1059,8 +932,6 @@ impl<'a> E5Graph<'a> {
         (!topology.faces.is_empty()).then_some((topology, dropped))
     }
 
-    /// Whether two resolved results store the same carriers, trims, and
-    /// parameter curves, record identities apart.
     pub(super) fn same_shape(&self, left: &E5Topology, right: &E5Topology) -> bool {
         let occurrence = |topology: &E5Topology, member: &E5LoopMember| {
             let mut pcurve = topology.pcurves.get(&member.pcurve)?.clone();
@@ -1087,7 +958,6 @@ impl<'a> E5Graph<'a> {
             })
     }
 
-    /// Whether two faces lie on equal carrier records.
     pub(super) fn same_carrier(&self, left: &E5Face, right: &E5Face) -> bool {
         let carrier = |face: &E5Face| {
             self.by_id
@@ -1105,8 +975,6 @@ fn face_ids(body: &E5Body) -> Vec<u32> {
     ids
 }
 
-/// The ids of the face records that do not bound a datum plane or an axis
-/// system.
 fn boundary_face_ids(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -> Vec<u32> {
     let axis_systems: HashSet<u32> = records
         .iter()
@@ -1126,7 +994,6 @@ fn boundary_face_ids(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -
     ids
 }
 
-/// Indices of the rosters with the most faces, in record order.
 pub(super) fn longest_rosters(bodies: &[E5Body]) -> Vec<usize> {
     let length = bodies.iter().map(|body| body.faces.len()).max();
     (0..bodies.len())
@@ -1147,8 +1014,6 @@ pub(in crate::families) fn face_surface_references(
         .map(|face| (face.id, face.surface))
 }
 
-/// The classes of the records that the faces of the result body name as their
-/// surface.
 pub(super) fn named_surface_classes(bytes: &[u8], topology: &E5Topology) -> HashSet<u8> {
     let faces: HashSet<u32> = topology.faces.iter().map(|face| face.record_id).collect();
     let classes = unique_record_classes(bytes);
@@ -1162,11 +1027,8 @@ pub(in crate::families) fn unique_record_classes(bytes: &[u8]) -> HashMap<u32, O
     unique_index(records(bytes).map(|record| (record.id, record.class)))
 }
 
-/// Class of a tensor-product NURBS surface.
 const NURBS_SURFACE_CLASS: u8 = 0xe7;
-/// Class of an unevaluated offset surface.
 const OFFSET_SURFACE_CLASS: u8 = 0xd7;
-/// Class of a ruled surface.
 const RULED_SURFACE_CLASS: u8 = 0xf3;
 
 fn is_direct_surface_carrier(class: u8) -> bool {
@@ -1182,7 +1044,6 @@ fn is_direct_surface_carrier(class: u8) -> bool {
     )
 }
 
-/// Whether `class` is a curve in the chart of one surface.
 fn is_pcurve_class(class: u8) -> bool {
     matches!(class, 0x96..=0x98 | 0x9b | 0xa0 | 0xaa)
 }
@@ -1190,17 +1051,11 @@ fn is_pcurve_class(class: u8) -> bool {
 /// Parsed class-`0xf1` wrapper: five references and the interpreted tail words.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct E5FilletWrapper {
-    /// References in serialized order. The first names the underlying carrier.
     pub(crate) references: [u32; 5],
-    /// Tail kind. `1` cylinder, `2` torus, `3` sphere, `4` rolling-ball jet.
     pub(crate) kind: u16,
-    /// Stored flag word.
     pub(crate) flag: u16,
-    /// Construction scalar. Kinds 1–3 store the carrier radius.
     pub(crate) scalar: f64,
-    /// First bounding-surface sense.
     pub(crate) sense0: i16,
-    /// Second bounding-surface sense.
     pub(crate) sense1: i16,
 }
 
@@ -1257,9 +1112,7 @@ const FILLET_WRAPPER_SHORT_TAIL_LEN: usize = 22;
 /// `references[1]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct E5OffsetResult {
-    /// The result carrier, then the base carrier.
     pub(super) references: [u32; 2],
-    /// Signed offset distance along the normal of the base chart.
     pub(super) distance: FiniteReal,
     kind: u16,
 }
@@ -1321,7 +1174,6 @@ fn carrier_aliases(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -> 
     aliases
 }
 
-/// The direct carrier a face, loop, or p-curve surface reference names.
 fn carrier_of(
     by_id: &HashMap<u32, Record<'_>>,
     aliases: &HashMap<u32, u32>,
@@ -1333,7 +1185,6 @@ fn carrier_of(
     aliases.get(&id).copied()
 }
 
-/// The direct carrier at the end of the references from `id`.
 fn resolves_to_carrier(
     by_id: &HashMap<u32, Record<'_>>,
     resolved: &mut HashMap<u32, Option<u32>>,
@@ -1414,11 +1265,6 @@ fn referenced_carrier(record: &Record<'_>, by_id: &HashMap<u32, Record<'_>>) -> 
     }
 }
 
-/// Checks that a curve-support side resolves to a direct p-curve or to a
-/// finite, acyclic chain of curve-support records.
-///
-/// `closed` holds the supports already proven to close. Calls that share it
-/// walk each support once.
 fn curve_support_reference_closes(
     reference: u32,
     pcurves: &BTreeMap<u32, E5Pcurve>,
@@ -1463,8 +1309,6 @@ fn curve_support_reference_closes(
     true
 }
 
-/// The parameter that a bound states for `representation`, on the arcs of
-/// `pcurve`.
 fn bound_representation_parameter(
     bounds: &BTreeMap<u32, E5Bounds>,
     pcurves: &BTreeMap<u32, E5Pcurve>,
@@ -1553,7 +1397,6 @@ fn parse_pcurve(record: &Record<'_>) -> Option<E5Pcurve> {
     parse_pcurve_payload(record.class, record.payload)
 }
 
-/// Read one p-curve payload of a class that [`is_pcurve_class`] admits.
 pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve> {
     if payload.first() != Some(&0x81) {
         return None;
@@ -1610,7 +1453,6 @@ pub(in crate::families) fn chart_curve(circle: bool, payload: &[u8]) -> Option<C
 /// Third f64 of a 64-byte class-`0x96` remainder.
 const E5_LINE_SENTINEL: [u8; 8] = [0xcd, 0xf8, 0xce, 0xfe, 0xcd, 0xf8, 0xce, 0xfe];
 
-/// Largest difference of a stored unit scale from one.
 const UNIT_SCALE_ROUNDING: f64 = 1.0e-12;
 
 fn unit_scale(value: FiniteReal) -> bool {
@@ -1719,8 +1561,6 @@ fn parse_ellipse_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
     })
 }
 
-/// The facet range, the wider range of the functions, and one function per
-/// chart axis.
 fn parse_function_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
     let range = [finite_f64_le(view)?, finite_f64_le(view)?];
     let _domain = [finite_f64_le(view)?, finite_f64_le(view)?];
@@ -1800,7 +1640,6 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     let locals = program.locals();
     let range = super::parameters::current_limits(arcs, 0, locals, |arc| {
         let next = knots.get(arc.checked_add(1)?)?;
-        // A rational p-curve can state both limits from the start of arc one.
         let end = if rational { knots.last()? } else { next };
         Some([knots.get(arc)?.get(), end.get()])
     })?;
@@ -1937,9 +1776,6 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
     })
 }
 
-/// The faces to leave out so that the two uses of each shared edge have
-/// opposite senses: one after the other, the face with the most uses that
-/// contradict another one. Of several such faces, the one with the highest record id is left out.
 fn contradictory_faces(faces: &[E5Face]) -> Vec<u32> {
     let mut edge_indices = HashMap::<u32, usize>::new();
     let mut uses = Vec::<Vec<(u32, Sign)>>::new();
@@ -2030,8 +1866,6 @@ fn contradictory_faces(faces: &[E5Face]) -> Vec<u32> {
     left_out
 }
 
-/// Apply the root-context sign of each loop to the order and the senses of its
-/// members.
 fn orient_loops(faces: &mut [E5Face]) {
     for face in faces {
         for loop_ in &mut face.loops {
@@ -2112,8 +1946,6 @@ fn skin_faces(record: &Record<'_>) -> Option<Vec<E5BodyFace>> {
     parse_root_with_head(record.payload, 3)
 }
 
-/// Whether the faces of a skin are the coordinate planes of an axis system:
-/// three perpendicular planes with one origin and one unbounded extent.
 fn is_axis_system(faces: &[E5BodyFace], by_id: &HashMap<u32, Record<'_>>) -> bool {
     let plane = |face: &E5BodyFace| {
         let face = parse_face(by_id.get(&face.record_id)?)?;
@@ -2148,16 +1980,12 @@ fn is_axis_system(faces: &[E5BodyFace], by_id: &HashMap<u32, Record<'_>>) -> boo
     perpendicular(one, two) && perpendicular(two, three) && perpendicular(three, one)
 }
 
-/// Largest cosine between two planes of an axis system.
 const AXIS_SYSTEM_COSINE_TOLERANCE: f64 = 1.0e-9;
 
-/// Whether a face that no body names bounds a datum plane.
 fn is_datum_face(record: &Record<'_>) -> bool {
     parse_face(record).is_some_and(|face| face.datum)
 }
 
-/// Whether `bytes` holds a body record, or a face record that does not bound a
-/// datum plane or an axis system.
 pub(crate) fn stores_boundary_records(bytes: &[u8]) -> bool {
     let records: Vec<Record<'_>> = records(bytes).collect();
     let by_id = records.iter().map(|record| (record.id, *record)).collect();
@@ -2253,7 +2081,6 @@ fn parse_face(record: &Record<'_>) -> Option<RawFace> {
     })
 }
 
-/// Read one E5 token: a record identity or a member count.
 pub(crate) fn e5_object_ref(payload: &[u8], position: &mut usize) -> Option<u32> {
     wire::tokens::object_ref(payload, position)
 }
@@ -2303,7 +2130,6 @@ fn parse_loop<'a>(record: &Record<'a>) -> Option<RawLoop<'a>> {
 const E5_LOOP_LONG_SUFFIX_LEN: usize = 73;
 const E5_LOOP_LONG_TERMINAL: i16 = 3;
 
-/// Loop role from the sign words of a loop that omits its surface reference.
 fn omitted_loop_signs(signs: &[u8], edge_count: usize) -> Option<bool> {
     let expected = edge_count.checked_mul(6)?.checked_add(6)?;
     (signs.len() == expected)
@@ -2311,8 +2137,6 @@ fn omitted_loop_signs(signs: &[u8], edge_count: usize) -> Option<bool> {
         .flatten()
 }
 
-/// Loop role from the sign words of a loop that names its surface: the shared
-/// words and one terminal word, with an optional suffix.
 fn loop_signs(signs: &[u8], edge_count: usize) -> Option<bool> {
     let frame = edge_count.checked_mul(6)?.checked_add(8)?;
     let long = signs.len() == frame.checked_add(E5_LOOP_LONG_SUFFIX_LEN)?;
@@ -2326,8 +2150,6 @@ fn loop_signs(signs: &[u8], edge_count: usize) -> Option<bool> {
     loop_role(signs.get(..frame - 2)?)
 }
 
-/// `true` for an outer loop. Words 0 and 1 are signs, word 2 is `-1`, and each
-/// other word is a sign or zero.
 fn loop_role(signs: &[u8]) -> Option<bool> {
     let word = |index: usize| View::i16_le_at(signs, 2 * index);
     Sign::from_i16(word(0)?)?;
@@ -2337,7 +2159,6 @@ fn loop_role(signs: &[u8]) -> Option<bool> {
     valid.then_some(role == Sign::Positive)
 }
 
-/// Circle and loop forms that transfer with a loss.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct E5UncertainForms {
     /// A class-`0x97` record used the 56-byte numeric remainder.
@@ -2379,8 +2200,6 @@ pub(super) fn topology_uses_jet_subrange(topology: &E5Topology) -> bool {
     })
 }
 
-/// Supports of the result body whose correspondence program is not read, or
-/// that name a space curve as a facet.
 pub(super) fn unread_support_programs(topology: &E5Topology) -> usize {
     topology
         .curve_supports
@@ -2395,8 +2214,6 @@ pub(super) fn unread_support_programs(topology: &E5Topology) -> usize {
         .count()
 }
 
-/// Faces and p-curves of the result body in a record form whose reading is
-/// assumed.
 pub(super) fn assumed_forms(bytes: &[u8], topology: &E5Topology) -> usize {
     let mut assumed: HashSet<u32> = super::records::e5_rolling_ball_jets(bytes)
         .into_iter()
@@ -2480,11 +2297,8 @@ fn circle_numeric_len(record: &Record<'_>) -> Option<usize> {
 
 /// Count byte of a class-`0xff` edge tail that stores no attribute.
 const NO_EDGE_ATTRIBUTE: u8 = 0x80;
-/// Packed-tail flag of a length-framed attribute.
 const EDGE_ATTRIBUTE: u8 = 0x08;
-/// Packed-tail flag of an attribute that stores a type word before its length.
 const TYPED_EDGE_ATTRIBUTE: u8 = 0x04;
-/// Packed-tail bits that are not the sense.
 const EDGE_TAIL_FLAGS: u8 = 0x20 | EDGE_ATTRIBUTE | TYPED_EDGE_ATTRIBUTE;
 
 /// The part of a class-`0xff` payload after its five references: the sense of
@@ -2536,8 +2350,6 @@ impl E5EdgeTail {
     }
 }
 
-/// Whether `bytes` is one attribute in the form that the packed tail byte
-/// selects, and nothing else.
 fn is_edge_attribute(packed: u8, bytes: &[u8]) -> bool {
     let length_at = match packed & (EDGE_ATTRIBUTE | TYPED_EDGE_ATTRIBUTE) {
         EDGE_ATTRIBUTE => 1,
@@ -2572,8 +2384,6 @@ impl TryFrom<E5EdgeTailWire> for E5EdgeTail {
     }
 }
 
-/// Edges and faces of the result body whose record tail stores content that
-/// is not read.
 pub(super) fn unread_record_tails(bytes: &[u8], topology: &E5Topology) -> usize {
     let mut unread = HashSet::new();
     for record in records(bytes) {

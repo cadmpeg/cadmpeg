@@ -6,9 +6,6 @@ use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
 
-/// The raw point and exact first and second partials of an analytic surface
-/// at `(u, v)`, or none for a carrier that is not analytic. The lanes are
-/// formed from finite frames and can leave the finite range.
 pub(super) fn analytic_surface_second_partials(
     geometry: &SolvedSurfaceGeometry,
     u: f64,
@@ -17,8 +14,6 @@ pub(super) fn analytic_surface_second_partials(
     analytic_surface_partials(geometry, u, v, PartialOrder::Second)
 }
 
-/// [`analytic_surface_second_partials`] up to `order`: a first-order
-/// evaluation leaves each second partial zero, unevaluated.
 pub(super) fn analytic_surface_partials(
     geometry: &SolvedSurfaceGeometry,
     u: f64,
@@ -235,8 +230,6 @@ pub(super) fn analytic_surface_partials(
     }
 }
 
-/// A second partial of an evaluation up to `order`: zero, unevaluated, below
-/// the second order.
 fn second(order: PartialOrder, partial: impl FnOnce() -> Vector3) -> Vector3 {
     match order {
         PartialOrder::First => Vector3::new(0.0, 0.0, 0.0),

@@ -17,15 +17,11 @@ use crate::layout::b5_plane_payload as b5_plane;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector};
 use crate::wire::records::{consolidated_records_in_sources, ConsolidatedFamily, SourceExtent};
 
-/// The opening byte of an E5 or B5 carrier payload.
 const FRAMED_LEAD: u8 = 0x80;
-/// The low bits of the kind byte of an E5 or B5 record.
 const RECORD_KIND: u8 = 0x03;
 
-/// One carrier in the coordinates of the component that owns it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum NamedCarrier {
-    /// The normal is the cross product of the stored axes.
     Plane(PlaneSurface),
     Line {
         origin: FinitePoint3,
@@ -59,7 +55,6 @@ impl CarrierClass {
         }
     }
 
-    /// The carrier of an E5 or B5 payload.
     pub(super) fn framed(self, payload: &[u8]) -> Option<NamedCarrier> {
         let (lead, body) = payload.split_first()?;
         (*lead == FRAMED_LEAD).then_some(())?;
@@ -76,7 +71,6 @@ impl CarrierClass {
         }
     }
 
-    /// The carrier of a consolidated B-family payload.
     pub(super) fn consolidated(self, payload: &[u8]) -> Option<NamedCarrier> {
         match self {
             Self::Plane => plane_record(payload).map(|(plane, _)| NamedCarrier::Plane(plane)),
@@ -86,9 +80,6 @@ impl CarrierClass {
     }
 }
 
-/// The carriers among `names` that `segment` stores. Two records of one name
-/// that store different carriers name none. A name is an allocation address
-/// only when no framed record has it as its identity.
 pub(crate) fn named_carriers(
     data: &[u8],
     segment: &SourceExtent,
@@ -118,7 +109,6 @@ pub(crate) fn named_carriers(
         .collect()
 }
 
-/// The carrier of the E5 or B5 record at `at` when `names` holds its identity.
 fn framed_carrier(bytes: &[u8], at: usize, names: &HashSet<u32>) -> Option<(u32, NamedCarrier)> {
     let mut record = View::over_retained(bytes.get(at..)?);
     let (class, length, name) = if record.u8()? == 0xe5 {
@@ -168,7 +158,6 @@ fn consolidated_carriers(
     carriers
 }
 
-/// A point, a unit direction, 1.0, and the parameter range.
 fn line(body: &[u8]) -> Option<NamedCarrier> {
     let at = |offset: usize| offset - b5_line::POINT;
     (body.len() == at(b5_line::LEN)).then_some(())?;

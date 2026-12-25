@@ -12,6 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod array;
+/// The least value of a function of one parameter.
+#[doc(hidden)]
+pub mod minimum;
 /// Whole periods of angles and closed parameters.
 #[doc(hidden)]
 pub mod period;
@@ -182,8 +185,7 @@ impl Vector3 {
 
     #[cold]
     #[inline(never)]
-    fn exact_dot(self, other: Vector3) -> f64 {
-        // A dot product that is not finite is the plain sum of the products.
+    pub(super) fn exact_dot(self, other: Vector3) -> f64 {
         sum::finite_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
             .map_or_else(|plain| plain, FiniteReal::get)
     }
@@ -210,19 +212,45 @@ impl Vector3 {
     /// non-finite or the length is within [`f64::EPSILON`] of zero.
     #[must_use]
     pub fn unit(self) -> Option<Vector3> {
-        // A component above `2ε` puts the norm above `ε`.
-        let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
-        if largest <= 2.0 * f64::EPSILON && self.norm() <= f64::EPSILON {
+        if !self.is_finite() {
             return None;
         }
-        crate::units::FiniteVector3::new(self)?.unit_nonzero()
+        let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        // `sqrt(3) * 0.5 * ε < ε`, so no vector with `largest <= 0.5ε` passes.
+        if largest <= 0.5 * f64::EPSILON {
+            return None;
+        }
+        let exponent = power_of_two_bound(largest)?;
+        let cx = power_of_two_product(self.x, -exponent);
+        let cy = power_of_two_product(self.y, -exponent);
+        let cz = power_of_two_product(self.z, -exponent);
+        let length = Vector3::new(cx, cy, cz).norm();
+        if largest <= 2.0 * f64::EPSILON && power_of_two_product(length, exponent) <= f64::EPSILON {
+            return None;
+        }
+        let component = |value: f64, chart: f64| {
+            if chart.abs() < f64::MIN_POSITIVE {
+                if let (Some(value), Some(len)) = (
+                    crate::scalar::NonZeroReal::new(value),
+                    crate::scalar::NonZeroReal::new(length),
+                ) {
+                    return sum::ScaledValue::of_nonzero(value)
+                        .quotient_shifted_product(sum::ScaledValue::of_nonzero(len), -exponent);
+                }
+            }
+            chart / length
+        };
+        Some(Vector3::new(
+            component(self.x, cx),
+            component(self.y, cy),
+            component(self.z, cz),
+        ))
     }
 }
 
 #[cold]
 #[inline(never)]
 fn exact_cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
-    // A component that is not finite is the plain `a * c - b * d`.
     sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
 }
 
@@ -234,8 +262,6 @@ fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
     }
 }
 
-/// `a * c - b * d` where [`sum::plain_dot`] of `[a, -b]` and `[c, d]`
-/// states it, with the same bits; `None` where that dot product does not.
 #[inline]
 fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     let left = a * c;
@@ -256,9 +282,6 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
 impl std::ops::Add<Vector3> for Point3 {
     type Output = Point3;
 
-    /// The point translated by `offset`. The product in `point +
-    /// vector.scale(s)` is rounded before the sum, unlike
-    /// [`Point3::translated`].
     fn add(self, offset: Vector3) -> Point3 {
         Point3::new(self.x + offset.x, self.y + offset.y, self.z + offset.z)
     }
@@ -331,8 +354,6 @@ pub fn scale_power_of_two(value: f64, exponent: i32) -> Option<FiniteReal> {
     FiniteReal::new(power_of_two_product(value, exponent))
 }
 
-/// `value * 2^exponent` as [`scale_power_of_two`] forms it, without the
-/// admission: the product of a value that overflows is an infinity.
 pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     while exponent > 1023 {
         value *= 2.0_f64.powi(1023);
@@ -351,9 +372,6 @@ pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     value * normal_power_of_two(exponent).unwrap_or_else(|| power_of_two_by_powi(exponent))
 }
 
-/// `2.0_f64.powi(exponent)`, kept out of line: the optimizer may otherwise
-/// evaluate the `powi` intrinsic ahead of the branch that selects it, on every
-/// call.
 #[cold]
 #[inline(never)]
 fn power_of_two_by_powi(exponent: i32) -> f64 {
@@ -443,8 +461,6 @@ pub fn scaled_sinh_cosh(
     }
     let sinh = parameter.portable_sinh();
     if let Some(cosh) = FiniteReal::new(parameter.portable_cosh()) {
-        // The sinh magnitude stays below cosh, but each is its own rounded
-        // library result, so the sinh is admitted where it is read.
         let products = FiniteReal::new(sinh).and_then(|sinh| {
             Some((
                 multiply_divide(scale, sinh, FiniteReal::ONE)?,
@@ -458,10 +474,6 @@ pub fn scaled_sinh_cosh(
     let tail = (parameter.abs() - third - third).portable_exp();
     let magnitude =
         product_quotient([scale.get(), exponential, exponential, tail], [2.0]).ok_or_else(plain)?;
-    // At this parameter magnitude, the omitted exp(-abs(parameter)) term
-    // is too small to change either rounded product for any finite scale.
-    // The sign of a finite parameter selects the negation, which is the
-    // product with its signum bit for bit.
     let signed = if parameter.is_sign_negative() {
         magnitude.negated()
     } else {
@@ -577,8 +589,6 @@ pub fn reflect_parameter(
     start: FiniteReal,
     end: FiniteReal,
 ) -> Option<FiniteReal> {
-    // Where `start + end` has no rounding error, the subtraction is the one
-    // rounding of the exact result.
     let ends = start.get() + end.get();
     let added = ends - start.get();
     if (start.get() - (ends - added)) + (end.get() - added) == 0.0 {
@@ -613,5 +623,51 @@ pub fn reflected_knots(knots: &[f64], [start, end]: [f64; 2]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod h15c_tests {
+    use super::Vector3;
+
+    #[test]
+    fn vector3_unit_single_norm_matches_reference_near_epsilon() {
+        let eps = f64::EPSILON;
+        let samples = [
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.5 * eps, 0.0, 0.0),
+            Vector3::new(0.5 * eps, 0.5 * eps, 0.5 * eps),
+            Vector3::new(0.6 * eps, 0.6 * eps, 0.6 * eps),
+            Vector3::new(eps, 0.0, 0.0),
+            Vector3::new(eps.next_up(), 0.0, 0.0),
+            Vector3::new(1.5 * eps, -0.8 * eps, 0.2 * eps),
+            Vector3::new(2.0 * eps, 0.0, 0.0),
+            Vector3::new(2.0 * eps.next_up(), 0.0, 0.0),
+            Vector3::new(f64::MIN_POSITIVE, 0.0, 0.0),
+            Vector3::new(f64::from_bits(1), 0.0, 0.0),
+            Vector3::new(1.0e200, -1.0e200, 1.0e200),
+            Vector3::new(3.0, -4.0, 12.0),
+            Vector3::new(f64::NAN, 1.0, 0.0),
+            Vector3::new(f64::INFINITY, 1.0, 0.0),
+        ];
+        for v in samples {
+            let reference = if v.is_finite() {
+                let largest = v.x.abs().max(v.y.abs()).max(v.z.abs());
+                if largest <= 2.0 * eps && v.norm() <= eps {
+                    None
+                } else {
+                    crate::units::FiniteVector3::new(v)
+                        .and_then(crate::units::FiniteVector3::unit_nonzero)
+                }
+            } else {
+                None
+            };
+            let got = v.unit();
+            assert_eq!(
+                got.map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]),
+                reference.map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]),
+                "Vector3::unit mismatch for {v:?}"
+            );
+        }
+    }
+}
 
 mod identity_rewrite;

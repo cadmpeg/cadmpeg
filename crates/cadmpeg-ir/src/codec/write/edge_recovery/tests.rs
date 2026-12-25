@@ -269,7 +269,7 @@ fn matching_coedges_record_that_their_agreement_was_sampled() {
     let recovered = recover(&ir);
     assert!(recovered.document.geometry.edges[0].curve().is_some());
     assert_eq!(
-        recovered.sampled_agreements,
+        recovered.sampled.agreements,
         vec![ir.geometry.edges[0].id.clone()]
     );
 }
@@ -294,7 +294,7 @@ fn recovers_a_deeply_placed_pcurve_on_the_normal_test_stack() {
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     let recovered = recover(&ir);
     assert_eq!(
-        recovered.sampled_fits,
+        recovered.sampled.fits,
         vec![ir.geometry.edges[0].id.clone()]
     );
     assert!(recovered.document.geometry.edges[0].curve().is_some());
@@ -373,7 +373,7 @@ fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
             .geometry,
         CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(_))
     ));
-    assert!(recovered.sampled_fits.is_empty());
+    assert!(recovered.sampled.fits.is_empty());
     let crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(nurbs)) =
         &index
             .curves(curve.as_str(), StandardIndex)
@@ -384,7 +384,7 @@ fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
     };
     for span in nurbs.knots().windows(2) {
         let angle = std::f64::consts::FRAC_PI_2 * (span[1] - span[0]);
-        assert!(angle * angle / 8.0 <= recovered.residual_limit);
+        assert!(angle * angle / 8.0 <= recovered.sampled.residual_limit);
     }
     let midpoint =
         crate::eval::model_curve_point_by_id(EvaluationAdmission::Standard, &index, curve, 0.5)
@@ -395,7 +395,7 @@ fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
             std::f64::consts::FRAC_1_SQRT_2,
             std::f64::consts::FRAC_1_SQRT_2,
             0.5
-        )) <= recovered.residual_limit
+        )) <= recovered.sampled.residual_limit
     );
 }
 
@@ -428,7 +428,7 @@ fn cylinder_isoparametric_lines_recover_exact_curves() {
     ] {
         let ir = cylinder_pcurve(direction, end);
         let recovered = recover(&ir);
-        assert!(recovered.sampled_fits.is_empty());
+        assert!(recovered.sampled.fits.is_empty());
         let edge = &recovered.document.geometry.edges[0];
         let curve = recovered
             .document
@@ -514,7 +514,7 @@ fn planar_circles_recover_in_both_edge_directions() {
         });
         ir.geometry.edges[0].carrier = EdgeCarrier::Free;
         let recovered = recover(&ir);
-        assert!(recovered.sampled_fits.is_empty());
+        assert!(recovered.sampled.fits.is_empty());
         let edge = &recovered.document.geometry.edges[0];
         let curve = recovered
             .document
@@ -554,8 +554,6 @@ fn certified_helix_refuses_at_the_subdivision_cap() {
 
 const CURVED_TOLERANCE: f64 = 1.0e-4;
 
-/// Put `geometry` on the surface of the first edge's first face and move that
-/// edge's ends to the ends of the composition.
 fn curved_edge(
     surface: SolvedSurfaceGeometry,
     geometry: PcurveGeometry,
@@ -621,7 +619,7 @@ fn composed_point(
 fn assert_certified(surface: &SolvedSurfaceGeometry, geometry: &PcurveGeometry, range: [f64; 2]) {
     let ir = curved_edge(surface.clone(), geometry.clone(), range, CURVED_TOLERANCE);
     let recovered = recover(&ir);
-    assert!(recovered.sampled_fits.is_empty());
+    assert!(recovered.sampled.fits.is_empty());
     let edge = &recovered.document.geometry.edges[0];
     let curve = recovered
         .document
@@ -809,7 +807,6 @@ fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
         vec![1.0, 0.8, 1.0],
     ];
     assert_certified(&surface(2, quadratic, Some(weights)), &pcurve, [0.0, 1.0]);
-    // Degree one with an interior knot creases the surface under the pcurve.
     assert_certified(
         &surface(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], None),
         &pcurve,
@@ -858,7 +855,7 @@ fn isoparametric_lines_recover_exact_curves() {
             for range in [[0.1, 1.2], [1.2, 0.1]] {
                 let edge_only = curved_edge(surface.clone(), line.clone(), range, 1.0e-9);
                 let recovered = recover(&edge_only);
-                assert!(recovered.sampled_fits.is_empty());
+                assert!(recovered.sampled.fits.is_empty());
                 let edge = &recovered.document.geometry.edges[0];
                 let curves = &recovered.document.geometry.curves;
                 let curve = curves
@@ -932,7 +929,7 @@ fn a_line_across_a_periodic_nurbs_seam_recovers_a_sampled_fit() {
 
     let ir = curved_edge(surface, line, [0.0, 1.0], CURVED_TOLERANCE);
     let recovered = recover(&ir);
-    assert_eq!(recovered.sampled_fits.len(), 1);
+    assert_eq!(recovered.sampled.fits.len(), 1);
     assert_ne!(
         recovered.document.geometry.edges[0].carrier,
         EdgeCarrier::Free

@@ -45,7 +45,6 @@ pub(crate) struct ObjectRecord {
     body: ObjectRecordBody,
 }
 
-// Serialized role fields are retained for wire compatibility and checked once on input.
 #[derive(Serialize, Deserialize)]
 struct ObjectRecordWire {
     pos: usize,
@@ -547,7 +546,6 @@ pub(crate) enum AliasLead {
 }
 
 impl AliasLead {
-    /// Classification of a stored alias lead word.
     pub(crate) fn from_raw(raw: u32) -> Self {
         if raw & 0xff == 1 {
             Self::SurfaceSupportStorage
@@ -578,46 +576,30 @@ pub(crate) struct AliasGroupMembership {
 /// Fixed 20-byte core of an outer `01 00 04 00` surface-alias row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceAlias {
-    /// Marker byte offset.
     pub(crate) pos: usize,
-    /// Byte offset of the row frame. The marker sits at
-    /// `outer_alias_row::MARKER` inside the row, and a row is admitted only
-    /// when that many bytes precede the marker, so this offset is inside the
-    /// image and never aliases the file head.
     row_pos: usize,
-    /// Complete preceding word.
     pub(crate) lead_raw: u32,
-    /// Complete stored tag word.
     pub(crate) tag_raw: u32,
-    /// Single-byte row flag.
     pub(crate) flag: u8,
-    /// Three-byte F1 field.
     pub(crate) f1: [u8; 3],
-    /// First trailing fixed-width field.
     pub(crate) f2: u32,
-    /// Second trailing fixed-width field.
     pub(crate) f3: u32,
-    /// Group-allocation header immediately preceding this alias core.
     pub(crate) group: Option<AliasGroupMembership>,
 }
 
 impl SurfaceAlias {
-    /// Classification of the stored alias lead word.
     fn lead(&self) -> AliasLead {
         AliasLead::from_raw(self.lead_raw)
     }
-    /// Low 24 bits of the stored tag word.
     fn tag(&self) -> u32 {
         self.tag_raw & 0x00ff_ffff
     }
-    /// Entity-table ordinal from the F1 field.
     #[cfg(test)]
     fn entity_record_ordinal(&self) -> u8 {
         self.f1[2]
     }
 }
 
-/// Decode fixed surface-alias row cores from an outer body.
 pub(crate) fn surface_aliases(
     data: &[u8],
     segments: &[crate::container::FinjplSegment],
@@ -670,9 +652,6 @@ pub(crate) fn surface_aliases(
     aliases
 }
 
-/// The surface tag that each alias row stands for. `rows` gives the lead, the
-/// group and the tag of each row. A surface row stands for its own tag. A
-/// non-surface row stands for the one surface row of its group.
 pub(crate) fn canonical_surface_tags<'a>(
     rows: impl Iterator<Item = (AliasLead, Option<&'a AliasGroupMembership>, u32)> + Clone,
 ) -> Vec<Option<u32>> {
@@ -696,11 +675,6 @@ pub(crate) fn canonical_surface_tags<'a>(
     .collect()
 }
 
-/// Resolve the outer persistent-surface alias closure for geometry routes.
-///
-/// The returned map contains only alias cores outside complete object graphs,
-/// value blocks, and catalogs. A `None` value means that the raw tag exists but
-/// its canonical target is not unique.
 pub(crate) fn surface_alias_tag_map(
     data: &[u8],
     segments: &[crate::container::FinjplSegment],
@@ -748,7 +722,6 @@ pub(crate) fn surface_alias_tag_map(
     tags
 }
 
-/// Remove inventories nested inside another frame.
 pub(crate) fn filter_nested_inventory(
     graphs: &mut Vec<ObjectGraph>,
     blocks: &mut Vec<value_block::ValueBlock>,
@@ -812,49 +785,31 @@ pub(crate) fn is_alias_group_storage_prefix(storage: &[u8]) -> bool {
     )
 }
 
-/// Parse the valid `7C08` candidate containing the most `7C09` records.
 pub(crate) fn parse(data: &[u8]) -> Option<ObjectGraph> {
     parse_all(data)
         .into_iter()
         .max_by_key(|graph| graph.records.len())
 }
 
-/// Parse every length-closed `7C08` object graph in source order.
 pub(crate) fn parse_all(data: &[u8]) -> Vec<ObjectGraph> {
     scan(data, &std::collections::HashMap::new()).graphs
 }
 
-/// Record bytes an object-graph scan may walk per input byte, across every
-/// candidate.
-///
-/// Graphs in a real image do not overlap, so the scan walks each record once,
-/// or twice in a graph with opaque records. A candidate inside a refused
-/// candidate walks the same bytes again; the scan reads no candidate past the
-/// allowance.
 // resource-cap: MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE = 4
 pub(crate) const MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE: usize = 16;
 
-/// The object graphs of one document.
 pub(crate) struct Scan {
     pub(crate) graphs: Vec<ObjectGraph>,
-    /// `7C08` candidates skipped at `MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE`.
     pub(crate) bounded_candidates: usize,
-    /// Heads that both head grammars cover, in a document whose other heads
-    /// do not settle the form.
     pub(crate) assumed_heads: usize,
 }
 
-/// Parse every length-closed object graph, admitting opaque childless records
-/// only when a preceding entity-table run selects the exact root and record
-/// cardinality.
 pub(crate) fn scan(data: &[u8], paired_roots: &std::collections::HashMap<usize, usize>) -> Scan {
     let catalogs = catalog::parse(data).catalogs;
     let value_blocks = value_block::parse(data);
     scan_with_inventory(data, paired_roots, &catalogs, &value_blocks)
 }
 
-/// Parse every length-closed object graph, reusing already-scanned catalogs
-/// and value blocks.
 pub(crate) fn scan_with_inventory(
     data: &[u8],
     paired_roots: &std::collections::HashMap<usize, usize>,
@@ -907,7 +862,6 @@ pub(crate) fn scan_with_inventory(
     }
 }
 
-/// An object graph whose heads wait for the head form of the document.
 struct FramedGraph<'b> {
     pos: usize,
     total_len: usize,
@@ -955,7 +909,6 @@ impl FramedGraph<'_> {
     }
 }
 
-/// The catalog at `graph_end`, or at the end of the value block there.
 fn following_catalog<'c>(
     graph_end: usize,
     catalogs: &HashMap<usize, &'c catalog::Catalog>,
@@ -965,7 +918,6 @@ fn following_catalog<'c>(
     catalogs.get(&graph_end).or_else(at_block_end).copied()
 }
 
-/// Parse one `7C08` candidate, charging the bytes of each record to `walk`.
 fn parse_candidate<'d>(
     data: &'d [u8],
     frame: &Range<usize>,
@@ -1039,44 +991,28 @@ fn parse_candidate<'d>(
     })
 }
 
-/// Roles of the entity slots in one object head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HeadRoles {
-    /// Identity of the owner entity.
     pub(crate) owner: Option<u32>,
-    /// Runtime class number.
     pub(crate) class_ref: Option<u32>,
-    /// Identity of the containing root entity.
     pub(crate) storage_ref: Option<u32>,
 }
 
-/// Lead bit of the field slot.
 const HEAD_FIELD: u8 = 0x01;
-/// Lead bit of the class slot.
 const HEAD_CLASS: u8 = 0x02;
-/// Lead bit of the persistent-identity slot. A lead with this bit and without
-/// the two bits below it has a marker byte in front of its slots.
 const HEAD_IDENTITY: u8 = 0x04;
-/// Lead bit of the link slot.
 const HEAD_LINK: u8 = 0x08;
-/// Lead bit of the owner slot.
 const HEAD_OWNER: u8 = 0x10;
-/// Lead bit of the root slot.
 const HEAD_ROOT: u8 = 0x40;
-/// Lead bits that no marked head sets.
 const HEAD_CLASS_BITS: u8 = 0xa0;
 
-/// Lead bits of a class-lead head: the slots after its class.
 const CLASS_LEAD_IDENTITY: u8 = 0x01;
 const CLASS_LEAD_LINK: u8 = 0x02;
 const CLASS_LEAD_OWNER: u8 = 0x04;
-/// Lead bit that no class-lead head sets.
 const CLASS_LEAD_UNUSED: u8 = 0x08;
 
-/// Length of the bytes after `f6` in front of a slot token.
 const HEAD_FIXED_PREFIX: usize = 16;
 
-/// One slot of an object head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeadSlot {
     Field,
@@ -1087,8 +1023,6 @@ enum HeadSlot {
     Root,
 }
 
-/// The slots of a marked head in stored order. `marker` is the token of the
-/// marker byte, when the lead has one.
 fn marked_slots(lead: u8, marker: Option<&HeadToken>) -> impl Iterator<Item = HeadSlot> {
     let (class, identity) = match marker {
         Some(marker) => (
@@ -1107,7 +1041,6 @@ fn marked_slots(lead: u8, marker: Option<&HeadToken>) -> impl Iterator<Item = He
     ])
 }
 
-/// The slots after the class of a class-lead head, in stored order.
 fn class_lead_slots(lead: u8) -> impl Iterator<Item = HeadSlot> {
     stored_slots([
         (
@@ -1126,8 +1059,6 @@ fn stored_slots<const N: usize>(slots: [(HeadSlot, bool); N]) -> impl Iterator<I
         .filter_map(|(slot, stored)| stored.then_some(slot))
 }
 
-/// The slots of a decoded head, each with its token and the bytes in front of
-/// that token. The bytes of a head outside the grammar fill no slot.
 fn filled_slots(head: &[HeadToken]) -> Vec<(HeadSlot, Option<&[u8]>, &HeadToken)> {
     let Some((HeadToken::Lead(lead), tokens)) = head.split_first() else {
         return Vec::new();
@@ -1163,10 +1094,6 @@ fn filled_slots(head: &[HeadToken]) -> Vec<(HeadSlot, Option<&[u8]>, &HeadToken)
         .collect()
 }
 
-/// Assign the slots of a head that the head grammar covers completely.
-///
-/// A slot token with bytes in front of it names an entity outside the graph.
-/// It assigns no owner and no root.
 pub(crate) fn head_roles(head: &[HeadToken]) -> HeadRoles {
     let mut roles = HeadRoles {
         owner: None,
@@ -1193,9 +1120,6 @@ pub(crate) fn head_roles(head: &[HeadToken]) -> HeadRoles {
     roles
 }
 
-/// The persistent identity of a head and the stored identity in front of it:
-/// the bytes of an `E5` prefix, or the whole of an `F6` one. `None` where the
-/// head has no such slot or its slot names no entity.
 pub(crate) fn persistent_identity(head: &[HeadToken]) -> Option<(Option<&[u8]>, u32)> {
     filled_slots(head)
         .into_iter()
@@ -1213,29 +1137,24 @@ pub(crate) fn persistent_identity(head: &[HeadToken]) -> Option<(Option<&[u8]>, 
         })
 }
 
-/// Whether a head has an owner slot.
 pub(crate) fn has_owner_slot(head: &[HeadToken]) -> bool {
     filled_slots(head)
         .iter()
         .any(|(slot, _, _)| *slot == HeadSlot::Owner)
 }
 
-/// The two forms of a head. All heads of one document have the same form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeadForm {
     Marked,
     ClassLead,
 }
 
-/// The tokens of one head in each form whose grammar covers it completely.
 enum HeadReading {
     One(HeadForm, Vec<HeadToken>),
     Both {
         marked: Vec<HeadToken>,
         class_lead: Vec<HeadToken>,
     },
-    /// The bytes of a head outside both grammars stay literal, because no slot
-    /// of it is assigned.
     Neither(Vec<HeadToken>),
 }
 
@@ -1256,7 +1175,6 @@ impl HeadReading {
         }
     }
 
-    /// The tokens of a head of a document with heads of `form`.
     fn tokens(self, form: HeadForm) -> Vec<HeadToken> {
         match self {
             Self::One(_, tokens) | Self::Neither(tokens) => tokens,
@@ -1268,7 +1186,6 @@ impl HeadReading {
     }
 }
 
-/// The numbers of heads of one document that one grammar or both cover.
 #[derive(Default)]
 struct HeadForms {
     marked: usize,
@@ -1293,7 +1210,6 @@ impl HeadForms {
         forms
     }
 
-    /// The form of the heads that both grammars cover.
     const fn form(&self) -> HeadForm {
         if self.class_lead > self.marked {
             HeadForm::ClassLead
@@ -1302,7 +1218,6 @@ impl HeadForms {
         }
     }
 
-    /// The number of heads that have an assumed form.
     const fn assumed(&self) -> usize {
         if (self.marked == 0) == (self.class_lead == 0) {
             self.both
@@ -1312,7 +1227,6 @@ impl HeadForms {
     }
 }
 
-/// `<lead> [<marker>] <slot>*`, with one lead bit for each slot.
 fn marked_head(lead: u8, bytes: &[u8]) -> Option<Vec<HeadToken>> {
     (lead & HEAD_CLASS_BITS == 0).then_some(())?;
     let mut tokens = vec![HeadToken::Lead(lead)];
@@ -1335,9 +1249,6 @@ fn marked_head(lead: u8, bytes: &[u8]) -> Option<Vec<HeadToken>> {
     (at == bytes.len()).then_some(tokens)
 }
 
-/// `<class:u4, bits:u4> [FD <class>] <slot>* <root>`: the class is in the high
-/// four bits of the lead, or in a token after `FD` when those bits are zero.
-/// `FE` stands in place of a root that the object does not have.
 fn class_lead_head(lead: u8, bytes: &[u8]) -> Option<Vec<HeadToken>> {
     (lead & CLASS_LEAD_UNUSED == 0).then_some(())?;
     let mut tokens = vec![HeadToken::Lead(lead)];
@@ -1360,7 +1271,6 @@ fn class_lead_head(lead: u8, bytes: &[u8]) -> Option<Vec<HeadToken>> {
     (at == bytes.len()).then_some(tokens)
 }
 
-/// Read the slot at `at` and return its end.
 fn push_slot(
     tokens: &mut Vec<HeadToken>,
     bytes: &[u8],
@@ -1386,7 +1296,6 @@ fn push_slot(
     Some(end)
 }
 
-/// The offset of the slot token at `at`, after the bytes in front of it.
 fn head_prefix_end(bytes: &[u8], at: usize) -> Option<usize> {
     match *bytes.get(at)? {
         0xe5 => blob_end(bytes, at),
@@ -1400,7 +1309,6 @@ fn atom(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     match byte {
         0x80..=0xd0 => Some((u32::from(byte - 0x80), 1)),
         0x51..=0x7f => Some((u32::from(byte), 1)),
-        // A payload atom must leave the framing terminator after its data.
         0xd1..=0xe4 if at + 2 < bytes.len() => Some((
             u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + 1,
             2,
@@ -1419,9 +1327,6 @@ fn escaped_atom(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     atom(bytes, at)
 }
 
-/// Entity identity (or `None` for a `09` field-of-entity member) and payload
-/// offset of each member of a list, or `None` for a list that ends before its
-/// declared member count.
 pub(crate) fn complete_list_members(
     declared_count: u32,
     items: &[ListItem],
@@ -1562,7 +1467,6 @@ fn blob_declared_end(bytes: &[u8], at: usize) -> Option<usize> {
     at.checked_add(5)?.checked_add(declared_len)
 }
 
-/// Structural classification of decoded payload fields.
 pub(crate) fn classify(fields: &[PayloadField]) -> PayloadSubtype {
     let triplets = fields
         .windows(3)

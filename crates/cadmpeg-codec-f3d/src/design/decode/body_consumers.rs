@@ -11,7 +11,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_reference_tails::{for_each_selection, is_selection_type};
 use super::component_items::CreatingItems;
-use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
 use crate::design::decode::scopes::base_feature::{
@@ -23,9 +22,10 @@ use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 
 pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
@@ -33,9 +33,6 @@ pub(crate) const MESH_TESSELLATE_TYPE_GUID: &str = "86133A9B-B604-4283-B9BA-C5D3
 pub(crate) const SURFACE_STITCH_TYPE_GUID: &str = "16722593-7399-4963-9EB3-656FE1949577";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
-/// The `BoxPrimitive`, `CylinderPrimitive`, `SpherePrimitive`,
-/// `TorusPrimitive`, `CoilPrimitive`, and `Pipe` scopes, which name the bodies
-/// that they consume in their consumed-node run alone.
 const RUN_CONSUMER_TYPE_GUIDS: [&str; 6] = [
     "F193B033-8CB7-4CC9-B18E-D1E06A07D72E",
     "6AA4C36C-52A2-48D2-A062-69FE123B84D1",
@@ -46,8 +43,6 @@ const RUN_CONSUMER_TYPE_GUIDS: [&str; 6] = [
 ];
 pub(super) const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const BOUNDARY_FILL_TYPE_GUID: &str = "49004167-470D-4892-B50E-5C589B1486D2";
-/// The paste and body-to-component objects, each of which owns a `Base
-/// Feature` scope.
 const BODY_PLACEMENT_TYPE_GUIDS: [&str; 2] = [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID];
 const BASE_FEATURE_TYPE_GUID: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const LOCAL_REFERENCE_LEN: usize = 11;
@@ -57,10 +52,6 @@ const LOCAL_REFERENCE_LEN: usize = 11;
 const TABLE_ZERO_RUN: usize = 3;
 const TYPED_TABLE_ZERO_RUN: usize = 1;
 
-/// The Design entity suffix of each body whose hidden browser node a
-/// consuming scope selects, with the entity ids of the scopes that select it
-/// and of the timeline items that own these scopes, link them, or create their
-/// components.
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
@@ -73,9 +64,6 @@ pub(super) fn consumed_body_entities(
     Ok(consumed)
 }
 
-/// Record on each `Extrude` scope the bodies whose hidden browser nodes it
-/// names as consumed and whose body-map pairs name it as a consumer. Give the
-/// loss of each history-only body whose consumer is assumed.
 pub(crate) fn mark_join_consumed_bodies(
     scan: &ContainerScan,
     bindings: &[DesignBodyBinding],
@@ -93,17 +81,19 @@ pub(crate) fn mark_join_consumed_bodies(
         ) else {
             continue;
         };
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let consumers: HashMap<u64, &[u64]> = bindings
             .iter()
-            .filter(|binding| crate::ids::native_stream(binding.id()) == Some(stream.as_str()))
+            .filter(|binding| {
+                cadmpeg_f3d_native::ids::native_stream(binding.id()) == Some(stream.as_str())
+            })
             .map(|binding| (binding.entity_suffix, binding.consumers.as_slice()))
             .collect();
         let mut by_scope = HashMap::<u64, Vec<DesignCombineBodyNode>>::new();
         let listed = |entity: u64| {
             bindings.iter().any(|binding| {
                 binding.entity_suffix == entity
-                    && crate::ids::native_stream(binding.id()) == Some(stream.as_str())
+                    && cadmpeg_f3d_native::ids::native_stream(binding.id()) == Some(stream.as_str())
                     && (binding.component_owner.is_some() || binding.component_owner_unresolved)
             })
         };
@@ -137,10 +127,9 @@ pub(crate) fn mark_join_consumed_bodies(
         if by_scope.is_empty() {
             continue;
         }
-        for scope in scopes
-            .iter_mut()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
+        for scope in scopes.iter_mut().filter(|scope| {
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+        }) {
             let Some(mut nodes) = by_scope.remove(&u64::from(scope.record_index)) else {
                 continue;
             };
@@ -155,8 +144,6 @@ pub(crate) fn mark_join_consumed_bodies(
     Ok(losses)
 }
 
-/// The loss of the body `entity` that is assumed to end at the first of
-/// `scopes`, each with the item at which it stands.
 fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -> LossNote {
     let scopes = scopes
         .iter()
@@ -171,41 +158,17 @@ fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -
     ))
 }
 
-/// One hidden browser node that a consuming scope selects.
 #[derive(Clone, Copy)]
 struct ConsumedNode {
-    /// Entity of the consuming scope.
     scope: u64,
-    /// Whether the consuming scope is an `Extrude`.
     extrude: bool,
-    /// Record of the browser node.
     record: u64,
-    /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
-    /// The timeline item at which a scope stands that no timeline lists, no
-    /// other scope owns, and a component of a PCB item holds: the item to
-    /// which the document links the scope, or else the PCB item.
     item: Option<u64>,
-    /// Whether the scope stands at a timeline item, its consumed-node run
-    /// omits the node, and it consumes the body because no other timeline item
-    /// is known to.
     assumed: bool,
 }
 
-/// The hidden browser nodes that consuming scopes name. An `Extrude`, a
-/// `SurfaceStitch`, or a scope of [`RUN_CONSUMER_TYPE_GUIDS`] names them in its
-/// consumed-node run. A join `Extrude` of type version `8` names its hidden
-/// participants too when another participant that it names stores hidden flag
-/// `0` or is `listed` in a Body container. A `Combine`, a `SurfaceStitch`, or a
-/// join whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope that stands at a timeline item ends the body: a
-/// timeline lists the scope, or the item that links it or creates its
-/// component. A linked scope that repeats its item stands as an item of its own.
-/// Each `RemoveBody` scope consumes for the item that owns it too, and each
-/// other scope for the item that links it or creates its component. A
-/// `SurfaceStitch` that made no body ends only a body that no other timeline
-/// item ends.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -248,7 +211,7 @@ fn consumed_nodes(
         .collect();
     let bytes = root.window();
     let nodes = entities_of(meta, |guid| {
-        crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let groups = entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
@@ -373,7 +336,6 @@ fn consumed_nodes(
         });
     consumed.extend(ended);
     let items = removal_items(bytes, meta, &frames, &timeline);
-    // A removal scope with an owner stands where its owner stands.
     for named in &mut consumed {
         named.item = named.item.filter(|_| !items.contains_key(&named.scope));
     }
@@ -426,8 +388,6 @@ fn consumed_nodes(
     Ok(with_creating_items(consumed))
 }
 
-/// The `RemoveBody` scopes that no timeline lists and whose owner stands at a
-/// timeline item of its own ([`removal_items`]), or is linked to one.
 pub(super) fn removals_of_listed_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -449,8 +409,6 @@ pub(super) fn removals_of_listed_items(
         .collect())
 }
 
-/// The item of the `timeline` to which the document links each scope that is
-/// none of its items.
 fn linking_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -469,7 +427,6 @@ fn linking_items(
         .collect())
 }
 
-/// The records that the timelines of the stream list.
 fn timeline_records(
     bytes: &[u8],
     meta: &MetaStream,
@@ -483,7 +440,6 @@ fn timeline_records(
     .collect()
 }
 
-/// `consumed`, and each node again for the item at which its scope stands.
 fn with_creating_items(mut consumed: Vec<ConsumedNode>) -> Vec<ConsumedNode> {
     let created = consumed
         .iter()
@@ -501,9 +457,6 @@ fn with_creating_items(mut consumed: Vec<ConsumedNode>) -> Vec<ConsumedNode> {
     consumed
 }
 
-/// The `stitches` that made no body: a suppressed, rolled-back, or failed
-/// `SurfaceStitch` keeps its body runs, and no body map pairs the bodies of its
-/// `created` nodes.
 fn idle_stitches(
     root: View<'_>,
     meta: &MetaStream,
@@ -532,8 +485,6 @@ fn idle_stitches(
         .collect())
 }
 
-/// The scopes that the document links to an item of the `timeline` of their own
-/// type. Each repeats the operation of the item in another component.
 fn repeating_scopes(
     bytes: &[u8],
     meta: &MetaStream,
@@ -562,7 +513,6 @@ fn repeating_scopes(
     Ok(repeating)
 }
 
-/// The records that `record` names by a same-segment reference.
 fn named_records(
     bytes: &[u8],
     frames: &HashMap<u64, PrimaryRecordFrame>,
@@ -579,12 +529,6 @@ fn named_records(
         .unwrap_or_default()
 }
 
-/// The item that owns each `RemoveBody` scope that is not in the
-/// `timeline`: the one `Combine`, Boundary Fill, `SurfaceStitch`, paste, or
-/// body-to-component record that names the scope by a same-segment reference. A
-/// scope that several of these records name has no owner. A paste or
-/// body-to-component object stands in the timeline as the `Base Feature` scope
-/// that it owns, which is given too.
 fn removal_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -628,18 +572,11 @@ fn removal_items(
         .collect()
 }
 
-/// The browser nodes of the bodies that a scope creates and consumes.
 struct BodyRuns {
     created: Vec<u64>,
     consumed: Vec<u64>,
 }
 
-/// The body runs of an `Extrude`, `Combine`, or `SurfaceStitch` scope or a
-/// scope of [`RUN_CONSUMER_TYPE_GUIDS`]. Three counted runs end where the
-/// counted GUID of the scope starts: the created browser `nodes`, the consumed
-/// browser `nodes`, and the body-operand `groups`. The ordered-reference table
-/// of the scope follows the GUID. `None` unless exactly one counted GUID of the
-/// scope stands between three such runs and a table.
 fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Option<BodyRuns> {
     let mut runs = record
         .windows(size_of::<u32>())
@@ -658,8 +595,6 @@ fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Opti
     runs.next().filter(|_| runs.next().is_none())
 }
 
-/// Whether the counted ordered-reference table of a scope follows the counted
-/// GUID that ends at `guid_end`.
 fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
     [TABLE_ZERO_RUN, TYPED_TABLE_ZERO_RUN]
         .into_iter()
@@ -676,14 +611,12 @@ fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
                 && gap.is_some_and(|gap| gap.iter().all(|byte| *byte == 0))
                 && (0..count).all(|_| {
                     take_reference(record, &mut cursor)
-                        .and_then(crate::bytes::Reference::into_local)
+                        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
                         .is_some_and(|(_, inline)| zeros == TABLE_ZERO_RUN || inline.is_some())
                 })
         })
 }
 
-/// The counted run of local references to `members` that ends at `end`, and
-/// the offset of its count.
 fn reference_run_before(
     record: &[u8],
     end: usize,
@@ -724,7 +657,6 @@ fn browser_node(
     })
 }
 
-/// A join or cut `Extrude` scope prologue whose result operation is join.
 fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
     let Some(record) = bytes.get(frame.start..frame.member_end) else {
         return false;
@@ -746,7 +678,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
         && crate::design::decode::scopes::shared_frames::extrude_operation_at(
             record,
             boolean_frame::OPERATION_FIELDS + operation_fields::OPERATION,
-        ) == Some(crate::records::feature::extrude::DesignExtrudeOperation::Join)
+        ) == Some(cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join)
 }
 
 pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
@@ -757,8 +689,6 @@ pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) ->
         .collect()
 }
 
-/// The scope among `owners` that owns a selection record: the record ends
-/// with a local reference to it, in the plain or the inline-typed spelling.
 fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Option<u64> {
     [LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
         .into_iter()
@@ -772,8 +702,6 @@ fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Opti
         })
 }
 
-/// The references of a browser node: its hidden flag, its body entity, and
-/// the creating scope that it names next.
 pub(super) struct NodeReferences {
     hidden: bool,
     pub(super) entity: u64,
@@ -790,7 +718,7 @@ pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option
     };
     let entity = take_reference(record, &mut cursor)?.into_local()?.0;
     let creating_scope = take_reference(record, &mut cursor)
-        .and_then(crate::bytes::Reference::into_local)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
         .map(|(scope, _)| scope);
     Some(NodeReferences {
         hidden,

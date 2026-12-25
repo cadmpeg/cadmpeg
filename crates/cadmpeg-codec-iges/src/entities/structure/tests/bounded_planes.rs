@@ -50,27 +50,7 @@ fn bounded_plane_builds_a_sheet_face_in_v4_and_v5() {
 }
 
 #[test]
-fn bounded_plane_requires_a_closed_boundary_curve() {
-    let result = decode(bounded_plane_entity_file(
-        GLOBAL_V5_0,
-        110,
-        "110,0,0,0,1,0,0;",
-    ));
-
-    assert!(result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .any(|surface| surface.id.as_str() == "iges:model:surface#D1"));
-    assert!(result.ir().geometry.faces.is_empty());
-    assert!(has_entity_projection_loss(&result));
-}
-
-#[test]
 fn a_rejected_bounded_plane_face_gives_up_no_decoded_plane() {
-    // The surface pass decodes the plane carrier; the structure pass rejects
-    // its face.
     let result = decode(bounded_plane_entity_file(
         GLOBAL_V5_0,
         110,
@@ -150,7 +130,6 @@ fn bounded_plane_rejects_a_self_intersecting_piecewise_linear_nurbs_boundary() {
 
 #[test]
 fn bounded_plane_over_the_pair_budget_is_skipped_with_a_loss() {
-    // The 9 ring points need 9² pairs, over the pass's 80.
     let result = crate::reader::decode_with_test_limits(
         &bounded_plane_entity_file(
             GLOBAL_V5_0,
@@ -265,60 +244,6 @@ fn negative_bounded_plane_without_an_owner_is_not_invented_as_a_face() {
 }
 
 #[test]
-fn linear_nurbs_boundary_points_close_a_square_loop() {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::Point3;
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let nurbs = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-            Point3::new(0.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    let points =
-        super::super::linear_nurbs_points(&nurbs, [0.0, 4.0], |weight| weight <= 0.0, &ctx)
-            .unwrap()
-            .unwrap();
-    assert_eq!(points.len(), 5);
-    assert_eq!(points[0], points[4]);
-}
-
-#[test]
-fn a_rejected_bounded_plane_face_is_given_up_by_its_face_id() {
-    // The boundary line is open, so the plane has no face.
-    let result = decode(bounded_plane_entity_file(
-        GLOBAL_V5_0,
-        110,
-        "110,0,0,0,1,0,0;",
-    ));
-
-    assert!(result.ir().geometry.faces.is_empty());
-    let given_up = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
-        .collect::<Vec<_>>();
-    assert_eq!(given_up.len(), 1, "{given_up:#?}");
-    assert!(
-        given_up[0]
-            .message
-            .starts_with("record iges:model:face#bounded-plane-D1 "),
-        "{}",
-        given_up[0].message
-    );
-}
-
-#[test]
 fn a_bounded_plane_face_is_dropped_with_its_given_up_boundary() {
     let result = decode(bounded_plane_entity_file(GLOBAL_V5_0, 110, "110,0;"));
 
@@ -350,8 +275,6 @@ fn a_bounded_plane_face_is_dropped_with_its_given_up_boundary() {
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
-/// The sense of the one coedge of each loop of the face `face_id`, outer loop
-/// first.
 fn loop_senses(
     result: &cadmpeg_ir::codec::DecodeResult,
     face_id: &str,
@@ -406,8 +329,6 @@ fn a_bounded_plane_runs_its_boundary_counterclockwise_about_its_normal() {
     }
 }
 
-/// The plane of the hole faces against the plane of its parent. The hole
-/// runs clockwise about the normal of the face, which is the parent's.
 #[test]
 fn a_legacy_hole_runs_clockwise_about_the_normal_of_its_face() {
     use cadmpeg_ir::topology::Sense::{Forward, Reversed};

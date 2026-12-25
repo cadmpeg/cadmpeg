@@ -117,7 +117,6 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The parameters of this document that the expression of `parameter` names.
 fn targets(parameter: &DesignParameter) -> impl Iterator<Item = &ParameterId> {
     let references = match &parameter.definition {
         ParameterDefinition::Expression(expression) => expression.references(),
@@ -133,7 +132,6 @@ fn targets(parameter: &DesignParameter) -> impl Iterator<Item = &ParameterId> {
         })
 }
 
-/// Each sketch with its entities and constraints.
 fn sketches(ir: &CadIr) -> Result<BTreeMap<&SketchId, (&Sketch, Members<'_>)>, CodecError> {
     let design = &ir.design;
     let mut sketches: BTreeMap<_, _> = design

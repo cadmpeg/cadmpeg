@@ -3,7 +3,7 @@
 
 use super::super::super::body::tests::Stated;
 use super::*;
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignVertexRecipe, DesignVertexRecipeDraft, DesignWorkPointConstruction, DesignWorkPointInput,
     DesignWorkPointInputCarrier, DesignWorkPointRule,
 };
@@ -11,8 +11,9 @@ use crate::records::feature::work_geometry::{
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 pub(super) fn vertex_recipe() -> DesignVertexRecipe {
-    let class_tag =
-        |tag: &str| crate::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap();
+    let class_tag = |tag: &str| {
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap()
+    };
     DesignVertexRecipe::try_new(DesignVertexRecipeDraft {
         record_index: 42,
         byte_offset: 100,

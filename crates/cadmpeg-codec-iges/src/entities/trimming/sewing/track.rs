@@ -17,24 +17,13 @@ use std::borrow::Cow;
 
 use super::EPS_PCURVE_SPAN_COMPARE;
 
-/// The equal steps over a whole curve that bound the length of each scan step.
 const SCAN_SAMPLES: usize = 32;
-/// How far a curve can leave the chord between two scan samples, relative to
-/// the length of the chord.
 const SCAN_CHORD_BULGE: f64 = 0.25;
-/// The least scan steps in one span of a spline. An arc in one span turns by less
-/// than half a turn.
 const CURVE_SPAN_STEPS: usize = 2;
-/// The least scan steps between two turns of a parameter curve. A straight one
-/// can run a full turn around its surface.
 const PCURVE_SPAN_STEPS: usize = 8;
-/// The scan steps that show whether a curve turns between two knots, and how far
-/// its middle then leaves the chord, relative to the length of the chord.
 const SPAN_PROBE_STEPS: usize = 2;
 const SPAN_TURN_BULGE: f64 = 0.05;
 
-/// The most steps of a search for the foot of a point, and the most trials of
-/// one step.
 const FOOT_STEPS: usize = 32;
 const FOOT_TRIALS: usize = 13;
 
@@ -44,7 +33,6 @@ pub(super) fn count_to_f64(count: usize) -> Result<f64, CodecError> {
         .map_err(|_| CodecError::malformed("sample count exceeds u32 precision range"))
 }
 
-/// The surface of a face.
 pub(super) struct FaceCarrier<'a, 'ir>(pub(super) ModelSurfaceEvaluator<'a, 'ir>);
 
 impl FaceCarrier<'_, '_> {
@@ -64,7 +52,6 @@ impl FaceCarrier<'_, '_> {
         finite_or_refusal(self.0.partials(EvaluationAdmission::Decode(ctx), u, v))
     }
 
-    /// The point of the surface at `parameter` of `pcurve`.
     pub(super) fn lifted(
         &self,
         ctx: &DecodeContext<'_>,
@@ -78,8 +65,6 @@ impl FaceCarrier<'_, '_> {
         Ok(point.map(FinitePoint3::get))
     }
 
-    /// Samples of `pcurve` on the surface, from the first to the second parameter
-    /// of `range`.
     pub(super) fn sample(
         &self,
         ctx: &DecodeContext<'_>,
@@ -117,15 +102,11 @@ impl FaceCarrier<'_, '_> {
     }
 }
 
-/// A search for the foot of a point on a part of a curve.
 #[derive(Clone, Copy)]
 pub(super) struct Search {
     pub(super) target: Point3,
-    /// The parameters at the ends of the part.
     pub(super) window: [f64; 2],
-    /// A parameter near the foot.
     pub(super) seed: f64,
-    /// The distance from the target at which the search is done.
     pub(super) reach: f64,
 }
 
@@ -141,7 +122,6 @@ impl Search {
     }
 }
 
-/// A place on a curve, and its distance from the point whose foot it is.
 #[derive(Clone, Copy)]
 pub(super) struct Place {
     pub(super) parameter: f64,
@@ -159,39 +139,31 @@ impl From<Foot<1>> for Place {
     }
 }
 
-/// The curve of an edge, in the direction of the edge.
 pub(super) enum EdgeTrack<'a, 'ir> {
     Curve {
         geometry: &'a CurveGeometry,
         range: [f64; 2],
     },
-    /// The parameter curves of a use of the edge, on the surface of the face. Each
-    /// has an equal part of the parameters `0..1`.
     Lifted {
         carrier: FaceCarrier<'a, 'ir>,
         parts: Vec<LiftedPart<'a>>,
         count: f64,
-        /// Whether the parameter curves run against the edge.
         reversed: bool,
     },
 }
 
-/// One parameter curve of an edge.
 pub(super) struct LiftedPart<'a> {
-    /// The parts before this one.
     pub(super) start: f64,
     pub(super) pcurve: &'a PcurveGeometry,
     pub(super) range: [f64; 2],
 }
 
 impl LiftedPart<'_> {
-    /// The parameter of the curve that lies `passed` parts from the first.
     fn parameter(&self, passed: f64) -> f64 {
         let [start, end] = self.range;
         start + (end - start) * (passed - self.start).clamp(0.0, 1.0)
     }
 
-    /// The parts from the first to `parameter` of the curve.
     fn passed(&self, parameter: f64) -> f64 {
         let [start, end] = self.range;
         if start == end {
@@ -209,7 +181,6 @@ impl EdgeTrack<'_, '_> {
         }
     }
 
-    /// The parameter at `fraction` of the range.
     pub(super) fn parameter(&self, fraction: f64) -> f64 {
         let [start, end] = self.range();
         start + (end - start) * fraction
@@ -244,8 +215,6 @@ impl EdgeTrack<'_, '_> {
         }
     }
 
-    /// The parameters at which the edge may turn: the knots of its curve, or
-    /// where two of its parameter curves meet and the knots of each.
     fn turns(&self) -> Cow<'_, [f64]> {
         match self {
             Self::Curve { geometry, .. } => {
@@ -273,7 +242,6 @@ impl EdgeTrack<'_, '_> {
         }
     }
 
-    /// Samples of the edge, a line at its ends only.
     pub(super) fn sample(&self, ctx: &DecodeContext<'_>) -> Result<Option<Polyline>, CodecError> {
         let (whole, span) = match self {
             Self::Curve { .. } if self.is_line() => (1, 1),
@@ -286,9 +254,6 @@ impl EdgeTrack<'_, '_> {
         })
     }
 
-    /// The place nearest to `target` on the edge, whose samples are `samples`.
-    /// `None` where the edge does not pass the target within `tolerance`, and the
-    /// search ends at the distance `reach`.
     pub(super) fn nearest(
         &self,
         ctx: &DecodeContext<'_>,
@@ -352,8 +317,6 @@ impl EdgeTrack<'_, '_> {
     }
 }
 
-/// The parameter `fraction` in `0..1`, counted from the other end where
-/// `reversed`.
 pub(super) fn along(reversed: bool, fraction: f64) -> f64 {
     if reversed {
         1.0 - fraction
@@ -362,21 +325,11 @@ pub(super) fn along(reversed: bool, fraction: f64) -> f64 {
     }
 }
 
-/// How finely a scan samples a curve.
 struct ScanSteps {
-    /// The equal steps over the whole range that bound the length of each step.
     whole: usize,
-    /// The least steps between two neighbouring knots where the curve turns between
-    /// them.
     span: usize,
 }
 
-/// Samples of the curve that `point_at` evaluates over `range`, in the direction
-/// of the range: at its ends, at the `knots` inside it, and at equal steps between
-/// them. A chord cuts off a corner of the curve that lies between two samples,
-/// and a spline has its corners at its knots. The pieces of a joined curve can
-/// have parameter ranges of very different lengths, so each has its own steps.
-/// `None` where the curve has no point.
 fn scan(
     [start, end]: [f64; 2],
     steps: &ScanSteps,
@@ -431,14 +384,11 @@ fn scan(
     Ok(Some(Polyline::new(samples)))
 }
 
-/// Samples of a curve in the order of their parameters.
 pub(super) struct Polyline {
     samples: Vec<(f64, Point3)>,
-    /// The distance from each sample to the next.
     chords: Vec<f64>,
 }
 
-/// The part of a curve between two neighbouring samples.
 #[derive(Clone, Copy)]
 pub(super) struct Step {
     pub(super) from: (f64, Point3),
@@ -447,8 +397,6 @@ pub(super) struct Step {
 }
 
 impl Step {
-    /// The distance of `point` from the chord, where the curve can pass the point
-    /// within `tolerance`.
     pub(super) fn gap(&self, point: Point3, tolerance: f64) -> Option<f64> {
         let reach = near_chord(tolerance, self.chord);
         let (from, to) = (self.from.1, self.to.1);
@@ -463,8 +411,6 @@ impl Step {
         Some(point_segment_distance(point, from, to)).filter(|gap| *gap <= reach)
     }
 
-    /// The search for the foot of `target` on this part of the curve, from the
-    /// place of the foot on the chord.
     pub(super) fn search(&self, target: Point3, reach: f64) -> Search {
         let (fraction, _) = nearest_on_segment(target, self.from.1, self.to.1);
         let window = [self.from.0, self.to.0];
@@ -511,8 +457,6 @@ impl Polyline {
         self.chords.iter().copied().fold(0.0, f64::max)
     }
 
-    /// The part of `length`, the length of the polyline, up to the point `point` at
-    /// `parameter`.
     pub(super) fn length_fraction(&self, length: f64, parameter: f64, point: Point3) -> f64 {
         let mut passed = 0.0;
         for step in self.steps() {
@@ -526,14 +470,10 @@ impl Polyline {
     }
 }
 
-/// How far from a chord between two scan samples a point can lie that the curve
-/// between the samples passes within `tolerance`.
 pub(super) fn near_chord(tolerance: f64, chord: f64) -> f64 {
     tolerance * 2.0 + chord * SCAN_CHORD_BULGE
 }
 
-/// The place on the segment from `a` to `b` nearest to `p`, as the part of the
-/// segment before it and as a point.
 pub(super) fn nearest_on_segment(p: Point3, a: Point3, b: Point3) -> (f64, Point3) {
     let ab = b.vector_from(a);
     let denom = ab.dot(ab);

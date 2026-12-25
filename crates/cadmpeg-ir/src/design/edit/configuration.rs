@@ -24,21 +24,16 @@ use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::design::normalize::states::{
     each_target, each_target_state_mut, place_in_states, Reach, States,
 };
-use crate::design::refs::{Evaluated, Member, Position, StateRef};
+use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Process;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::CadIr;
 
-/// What one current state exchanges.
 struct Exchange {
-    /// The current state's index in its scope.
     index: usize,
-    /// The outgoing extent.
     outgoing: State,
-    /// The incoming configuration's evaluation at the state's position, and
-    /// its resolved state.
     incoming: Option<(EvaluationId, ResolvedState)>,
 }
 
@@ -48,20 +43,16 @@ struct StateMove {
     ids: BTreeSet<String>,
 }
 
-/// The key part of an id: the text after its `#`.
 fn key(id: &str) -> &str {
     id.split_once('#').map_or(id, |(_, key)| key)
 }
 
-/// The `<format>:<scope>:` prefix of an id.
 fn namespace(id: &str) -> Option<String> {
     let (space, _) = id.split_once('#')?;
     let mut parts = space.splitn(3, ':');
     Some(format!("{}:{}:", parts.next()?, parts.next()?))
 }
 
-/// Rebases every process state based on the design state `from` onto `to`,
-/// which holds the same resolved state.
 fn rebase_process(process: &mut Process, from: &StateBase, to: &StateBase) {
     for state in &mut process.states {
         if let Some(ProcessContent {
@@ -107,8 +98,6 @@ impl CadIr {
         Some(Position::after_members(id, members))
     }
 
-    /// A new evaluation id for the outgoing configuration's state at a
-    /// position, in the configuration id's namespace.
     fn mint_evaluation(
         &self,
         configuration: &ConfigurationId,
@@ -139,8 +128,6 @@ impl CadIr {
         EvaluationId::mint(candidate).map_err(malformed)
     }
 
-    /// [`Editor::set_active_configuration`](super::Editor::set_active_configuration)
-    /// on the document itself.
     pub(super) fn set_active_configuration(
         &mut self,
         scope: &ProductDefinitionId,
@@ -352,7 +339,10 @@ impl CadIr {
                 .iter()
                 .zip(reached)
                 .find(|(movement, reached)| **reached && movement.ids.contains(id))
-                .map(|(movement, _)| &movement.outgoing)
+                .map(|(movement, _)| InState {
+                    state: &movement.outgoing,
+                    id: None,
+                })
         })
         .map_err(malformed)
     }
@@ -385,11 +375,6 @@ impl CadIr {
         }
     }
 
-    /// Writes one current state's outgoing extent into an evaluation of the
-    /// outgoing configuration at the state's position, and rebases the
-    /// evaluations and process states based on that state onto it. An alias of
-    /// the current state gives its place and its dependents to the written
-    /// evaluation.
     fn write_outgoing(
         &mut self,
         scope: &ProductDefinitionId,
@@ -466,9 +451,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Installs the incoming state of one current state, lists its bodies and
-    /// its poses in the current state, removes its evaluation, and rebases the
-    /// evaluations based on that evaluation onto the current state.
     fn install(&mut self, scope: &ProductDefinitionId, scope_at: usize, exchange: Exchange) {
         let Some((incoming, state)) = exchange.incoming else {
             return;
@@ -513,9 +495,6 @@ impl CadIr {
         target.native_ref = native_ref;
     }
 
-    /// Exchanges the cached `resolved` value of every construction of a
-    /// scope's design: its features, containers, sketches, sheet-metal
-    /// rules, and the overrides of its configurations and arrangements.
     fn exchange_scope_constructions(
         &mut self,
         scope: &ProductDefinitionId,

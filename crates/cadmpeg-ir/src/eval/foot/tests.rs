@@ -20,7 +20,6 @@ fn search<const N: usize>(axes: [FootAxis; N]) -> FootSearch<N> {
     }
 }
 
-/// The curve `at` with its tangent `along`.
 fn jet(at: [f64; 3], along: [f64; 3]) -> FootJet<1> {
     let [x, y, z] = at;
     let [dx, dy, dz] = along;
@@ -34,7 +33,6 @@ fn on_parabola(t: f64) -> FootJet<1> {
     jet([t, t * t, 0.0], [1.0, 2.0 * t, 0.0])
 }
 
-/// The foot of `target` on `curve`, which has a value everywhere.
 fn foot_on(
     curve: impl Fn(f64) -> FootJet<1>,
     search: &FootSearch<1>,
@@ -54,7 +52,6 @@ fn a_curve_foot_is_perpendicular_to_the_tangent() {
     let foot = foot_on(on_parabola, &search([FootAxis::Free]), target, 0.0);
     assert!(foot.settled);
     let t = foot.parameters[0].get();
-    // The distance alone would leave an error near the root of its rounding.
     let gap = foot.point.get().vector_from(target);
     let along = gap.dot(Vector3::new(1.0, 2.0 * t, 0.0));
     assert!(along.abs() < 1.0e-12, "{t} {along}");
@@ -123,8 +120,6 @@ fn a_surface_without_two_independent_partials_keeps_its_seed_unsettled() {
     assert_eq!(foot.parameters, [FiniteReal::ZERO; 2]);
 }
 
-/// The first Newton step from the start of this pcurve lands beyond the
-/// target at the distance of the start.
 #[test]
 fn a_step_to_an_equal_distance_does_not_end_the_search() {
     let pcurve = PcurveGeometry::Nurbs {
@@ -166,8 +161,6 @@ fn a_step_to_an_equal_distance_does_not_end_the_search() {
     assert!((foot.parameters[0].get() - 4.0 / 3.0).abs() < 1.0e-9);
 }
 
-/// The surface is skew, so the foot on its edge is not the end of the way to
-/// the foot on the plane beyond the edge.
 #[test]
 fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
     let unit = ParameterInterval::new([0.0, 1.0]).unwrap();
@@ -196,9 +189,6 @@ fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
     }
 }
 
-/// The parallelogram with the sides `du` and `dv` over [0.1, 3]². On a flat
-/// patch the nearest place is the foot on the plane where that lies inside,
-/// and otherwise the nearest of the feet on the four edges.
 #[test]
 fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
     const ENDS: [f64; 2] = [0.1, 3.0];

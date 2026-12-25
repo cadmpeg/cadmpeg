@@ -2,8 +2,8 @@
 //! Stable type identities of parameter-scope families.
 
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
-use crate::records::feature::derived_base;
-use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::derived_base;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
@@ -217,11 +217,11 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::SilhouetteSplit,
     ),
     (
-        crate::records::feature::motion_link::SCOPE_TYPE,
+        cadmpeg_f3d_native::records::feature::motion_link::SCOPE_TYPE,
         DesignFeatureKind::MotionLink,
     ),
     (
-        crate::records::feature::geometric_relationship::SCOPE_TYPE,
+        cadmpeg_f3d_native::records::feature::geometric_relationship::SCOPE_TYPE,
         DesignFeatureKind::GeometricRelationship,
     ),
     (
@@ -299,7 +299,6 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     ),
 ];
 
-/// Type GUID that `CopyPaste` and `CutPaste` scopes share.
 const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
 
 pub(super) fn paste_scope_prefix(
@@ -322,7 +321,6 @@ pub(super) fn paste_scope_prefix(
     }
 }
 
-/// Families that have no typed kind, by type GUID: the scope takes the family name.
 const NATIVE_FAMILIES: &[(&str, &str)] = &[
     (super::super::position::TYPE_GUID, "Position"),
     (derived_base::TYPE_GUID, derived_base::FAMILY),
@@ -354,7 +352,7 @@ pub(crate) fn from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
         .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
         .map(|(_, kind)| kind.clone())
         .or_else(|| {
-            crate::records::feature::mesh_face_groups::SCOPE_TYPES
+            cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                 .iter()
                 .find(|(registered, _, _)| registered.eq_ignore_ascii_case(guid))
                 .map(|(_, _, kind)| kind.clone())

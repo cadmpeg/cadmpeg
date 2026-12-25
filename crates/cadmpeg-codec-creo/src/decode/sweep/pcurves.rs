@@ -109,9 +109,6 @@ pub(super) fn add_extrusion_pcurve(
     Ok(id)
 }
 
-/// The full turn of `point` about `axis` as a pcurve on `surface`: a circle on
-/// a plane, and a line at a constant second parameter on a surface of
-/// revolution.
 fn revolution_boundary_pcurve(
     surface: &SurfaceGeometry,
     point: [f64; 3],
@@ -176,7 +173,6 @@ fn revolution_boundary_pcurve(
     })
 }
 
-/// Whether `point` is on either sheet of `torus`.
 fn is_on_torus(torus: &TorusSurface, point: Point3) -> bool {
     let from_center = point.vector_from(torus.center().get());
     let axis = *torus.frame().axis().as_raw();
@@ -210,7 +206,6 @@ pub(in super::super) fn revolved_brep_surface(
     revolved_section_surface(transform, geometry, axis)
 }
 
-/// An endpoint boundary of a revolved profile segment.
 #[derive(Clone, Copy)]
 pub(in super::super) enum RevolutionBoundary {
     Start,
@@ -218,7 +213,6 @@ pub(in super::super) enum RevolutionBoundary {
 }
 
 impl RevolutionBoundary {
-    /// The boundary key used in native identities.
     pub(super) const fn key(self) -> &'static str {
         match self {
             Self::Start => "start",
@@ -226,7 +220,6 @@ impl RevolutionBoundary {
         }
     }
 
-    /// The other endpoint boundary.
     pub(super) const fn opposite(self) -> Self {
         match self {
             Self::Start => Self::End,

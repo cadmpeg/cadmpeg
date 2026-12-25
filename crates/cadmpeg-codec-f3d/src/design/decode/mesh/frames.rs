@@ -7,28 +7,24 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view, take_reference, Reference};
-use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_filtered_view, lp_utf16_bounded_view, take_reference, Reference,
+};
+use cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 
-/// What the frame of a mesh body states of its place in the mesh collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReceivedBody {
-    /// The one-based position of the body in the order in which the
-    /// collection received its bodies.
     pub(super) ordinal: NonZeroU32,
-    /// Whether the collection lists the body.
     pub(super) listed: bool,
 }
 
-/// Reads the members of a Design record in stored order.
 struct Members<'a> {
     record: &'a [u8],
     at: usize,
 }
 
 impl Members<'_> {
-    /// Passes the exact bytes `expected`.
     fn bytes(&mut self, expected: &[u8]) -> Option<()> {
         let end = self.at.checked_add(expected.len())?;
         (self.record.get(self.at..end)? == expected).then_some(())?;
@@ -76,7 +72,6 @@ impl Members<'_> {
             .map(|_| ())
     }
 
-    /// An indexed header with the record index of the record itself.
     fn header(&mut self) -> Option<()> {
         let (_, index) = lp_ascii_filtered_view(self.record, self.at, 3..=3, u8::is_ascii_digit)?;
         (View::u32_le_at(self.record, index)? == View::u32_le_at(self.record, 7)?).then_some(())?;
@@ -84,7 +79,6 @@ impl Members<'_> {
         Some(())
     }
 
-    /// A physical-material instance, its library, a zero u32 and its preset.
     fn presentation(&mut self) -> Option<()> {
         self.text()?;
         let (library, end) = lp_utf16_bounded_view(self.record, self.at, 36..=36)?;

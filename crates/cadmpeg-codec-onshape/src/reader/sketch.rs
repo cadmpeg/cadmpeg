@@ -30,18 +30,12 @@ pub(in crate::reader) use record::{
     SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
-/// What the query of a plane parameter names.
 pub(super) enum PlanePick<'a> {
-    /// `Top`, `Front`, `Right`, or the id of a plane feature.
     Plane(String),
-    /// The stored id of a face.
     Face(&'a str),
-    /// A cap face that the query states without a stored id.
     Cap,
 }
 
-/// What the one query in `queries` names, where `is_plane` tells whether a
-/// feature id that stands beside a stored face id names a plane feature.
 pub(super) fn plane_pick<'a>(
     queries: &'a [Value],
     is_plane: &dyn Fn(&str) -> bool,
@@ -119,7 +113,6 @@ pub(super) fn plane_pick<'a>(
     face()
 }
 
-/// The frame of the plane that the one query in `queries` names.
 pub(super) fn plane_frame(
     queries: &[Value],
     face: &dyn Fn(&str) -> Reading<SketchFrame>,
@@ -132,8 +125,6 @@ pub(super) fn plane_frame(
     }
 }
 
-/// The frame of the sketch `feature`: its stored attachment where it has one,
-/// which must lie on the plane that its `sketchPlane` query names.
 pub(super) fn frame(
     feature: &Value,
     face: &dyn Fn(&str) -> Reading<Value>,
@@ -152,8 +143,6 @@ pub(super) fn frame(
         ),
         PlanePick::Face(native) => {
             let support = face(native)?;
-            // Without a stored plane object the face closure returns the frame admitted from
-            // the sketch's `sketchMatrix` row, complete with its in-plane axis.
             let complete = support.get("u_axis").is_some();
             (support, complete)
         }
@@ -164,7 +153,6 @@ pub(super) fn frame(
     Ok(attachment_frame(feature, &support)?)
 }
 
-/// The default planes and their frames.
 fn default_plane(name: &str) -> Option<SketchFrame> {
     let (normal, u_axis) = match name {
         "Top" => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -179,15 +167,12 @@ fn default_plane(name: &str) -> Option<SketchFrame> {
     })
 }
 
-/// The call that a query string states, without white space, the optional
-/// `query=` prefix and the closing semicolons.
 fn query_call(script: &str) -> String {
     let compact: String = script.chars().filter(|c| !c.is_whitespace()).collect();
     let call = compact.trim_end_matches(';');
     call.strip_prefix("query=").unwrap_or(call).to_owned()
 }
 
-/// The default plane named by `qCreatedBy(makeId("<name>"),EntityType.FACE)`.
 fn created_default_plane(script: &str) -> Option<&'static str> {
     let call = query_call(script);
     ["Top", "Front", "Right"].into_iter().find(|name| {
@@ -196,7 +181,6 @@ fn created_default_plane(script: &str) -> Option<&'static str> {
     })
 }
 
-/// The plane feature named by `dummyQuery(id+"<feature>.planeOp",EntityType.FACE)`.
 pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
     let call = query_call(query);
     let feature = call
@@ -205,7 +189,6 @@ pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
     (!feature.is_empty() && !feature.contains('"')).then(|| feature.to_owned())
 }
 
-/// The plane feature that a sketch's `sketchPlane` query names, when it names one.
 pub(super) fn plane_feature(sketch: &Value) -> Option<String> {
     match plane_pick(queries(sketch, "sketchPlane").ok()?, &|_| true).ok()? {
         PlanePick::Plane(name) => Some(name),
@@ -217,7 +200,6 @@ pub(super) fn stored_attachment(plane: &Value) -> Mapping<Value> {
     stored_frame(&json!({"plane": plane}))
 }
 
-/// Whether the one query in `queries` names a default plane.
 pub(super) fn names_default_plane(queries: &[Value]) -> bool {
     matches!(plane_pick(queries, &|_| false), Ok(PlanePick::Plane(name)) if default_plane(&name).is_some())
 }
@@ -568,7 +550,6 @@ pub(super) fn map(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
         };
-        // A clockwise arc runs counterclockwise from Onshape's end point.
         let endpoint_refs = match (stored("startPointId"), stored("endPointId")) {
             (Some(start), Some(end)) if clockwise => vec![end.to_owned(), start.to_owned()],
             (Some(start), Some(end)) => vec![start.to_owned(), end.to_owned()],
@@ -780,20 +761,16 @@ struct StatedConstraint {
     parameter: Option<Parameter>,
 }
 
-/// The sketch feature whose dimensions are read.
 struct DimensionScope<'a, 'b> {
     feature: &'a Value,
     inputs: &'a topology::Inputs<'b>,
-    /// The model before the sketch, once a constraint has named a part of it.
     state: std::cell::OnceCell<Mapping<topology::State>>,
     native: &'a str,
-    /// Its position in the history.
     ordinal: usize,
     history: &'a History,
 }
 
 impl DimensionScope<'_, '_> {
-    /// The model before the sketch.
     fn state(&self) -> Mapping<&topology::State> {
         self.state
             .get_or_init(|| self.inputs.load(self.ordinal, self.feature))
@@ -801,8 +778,6 @@ impl DimensionScope<'_, '_> {
             .map_err(Clone::clone)
     }
 
-    /// The feature that made the body holding the vertex or edge `id`, where the stored states
-    /// show it: one feature made each body that can hold it.
     fn maker(&self, id: &str) -> Option<FeatureId> {
         let maker = |body: &String| {
             self.inputs
@@ -818,7 +793,6 @@ impl DimensionScope<'_, '_> {
     }
 }
 
-/// The one id that `query` names without a query string of its own.
 fn stored_id(query: &Value) -> Mapping<&str> {
     let ids = optional_rows(query, "deterministicIds")?;
     match ids {
@@ -829,8 +803,6 @@ fn stored_id(query: &Value) -> Mapping<&str> {
     }
 }
 
-/// Refuses the relation unless the model point `at`, projected onto the sketch
-/// plane, is where the solved sketch has `point`.
 fn solved_at(point: &Locus, at: [f64; 3], plane: &Value, entities: &[SolvedEntity]) -> Mapping<()> {
     let [u, v] = projected(at, plane)?;
     let solved = locus_position(point, entities)?;
@@ -843,7 +815,6 @@ fn solved_at(point: &Locus, at: [f64; 3], plane: &Value, entities: &[SolvedEntit
     Ok(())
 }
 
-/// The relation of a constraint the reader does not read.
 fn native_row(
     constraint: &Value,
     native: &str,
@@ -862,8 +833,6 @@ fn native_row(
     })
 }
 
-/// The stored parameters of `constraint`, of which `dimension` is the row of a
-/// dimension.
 fn operands(
     constraint: &Value,
     loci: &BTreeMap<String, Locus>,
@@ -916,7 +885,6 @@ fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
     };
     entity.geometry.at(key)
 }
-/// Whether the solved sketch holds `id` as a line.
 fn is_line(id: &SketchEntityId, entities: &[SolvedEntity]) -> bool {
     entities
         .iter()
@@ -947,7 +915,6 @@ fn projected_origin(plane: &Value) -> Mapping<[f64; 2]> {
     projected([0.0; 3], plane)
 }
 
-/// The model point `at` in the coordinates of the sketch plane, along its normal.
 fn projected(at: [f64; 3], plane: &Value) -> Mapping<[f64; 2]> {
     let origin = topology::vector(
         plane.get("origin").ok_or("the sketch frame is missing")?,
@@ -987,8 +954,6 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
     })
 }
 
-/// The dimension that the parameter row `dimension` of the constraint
-/// `constraint` states.
 fn dimension_record(
     dimension: &Value,
     angular: bool,
@@ -1049,9 +1014,6 @@ fn constraint_row(
         }
         Ok(locus.entity)
     };
-    // A Horizontal or Vertical constraint states one line, or its first point
-    // and a second point: a sketch point (`localSecond`) or the model origin
-    // (`externalSecond`), which Onshape stores for a point snapped to it.
     let aligned = || -> Mapping<(Locus, Option<Aligned>)> {
         let first = locus("localFirst")?;
         if parameter(constraint, "localSecond").is_ok() {
@@ -1217,7 +1179,6 @@ fn constraint_row(
             };
             let (a, b) = (end(LocusKind::Start)?, end(LocusKind::End)?);
             let [u, v] = projected_origin(plane)?;
-            // The relation names the sketch origin, so the model origin must be there.
             if u != 0.0 || v != 0.0 {
                 return Err("the model origin lies off the sketch origin".into());
             }
@@ -1359,8 +1320,8 @@ fn constraint_row(
                     value,
                 },
                 "DISTANCE" => 'distance: {
-                    let mut first = locus("localFirst")?;
-                    let mut second = locus("localSecond")?;
+                    let first = locus("localFirst")?;
+                    let second = locus("localSecond")?;
                     let direction = match parameter(constraint, "direction") {
                         Ok(row) => row
                             .get("value")
@@ -1374,14 +1335,7 @@ fn constraint_row(
                         "VERTICAL" => Some(false),
                         _ => break 'distance Relation::UnsupportedDistance,
                     };
-                    if let Some(horizontal) = axis {
-                        let a = locus_position(&first, entities)?;
-                        let b = locus_position(&second, entities)?;
-                        let delta = if horizontal { b.u - a.u } else { b.v - a.v };
-                        if delta < 0.0 {
-                            std::mem::swap(&mut first, &mut second);
-                        }
-                    } else {
+                    if axis.is_none() {
                         for operand in [&first, &second] {
                             if operand.kind == LocusKind::Entity
                                 && (parameter(constraint, "halfSpace0").is_ok()

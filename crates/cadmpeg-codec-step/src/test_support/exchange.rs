@@ -11,7 +11,6 @@ use cadmpeg_ir::{CadIr, DecodeFailure};
 use crate::export::write_step;
 use crate::{StepCodec, StepSchema, StepWriteOptions};
 
-/// Write `ir` as `schema` under default options: the document and its report.
 #[track_caller]
 pub(crate) fn written_step(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
     let mut output = Vec::new();
@@ -19,7 +18,6 @@ pub(crate) fn written_step(ir: &CadIr, schema: StepSchema) -> (String, ExportRep
     (String::from_utf8(output).expect("utf8"), report)
 }
 
-/// Write `ir` as `schema`: the document and the losses of its report.
 #[track_caller]
 pub(crate) fn written_with_losses(ir: &CadIr, schema: StepSchema) -> (String, Vec<LossNote>) {
     let (output, report) = written_step(ir, schema);
@@ -40,7 +38,6 @@ pub(crate) fn export(ir: &CadIr) -> String {
     written_step(ir, StepSchema::Ap214).0
 }
 
-/// Decode one complete exchange structure under default options.
 #[track_caller]
 pub(crate) fn decode_source(source: impl AsRef<[u8]>) -> DecodeResult {
     StepCodec::default()
@@ -68,21 +65,51 @@ pub(crate) fn decode_inline_with_options(
     StepCodec::default().decode(&mut Cursor::new(source), options)
 }
 
-pub(crate) fn equivalent_seam_source() -> String {
-    String::from_utf8(include_bytes!("../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
-        .replace(
-            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-            "#57=SEAM_CURVE('',#16,(#56,#69),.PCURVE_S1.);",
-        )
-        .replace(
+pub(crate) const AP214_SHEET: &str = include_str!("../../tests/fixtures/ap214_sheet.p21");
+
+/// Apply `replacements` in order to `base`, then insert `extra_records` just
+/// before `ENDSEC;\nEND-ISO-10303-21;` when non-empty.
+pub(crate) fn patch_p21(base: &str, replacements: &[(&str, &str)], extra_records: &str) -> String {
+    let mut source = base.to_owned();
+    for (from, to) in replacements {
+        source = source.replace(from, to);
+    }
+    if !extra_records.is_empty() {
+        source = source.replace(
             "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);\nENDSEC;\nEND-ISO-10303-21;",
-        )
+            &format!("{extra_records}\nENDSEC;\nEND-ISO-10303-21;"),
+        );
+    }
+    source
 }
 
-/// The text of `ir` written as `schema`, the export report, and the model that
-/// the text decodes to.
+/// Patch `base` and decode the resulting STEP exchange under default options.
+#[track_caller]
+pub(crate) fn decode_patched(
+    base: &str,
+    replacements: &[(&str, &str)],
+    extra_records: &str,
+) -> DecodeResult {
+    decode_source(patch_p21(base, replacements, extra_records))
+}
+
+/// Patch `ap214_sheet.p21` and decode the resulting STEP exchange.
+#[track_caller]
+pub(crate) fn decode_sheet(replacements: &[(&str, &str)]) -> DecodeResult {
+    decode_patched(AP214_SHEET, replacements, "")
+}
+
+pub(crate) fn equivalent_seam_source() -> String {
+    patch_p21(
+        AP214_SHEET,
+        &[(
+            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+            "#57=SEAM_CURVE('',#16,(#56,#69),.PCURVE_S1.);",
+        )],
+        "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);",
+    )
+}
+
 #[track_caller]
 pub(crate) fn written_and_decoded(ir: &CadIr, schema: StepSchema) -> (String, ExportReport, CadIr) {
     let (text, report) = written_step(ir, schema);
@@ -90,8 +117,6 @@ pub(crate) fn written_and_decoded(ir: &CadIr, schema: StepSchema) -> (String, Ex
     (text, report, decoded)
 }
 
-/// The line and instance number of the first `entity` record of `source`, and
-/// the first instance number above every one that `source` uses.
 #[track_caller]
 pub(crate) fn written_record<'a>(source: &'a str, entity: &str) -> (&'a str, u64, u64) {
     fn instance(line: &str) -> Option<u64> {

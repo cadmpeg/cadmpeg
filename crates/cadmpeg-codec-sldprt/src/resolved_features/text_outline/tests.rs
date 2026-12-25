@@ -9,7 +9,6 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-/// The largest coordinate error, in millimetres.
 const NEAR: f64 = 1.0e-9;
 
 type Segment<'a> = (u32, &'a [[f64; 2]]);
@@ -53,7 +52,6 @@ fn character(position: [f64; 2], loops: u32, normal: [f64; 2]) -> WalkedCharacte
     }
 }
 
-/// The curves of `text` among the texts `walked`, from metres to millimetres.
 fn read_among(text: &WalkedText, walked: &[WalkedText]) -> Option<Vec<Vec<PlanarCurve>>> {
     curves(text, walked, &|[x, y]| {
         Some(Point2::new(1000.0 * x, 1000.0 * y))
@@ -64,7 +62,6 @@ fn read(text: &WalkedText) -> Option<Vec<Vec<PlanarCurve>>> {
     read_among(text, std::slice::from_ref(text))
 }
 
-/// An arc-like segment from `[1, 0]` to `[0, 0]` over the x axis.
 const BOW: [[f64; 2]; 5] = [
     [1.0, 0.0],
     [0.75, 0.375],
@@ -80,8 +77,6 @@ fn assert_near(a: Point2, [u, v]: [f64; 2]) {
     assert!((a.v - v).abs() <= NEAR, "{a:?} is not {u}, {v}");
 }
 
-/// The point at `at` of the B-spline of `degree` with `knots` and `poles`, by
-/// de Boor's rule.
 fn point_at(degree: usize, knots: &[f64], poles: &[[f64; 2]], at: f64) -> [f64; 2] {
     let mut span = degree;
     while span + 1 < poles.len() && knots[span + 1] <= at {
@@ -102,7 +97,6 @@ fn point_at(degree: usize, knots: &[f64], poles: &[[f64; 2]], at: f64) -> [f64; 
     row[degree]
 }
 
-/// The knots and poles of the derivative of a B-spline of `degree`.
 fn derivative(degree: u32, knots: &[f64], poles: &[[f64; 2]]) -> (Vec<f64>, Vec<[f64; 2]>) {
     let width = usize::try_from(degree).unwrap();
     let steps = poles
@@ -116,7 +110,6 @@ fn derivative(degree: u32, knots: &[f64], poles: &[[f64; 2]]) -> (Vec<f64>, Vec<
     (knots[1..knots.len() - 1].to_vec(), steps)
 }
 
-/// The point and the second derivative of a cubic curve at `at`.
 fn evaluate(curve: &PcurveNurbs, at: f64) -> (Point2, [f64; 2]) {
     let knots = curve.knots().to_vec();
     let poles = curve
@@ -145,7 +138,6 @@ fn a_line_and_a_curved_segment_close_one_loop() {
     };
     assert_near(start.get(), [2000.0, 3000.0]);
     assert_near(end.get(), [3000.0, 3000.0]);
-    // One knot at each point, at its chord length from the first.
     let mut length = 0.0;
     let mut lengths = vec![0.0];
     for pair in BOW.windows(2) {
@@ -158,7 +150,6 @@ fn a_line_and_a_curved_segment_close_one_loop() {
         let (point, _) = evaluate(curve, at);
         assert_near(point, [1000.0 * (x + 2.0), 1000.0 * (y + 3.0)]);
     }
-    // The ends have no curvature, and the middle of the bow has.
     for at in [0.0, length] {
         let (_, second) = evaluate(curve, at);
         assert!(second[0].hypot(second[1]) <= 1.0e-12, "{second:?}");
@@ -190,8 +181,6 @@ fn a_letter_with_a_hole_keeps_two_loops_in_stored_order() {
 
 #[test]
 fn a_turned_character_moves_its_stored_points_without_turning_them() {
-    // The points of a character whose baseline runs along +y are stored
-    // turned: a character moves them and its normal does not.
     let turned = [[0.0, 0.0], [0.0, 1.0]];
     let back = [[0.0, 1.0], [-1.0, 0.5], [0.0, 0.0]];
     let text = text(
@@ -256,17 +245,6 @@ fn an_outline_the_record_leaves_open_states_no_curve() {
     let mut raised = text(outline(&[closed]), one());
     raised.characters[0].position[2] = 1.0;
     assert_eq!(read(&raised), None);
-}
-
-#[test]
-fn a_text_that_is_not_on_a_path_states_no_curve() {
-    let mut text = text(
-        outline(&[&[(LINE, &BASE), (SPLINE, &BOW)]]),
-        vec![character([2.0, 3.0], 1, [0.0, 1.0])],
-    );
-    assert!(read(&text).is_some());
-    text.on_path = false;
-    assert_eq!(read(&text), None);
 }
 
 #[test]

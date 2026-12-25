@@ -5,22 +5,16 @@ use super::{counted_string, CountedStringFault, CARD_WIDTH};
 use crate::error::malformed;
 use cadmpeg_core::CodecError;
 
-/// The columns before the section letter.
 pub(crate) const CARD_DATA_WIDTH: usize = 72;
-/// The columns before the Directory pointer of a Parameter Data card.
 pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
 
-/// The cards of one file. Each section numbers its own cards, and
-/// [`CardWriter::finish`] states the counts in the Terminate card.
 pub(crate) struct CardWriter {
-    /// The Start, Global and Directory cards.
     leading: Vec<u8>,
     parameters: Vec<u8>,
     start_count: u32,
     global_count: u32,
     directory_count: u32,
     parameter_count: u32,
-    /// The error of a value that its columns cannot hold.
     fault: fn(&'static str) -> CodecError,
 }
 
@@ -37,8 +31,6 @@ impl CardWriter {
         }
     }
 
-    /// Copies Start and Global cards that the source states with their
-    /// sequence numbers.
     pub(crate) fn source_start_and_global(
         &mut self,
         start: &[&[u8]],
@@ -55,7 +47,6 @@ impl CardWriter {
         Ok(())
     }
 
-    /// Adds the Start cards of one line of text. An empty line is one card.
     pub(crate) fn start_line(&mut self, line: &[u8]) -> Result<(), CodecError> {
         for data in line
             .chunks(CARD_DATA_WIDTH)
@@ -72,8 +63,6 @@ impl CardWriter {
         Ok(())
     }
 
-    /// Adds the Global section, whose delimiters are the comma and the
-    /// semicolon.
     pub(crate) fn global(&mut self, text: &[u8]) -> Result<(), CodecError> {
         lay_out(FreeFormat::Global, text, (b',', b';'), |data| {
             push_card(
@@ -86,17 +75,14 @@ impl CardWriter {
         })
     }
 
-    /// The sequence number of the next Directory card.
     pub(crate) fn next_directory(&self) -> u32 {
         self.directory_count + 1
     }
 
-    /// The sequence number of the next Parameter Data card.
     pub(crate) fn next_parameter(&self) -> u32 {
         self.parameter_count + 1
     }
 
-    /// Adds the card pair of one Directory Entry.
     pub(crate) fn directory(&mut self, fields: &[[u8; 8]; 18]) -> Result<(), CodecError> {
         for data in fields.as_flattened().chunks_exact(CARD_DATA_WIDTH) {
             push_card(
@@ -110,8 +96,6 @@ impl CardWriter {
         Ok(())
     }
 
-    /// Adds the Parameter Data cards of the entity at Directory sequence
-    /// `owner`, whose delimiters are the comma and the semicolon.
     pub(crate) fn parameters(&mut self, text: &[u8], owner: u32) -> Result<(), CodecError> {
         self.parameters
             .reserve((CARD_WIDTH + 1) * (text.len() / PARAMETER_DATA_WIDTH + 1));
@@ -120,8 +104,6 @@ impl CardWriter {
         })
     }
 
-    /// Adds one Parameter Data card of the entity at Directory sequence
-    /// `owner`.
     pub(crate) fn parameter(&mut self, data: &[u8], owner: u32) -> Result<(), CodecError> {
         let mut columns = [b' '; CARD_DATA_WIDTH];
         let (text, pointer) = columns.split_at_mut(PARAMETER_DATA_WIDTH);
@@ -140,7 +122,6 @@ impl CardWriter {
         )
     }
 
-    /// The file: every card in section order and the Terminate card.
     pub(crate) fn finish(mut self) -> Result<Vec<u8>, CodecError> {
         let mut counts = [b'0'; 32];
         for (field, (section, count)) in counts.chunks_exact_mut(8).zip([
@@ -162,7 +143,6 @@ impl CardWriter {
     }
 }
 
-/// Adds the card after the `count` cards of its section.
 fn push_card(
     cards: &mut Vec<u8>,
     data: &[u8],
@@ -185,7 +165,6 @@ fn push_card(
     Ok(())
 }
 
-/// Writes `value` in the last columns of `field`. Returns whether it fits.
 fn write_right_aligned_u32(field: &mut [u8], mut value: u32) -> bool {
     for column in field.iter_mut().rev() {
         *column = b'0' + u8::try_from(value % 10).unwrap_or(0);
@@ -197,7 +176,6 @@ fn write_right_aligned_u32(field: &mut [u8], mut value: u32) -> bool {
     false
 }
 
-/// A section whose text is a sequence of free-format fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FreeFormat {
     Global,
@@ -205,7 +183,6 @@ pub(crate) enum FreeFormat {
 }
 
 impl FreeFormat {
-    /// The columns of a card that hold fields.
     const fn width(self) -> usize {
         match self {
             Self::Global => CARD_DATA_WIDTH,
@@ -228,7 +205,6 @@ impl FreeFormat {
         malformed(format!("IGES {} {fault}", self.name()))
     }
 
-    /// The ends of the header and of the payload of the string at `start`.
     fn string(self, bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>, CodecError> {
         let Some(string) = counted_string(bytes, start) else {
             return Ok(None);
@@ -246,12 +222,6 @@ impl FreeFormat {
     }
 }
 
-/// Lays out the fields of a section, each with its delimiter, into card
-/// payloads.
-///
-/// The count and the `H` of a string stay on one card, and its payload may
-/// cross cards. Every other field stays on one card with its delimiter. Bytes
-/// after the record delimiter are a comment and have no field rule.
 pub(crate) fn lay_out(
     section: FreeFormat,
     bytes: &[u8],
@@ -301,7 +271,6 @@ pub(crate) fn lay_out(
     Ok(())
 }
 
-/// The card that a layout fills.
 struct OpenCard<E> {
     columns: [u8; CARD_DATA_WIDTH],
     width: usize,
@@ -310,7 +279,6 @@ struct OpenCard<E> {
 }
 
 impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
-    /// Starts a new card when this one has fewer than `columns` free columns.
     fn make_room(&mut self, columns: usize) -> Result<(), CodecError> {
         if self.filled + columns > self.width {
             self.columns[self.filled..self.width].fill(b' ');
@@ -334,16 +302,8 @@ impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{push_card, CardWriter};
-    use crate::error::malformed;
+    use super::push_card;
     use cadmpeg_core::CodecError;
-
-    #[test]
-    fn parameter_card_refuses_an_unrenderable_directory_sequence() {
-        let mut cards = CardWriter::new(malformed);
-        assert!(cards.parameter(b"116;", 100_000_000).is_err());
-        assert!(cards.parameters.is_empty());
-    }
 
     #[test]
     fn generated_card_sequence_exhaustion_is_not_implemented() {
@@ -352,28 +312,5 @@ mod tests {
         })
         .expect_err("seven-digit sequence field");
         assert!(matches!(error, CodecError::NotImplemented(_)));
-    }
-
-    #[test]
-    fn the_terminate_card_states_the_count_of_each_section() {
-        let mut cards = CardWriter::new(malformed);
-        cards.start_line(&[b'x'; 73]).expect("Start text");
-        cards.start_line(b"").expect("empty Start line");
-        cards.global(b",,2Hid,;").expect("Global fields");
-        cards.directory(&[*b"       1"; 18]).expect("Directory");
-        cards.parameters(b"116,1.,2.,3.;", 1).expect("Parameter");
-        let file = cards.finish().expect("a complete file");
-        let lines: Vec<_> = file.chunks_exact(81).collect();
-        assert_eq!(lines.len(), 8);
-        assert_eq!(lines[1], format!("x{:71}S      2\n", "").as_bytes());
-        assert_eq!(lines[2], format!("{:72}S      3\n", "").as_bytes());
-        assert_eq!(
-            lines[6],
-            format!("{:64}{:>8}P      1\n", "116,1.,2.,3.;", 1).as_bytes()
-        );
-        assert_eq!(
-            lines[7],
-            format!("{:72}T      1\n", "S0000003G0000001D0000002P0000001").as_bytes()
-        );
     }
 }

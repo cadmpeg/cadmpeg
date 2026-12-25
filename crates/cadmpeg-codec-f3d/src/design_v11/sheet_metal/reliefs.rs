@@ -11,11 +11,8 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{positive, MM_PER_CM};
 use crate::loss::F3dLossCode;
-use crate::records::sheet_metal_settings::DesignRuleReliefs;
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignRuleReliefs;
 
-/// The bend relief that `stored` states. The values that have no field in a
-/// rule go to `options`, and the names of those that no length represents to
-/// `retained`.
 pub(super) fn project(
     stored: DesignRuleReliefs,
     options: &mut NativeOptions,
@@ -80,7 +77,6 @@ pub(super) fn project(
     }
 }
 
-/// The loss of the values of rule `id` whose places are assumed.
 pub(super) fn assumed(id: &SheetMetalRuleId, stored: DesignRuleReliefs) -> LossNote {
     let gap = if stored.gap_assumed { "the gap, " } else { "" };
     F3dLossCode::SheetMetalRuleReliefAssumed.note(format!(

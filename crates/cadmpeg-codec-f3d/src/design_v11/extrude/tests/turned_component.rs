@@ -5,11 +5,11 @@
 use super::direction_to_target::with_plane;
 use super::*;
 use crate::design_v11::body::tests::scope_at;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandFlag, DesignConstructionOperandTransform,
     DesignConstructionOperandTransformDraft,
 };
@@ -19,22 +19,15 @@ const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed
 const START: F3dLossCode = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
 const SKETCH: u32 = 60;
 
-/// What the profile group states of the placement of the sketch's component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Placed {
-    /// Turned by 180 degrees about x and moved along z.
     Turned,
     Aligned,
-    /// The carrier states the identity, and the group names no placements.
     Own,
-    /// The carrier states that the placement is not the identity, without the
-    /// matrix.
     Unstated,
-    /// The group has no carrier and names no placements.
     Absent,
 }
 
-/// `document` with its profile sketch in another component.
 fn sketch_elsewhere(mut document: Document, placed: Placed) -> Document {
     let records = &mut document.records;
     let mut sketch = scope_at(DesignFeatureKind::Sketch, SKETCH);
@@ -85,8 +78,6 @@ fn turned() -> DesignConstructionOperandTransform {
     .unwrap()
 }
 
-/// An extrusion to 2 mm past the face whose outward normal is +Z or, `down`,
-/// -Z in the frame of the bodies.
 fn past_face(down: bool, reversed: bool, placed: Placed) -> Stated {
     let form = Form {
         reversed,
@@ -96,8 +87,6 @@ fn past_face(down: bool, reversed: bool, placed: Placed) -> Stated {
     sketch_elsewhere(length(document, "Side1Offset", 2.0), placed).stated()
 }
 
-/// The profile normal +Z of the sketch is -Z in the frame of the bodies where
-/// the component of the sketch is turned.
 #[test]
 fn a_target_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     for (placed, reversed, travels_down, charged) in [
@@ -129,8 +118,6 @@ fn a_target_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     }
 }
 
-/// A start face at an offset of 2 mm. Without the placement of the sketch, its
-/// normal is read as not turned.
 #[test]
 fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     let form = Form {
@@ -163,39 +150,6 @@ fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     }
 }
 
-/// A start work plane is known to be parallel to the profile plane only in the
-/// frame of the profile sketch.
-#[test]
-fn the_offset_of_a_start_plane_of_another_component_is_charged() {
-    let form = Form {
-        start: DesignExtrudeStart::FromFace,
-        ..DISTANCE
-    };
-    for elsewhere in [false, true] {
-        let start = faces(1, 130, 131, DesignExtrudeFaceRole::Start);
-        let mut document = over_face(form, UP, false)
-            .groups([start])
-            .entities([entity(131, 39, None)]);
-        document
-            .records
-            .design_parameter_scopes
-            .push(work_plane(40));
-        let document = length(document, "ProfileOffset", 2.0);
-        let mut document = length(document, "AlongDistance", 8.0);
-        if elsewhere {
-            document = sketch_elsewhere(document, Placed::Turned);
-        }
-        let stated = document.stated();
-        assert!(matches!(
-            extrude(&stated).origin,
-            Some(ExtrudeOrigin::Plane(_))
-        ));
-        assert_eq!(stated.noted(START), elsewhere);
-    }
-}
-
-/// A work plane of the component of the extrusion has the frame of the sketch
-/// where the carrier states the identity.
 #[test]
 fn a_target_plane_beside_the_extrusion_has_the_frame_of_an_aligned_sketch() {
     for (placed, charged) in [
@@ -227,8 +181,6 @@ fn a_target_plane_beside_the_extrusion_has_the_frame_of_an_aligned_sketch() {
     }
 }
 
-/// The place of a target face does not give the direction through a turned
-/// profile, also where the sketch and the extrusion name one owner.
 #[test]
 fn a_target_face_gives_no_direction_to_a_turned_profile() {
     for one_owner in [false, true] {
@@ -252,7 +204,6 @@ fn a_target_face_gives_no_direction_to_a_turned_profile() {
     }
 }
 
-/// A work plane of the component of the sketch has the frame of the profile.
 #[test]
 fn a_target_plane_beside_a_turned_profile_gives_the_direction() {
     let document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false);

@@ -17,20 +17,18 @@ use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::ProfileRef;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::{
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
 
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// The two places of each group that selects in another occurrence.
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
     pub(crate) operands: &'a mut [DesignFaceOperand],
-    /// The faces that the recipes of operands name, not charged yet.
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
@@ -40,20 +38,14 @@ pub(crate) struct Inputs<'a> {
 
 pub(crate) mod across_travel;
 
-/// The faces that the extrusions of some scopes end at, by scope.
 pub(crate) type Targets = HashMap<String, Target>;
 
-/// What the group that an extrusion ends at selects.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Target {
     pub(crate) group: String,
-    /// The state and the face of it, where the stored caps show one.
     pub(crate) face: Option<(i64, i64)>,
 }
 
-/// State the face that the operand of each extrusion to one face selects,
-/// where its recipe and the stored caps show it, else no face. An extrusion
-/// whose profile has its normal in `normals` keeps no face along its travel.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
@@ -62,8 +54,10 @@ pub(crate) fn bind(
 ) -> Result<(Targets, Vec<LossNote>), CodecError> {
     let mut targets = Targets::new();
     let mut losses = Vec::new();
-    let mut recipe_cache =
-        crate::history_records::fast_map::FastMap::<(usize, usize), FaceRecipeIndex>::default();
+    let mut recipe_cache = cadmpeg_f3d_native::history_records::fast_map::FastMap::<
+        (usize, usize),
+        FaceRecipeIndex,
+    >::default();
     for extrusion in extrusions {
         let mut charged = Vec::new();
         let mut target = reconciled(extrusion, sketches, input, &mut recipe_cache, &mut charged)?;
@@ -83,12 +77,14 @@ pub(crate) fn bind(
     Ok((targets, losses))
 }
 
-/// The face that `extrusion` ends at, where a recipe of its operand names one.
 fn reconciled(
     extrusion: &Extrusion<'_>,
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
-    recipe_cache: &mut crate::history_records::fast_map::FastMap<(usize, usize), FaceRecipeIndex>,
+    recipe_cache: &mut cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        (usize, usize),
+        FaceRecipeIndex,
+    >,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Target>, CodecError> {
     let Extrusion {
@@ -157,7 +153,8 @@ fn reconciled(
         operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
             && operand.record_index() == member.value
-            && crate::ids::native_stream(&operand.id) == crate::ids::native_stream(&group.id)
+            && cadmpeg_f3d_native::ids::native_stream(&operand.id)
+                == cadmpeg_f3d_native::ids::native_stream(&group.id)
     })) else {
         return Ok(None);
     };
@@ -258,7 +255,6 @@ fn reconciled(
             let ahead =
                 |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
             let mut selected = ahead(targets);
-            // A cap in the plane of several faces of one name selects none of them.
             if named.len() < 2 {
                 selected = selected
                     .or_else(|| cap_match(&retained, None, retained_caps))
@@ -371,9 +367,6 @@ fn reconciled(
     }))
 }
 
-/// The target among the faces `closest`, which the recipe names equally well:
-/// the sole face, else the one that `retained` holds alone, else the first of
-/// faces in one plane.
 fn equal_target(
     closest: &[i64],
     retained: &BTreeSet<i64>,
@@ -390,7 +383,6 @@ fn equal_target(
     share_plane(closest, before, tolerances).then_some(first)
 }
 
-/// Whether `faces` lie on one plane of `topology`.
 pub(super) fn share_plane(
     faces: &[i64],
     topology: &AsmHistoricalTopology,
@@ -408,15 +400,12 @@ pub(super) fn share_plane(
     })
 }
 
-/// The frame of the sketch that `profile` lies in.
 pub(super) fn profile_frame(profile: &ProfileRef, sketches: &[Sketch]) -> Option<SketchFrame> {
     let id = profile.planar()?.sketch()?;
     let sketch = sketches.iter().find(|sketch| sketch.id == *id)?;
     Some(sketch.frame)
 }
 
-/// Whether `cap` lies across the unit direction `sweep` and away from the
-/// plane through `start`.
 fn crosses_travel(
     cap: &AsmHistoricalPlane,
     start: Point3,
@@ -427,8 +416,6 @@ fn crosses_travel(
         && cap.origin.vector_from(start).dot(sweep).abs() > linear
 }
 
-/// The faces inserted or updated from the preceding state to the result
-/// state, in transition order.
 pub(super) fn changed_faces(
     history: &AsmHistory,
     current: &AsmDeltaState,
@@ -506,6 +493,7 @@ fn select_target(
     matching.next().is_none().then_some(selected)
 }
 
+pub(crate) mod opposed_normal;
 pub(crate) mod other_component;
 #[cfg(test)]
 mod tests;

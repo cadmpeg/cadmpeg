@@ -168,7 +168,7 @@ impl TryFrom<FeaturePayloadNameWire> for FeaturePayloadName {
 mod tests {
     use super::FeaturePayloadName;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_borrowed_wire;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -200,7 +200,7 @@ mod tests {
             r#"{"id":"name","operation_label":"operation","construction_payload":"payload","ordinal":0,"payload_leading":true,"value":"Point1","payload_offset":0,"source_offset":100}"#,
             r#"{"id":"name","operation_label":"operation","construction_payload":"payload","ordinal":0,"type_code":131,"raw_type_code":"8083","type_code_payload_offset":11,"type_code_source_offset":20,"payload_leading":false,"value":"Point1","payload_offset":10,"source_offset":100}"#,
         ] {
-            assert_borrowed_wire::<FeaturePayloadName, super::FeaturePayloadNameWire>(json);
+            assert_canonical_wire::<FeaturePayloadName>(json);
             let wire: serde_json::Value = serde_json::from_str(json).unwrap();
             for (field, replacement) in [
                 ("payload_offset", cadmpeg_core::json!(1)),
@@ -224,23 +224,8 @@ mod tests {
         let name = json::from_value::<FeaturePayloadName>(overflowing).unwrap_err();
         assert!(name.to_string().contains("payload_offset"));
     }
-
-    #[test]
-    fn payload_name_native_limit_refuses_before_type_token_copy() {
-        let wire = cadmpeg_core::json!({
-            "id": "nx:feature:payload-name#0",
-            "operation_label": "operation", "construction_payload": "payload",
-            "ordinal": 0, "type_code": 131, "raw_type_code": "8083",
-            "type_code_payload_offset": 11, "type_code_source_offset": 20,
-            "payload_leading": false, "value": "Point1",
-            "payload_offset": 10, "source_offset": 100
-        });
-        let name: FeaturePayloadName = json::from_value(wire.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(&name, wire);
-    }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_type_code, u32, "type_code");
 cadmpeg_core::named_optional_field!(
     deserialize_raw_type_code,

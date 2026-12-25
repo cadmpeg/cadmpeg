@@ -12,19 +12,14 @@ use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
 };
-use crate::ids::neutral_spatial_sketch_curve_id;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A Sketch whose only profile is a full ellipse or circle, beside an arc and
-/// a line that close a region but form no profile. A member that matches the
-/// arc or the line does not select that only profile, whether or not it
-/// resolves to one record. A member has no resolved record when several curves
-/// carry its identity, and when its scope has no sketch-profile frame.
 #[test]
 fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
     use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -49,7 +44,7 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
             SpatialSketchGeometry::circle(center, normal, reference, Length::new(2.0).unwrap()),
         ];
         let group = DesignExtrudeSelectionGroup::try_from(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
                 id: "f3d:Design/BulkStream.dat:selection-group#9".into(),
                 scope_record_index: 7,
                 scope_reference_ordinal: 0,
@@ -71,22 +66,22 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
         )
         .unwrap();
         let mut member = DesignExtrudeSelectionMember::try_new(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
                 id: "f3d:Design/BulkStream.dat:selection-member#10".into(),
                 group_record_index: group.record_index,
                 group_member_ordinal: 0,
                 record_index: 10,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("278".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("278".to_owned())
                     .unwrap(),
                 local_id: 100,
                 local_id_offset: 21,
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: 33,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
                 )
                 .unwrap(),
@@ -123,8 +118,10 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
                 record_index,
                 owner_reference: Some(42),
                 geometry_group: None,
-                class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "301".to_owned(),
+                )
+                .unwrap(),
                 byte_offset: u64::from(record_index),
                 geometry_offset: 100,
                 entity_genesis: None,
@@ -136,8 +133,6 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
                 construction: None,
                 fixed: None,
             };
-            // The full curve carries the identity of the arc as its secondary
-            // identity.
             let curves = [curve(20, 100, 0), curve(21, 101, 0), curve(22, 200, 100)];
             let entity = |ordinal: usize, geometry: Option<SpatialSketchGeometry>| {
                 SpatialSketchEntity::new(
@@ -214,13 +209,9 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
             };
             assert_eq!(selection(101, Some(1)), None);
             assert_eq!(selection(200, Some(2)), Some(0));
-            // Without a resolved record.
             assert_eq!(selection(101, None), None);
             assert_eq!(selection(200, None), Some(0));
-            // The arc and the full curve both carry this identity.
             assert_eq!(selection(100, None), None);
-            // A member that matches no curve of the Sketch leaves the only
-            // profile as the selection.
             assert_eq!(selection(900, None), Some(0));
         }
     });

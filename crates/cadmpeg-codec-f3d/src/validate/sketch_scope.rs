@@ -5,8 +5,8 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::{design_stream, Ctx};
 use crate::layout::sketch_profile_region_selection_prefix as region_selection;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     valid_member_form, DesignSketchProfileOperand, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection, MEMBER_LENS,
 };
@@ -43,7 +43,8 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
                     && header.class_tag == placement.class_tag
             })
         && ctx.native.design_types.iter().any(|kind| {
-            crate::ids::design_segment(kind.id()) == crate::ids::design_segment(&scope.id)
+            cadmpeg_f3d_native::ids::design_segment(kind.id())
+                == cadmpeg_f3d_native::ids::design_segment(&scope.id)
                 && kind
                     .type_guid
                     .as_str()
@@ -65,9 +66,6 @@ pub(super) fn profile_region_link(
     profile: &DesignSketchProfileOperand,
     selection: &DesignSketchProfileRegionSelection,
 ) -> bool {
-    /// The offset after `loops`, which start with their loop count at
-    /// `cursor`, have members of `member_len` bytes, and each end with an
-    /// exterior byte.
     fn loops_end(
         cursor: u64,
         loops: &[&DesignSketchProfileRegion],
@@ -103,8 +101,6 @@ pub(super) fn profile_region_link(
     else {
         return false;
     };
-    // The selection follows the tail marker, or takes its index when the marker
-    // is a separate record.
     let selection_index_matches = selection
         .record_index
         .checked_sub(profile.record_index)
@@ -150,6 +146,3 @@ pub(super) fn profile_region_link(
         .into_iter()
         .any(|member_len| walk(member_len) == Some(selection.companion_byte_offset))
 }
-
-#[cfg(test)]
-mod tests;

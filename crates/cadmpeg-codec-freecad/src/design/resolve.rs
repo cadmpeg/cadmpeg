@@ -12,6 +12,7 @@ use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 
 use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
@@ -155,17 +156,13 @@ struct Resolver<'a> {
     shapes: FastMap<&'a str, &'a PropertyRecord>,
     unique: FastMap<(&'a str, &'a str), Option<&'a PropertyRecord>>,
     occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
-    /// Whether the second object is a dependency of the first and comes
-    /// before it.
     precedes: &'a dyn Fn(&str, &str) -> bool,
     faces: FastMap<&'a str, &'a FaceId>,
     edges: FastMap<&'a str, &'a EdgeId>,
-    /// The bodies of an object's shape, where each is in the current model.
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
 
 impl<'a> Resolver<'a> {
-    /// Resolves one selection, where it names current entities.
     fn resolve(&self, selection: Resolvable<'_>) {
         match selection {
             Resolvable::Faces(read) => {
@@ -200,8 +197,6 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The bodies of the objects selection property `property` links, where
-    /// they are distinct.
     fn bodies(&self, property: &str) -> Option<Vec<BodyId>> {
         let selection = self.by_id.get(property)?;
         let mut bodies = Vec::new();
@@ -224,8 +219,6 @@ impl<'a> Resolver<'a> {
         (distinct && !bodies.is_empty()).then_some(bodies)
     }
 
-    /// The entities the sub-elements of selection property `property` name,
-    /// where each names one of `entities`.
     fn named<T: Clone>(
         &self,
         property: &str,
@@ -238,8 +231,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each sub-element that selection property
-    /// `property` names.
     fn subelements(
         &self,
         property: &str,
@@ -258,16 +249,16 @@ impl<'a> Resolver<'a> {
             }
             let shape = *self.shapes.get(object)?;
             for subelement in link.subelements() {
-                // A mapped name ends with its indexed name after the last `.`.
-                let indexed = subelement.rsplit('.').next()?;
-                let index = indexed.strip_prefix(indexed_name)?.parse::<usize>().ok()?;
+                let (kind, index) = indexed(subelement)?;
+                if kind != indexed_name {
+                    return None;
+                }
                 named.push((shape, index));
             }
         }
         (!named.is_empty()).then_some(named)
     }
 
-    /// The edges a Part treatment numbers on the object its `Base` links.
     fn numbered(&self, base: &str, numbers: &[i32]) -> Option<Vec<EdgeId>> {
         self.numbered_subelements(base, numbers)?
             .into_iter()
@@ -275,8 +266,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each edge a Part treatment numbers on the
-    /// object its `Base` links.
     fn numbered_subelements(
         &self,
         base: &str,
@@ -311,9 +300,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// Whether the first face of each edge of `edges` goes along the edge
-    /// against the edge's own direction. The shape can be an intermediate one:
-    /// the result names no entity of it.
     fn against(&self, edges: &ReadEdges, uses: &EdgeUses<'_>) -> Option<Vec<bool>> {
         let ReadEdges::Named { base, numbers, .. } = edges else {
             return None;
@@ -373,8 +359,6 @@ fn occurrences_by_key<S: std::hash::BuildHasher + Default>(
     index
 }
 
-/// Collect fallback geometric witnesses for unresolved native edge and face
-/// picks before intermediate payloads leave `ir.geometry`.
 pub(crate) fn collect_pick_witnesses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -464,9 +448,6 @@ pub(crate) fn collect_pick_witnesses(
     Ok(witnesses)
 }
 
-/// Fill Body member picks from the stored state entering each feature, resolve
-/// current-state native picks against `ir.geometry`, and attach fallback
-/// witness geometry where no stored state holds them.
 pub(crate) fn resolve_state_picks(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -536,7 +517,6 @@ pub(crate) fn resolve_state_picks(
 }
 
 fn current_state_entities(ir: &CadIr) -> HashSet<String> {
-    use cadmpeg_ir::topology::ShellMember;
     let Some(scope) = ir.design.scopes.first() else {
         return HashSet::new();
     };
@@ -549,51 +529,21 @@ fn current_state_entities(ir: &CadIr) -> HashSet<String> {
     if bodies.is_empty() {
         return HashSet::new();
     }
-    let regions = ir
-        .geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .map(|region| &region.id)
-        .collect::<HashSet<_>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| regions.contains(&shell.region))
-        .collect::<Vec<_>>();
-    let shell_ids = shells.iter().map(|shell| &shell.id).collect::<HashSet<_>>();
+    let index = BodyIndex::new(&ir.geometry);
+    let mut reached = HashSet::new();
     let mut entities = HashSet::new();
-    for shell in &shells {
-        for member in &shell.members {
-            if let ShellMember::WireEdge { id } = member {
-                entities.insert(id.as_str().to_owned());
+    for body in bodies {
+        index.walk(UsedRecord::Body(body), |record| {
+            let new = reached.insert(record);
+            if new && matches!(record, UsedRecord::Face(_) | UsedRecord::Edge(_)) {
+                entities.insert(record.as_str().to_owned());
             }
-        }
-    }
-    let mut face_ids = HashSet::new();
-    for face in &ir.geometry.faces {
-        if shell_ids.contains(&face.shell) {
-            face_ids.insert(&face.id);
-            entities.insert(face.id.as_str().to_owned());
-        }
-    }
-    let loop_ids = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|face_loop| face_ids.contains(&face_loop.face))
-        .map(|face_loop| &face_loop.id)
-        .collect::<HashSet<_>>();
-    for coedge in &ir.geometry.coedges {
-        if loop_ids.contains(&coedge.owner_loop) {
-            entities.insert(coedge.edge.as_str().to_owned());
-        }
+            new
+        });
     }
     entities
 }
 
-/// Each pick that a selection of a design record names.
 struct NamedPicks<F>(F);
 
 impl<'a, F: FnMut(&'a Picked)> Visit<'a> for NamedPicks<F> {
@@ -605,11 +555,8 @@ impl<'a, F: FnMut(&'a Picked)> Visit<'a> for NamedPicks<F> {
     }
 }
 
-/// The state-pick resolution of the selections of one feature or sketch.
 struct EnteringPicks<'p, 'a> {
     picks: &'p StatePickContext<'a>,
-    /// The feature whose stored state enters the one that holds the
-    /// selections.
     entering: Option<&'p FeatureId>,
 }
 
@@ -735,6 +682,15 @@ fn feature_owners(ir: &CadIr) -> HashMap<FeatureId, String> {
         .collect()
 }
 
+/// The kind and the number of the edge or the face that the sub-element name
+/// `name` ends with, after the last `.` of a mapped name.
+fn indexed(name: &str) -> Option<(&'static str, usize)> {
+    let indexed = name.rsplit('.').next()?;
+    ["Edge", "Face"]
+        .into_iter()
+        .find_map(|kind| Some((kind, indexed.strip_prefix(kind)?.parse().ok()?)))
+}
+
 fn native_occurrence<'a>(
     pick: &Picked,
     owners: &HashMap<FeatureId, String>,
@@ -755,13 +711,7 @@ fn native_occurrence<'a>(
     let NativeNameValue::Text(name) = &name.value else {
         return None;
     };
-    let indexed = name.as_str().rsplit('.').next()?;
-    let (kind, number) = if let Some(number) = indexed.strip_prefix("Edge") {
-        ("Edge", number)
-    } else {
-        ("Face", indexed.strip_prefix("Face")?)
-    };
-    let index = number.parse::<usize>().ok()?;
+    let (kind, index) = indexed(name.as_str())?;
     let id = (*occurrences.get(&(shape.id.as_str(), kind, index))?)?;
     Some((kind, id))
 }
@@ -806,57 +756,8 @@ fn face_witness(
     lookup: &WitnessIndex<'_>,
     face_id: &str,
 ) -> Option<Witness> {
-    use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
-
     let face = &topology.faces[*lookup.faces.get(face_id)?];
-    let surface_record = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
-    let shown = surface_record.geometry.solved()?.flattened()?;
-    let (point, direction, surface) = match shown.as_ref() {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let normal = *plane.frame().axis();
-            let normal = if matches!(face.sense, cadmpeg_ir::topology::Sense::Forward) {
-                normal
-            } else {
-                normal.reversed()
-            };
-            (
-                Some(plane.origin()),
-                Some(normal),
-                Some(InlineSurface::Plane(*plane)),
-            )
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => (
-            Some(cylinder.origin()),
-            Some(*cylinder.frame().axis()),
-            Some(InlineSurface::Cylinder(*cylinder)),
-        ),
-        SolvedSurfaceGeometry::Cone(cone) => (
-            Some(cone.origin()),
-            Some(*cone.frame().axis()),
-            Some(InlineSurface::Cone(*cone)),
-        ),
-        SolvedSurfaceGeometry::Sphere(sphere) => (
-            Some(sphere.center()),
-            None,
-            Some(InlineSurface::Sphere(*sphere)),
-        ),
-        SolvedSurfaceGeometry::Torus(torus) => (
-            Some(torus.center()),
-            Some(*torus.frame().axis()),
-            Some(InlineSurface::Torus(*torus)),
-        ),
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            (None, None, Some(InlineSurface::Nurbs(nurbs.clone())))
-        }
-        SolvedSurfaceGeometry::Polygonal(poly) => {
-            (None, None, Some(InlineSurface::Polygonal(poly.clone())))
-        }
-        _ => return None,
-    };
-    Some(Witness {
-        point,
-        direction,
-        surface,
-        ..Witness::default()
-    })
+    let surface = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
+    let witness = Witness::of_face(face, &surface.geometry);
+    (witness != Witness::default()).then_some(witness)
 }

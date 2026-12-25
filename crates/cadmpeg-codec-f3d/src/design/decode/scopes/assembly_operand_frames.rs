@@ -14,12 +14,10 @@ use crate::layout::assembly_class_406_261_scope_671 as class_406_assemble;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_wide_operand_path_locator as wide_locator;
 use crate::layout::assembly_wide_scope as wide_scope;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandPath;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// Operand reference and transform offsets of a wide-family scope:
-/// first reference, first transform, second reference, second transform.
 pub(crate) fn wide_family_frame_offsets(
     variant: crate::design::assembly::AssemblyOperandFrameVariant,
 ) -> Option<[usize; 4]> {
@@ -226,7 +224,6 @@ pub(super) fn exact_assembly_operand_frames(
     (first.reference_record_index != second.reference_record_index).then_some([first, second])
 }
 
-/// Read the operand frames from admitted as-built locator envelopes.
 pub(super) fn exact_as_built_operand_frames(
     bytes: &[u8],
     paths: &[DesignAssemblyOperandPath; 2],
@@ -242,8 +239,6 @@ pub(super) fn exact_as_built_operand_frames(
     (first.reference_record_index != second.reference_record_index).then_some([first, second])
 }
 
-/// The operand frame one as-built locator carries, as
-/// [`exact_as_built_operand_frames`] reads it.
 pub(super) fn exact_as_built_operand_frame(
     bytes: &[u8],
     path: &DesignAssemblyOperandPath,
@@ -290,7 +285,7 @@ pub(super) fn exact_as_built_operand_frame(
                 let at = locator_at.checked_add(layout.construction_reference)?;
                 (
                     at.checked_add(1)?,
-                    crate::bytes::local_reference_target(bytes, at, layout.typed)?,
+                    cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, layout.typed)?,
                 )
             };
             let (transform_at, transform) = match layout.transform {
@@ -339,7 +334,7 @@ pub(super) fn exact_as_built_operand_frame(
                 reference_at.checked_add(1)?,
                 transform_at,
                 transform,
-                crate::bytes::local_reference_target(bytes, reference_at, false)?,
+                cadmpeg_f3d_native::bytes::local_reference_target(bytes, reference_at, false)?,
             )
         } else {
             let reference_at = locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?;

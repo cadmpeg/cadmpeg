@@ -4,25 +4,25 @@
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::FixedScalarFrame;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeExtent;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::fixed_parameters::DesignFixedChamferDistance;
-use crate::records::feature::fixed_parameters::DesignFixedChamferParameters;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeDistance;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeParameters;
-use crate::records::feature::fixed_parameters::DesignFixedExtrudeScalar;
-use crate::records::feature::fixed_parameters::DesignFixedFilletGroup;
-use crate::records::feature::fixed_parameters::DesignFixedFilletParameters;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferDistance;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferParameters;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeDistance;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeParameters;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeScalar;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletGroup;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletParameters;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
 /// Fixed scalar lanes of a distance Extrude. A one-sided or symmetric Extrude
@@ -35,7 +35,7 @@ pub(super) fn exact_fixed_extrude_parameters(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Option<DesignFixedExtrudeParameters> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Extrude) {
         return None;
@@ -59,7 +59,7 @@ fn exact_ordered_fixed_extrude_lanes(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Option<DesignFixedExtrudeParameters> {
     let lane_count = match scope
         .extrude_prologue()
@@ -175,27 +175,16 @@ fn exact_ordered_fixed_extrude_lanes(
     })
 }
 
-/// Lane owners that a one-sided reference-aware Extrude prologue names.
 struct ReferenceAwareLaneOwners {
-    /// Nullable slot zero: the start offset.
     profile_offset: Option<u32>,
-    /// Nullable slot two: the first-side distance.
     along_distance: Option<u32>,
-    /// Nullable slot five: the first-side taper.
     taper_angle: Option<u32>,
-    /// First reference of a first-side extent `2` target payload: the
-    /// termination offset.
     side_one_offset: Option<u32>,
     side_two_offset: Option<u32>,
     against_distance: Option<u32>,
     side_two_taper_angle: Option<u32>,
 }
 
-/// Read the seven nullable reference slots after the profile normal of a
-/// one-sided distance or to-face reference-aware Extrude.
-///
-/// The slot run must end at the stored first-side extent value, which
-/// excludes the shape-target form.
 fn reference_aware_lane_owners(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
@@ -287,8 +276,6 @@ fn reference_aware_lane_owners(
     })
 }
 
-/// The source kind of the parameter that the owner at `record_index` in
-/// `scope` references.
 fn linked_source_kind<'a>(
     scope: &DesignParameterScope,
     record_index: u32,
@@ -306,9 +293,6 @@ fn linked_source_kind<'a>(
         .map(DesignParameter::source_kind_str)
 }
 
-/// Assign every fixed scalar lane owned by the scope to the prologue slot
-/// that names it. A lane that no slot names, or whose linked parameter has
-/// another source kind, leaves the lanes unassigned.
 fn exact_named_fixed_extrude_lanes(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -458,7 +442,7 @@ pub(super) fn exact_fixed_fillet_parameters(
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignFixedFilletParameters> {
-    use crate::records::feature::fixed_parameters::{
+    use cadmpeg_f3d_native::records::feature::fixed_parameters::{
         DesignFixedFilletIntermediate, DesignFixedFilletLaw, DesignFixedFilletScalar,
     };
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
@@ -596,8 +580,6 @@ pub(super) fn exact_fixed_chamfer_parameters(
     })
 }
 
-/// The one positive angle owner of a `Revolve` scope at `local_ordinal`: zero
-/// for travel in the revolution direction, one for the opposite side.
 pub(super) fn unique_revolve_angle_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -613,8 +595,6 @@ pub(super) fn unique_revolve_angle_owner<'a>(
     )
 }
 
-/// The angle owner at local ordinal zero that a referenced-angle `Revolve`
-/// scope names; its angle can be negative.
 pub(super) fn referenced_revolve_angle_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -623,8 +603,6 @@ pub(super) fn referenced_revolve_angle_owner<'a>(
     revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |_| true)
 }
 
-/// The angle owner at local ordinal one that a `Revolve` scope to both sides
-/// names; its angle can be negative.
 pub(super) fn two_sides_revolve_angle_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -633,8 +611,6 @@ pub(super) fn two_sides_revolve_angle_owner<'a>(
     revolve_angle_owner(scope, parameter_owners, Some(record_index), 1, |_| true)
 }
 
-/// The zero-valued owner at local ordinal zero that a to-object `Revolve`
-/// scope names.
 pub(super) fn to_object_revolve_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],

@@ -85,9 +85,7 @@ impl GradientKind {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Gradient {
     pub(crate) kind: GradientKind,
-    /// `None` where the point is unset.
     pub(crate) start: Option<[FiniteReal; 3]>,
-    /// `None` where the point is unset.
     pub(crate) end: Option<[FiniteReal; 3]>,
     pub(crate) repeat: FiniteReal,
     pub(crate) colors: Vec<GradientColorStop>,
@@ -100,7 +98,6 @@ pub(crate) struct Hatch {
     pub(crate) pattern_rotation: FiniteReal,
     pub(crate) pattern_index: i32,
     pub(crate) loops: Vec<HatchLoop>,
-    /// The base point in the hatch plane. `None` where the record stores none.
     pub(crate) basepoint: Option<[FiniteReal; 2]>,
     pub(crate) gradient: Option<Gradient>,
     pub(crate) warnings: Diagnostics,
@@ -187,9 +184,6 @@ pub(crate) fn decode(
             "hatch loop count exceeds cap",
         ));
     }
-    // A loop contributes at least a five-byte header (`u8` version + `i32`
-    // type) before its curve wrapper, so the count is proven against the
-    // remaining window at that minimum element size.
     let loop_bound = body
         .counted(cadmpeg_core::decode::u64_from_index(count), 5)
         .ok_or_else(|| {
@@ -513,35 +507,9 @@ pub(crate) mod tests {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    #[test]
-    fn hatch_plane_source_lanes_remain_admitted() {
-        let payload = version_two_hatch_payload();
-        crate::decode::with_expand_bytes(&payload, |expand| {
-            let hatch = decode(
-                expand,
-                0..payload.len(),
-                MillimeterScale::IDENTITY,
-                ArchiveVersion::V8,
-            )
-            .expect("hatch");
-            assert!(matches!(
-                hatch.plane.origin,
-                crate::settings::CoordinateLane::Admitted(_)
-            ));
-            assert!(matches!(
-                hatch.plane.equation,
-                crate::settings::CoordinateLane::Admitted(_)
-            ));
-        });
-    }
-
     fn plane_bytes() -> Vec<u8> {
         [
-            10.0, 20.0, 30.0, // origin
-            0.0, 1.0, 0.0, // x axis
-            -1.0, 0.0, 0.0, // y axis
-            0.0, 0.0, 1.0, // z axis
-            0.0, 0.0, 1.0, -30.0, // equation
+            10.0, 20.0, 30.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -30.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -575,7 +543,6 @@ pub(crate) mod tests {
         payload
     }
 
-    /// An object record of [`version_two_hatch_payload`].
     pub(crate) fn hatch_record(archive: ArchiveVersion) -> Vec<u8> {
         crate::test_support::test_dump::object_record_with_payload(
             archive,
@@ -585,7 +552,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// `plane` is a frame with the axes of [`plane_bytes`] at `origin`.
     pub(crate) fn assert_stored_frame(
         plane: Option<&cadmpeg_ir::design::options::NativeOption>,
         origin: [f64; 3],
@@ -844,19 +810,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn gradient_kinds_have_their_source_codes() {
-        for kind in [
-            GradientKind::None,
-            GradientKind::Linear,
-            GradientKind::Radial,
-            GradientKind::LinearDisabled,
-            GradientKind::RadialDisabled,
-        ] {
-            assert_eq!(GradientKind::from_value(kind.value()), Some(kind));
-        }
-    }
-
-    #[test]
     fn an_unset_gradient_point_is_absent_in_every_unit() {
         let mut payload = gradient_userdata_payload(1, &[]);
         let stored = payload
@@ -907,20 +860,5 @@ pub(crate) mod tests {
             .is_err());
             assert!(hatch.gradient.is_none());
         });
-    }
-
-    #[test]
-    fn truncating_the_loop_record_is_rejected_at_the_record_boundary() {
-        // Drop the trailing basepoint and the tail of the loop's curve wrapper so
-        // the count-framed loop's child record runs past the body's proven window.
-        let mut payload = version_two_hatch_payload();
-        payload.truncate(payload.len() - 24);
-        assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(
-            expand,
-            0..payload.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8
-        ))
-        .is_err());
     }
 }

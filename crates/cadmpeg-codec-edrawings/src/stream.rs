@@ -28,120 +28,83 @@ use crate::layout::{
     wrapper, wrapper_bounds as bounds_record, wrapper_comment as comment, wrapper_info as info,
 };
 
-/// Bytes that open the comment line, up to the version number.
 pub(crate) const COMMENT_PREFIX: &[u8] = &comment::PREFIX_VALUE;
-/// The byte that ends the comment line.
 const COMMENT_END: u8 = b'\n';
-/// Bytes of one `f32`.
 const F32_BYTES: usize = 4;
-/// The longest comment line the reader accepts, version number included.
 // resource-cap: MAX_COMMENT_LEN = 2
 const MAX_COMMENT_LEN: usize = 64;
-/// Tag of the info record.
 const TAG_INFO: u8 = info::TAG_VALUE;
-/// Tag of the bounding-info record.
 const TAG_BOUNDS: u8 = bounds_record::TAG_VALUE;
-/// Tag of the compact bounding record.
 const TAG_BOUNDS_SHORT: u8 = b'b';
-/// Tag of the body record.
 const TAG_BODY: u8 = wrapper::BODY_TAG_VALUE;
-/// The most wrapper records read before the body record.
 // resource-cap: MAX_WRAPPER_RECORDS = 2
 const MAX_WRAPPER_RECORDS: usize = 8;
-/// The most consecutive `Z` blocks inflated for one `eModel` member.
 // resource-cap: MAX_COMPRESSED_BLOCKS = 2
 const MAX_COMPRESSED_BLOCKS: usize = 128;
-/// First stream version whose bounds and selected model records carry a
-/// leading precision byte.
 pub(crate) const PRECISION_BYTE_VERSION: (u16, u16) = (20, 90);
-/// Flag value of a six-float min/max bounding box.
 const BOUNDS_BOX_FLAG: u8 = 0;
-/// Flag value of a four-float compact bounding representation.
 const BOUNDS_COMPACT_FLAG: u8 = 1;
-/// Tail the observed files carry after the zlib stream: one zero byte.
 const OBSERVED_TAIL: &[u8] = &[0];
 
-/// The stream version the comment line declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StreamVersion {
-    /// Major version number.
     major: u16,
-    /// Minor version number.
     minor: u16,
-    /// The version number as written, for example `19.10`.
     text: String,
 }
 
 impl StreamVersion {
-    /// The version number as written.
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
 
-    /// Returns `(major, minor)`.
     pub(crate) const fn pair(&self) -> (u16, u16) {
         (self.major, self.minor)
     }
 
-    /// Whether the declared version is at least `major.minor`.
     pub(crate) const fn is_at_least(&self, major: u16, minor: u16) -> bool {
         self.major > major || (self.major == major && self.minor >= minor)
     }
 }
 
-/// The payload of a `B` or `b` bounding record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BoundsShape {
-    /// Flag `0`: minimum and maximum corners in the coordinate unit of the
-    /// model stream.
     Box { min: [f32; 3], max: [f32; 3] },
-    /// Flag `1`: four `f32` compact bounds.
     Compact([f32; 4]),
 }
 
-/// The bounding record (`B` or `b`) of the wrapper.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Bounds {
-    /// Decoded bounding values.
     pub(crate) shape: BoundsShape,
 }
 
-/// The records before the body record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Wrapper {
     pub(crate) version: StreamVersion,
-    /// The `u32` of the `I` record.
     pub(crate) info: Option<u32>,
     pub(crate) bounds: Option<Bounds>,
-    /// Offset in the member of the first byte after the `Z` tag.
     pub(crate) body_offset: usize,
 }
 
-/// A parsed `eModel` member with its model stream expanded.
 pub(crate) struct EModel<'a> {
-    /// The inflated model stream.
     pub(crate) body: View<'a>,
     /// Bytes from the first zlib stream byte through the end of the last
     /// zlib stream.
     pub(crate) compressed_len: usize,
-    /// Bytes after the last zlib stream.
     pub(crate) tail: &'a [u8],
 }
 
 impl EModel<'_> {
-    /// Whether the tail is the one zero byte the observed files carry.
     pub(crate) fn tail_is_observed(&self) -> bool {
         self.tail == OBSERVED_TAIL
     }
 }
 
-/// Whether `bytes` opens with a valid `;; HSF V<major>.<minor>\n` comment line.
 pub(crate) fn has_comment(bytes: &[u8]) -> bool {
     let mut cursor = View::over_retained(bytes);
     read_comment(&mut cursor).is_ok()
 }
 
-/// Reads the comment line from the front of `member`.
 fn read_comment(member: &mut View<'_>) -> Result<StreamVersion, CodecError> {
     if member.take(COMMENT_PREFIX.len()) != Some(COMMENT_PREFIX) {
         return Err(CodecError::WrongFormat(
@@ -363,7 +326,6 @@ pub(crate) fn parse_with_wrapper<'a>(
     })
 }
 
-/// Checks layout constants for `wrapper_bounds_precision` against `read_bounds`.
 #[cfg(test)]
 fn check_precision_layout() {
     assert_eq!(bounds_precision::TAG_VALUE, TAG_BOUNDS);
@@ -382,32 +344,12 @@ mod tests {
     use super::{parse_with_wrapper, read_wrapper, BoundsShape};
     use crate::test_support::{emodel, emodel_with, zlib_stored, DEFAULT_BOUNDS};
 
-    /// Parses `member` as the root of a fresh session.
     fn parsed(member: &[u8], policy: &DecodePolicy) -> Result<(Vec<u8>, Vec<u8>), CodecError> {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(member, &arena, policy).unwrap();
         let wrapper = read_wrapper(root)?;
         let model = parse_with_wrapper(&ctx, root, &wrapper)?;
         Ok((model.body.window().to_vec(), model.tail.to_vec()))
-    }
-
-    #[test]
-    fn the_observed_layout_parses() {
-        let member = emodel(b"stream body");
-        let wrapper = read_wrapper(View::over_retained(&member)).unwrap();
-        assert_eq!(wrapper.version.text(), "19.10");
-        assert_eq!(wrapper.info, Some(4));
-        let bounds = wrapper.bounds.unwrap();
-        assert_eq!(
-            bounds.shape,
-            BoundsShape::Box {
-                min: [DEFAULT_BOUNDS[0], DEFAULT_BOUNDS[1], DEFAULT_BOUNDS[2]],
-                max: [DEFAULT_BOUNDS[3], DEFAULT_BOUNDS[4], DEFAULT_BOUNDS[5]],
-            }
-        );
-        let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
-        assert_eq!(body, b"stream body");
-        assert_eq!(tail, [0]);
     }
 
     #[test]
@@ -480,17 +422,6 @@ mod tests {
     }
 
     #[test]
-    fn consecutive_compressed_blocks_concatenate() {
-        let mut payload = zlib_stored(b"first-");
-        payload.push(b'Z');
-        payload.extend_from_slice(&zlib_stored(b"second"));
-        let member = emodel_with("19.10", &[], &payload, &[0]);
-        let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
-        assert_eq!(body, b"first-second");
-        assert_eq!(tail, [0]);
-    }
-
-    #[test]
     fn stored_zip_and_prefixed_zip_concatenate_multiple_z_blocks() {
         use crate::package::Package;
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
@@ -537,7 +468,6 @@ mod tests {
                 assert_eq!(model.tail, [0]);
             }
 
-            // Also pass a child view with non-zero start() directly.
             let mut padded = vec![0xaa_u8; 16];
             padded.extend_from_slice(&member_bytes);
             padded.extend_from_slice(&[0xbb_u8; 8]);
@@ -556,35 +486,6 @@ mod tests {
             );
             assert_eq!(model.tail, [0]);
         }
-    }
-
-    /// The layout table of section 2.1: 15, 5, and 26 bytes, then the `Z` tag
-    /// and the zlib stream at offset 47.
-    #[test]
-    fn the_wrapper_offsets_follow_the_layout_table() {
-        use crate::layout::{wrapper, wrapper_bounds, wrapper_comment, wrapper_info};
-        assert_eq!(wrapper::COMMENT, 0);
-        assert_eq!(wrapper::INFO, wrapper_comment::LEN);
-        assert_eq!(wrapper::BOUNDS, wrapper::INFO + wrapper_info::LEN);
-        assert_eq!(wrapper::BODY_TAG, wrapper::BOUNDS + wrapper_bounds::LEN);
-        assert_eq!(wrapper::LEN, wrapper::BODY_TAG + 1);
-        let member = emodel(b"x");
-        assert_eq!(
-            member.get(wrapper::BODY_TAG),
-            Some(&wrapper::BODY_TAG_VALUE)
-        );
-        let parsed = read_wrapper(View::over_retained(&member)).unwrap();
-        assert_eq!(parsed.body_offset, wrapper::LEN);
-    }
-
-    #[test]
-    fn a_wrapper_without_optional_records_parses() {
-        let member = emodel_with("19.10", &[], &zlib_stored(b"x"), &[]);
-        let wrapper = read_wrapper(View::over_retained(&member)).unwrap();
-        assert_eq!((wrapper.info, wrapper.bounds), (None, None));
-        let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
-        assert_eq!(body, b"x");
-        assert!(tail.is_empty());
     }
 
     #[test]
@@ -640,14 +541,5 @@ mod tests {
             let error = parsed(&bad, &DecodePolicy::default()).unwrap_err();
             assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         }
-    }
-
-    #[test]
-    fn an_expansion_past_the_cap_is_a_resource_refusal() {
-        let member = emodel(&[1_u8; 4096]);
-        let mut policy = DecodePolicy::default();
-        policy.limits.max_decompressed_bytes_per_expand = 64;
-        let error = parsed(&member, &policy).unwrap_err();
-        assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
     }
 }

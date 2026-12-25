@@ -8,10 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
@@ -27,13 +27,10 @@ use crate::native::{
     ValueRecord,
 };
 
-/// One object's stored properties, and which of them its record stated.
 pub(crate) struct Facts<'a, 'ctx> {
     pub(crate) ctx: &'a DecodeContext<'ctx>,
     pub(crate) owned: &'a [&'a PropertyRecord],
-    /// The properties a typed member states, and those that state nothing.
     pub(crate) consumed: BTreeSet<&'a str>,
-    /// What the record cannot state.
     pub(crate) unstated: Vec<String>,
 }
 
@@ -47,12 +44,10 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         }
     }
 
-    /// Consumes those of `names` whose properties have the type `type_name`.
     pub(crate) fn consume_typed(&mut self, names: &[&'static str], type_name: &str) {
         self.consume_where(names, |stored| stored == type_name);
     }
 
-    /// Consumes those of `names` whose properties are links.
     pub(crate) fn consume_links(&mut self, names: &[&'static str]) {
         self.consume_where(names, is_link_type);
     }
@@ -69,7 +64,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         sole_named_property("object", self.owned, name)
     }
 
-    /// The `value` of the property's one value element `tag`.
     pub(crate) fn peek(&self, name: &str, tag: &str) -> Result<Option<&'a str>, CodecError> {
         Ok(self
             .stored(name)?
@@ -113,8 +107,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(flag)
     }
 
-    /// The selected entry of an enumeration, as one of the `built_in`
-    /// entries. The property stays unstated.
     pub(crate) fn peek_selection(
         &self,
         name: &str,
@@ -128,7 +120,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             .find(|candidate| entry == Some(*candidate)))
     }
 
-    /// A string property, where it states a text. An empty one states none.
     pub(crate) fn text(
         &mut self,
         name: &'static str,
@@ -158,8 +149,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(vector)
     }
 
-    /// The files the object includes, each an asset. An empty file shows
-    /// nothing, and a file the archive does not hold stays unread.
     pub(crate) fn assets(
         &mut self,
         entries: &BTreeMap<String, View<'_>>,
@@ -181,19 +170,19 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
                 let id = AssetId::mint(model_id("asset", &entry, "file"))
                     .map_err(CodecError::malformed)?;
                 if !stated.contains_key(&id) {
-                    let len = u64_from_index(bytes.len());
-                    self.ctx.retain_bytes(len, "retain FreeCAD included file")?;
-                    let Some(data) = AssetData::new(bytes.to_vec()) else {
+                    let Some(mut asset) = Asset::embed(
+                        self.ctx,
+                        "retain FreeCAD included file",
+                        id.clone(),
+                        Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+                        image_media_type(name),
+                        bytes,
+                    )?
+                    else {
                         continue;
                     };
-                    let asset = Asset::try_new(
-                        id.clone(),
-                        Some(name.clone()).filter(|name| !name.trim().is_empty()),
-                        media_type(name),
-                        AssetContent::Embedded { data },
-                        native_record_id(entry),
-                    );
-                    stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+                    asset.native_ref = native_record_id(entry);
+                    stated.insert(id.clone(), asset);
                 }
                 shown.push(id);
             }
@@ -204,7 +193,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(shown)
     }
 
-    /// The picture of a symbol whose `Symbol` text is SVG markup, as an asset.
     pub(crate) fn symbol_picture(
         &mut self,
         stated: &mut BTreeMap<AssetId, Asset>,
@@ -222,27 +210,25 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             Err(CodecError::ResourceLimit(limit)) => return Err(CodecError::ResourceLimit(limit)),
             _ => return Ok(None),
         }
-        self.ctx
-            .retain_bytes(u64_from_index(text.len()), "retain FreeCAD symbol picture")?;
-        let Some(data) = AssetData::new(text.as_bytes().to_vec()) else {
-            return Ok(None);
-        };
         let id = AssetId::mint(model_id("asset", &property.id, "text"))
             .map_err(CodecError::malformed)?;
-        let asset = Asset::try_new(
+        let Some(mut asset) = Asset::embed(
+            self.ctx,
+            "retain FreeCAD symbol picture",
             id.clone(),
             None,
-            Some("image/svg+xml".to_owned()),
-            AssetContent::Embedded { data },
-            native_record_id(property.id.clone()),
-        );
-        stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+            Some("image/svg+xml"),
+            text.as_bytes(),
+        )?
+        else {
+            return Ok(None);
+        };
+        asset.native_ref = native_record_id(property.id.clone());
+        stated.insert(id.clone(), asset);
         self.consumed.insert("Symbol");
         Ok(Some(id))
     }
 
-    /// Gives `place` every property no member states, under its own name, or
-    /// names it as unstated.
     pub(crate) fn rest(&mut self, mut place: impl FnMut(&str, CodecName, NativeOption)) {
         for property in self.owned {
             let name = property.name.as_str();
@@ -258,19 +244,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 }
 
-fn media_type(name: &str) -> Option<String> {
-    let (_, extension) = name.rsplit_once('.')?;
-    let media_type = match extension.to_ascii_lowercase().as_str() {
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        _ => return None,
-    };
-    Some(media_type.to_owned())
-}
-
 fn is_link_type(type_name: &str) -> bool {
     type_name.starts_with("App::PropertyLink") || type_name.starts_with("App::PropertyXLink")
 }
@@ -279,14 +252,12 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
 }
 
-/// A `Symbol` that holds markup is a picture, not a text.
 fn is_picture(property: &PropertyRecord) -> bool {
     property.name == "Symbol"
         && property.type_name == "App::PropertyString"
         && attribute(property, "String").is_some_and(|text| text.contains('<'))
 }
 
-/// An expression table with no expression.
 fn states_nothing(property: &PropertyRecord) -> bool {
     let PropertyBody::Persisted { values, .. } = &property.body else {
         return false;
@@ -309,7 +280,6 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
     FiniteVector::new(vector)
 }
 
-/// The `value` attribute of a property's one value element `tag`, its first.
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
     let (value, others) = property.values().split_first()?;
     (value.tag == tag && others.iter().all(|other| other.tag != tag))
@@ -319,8 +289,6 @@ pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&
         .map(String::as_str)
 }
 
-/// The object a link names, then each sub-element it selects after it and a
-/// `.`.
 fn link_names(link: &LinkTarget) -> Vec<String> {
     let object = id_key(link.object().unwrap_or_default());
     if link.subelements().is_empty() {
@@ -340,9 +308,6 @@ pub(crate) fn link_text(link: &LinkTarget) -> String {
     }
 }
 
-/// What a link to the model names: an object of a document that was not
-/// read, or the name of a local object, or of each sub-element the link
-/// selects. A sub-element of another document has no target.
 pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     let name = |text: String| NonBlankString::new(text);
     match (link.document_name(), link.object()) {
@@ -363,9 +328,6 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     }
 }
 
-/// The value of a property as an option, where its payload is read. A length
-/// is in millimetres and an angle, which the source stores in degrees, in
-/// radians. A link is a list of object names.
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if is_link_type(kind) {
@@ -447,6 +409,19 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
                 .attributes
                 .get("value")?,
         ),
+        "Materials::PropertyMaterial" => {
+            let value = property.sole_value("PropertyMaterial")?;
+            let has_image = ["image", "imagePath"].iter().any(|name| {
+                value
+                    .attributes
+                    .get(*name)
+                    .is_some_and(|text| !text.is_empty())
+            });
+            if has_image {
+                return None;
+            }
+            Some(NativeOption::text(value.attributes.get("uuid")?.as_str()))
+        }
         "App::PropertyStringList" => items("String", "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),

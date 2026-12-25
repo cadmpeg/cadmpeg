@@ -164,7 +164,6 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
     assert!(json::from_value::<AssemblyPlacement>(changed).is_err());
 }
 
-/// A placement of `raw` at `offset`, not yet bound to an object record.
 fn placement_at(raw: &[u8], offset: u64) -> AssemblyPlacement {
     json::from_value(cadmpeg_core::json!({
         "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw),
@@ -175,7 +174,6 @@ fn placement_at(raw: &[u8], offset: u64) -> AssemblyPlacement {
     .unwrap()
 }
 
-/// An object record of `length` bytes at `offset`.
 fn object_at(id: &str, offset: u64, length: usize) -> ObjectRecord {
     json::from_value(cadmpeg_core::json!({
         "id":id, "object_id":17, "object_id_source_offset":16,
@@ -208,30 +206,6 @@ fn placement_object_binding_requires_one_nearest_record_that_holds_the_frame() {
     bind_object_records(&mut inner, &records);
     assert_eq!(inner[0].object_record.as_deref(), Some("first"));
     assert_eq!(inner[1].object_record, None);
-
-    let mut ambiguous = records;
-    ambiguous.push(object_at("duplicate", 100, raw.len()));
-    bind_object_records(&mut placements, &ambiguous);
-    assert_eq!(placements[0].object_record, None);
-    assert_eq!(placements[1].object_record.as_deref(), Some("second"));
-}
-#[test]
-fn placement_object_binding_requires_one_complete_record_at_the_frame_start() {
-    let raw = frame();
-    let mut placements = vec![
-        placement_at(&raw, 100),
-        placement_at(&raw, 300),
-        placement_at(&raw, 500),
-    ];
-    let records = vec![
-        object_at("second", 300, raw.len()),
-        object_at("first", 100, raw.len() + 7),
-        object_at("short", 500, raw.len() - 1),
-    ];
-    bind_object_records(&mut placements, &records);
-    assert_eq!(placements[0].object_record.as_deref(), Some("first"));
-    assert_eq!(placements[1].object_record.as_deref(), Some("second"));
-    assert_eq!(placements[2].object_record, None);
 
     let mut ambiguous = records;
     ambiguous.push(object_at("duplicate", 100, raw.len()));

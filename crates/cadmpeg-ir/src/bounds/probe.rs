@@ -24,8 +24,6 @@ use super::{Bound, Level, Measured, Places, FOLLOWED, KEYED, MAX_DOCUMENT_DEPTH}
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::CanonicalJsonError;
 
-/// The struct name and field through which `serde_json` writes stored JSON
-/// text as it is.
 const RAW_VALUE: &str = "$serde_json::private::RawValue";
 
 #[derive(Clone, Copy)]
@@ -43,9 +41,6 @@ thread_local! {
     static PENDING_ARENA: RefCell<(Vec<(usize, Bound)>, usize)> = const { RefCell::new((Vec::new(), 0)) };
 }
 
-/// Whether a [`probe`] is walking a document on this thread. A value that
-/// formats text only for the writer (a native record's pretty text) writes
-/// what it stores instead.
 pub(crate) fn probing() -> bool {
     PROBING.with(Cell::get)
 }
@@ -145,7 +140,6 @@ fn probe_chunk<T: Serialize>(
     (findings, None)
 }
 
-/// Marks this thread as probing until dropped.
 struct Probing {
     prev_probing: bool,
     prev_run: Option<ProbeRun>,
@@ -179,19 +173,12 @@ impl Drop for Probing {
     }
 }
 
-/// How a probe treats a float that is not finite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Floats {
-    /// Refused, as canonical JSON refuses it.
     Refused,
-    /// Written as `null`, as `serde_json` writes it.
     Null,
 }
 
-/// Walks `write`'s value as the canonical pretty writer walks it under
-/// `admission`, and returns how the walk ended and what it found past a
-/// bound. A walk that stops returns what it found before it stopped, as
-/// [`Measure`](super::Measure) does.
 pub(crate) fn probe(
     admission: CanonicalAdmission<'_, '_>,
     floats: Floats,
@@ -263,16 +250,13 @@ pub(crate) fn probe_with_workers(
     (result, measured)
 }
 
-/// One compound value open in the walk.
 #[derive(Debug)]
 struct Open {
-    /// The admission levels the compound holds while open.
     guards: usize,
     /// The compound is a variant, which `serde_json` writes inside an object
     /// that holds the variant's name.
     variant: bool,
     body: Body,
-    /// The elements or members written so far.
     written: usize,
 }
 
@@ -280,7 +264,6 @@ struct Open {
 enum Body {
     Array,
     Object,
-    /// Stored JSON text written as it is.
     Raw,
 }
 
@@ -289,7 +272,6 @@ struct Probe<'c, 'i> {
     floats: Floats,
     headroom: Option<u64>,
     local_depth: u64,
-    /// The JSON containers open at this point.
     depth: usize,
     places: Places,
     open: Vec<Open>,
@@ -340,8 +322,6 @@ impl Probe<'_, '_> {
         });
     }
 
-    /// Enters one level of the walk's depth admission, using fast headroom
-    /// arithmetic until approaching the session cap.
     fn push_level(&mut self) -> Result<(), serde_json::Error> {
         let Some(headroom) = self.headroom else {
             self.local_depth += 1;
@@ -388,8 +368,6 @@ impl Probe<'_, '_> {
         }
     }
 
-    /// Enters `levels` levels of admission and holds them until the compound
-    /// that [`Self::begin`] opens next ends.
     fn hold(&mut self, levels: usize) -> Result<usize, serde_json::Error> {
         for i in 0..levels {
             if let Err(err) = self.push_level() {
@@ -418,8 +396,6 @@ impl Probe<'_, '_> {
         Ok(())
     }
 
-    /// Opens a compound that holds `guards` admission levels: an array or
-    /// object body, inside an object naming `variant` where it is a variant.
     fn begin(&mut self, guards: usize, variant: Option<&'static str>, body: Body) {
         if let Some(variant) = variant {
             self.places.open(&mut self.depth, false);
@@ -439,7 +415,6 @@ impl Probe<'_, '_> {
         self.sync_arena_state();
     }
 
-    /// Starts the next element or member of the innermost compound.
     fn next(&mut self) {
         if let Some(open) = self.open.last_mut() {
             if open.written > 0 && open.body != Body::Raw {
@@ -466,13 +441,10 @@ impl Probe<'_, '_> {
         self.sync_arena_state();
     }
 
-    /// The key of the member being written, where a walk of the text would
-    /// read it: in an object of the first [`KEYED`] levels.
     fn keyed(&self) -> bool {
         self.places.levels.len() == self.depth && self.depth <= KEYED
     }
 
-    /// Stored JSON text written as it is at this point.
     fn raw(&mut self, text: &str) {
         let containers = match super::take_balanced(text.len()) {
             Some(super::Balanced::Value { depth }) => depth,
@@ -485,7 +457,6 @@ impl Probe<'_, '_> {
 }
 
 impl Places {
-    /// A container opens: one more level, past the bound or followed.
     fn open(&mut self, depth: &mut usize, array: bool) {
         *depth += 1;
         if *depth > MAX_DOCUMENT_DEPTH {
@@ -501,7 +472,6 @@ impl Places {
         }
     }
 
-    /// The innermost container closes.
     fn close(&mut self, depth: &mut usize, array: bool) {
         let closed = *depth;
         *depth -= 1;
@@ -515,8 +485,6 @@ impl Places {
         }
     }
 
-    /// The separator before the next element or member of the innermost
-    /// container.
     fn comma(&mut self, depth: usize) {
         if self.levels.len() != depth {
             return;
@@ -532,8 +500,6 @@ impl Places {
         }
     }
 
-    /// The key of the next member of the innermost container at `depth`, as
-    /// JSON text spells it between its quotes.
     fn key(&mut self, depth: usize, key: &str) {
         if self.levels.len() != depth || depth > KEYED {
             return;
@@ -546,7 +512,6 @@ impl Places {
     }
 }
 
-/// Appends `text` as `serde_json` spells it inside a string.
 fn push_escaped(out: &mut Vec<u8>, text: &str) {
     if text
         .bytes()
@@ -620,7 +585,6 @@ impl ser::Serializer for &mut Probe<'_, '_> {
         self.pop_levels(1);
         Ok(())
     }
-    /// `serde_json` writes bytes as an array of numbers.
     fn serialize_bytes(self, value: &[u8]) -> Result<(), Self::Error> {
         self.push_level()?;
         self.places.open(&mut self.depth, true);
@@ -848,15 +812,12 @@ impl ser::SerializeStructVariant for &mut Probe<'_, '_> {
     }
 }
 
-/// A map key, which `serde_json` writes as a string. Where `keyed`, the walk
-/// of the text would read the key, so the probe keeps it.
 struct Key<'a, 'c, 'i> {
     probe: &'a mut Probe<'c, 'i>,
     keyed: bool,
 }
 
 impl Key<'_, '_, '_> {
-    /// Refuses a value that is not a string, one level below the map.
     fn refuse<T>(self) -> Result<T, serde_json::Error> {
         self.probe.push_level()?;
         self.probe.pop_levels(1);
@@ -1365,7 +1326,6 @@ struct LocalKey<'a> {
 }
 
 impl LocalKey<'_> {
-    /// Refuses a value that is not a string.
     fn refuse<T>(self) -> Result<T, serde_json::Error> {
         self.probe.scalar()?;
         Err(key_must_be_a_string())

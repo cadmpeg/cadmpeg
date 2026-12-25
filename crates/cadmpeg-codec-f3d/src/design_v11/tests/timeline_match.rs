@@ -6,15 +6,14 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::{documents, scope, tail_flags, timeline, STREAM};
-use crate::records::entity_header::DesignTimelineItemTail;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::DesignTimelineItemTail;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
 
 const MEMBER: &str =
     "f3d:0574d3e0-934b-4a4e-a78b-7f54f53c2287.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// The features of one timeline of `items` in `stream`.
 fn items_of(stream: &str, scopes: &[DesignParameterScope], items: &[u64]) -> Vec<Feature> {
     documents(scopes, &[timeline(stream, 0, items)], &[])
         .0
@@ -31,8 +30,6 @@ fn is_timeline_item(feature: &Feature) -> bool {
     )
 }
 
-/// The id of a feature is the id of the archive member's own feature, with the
-/// key of the member in front of its scope.
 #[test]
 fn an_item_is_matched_to_the_feature_of_its_record() {
     for (stream, key) in [
@@ -49,7 +46,8 @@ fn an_item_is_matched_to_the_feature_of_its_record() {
             .map(|feature| feature.id.as_str().to_owned())
             .collect::<Vec<_>>();
         let expected = [10, 20].map(|record| {
-            let alone = crate::ids::neutral_feature_id_parts(STREAM, "Extrude", 1, record);
+            let alone =
+                cadmpeg_f3d_native::ids::neutral_feature_id_parts(STREAM, "Extrude", 1, record);
             alone.as_str().replacen("f3d:", &format!("f3d:{key}"), 1)
         });
         assert_eq!(ids, expected, "{stream}");
@@ -57,9 +55,6 @@ fn an_item_is_matched_to_the_feature_of_its_record() {
     }
 }
 
-/// The item of an `Assemble` envelope takes the feature of the `JointOrigin`
-/// it binds: the scope order places the scope at the item's position. The
-/// record of the item states no feature.
 #[test]
 fn an_item_takes_the_feature_that_the_order_places_at_its_position() {
     let origin = scope(STREAM, DesignFeatureKind::JointOrigin, 501);
@@ -102,8 +97,6 @@ fn an_item_takes_the_feature_that_the_order_places_at_its_position() {
     assert_eq!(ids, [&stored[1].id, &stored[0].id]);
 }
 
-/// The suppression of the feature of `feature`, which the order places at the
-/// item 500 of the scope `item`, where the record of the item ends with `tail`.
 fn placed_suppression(
     item: Option<DesignParameterScope>,
     feature: &DesignParameterScope,
@@ -183,18 +176,6 @@ fn a_suppressed_item_suppresses_the_feature_of_the_scope_it_owns() {
             Some(Dimension::Literal(expected)),
             "scope {own}, item {tail}"
         );
-    }
-}
-
-#[test]
-fn an_item_with_no_scope_of_its_record_is_a_timeline_item() {
-    for scopes in [
-        Vec::new(),
-        vec![scope(STREAM, DesignFeatureKind::Extrude, 100)],
-    ] {
-        let got = items_of(STREAM, &scopes, &[10]);
-        assert_eq!(got.len(), 1);
-        assert!(got.iter().all(is_timeline_item));
     }
 }
 

@@ -24,7 +24,6 @@ use crate::math::{Point3, Vector3};
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, WorkBudget};
 
-/// A rational quadratic over the directrix domain `[0, 2]`.
 fn rational_directrix() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -101,7 +100,6 @@ fn extrusion(
     (ir, surface)
 }
 
-/// The sweep fit of `surface` over `ranges`, and the point evaluations it made.
 fn fit(ir: &CadIr, surface: &SurfaceId, ranges: [[f64; 2]; 2]) -> (NurbsSurface, usize) {
     let index = ModelIndex::new_model_only(ir);
     let arena = DecodeArena::new();
@@ -147,7 +145,6 @@ fn fit(ir: &CadIr, surface: &SurfaceId, ranges: [[f64; 2]; 2]) -> (NurbsSurface,
 
 const TOLERANCE: f64 = 1.0e-6;
 
-/// The largest distance between `fitted` and the model surface on a grid over `ranges`.
 fn deviation(ir: &CadIr, surface: &SurfaceId, fitted: NurbsSurface, ranges: [[f64; 2]; 2]) -> f64 {
     let index = ModelIndex::new_model_only(ir);
     let fitted = SolvedSurfaceGeometry::Nurbs(fitted);
@@ -184,7 +181,6 @@ fn an_extrusion_of_a_stored_spline_is_its_moved_directrix_of_degree_one_along_th
             [-1.75, -0.25],
         ),
         (Some([-2.0, 0.0]), None, true, [-1.5, 0.0]),
-        // Under a revision form, bounds inside the interval leave the chart.
         (Some([-2.0, 0.0]), Some([-1.5, -0.5]), true, [-2.0, 0.0]),
         (None, Some([0.0, 2.0]), false, [0.0, 2.0]),
         (None, None, false, [0.25, 1.75]),

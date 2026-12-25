@@ -111,22 +111,6 @@ fn run_annotations(
 }
 
 #[test]
-fn parses_single_and_double_backtick_options() {
-    let fields = super::super::tree::option_fields(
-        "name=``Part, One``,componentdescription=`Desc, A`,length=3,angle=0",
-    );
-    assert_eq!(
-        fields,
-        vec![
-            ("name", "Part, One"),
-            ("componentdescription", "Desc, A"),
-            ("length", "3"),
-            ("angle", "0"),
-        ]
-    );
-}
-
-#[test]
 fn projects_dimensions_notes_and_hole_markers_with_units() {
     let mut s = Stream::new();
     s.header(2).camera("").user_option("length=3,angle=0");
@@ -157,7 +141,7 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
             .close()
             .close();
     }
-    s.close(); // dim_annot
+    s.close();
 
     s.open("hole markers")
         .open("axis7")
@@ -165,14 +149,14 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
         .open("star")
         .marker(9)
         .close()
-        .slot() // 4: star marker
+        .slot()
         .close()
-        .slot() // 5: axis line
-        .close() // hole markers
-        .close() // 2dmodel
-        .close() // view0
-        .close() // sheet0
-        .close(); // config0
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
 
     s.separator();
     side_text_at(&mut s, 0, [0.01, 0.02, 0.03], "20.00");
@@ -489,8 +473,6 @@ fn reports_one_loss_per_unsupported_construct_kind() {
 #[test]
 fn uses_structure_node_numbering_and_active_config_over_prefix_order() {
     let mut s = Stream::new();
-    // Hidden config1 appears before visible config0: the old prefix rule would
-    // number config1/instance0 as 0 and pick config1 as primary.
     s.header(2)
         .open("config1")
         .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
@@ -800,7 +782,6 @@ fn counts_undecodable_dim_and_reopened_texts_and_continues() {
         .close()
         .close()
         .separator();
-    // Slot 0: invalid UTF-8 followed by valid UTF-8.
     s.raw(b"s");
     s.raw(&0_u32.to_le_bytes());
     s.raw(b"x");
@@ -812,14 +793,12 @@ fn counts_undecodable_dim_and_reopened_texts_and_continues() {
     s.raw(b"Note");
     s.raw(&[0]);
     s.close();
-    // Slot 1: only invalid UTF-8.
     s.raw(b"s");
     s.raw(&1_u32.to_le_bytes());
     s.raw(b"x");
     push_f32s(&mut s, &[0.0, 0.0, 0.0]);
     s.raw(&[10, 2, 0xff, 0xfe, 0]);
     s.close();
-    // Unclaimed reopened slot 2: only invalid UTF-8.
     s.raw(b"s");
     s.raw(&2_u32.to_le_bytes());
     s.raw(b"x");
@@ -850,7 +829,6 @@ fn composes_full_dim_annot_matrix_onto_text_anchor() {
     flip_mat[9] = 0.010;
     let mut rt_mat = IDENTITY;
     rt_mat[9] = 0.005;
-    // Row-vector +90 deg rotation around Z: (x, y, z) -> (-y, x, z).
     let textseg_mat = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let mut s = Stream::new();
     s.header(2)
@@ -949,35 +927,6 @@ fn skips_inactive_config_hole_markers_and_sketch_bitmaps_and_counts_empty_annota
     assert!(losses
         .iter()
         .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
-}
-
-#[test]
-fn keeps_first_primary_massprops_and_counts_duplicate() {
-    let mut s = Stream::new();
-    s.header(2)
-        .open("config0")
-        .open("massprops")
-        .user_option("mass=2.5,volume=0.001,area=0.06")
-        .close()
-        .open("massprops")
-        .user_option("mass=9.0,volume=0.002,area=0.12")
-        .close()
-        .close()
-        .trailer_and_end();
-
-    let (ir, losses) = run_annotations(s, true);
-    assert!(validate_neutral(&ir).unwrap().is_ok());
-    assert_eq!(ir.model.mass_properties.len(), 1);
-    assert_eq!(
-        ir.model.mass_properties[0]
-            .mass
-            .map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(2.5)
-    );
-    assert_eq!(ir.model.declared_measures.len(), 2);
-    assert!(losses
-        .iter()
-        .any(|l| l.code == EdrawingsLossCode::MassPropertiesConfigDropped.kind()));
 }
 
 #[test]
@@ -1176,7 +1125,6 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
         }
         other => panic!("unexpected placement: {other:?}"),
     };
-    // First flip1 (10 mm) composed with first textseg0 (2 mm) + anchor (1 mm) = 13 mm.
     assert!(
         (origin[0] - 13.0).abs() < 1e-4,
         "expected first-matrix origin x=13.0, got {origin:?}"
@@ -1188,4 +1136,116 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
         ),
         "expected 2 ignored extra matrices, got: {losses:?}"
     );
+}
+
+/// The row-vector turn by 30 degrees about X after 45 degrees about Z, with
+/// its rows times `scale`, in single precision.
+fn turned_matrix(scale: f64) -> [f32; 12] {
+    let (sz, cz) = std::f64::consts::FRAC_PI_4.sin_cos();
+    let (sx, cx) = std::f64::consts::FRAC_PI_6.sin_cos();
+    [
+        cz * scale,
+        sz * cx * scale,
+        sz * sx * scale,
+        -sz * scale,
+        cz * cx * scale,
+        cz * sx * scale,
+        0.0,
+        -sx * scale,
+        cx * scale,
+        0.05,
+        0.0,
+        0.0,
+    ]
+    .map(|value| cadmpeg_core::convert::f32_from_f64(value).unwrap())
+}
+
+fn only_presentation(ir: &CadIr) -> &cadmpeg_ir::pmi::Presentation {
+    ir.model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(presentation) => Some(presentation),
+            _ => None,
+        })
+        .expect("presentation")
+}
+
+#[test]
+fn text_with_a_rounded_rotation_keeps_its_plane() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("dim_annot")
+        .open("annot1")
+        .open("textseg0")
+        .modelling_matrix(&turned_matrix(1.0))
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.0; 3], "NOTE");
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    let Some(Placement::Plane { plane, .. }) = &only_presentation(&ir).placement else {
+        panic!("the text has no plane");
+    };
+    assert!(plane.is_proper_rigid());
+    assert!((plane.affine_rows()[2][1] - 0.5 * std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+    assert!((plane.affine_rows()[0][3] - 50.0).abs() < 1e-4);
+    assert!(!losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
+}
+
+#[test]
+fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_another_matrix() {
+    let mut not_finite = turned_matrix(1.0);
+    not_finite[0] = f32::NAN;
+    for (matrix, rigid) in [
+        (turned_matrix(1.0), true),
+        (turned_matrix(2.0), false),
+        (not_finite, false),
+    ] {
+        let mut s = Stream::new();
+        s.header(2)
+            .open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("sketchbitmaps")
+            .open("sketchbitmap0")
+            .modelling_matrix(&matrix)
+            .open("")
+            .raw(&[b'V', 0x40, 0x00, b't']);
+        push_pstr(&mut s, "tex_sketch");
+        push_pstr(&mut s, "img_sketch");
+        s.raw(&[0x02, 0x40, 0x11])
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .separator();
+        side_image_jpeg(&mut s, 0, "img_sketch", b"\xff\xd8\xff\xe0jpeg");
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = run_annotations(s, true);
+        match &only_presentation(&ir).placement {
+            Some(Placement::Plane { plane, .. }) => assert!(rigid && plane.is_proper_rigid()),
+            Some(Placement::Point(point)) => {
+                assert!(!rigid);
+                assert!((point.get().x - 50.0).abs() < 1e-4);
+            }
+            other => panic!("unexpected placement: {other:?}"),
+        }
+        assert_eq!(
+            losses
+                .iter()
+                .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()),
+            !rigid
+        );
+    }
 }

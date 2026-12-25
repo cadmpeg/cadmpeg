@@ -4,13 +4,13 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::shared_frames::{extrude_operation_at, MARKED_REFERENCE_LEN};
-use crate::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::current_extrude_operation_fields as operation_fields;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
 
-const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
+pub(super) const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
 
 pub(super) fn flag_byte_at(bytes: &[u8], offset: usize) -> Option<bool> {
     match bytes.get(offset)? {
@@ -29,7 +29,6 @@ pub(super) fn extrude_start_at(bytes: &[u8], offset: usize) -> Option<DesignExtr
     }
 }
 
-/// Admit three `f64` values at `offset` that are a finite unit vector.
 pub(super) fn unit_normal_at(bytes: &[u8], offset: usize) -> Option<()> {
     let normal = f64s_at::<3>(bytes, offset)?;
     let squared = normal.iter().map(|value| value * value).sum::<f64>();
@@ -43,16 +42,12 @@ pub(super) fn u32_pair_at(bytes: &[u8], [first, second]: [usize; 2]) -> Option<[
     ])
 }
 
-/// Whether the bytes of `range` exist and are zero.
 pub(super) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
     bytes
         .get(range)
         .is_some_and(|run| run.iter().all(|byte| *byte == 0))
 }
 
-/// The targets of the seven nullable reference slots at `at`, whose references
-/// have the plain or the `typed` spelling, and the offset that follows the last
-/// slot.
 pub(super) fn nullable_slots(
     bytes: &[u8],
     at: usize,
@@ -76,9 +71,6 @@ pub(super) fn nullable_slots(
     Some((slots, cursor))
 }
 
-/// The offset that follows the seven plain nullable reference slots at `at`,
-/// when each slot is present as `presence` states and each present slot names
-/// one of `members`.
 pub(super) fn reference_slots_end(
     bytes: &[u8],
     at: usize,
@@ -89,8 +81,6 @@ pub(super) fn reference_slots_end(
     (slots.map(|slot| slot.is_some()) == presence && all_members(&slots, members)).then_some(end)
 }
 
-/// The offset that follows the seven plain nullable reference slots at `at`,
-/// when each present slot names one of `members`.
 pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Option<usize> {
     let (slots, end) = nullable_slots(bytes, at, false)?;
     all_members(&slots, members).then_some(end)
@@ -103,8 +93,6 @@ fn all_members(slots: &[Option<u32>], members: &[u32]) -> bool {
         .all(|target| members.contains(target))
 }
 
-/// The operation fields of one prologue. Each field has a fixed distance from
-/// the operation word.
 #[derive(Clone, Copy)]
 pub(super) struct Fields {
     pub(super) prefix_marker_offset: Option<usize>,
@@ -117,7 +105,6 @@ pub(super) struct Fields {
 }
 
 impl Fields {
-    /// Read the fields whose operation word is at `operation_offset`.
     pub(super) fn read(bytes: &[u8], operation_offset: usize) -> Option<Self> {
         let field = |offset: usize| operation_offset.checked_add(offset);
         Some(Self {
@@ -137,7 +124,6 @@ impl Fields {
         })
     }
 
-    /// The fields that `prologue` states, at `operation_offset`.
     pub(super) fn stated(prologue: DesignExtrudePrologue, operation_offset: usize) -> Option<Self> {
         operation_offset.checked_add(operation_fields::LEN)?;
         Some(Self {
@@ -212,8 +198,6 @@ impl Fields {
         }
     }
 
-    /// A reference-aware prologue without a prologue reference, a target
-    /// ordinal or a distance tail.
     pub(super) fn reference_aware(
         self,
         side_extent_discriminator_offsets: [usize; 2],

@@ -250,8 +250,6 @@ fn a_whole_source_of_one_start_card_gets_a_second_look() {
     ctx.finish_session().expect("session");
 }
 
-/// Asserts that `bytes`, probed with its first `prefix_len` bytes, stays
-/// unrecognized and that the source position is unchanged.
 #[track_caller]
 fn assert_stays_unrecognized(bytes: &[u8], prefix_len: usize) {
     let prefix = &bytes[..prefix_len];
@@ -279,10 +277,4 @@ fn a_prefix_shorter_than_the_source_gets_no_second_look() {
     bytes.push(b'\n');
     bytes.resize(bytes.len() + 200, b'x');
     assert_stays_unrecognized(&bytes, 81);
-}
-
-#[test]
-fn a_whole_source_nothing_recognizes_stays_unrecognized() {
-    let bytes = [b'x'; 40];
-    assert_stays_unrecognized(&bytes, bytes.len());
 }

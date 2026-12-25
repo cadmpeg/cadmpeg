@@ -5,15 +5,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::body::{Template, TemplateInstance};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, Sketch,
-    SketchConstraint, SketchEntity,
+    SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
@@ -28,14 +31,13 @@ use super::operands::is_stateless;
 use super::operations::{self, Stated};
 use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
-use super::{classes, sketches, Records};
+use super::{classes, is_inactive_bypass, sketches, Records, StaleRecords};
 use crate::ids::neutral_history_id;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
+use crate::native::named_records::NamedRecords;
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 
-/// Push the part's containers and their member features, and return the
-/// scope's roots: the part's group first, then its sets in list order.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -49,15 +51,28 @@ pub(super) fn project(
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
+    let mut hole_sections = BTreeMap::new();
+    let mut section_features = BTreeSet::new();
+    if let Some(tree) = tree {
+        for (&section, &hole) in &tree.hole_sections {
+            let section_id = member_feature_id(tree.graph_offset, section)?;
+            let hole_id = member_feature_id(tree.graph_offset, hole)?;
+            section_features.insert(section_id.clone());
+            hole_sections.insert(hole_id, section_id);
+        }
+    }
     let nested = tree.map_or_else(
         || Ok(Nested::default()),
-        |tree| Nested::new(tree, &operation_records, facts),
+        |tree| Nested::new(tree, &operation_records, facts, &section_features),
     )?;
     let homes = homes(tree, records, &nested)?;
     let mut stated = Statements {
         ctx,
+        named: records.named,
+        stale: records.stale,
         nested: &nested,
         homes: &homes,
+        hole_sections: &hole_sections,
         operation_records: &operation_records,
         constraint_records: records.constraints,
         facts,
@@ -94,14 +109,14 @@ pub(super) fn project(
             losses.push(CatiaLossCode::DesignTreeRecordsUnstated.note(format!(
                 "{} tree placement(s) are omitted: {}",
                 records.len(),
-                identity_statement(&records),
+                NamedCount::of(&records),
             )));
         }
         if !tree.unlisted.is_empty() {
             losses.push(CatiaLossCode::DesignSetsUnlisted.note(format!(
                 "{} set(s) that no read list holds are stated as roots of the part's scope after its listed sets: {}",
                 tree.unlisted.len(),
-                identity_statement(&tree.unlisted),
+                NamedCount::of(&tree.unlisted),
             )));
         }
         if !tree.unread_lists.is_empty() {
@@ -112,7 +127,7 @@ pub(super) fn project(
                 .collect::<Vec<_>>();
             losses.push(CatiaLossCode::DesignMemberListUnread.note(format!(
                 "Feature-tree member lists are unread for these records: {}",
-                identity_statement(&records),
+                NamedCount::of(&records),
             )));
         }
         match tree.current {
@@ -150,7 +165,7 @@ pub(super) fn project(
         losses.push(CatiaLossCode::DesignFeaturesUngrouped.note(format!(
             "{} feature(s) that no stated set lists are members of the part's group: {}",
             ungrouped.len(),
-            identity_statement(&ungrouped),
+            NamedCount::of(&ungrouped),
         )));
     }
     stated.charges.push_to(losses);
@@ -193,29 +208,20 @@ pub(super) fn project(
     Ok(roots)
 }
 
-/// The sketches that a body states at their first user in place of a list
-/// position, and the expanded member lists of `UdfFeature` records.
 #[derive(Default)]
 struct Nested {
-    /// The sketches stated right before each user.
     before: BTreeMap<FeatureId, Vec<FeatureId>>,
-    /// The body that states each sketch.
     body: BTreeMap<FeatureId, ContainerId>,
-    /// Each expanded member's owning template instance.
     member_of: BTreeMap<FeatureId, FeatureId>,
-    /// Each template instance's expanded member features, in execution order.
     template_members: BTreeMap<FeatureId, Vec<FeatureId>>,
 }
 
 impl Nested {
-    /// A sketch that no list holds, or that a body lists after its first user
-    /// in that body, is a member right before that user. Sketches used by a
-    /// member of a template instance sit before the instance so its members
-    /// stay contiguous.
     fn new(
         tree: &Tree<'_>,
         operation_records: &BTreeMap<&FeatureId, &OperationRecord>,
         facts: &BTreeMap<FeatureId, FeatureFacts>,
+        section_features: &BTreeSet<FeatureId>,
     ) -> Result<Self, CodecError> {
         let sketches = owners(operation_records.values().copied());
         let mut listed = BTreeMap::new();
@@ -258,7 +264,7 @@ impl Nested {
                     let Some(owner) = sketches.get(sketch) else {
                         continue;
                     };
-                    if nested.member_of.contains_key(owner) {
+                    if nested.member_of.contains_key(owner) || section_features.contains(owner) {
                         continue;
                     }
                     let moves = listed.get(owner).is_none_or(|home| {
@@ -280,7 +286,6 @@ impl Nested {
     }
 }
 
-/// The feature of each sketch.
 fn owners<'r>(
     records: impl IntoIterator<Item = &'r OperationRecord>,
 ) -> BTreeMap<SketchId, FeatureId> {
@@ -337,8 +342,6 @@ fn homes(
     })
 }
 
-/// Add the container of each feature that `items` lists. `home` holds the
-/// list.
 fn list_homes(
     graph_offset: u64,
     items: &[Item<'_>],
@@ -383,7 +386,6 @@ fn set_homes(
     list_homes(graph_offset, &set.members, &home, homes, stateless)
 }
 
-/// The bodies among `set` and the sets it lists.
 fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
     if set.kind == SetKind::Body {
         bodies.push(set);
@@ -395,23 +397,19 @@ fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
     }
 }
 
-/// What the statements leave unread, one loss each.
 #[derive(Default)]
 struct Charges {
-    /// Members kept in place whose record is unread.
     members: Vec<String>,
     boolean_tools: Vec<String>,
-    /// Sets stated unordered because their kind is unread.
     sets: Vec<String>,
-    /// In-work objects no stated rollback holds, and stated rollbacks
-    /// before an unread member.
     rollbacks: Vec<String>,
-    /// Sketches stated without their entities.
     sketches: Vec<String>,
-    /// Splines stated through their fit points without a curve.
     splines: Vec<String>,
-    /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
     constraints: Vec<String>,
+    /// Solid features stated as suppressed via `Activity` false and bypass.
+    suppressed: Vec<String>,
+    /// Type 32 constraints stated as `Fixed` without a confirming statement.
+    fixed_constraints: Vec<String>,
 }
 
 impl Charges {
@@ -452,33 +450,40 @@ impl Charges {
                 CatiaLossCode::DesignSketchConstraintsUnstated,
                 "sketch(es) still hold a ConstraintDYS record that did not transfer as a typed constraint",
             ),
+            (
+                self.suppressed,
+                CatiaLossCode::DesignSuppressionAssumed,
+                "solid feature(s) are stated as suppressed from Activity=false and a ResultOUT pass-through (DI-23)",
+            ),
+            (
+                self.fixed_constraints,
+                CatiaLossCode::DesignSketchFixedAssumed,
+                "sketch constraint(s) of type 32 are stated as Fixed without a second statement in the file confirming the lock",
+            ),
         ] {
             if !records.is_empty() {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     records.len(),
-                    identity_statement(&records),
+                    NamedCount::of(&records),
                 )));
             }
         }
     }
 }
 
-struct Statements<'c, 'l> {
+struct Statements<'c, 'l, 'n> {
     ctx: &'c DecodeContext<'c>,
-    /// Operations the decoder admitted, by feature id.
+    named: &'l NamedRecords<'n>,
+    stale: &'l StaleRecords,
     operation_records: &'l BTreeMap<&'l FeatureId, &'l OperationRecord>,
-    /// Constraints the decoder admitted for those sketches.
     constraint_records: &'l [ConstraintRecord],
-    /// Values, stored names, and operands, by feature identity.
     facts: &'l BTreeMap<FeatureId, FeatureFacts>,
     nested: &'l Nested,
     homes: &'l Homes,
-    /// The in-work object's entity.
+    hole_sections: &'l BTreeMap<FeatureId, FeatureId>,
     current: Option<u32>,
-    /// The tool set of each Boolean feature, by the Boolean's entity.
     tools: Option<&'l BooleanTools<'l>>,
-    /// Whether a stated body's rollback holds the in-work object.
     rollback_stated: bool,
     restated: BTreeSet<FeatureId>,
     features: Vec<Feature>,
@@ -489,7 +494,7 @@ struct Statements<'c, 'l> {
     charges: Charges,
 }
 
-impl Statements<'_, '_> {
+impl Statements<'_, '_, '_> {
     fn set(&mut self, graph_offset: u64, set: &Set<'_>) -> Result<ContainerId, CodecError> {
         let id = design_container_id(&set.container.id)?;
         let kind = match set.kind {
@@ -527,7 +532,6 @@ impl Statements<'_, '_> {
             .current
             .map(|entity_id| member_feature_id(graph_offset, entity_id))
             .transpose()?;
-        // The count of members up to the in-work item's position.
         let mut in_work = None;
         let mut first = set.opens_empty;
         for item in &set.members {
@@ -604,7 +608,6 @@ impl Statements<'_, '_> {
         Ok(id)
     }
 
-    /// The member for one listed item, a feature of which sits at `place`.
     fn item(
         &mut self,
         graph_offset: u64,
@@ -650,8 +653,6 @@ impl Statements<'_, '_> {
         self.push(id, stated, native_ref, place)
     }
 
-    /// The body the Boolean `entity_id` absorbs, or the charge for it. A
-    /// Boolean that absorbs the solid of a feature has it as an operand.
     fn boolean_tool(
         &mut self,
         entity_id: u32,
@@ -682,14 +683,12 @@ impl Statements<'_, '_> {
             .is_some_and(|facts| facts.operands.tool.is_some())
     }
 
-    /// State the feature of an admitted record, and the sketch and
-    /// constraints a sketch feature owns.
     fn record(&mut self, record: &OperationRecord, place: Place<'_>) -> Result<Member, CodecError> {
         let options =
             selections::parents(record, place, |id| self.operation_records.get(id).copied())?;
         let stated = match &record.operation {
             Operation::Sketch(sketch) => {
-                self.sketch(sketch, options, place)?;
+                self.sketch(sketch, options, place, None)?;
                 operations::design(&record.operation, place, NativeOptions::new())?
             }
             operation => operations::design(operation, place, options)?,
@@ -707,6 +706,7 @@ impl Statements<'_, '_> {
         record: &SketchRecord,
         options: NativeOptions,
         place: Place<'_>,
+        owner: Option<&FeatureId>,
     ) -> Result<(), CodecError> {
         self.ctx.charge_entities(1, "project a CATIA sketch")?;
         let operands = self.facts.get(&record.feature).map(|facts| &facts.operands);
@@ -715,8 +715,14 @@ impl Statements<'_, '_> {
             place,
             homes: self.homes,
         };
-        self.sketches
-            .push(sketches::sketch(record, support, options, reach)?);
+        let status = if self.stale.sketches.contains(&record.native_ref) {
+            EvaluationStatus::Stale
+        } else {
+            EvaluationStatus::Current
+        };
+        self.sketches.push(sketches::sketch(
+            record, owner, support, options, status, reach,
+        )?);
         if record.unread_entities {
             self.charges.sketches.push(record.id.as_str().to_owned());
         }
@@ -740,6 +746,7 @@ impl Statements<'_, '_> {
                 &curve.native_ref,
                 EntityDefinition::Free(curve.curve.clone()),
                 (curve.construction, curve.centerline),
+                curve.roles.as_slice(),
             )
         });
         let splines = record.splines.iter().map(|spline| {
@@ -753,6 +760,7 @@ impl Statements<'_, '_> {
                     solved: None,
                 },
                 (None, None),
+                &[][..],
             )
         });
         let mut projections = Vec::with_capacity(record.projections.len());
@@ -779,18 +787,21 @@ impl Statements<'_, '_> {
                     solved: element.curve.clone(),
                 },
                 (element.construction, element.centerline),
+                element.roles.as_slice(),
             ));
         }
-        for (id, native_ref, definition, (construction, centerline)) in
+        for (id, native_ref, definition, (construction, centerline), stored_roles) in
             free.chain(splines).chain(projections)
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch entity")?;
+            let mut roles = fit_roles.remove(id).unwrap_or_default();
+            roles.extend(stored_roles.iter().cloned());
             self.sketch_entities.push(SketchEntity {
                 id: id.clone(),
                 sketch: record.id.clone(),
                 definition,
-                roles: fit_roles.remove(id).unwrap_or_default(),
+                roles,
                 construction,
                 centerline,
                 native: None,
@@ -798,6 +809,11 @@ impl Statements<'_, '_> {
                 source_settings: NativeOptions::new(),
                 native_ref: native_record_id(native_ref.clone()),
             });
+        }
+        for point in &record.minted_points {
+            self.ctx
+                .charge_entities(1, "project a CATIA sketch entity")?;
+            self.sketch_entities.push(point.clone());
         }
         self.charges.splines.extend(
             record
@@ -812,6 +828,11 @@ impl Statements<'_, '_> {
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch constraint")?;
+            if matches!(constraint.relation, SketchRelation::Fixed { .. }) {
+                self.charges
+                    .fixed_constraints
+                    .push(constraint.id.as_str().to_owned());
+            }
             self.constraints.push(sketches::constraint(constraint));
         }
         Ok(())
@@ -824,18 +845,40 @@ impl Statements<'_, '_> {
         native_ref: Option<String>,
         place: Place<'_>,
     ) -> Result<Member, CodecError> {
+        if let Some(section_feature) = BTreeMap::get(self.hole_sections, &id) {
+            if let Some(section_record) =
+                BTreeMap::get(self.operation_records, section_feature).copied()
+            {
+                if let Operation::Sketch(sketch) = &section_record.operation {
+                    let operations = self.operation_records;
+                    let section_options = selections::parents(section_record, place, |id| {
+                        operations.get(id).copied()
+                    })?;
+                    self.sketch(sketch, section_options, place, Some(&id))?;
+                    self.restated.insert(section_feature.clone());
+                }
+            }
+        }
         self.ctx.charge_entities(1, "project a CATIA feature")?;
         self.restated.insert(id.clone());
+        let suppressed = native_ref
+            .as_deref()
+            .and_then(|record| self.named.of_object(record))
+            .is_some_and(|record| is_inactive_bypass(self.named, record));
         let mut built = feature(
             id.clone(),
             stated,
             native_ref,
+            suppressed,
             self.facts.get(&id),
             Reach {
                 place,
                 homes: self.homes,
             },
         )?;
+        if suppressed {
+            self.charges.suppressed.push(id.as_str().to_owned());
+        }
         if let Some(members) = self.nested.template_members.get(&id) {
             match &mut built.definition.operation {
                 FeatureOperation::TemplateInstance(instance) => {
@@ -874,6 +917,7 @@ fn feature(
     id: FeatureId,
     mut stated: Stated,
     native_ref: Option<String>,
+    suppressed: bool,
     facts: Option<&FeatureFacts>,
     reach: Reach<'_>,
 ) -> Result<Feature, CodecError> {
@@ -891,7 +935,7 @@ fn feature(
         unstated: stated.unstated,
         id,
         name,
-        suppressed: None,
+        suppressed: suppressed.then_some(Dimension::Literal(true)),
         definition: FeatureDefinition {
             operation: stated.operation,
             assembly: None,
@@ -905,19 +949,11 @@ fn feature(
     })
 }
 
-/// The design identity of a native feature container.
-///
-/// The kind is `container` and the key is the native record's, so
-/// `catia:outer:feature-container#{key}` and `catia:outer:container#{key}`
-/// name different records. `Container` has no `native_ref`; the shared key
-/// is how the native record is named.
 fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .map(ContainerId::from)
 }
 
-/// The feature identity of a listed record: the identity the decoder gives
-/// the design object of the record's entity.
 pub(crate) fn member_feature_id(
     graph_offset: u64,
     entity_id: u32,

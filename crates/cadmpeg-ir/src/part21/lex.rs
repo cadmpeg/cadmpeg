@@ -8,7 +8,6 @@ use crate::unknown::part::Cause;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-/// The entity or value occurrence class.
 #[derive(Debug, Clone, Copy)]
 enum OccurrencePrefix {
     Entity,
@@ -84,7 +83,6 @@ pub enum TokenKind {
 /// Binary literal payload packed most-significant nibble first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryValue {
-    /// Unused low-order bits in the final byte, including nibble padding.
     unused_bits: u8,
     data: Box<[u8]>,
 }
@@ -104,8 +102,6 @@ pub struct LexError {
     offset: usize,
     /// Violated lexical invariant.
     pub message: String,
-    /// [`Cause::Undecoded`] for a token that the grammar admits and whose
-    /// value the reader holds no form for.
     cause: Cause,
     resource: Option<CodecError>,
 }
@@ -356,7 +352,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 at += 1;
             }
         }
-        // EOF is a known boundary for an incomplete record without an open literal.
         Ok(at)
     }
 
@@ -727,7 +722,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         }
         let rewritten;
         let raw = match self.plain(start, self.at) {
-            // The binary64 reader takes either exponent letter case.
             Some(text)
                 if (!exponent || !text.ends_with('.'))
                     && !text.bytes().any(|byte| matches!(byte, b'D' | b'd')) =>
@@ -1020,8 +1014,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         self.input.get(at).copied()
     }
 
-    /// The text of `start..end` when it is ASCII with no control byte, so
-    /// that normalization would return it unchanged.
     fn plain(&self, start: usize, end: usize) -> Option<&'a str> {
         let bytes = &self.input[start..end];
         if !bytes
@@ -1061,8 +1053,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         }
     }
 
-    /// A token that the grammar admits and whose value the reader holds no
-    /// form for.
     fn unrepresentable(offset: usize, message: &str) -> LexError {
         LexError {
             cause: Cause::Undecoded,
@@ -1080,16 +1070,10 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     }
 }
 
-/// An ASCII hexadecimal digit, carrying the four bits it names.
-///
-/// The type makes the nibble map total: a value of this type exists only
-/// because the byte it came from names a hexadecimal digit, so the map from a
-/// scanned binary literal to its nibbles has no unreachable arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HexDigit(u8);
 
 impl HexDigit {
-    /// The digit an ASCII byte names, or `None` when the byte names none.
     const fn new(byte: u8) -> Option<Self> {
         Some(Self(match byte {
             b'0'..=b'9' => byte - b'0',
@@ -1099,25 +1083,19 @@ impl HexDigit {
         }))
     }
 
-    /// The four bits the digit names, 0 through 15.
     const fn nibble(self) -> u8 {
         self.0
     }
 }
 
-/// The end of `expected` at `at`, with control bytes skipped.
 fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 
-/// The end of `expected` at `at` in either ASCII case, with control bytes
-/// skipped.
 fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq_ignore_ascii_case)
 }
 
-/// Matches `expected` at `at`, skipping control bytes. Returns the offset after
-/// the match.
 fn match_bytes_ignoring_controls(
     input: &[u8],
     mut at: usize,

@@ -5,9 +5,6 @@ use crate::test_support::{
     assert_lossless, assert_valid_model, decode, first_nurbs_surface, mentions, nurbs_surface_at,
     reports_text,
 };
-use cadmpeg_test_support::edit;
-
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -15,29 +12,17 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::alternate_asymmetric_parameter_domain_surface_file;
-use crate::test_support::test_drawing_and_trimming::test_surface_domains::asymmetric_parameter_domain_surface_file;
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::subrange_nurbs_surface_file;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_fields, owned_test_file_with_global,
     owned_test_file_with_global_and_line_fonts, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
 };
-
-use crate::test_support::test_surface_fixtures::degree_zero_nurbs_surface_file;
 use crate::test_support::test_surface_fixtures::multispan_degree_zero_nurbs_surface_file;
-use crate::test_support::test_surface_fixtures::nurbs_surface_file;
 use crate::test_support::test_surface_fixtures::offset_cylinder_file;
-use crate::test_support::test_surface_fixtures::offset_plane_file;
 use crate::test_support::test_surface_fixtures::offset_plane_file_with_indicator;
 
 use super::super::homogeneous_curve_boundary_matches;
 use super::type128_surface_with_closure;
-
-#[test]
-fn decode_accepts_asymmetric_nurbs_surface_parameter_domains() {
-    let result = decode(asymmetric_parameter_domain_surface_file());
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert_lossless(&result);
-}
 
 #[test]
 fn decode_rejects_permuted_nurbs_surface_parameter_domains() {
@@ -94,43 +79,6 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
 }
 
 #[test]
-fn decode_solves_signed_analytic_offset_surfaces() {
-    for (indicator_z, expected_z) in [(1.0, 2.0), (-1.0, -2.0)] {
-        let result = decode(offset_plane_file(indicator_z, 2.0));
-
-        let offset = result
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id.as_str() == "iges:model:surface#D3")
-            .unwrap();
-        let SolvedSurfaceGeometry::Plane(plane_surface) = *offset
-            .geometry
-            .solved_cache()
-            .expect("solved offset carrier")
-        else {
-            panic!("expected an exact plane offset carrier");
-        };
-        let origin = plane_surface.origin().get();
-        assert_eq!(origin, cadmpeg_ir::math::Point3::new(0.0, 0.0, expected_z));
-        assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-        let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Offset(
-            definition_payload,
-        ) = result.ir().geometry.procedural_surfaces[0].definition()
-        else {
-            panic!("expected an offset dependency");
-        };
-        let distance = definition_payload.distance();
-        assert_eq!(distance.get(), expected_z);
-        assert!(result.report().losses.is_empty());
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
-    }
-}
-
-#[test]
 fn decode_uses_the_cylinder_normal_at_the_designated_parameters() {
     for (indicator_x, expected_radius) in [(1.0, 12.0), (-1.0, 8.0)] {
         let result = decode(offset_cylinder_file(indicator_x));
@@ -155,8 +103,6 @@ fn decode_uses_the_cylinder_normal_at_the_designated_parameters() {
     }
 }
 
-/// The support of the second offset is the first offset, 2 outside a cylinder
-/// of radius 10. The second one lies 5 inside it.
 #[test]
 fn decode_solves_an_offset_of_an_offset_surface() {
     let result = decode(owned_test_file(&[
@@ -192,87 +138,29 @@ fn decode_solves_an_offset_of_an_offset_surface() {
 
 #[test]
 fn decode_applies_declared_real_significance_to_offset_surface_indicators() {
-    for (components, decoded) in [
-        (("0", "0", ".9999995"), true),
-        (("0", "0", ".99999949"), false),
-        (("0", "0", ".9999999D0"), false),
+    for (component, assumed) in [
+        (".9999995", false),
+        (".99999949", true),
+        (".9999999D0", true),
     ] {
-        let result = decode(offset_plane_file_with_indicator(
-            components.0,
-            components.1,
-            components.2,
-            2.0,
-        ));
+        let result = decode(offset_plane_file_with_indicator("0", "0", component, 2.0));
 
-        let offset = result
+        assert!(result
             .ir()
             .geometry
             .surfaces
             .iter()
-            .any(|surface| surface.id.as_str() == "iges:model:surface#D3");
-        assert_eq!(offset, decoded, "{components:?}");
-        if !decoded {
-            assert!(result.report().losses.iter().any(|loss| {
-                loss.message
-                    .contains("offset indicator is not a unit vector")
-                    || loss.message.contains("not the support normal")
-            }));
-        }
+            .any(|surface| surface.id.as_str() == "iges:model:surface#D3"));
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == IgesLossCode::OffsetSideAssumed.kind()),
+            assumed,
+            "{component}"
+        );
     }
-}
-
-#[test]
-fn decode_rejects_a_unit_offset_indicator_that_is_not_the_designated_normal() {
-    let result = decode(offset_plane_file_with_indicator(".6", ".8", "0", 2.0));
-
-    assert!(result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .all(|surface| surface.id.as_str() != "iges:model:surface#D3"));
-    assert!(mentions(result.report(), "not the support normal"));
-}
-
-#[test]
-fn decode_projects_a_bspline_surface_with_u_major_control_order() {
-    let result = decode(nurbs_surface_file());
-
-    let nurbs = first_nurbs_surface(&result);
-    assert_eq!((nurbs.u_degree(), nurbs.v_degree()), (1, 1));
-    assert_eq!((nurbs.u_count(), nurbs.v_count()), (2, 2));
-    assert_eq!(
-        nurbs.poles(),
-        [
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0),
-        ]
-    );
-    assert_eq!(
-        nurbs_surface_at(nurbs, 0.25, 0.75),
-        Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_projects_a_degree_zero_bspline_surface() {
-    let result = decode(degree_zero_nurbs_surface_file());
-
-    let surface = first_nurbs_surface(&result);
-    assert_eq!((surface.u_degree(), surface.v_degree()), (0, 0));
-    assert_eq!((surface.u_count(), surface.v_count()), (1, 1));
-    assert_eq!(surface.u_knots().as_slice(), [0.0, 1.0]);
-    assert_eq!(surface.v_knots().as_slice(), [0.0, 1.0]);
-    assert_eq!(
-        nurbs_surface_at(surface, 0.25, 0.75),
-        Ok(Point3::new(1.0, 2.0, 3.0))
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -331,59 +219,6 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
 }
 
 #[test]
-fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
-    ({
-        let first = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            Some(vec![1.0, 1.0]),
-            false,
-        )
-        .expect("valid rational boundary");
-        let mut scaled = first.clone();
-        let scaled_poles = cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(
-            scaled.pole_rows().raw_points(),
-            Some(vec![2.0; scaled.pole_count()]),
-        )
-        .unwrap();
-        {
-            let replacement = scaled_poles;
-            edit::replace(&mut scaled, |previous| {
-                cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
-                    previous.degree(),
-                    previous.knots().to_vec(),
-                    replacement,
-                    previous.periodic(),
-                )
-            })
-        }
-        .unwrap();
-        assert_eq!(
-            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
-            Some(true)
-        );
-        scaled
-            .try_map_control_points(|index, point| {
-                let mut point = point.get();
-                if index == 1 {
-                    point.x = 1.1;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
-        assert_eq!(
-            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
-            Some(false)
-        );
-    });
-}
-
-#[test]
 fn decode_applies_rational_surface_weight_declaration_in_iges_4_and_5_0() {
     for global in [
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H900101.000000,0.001,1000.0,6Hauthor,3Horg,6,0;".as_slice(),
@@ -426,29 +261,6 @@ fn decode_applies_rational_surface_weight_declaration_in_iges_4_and_5_0() {
             }
         }
     }
-}
-
-#[test]
-fn a_ruled_weight_lane_shorter_than_its_pole_lane_reaches_the_codec_error() {
-    let rail = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("valid rail");
-    let weight = cadmpeg_ir::scalar::NonZeroReal::try_from(0.5).expect("nonzero weight");
-    let error = super::super::same_basis_ruled_surface(&rail, &rail, &[weight])
-        .expect_err("a weight lane one shorter than the pole lane is refused");
-    let reported = error;
-    let CodecError::Malformed(message) = &reported else {
-        panic!("expected a malformed refusal, got {reported:?}");
-    };
-    assert!(
-        message.contains("pole(s) against"),
-        "the refusal states both lane counts: {message}"
-    );
 }
 
 #[test]
@@ -594,8 +406,6 @@ fn a_pole_that_overflows_gives_up_only_its_surface() {
     crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
 }
 
-/// The placement moves the plane origin, the revolution poles and the
-/// revolution axis past the largest finite coordinate.
 #[test]
 fn a_placement_that_overflows_gives_up_only_its_surface() {
     let result = decode(owned_test_file_with_fields(

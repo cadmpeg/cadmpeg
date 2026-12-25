@@ -14,13 +14,11 @@ const VERTICAL_FLIP: &[u8] =
     include_bytes!("../../../../corpus/f3d/extrude_vertically_flipped_text.f3d");
 const BOTH_FLIPS: &[u8] = include_bytes!("../../../../corpus/f3d/extrude_flipped_text.f3d");
 
-/// The target of the one profile pick of the one Extrude, the text records of
-/// the file, and the messages of the unresolved profile regions.
 fn extruded_text(
     bytes: &'static [u8],
 ) -> (
     PickTarget,
-    Vec<crate::records::sketch_geometry::SketchText>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchText>,
     Vec<String>,
 ) {
     let result = super::corpus_decode(bytes);
@@ -87,9 +85,7 @@ fn an_extrude_of_a_flipped_text_names_the_text_in_its_loss() {
     }
 }
 
-/// The three flag bytes after the horizontal alignment of a `textex_tag`
-/// record, and the flag byte after its vertical alignment.
-fn flip_flags(text: &crate::records::sketch_geometry::SketchText) -> ([u8; 3], u8) {
+fn flip_flags(text: &cadmpeg_f3d_native::records::sketch_geometry::SketchText) -> ([u8; 3], u8) {
     const MARKED_REFERENCE: usize = 11;
     let raw: &[u8] = text.raw_bytes.as_ref();
     let units = text.text.encode_utf16().collect::<Vec<_>>();

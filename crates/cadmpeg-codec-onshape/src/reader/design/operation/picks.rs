@@ -72,7 +72,6 @@ pub(in crate::reader::design) fn support(
     Ok(inputs)
 }
 
-/// A `Native` pick named by the Onshape id `id`.
 pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
     let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
@@ -82,10 +81,8 @@ pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
     Ok(picked)
 }
 
-/// The remark of a query list whose ids are not all read.
 pub(super) const UNREADABLE: &str = "contains a query with no readable deterministic ids";
 
-/// The explicit ids in the query list, in source order.
 pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut ids = Vec::new();
     let mut partial = false;
@@ -111,8 +108,6 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
     Ok(ids)
 }
 
-/// The native references the query list states: its explicit ids, and for a
-/// suppressed feature also the text of each query that stores no id.
 pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut references = ids(source, key)?;
     if source.suppressed == Some(true) {
@@ -140,7 +135,6 @@ pub(super) fn edge_picks(
     })
 }
 
-/// A native pick of `id` under the feature that produces it, if one is known.
 fn produced(source: &Source<'_>, key: &str, id: &str) -> Mapping<Picked> {
     native(id, source.producer(key, id).map(NativeOwner::Feature))
 }
@@ -160,7 +154,6 @@ fn witnessed_picks(
         .collect()
 }
 
-/// The construction-plane feature that the one query under `key` names.
 fn datum(source: &Source<'_>, key: &str) -> Reading<Option<cadmpeg_ir::design::ids::FeatureId>> {
     let Some(native) = features::datum_plane(source.record, key)? else {
         return Ok(None);
@@ -179,7 +172,6 @@ fn datum(source: &Source<'_>, key: &str) -> Reading<Option<cadmpeg_ir::design::i
     ))
 }
 
-/// The default plane, or the construction-plane feature, that the one query under `key` names.
 fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
     let entity = match features::datum_plane(source.record, key)?.as_deref() {
         Some("Top") => PrincipalEntity::XyPlane,
@@ -198,13 +190,11 @@ fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
     }))
 }
 
-/// The plane coincident with `target`.
 fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
     let input = ConstructionInput::coincident(selection(vec![Picked::new(target)])?);
     Ok(Construction::new(vec![input], None))
 }
 
-/// The plane of the construction-plane feature that the one query under `key` names.
 pub(super) fn datum_construction(
     source: &Source<'_>,
     key: &'static str,
@@ -220,7 +210,6 @@ pub(super) fn datum_construction(
     .map(Some)
 }
 
-/// The default or construction plane that the one query under `key` names.
 pub(super) fn plane_construction(
     source: &Source<'_>,
     key: &'static str,
@@ -232,7 +221,6 @@ pub(super) fn plane_construction(
     coincident_plane(target).map(Some)
 }
 
-/// The construction plane that the one query under `key` names, as a native reference.
 pub(super) fn datum_native<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
@@ -248,9 +236,6 @@ pub(super) fn datum_native<O: MemberOrder>(
     )?])?))
 }
 
-/// A selection of the ids under `key`; each id that names a face of `state`
-/// with a plane or cylinder surface carries that surface's origin and
-/// direction as its witness.
 pub(super) fn selected_in<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
@@ -291,7 +276,6 @@ fn face_witness(sample: &FaceSample) -> Option<Witness> {
     })
 }
 
-/// The straight edge `sample` as a sketch relation's operand, within the feature that made its body.
 pub(in crate::reader::design) fn model_edge(
     sample: &EdgeSample,
     maker: Option<&FeatureId>,
@@ -301,7 +285,6 @@ pub(in crate::reader::design) fn model_edge(
     selection(vec![picked])
 }
 
-/// The model vertex `vertex` as a sketch relation's operand, within the feature that made its body.
 pub(in crate::reader::design) fn model_vertex(
     vertex: &ModelVertex,
     maker: Option<&FeatureId>,
@@ -422,7 +405,6 @@ pub(in crate::reader::design) fn named_ids<O: MemberOrder>(
     )
 }
 
-/// The bodies in source order, each within the feature that made it.
 pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Selection<O>> {
     selection(
         values
@@ -436,8 +418,6 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
     )
 }
 
-/// The profile `profile`: a whole sketch, regions of a sketch, or sketch
-/// entities, of a sketch the design states earlier in the timeline.
 pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
     let (sketch, picks) = match profile {
         Profile::Sketch(sketch) => (
@@ -484,7 +464,6 @@ pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<O
     selection(picks)
 }
 
-/// The sketch curves of the path `path`, in path order.
 pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
     stated_before(path.sketch.as_str(), context)?;
     selection(
@@ -502,7 +481,6 @@ pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<Ordere
     )
 }
 
-/// Whether the design states the sketch `sketch` earlier in the timeline.
 fn stated_before(sketch: &str, context: &Context<'_, '_>) -> Mapping<()> {
     if !context.sketches.contains(sketch) {
         return Err("the profile sketch is not stated in the design");

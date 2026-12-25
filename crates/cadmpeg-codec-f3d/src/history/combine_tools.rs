@@ -10,21 +10,21 @@ use super::body_recipe_operands::{
 use super::brep_source::{historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
 use super::{finalized_documents, projection_was_finalized};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
-use crate::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
-use crate::records::topology::body_recipe::{DesignBodyRecipeOperand, DesignComponentBody};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignComponentBody,
+};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
 
-/// Bind each body operand to a body of the state before its feature, then the
-/// tools of each `Combine`. Each loss comes with the position of its operand.
 pub(crate) fn bind_body_operands(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -50,17 +50,6 @@ pub(crate) fn bind_body_operands(
     Ok(losses)
 }
 
-/// Take from each `Combine` tool the body slot that the tool cannot select.
-///
-/// The context of a body operand names the component that holds its body. A
-/// tool of another component than the target selects no slot of the history of
-/// the `Combine`; it selects the body of the one history of its component
-/// whose last design link the recipe of the tool stores. No tool selects the
-/// slot of the target. The records can hold several documents of an archive;
-/// a tool selects bodies of its own document.
-///
-/// `losses` holds the losses of the earlier binding, each with the position of
-/// its operand. Those of a tool that loses its slot here are removed.
 pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -83,7 +72,7 @@ pub(crate) fn bind_combine_tools(
     for (position, operand) in operands.iter().enumerate() {
         positions
             .entry((
-                crate::ids::native_stream(&operand.id),
+                cadmpeg_f3d_native::ids::native_stream(&operand.id),
                 operand.scope_record_index,
                 operand.record_index(),
             ))
@@ -101,7 +90,7 @@ pub(crate) fn bind_combine_tools(
         let Some(combine) = scope.combine_operation() else {
             continue;
         };
-        let stream = crate::ids::native_stream(&scope.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id);
         let find = |record: u32| {
             let position = positions
                 .get(&(stream, scope.record_index, record))
@@ -179,9 +168,6 @@ pub(crate) fn bind_combine_tools(
     }
 }
 
-/// The loss of each tool whose bound body belongs to a component that the
-/// design places several times. The context of the tool names the component,
-/// and the pick states the body without the occurrence.
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
     naming_spaces: &[DesignComponentNamingSpace],
@@ -193,17 +179,15 @@ pub(crate) fn tool_occurrence_losses(
         .filter(|operand| operand.component_body.is_some())
         .filter(|operand| {
             component(operand, naming_spaces).is_some_and(|component| {
-                let stream = crate::ids::native_stream(&operand.id);
+                let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
                 let placed = carriers
                     .iter()
                     .filter(|carrier| {
                         carrier.component_record_index == component.record_index
-                            && crate::ids::native_stream(&carrier.id) == stream
+                            && cadmpeg_f3d_native::ids::native_stream(&carrier.id) == stream
                     })
                     .map(|carrier| carrier.id.as_str())
                     .collect::<BTreeSet<_>>();
-                // An occurrence below a component that is placed several times
-                // has one carrier and several expanded instances.
                 let instances = occurrences
                     .iter()
                     .filter_map(|occurrence| occurrence.native_ref.as_ref())
@@ -221,15 +205,12 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// The component that a context GUID names.
 pub(super) struct OperandComponent<'a> {
     record_index: u64,
     blob_names: &'a [String],
 }
 
 impl OperandComponent<'_> {
-    /// The position of the history of the component in the document with the
-    /// prefix `document`, when it has exactly one.
     pub(super) fn history(&self, document: &str, histories: &[AsmHistory]) -> Option<usize> {
         let [blob] = self.blob_names else {
             return None;
@@ -246,14 +227,12 @@ fn component<'a>(
     naming_spaces: &'a [DesignComponentNamingSpace],
 ) -> Option<OperandComponent<'a>> {
     component_of_context(
-        crate::ids::native_stream(&operand.id),
+        cadmpeg_f3d_native::ids::native_stream(&operand.id),
         operand.context_id.as_str(),
         naming_spaces,
     )
 }
 
-/// The one component of the Design stream `stream` with the body context
-/// `context`.
 pub(super) fn component_of_context<'a>(
     stream: Option<&str>,
     context: &str,
@@ -261,7 +240,7 @@ pub(super) fn component_of_context<'a>(
 ) -> Option<OperandComponent<'a>> {
     let mut matching = naming_spaces
         .iter()
-        .filter(|space| crate::ids::native_stream(&space.id) == stream)
+        .filter(|space| cadmpeg_f3d_native::ids::native_stream(&space.id) == stream)
         .filter_map(|space| Some((space.component_record_index, space.body_context.as_ref()?)))
         .filter(|(_, held)| held.uuid.as_str().eq_ignore_ascii_case(context));
     let (record_index, context) = matching.next()?;

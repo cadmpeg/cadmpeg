@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::delete_face::face_scope_frame;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 const IDENTITY_COUNT_OFFSETS: [usize; 3] = [
     crate::layout::unstitch_prologue_compact::IDENTITY_COUNT,

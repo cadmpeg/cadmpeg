@@ -8,7 +8,6 @@ use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::text::fixed_guid_end;
-use crate::ids::native_stream;
 use crate::layout::extended_prefixed_marked_reference_box_prefix as extended_box;
 use crate::layout::marked_reference_box_prefix as marked_box;
 use crate::layout::named_solid_primitive_prologue as solid_prologue;
@@ -18,7 +17,9 @@ use crate::layout::shifted_cylinder_primitive_502_frame as shifted_cylinder_502;
 use crate::layout::typed_reference_box_primitive_1295_frame as typed_box;
 use crate::layout::widened_marked_reference_box_prefix as widened_box;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::{
     feature::{
         extrude::DesignExtrudeOperation,
         primitives::DesignSolidPrimitive,
@@ -27,20 +28,14 @@ use crate::records::{
     parameters::{DesignParameter, DesignParameterOwner},
     sketch_placement::SketchPlacementMatrix,
 };
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
 mod cylinder;
 
-/// Type GUID of the support-face selection reference of the typed-reference box.
 const TYPE_GUID_SUPPORT_FACE: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-/// Type GUID of the placement-construction reference of the typed-reference box.
 const TYPE_GUID_PLACEMENT: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
-/// Type GUID of the five parameter-owner references of the typed-reference box.
 const TYPE_GUID_OWNER: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
-/// Type GUID of the result-record reference of the typed-reference box.
 const TYPE_GUID_RESULT: &str = "CAA90BED-408E-4F03-A4E5-B1552D95C8EE";
-/// Ordered scope-reference roles of the typed-reference box.
 const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
     TYPE_GUID_SUPPORT_FACE,
     TYPE_GUID_PLACEMENT,
@@ -51,15 +46,12 @@ const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
     TYPE_GUID_OWNER,
     TYPE_GUID_RESULT,
 ];
-/// The support selection, placement, five parameter owners and result of a
-/// marked-reference box.
 const BOX_MEMBERS: usize = 8;
 /// The GUID count, 36 code units and three zero bytes before the reference
 /// count.
 const BOX_GUID_TO_REFERENCE_COUNT: usize =
     marked_box::REFERENCE_COUNT - marked_box::GUID_CODE_UNIT_COUNT;
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
-/// Ordered-reference index named by each of the seven prefix references.
 const TYPED_BOX_PREFIX_MEMBERS: [usize; 7] = [7, 2, 3, 4, 1, 5, 6];
 
 pub(super) fn exact_solid_primitive(
@@ -73,7 +65,6 @@ pub(super) fn exact_solid_primitive(
         return super::torus::decode(bytes, records, scope).map(DesignSolidPrimitive::Torus);
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    // A frame that the shifted reader accepts keeps the shifted reading.
     let cylinder_prologue = (scope.kind_name() == "CylinderPrimitive"
         && exact_shifted_cylinder_primitive_prologue(bytes, scope, start).is_none())
     .then(|| cylinder::read_extended_prologue(bytes, scope, start))
@@ -165,7 +156,7 @@ pub(super) fn exact_solid_primitive(
                 exact_primitive_diameter(bytes, records, diameter_record_index)?;
             let (transform, transform_offset) = matrix(64)?;
             Some(DesignSolidPrimitive::Sphere(
-                crate::records::feature::primitives::DesignSpherePrimitive {
+                cadmpeg_f3d_native::records::feature::primitives::DesignSpherePrimitive {
                     placement_record_index: Some(marked_record_reference(
                         bytes,
                         start + crate::layout::sphere_compact_prefix::PLACEMENT,
@@ -213,7 +204,7 @@ pub(super) fn exact_solid_primitive(
             let width_value = NonZeroReal::new(width.evaluated_value().get())?;
             let height_value = NonZeroReal::new(height.evaluated_value().get())?;
             Some(DesignSolidPrimitive::Box(
-                crate::records::feature::primitives::DesignBoxPrimitive {
+                cadmpeg_f3d_native::records::feature::primitives::DesignBoxPrimitive {
                     length: length_value,
                     length_record_index: length.record_index(),
                     length_offset: length.evaluated_value_offset(),
@@ -252,7 +243,7 @@ pub(super) fn exact_solid_primitive(
             }
             let diameter_value = PositiveReal::new(diameter.evaluated_value().get())?;
             Some(DesignSolidPrimitive::Cylinder(
-                crate::records::feature::primitives::DesignCylinderPrimitive {
+                cadmpeg_f3d_native::records::feature::primitives::DesignCylinderPrimitive {
                     height: height_value,
                     height_record_index: height.record_index(),
                     height_offset: height.evaluated_value_offset(),
@@ -274,7 +265,7 @@ pub(super) fn exact_solid_primitive(
 struct ExactShiftedCylinderPrimitivePrologue {
     operation: DesignExtrudeOperation,
     operation_offset: usize,
-    transform: Option<crate::records::identity::Located<SketchPlacementMatrix>>,
+    transform: Option<cadmpeg_f3d_native::records::identity::Located<SketchPlacementMatrix>>,
 }
 
 fn exact_named_solid_primitive_operation(bytes: &[u8], start: usize) -> Option<usize> {
@@ -291,8 +282,7 @@ fn exact_named_solid_primitive_operation(bytes: &[u8], start: usize) -> Option<u
 struct ExactBoxPrologue {
     operation: DesignExtrudeOperation,
     operation_offset: usize,
-    transform: crate::records::identity::Located<SketchPlacementMatrix>,
-    /// The table position after the last of the eight box members.
+    transform: cadmpeg_f3d_native::records::identity::Located<SketchPlacementMatrix>,
     members_end: usize,
 }
 
@@ -336,7 +326,6 @@ fn exact_marked_reference_box_prologue(
         }
         _ => None,
     };
-    // The body runs before the GUID move it and the fields after it.
     let (guid, zeros) = match fixed {
         Some(offsets) => offsets,
         None => (
@@ -405,23 +394,20 @@ fn exact_marked_reference_box_prologue(
         operation: extrude_operation_at(bytes, operation_offset)?,
         operation_offset,
         members_end,
-        transform: crate::records::identity::Located {
+        transform: cadmpeg_f3d_native::records::identity::Located {
             value: transform,
             offset: u64_from_index(prefix_at(marked_box::MATRIX)?),
         },
     })
 }
 
-/// The typed-reference `BoxPrimitive` prologue: operation, seven prefix
-/// references, rigid frame, null-GUID tail and the eight-entry typed
-/// reference table, each checked against the scope's decoded references.
 fn exact_typed_reference_box_prologue(
     bytes: &[u8],
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<ExactBoxPrologue> {
     const TABLE_LEN: usize = 8;
-    let stride = crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+    let stride = cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
     let at = |relative_offset: usize| start.checked_add(relative_offset);
     let absolute = |relative_offset: usize| u64::try_from(start.checked_add(relative_offset)?).ok();
     if scope.frame_length() != u64::try_from(typed_box::LEN).ok()?
@@ -448,7 +434,7 @@ fn exact_typed_reference_box_prologue(
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
     for (ordinal, member) in members.iter().enumerate() {
         let entry = at(typed_box::REFERENCES)?.checked_add(ordinal.checked_mul(stride)?)?;
-        if crate::bytes::typed_local_reference(bytes, entry)
+        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, entry)
             != Some((*member, *TYPED_BOX_TABLE_GUIDS.get(ordinal)?))
         {
             return None;
@@ -456,7 +442,7 @@ fn exact_typed_reference_box_prologue(
     }
     for (ordinal, member_ordinal) in TYPED_BOX_PREFIX_MEMBERS.into_iter().enumerate() {
         let entry = at(typed_box::TYPED_REFERENCES)?.checked_add(ordinal.checked_mul(stride)?)?;
-        if crate::bytes::typed_local_reference(bytes, entry)
+        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, entry)
             != Some((
                 *members.get(member_ordinal)?,
                 *TYPED_BOX_TABLE_GUIDS.get(member_ordinal)?,
@@ -465,7 +451,7 @@ fn exact_typed_reference_box_prologue(
             return None;
         }
     }
-    if crate::bytes::typed_local_reference(bytes, at(typed_box::TAIL_REFERENCE)?)
+    if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, at(typed_box::TAIL_REFERENCE)?)
         .is_none_or(|(target, _)| target == 0)
         || !is_null_guid_utf16(bytes, at(typed_box::GUID_CODE_UNIT_COUNT)?)
         || bytes.get(at(typed_box::ZERO_RUN_3_AFTER_GUID)?..at(typed_box::REFERENCE_COUNT)?)?
@@ -479,7 +465,7 @@ fn exact_typed_reference_box_prologue(
         operation,
         operation_offset,
         members_end: TABLE_LEN,
-        transform: crate::records::identity::Located {
+        transform: cadmpeg_f3d_native::records::identity::Located {
             value: transform,
             offset: absolute(typed_box::MATRIX)?,
         },
@@ -698,7 +684,7 @@ fn exact_shifted_cylinder_primitive_prologue(
             {
                 return None;
             }
-            Some(crate::records::identity::Located {
+            Some(cadmpeg_f3d_native::records::identity::Located {
                 value: transform,
                 offset: u64::try_from(start + shifted_cylinder_502::MATRIX).ok()?,
             })
@@ -722,7 +708,6 @@ fn cylinder_transform_preserves_projected_geometry(transform: &SketchPlacementMa
         && (transform[2][2] - 1.0).abs() <= EPS_CYLINDER_FRAME
 }
 
-/// The source kinds of the five box parameters, in the order of the box fields.
 const BOX_PARAMETER_KINDS: [&str; 5] = [
     "DistanceX",
     "DistanceY",
@@ -731,13 +716,8 @@ const BOX_PARAMETER_KINDS: [&str; 5] = [
     "OffsetDistanceY",
 ];
 
-/// The source kinds of the two cylinder parameters, in the order of the
-/// cylinder fields.
 const CYLINDER_PARAMETER_KINDS: [&str; 2] = ["Height", "Diameter"];
 
-/// The primitive owners in the order of `kinds`: by the source kind of the
-/// parameter that each owner holds, else by local ordinal; and whether the
-/// source kinds place them.
 fn primitive_owners<'a, const N: usize>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -787,7 +767,6 @@ fn all_some<T: Copy, const N: usize>(values: [Option<T>; N]) -> Option<[T; N]> {
     Some(all)
 }
 
-/// The owners that `scope` lists and that name it as their scope.
 fn scope_owners<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -833,6 +812,3 @@ pub(super) fn exact_primitive_diameter(
     let scalar = exact_fixed_scalar(bytes, records, record_index)?;
     Some((PositiveReal::new(scalar.value.get())?, scalar.value_offset))
 }
-
-#[cfg(test)]
-mod tests;

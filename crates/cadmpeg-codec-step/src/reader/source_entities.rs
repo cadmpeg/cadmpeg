@@ -7,8 +7,6 @@ use cadmpeg_ir::tessellation::TessellationId;
 use super::topology::TopologyData;
 use crate::ids::{self, kind};
 
-/// An entity made from a record. The order of the kinds is the order in which
-/// the entities of a record are looked for.
 pub(super) enum SourceEntity {
     Body(BodyId),
     Face(FaceId),
@@ -20,8 +18,6 @@ pub(super) enum SourceEntity {
     Mesh(TessellationId),
 }
 
-/// The bodies whose root is record `id`, and the faces, edges and vertices
-/// made from it.
 pub(super) fn topology_entities(
     id: u64,
     topology: &TopologyData,
@@ -38,10 +34,6 @@ pub(super) fn topology_entities(
         .chain(vertices.cloned().map(SourceEntity::Vertex))
 }
 
-/// Gives `take` the entities of the first kind that record `id` became, and
-/// returns whether there is one. The topology that the reader indexed by
-/// record goes before an entity whose identity states the number. An indexed
-/// entity that the model does not hold is left out.
 pub(super) fn first_entities(
     id: u64,
     topology: &TopologyData,

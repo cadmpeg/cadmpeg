@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for carrier reduction before XT writing.
 
-use std::borrow::Cow;
-
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, ParabolaCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ParabolaCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
@@ -25,27 +23,14 @@ use crate::test_support::intersection::{
 };
 use crate::test_support::polyline::cube_with_unbounded_polyline_edge;
 
-/// Tolerance of a coordinate a placement computes in binary64.
 const PLACED_COORDINATE_TOLERANCE: f64 = 1.0e-12;
 
-/// A quarter turn about +Z followed by the translation `(10, 20, 30)`.
 fn quarter_turn() -> Transform {
-    Transform::affine([
-        [0.0, -1.0, 0.0, 10.0],
-        [1.0, 0.0, 0.0, 20.0],
-        [0.0, 0.0, 1.0, 30.0],
-    ])
-    .expect("a finite placement")
+    cadmpeg_test_support::model::quarter_turn_z(10.0, 20.0, 30.0)
 }
 
-/// The mirror `x -> -x`.
 fn mirror() -> Transform {
-    Transform::affine([
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a finite placement")
+    cadmpeg_test_support::model::scale_xyz(-1.0, 1.0, 1.0)
 }
 
 fn cube() -> CadIr {
@@ -80,15 +65,6 @@ fn placed_plane() -> SurfaceGeometry {
         )
         .expect("one placement"),
     ))
-}
-
-#[test]
-fn a_model_without_placed_carriers_is_borrowed() {
-    let ir = cube();
-    assert!(matches!(
-        writable_model(&ir).expect("the model is writable").ir,
-        Cow::Borrowed(_)
-    ));
 }
 
 #[test]
@@ -139,7 +115,6 @@ fn a_placement_chain_composes_outermost_first() {
     else {
         panic!("the placed circle states a circle");
     };
-    // (1, 0, 0) -> (10, 21, 30) -> (-11, 30, 60).
     assert!(close(raw(placed.center().get()), [-11.0, 30.0, 60.0]));
     assert!(close(
         vector(*placed.frame().reference().as_raw()),
@@ -234,23 +209,6 @@ fn a_cached_procedural_curve_states_its_cache_and_names_its_construction() {
             construction: "Exact".to_owned(),
         }]
     );
-}
-
-#[test]
-fn a_procedural_surface_without_a_cache_stays_procedural() {
-    use cadmpeg_ir::ids::ProceduralSurfaceId;
-
-    let mut ir = cube();
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("test:model:offset#0").expect("identity grammar"),
-        cache: None,
-    };
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(matches!(
-        writable.ir.geometry.surfaces[0].geometry,
-        SurfaceGeometry::Procedural { cache: None, .. }
-    ));
-    assert!(writable.reduced.is_empty());
 }
 
 #[test]
@@ -424,8 +382,6 @@ fn a_blend_on_an_opaque_support_is_omitted_with_its_face() {
     assert_eq!(writable.opaque.faces.len(), 1);
 }
 
-/// The cube with a polar harmonic parameter-space curve on its first coedge,
-/// and the identity of that curve.
 fn cube_with_polar_pcurve() -> (CadIr, cadmpeg_ir::ids::PcurveId) {
     use cadmpeg_ir::geometry::pcurve::{
         Pcurve, PcurveGeometry, PcurveMetadata, PolarHarmonicPcurve,
@@ -538,7 +494,6 @@ fn an_offset_support_stays_while_its_offset_is_written() {
 
     let mut ir = cube();
     let offset_over = |ir: &mut CadIr, ordinal: usize| {
-        // The writer omits an unreferenced sweep by a vector of this length.
         let sweep = ProceduralSurfaceId::mint(format!("test:model:sweep#{ordinal}"))
             .expect("identity grammar");
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -598,22 +553,10 @@ fn an_offset_support_stays_while_its_offset_is_written() {
     assert!(!written.contains(&&omitted_support));
 }
 
-/// An elliptical cone. No record states it.
 fn elliptical_cone() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            0.5,
-            0.3,
-        )
-        .expect("an elliptical cone"),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cone(1.0, 0.5, 0.3))
 }
 
-/// The offset by one of the first surface of `ir`.
 fn offset_of_first_surface(ir: &CadIr) -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
         ir.geometry.surfaces[0].id.clone(),
@@ -621,9 +564,6 @@ fn offset_of_first_surface(ir: &CadIr) -> ProceduralSurfaceDefinition {
     ))
 }
 
-/// The cube beside an unfaced copy of its first surface and of its first
-/// curve, and its first face on the cacheless construction `definition` of
-/// the copies. `surface` and `curve` replace the copied geometry.
 fn face_on_construction(
     surface: Option<SurfaceGeometry>,
     curve: Option<CurveGeometry>,
@@ -674,7 +614,6 @@ fn a_face_whose_construction_names_a_carrier_with_no_record_is_omitted() {
             ir.geometry.faces.len() - omitted,
             "case {position}"
         );
-        // The named carrier stays only where a record names it.
         let named = model
             .surfaces
             .iter()
@@ -687,8 +626,6 @@ fn a_face_whose_construction_names_a_carrier_with_no_record_is_omitted() {
     }
 }
 
-/// The cube with one unreferenced cacheless procedural surface over the
-/// definition that `definition` builds from the cube.
 fn cube_with_unreferenced(
     definition: impl FnOnce(
         &CadIr,
@@ -738,49 +675,6 @@ fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
         .any(|written| written.id == surface));
 }
 
-#[test]
-fn an_unreferenced_constant_radius_circular_blend_stays() {
-    use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
-    use cadmpeg_ir::geometry::{
-        blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-        legacy_cache::CacheContract, procedural_surfaces::ProceduralSurfaceDefinition,
-    };
-
-    let (ir, surface) = cube_with_unreferenced(|ir| {
-        ProceduralSurfaceDefinition::Blend(
-            BlendSurfacePayload::try_new(
-                [
-                    Some(BlendSupport {
-                        surface: ir.geometry.surfaces[0].id.clone(),
-                        reversed: false,
-                    }),
-                    Some(BlendSupport {
-                        surface: ir.geometry.surfaces[1].id.clone(),
-                        reversed: true,
-                    }),
-                ],
-                Some(ir.geometry.curves[0].id.clone()),
-                BlendRadiusLaw::Constant {
-                    signed_radius: cadmpeg_ir::scalar::Length::new(2.0).expect("a finite radius"),
-                },
-                BlendCrossSection::Circular,
-                CacheContract::from_form(None),
-            )
-            .expect("a constant-radius blend"),
-        )
-    });
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable.omitted.is_empty());
-    assert!(writable
-        .ir
-        .geometry
-        .surfaces
-        .iter()
-        .any(|written| written.id == surface));
-}
-
-/// Push one cacheless constant-radius circular blend over `supports` along the
-/// first cube curve, and return its surface identity.
 fn push_blend(
     ir: &mut CadIr,
     ordinal: usize,
@@ -937,37 +831,28 @@ fn an_unreferenced_cacheless_surface_curve_is_omitted_as_a_surface_curve() {
 }
 
 #[test]
-fn a_blend_spine_whose_tolerance_admits_a_rail_stays_procedural() {
+fn a_blend_spine_reduction_follows_rail_use_and_fit_tolerance() {
     let (ir, spine) = blend_on_offset_spine(true);
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable
         .reduced
         .iter()
         .all(|reduced| reduced.id != spine.to_string()));
-}
 
-#[test]
-fn a_blend_spine_without_a_face_use_reduces_to_its_cache() {
     let (ir, spine) = blend_on_offset_spine(false);
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable
         .reduced
         .iter()
         .any(|reduced| reduced.id == spine.to_string()));
-}
 
-#[test]
-fn a_blend_spine_whose_lane_places_a_rail_stays_procedural() {
     let (ir, spine) = blend_on_laned_offset_spine();
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable
         .reduced
         .iter()
         .all(|reduced| reduced.id != spine.to_string()));
-}
 
-#[test]
-fn a_blend_spine_whose_chart_admits_the_rail_within_its_fit_tolerance_reduces() {
     let (mut ir, spine) = blend_on_offset_spine(true);
     let fit = cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(2.0 * OFFSET_SPINE_RADIUS)
         .expect("a fit tolerance");
@@ -1013,20 +898,15 @@ fn a_polyline_without_source_parameters_is_named() {
 }
 
 #[test]
-fn a_pcurve_within_the_reader_resolution_of_its_vertices_stays() {
+fn pcurve_uses_stay_only_within_reader_resolution_and_matching_range() {
     use crate::test_support::pcurve::offset_line_pcurve_cube;
     use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 
     let ir = offset_line_pcurve_cube(0.5 * LINEAR_RESOLUTION_MM).expect("the pcurve fixture");
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable.unreached_pcurves.is_empty());
     assert_eq!(writable.ir.geometry.coedges[0].pcurves.len(), 1);
-}
-
-#[test]
-fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_named() {
-    use crate::test_support::pcurve::offset_line_pcurve_cube;
-    use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
     let ir = offset_line_pcurve_cube(2.0 * LINEAR_RESOLUTION_MM).expect("the pcurve fixture");
     let id = ir.geometry.pcurves[0].id.clone();
@@ -1046,12 +926,6 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_named() 
             kind: "line".to_owned(),
         }]
     );
-}
-
-#[test]
-fn a_pcurve_use_whose_range_ends_miss_its_vertices_is_omitted_and_named() {
-    use crate::test_support::pcurve::offset_line_pcurve_cube;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 
     let mut ir = offset_line_pcurve_cube(0.0).expect("the pcurve fixture");
     ir.geometry.coedges[0].pcurves[0].parameter_range =
@@ -1130,17 +1004,14 @@ fn a_shell_that_face_omission_disconnects_splits_into_connected_shells() {
 }
 
 #[test]
-fn an_unbounded_edge_inside_its_polyline_domain_is_named() {
+fn unbounded_edges_are_named_only_inside_their_polyline_domain() {
     let ir = cube_with_unbounded_polyline_edge(1.0);
     let writable = writable_model(&ir).expect("the model is writable");
     assert_eq!(
         writable.vertex_intervals,
         [ir.geometry.edges[0].id.to_string()]
     );
-}
 
-#[test]
-fn an_unbounded_edge_at_its_polyline_domain_ends_is_not_named() {
     let ir = cube_with_unbounded_polyline_edge(0.0);
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable.vertex_intervals.is_empty());

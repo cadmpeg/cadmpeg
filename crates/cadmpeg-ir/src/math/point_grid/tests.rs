@@ -2,7 +2,6 @@
 use super::*;
 use crate::math::{Point2, Point3};
 
-/// The number that a search of every point in order gives.
 fn linear_weld<P: Copy + Into<[f64; N]>, const N: usize>(
     points: &mut Vec<P>,
     point: P,
@@ -49,10 +48,7 @@ fn node_index_matches_linear_arrangement_node_order() {
 
 #[test]
 fn a_crowd_of_points_welds_as_a_search_of_every_point_does() {
-    // Points on a lattice of 0.7 tolerances about each corner of a cell.
     for tolerance in [0.0, 1.0e-9, 1.0e-3, 7.0] {
-        // At the last center, a cell is as wide as the distance between two
-        // numbers.
         let sparse = tolerance * 2.0_f64.powi(54);
         for center in [0.0, 4.0 * tolerance, -1.0e4, 1.0e25, f64::INFINITY, sparse] {
             let mut linear = Vec::new();
@@ -94,8 +90,6 @@ fn nearby_points_come_with_their_distance_and_the_cells_hold_more() {
     assert_eq!(around, [0, 1, 2]);
 }
 
-/// Also across cell borders, at a distance of the whole tolerance, and for
-/// coordinates that no cell holds.
 #[test]
 fn the_first_near_point_is_the_first_of_a_scan() {
     for tolerance in [0.5, 1e-6, 0.0] {

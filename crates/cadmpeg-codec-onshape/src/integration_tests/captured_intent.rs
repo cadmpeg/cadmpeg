@@ -50,7 +50,6 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
             }]);
         }
         if path.ends_with("/features.json") {
-            // Feature 2: shell consuming face "top_opening" from Plate via nested UNION.
             value["features"][2] = json!({
                 "btType": "BTMFeature-134",
                 "featureType": "shell",
@@ -70,7 +69,6 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
                 &mut value["features"][2]["parameters"][0]["queries"][0],
                 &union_query,
             );
-            // Feature 3: later topology-changing chamfer that deletes/replaces "top_opening".
             value["features"].as_array_mut().unwrap().push(json!({
                 "btType": "BTMFeature-134",
                 "featureType": "chamfer",
@@ -84,7 +82,6 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
             }));
         }
     });
-    // Add later bodydetails/3.json where "top_opening" is gone/replaced after ShellConsumer ran.
     bytes = edit_members(&bytes, |members| {
         let mut bd3: Value = json::from_slice(
             members
@@ -117,7 +114,6 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
     let result = review::decode(&bytes);
     let shell_op = review::design_operation(result.ir(), "ShellConsumer");
     assert_eq!(shell_op["kind"], "shell");
-    // Dependency identities stored separately from geometric picks in source_settings.
     assert_eq!(
         shell_op["value"]["source_settings"]["onshape:dependency_feature_ids"],
         json!({"kind": "list", "value": [{"kind": "text", "value": {"kind": "literal", "value": "Plate"}}]})
@@ -126,7 +122,6 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
         shell_op["value"]["source_settings"]["onshape:dependency_operation_ids"],
         json!({"kind": "list", "value": [{"kind": "text", "value": {"kind": "literal", "value": "Plate.extrude"}}]})
     );
-    // Geometric face pick stays anchored at Input against Plate despite later topology change.
     assert_eq!(shell_op["value"]["removed"]["at"], json!({"kind": "input"}));
     assert_eq!(
         shell_op["value"]["removed"]["picks"]["value"],
@@ -139,7 +134,6 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
     );
     review::validate(result);
 
-    // Contradictory nested UNION field must be rejected with a named loss.
     let bad_union = json!({
         "queryType": "UNION",
         "entityType": "FACE",
@@ -214,7 +208,6 @@ fn circle_seam_region_bundle(
         if !path.ends_with("features.json") {
             return;
         }
-        // Chord at x = 0.005 cuts circle centered at (0,0), radius 0.010 at +/-60 deg.
         let half_y = (0.01_f64 * 0.01 - 0.005 * 0.005).sqrt();
         let mut entities = vec![
             json!({
@@ -280,9 +273,6 @@ fn circle_seam_region_bundle(
                 side
             ])
         };
-        // Right cap crosses angle seam 0 / TAU (from -pi/3 to +pi/3 CCW).
-        // With clockwise=false: order 0 = +pi/3, order 1 = 5*pi/3 (-pi/3); so start(1) = order 1, end(-1) = order 0.
-        // With clockwise=true: native order 0 = 5*pi/3 (lowest CW native), order 1 = pi/3; CW goes pi/3 -> 5*pi/3 so start(1)=order 1, end(-1)=order 0.
         let (v_start, v_end) = (1, 0);
         let face = json!({
             "entityType": "FACE", "historyType": "CREATION", "queryType": "IMPRINT",
@@ -324,7 +314,6 @@ fn circle_seam_region_bundle(
             }
             Some("conflict") => {
                 let mut left_face = face.clone();
-                // Swap start/end vertex side tags so it describes the complementary cap!
                 left_face["disambiguationData"][0]["entities"][0][0]["disambiguationData"][0]
                     ["entities"] = json!([vtx(0, 1), vtx(1, -1)]);
                 left_face["disambiguationData"][0]["entities"][1][1] = json!(1);
@@ -355,7 +344,6 @@ fn trimmed_circle_seam_crossing_and_deduplication_and_construction_protection() 
             .unwrap();
         assert!(ring_use["reversed"].as_bool().is_some());
         assert!(ring_use["fragment"]["ends"].is_array());
-        // Construction witness remains in sketch_entities as construction=true, never in region.
         assert!(result
             .ir()
             .design
@@ -365,7 +353,6 @@ fn trimmed_circle_seam_crossing_and_deduplication_and_construction_protection() 
         assert!(outer
             .iter()
             .all(|u| !u["entity"].as_str().unwrap().ends_with("/witness_axis")));
-        // Named assumption diagnostic when canonical circle-angle crossing order is assumed.
         assert!(
             result
                 .report()
@@ -378,7 +365,6 @@ fn trimmed_circle_seam_crossing_and_deduplication_and_construction_protection() 
         review::validate(result);
     }
 
-    // Repeated region deterministic id with agreeing boundaries deduplicates cleanly.
     let dedup = review::decode(&circle_seam_region_bundle(false, false, Some("agree")));
     let pad = review::design_operation(dedup.ir(), "raised-plate");
     assert_eq!(pad["kind"], "extrude", "{:?}", dedup.report().losses);
@@ -391,7 +377,6 @@ fn trimmed_circle_seam_crossing_and_deduplication_and_construction_protection() 
     );
     review::validate(dedup);
 
-    // Repeated region deterministic id with conflicting boundaries must refuse.
     let conflict = review::decode(&circle_seam_region_bundle(false, false, Some("conflict")));
     assert!(conflict
         .report()
@@ -422,22 +407,18 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
             "partstudios/studio/bodydetails/index.json".into(),
             b"[4]".to_vec(),
         );
-        // Set Plate depth (originally index 1 -> shifted to index 3) to `#local_h + #same.pad + #ext.r`.
         features["features"][1]["parameters"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
             .find(|p| p["parameterId"] == "depth")
             .unwrap()["expression"] = json!("#local_h + #same_pad");
-        // Set Fillet radius (now shifted to index 4) to `#ext.r`.
         features["features"][2]["parameters"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
             .find(|p| p["parameterId"] == "radius")
             .unwrap()["expression"] = json!("#ext.r");
-        // Insert at index 0: same-doc variableStudioReference with empty documentId/versionId.
-        // Insert at index 1: external version-pinned variableStudioReference with namespace "ext".
         let rows = features["features"].as_array_mut().unwrap();
         rows.insert(
             0,
@@ -463,7 +444,6 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
                 ]
             }),
         );
-        // Update microversion across json members to match manifest.
         let fix_mid = |v: &mut Value| {
             if v.get("microversionId").is_some() {
                 v["microversionId"] = json!(mid);
@@ -489,7 +469,6 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
             "partstudios/studio/features.json".into(),
             json::to_vec(&features).unwrap(),
         );
-        // Local captured variable table on the Part Studio itself (`local_h = 3 mm`, also includes future `later_only = 99 mm`? Tested separately below).
         members.insert(
             "partstudios/studio/variables.json".into(),
             json::to_vec(&json!([{"variables": [
@@ -585,7 +564,6 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
     ));
     review::validate(result);
 
-    // Forward reference vs final snapshot barrier: `#fwd` used before `assignVariable("fwd")` must NOT resolve from variables.json.
     let fwd_bytes = edit_members(&base, |members| {
         let mut features: Value =
             json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
@@ -637,13 +615,10 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
         ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Source { .. })
     ));
 
-    // Unpinned external version + ambiguous variable name losses.
     let err_bytes = edit_members(&bytes, |members| {
         let mut features: Value =
             json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
-        // Drop versionId on ext-vs -> unresolved external version.
         features["features"][1]["parameters"][0]["versionId"] = json!("");
-        // Duplicate same_pad in same_vs -> ambiguous name.
         members.insert(
             "variablestudios/same_vs/variables.json".into(),
             json::to_vec(&json!({"microversionId": "mv-1", "variables": [
@@ -676,8 +651,6 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
     );
 }
 
-/// A bundle whose Part Studio table is `local`, and whose first feature
-/// references a studio that holds `studio`, or only its variables `names`.
 fn table_bundle(local: &Value, studio: &Value, names: Option<&[&str]>) -> Vec<u8> {
     edit_members(&fixture("plate-fillet"), |members| {
         let mut features: Value =
@@ -703,7 +676,6 @@ fn table_bundle(local: &Value, studio: &Value, names: Option<&[&str]>) -> Vec<u8
     })
 }
 
-/// The name and position of each variable of `result`, by name.
 fn variables(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, Option<u32>)> {
     let mut variables: Vec<_> = result
         .ir()
@@ -750,7 +722,6 @@ fn a_table_row_that_does_not_read_costs_only_that_variable() {
         .map(|(name, _)| name)
         .collect();
     assert_eq!(names, ["local_a", "local_b", "studio_a", "studio_b"]);
-    // The place of a variable with no owner is its row of the table.
     assert_eq!(variables(&result)[1].1, Some(6));
     let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
     for prefix in ["local", "studio"] {
@@ -805,7 +776,6 @@ fn a_named_studio_variable_that_the_table_does_not_list_is_reported() {
     assert!(missing[0].ends_with("subject: gone"), "{missing:?}");
     review::validate(partial);
 
-    // A reference that binds nothing is itself reported.
     let none = decode(&["gone"]);
     assert!(variables(&none).is_empty());
     let missing = losses(&none, OnshapeLossCode::ExternalMemberMissing);
@@ -893,7 +863,6 @@ fn a_later_reference_binds_a_name_that_an_earlier_one_refuses() {
             depth.definition,
             ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Neutral(_))
         ));
-        // The extrusion takes its depth from the later binding.
         let unread: Vec<_> = result
             .report()
             .losses
@@ -946,7 +915,6 @@ fn an_assigned_variable_keeps_the_table_row_that_does_not_read() {
 
 #[test]
 fn assigned_variables_take_their_row_of_the_captured_variable_table() {
-    // The assignment is the fourth feature, so its feature order equals the row of `d`.
     let decode = |rows: &[&str]| {
         let bytes = edit_members(&fixture("plate-fillet"), |members| {
             let mut features: Value =
@@ -1004,7 +972,6 @@ fn assigned_variables_take_their_row_of_the_captured_variable_table() {
             own("width", Some(4)),
         ]
     );
-    // A table that does not list the variable gives it no place.
     assert_eq!(
         decode(&["a", "b", "c", "d"]),
         [
@@ -1015,7 +982,6 @@ fn assigned_variables_take_their_row_of_the_captured_variable_table() {
             own("width", None),
         ]
     );
-    // Without a table the assignments keep their feature order.
     assert!(matches!(decode(&[]).as_slice(), [(name, Some(_))] if name == "width"));
 }
 
@@ -1075,7 +1041,6 @@ fn repeated_assignments_have_no_captured_variable_table_position() {
 
 #[test]
 fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interiors() {
-    // 1. Construction geometry selected as a physical boundary must refuse.
     let constr = review::edit(
         &circle_seam_region_bundle(false, false, None),
         |path, response| {
@@ -1091,7 +1056,6 @@ fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interi
         .iter()
         .any(|l| l.message.contains("construction geometry")));
 
-    // 2. Degenerate zero-span intersection interval (scale-aware) must refuse as ambiguous.
     let zero_span = review::edit(&fixture("default-plane-regions"), |path, response| {
         if !path.ends_with("features.json") {
             return;
@@ -1147,7 +1111,6 @@ fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interi
         .iter()
         .any(|l| l.message.contains("ambiguous")));
 
-    // 3. Overlapping circular arc interiors with differing xDir must refuse.
     let overlap_arcs = review::edit(&fixture("default-plane-regions"), |path, response| {
         if !path.ends_with("features.json") {
             return;

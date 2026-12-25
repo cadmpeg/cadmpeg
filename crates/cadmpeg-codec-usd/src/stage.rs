@@ -21,49 +21,32 @@ use crate::text::syntax::{
     RelationshipSpec, Specifier, Value,
 };
 
-/// Passes that recompute variant selections after a pass adds sites.
 const SELECTION_PASSES: usize = 4;
 
 /// How a site joins its prim (§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// The prim's own specification in its namespace, or a namespace
-    /// child of one.
     Local,
-    /// A site an arc adds.
     Arc,
 }
 
-/// One source of opinions for a prim.
 #[derive(Debug, Clone)]
 pub(crate) struct Site<'l> {
     pub(crate) metadata: &'l [MetaItem],
     pub(crate) body: &'l PrimBody,
-    /// The specifier, or `None` for a variant body.
     pub(crate) specifier: Option<Specifier>,
-    /// The type name a prim specification states.
     pub(crate) type_name: Option<&'l str>,
-    /// The layer path of the specification.
     pub(crate) spec_path: String,
-    /// The arc root that maps layer paths of this site to stage paths: a
-    /// path under `from` maps to the same path under `to`.
     pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) origin: Origin,
-    /// The layer of the specification.
     pub(crate) layer: usize,
-    /// The root layer of the layer stack that the site's arcs resolve in.
     pub(crate) stack: usize,
-    /// Whether a path outside `from` names the same stage path. A path
-    /// outside the root of a reference or payload names nothing.
     pub(crate) keeps_outside: bool,
-    /// The node of the site in the composition of its prim: the sites of one
-    /// node are the specifications of one path in the layers of one stack.
     node: usize,
 }
 
 impl Site<'_> {
-    /// The stage path of a path that a property of this site names.
     pub(crate) fn map_path(&self, path: &str) -> Option<String> {
         let absolute = resolve_relative(&self.spec_path, path);
         match strip_path_prefix(&absolute, &self.from) {
@@ -81,7 +64,6 @@ pub(crate) struct External {
     pub(crate) payload: bool,
 }
 
-/// One composed prim.
 #[derive(Debug, Clone)]
 pub(crate) struct Prim<'l> {
     pub(crate) path: String,
@@ -93,52 +75,37 @@ pub(crate) struct Prim<'l> {
     /// For an instance prim, the key its prototype shares with every other
     /// instance of the same arcs (§8.3).
     pub(crate) instance_key: Option<String>,
-    /// For a descendant of an instance, the instance prim and the path
-    /// relative to it.
     pub(crate) in_instance: Option<(usize, String)>,
 }
 
-/// Counts of composition features that the stage does not carry.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Tally {
     pub(crate) unselected_variants: usize,
     pub(crate) undefined_overs: BTreeSet<String>,
-    /// Reference and payload targets that their layer stack, read in full,
-    /// does not hold.
     pub(crate) missing_targets: BTreeSet<String>,
-    /// Arc targets that the read specifications do not hold, where an
-    /// unread sublayer, variant, or ancestor arc can hold them.
     pub(crate) unresolved_targets: BTreeSet<String>,
-    /// The `class` prims and the prims with `active = false`, which the
-    /// traversal leaves out with their descendants.
     pub(crate) excluded: BTreeSet<String>,
     pub(crate) cycles: BTreeSet<String>,
     pub(crate) instance_overrides: BTreeSet<String>,
     pub(crate) sublayers: Vec<String>,
 }
 
-/// A composed layer.
 #[derive(Debug, Clone)]
 pub(crate) struct Stage<'l> {
     pub(crate) prims: Vec<Prim<'l>>,
     pub(crate) roots: Vec<usize>,
     pub(crate) tally: Tally,
     by_path: BTreeMap<String, usize>,
-    /// The composition opened every layer and resolved every arc and
-    /// variant, so the prims are every prim of the stage.
     whole: bool,
 }
 
 impl<'l> Stage<'l> {
-    /// The prim at stage path `path`.
     pub(crate) fn find(&self, path: &str) -> Option<&Prim<'l>> {
         self.by_path
             .get(path)
             .and_then(|index| self.prims.get(*index))
     }
 
-    /// Whether the stage has no prim at `path`: the composition is whole,
-    /// and the traversal left out no ancestor of `path`, nor `path` itself.
     pub(crate) fn holds_no_prim(&self, path: &str) -> bool {
         if !self.whole || self.find(path).is_some() {
             return false;
@@ -159,27 +126,20 @@ impl<'l> Stage<'l> {
         }
     }
 
-    /// The prim that holds the property at stage path `path`, and the
-    /// property name.
     pub(crate) fn find_property<'p>(&self, path: &'p str) -> Option<(&Prim<'l>, &'p str)> {
         let (prim, property) = path.rsplit_once('.')?;
         Some((self.find(prim)?, property))
     }
 }
 
-/// The value of an attribute at the default time, or why it has none.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Resolved<'l> {
-    /// The default value.
     Default(&'l crate::text::syntax::Value, &'l AttributeSpec),
-    /// No default value; the first time sample's value.
     FirstSample(&'l crate::text::syntax::Value, &'l AttributeSpec),
-    /// The attribute is authored and has no value.
     Blocked,
 }
 
 impl<'l> Prim<'l> {
-    /// The strongest metadata item named `key`.
     pub(crate) fn metadata(&self, key: &str) -> Option<&'l MetaItem> {
         self.sites.iter().find_map(|site| {
             site.metadata
@@ -189,7 +149,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The strongest boolean metadata value named `key`.
     pub(crate) fn metadata_bool(&self, key: &str) -> Option<bool> {
         match &self.metadata(key)?.value {
             MetaValue::Value(Value::Identifier(word)) => match word.to_ascii_lowercase().as_str() {
@@ -202,7 +161,6 @@ impl<'l> Prim<'l> {
         }
     }
 
-    /// The strongest string metadata value named `key`.
     pub(crate) fn metadata_text(&self, key: &str) -> Option<&'l str> {
         match &self.metadata(key)?.value {
             MetaValue::Value(Value::String(text)) => Some(text),
@@ -210,7 +168,6 @@ impl<'l> Prim<'l> {
         }
     }
 
-    /// The strongest `customData` string entry named `key`.
     pub(crate) fn custom_data_text(&self, key: &str) -> Option<&'l str> {
         self.sites.iter().find_map(|site| {
             site.metadata
@@ -235,7 +192,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The applied API schemas.
     pub(crate) fn api_schemas(&self) -> BTreeSet<&'l str> {
         let statements = |site: &Site<'l>| {
             metadata_statements(site, "apiSchemas", |value| match value {
@@ -254,12 +210,10 @@ impl<'l> Prim<'l> {
             .collect()
     }
 
-    /// The strongest authored type name.
     pub(crate) fn type_name(&self) -> Option<&'l str> {
         self.sites.iter().find_map(|site| site.type_name)
     }
 
-    /// Every statement for attribute `name`, strong to weak, with its site.
     fn attribute_specs<'p>(
         &'p self,
         name: &'p str,
@@ -278,7 +232,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// Whether any site states attribute `name`.
     pub(crate) fn has_attribute(&self, name: &str) -> bool {
         self.attribute_specs(name).next().is_some()
     }
@@ -314,7 +267,6 @@ impl<'l> Prim<'l> {
         first_sample
     }
 
-    /// Whether attribute `name` has time samples or a spline.
     pub(crate) fn is_animated(&self, name: &str) -> bool {
         self.attribute_specs(name).any(|(_, spec)| {
             matches!(
@@ -324,13 +276,11 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The strongest metadata item named `key` on attribute `name`.
     pub(crate) fn attribute_metadata(&self, name: &str, key: &str) -> Option<&'l MetaItem> {
         self.attribute_specs(name)
             .find_map(|(_, spec)| spec.metadata.iter().rev().find(|item| item.key == key))
     }
 
-    /// The strongest string metadata value named `key` on attribute `name`.
     pub(crate) fn attribute_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
         match &self.attribute_metadata(name, key)?.value {
             MetaValue::Value(Value::String(text)) => Some(text),
@@ -338,7 +288,6 @@ impl<'l> Prim<'l> {
         }
     }
 
-    /// The connection targets of attribute `name`, as stage paths.
     pub(crate) fn connections(&self, name: &str) -> Vec<String> {
         self.composed_paths(Site::map_path, |property| match property {
             PropertySpec::Attribute(attribute) if attribute.name == name => {
@@ -357,7 +306,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The strongest string metadata value on relationship `name`.
     pub(crate) fn relationship_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
         self.sites.iter().find_map(|site| {
             site.body.properties.iter().rev().find_map(|property| {
@@ -380,12 +328,10 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The authored target paths, composed before mapping into the stage.
     pub(crate) fn authored_relationship_targets(&self, name: &str) -> Vec<String> {
         self.composed_relationship_targets(name, |_, path| Some(path.to_owned()))
     }
 
-    /// The targets of relationship `name`, mapped into the stage.
     pub(crate) fn relationship_targets(&self, name: &str) -> Vec<String> {
         self.composed_relationship_targets(name, Site::map_path)
     }
@@ -403,9 +349,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The paths that the list operations of a property compose to.
-    /// `statement` gives the operation and the paths that a property
-    /// specification states.
     fn composed_paths(
         &self,
         map: impl Fn(&Site<'l>, &str) -> Option<String>,
@@ -425,21 +368,18 @@ impl<'l> Prim<'l> {
         composed_list(&self.sites, statements, String::as_str)
     }
 
-    /// The layer of the strongest spec of attribute `name`.
     pub(crate) fn attribute_layer(&self, name: &str) -> Option<usize> {
         self.attribute_specs(name)
             .next()
             .map(|(site, _)| site.layer)
     }
 
-    /// The declared value type of attribute `name` in its strongest spec.
     pub(crate) fn attribute_type(&self, name: &str) -> Option<&'l str> {
         self.attribute_specs(name)
             .next()
             .map(|(_, spec)| spec.type_name.as_str())
     }
 
-    /// The names of the properties of this prim.
     pub(crate) fn property_names(&self) -> BTreeSet<&'l str> {
         self.sites
             .iter()
@@ -448,8 +388,6 @@ impl<'l> Prim<'l> {
     }
 }
 
-/// The target paths that a relationship specification states, or `None` for
-/// a bare declaration.
 fn relationship_paths(relationship: &RelationshipSpec) -> Option<Vec<&str>> {
     match &relationship.field {
         RelationshipField::Declared => None,
@@ -488,8 +426,6 @@ pub(crate) fn resolve_relative(anchor: &str, path: &str) -> String {
     under_prim(&parts, rest)
 }
 
-/// The path of `rest`, a relative remainder, under the prim of the elements
-/// `parts`.
 fn under_prim(parts: &[&str], rest: &str) -> String {
     let base = format!("/{}", parts.join("/"));
     if rest.is_empty() {
@@ -503,15 +439,11 @@ fn under_prim(parts: &[&str], rest: &str) -> String {
     }
 }
 
-/// The part of `path` after the prim path `prefix`, when `path` names
-/// `prefix` or a prim or property under it.
 fn strip_path_prefix<'p>(path: &'p str, prefix: &str) -> Option<&'p str> {
     let rest = path.strip_prefix(prefix)?;
     (rest.is_empty() || rest.starts_with('/') || rest.starts_with('.')).then_some(rest)
 }
 
-/// One list-op statement: its operation, or `None` for an explicit list, and
-/// its items.
 type Statement<T> = (Option<ListOp>, Vec<T>);
 
 /// The list that the statements of `sites`, strong to weak, compose to
@@ -569,8 +501,6 @@ fn apply_statements<T, K: Ord + ?Sized>(
     }
 }
 
-/// The statements of metadata field `key` of `site`. `items` gives the items
-/// of a value.
 fn metadata_statements<'l, T>(
     site: &Site<'l>,
     key: &str,
@@ -584,7 +514,6 @@ fn metadata_statements<'l, T>(
         .collect()
 }
 
-/// The layer paths of the classes that arc `key` of `node` targets.
 fn class_paths(node: &[Site<'_>], key: &str) -> Vec<String> {
     let statements = |site: &Site<'_>| {
         metadata_statements(site, key, |value| match value {
@@ -598,7 +527,6 @@ fn class_paths(node: &[Site<'_>], key: &str) -> Vec<String> {
     composed_list(node, statements, String::as_str)
 }
 
-/// The variant selections a site states.
 fn selections(metadata: &[MetaItem]) -> Vec<(String, String)> {
     metadata
         .iter()
@@ -624,60 +552,42 @@ fn selections(metadata: &[MetaItem]) -> Vec<(String, String)> {
 struct Composer<'c, 'a, 'l, 'p> {
     ctx: &'c DecodeContext<'a>,
     layers: &'l Layers<'p>,
-    /// Every prim specification of each layer's namespace by path.
     specs: Vec<BTreeMap<String, &'l PrimSpec>>,
-    /// The layer stack of each stack root.
     stacks: BTreeMap<usize, Vec<usize>>,
     prims: Vec<Prim<'l>>,
     tally: Tally,
 }
 
-/// The sites of one prim under one choice of its variants.
 #[derive(Default)]
 struct Expansion<'l> {
-    /// The sites, in strength order.
     sites: Vec<Site<'l>>,
-    /// The number of nodes that hold the sites.
     nodes: usize,
-    /// The references and payloads to layers that did not open.
     external: Vec<External>,
-    /// The variants that no selection chooses.
     unselected: usize,
-    /// The arc targets already expanded, by layer stack, path, and whether the
-    /// target keeps targets outside its root.
     visited: BTreeSet<(usize, String, bool)>,
 }
 
-/// The layer that a reference or payload names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum ArcLayer {
-    /// The layer stack of the reference itself.
     Own,
     Opened(usize),
-    /// A layer that did not open, by its path from the input.
     Unopened(String),
 }
 
-/// What two statements of one reference or payload share.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ReferenceKey {
     layer: ArcLayer,
     prim_path: Option<String>,
-    /// The bits of the time offset and scale.
     retiming: [u64; 2],
 }
 
-/// The kind of a composition arc to a prim of a layer stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcKind {
-    /// An inherit or a specialize: a target with no prim adds no opinions.
     Class,
     /// A reference or a payload: the target is a prim (§8.2).
     Reference,
 }
 
-/// Whether prim specification `spec` holds a variant set or an arc, which
-/// can add descendants that no specification of the layer holds.
 fn composes_more(spec: &PrimSpec) -> bool {
     !spec.body.variant_sets.is_empty()
         || spec.metadata.iter().any(|item| {
@@ -692,10 +602,8 @@ fn composes_more(spec: &PrimSpec) -> bool {
         })
 }
 
-/// A layer path in the namespace of a layer stack.
 type StackPath = (usize, String);
 
-/// The default prim that `layer` names.
 fn default_prim(layer: &Layer) -> Option<String> {
     layer
         .metadata
@@ -713,7 +621,6 @@ fn default_prim(layer: &Layer) -> Option<String> {
         })
 }
 
-/// Composes the root layer stack of `layers` into a stage.
 pub(crate) fn compose<'l>(
     ctx: &DecodeContext<'_>,
     layers: &'l Layers<'_>,
@@ -861,9 +768,6 @@ fn reorder<'k, T, K: Ord + ?Sized + 'k>(
     placed.into_iter().map(|(_, item)| item).collect()
 }
 
-/// The nodes of the selected variants of `node`, one for each variant set, in
-/// the order of the strongest statement of each set. Adds the number of the
-/// other variants to `unselected`.
 fn selected_variants<'l>(
     node: &[Site<'l>],
     chosen: &BTreeMap<String, String>,
@@ -899,7 +803,6 @@ fn selected_variants<'l>(
 }
 
 impl<'l> Composer<'_, '_, 'l, '_> {
-    /// The layer stack whose root is layer `root`.
     fn stack(&mut self, root: usize) -> Vec<usize> {
         self.stacks
             .entry(root)
@@ -907,8 +810,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .clone()
     }
 
-    /// The references or payloads that field `key` of `node` states, each with
-    /// its asset path.
     fn references(&self, node: &[Site<'l>], key: &str) -> Vec<(ReferenceKey, Option<&'l str>)> {
         let statements = |site: &Site<'l>| {
             metadata_statements(site, key, |value| match value {
@@ -1041,7 +942,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         Ok(Some(index))
     }
 
-    /// The child names and seed sites of a composed prim, in name order.
     fn child_seeds(&mut self, prim: &Prim<'l>, instance: bool) -> Vec<(String, Vec<Site<'l>>)> {
         let mut names: Vec<String> = Vec::new();
         let mut seeds: BTreeMap<String, Vec<Site<'l>>> = BTreeMap::new();
@@ -1094,8 +994,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .collect()
     }
 
-    /// Expands seed sites through their arcs, recomputing variant
-    /// selections until they settle.
     fn expand_all(&mut self, path: &str, seeds: &[Site<'l>]) -> Result<Expansion<'l>, CodecError> {
         let mut chosen: BTreeMap<String, String> = BTreeMap::new();
         let mut expansion = Expansion::default();
@@ -1210,9 +1108,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         Ok(())
     }
 
-    /// Expands the prim specifications at layer path `target` of a layer
-    /// stack as arc sites of the stage prim at `stage_path`. A target that a
-    /// stronger arc reached adds no opinion.
     fn arc_site(
         &mut self,
         (target_stack, target, keeps_outside, arc): (usize, &str, bool, ArcKind),
@@ -1277,10 +1172,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         expanded
     }
 
-    /// Whether layer stack `target_stack` has no prim at `target`, where its
-    /// specifications hold none: every sublayer of the stack opened, and no
-    /// ancestor specification of `target` holds a variant set or an arc
-    /// that can add it.
     fn holds_no_spec(&mut self, target_stack: usize, target: &str) -> bool {
         if !self.layers.stack_is_whole(target_stack) {
             return false;

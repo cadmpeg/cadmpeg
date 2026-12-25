@@ -2,19 +2,19 @@
 //! The one specification that the prefix of a version-0 `Chamfer` scope stores.
 
 use super::chamfer_set::spec_owners;
-use crate::bytes::{take_reference, Reference};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::chamfer_scope_prologue as prologue;
-use crate::records::feature::chamfer_set::{DesignChamferSetSpec, DesignChamferSpecification};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::chamfer_set::{
+    DesignChamferSetSpec, DesignChamferSpecification,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 
-/// The specification of `scope`: its kind, three nullable owner references,
-/// and its group.
 pub(super) fn chamfer_specification(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -77,10 +77,6 @@ pub(super) fn chamfer_specification(
     .then_some(specification)
 }
 
-/// Whether the group of `specification` is a member of the reference table of
-/// `scope`, the specification names every parameter owner of the scope, and it
-/// names no other record than these owners and, where no owner has the record
-/// index, members of that table.
 pub(crate) fn fits_scope(
     scope: &DesignParameterScope,
     specification: &DesignChamferSpecification,
@@ -113,6 +109,3 @@ pub(crate) fn fits_scope(
             .filter(|owner| owner.scope_record_index() == scope.record_index)
             .all(|owner| named.contains(&Some(owner.record_index())))
 }
-
-#[cfg(test)]
-mod tests;

@@ -44,7 +44,6 @@ impl Serialize for FeaturePointConstructionScalarLane {
     }
 }
 
-/// Physical positions of the preceding block tail and the target block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointScalarPositions {
     first_source_offset: u64,
@@ -140,25 +139,9 @@ impl TryFrom<FeaturePointConstructionScalarLaneWire> for FeaturePointConstructio
 
 #[cfg(test)]
 mod tests {
-    use super::{FeaturePointConstructionScalarLane, FeaturePointConstructionScalarLaneWire};
+    use super::FeaturePointConstructionScalarLane;
     use crate::test_support::test_wire::with_member;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
-
-    const WIRE: &str = r#"{"id":"nx:feature:point-scalar#0","operation_label":"operation","construction_header":"header","data_blocks":["first","second"],"values":[1.0,2.0,3.0,4.0,5.0,6.0],"raw_values":["2ff0000000000000","3000000000000000","3008000000000000","3010000000000000","3014000000000000","3018000000000000"],"source_offsets":[100,110,118,126,134,142]}"#;
-
-    #[test]
-    fn point_scalar_borrowed_wire_preserves_bytes() {
-        assert_borrowed_wire::<
-            FeaturePointConstructionScalarLane,
-            FeaturePointConstructionScalarLaneWire,
-        >(WIRE);
-    }
-
-    #[test]
-    fn point_scalar_native_limit_refuses_before_clone() {
-        assert_wire_native_limit::<FeaturePointConstructionScalarLane>(WIRE);
-    }
 
     #[test]
     fn point_scalar_lane_requires_derived_positions_and_complete_physical_spans() {

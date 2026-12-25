@@ -12,20 +12,14 @@ use crate::design::construction::{
     InputReference, InputRole, PlaneValue, PostStep, Relation, Subject,
 };
 use crate::design::dimension::Dimension;
-use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use crate::design::ids::ParameterId;
-use crate::design::ops::shared::{RunSides, Spacing, UpToFill};
-use crate::design::options::SymmetricMeasure;
-use crate::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
-};
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::math::Point3;
 use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, NonZeroLength,
-    PositiveLength, PositiveReal,
+    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
 };
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
@@ -66,16 +60,8 @@ pub(in crate::design::ops) fn nonnegative(value: f64) -> NonNegativeLength {
     NonNegativeLength::new(value).unwrap()
 }
 
-pub(in crate::design::ops) fn nonzero(value: f64) -> NonZeroLength {
-    NonZeroLength::new(value).unwrap()
-}
-
 pub(in crate::design::ops) fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).unwrap()
-}
-
-pub(in crate::design::ops) fn positive_real(value: f64) -> PositiveReal {
-    PositiveReal::new(value).unwrap()
 }
 
 pub(in crate::design::ops) fn nonnegative_real(value: f64) -> NonNegativeReal {
@@ -90,7 +76,6 @@ pub(in crate::design::ops) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3 { x, y, z }).unwrap()
 }
 
-/// A selection of one named pick at the input.
 pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O> {
     Selection {
         at: Anchor::Input,
@@ -99,7 +84,6 @@ pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O
     }
 }
 
-/// A named selection of one sketch entity.
 pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(Picked {
         target: PickTarget::SketchEntity(id("sketch-entity", key)),
@@ -112,7 +96,6 @@ pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O
     })
 }
 
-/// A selection whose picks the decoder did not read.
 pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Current,
@@ -179,95 +162,9 @@ pub(in crate::design::ops) fn frame() -> Construction<kinds::Frame> {
     }))
 }
 
-pub(in crate::design::ops) fn curve() -> Construction<kinds::Curve> {
-    construction(None)
-}
-
 pub(in crate::design::ops) fn native_options() -> NativeOptions {
     NativeOptions::from([(
         crate::codec_name!("codec:option"),
         NativeOption::Bool(lit(true)),
     )])
-}
-
-pub(in crate::design::ops) fn sheet_output() -> SheetOutput {
-    SheetOutput {
-        solid: Some(Solidify::IfClosed),
-        boolean: Some(Boolean::Apply {
-            op: BooleanOp::Sew,
-            targets: None,
-        }),
-    }
-}
-
-pub(in crate::design::ops) fn solid_output() -> SolidOutput {
-    SolidOutput {
-        body: Some(BodyForm::Sheet {}),
-        boolean: Some(Boolean::NewBody {}),
-    }
-}
-
-pub(in crate::design::ops) fn expression() -> Expression {
-    Expression::Source {
-        dialect: ExpressionDialect::Inventor,
-        tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
-        unplaced: Vec::new(),
-    }
-}
-
-pub(in crate::design::ops) fn length_fills() -> Vec<UpToFill<Length>> {
-    vec![UpToFill::Count(lit(4)), UpToFill::Pitch(lit(length(2.5)))]
-}
-
-pub(in crate::design::ops) fn angle_fills() -> Vec<UpToFill<Angle>> {
-    vec![UpToFill::Count(bound(1)), UpToFill::Pitch(lit(angle(0.5)))]
-}
-
-pub(in crate::design::ops) fn angle_spacings() -> Vec<Spacing<Angle>> {
-    vec![
-        Spacing::Pitch {
-            count: Some(lit(6)),
-            pitch: Some(lit(angle(1.0))),
-        },
-        Spacing::Span {
-            count: Some(lit(4)),
-            span: Some(lit(angle(3.0))),
-        },
-        Spacing::Fit {
-            count: Some(lit(8)),
-        },
-        Spacing::List(Vec::new()),
-    ]
-}
-
-pub(in crate::design::ops) fn length_sides() -> Vec<RunSides<Length>> {
-    vec![
-        RunSides::One,
-        RunSides::Against,
-        RunSides::Symmetric {
-            count: Some(SymmetricMeasure::Total),
-            extent: Some(SymmetricMeasure::PerSide),
-        },
-        RunSides::Symmetric {
-            count: None,
-            extent: None,
-        },
-        RunSides::Reverse(Box::new(Spacing::Pitch {
-            count: Some(lit(2)),
-            pitch: Some(lit(length(5.0))),
-        })),
-    ]
-}
-
-pub(in crate::design::ops) fn angle_sides() -> Vec<RunSides<Angle>> {
-    vec![
-        RunSides::One,
-        RunSides::Symmetric {
-            count: Some(SymmetricMeasure::PerSide),
-            extent: None,
-        },
-        RunSides::Reverse(Box::new(Spacing::Fit {
-            count: Some(lit(3)),
-        })),
-    ]
 }

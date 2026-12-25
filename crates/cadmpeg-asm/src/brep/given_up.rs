@@ -29,7 +29,6 @@ use super::AsmBrep;
 use crate::ids::IdFormat;
 use crate::sab::Record;
 
-/// Why the decode leaves out a face whose record names no shell.
 const FACE_ON_NO_SHELL: &str =
     "standalone source face has no shell owner required by the IR; face omitted";
 
@@ -89,19 +88,6 @@ impl WithheldRecord {
     }
 }
 
-/// Withholds each record of `records` that the walk reached and no emit
-/// pass emitted, and each face that names no shell or no surface record. The
-/// emitted shell of each withheld face states unstated members. With
-/// `source`, the stream `records` were framed in and whether to keep the
-/// list, `out.withheld` lists each withheld record with its bytes, and a
-/// record that one listed record names is named by no other. Where the list
-/// is not kept, the checks that build it still run.
-///
-/// # Errors
-///
-/// [`CodecError::Malformed`] when a record index exceeds the `i64` range or
-/// a listed record's span leaves the stream, and a refusal of the allocation
-/// that keeps a record's bytes.
 #[derive(Clone, Copy)]
 pub(super) struct WithheldDenseInputs<'a> {
     pub(super) source: Option<(&'a [u8], bool)>,

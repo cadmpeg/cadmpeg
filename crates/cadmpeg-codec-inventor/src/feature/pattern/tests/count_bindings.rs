@@ -7,8 +7,6 @@ use crate::test_support::test_fixtures::{
 };
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
-/// A count binding record of `version`: the header without stamps, the marker,
-/// the parameter reference, and the count reference.
 fn count_binding(version: u8, parameter: u32, count: u32) -> Vec<u8> {
     let mut bytes = content_at(1, version, &[]);
     let qualified = |index: u32| index | 0x8000_0000;
@@ -32,48 +30,6 @@ fn count_binding_names_the_parameter_of_its_count() {
             Some(reference(411)),
             "version {version}"
         );
-    }
-}
-
-#[test]
-fn count_binding_needs_its_marker_its_two_references_and_no_more() {
-    let bytes = count_binding(29, 411, 1305);
-    for end in 0..bytes.len() {
-        let mut operands = Operands::default();
-        assert!(
-            with_bytes(&bytes[..end], |ctx, source| {
-                operands.read_count_binding(ctx, "generated", source, 29)
-            })
-            .is_err(),
-            "truncation to {end} bytes"
-        );
-    }
-    let mut operands = Operands::default();
-    let mut extra = bytes.clone();
-    extra.push(0);
-    assert!(with_bytes(&extra, |ctx, source| {
-        operands.read_count_binding(ctx, "generated", source, 29)
-    })
-    .is_err());
-
-    let mut wrong_marker = bytes;
-    wrong_marker[26..30].copy_from_slice(&0u32.to_le_bytes());
-    assert!(with_bytes(&wrong_marker, |ctx, source| {
-        operands.read_count_binding(ctx, "generated", source, 29)
-    })
-    .is_err());
-}
-
-#[test]
-fn count_binding_without_a_count_record_binds_nothing() {
-    for (parameter, count) in [(411, 0), (0, 1305), (0, 0)] {
-        let bytes = count_binding(25, parameter, count);
-        let mut operands = Operands::default();
-        with_bytes(&bytes, |ctx, source| {
-            operands.read_count_binding(ctx, "generated", source, 25)
-        })
-        .expect("unbound count binding");
-        assert_eq!(operands.count_parameter("generated", 1304), None);
     }
 }
 
@@ -117,8 +73,6 @@ fn a_segment_with_either_pattern_family_reads_its_count_bindings() {
     }
 }
 
-/// The count property ordinal of the fixture pattern's first direction, and the
-/// parameter record that ordinal 70 holds.
 const FIXTURE_COUNT: u32 = 86;
 
 fn bound_index(

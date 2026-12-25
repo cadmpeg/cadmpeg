@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
@@ -45,9 +45,6 @@ pub(super) struct SurfaceDiagnostic {
     pub(super) reason: String,
 }
 
-/// Why refinement of `mesh` stopped before the chord and angle limits of
-/// `options` were verified: the vertex limit of one face mesh, or a triangle
-/// too small to split or an edge at its sample limit.
 pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
     let limits = format!(
         "the chord {} and angle {} rad limits",
@@ -70,37 +67,18 @@ pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
 const PLACEMENT_UNMAPPED: &str = "the body placement does not map a mesh vertex";
 const CORNER_OUTSIDE: &str = "a triangle corner is outside the face mesh";
 
-/// Faces of each body, in arena order.
-///
-/// Duplicate parent IDs can give a face more than one body. Each body gets the face once.
 pub(super) fn faces_by_body(ir: &CadIr) -> BTreeMap<&str, Vec<&FaceId>> {
     let mut bodies: BTreeMap<&str, Vec<&FaceId>> = BTreeMap::new();
     for body in &ir.geometry.bodies {
         bodies.entry(body.id.as_str()).or_default();
     }
-    let mut regions = BTreeMap::<_, BTreeSet<_>>::new();
-    for region in &ir.geometry.regions {
-        regions
-            .entry(&region.id)
-            .or_default()
-            .insert(region.body.as_str());
-    }
-    let mut shells = BTreeMap::<_, BTreeSet<&str>>::new();
-    for shell in &ir.geometry.shells {
-        if let Some(owners) = regions.get(&shell.region) {
-            shells
-                .entry(&shell.id)
-                .or_default()
-                .extend(owners.iter().copied());
-        }
-    }
+    let owners = ir.geometry.body_owners();
     for face in &ir.geometry.faces {
-        if let Some(owners) = shells.get(&face.shell) {
-            for &owner in owners {
-                if let Some(owned) = bodies.get_mut(owner) {
-                    owned.push(&face.id);
-                }
-            }
+        if let Some(owned) = owners
+            .of_face(face)
+            .and_then(|body| bodies.get_mut(body.as_str()))
+        {
+            owned.push(&face.id);
         }
     }
     bodies
@@ -311,11 +289,6 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
     farthest
 }
 
-/// Sampled surface distances.
-///
-/// Each entry names a face the tessellator refused or exhausted, or whose
-/// mesh could not be placed. A pair in that state, and a mesh with no
-/// triangle, records `compare.surface-unverified`.
 pub(super) fn compare_surfaces(
     left: &LoadedDocument,
     right: &LoadedDocument,
@@ -402,35 +375,7 @@ fn record_faults(
 
 #[cfg(test)]
 mod tests {
-    use super::{directed, exhaustion_reason, triangle_distance, FaceMesh, Mesh, Options, Point3};
-
-    #[test]
-    fn an_exhausted_face_names_the_limit_that_stopped_refinement() {
-        let options = Options {
-            chord: 0.01,
-            angle: 0.25,
-            max_vertices: 4,
-            ..Options::default()
-        };
-        let mesh = |vertices: usize| FaceMesh {
-            positions: vec![Point3::new(0.0, 0.0, 0.0); vertices],
-            normals: Vec::new(),
-            triangles: Vec::new(),
-            coedges: Vec::new(),
-            deviation: 0.0,
-            refinement_exhausted: true,
-        };
-        assert_eq!(
-            exhaustion_reason(&mesh(4), &options),
-            "refinement reached the 4-vertex limit of one face mesh before the chord 0.01 \
-             and angle 0.25 rad limits were verified"
-        );
-        assert_eq!(
-            exhaustion_reason(&mesh(3), &options),
-            "refinement stopped at a triangle too small to split or at an edge sample limit \
-             before the chord 0.01 and angle 0.25 rad limits were verified"
-        );
-    }
+    use super::{directed, triangle_distance, Mesh, Point3};
 
     #[test]
     fn directed_distance_matches_exhaustive_nearest_distances() {

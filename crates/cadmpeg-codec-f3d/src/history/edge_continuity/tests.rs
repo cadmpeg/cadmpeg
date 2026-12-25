@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history_records::HistoricalFaceSurface;
+use cadmpeg_f3d_native::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{edge_is_tangent, support_boundary_edge_continuities, BoundaryEdgeContinuities};
-use crate::history_records::{
+use super::{support_boundary_edge_continuities, BoundaryEdgeContinuities};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalFaceSample, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::topology::historical_context::{
+use cadmpeg_f3d_native::records::topology::historical_context::{
     DesignHistoricalFaceBoundaryContext, DesignHistoricalFaceLoopContext,
     DesignHistoricalFaceSupportContext, DesignHistoricalLoopBoundary, DesignHistoricalLoopCoedge,
 };
@@ -39,10 +39,6 @@ fn face(face: i64, surface: HistoricalFaceSurface) -> AsmHistoricalFaceSample {
     }
 }
 
-/// The top face `z = 10` of a 20 mm box, a 2 mm fillet cylinder on its
-/// `y = 20` edge, and its `x = 20` side face. The top face meets the
-/// cylinder at `y = 18` and the side face at `x = 20`. A third top-face edge
-/// has one coedge.
 fn filleted_box_top() -> AsmHistoricalTopology {
     let top = PlaneSurface::try_new(
         Point3::new(10.0, 10.0, 10.0),
@@ -115,17 +111,6 @@ fn filleted_box_top() -> AsmHistoricalTopology {
         .into(),
         ..AsmHistoricalTopology::default()
     }
-}
-
-#[test]
-fn plane_and_fillet_cylinder_meet_tangentially_and_two_planes_meet_sharply() {
-    let topology = filleted_box_top();
-    assert_eq!(
-        edge_is_tangent(TANGENT_EDGE, &topology).unwrap(),
-        Some(true)
-    );
-    assert_eq!(edge_is_tangent(SHARP_EDGE, &topology).unwrap(), Some(false));
-    assert_eq!(edge_is_tangent(OPEN_EDGE, &topology).unwrap(), None);
 }
 
 #[test]

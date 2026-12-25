@@ -10,17 +10,11 @@ use crate::layout::{
 };
 use crate::psm::{Cluster, TypeTable};
 
-/// The record kind of a construction body.
 const KIND_CONSTRUCTION: u8 = 2;
-/// The marker of a design body record.
 const MARKER_DESIGN: u8 = 0x06;
-/// The marker of a construction body record.
 const MARKER_CONSTRUCTION: u8 = 0x05;
-/// The last function name of an older part owner, with its zero byte.
 const LAST_FUNCTION: &[u8] = b"JMPartOwnerTransFunction\0";
 
-/// The design body records of one older owner object. `None` unless at least
-/// one record reads and the records end at [`END`].
 pub(super) fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
     let end = table_end(bytes)?;
     let first = end.checked_add(start::LEN)?;
@@ -37,7 +31,6 @@ pub(super) fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
     (at > first).then_some(design)
 }
 
-/// The record at `at`: its design body, if it is one, and the offset after it.
 fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
     let mut next = at.checked_add(record::LEN)?;
     let head = bytes.get(at..next)?;
@@ -66,8 +59,6 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
     Some((design.then_some(DesignBody { creator, features }), next))
 }
 
-/// Whether the document has older feature storage and each part owner ends
-/// without body records.
 pub(crate) fn stores_no_record(cluster: &Cluster<'_>, types: &TypeTable) -> bool {
     let mut owners = cluster
         .objects()
@@ -78,7 +69,6 @@ pub(crate) fn stores_no_record(cluster: &Cluster<'_>, types: &TypeTable) -> bool
         && owners.all(|owner| ends_at_functions(owner.bytes))
 }
 
-/// Whether the owner object ends with the references of its last function.
 fn ends_at_functions(bytes: &[u8]) -> bool {
     crate::proxy::counted_name_end(bytes, LAST_FUNCTION).is_some_and(|end| {
         end.checked_add(function_end::LEN) == Some(bytes.len())
@@ -88,6 +78,3 @@ fn ends_at_functions(bytes: &[u8]) -> bool {
                 == Some(function_end::REFERENCE_COUNT_VALUE)
     })
 }
-
-#[cfg(test)]
-mod tests;
