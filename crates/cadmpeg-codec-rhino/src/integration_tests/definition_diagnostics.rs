@@ -302,7 +302,7 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
 }
 
 #[test]
-fn container_only_keeps_recorded_definition_field_losses() {
+fn an_unread_standard_unit_scale_raises_no_loss() {
     let record = definition_record(false, false, 0.002);
     let document = bytes::document_with_definitions("80", ArchiveVersion::V8, &[record], &[]);
     for depth in [
@@ -318,20 +318,22 @@ fn container_only_keeps_recorded_definition_field_losses() {
                         ..DecodeOptions::default()
                     },
                 )
-                .expect("contradictory stored unit detail"),
+                .expect("standard unit with a different stored scale"),
         );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::RhinoLossCode::RedundantFieldRepaired.kind()));
+        assert!(result.report().losses.iter().all(|loss| {
+            ![
+                crate::loss::RhinoLossCode::RedundantFieldRepaired.kind(),
+                crate::loss::RhinoLossCode::ContainerInstanceDefinitionDegraded.kind(),
+            ]
+            .contains(&loss.code)
+        }));
     }
 }
 
 #[test]
-fn definition_field_losses_keep_each_record_location_before_later_failure() {
+fn definition_checksum_losses_keep_each_record_location_before_later_failure() {
     for malformed_tail in [false, true] {
-        let (document, offsets) = two_definitions(definition_record(false, malformed_tail, 0.002));
+        let (document, offsets) = two_definitions(definition_record(true, malformed_tail, 0.001));
         for depth in [
             cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
@@ -340,17 +342,15 @@ fn definition_field_losses_keep_each_record_location_before_later_failure() {
             let result = decode_at_depth(
                 &document,
                 depth,
-                "field losses survive a later parse failure or duplicate definition",
+                "checksum losses survive a later parse failure or duplicate definition",
             );
             let actual = result
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| {
-                    loss.code == crate::loss::RhinoLossCode::RedundantFieldRepaired.kind()
-                })
+                .filter(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind())
                 .map(|loss| {
-                    let provenance = loss.provenance.as_ref().expect("located field loss");
+                    let provenance = loss.provenance.as_ref().expect("located checksum loss");
                     assert_eq!(provenance.tag.as_deref(), Some("INSTANCE_DEFINITION_TABLE"));
                     provenance.offset
                 })

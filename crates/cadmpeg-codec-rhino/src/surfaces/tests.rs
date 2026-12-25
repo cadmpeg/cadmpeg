@@ -1241,6 +1241,36 @@ fn sum_surface_decodes_ordered_children_and_scales_once() {
 }
 
 #[test]
+fn the_registered_sum_surface_alias_reads_the_same_payload() {
+    let bytes = valid_sum_payload();
+    let [current, alias] = [super::SUM_SURFACE, super::SUM_SURFACE_LEGACY].map(|class| {
+        let decoded = decode(
+            &bytes,
+            class,
+            0..bytes.len(),
+            crate::test_support::millimeter_scale(25.4),
+            ArchiveVersion::V5,
+            0,
+        )
+        .expect("sum surface class");
+        let DecodedSurface::Procedural {
+            geometry,
+            definition:
+                super::DecodedProceduralSurface::Sum {
+                    basepoint,
+                    children,
+                },
+        } = decoded
+        else {
+            panic!("expected procedural sum");
+        };
+        (geometry, basepoint, children.len())
+    });
+    assert_eq!(alias, current);
+    assert_eq!(alias.2, 2);
+}
+
+#[test]
 fn sum_surface_rejects_nil_child_object() {
     for (first, second) in [
         (nil_object_wrapper(), line_wrapper(1.0)),

@@ -1660,10 +1660,6 @@ fn resolve_identity(
         }
     };
     let source_id = if object_id.is_nil() {
-        warnings.push(format_args!(
-            "object at {} has nil object UUID",
-            descriptor.range.start
-        ));
         format!(
             "rhino:object:record#record-{index:06}-offset-{}",
             descriptor.range.start

@@ -628,7 +628,10 @@ pub(crate) fn parses_source_shaped_v5_minor_6_and_7_definition_records() {
     assert_eq!(parsed.kind, crate::instances::DefinitionKind::Linked);
     assert_eq!(parsed.members, vec![Uuid::from_wire(member_id)]);
     assert_eq!(parsed.units.unit, 2);
-    assert_eq!(f64::from_bits(parsed.units.meters_per_unit_bits()), 0.001);
+    assert_eq!(
+        parsed.units.meters_per_unit_bits(),
+        Some(0.001_f64.to_bits())
+    );
     assert_eq!(parsed.linked_appearance, 2);
     assert!(parsed.file_reference().is_none());
 
@@ -690,8 +693,8 @@ pub(crate) fn parses_source_shaped_v6_v7_v8_static_and_linked_definitions() {
         assert_eq!(static_definition.members, vec![Uuid::from_wire(member_id)]);
         assert_eq!(static_definition.units.unit, 8);
         assert_eq!(
-            f64::from_bits(static_definition.units.meters_per_unit_bits()),
-            0.0254
+            static_definition.units.meters_per_unit_bits(),
+            Some(0.0254_f64.to_bits())
         );
         let linked = &scan.definitions.definitions[1];
         assert_eq!(linked.kind, crate::instances::DefinitionKind::Linked);
@@ -1658,7 +1661,7 @@ fn invalid_instance_families_are_atomic_and_later_reference_recovers() {
 }
 
 #[test]
-fn contradictory_standard_unit_detail_preserves_scale_and_name() {
+fn standard_unit_detail_keeps_its_unread_scale_and_name_without_a_loss() {
     let archive = ArchiveVersion::V5;
     let mut body = 2_u32.to_le_bytes().to_vec();
     body.extend(0.5_f64.to_le_bytes());
@@ -1675,13 +1678,9 @@ fn contradictory_standard_unit_detail_preserves_scale_and_name() {
     )
     .expect("unit evidence");
     assert_eq!(units.unit, 2);
-    assert_eq!(f64::from_bits(units.meters_per_unit_bits()), 0.5);
+    assert_eq!(units.meters_per_unit_bits(), Some(0.5_f64.to_bits()));
     assert_eq!(units.custom_name, "retained name");
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(
-        warnings[0].code,
-        Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)
-    );
+    assert!(warnings.is_empty());
 }
 
 #[test]

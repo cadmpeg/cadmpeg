@@ -97,7 +97,6 @@ fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scal
                 (f64::MAX, false),
             ] {
                 let admitted = unit != 11 || custom_valid;
-                let repaired = (unit == 0 && scale != 1.0) || (unit == 2 && scale != 0.001);
                 let record = definition_record(archive, [0x51; 16], unit, scale, 2, 0.001);
                 let later = definition_record(archive, [0x52; 16], 2, 0.001, 2, 0.001);
                 let document = bytes::document_with_definitions(
@@ -123,7 +122,7 @@ fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scal
                 if admitted {
                     let units = &scan.definitions.definitions[0].units;
                     assert_eq!(units.unit, unit);
-                    assert_eq!(units.meters_per_unit_bits(), scale.to_bits());
+                    assert_eq!(units.meters_per_unit_bits(), Some(scale.to_bits()));
                 }
                 for depth in [
                     cadmpeg_core::decode::DecodeDepth::Design,
@@ -151,10 +150,7 @@ fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scal
                     for (code, count) in [
                         (Some(RhinoLossCode::IntegrityFailure), 0),
                         (None, usize::from(!admitted)),
-                        (
-                            Some(RhinoLossCode::RedundantFieldRepaired),
-                            usize::from(repaired),
-                        ),
+                        (Some(RhinoLossCode::RedundantFieldRepaired), 0),
                     ] {
                         let losses: Vec<_> = result
                             .report()
@@ -256,4 +252,136 @@ fn legacy_units_are_replaced_by_the_complete_unit_detail() {
             }
         }
     }
+}
+
+/// A packed definition stores each field from its minor version on: the linked
+/// checksum from 1, the unit from 2, its scale and the relative-path flag from
+/// 3, the unit detail from 4, the linked depth from 5, and the appearance from
+/// 6.
+fn packed_definition(
+    archive: ArchiveVersion,
+    minor: u8,
+    unit: u32,
+    scale: f64,
+) -> bytes::DefinitionPayload {
+    let mut payload = vec![0x10 | minor];
+    payload.extend([0x51; 16]);
+    payload.extend(1_i32.to_le_bytes());
+    payload.extend([0x61; 16]);
+    for text in ["packed", "description", "url", "tag"] {
+        payload.extend(bytes::utf16_bytes(text));
+    }
+    for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(3_u32.to_le_bytes());
+    payload.extend(bytes::utf16_bytes("part.3dm"));
+    let mut children = Vec::new();
+    if minor >= 1 {
+        payload.extend([0_u8; 48]);
+    }
+    if minor >= 2 {
+        payload.extend(unit.to_le_bytes());
+    }
+    if minor >= 3 {
+        payload.extend(scale.to_le_bytes());
+        payload.push(1);
+    }
+    if minor >= 4 {
+        let start = payload.len();
+        payload.extend(bytes::unit_detail(archive, 3, 100.0));
+        children.push(start..payload.len());
+    }
+    if minor >= 5 {
+        payload.extend(1_i32.to_le_bytes());
+    }
+    if minor >= 6 {
+        payload.extend(2_u32.to_le_bytes());
+    }
+    bytes::DefinitionPayload::packed(payload, children)
+}
+
+fn scan_packed(
+    archive: ArchiveVersion,
+    payload: &bytes::DefinitionPayload,
+) -> crate::container::Scan<'static> {
+    crate::container::scan_owned(bytes::document_with_definitions(
+        &archive.value().to_string(),
+        archive,
+        &[bytes::definition_record(archive, payload)],
+        &[],
+    ))
+    .expect("bounded packed definition")
+}
+
+#[test]
+fn every_archive_through_50_reads_each_packed_minor() {
+    for archive in [
+        ArchiveVersion::V3,
+        ArchiveVersion::V4,
+        ArchiveVersion::LegacyV5,
+        ArchiveVersion::V5,
+    ] {
+        for minor in 0..=6 {
+            let scan = scan_packed(archive, &packed_definition(archive, minor, 8, 39.0));
+            let context = format!("{archive:?} minor {minor}");
+            assert!(scan.definitions.diagnostics.is_empty(), "{context}");
+            let [definition] = scan.definitions.definitions.as_slice() else {
+                panic!("{context}: one definition");
+            };
+            assert_eq!(definition.name, "packed", "{context}");
+            assert_eq!(definition.members.len(), 1, "{context}");
+            let (unit, scale) = match minor {
+                0 | 1 => (0, None),
+                2 => (8, None),
+                3 => (8, Some(39.0_f64)),
+                _ => (3, Some(100.0)),
+            };
+            assert_eq!(definition.units.unit, unit, "{context}");
+            assert_eq!(
+                definition.units.meters_per_unit_bits(),
+                scale.map(f64::to_bits),
+                "{context}"
+            );
+            let link = if minor >= 3 {
+                crate::instances::LinkSource::from_legacy(String::new(), "part.3dm".to_owned())
+            } else {
+                crate::instances::LinkSource::from_legacy("part.3dm".to_owned(), String::new())
+            };
+            assert_eq!(definition.link, link, "{context}");
+            assert_eq!(definition.linked_depth, i32::from(minor >= 5), "{context}");
+            // An archive below 50 that stores no appearance merges the linked
+            // layers, and archive 50 keeps them apart.
+            let appearance = if minor >= 6 || archive == ArchiveVersion::V5 {
+                2
+            } else {
+                1
+            };
+            assert_eq!(definition.linked_appearance, appearance, "{context}");
+        }
+    }
+}
+
+#[test]
+fn a_packed_custom_unit_without_a_usable_scale_is_metres() {
+    let archive = ArchiveVersion::V4;
+    for (minor, scale, unit) in [(2, 0.5, 4), (3, 0.5, 11), (3, 0.0, 4), (3, f64::NAN, 4)] {
+        let scan = scan_packed(archive, &packed_definition(archive, minor, 11, scale));
+        assert_eq!(
+            scan.definitions.definitions[0].units.unit, unit,
+            "minor {minor} scale {scale}"
+        );
+    }
+}
+
+#[test]
+fn a_packed_definition_of_another_major_version_is_given_up() {
+    let archive = ArchiveVersion::V4;
+    let mut payload = packed_definition(archive, 5, 2, 0.001);
+    payload[0] = 0x25;
+    let scan = scan_packed(archive, &payload);
+    assert!(scan.definitions.definitions.is_empty());
+    assert!(scan.definitions.diagnostics.iter().any(|entry| entry
+        .diagnostic
+        .contains("unsupported packed definition version")));
 }

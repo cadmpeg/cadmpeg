@@ -133,17 +133,20 @@ fn retained_utf16_preserves_invalid_surrogate_error() {
 
 #[test]
 fn maps_standard_units_to_millimeters() {
-    assert_eq!(settings::standard_scale(2), Some(1.0));
-    assert_eq!(settings::standard_scale(8), Some(25.4));
-    assert_eq!(settings::standard_scale(12), Some(1.0e-7));
-    assert_eq!(settings::standard_scale(23), Some(149_597_870_000_000.0));
-    assert_eq!(settings::standard_scale(24), Some(9.460_730_472_580_8e18));
-    assert_eq!(settings::standard_scale(25), Some(3.085_677_58e19));
-    assert_eq!(settings::standard_scale(255), None);
+    let scale = |value| {
+        settings::StandardUnit::from_value(value).map(settings::StandardUnit::millimeters_per_unit)
+    };
+    assert_eq!(scale(2), Some(1.0));
+    assert_eq!(scale(8), Some(25.4));
+    assert_eq!(scale(12), Some(1.0e-7));
+    assert_eq!(scale(23), Some(149_597_870_000_000.0));
+    assert_eq!(scale(24), Some(9.460_730_472_580_8e18));
+    assert_eq!(scale(25), Some(3.085_677_58e19));
+    assert_eq!(scale(255), None);
 }
 
 #[test]
-fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
+fn unit_binding_scales_every_unit_but_an_unset_or_missing_one() {
     let physical = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::Standard(settings::StandardUnit::Inches),
         absolute_tolerance: crate::test_support::positive(0.01),
@@ -152,7 +155,7 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
         relative_tolerance: crate::test_support::positive(0.01),
         distance_display: None,
     };
-    let native = settings::UnitsAndTolerances {
+    let none = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::None,
         ..physical.clone()
     };
@@ -166,8 +169,8 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
         settings::UnitBinding::Millimeters(settings::StandardUnit::Inches.into())
     );
     assert_eq!(
-        settings::UnitBinding::from_units(Some(&native)),
-        settings::UnitBinding::Native
+        settings::UnitBinding::from_units(Some(&none)),
+        settings::UnitBinding::Millimeters(settings::MillimeterScale::IDENTITY)
     );
     assert_eq!(
         settings::UnitBinding::from_units(Some(&unavailable)),
@@ -183,7 +186,6 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
             settings::StandardUnit::Inches
         ))
     );
-    assert_eq!(settings::UnitBinding::Native.neutral_scale(), None);
     assert_eq!(settings::UnitBinding::Unavailable.neutral_scale(), None);
 }
 

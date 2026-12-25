@@ -84,6 +84,7 @@ const CLIPPING_PLANE_SURFACE: Uuid = crate::surfaces::CLIPPING_PLANE_SURFACE;
 const REV_SURFACE: Uuid = crate::surfaces::REV_SURFACE;
 const REV_SURFACE_LEGACY: Uuid = crate::surfaces::REV_SURFACE_LEGACY;
 const SUM_SURFACE: Uuid = crate::surfaces::SUM_SURFACE;
+const SUM_SURFACE_LEGACY: Uuid = crate::surfaces::SUM_SURFACE_LEGACY;
 
 /// A decoded point or curve before it is inserted into the IR arenas.
 #[derive(Debug, Clone)]
@@ -399,6 +400,7 @@ pub(crate) fn supported_class(uuid: Uuid) -> bool {
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     )
 }
 
@@ -431,6 +433,7 @@ pub(crate) fn surface_class(uuid: Uuid) -> bool {
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     )
 }
 
@@ -438,7 +441,8 @@ pub(crate) fn surface_class(uuid: Uuid) -> bool {
 mod alias_tests {
     use super::{
         curve_class, supported_class, surface_class, NURBS_CURVE_LEGACY, NURBS_CURVE_TL,
-        NURBS_SURFACE_LEGACY, NURBS_SURFACE_TL, POLYCURVE_LEGACY,
+        NURBS_SURFACE_LEGACY, NURBS_SURFACE_TL, POLYCURVE_LEGACY, REV_SURFACE_LEGACY,
+        SUM_SURFACE_LEGACY,
     };
     use crate::chunks::BoundedReader;
     use crate::settings::MillimeterScale;
@@ -457,7 +461,12 @@ mod alias_tests {
             assert!(supported_class(class));
             assert!(curve_class(class));
         }
-        for class in [NURBS_SURFACE_TL, NURBS_SURFACE_LEGACY] {
+        for class in [
+            NURBS_SURFACE_TL,
+            NURBS_SURFACE_LEGACY,
+            REV_SURFACE_LEGACY,
+            SUM_SURFACE_LEGACY,
+        ] {
             assert!(supported_class(class));
             assert!(surface_class(class));
         }
@@ -591,6 +600,7 @@ pub(crate) fn decode_inner(
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     ) {
         return Ok(DecodedGeometry::Surface {
             surface: crate::surfaces::decode(ctx, data, class_uuid, range, scale, archive, depth)?,

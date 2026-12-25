@@ -398,6 +398,9 @@ pub(crate) struct DecodeContext<'a> {
     views: crate::views::ViewTables,
     layouts: Layouts,
     pending_details: Vec<annotations::PendingDetail>,
+    /// The object record of each transferred dimension that names a dimension
+    /// style, and the style.
+    dimension_styles: Vec<(usize, crate::wire::Uuid)>,
 }
 
 /// A mesh object's own display name, colour, and visibility flag.
@@ -460,6 +463,7 @@ impl<'a> DecodeContext<'a> {
             views,
             layouts,
             pending_details: Vec::new(),
+            dimension_styles: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -2301,6 +2305,7 @@ impl<'a> DecodeContext<'a> {
         }
         let presentation =
             crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
+        self.charge_unstored_dimension_styles()?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
         for source in presentation.opaque_records {
@@ -6081,7 +6086,8 @@ impl std::fmt::Display for LayerAttributePrefix {
 }
 
 /// Builds the path-specific facts available after full decoding, and charges
-/// the control characters that a source text loses.
+/// the control characters that a source text loses and the length unit that a
+/// document without one is read in.
 fn full_source_attributes(
     scan: &Scan<'_>,
     losses: &mut Vec<LossNote>,
@@ -6109,7 +6115,12 @@ fn full_source_attributes(
     if let Some(units) = &settings.units {
         attribute!("unit_value", units.unit.value());
         match &units.unit {
-            crate::settings::UnitSystem::None => attribute!("unit_system", "none"),
+            crate::settings::UnitSystem::None => {
+                attribute!("unit_system", "none");
+                losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                    "the document stores unit system none; length values are read as millimetres",
+                ));
+            }
             crate::settings::UnitSystem::Unset => attribute!("unit_system", "unset"),
             crate::settings::UnitSystem::Standard(value) => {
                 attribute!("unit_system", format_args!("standard:{}", value.value()));

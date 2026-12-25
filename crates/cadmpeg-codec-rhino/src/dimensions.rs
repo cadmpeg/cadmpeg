@@ -1088,6 +1088,14 @@ fn read_arrow_position(
 }
 
 impl Dimension {
+    /// The dimension style that the dimension names by identity.
+    pub(crate) fn style_reference(&self) -> Option<Uuid> {
+        match self.family {
+            DimensionFamily::Modern { dimstyle_id } if !dimstyle_id.is_nil() => Some(dimstyle_id),
+            _ => None,
+        }
+    }
+
     pub(crate) fn plane(&self) -> &Plane {
         &self.plane
     }

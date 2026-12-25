@@ -206,11 +206,11 @@ fn a_cage_states_its_fields_and_is_counted_as_transferred() {
             [7.0 * scale, 0.0, 0.0]
         );
         assert!(cage.unstated.is_none());
-        // The fixture's other charge names its nil record identity.
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
-                || loss.message.contains("nil object UUID")
-        }));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()));
         assert!(result
             .report()
             .losses

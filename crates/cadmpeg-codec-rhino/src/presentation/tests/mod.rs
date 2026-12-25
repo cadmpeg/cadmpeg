@@ -208,21 +208,18 @@ fn model_attributes_chunk(index: i32, name: &str) -> Vec<u8> {
 fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -> Vec<u8> {
     let mut payload = 1_i32.to_le_bytes().to_vec();
     payload.extend(0_i32.to_le_bytes());
-    payload.extend(statuses);
-    if statuses[0] == 1 {
-        payload.extend([1_u32, 2, 3].into_iter().flat_map(u32::to_le_bytes));
-    }
-    if statuses[1] == 1 {
-        payload.extend([0x22; 16]);
-    }
-    if statuses[2] == 1 {
-        payload.extend(4_u32.to_le_bytes());
-    }
-    if statuses[3] == 1 {
-        payload.extend(5_i32.to_le_bytes());
-    }
-    if statuses[4] == 1 {
-        payload.extend(utf16_bytes(name));
+    let values: [Vec<u8>; 5] = [
+        [1_u32, 2, 3].map(u32::to_le_bytes).concat(),
+        vec![0x22; 16],
+        4_u32.to_le_bytes().to_vec(),
+        5_i32.to_le_bytes().to_vec(),
+        utf16_bytes(name),
+    ];
+    for (status, value) in statuses.into_iter().zip(values) {
+        payload.push(status);
+        if status == 1 {
+            payload.extend(value);
+        }
     }
     payload.extend(suffix);
     payload.extend(crc32fast::hash(&payload).to_le_bytes());
@@ -233,7 +230,14 @@ fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -
 }
 
 fn dimension_style_chunk(minor: i32, override_bits: &[u8]) -> Vec<u8> {
-    let mut body = model_attributes_chunk(7, "dimension style");
+    dimension_style_with_attributes(
+        model_attributes_chunk(7, "dimension style"),
+        minor,
+        override_bits,
+    )
+}
+
+fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits: &[u8]) -> Vec<u8> {
     for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0] {
         body.extend(value.to_le_bytes());
     }
@@ -1016,6 +1020,66 @@ fn dimension_style_current_minor_transfers_new_text_controls() {
         cadmpeg_core::json!(1.75)
     );
     assert_eq!(value.source_offset, 654);
+}
+
+/// A dimension that names style `named` in a document that stores style
+/// `[0x22; 16]`.
+fn losses_of_a_dimension_naming(named: [u8; 16]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let style = support::nested_crc_chunk(
+        archive,
+        0x2000_8075,
+        &support::class_wrapper(
+            archive,
+            crate::presentation::DIMSTYLE.to_wire(),
+            &dimension_style_with_attributes(
+                model_attributes_status_chunk([0, 1, 0, 1, 1], "stored", &[]),
+                11,
+                &[],
+            ),
+        ),
+    );
+    let family = [3.0_f64, 4.0, 8.0, 9.0].map(f64::to_le_bytes).concat();
+    let plane = crate::dimensions::tests::plane_bytes(
+        [0.0; 3],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    );
+    let dimension = support::object_record_with_payload(
+        archive,
+        0x200,
+        crate::dimensions::LINEAR.to_wire(),
+        &crate::dimensions::tests::dimension_payload(1, &family, named, &plane, None),
+    );
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[support::units_record(archive, 2)]),
+            support::table(archive, crate::presentation::DIMSTYLE_TABLE, &[style]),
+            support::table(archive, 0x1000_0013, &[dimension]),
+        ],
+    );
+    let decoded = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("a dimension document decodes");
+    let styles = &decoded.ir().native.namespace_any("rhino").unwrap().arenas()["dimension_styles"];
+    assert_eq!(styles.len(), 1);
+    assert_eq!(decoded.ir().model.pmi.len(), 2);
+    let losses = &decoded.report().losses;
+    losses.iter().map(|loss| loss.code.clone()).collect()
+}
+
+#[test]
+fn a_dimension_resolves_the_style_the_document_stores() {
+    let unresolved = RhinoLossCode::DimensionStyleUnresolved.kind();
+    assert!(!losses_of_a_dimension_naming([0x22; 16]).contains(&unresolved));
+    assert!(!losses_of_a_dimension_naming([0; 16]).contains(&unresolved));
+    assert!(losses_of_a_dimension_naming([0x33; 16]).contains(&unresolved));
 }
 
 #[test]
