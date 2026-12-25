@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use cadmpeg_core::convert::f32_from_f64;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
@@ -108,13 +109,19 @@ pub(super) fn placement(
     Ok(())
 }
 
-pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
-    synthesize(input).map(|written| written.body)
+pub(super) fn plan(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
+    synthesize(ctx, input).map(|written| written.body)
 }
 
 /// Writes a document of which `FreeCAD` can hold each body with all its faces.
-pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
-    let written = synthesize(input)?;
+pub(super) fn plan_every_body(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
+    let written = synthesize(ctx, input)?;
     match written.first_refused {
         Some(refused) => Err(CodecError::NotImplemented(refused)),
         None => Ok(written.body),
@@ -124,11 +131,12 @@ pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, Code
 /// Writes the evaluated bodies and the product structure of a design whose
 /// history has no `FreeCAD` form for `reason`, and reports the history as lost.
 pub(super) fn plan_without_history(
+    ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     reason: &str,
 ) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
-    let mut body = plan(input)?;
+    let mut body = plan(ctx, input)?;
     let mut losses = vec![FreecadLossCode::WriterHistoryOmitted.note(format!(
         "FCStd export leaves out the design history: {reason}"
     ))];
@@ -151,7 +159,7 @@ struct Synthesis {
 
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
-fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
+fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
@@ -161,6 +169,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         Cow::Borrowed(ir)
     } else {
         Cow::Owned(without_faces_and_bodies(
+            ctx,
             ir,
             &BTreeSet::new(),
             &absent_bodies,
@@ -168,6 +177,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         )?)
     };
     let (complete, mut losses) = match without_partial_topology(
+        ctx,
         &present,
         "FCStd",
         "its shells are written as a compound",

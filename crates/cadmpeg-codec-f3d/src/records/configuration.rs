@@ -16,8 +16,7 @@ cadmpeg_core::named_optional_field!(
 );
 
 /// JSON configuration document stored in a Fusion design-configuration entry.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignConfigurationWire")]
 pub(crate) struct DesignConfiguration {
     entry_name: String,
@@ -25,25 +24,6 @@ pub(crate) struct DesignConfiguration {
     payload: Map<String, Value>,
     content: ConfigurationContent,
     active_row: Option<DesignConfigurationActiveRow>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONFIGURATION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignConfiguration {
-    fn clone(&self) -> Self {
-        CONFIGURATION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            entry_name: self.entry_name.clone(),
-            identity_scope: self.identity_scope.clone(),
-            payload: self.payload.clone(),
-            content: self.content.clone(),
-            active_row: self.active_row.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

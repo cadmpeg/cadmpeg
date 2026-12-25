@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::unique_index;
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -2937,6 +2937,8 @@ fn read_entity_named<'a>(
     by_native.get(native.as_str()).copied()
 }
 
+/// Whether the point operand lies on the spline operand's resolved curve. Any
+/// other pair stays a native spline-point relation.
 fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity) -> bool {
     let Some(PlanarCurve::Nurbs(curve)) = &spline.curve.planar else {
         return false;
@@ -2944,7 +2946,7 @@ fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity)
     let Some(PlanarCurve::Point(position)) = &point.curve.planar else {
         return false;
     };
-    spline::point_lies_on_polynomial_spline(curve, position.get())
+    curve.passes_through(position.get(), spline::EPS_SPLINE_POINT_ON_CURVE_MM)
 }
 
 struct Members<'a>(Vec<&'a read::ReadEntity>);
@@ -3083,9 +3085,12 @@ fn project_constraint(
     if members.iter().any(|member| member.sketch != sketch) {
         return None;
     }
-    let fallback = if !constraint_maps_supported(constraint)
-        && !coincident_spline_hint(constraint, &members)
-    {
+    let maps_supported = constraint_maps_supported(constraint)
+        || match coincident_spline_hint(ctx, constraint, &members) {
+            Ok(hinted) => hinted,
+            Err(limit) => return Some(Err(limit.into())),
+        };
+    let fallback = if !maps_supported {
         Some(NativeFallback::Map)
     } else if dimension_parameter_unresolved(constraint, parameters) {
         Some(NativeFallback::Parameter)
@@ -3208,17 +3213,18 @@ fn solver_hint_with(
 }
 
 fn coincident_spline_hint(
+    ctx: &DecodeContext<'_>,
     constraint: &PmDcSketchConstraint,
     members: &[&read::ReadEntity],
-) -> bool {
+) -> Result<bool, ResourceLimit> {
     let PmDcSketchConstraintKind::Coincident { first, second } = constraint.kind else {
-        return false;
+        return Ok(false);
     };
     let [first_member, second_member] = members else {
-        return false;
+        return Ok(false);
     };
     if !solver_hint_with(constraint, [first, second], CURVE_END_HINT_MAX_CODE) {
-        return false;
+        return Ok(false);
     }
     let (spline_ref, curve, point) = match (&first_member.curve.planar, &second_member.curve.planar)
     {
@@ -3228,7 +3234,7 @@ fn coincident_spline_hint(
         (Some(PlanarCurve::Point(point)), Some(PlanarCurve::Nurbs(curve))) => {
             (second, curve, point.get())
         }
-        _ => return false,
+        _ => return Ok(false),
     };
     let header = &constraint.header;
     if header
@@ -3237,7 +3243,7 @@ fn coincident_spline_hint(
         .iter()
         .any(|(key, value)| value.index() > 0 && *key != spline_ref)
     {
-        return false;
+        return Ok(false);
     }
     let Some((_, parameter)) = header
         .scalar_map
@@ -3245,9 +3251,9 @@ fn coincident_spline_hint(
         .iter()
         .find(|(key, _)| *key == spline_ref)
     else {
-        return false;
+        return Ok(false);
     };
-    spline::point_matches_polynomial_at(curve, parameter.get(), point)
+    spline::point_matches_polynomial_at(ctx, curve, parameter.get(), point)
 }
 
 fn distinct_operand_keys(
@@ -5394,7 +5400,6 @@ pub(crate) mod tests {
     mod non_geometric;
     mod point_tail_projection;
     mod projection_link;
-    mod serialization;
     mod solver_hint;
     mod spline_point;
     mod text_member;

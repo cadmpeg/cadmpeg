@@ -186,7 +186,7 @@ impl<'a> WritableObjectCurve<'a> {
                 }
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) => {
-                let nurbs = polyline_nurbs(polyline).map_err(|error| {
+                let nurbs = polyline.to_nurbs().map_err(|error| {
                     CodecError::NotImplemented(format!(
                         "polyline {} has no degree-1 NURBS form: {error}",
                         curve.id.as_str()
@@ -256,37 +256,6 @@ impl<'a> WritableObjectCurve<'a> {
             }
         })
     }
-}
-
-fn polyline_nurbs(
-    polyline: &cadmpeg_ir::geometry::sampled::PolylineCurve,
-) -> Result<NurbsCurve, String> {
-    let points = polyline
-        .points()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect::<Vec<_>>();
-    if points.len() < 2 {
-        return Err("it holds one sample".into());
-    }
-    let parameters = match polyline.parameters() {
-        Some(parameters) => parameters.map(FiniteReal::get).collect::<Vec<_>>(),
-        None => (0..points.len())
-            .map(|index| {
-                cadmpeg_core::convert::f64_from_index(index)
-                    .ok_or_else(|| "a sample index exceeds the f64 range".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    };
-    let (Some(first), Some(last)) = (parameters.first(), parameters.last()) else {
-        return Err("it holds no sample".into());
-    };
-    let knots = std::iter::once(*first)
-        .chain(parameters.iter().copied())
-        .chain(std::iter::once(*last))
-        .collect::<Vec<_>>();
-    let poles = cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(points, None)
-        .map_err(|error| error.to_string())?;
-    NurbsCurve::new(1, knots, poles, false).map_err(|error| error.to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -1070,30 +1039,6 @@ impl<'a> WritableModel<'a> {
                 return Err(CodecError::NotImplemented(format!(
                     "singular edge {id} has {uses} uses, and a 3DM singular trim is one use"
                 )));
-            }
-        }
-        if layout == Layout::MultiFace {
-            let mut neighbors = vec![Vec::new(); result.faces.len()];
-            let face = |index: usize| result.loops[result.coedges[index].owner_loop].face;
-            for edge in &result.edges {
-                if let &[a, b] = edge.uses.as_slice() {
-                    neighbors[face(a)].push(face(b));
-                    neighbors[face(b)].push(face(a));
-                }
-            }
-            let mut reached = BTreeSet::from([0_usize]);
-            let mut pending = vec![0_usize];
-            while let Some(current) = pending.pop() {
-                for &next in &neighbors[current] {
-                    if reached.insert(next) {
-                        pending.push(next);
-                    }
-                }
-            }
-            if reached.len() != result.faces.len() {
-                return Err(CodecError::NotImplemented(
-                    "multi-face planar sheet must be edge-connected in one shell".into(),
-                ));
             }
         }
         let mut plane_findings = Vec::new();

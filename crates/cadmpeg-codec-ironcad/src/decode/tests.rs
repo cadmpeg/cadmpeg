@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::loss::LossNote;
@@ -84,10 +84,21 @@ fn an_extension_integer_other_than_the_constant_is_charged_and_retained() {
     let payload = part(&plane_face_body(), &plane_face_body_with_extension(7));
     let (bodies, losses) = classified(&payload);
     assert_eq!(count(&losses, IronCadLossCode::BodyExtensionsRetained), 1);
-    assert!(bodies
+    let kept: Vec<_> = bodies
         .retained
         .iter()
-        .any(|record| record.id().as_str() == "ironcad:source:kernel-record#1"));
+        .map(|record| (record.id().as_str(), record.untyped().clone()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (
+                "ironcad:source:kernel-record#0",
+                [ArenaClass::Design].into()
+            ),
+            ("ironcad:source:kernel-record#1", [ArenaClass::Model].into()),
+        ]
+    );
 }
 
 #[test]

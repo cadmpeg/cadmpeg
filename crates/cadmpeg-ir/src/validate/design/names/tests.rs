@@ -14,12 +14,12 @@ use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, SetSelec
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use crate::validate::design::fixture::{
-    after, assert_finding, assert_no_finding_containing, body, design_findings, document, feature,
-    id, unresolved,
+    after, assert_finding, assert_no_finding, body, design_findings, document, feature, id,
+    unresolved,
 };
 use crate::CadIr;
 
-const UNORDERED: &str = "which the named state does not depend on";
+const UNORDERED: &str = "design.name-mentions-feature-named-state-does";
 
 fn named_by_prototype(instance: bool) -> CadIr {
     let mut ir = document();
@@ -91,7 +91,7 @@ fn a_name_on_an_instance_body_mentions_the_features_of_the_placed_prototype() {
     assert!(
         !findings
             .iter()
-            .any(|finding| finding.message.contains(UNORDERED)),
+            .any(|finding| finding.rule.as_str() == UNORDERED),
         "{findings:#?}"
     );
 }
@@ -140,8 +140,8 @@ fn flat_pattern(position: Position) -> CadIr {
 #[test]
 fn a_selection_pinned_outside_its_container_depends_on_the_features_of_that_state() {
     let folded = || Member::Container(id("container", "folded"));
-    assert_no_finding_containing(&flat_pattern(Position::After(folded())), UNORDERED);
-    assert_no_finding_containing(&flat_pattern(after("extrude")), UNORDERED);
+    assert_no_finding(&flat_pattern(Position::After(folded())), UNORDERED);
+    assert_no_finding(&flat_pattern(after("extrude")), UNORDERED);
     let start = Position::Start(id("container", "folded"));
     assert_finding(&flat_pattern(start), UNORDERED);
 }

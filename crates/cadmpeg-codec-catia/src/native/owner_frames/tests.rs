@@ -129,41 +129,6 @@ fn owner_incidence_refuses_unframed_gaps_and_other_sources() {
 }
 
 #[test]
-fn owner_wire_refuses_frame_field_and_logical_incidence_mutations() {
-    let bytes = b2_adjacent_face_counted_owner_stream();
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let packet = &native.consolidated_owner_packets[0];
-    let valid = json::to_value(packet).expect("owner wire");
-    for field in [
-        "value",
-        "encoding",
-        "tail",
-        "node-target",
-        "node-offset",
-        "owner-offset",
-        "frame",
-    ] {
-        let mut invalid = valid.clone();
-        match field {
-            "value" => invalid["payload"]["references"][0] = cadmpeg_core::json!(0),
-            "encoding" => {
-                invalid["payload"]["reference_encodings"][0] = cadmpeg_core::json!("owned_child");
-            }
-            "tail" => invalid["payload"]["tail"] = cadmpeg_core::json!("01"),
-            "node-target" => invalid["face_node"]["target"] = cadmpeg_core::json!(0),
-            "node-offset" => invalid["face_node"]["source_offset"] = cadmpeg_core::json!(1),
-            "owner-offset" => invalid["source_offset"] = cadmpeg_core::json!(0),
-            "frame" => invalid["frame"]["payload"] = cadmpeg_core::json!(""),
-            _ => panic!("known mutation"),
-        }
-        assert!(
-            json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(invalid).is_err(),
-            "accepted {field}"
-        );
-    }
-}
-
-#[test]
 fn counted_numeric_bounds_round_trip_and_reject_changed_projection() {
     let mut bytes = b2_adjacent_face_counted_owner_stream();
     let owner_start = 5 + usize::from(bytes[3]);

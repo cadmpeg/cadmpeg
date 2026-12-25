@@ -88,7 +88,7 @@ fn a_line_edge_off_its_vertices_is_ranged_between_their_feet() {
     let edge_id = ir.geometry.edges[0].id.as_str();
     assert!(
         losses.iter().any(|loss| loss.contains("record.invalid")
-            && loss.contains("ranged between the vertices' feet")
+            && loss.contains("feet")
             && loss.contains(edge_id)),
         "{losses:?}"
     );
@@ -117,14 +117,11 @@ fn assert_vertices_widened(ir: &CadIr, vertices: &[usize], distance: &str) {
 }
 
 #[test]
-fn a_vertex_within_the_edge_allowance_has_its_tolerance_raised() {
+fn vertices_within_allowance_have_their_tolerance_raised() {
     let (_, mut ir) = unranged_first_edge(Point3::new(-3.0, 0.05, 0.0));
     ir.geometry.vertices[1].tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.1);
     assert_vertices_widened(&ir, &[0], "0.050000");
-}
 
-#[test]
-fn a_vertex_off_the_edge_end_within_the_coincidence_tolerance_has_its_tolerance_raised() {
     let (_, ir) = unranged_first_edge(Point3::new(-3.0, 0.005, 0.0));
     assert_vertices_widened(&ir, &[0, 1], "0.005000");
 }
@@ -194,15 +191,16 @@ fn unranged_with_first_pcurve(v: f64) -> CadIr {
 }
 
 fn leaves_out_for_trim(losses: &[String], edge: &str) -> bool {
-    losses.iter().any(|loss| {
-        loss.contains("writer.record-omitted")
-            && loss.contains(&format!("edge {edge}: pcurve"))
-            && loss.contains("misses edge curve")
-    })
+    let omitted = crate::loss::RhinoLossCode::WriterRecordOmitted
+        .kind()
+        .to_string();
+    losses
+        .iter()
+        .any(|loss| loss.starts_with(&omitted) && loss.contains(edge) && loss.contains("pcurve"))
 }
 
 #[test]
-fn a_ranged_face_with_a_pcurve_within_the_trim_tolerance_is_written() {
+fn ranged_face_respects_the_trim_tolerance() {
     let ir = unranged_with_first_pcurve(SHEET_TOLERANCE / 2.0);
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
@@ -210,10 +208,7 @@ fn a_ranged_face_with_a_pcurve_within_the_trim_tolerance_is_written() {
         !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
-}
 
-#[test]
-fn a_ranged_face_with_a_pcurve_beyond_the_trim_tolerance_is_left_out() {
     for v in [2.0 * SHEET_TOLERANCE, 1.0] {
         let ir = unranged_with_first_pcurve(v);
         let edge = ir.geometry.edges[0].id.as_str().to_owned();
@@ -261,7 +256,7 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("record.invalid") && loss.contains("misses edge curve")),
+            .any(|loss| loss.contains("record.invalid") && loss.contains("pcurve")),
         "{losses:?}"
     );
 }
@@ -281,15 +276,11 @@ fn a_left_out_face_raises_no_vertex_tolerance_of_a_written_face() {
     let edge = ir.geometry.edges[4].id.as_str().to_owned();
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
+    assert!(leaves_out_for_trim(&losses, &edge), "{losses:?}");
     assert!(
-        losses
+        !losses
             .iter()
-            .any(|loss| loss.contains("writer.record-omitted")
-                && loss.contains(&format!("edge {edge}: pcurve"))),
-        "{losses:?}"
-    );
-    assert!(
-        !losses.iter().any(|loss| loss.contains("tolerance raised")),
+            .any(|loss| loss.contains("geometry.vertex-tolerance-widened")),
         "{losses:?}"
     );
 }

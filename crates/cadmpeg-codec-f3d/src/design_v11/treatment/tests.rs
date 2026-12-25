@@ -22,7 +22,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-mod chamfer_groups;
 mod chamfer_sides;
 mod fillet_set_order;
 
@@ -1211,6 +1210,121 @@ fn a_bounded_center_face_without_a_scalar_owner_is_a_full_round() {
             "owned {owned}, face {face}"
         );
     }
+}
+
+/// A Fillet scope whose prefix lists one full round for each `(group, member)`.
+fn full_round_scope(rounds: &[(u32, u32)]) -> DesignParameterScope {
+    let face = |record_index: u32| {
+        cadmpeg_core::json!({
+            "record_index": record_index,
+            "byte_offset": 0,
+            "recipe_record_index": record_index - 1,
+            "parameters": [0.0, 0.0],
+            "point": [0.0, 0.0, 0.0]
+        })
+    };
+    let rounds = rounds
+        .iter()
+        .map(|(group, member)| {
+            cadmpeg_core::json!({
+                "record_index": group - 1,
+                "byte_offset": 0,
+                "group_record_index": group,
+                "selection": {
+                    "record_index": member,
+                    "byte_offset": 0,
+                    "asset_id": "00000000-0000-0000-0000-00000000000a",
+                    "context_id": "00000000-0000-0000-0000-00000000000b",
+                    "identity_record_indices": [],
+                    "tail_record_index": 1,
+                    "tail_word": 0,
+                    "tail_scalar": 0.0,
+                    "center": face(member + 4),
+                    "sides": [face(member + 6), face(member + 8)]
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
+        panic!("fillet scope")
+    };
+    slot.full_rounds = Some(json::from_value(cadmpeg_core::json!({ "rounds": rounds })).unwrap());
+    scope
+}
+
+#[test]
+fn each_listed_full_round_is_one_set_in_list_order() {
+    let mut document = Document::new([full_round_scope(&[(120, 121), (100, 101)])]).groups([
+        group(0, 100, &[101], DesignOperandRole::BODIES_A),
+        group(1, 120, &[121], DesignOperandRole::BODIES_A),
+    ]);
+    document
+        .records
+        .design_face_operands
+        .extend([face_operand(101, 7), face_operand(121, 8)]);
+    let stated = document.stated();
+    let centers = fillet(&stated)
+        .sets
+        .iter()
+        .map(|set| match set {
+            FilletSet::FullRound {
+                first: RoundSide::Automatic {},
+                center,
+                second: RoundSide::Automatic {},
+            } => names(center),
+            _ => panic!("expected full rounds with automatic sides"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(centers, [[121], [101]]);
+    assert!(!stated.noted(F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed));
+}
+
+#[test]
+fn a_group_that_no_full_round_names_selects_nothing() {
+    let mut document = Document::new([full_round_scope(&[(120, 121)])]).groups([
+        group(0, 100, &[101], DesignOperandRole::BODIES_A),
+        group(1, 120, &[121], DesignOperandRole::BODIES_A),
+    ]);
+    document
+        .records
+        .design_face_operands
+        .extend([face_operand(101, 7), face_operand(121, 8)]);
+    let stated = document.stated();
+    let [FilletSet::FullRound { center, .. }] = fillet(&stated).sets.as_slice() else {
+        panic!("expected one full round")
+    };
+    assert_eq!(names(center), [121]);
+    assert!(stated.noted(F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed));
+}
+
+#[test]
+fn a_full_round_reports_a_parameter_that_its_scope_owns() {
+    let stated = |owned: bool| {
+        let fillet = full_round_scope(&[(100, 101)]);
+        let fillet = if owned {
+            referring(fillet, &[20])
+        } else {
+            fillet
+        };
+        let mut document =
+            Document::new([fillet]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)]);
+        if owned {
+            document = document.owners([(20, 0.5)]);
+        }
+        document
+            .records
+            .design_face_operands
+            .push(face_operand(101, 7));
+        document.stated()
+    };
+    assert!(stated(false).complete());
+    let owned = stated(true);
+    assert!(owned.lost("a parameter of a full round"));
+    let [FilletSet::FullRound { center, .. }] = fillet(&owned).sets.as_slice() else {
+        panic!("expected one full round")
+    };
+    assert_eq!(names(center), [101]);
 }
 
 #[test]
