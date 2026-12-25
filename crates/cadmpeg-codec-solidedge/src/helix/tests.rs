@@ -13,10 +13,8 @@ use crate::test_support::decode;
 use crate::test_support::design_errors;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -32,7 +30,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// A circle of radius 1 mm centred 10 mm from the origin along x.
 fn circle() -> Vec<Member2d> {
     vec![Member2d::Circle([0.010, 0.0, 0.001])]
 }
@@ -160,8 +157,6 @@ fn hand_value_one_is_assumed_left() {
 
 #[test]
 fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
-    // The axis through the origin along (3, 4, 0) / 5; the circle centre
-    // (8, -6, 0) mm lies 10 mm from it along (0.8, -0.6, 0).
     let result = decode(helix_document(
         &XY,
         &[Member2d::Circle([0.008, -0.006, 0.001])],
@@ -184,7 +179,6 @@ fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
 
 #[test]
 fn a_spline_profile_gives_the_radial_direction() {
-    // A closed spline that starts and ends at (0, 10) mm.
     const POLES: &[[f64; 2]] = &[[0.0, 0.010], [0.004, 0.014], [-0.004, 0.014], [0.0, 0.010]];
     let result = decode(helix_document(
         &XY,
@@ -279,7 +273,6 @@ fn a_feature_without_a_profile_is_unread() {
     unread(&decode(helix_document(&XY, &[], &HelixSpec::default())));
 }
 
-/// The stored angle of the decoded helix taper.
 #[track_caller]
 fn angle_taper(result: &DecodeResult) -> f64 {
     let HelixShape::Helix {
@@ -738,7 +731,6 @@ fn helix_cutout_with_axis_length(
     let mut body = part_body_with_profile(function, 128, EXTENT_SET + 1);
     let end = body.len() - 128 - 4;
     body.resize(end + 640, 0);
-    // Write a SYSTEMTIME-shaped non-thin-wall word block at offset 624.
     body[end + 624..end + 628].copy_from_slice(&0_u32.to_le_bytes());
     body[end + 628..end + 632].copy_from_slice(&1_u32.to_le_bytes());
     body[end + 632..end + 636].copy_from_slice(&0x0006_07e6_u32.to_le_bytes());
@@ -841,7 +833,6 @@ fn helix_notes_name_object_and_truncated_thin_wall_slot_is_unread() {
     };
     let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
     let end = body.len() - 128 - 4;
-    // Truncate inside the 5-entry thin-wall list after writing its header.
     body.resize(end + 660, 0);
     body[end + 624..end + 628].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
     body[end + 628..end + 632].copy_from_slice(&5_u32.to_le_bytes());

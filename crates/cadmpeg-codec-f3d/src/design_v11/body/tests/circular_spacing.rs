@@ -8,10 +8,6 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// Angles in degrees of the instances that an angular `Span` run of `count`
-/// over `span` radians places on one side of the seed, without `skipped`:
-/// periodic over a full turn, the first and the last instance at the ends of
-/// any other span.
 fn span_angles(count: u32, span: f64, skipped: &[i32]) -> Vec<f64> {
     let full = (span - std::f64::consts::TAU).abs() <= 1e-9;
     let step = span / f64::from(if full { count } else { count - 1 });
@@ -21,7 +17,6 @@ fn span_angles(count: u32, span: f64, skipped: &[i32]) -> Vec<f64> {
         .collect()
 }
 
-/// The count, span, sides and skipped indices of a stated circular pattern.
 fn circular_run(
     stated: Stated,
 ) -> (
@@ -67,8 +62,6 @@ fn stated_with_one_seed(scope: DesignParameterScope) -> Stated {
         .stated()
 }
 
-/// `circular_suppressed.f3d`: six over a full turn with keys 4 and 6
-/// suppressed leaves instances at 0, 60, 120 and 240 degrees.
 #[test]
 fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_count() {
     let stated = stated_with_one_seed(circular_with(
@@ -88,8 +81,6 @@ fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_cou
     );
 }
 
-/// A one-sided full turn with no suppressed instance and no axis separator
-/// charges no assumption.
 #[test]
 fn a_full_turn_without_a_separator_or_a_suppressed_instance_charges_no_assumption() {
     let stated = stated_with_one_seed(circular_with(
@@ -135,7 +126,6 @@ fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumpt
     assert!(stated.lost("a suppressed instance"));
 }
 
-/// The z component of the stated axis direction and the flip steps of the axis.
 fn axis_sense(stated: &Stated) -> (Option<f64>, usize) {
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("expected a pattern")
@@ -150,9 +140,6 @@ fn axis_sense(stated: &Stated) -> (Option<f64>, usize) {
     )
 }
 
-/// Angles in degrees about the stored axis of the instances of a symmetric
-/// partial turn, from its first step against the stated axis on. `sense` is 1
-/// where the stated axis is the stored one, else -1.
 fn symmetric_angles(count: u32, span: f64, skipped: &[i32], sense: f64) -> Vec<f64> {
     let count = i32::try_from(count).unwrap();
     let last = count - 1;
@@ -164,9 +151,6 @@ fn symmetric_angles(count: u32, span: f64, skipped: &[i32], sense: f64) -> Vec<f
     angles
 }
 
-/// `circular_suppressed_symmetric.f3d`: five over a quarter turn with keys 2
-/// and 5 suppressed leaves instances at -45, 0 and 22.5 degrees. Four over a
-/// quarter turn lie from -60 to 30 degrees about the stored axis.
 #[test]
 fn a_symmetric_partial_turn_with_a_read_payload_places_its_instances() {
     for (count, keys, sense, expected) in [
@@ -205,8 +189,6 @@ fn a_symmetric_partial_turn_with_a_read_payload_places_its_instances() {
     }
 }
 
-/// `circular_negative_angle.f3d`: a negative total angle turns against the
-/// stored axis, so a positive span turns about the reversed axis.
 #[test]
 fn a_negative_total_angle_turns_about_the_reversed_axis() {
     let quarter = std::f64::consts::FRAC_PI_2;
@@ -231,7 +213,6 @@ fn a_negative_total_angle_turns_about_the_reversed_axis() {
     }
 }
 
-/// An axis that a historical identity selects is reversed by a flip step.
 #[test]
 fn a_negative_total_angle_flips_a_selected_axis() {
     use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisWrapper};
@@ -301,8 +282,6 @@ fn a_one_sided_partial_turn_with_a_read_payload_ends_at_its_total_angle() {
     ));
 }
 
-/// A circular pattern whose stored axis an entity of `kind` supplies, in an axis
-/// record of `length` bytes.
 fn about_axis(
     kind: u32,
     length: u32,
@@ -396,8 +375,6 @@ fn the_sense_of_travel_about_a_historical_axis_is_assumed() {
     }
 }
 
-/// An angle above a full turn is neither the full turn nor the partial turn
-/// whose spacing the payload states.
 #[test]
 fn an_angle_above_a_full_turn_keeps_the_equal_spacing_assumption() {
     for degrees in [450.0, -450.0] {
@@ -412,7 +389,6 @@ fn an_angle_above_a_full_turn_keeps_the_equal_spacing_assumption() {
     }
 }
 
-/// The assumption is charged where the reversed sense places other instances.
 #[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
     for (count, degrees, payload, charged) in [

@@ -8,12 +8,9 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The class index of `moContextChainComponent_c` in the test's class map.
 const CONTEXT: u32 = 0x100;
-/// The class index of `moFromEndSpec_c` in the test's class map.
 const FROM_END: u32 = 0x381;
 
-/// Runs `check` on a reader over `bytes` whose class map holds the two classes.
 fn with_classes(bytes: &[u8], check: impl FnOnce(&Reader<'_>)) {
     let known = HashMap::from([
         (CONTEXT, Arc::<str>::from("moContextChainComponent_c")),
@@ -22,7 +19,6 @@ fn with_classes(bytes: &[u8], check: impl FnOnce(&Reader<'_>)) {
     read_with_classes(bytes, known, 0, None, |reader| check(reader));
 }
 
-/// The tag of class `index`.
 fn tag(index: u32) -> [u8; 2] {
     u16::try_from(0x8000 | index).expect("tag").to_le_bytes()
 }
@@ -47,8 +43,6 @@ fn an_axis_context_lead_is_u16_zero_and_zero_or_one_before_a_context_component()
 
 #[test]
 fn a_zero_byte_before_an_object_tag_is_no_context_component() {
-    // `00 81` reads as the context component's tag, and `81 83` is the from-end
-    // specification's.
     let mut bytes = vec![0];
     bytes.extend(tag(FROM_END));
     bytes.extend([0; 8]);

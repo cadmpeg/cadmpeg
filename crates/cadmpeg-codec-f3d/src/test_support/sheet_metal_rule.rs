@@ -6,7 +6,6 @@ use super::{indexed_header, lp_ascii, lp_utf16};
 pub(crate) const RULE_GUID: &str = "B42ED662-8999-4C1B-A744-759D1D446D55";
 pub(crate) const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";
 
-/// A rule record, and the bend-allowance record that follows a version-1 rule.
 #[derive(Clone, Copy)]
 pub(crate) struct Rule {
     pub(crate) version: u32,
@@ -15,17 +14,10 @@ pub(crate) struct Rule {
     pub(crate) bend_radius: f64,
     pub(crate) thickness: f64,
     pub(crate) k_factor: f64,
-    /// The value of the gap entry, whose expression is not `Thickness`.
     pub(crate) gap: f64,
-    /// The first entry, when its value is not the thickness.
     pub(crate) three_bend_radius: Option<f64>,
     pub(crate) relief_width: f64,
-    /// The four u32 words in stored order: the shape of the three-bend relief,
-    /// the shape of the bend relief, and the placement and the shape of the
-    /// two-bend relief.
     pub(crate) relief_words: [u32; 4],
-    /// The display name, which closes a version-1 rule together with the empty
-    /// run of the settings records that name the rule.
     pub(crate) name: Option<&'static str>,
 }
 
@@ -46,8 +38,6 @@ impl Rule {
         }
     }
 
-    /// Write the rule record and, after it, the allowance record of a
-    /// version-1 rule, which has no paired header.
     pub(crate) fn write(self, bytes: &mut Vec<u8>) {
         indexed_header(bytes, *b"000", self.index);
         bytes.extend(self.body());
@@ -58,7 +48,6 @@ impl Rule {
         }
     }
 
-    /// The bytes of the rule record between its headers.
     pub(crate) fn body(self) -> Vec<u8> {
         let mut bytes = vec![0; 10];
         let [three_bend_shape, shape, two_bend_placement, two_bend_shape] = self.relief_words;
@@ -119,7 +108,6 @@ impl Rule {
         bytes
     }
 
-    /// The bytes of the allowance record after its header.
     pub(crate) fn allowance_body(self) -> Vec<u8> {
         let mut bytes = vec![0; 10];
         bytes.extend(self.k_factor.to_le_bytes());

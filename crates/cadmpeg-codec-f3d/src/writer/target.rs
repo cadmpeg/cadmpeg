@@ -18,28 +18,8 @@ use crate::ids;
 use crate::loss::F3dLossCode;
 use crate::writer::KeptArchive;
 
-/// The name of the format in the reasons of a report.
 const LABEL: &str = "F3D";
 
-/// Plan the export the resolved request names.
-///
-/// `Explicit(id)` refuses an id outside the synthesis catalog, and is
-/// otherwise the replay law's compare: preserving the retained archive is
-/// eligible exactly when `id` is the source's dialect.
-///
-/// `Inherit` asks for preservation instead: a valid retained baseline
-/// replays or patches whatever dialect the source is, the F3Z
-/// multi-document row and the recovery row included, which the generator
-/// could never synthesize. Where the baseline is not usable, or the patch
-/// cannot carry an edit, the document is synthesized; an off-catalog source
-/// is then written as the catalog default, and the sealed encoder charges
-/// the displacement.
-///
-/// The catalog default supplies the target only when there is nothing to
-/// inherit: the document has no source, or a source of another format.
-///
-/// The sealed encoder stamps the target identity and maps
-/// [`Consumption`] onto the report; this body states only what was done.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -175,9 +155,6 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
     body
 }
 
-/// `ir` with the native arenas that its decode left in the source archive
-/// `source`, the bulletin boards, entity changes and records of the ASM
-/// history included; `None` where `ir` holds them or `source` does not read.
 pub(crate) fn with_source_native<'c: 'a, 'a>(
     ctx: &DecodeContext<'c>,
     token: NativeToken,

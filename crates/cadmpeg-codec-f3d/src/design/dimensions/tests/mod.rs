@@ -20,7 +20,6 @@ mod sketch_relation_bounds;
 
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
-/// `parameter` with its evaluated value as the measured one.
 fn driving<'a>(
     parameter: &'a crate::records::parameters::DesignParameter,
     id: &'a cadmpeg_ir::design::ids::ParameterId,
@@ -58,8 +57,6 @@ fn project_spatial_dimension_constraints(
     )
 }
 
-/// A presentation frame over two geometry records, with no presentation bytes
-/// and no owner.
 fn presentation_frame(
     id: String,
     operands: [u32; 2],
@@ -95,8 +92,6 @@ fn presentation_frame(
     }
 }
 
-/// Parameter record 20 of stream `f3d:A`: a millimetre dimension that record 21
-/// owns.
 fn millimetre_parameter(
     source_ordinal: u32,
     source_kind: &str,
@@ -172,7 +167,6 @@ fn planar_dimension_output_keeps_unplaced_constraints() {
     assert_eq!(output, [constraint]);
 }
 
-/// An entity of the generated test sketch.
 pub(super) fn sketch_entity(
     id: &str,
     geometry: crate::design::sketches::SketchGeometry,
@@ -184,7 +178,6 @@ pub(super) fn sketch_entity(
     )
 }
 
-/// An ellipse of radii 4 and 2 with its major axis along u.
 pub(super) fn ellipse(
     id: &str,
     center: cadmpeg_ir::math::Point2,

@@ -10,7 +10,6 @@ use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Stor
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::{CadIr, DecodeSidecar, SourceFidelity};
 
-/// A root definition that places a part stored in a file of its own.
 pub(crate) fn two_file_assembly() -> CadIr {
     let id =
         |key: &str| ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap();
@@ -36,8 +35,6 @@ pub(crate) fn two_file_assembly() -> CadIr {
     ir
 }
 
-/// The text of a unit cube document whose first point does not read, then the
-/// id of that point and the id of the next one.
 pub(crate) fn cube_with_unreadable_point() -> (String, String, String) {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let given_up = ir.geometry.points[0].id.as_str().to_owned();
@@ -47,7 +44,6 @@ pub(crate) fn cube_with_unreadable_point() -> (String, String, String) {
     (value.to_string(), given_up, kept)
 }
 
-/// The fidelity of a source with one annotation for each of `noted`.
 pub(crate) fn source_fidelity(noted: &[&str]) -> SourceFidelity {
     let stream =
         cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test:source"));
@@ -65,8 +61,6 @@ pub(crate) fn source_fidelity(noted: &[&str]) -> SourceFidelity {
     fidelity
 }
 
-/// Writes the decode sidecar of the CADIR `text` at `path`, with an empty
-/// design report and `fidelity`.
 pub(crate) fn write_sidecar(path: &Path, text: &str, fidelity: SourceFidelity) {
     let report: DecodeReport = json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "test"},

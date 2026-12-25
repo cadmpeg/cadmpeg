@@ -124,11 +124,6 @@ fn sweep_payload(has_path: bool) -> Vec<u8> {
     payload
 }
 
-/// Asserts that the part keeps the selections of the feature `name` with the
-/// configuration whose lane stores them, whichever configuration is active.
-/// The lane of `Default` stores the selections of `payload(true)`, and the
-/// lane of `Alternate` stores none. `assert_state` checks one definition
-/// against whether it has the selections.
 #[track_caller]
 fn assert_selections_stay_with_their_configuration(
     keywords: &[u8],
@@ -196,8 +191,6 @@ fn assert_selections_stay_with_their_configuration(
 
 #[test]
 fn native_feature_records_keep_topology_selection_names() {
-    // Two bodies so the combine has disjoint operands: a body cannot be both
-    // the target and the tool of its own boolean.
     let body_bytes_nodes =
         triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)]);
     let body_bytes = body_bytes_nodes.stream_body();

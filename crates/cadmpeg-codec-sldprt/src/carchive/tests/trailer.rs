@@ -6,7 +6,6 @@ use super::super::Status;
 use super::{stream, walk_with};
 use cadmpeg_core::decode::DecodePolicy;
 
-/// The eight bytes that end a stream: i32 `-1` and u32 `0`.
 const STREAM_TRAILER: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 
 #[test]

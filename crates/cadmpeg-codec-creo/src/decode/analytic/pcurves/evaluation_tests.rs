@@ -10,8 +10,6 @@ use cadmpeg_ir::math::Point3;
 const ENDPOINTS: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 0.0]];
 const POINTS: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
 
-/// Highest degree whose basis is evaluated in inline storage is 15; this
-/// degree evaluates its basis in heap storage.
 const DEGREE: u32 = 16;
 
 fn plane() -> SurfaceGeometry {
@@ -114,8 +112,6 @@ fn native_pcurve_selection_picks_the_unique_candidate() {
     );
 }
 
-/// The range of a radius-2 circle that two plane charts sample at `chart_points`,
-/// between the carrier points at angle 0 and angle pi.
 fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};

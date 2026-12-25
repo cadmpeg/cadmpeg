@@ -98,7 +98,6 @@ fn history_link_records_sketch_dependency() {
     );
 }
 
-/// Feature 7's side table and the plane rows of its materialized surfaces.
 fn rowless_profile_fixture() -> (
     crate::feature::entity::FeatureEntityTable,
     [crate::surface::SurfaceRow; 3],
@@ -386,7 +385,6 @@ fn retained_table_circle_binds_the_one_source_the_section_holds() {
         retained_table_circle_source(7, &section, tables, &rows),
         Some(11)
     );
-    // The strict two-cap and rowless forms do not admit this table.
     assert!(!circular_profile_admitted(tables, &rows));
 }
 
@@ -399,22 +397,18 @@ fn retained_table_circle_refuses_an_unproven_source() {
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
     };
-    // A second source the section holds competes for the cylinder.
     assert_eq!(
         retained_table_circle_source(7, &ids(&[3, 11]), tables, &rows),
         None
     );
-    // The source the section holds is the only one named.
     assert_eq!(
         retained_table_circle_source(7, &ids(&[3]), tables, &rows),
         Some(3)
     );
-    // No source is in the section.
     assert_eq!(
         retained_table_circle_source(7, &ids(&[0]), tables, &rows),
         None
     );
-    // A second source-less entry leaves the cylinder unselected.
     let mut competing = table.clone();
     competing.entries[2] = competing.entries[5].clone();
     competing.entries[2].entity_id = 41;
@@ -422,7 +416,6 @@ fn retained_table_circle_refuses_an_unproven_source() {
         retained_table_circle_source(7, &ids(&[11]), std::slice::from_ref(&competing), &rows),
         None
     );
-    // A materialized retired source is not a retained state.
     let materialized = table.clone().with_surface_ids([29, 30, 32, 41]);
     assert_eq!(
         retained_table_circle_source(7, &ids(&[11]), std::slice::from_ref(&materialized), &rows),

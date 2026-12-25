@@ -28,8 +28,6 @@ fn id(name: &str) -> CurveId {
     CurveId::mint(format!("test:model:curve#{name}")).unwrap()
 }
 
-/// Attach a subset of `source` as curve `name`, with its local cache when
-/// `cached`.
 fn add_subset(
     ir: &mut CadIr,
     name: &str,
@@ -74,8 +72,6 @@ fn add_subset(
         .unwrap();
 }
 
-/// The unit cube whose first edge runs on `outer`, a subset of `inner`, a
-/// subset of a line, over the outer local range `[0, 1]`.
 fn nested(inner_sense: bool, outer_sense: bool, inner_cached: bool) -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.geometry.curves.push(Curve {
@@ -106,7 +102,6 @@ fn nested(inner_sense: bool, outer_sense: bool, inner_cached: bool) -> CadIr {
     ir
 }
 
-/// `ir` lowered under `lower`, where every selected subset is restated.
 fn lowered(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Cow<'_, CadIr> {
     let lowering = super::lower_subset_curves(ir, lower);
     assert!(lowering.unlowered.is_empty(), "{:?}", lowering.unlowered);
@@ -147,9 +142,6 @@ fn assert_close(actual: Point3, expected: Point3) {
     );
 }
 
-/// The lowered first edge reaches the original edge end points on the lowered
-/// cache, swaps its vertices and flips its coedges exactly when `forward` is
-/// false.
 fn assert_lowered_edge(ir: &CadIr, lowered: &CadIr, forward: bool) {
     let start = model_point(ir, &id("outer"), 0.0);
     let end = model_point(ir, &id("outer"), 1.0);

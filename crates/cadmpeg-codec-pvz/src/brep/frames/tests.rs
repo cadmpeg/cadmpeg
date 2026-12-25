@@ -12,11 +12,9 @@ use crate::brep::model::{
     BsplineCurve, BsplineSurface, Conic, CurveGeometry, SurfaceGeometry, Torus,
 };
 
-/// Agreement between a native point and its neutral image, in millimetres.
 const EPS_IMAGE_MM: f64 = 1.0e-9;
 
 const SAMPLES: [[f64; 2]; 4] = [[0.0, 0.0], [0.3, 0.7], [2.0, -0.4], [-1.1, 1.3]];
-/// Samples inside the v domain of a B-spline that is periodic in u only.
 const SPLINE_SAMPLES: [[f64; 2]; 3] = [[0.3, 0.7], [2.25, 0.5], [-0.75, 0.2]];
 
 fn with_context(check: impl FnOnce(&DecodeContext<'_>)) {
@@ -27,8 +25,6 @@ fn with_context(check: impl FnOnce(&DecodeContext<'_>)) {
     );
 }
 
-/// The neutral chart of `native` evaluates at `M·(u, v)` to the native
-/// point at `(u, v)`.
 fn assert_chart_matches(native: &SurfaceGeometry) {
     let (chart, samples) = match native {
         SurfaceGeometry::Bspline(surface) => (bspline_chart(surface).unwrap(), &SPLINE_SAMPLES[..]),
@@ -167,7 +163,6 @@ fn frames_that_break_their_conditions_are_refused() {
     assert!(analytic_chart(&flat_torus).is_err());
 }
 
-/// The neutral curve evaluates at the mapped parameter to the native point.
 fn assert_curve_matches(native: &CurveGeometry<3>) {
     let chart = edge_curve(native).unwrap();
     let geometry = IrCurve::Solved(chart.geometry.clone());

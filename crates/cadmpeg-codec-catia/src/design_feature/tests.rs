@@ -31,7 +31,6 @@ use crate::CatiaCodec;
 
 mod reference_planes;
 
-/// The features of `native`, whose records have no source bytes.
 fn transfer_native(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
@@ -40,7 +39,6 @@ fn transfer_native(
     transfer_design_features(ctx, native, &named, &ModelingGraphScope::Unscoped)
 }
 
-/// The record of a feature the design object `object` is.
 fn feature(object: &str, ordinal: u64) -> Record {
     Record {
         id: FeatureId::from(
@@ -323,7 +321,6 @@ fn assigns_only_prior_payload_feature_dependencies_in_relation_order() {
     }
 }
 
-/// An entity record of `graph` whose compact definition names `class`.
 fn compact_entity(
     object: &mut CatiaObjectRecord,
     class: &str,
@@ -356,8 +353,6 @@ fn compact_entity(
     }
 }
 
-/// One record whose compact definition names the entries at `class` and
-/// `second`.
 fn one_sketch(class: u8, second: u8) -> CatiaNative {
     CatiaNative::decode(&stream_with_catalog(
         &[(2, vec![0x00, 0x08, class, second], vec![0xfe])],
@@ -373,7 +368,6 @@ fn one_sketch(class: u8, second: u8) -> CatiaNative {
     ))
 }
 
-/// A record is a sketch where its definition names `PRTSketch` and `Sketch`.
 #[test]
 fn a_sketch_is_a_record_whose_definition_names_it() {
     let transfer = |class: u8, second: u8| {

@@ -31,9 +31,6 @@ use crate::classification::{classify, FeatureClass};
 use crate::records;
 
 impl<'a> Reader<'a> {
-    /// The picks of `edges`: each by the names of the two faces beside it and
-    /// the two at its ends, else by its path in the result that holds it.
-    /// `text` is the record's own text of them.
     pub(super) fn edges<'e, O: MemberOrder>(
         &mut self,
         edges: impl IntoIterator<Item = &'e Stored<'e>>,
@@ -49,9 +46,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The picks of the [`distinct_edges`] of `edges`, each by the lists of its
-    /// two bounding faces and of any faces at its ends; `None` where an edge
-    /// lacks a list.
     pub(super) fn bounded_edges<O: MemberOrder>(
         &self,
         edges: &[Stored<'_>],
@@ -74,7 +68,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The pick of `edge` by the names of its faces.
     pub(super) fn bounded(&self, edge: &Stored<'_>) -> Option<Picked> {
         let name = bounded_edge(edge.hops, |list| self.name(list))?;
         let mut picked = Picked::new(PickTarget::Entity(name));
@@ -82,15 +75,12 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
-    /// The pick of the face of `list` by its name.
     pub(super) fn named_face(&self, list: &[u32]) -> Option<Picked> {
         let mut picked = Picked::new(PickTarget::Entity(self.name(list)?));
         picked.native = Some(native(list));
         Some(picked)
     }
 
-    /// The one record of the feature with the number `source`, and that feature,
-    /// where it precedes this one.
     pub(super) fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
         let context = self.context;
         let record = context.read.record_of_source(source)?;
@@ -100,8 +90,6 @@ impl<'a> Reader<'a> {
             .then_some((record, feature))
     }
 
-    /// The pick of `entity`, a datum that precedes the feature or an entity
-    /// whose faces have names.
     pub(super) fn entity(&self, entity: &WalkedEntity) -> Option<Picked> {
         let (name, native_lists) = match entity {
             WalkedEntity::Datum(source) => {
@@ -118,7 +106,6 @@ impl<'a> Reader<'a> {
                 });
             }
             WalkedEntity::Face(list) => return self.named_face(list),
-            // The slot of the point is not joined; `sketch_point` finds it by its position.
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {
                 let (record, _) = self.preceding(*source)?;
@@ -158,8 +145,6 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
-    /// The name of the edge between the faces of the first two of `hops`. The rest name its ends:
-    /// a face there is stated where it has a name, and an edge is not.
     fn between_faces(&self, hops: &[WalkedFaceHop]) -> Option<TopoName> {
         let (sides, ends) = hops.split_at_checked(2)?;
         let sides = sides.iter().map(|hop| self.identity_name(hop));
@@ -220,14 +205,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The selection of the bodies that the object of the record names.
     pub(super) fn walked_bodies<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let bodies = self.context.read.walked_bodies(self.record)?;
         self.body_picks(&bodies)
     }
 
-    /// The target and the tools of a combine: its object names the target
-    /// first, then each tool. No tools where it names none.
     pub(super) fn walked_combine<A: MemberOrder, B: MemberOrder>(
         &mut self,
     ) -> Option<(Selection<A>, Option<Selection<B>>)> {
@@ -253,7 +235,6 @@ impl<'a> Reader<'a> {
         Some(self.selection(picks))
     }
 
-    /// The pick of the vertex that `entity` names at `point_m`, in metres.
     pub(super) fn vertex_entity(
         &self,
         entity: &WalkedEntity,
@@ -267,8 +248,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The sketch of the feature with the number `source`, which precedes this
-    /// one, with its stored frame.
     fn placed_sketch(&self, source: u32) -> Option<PlacedSketch<'a>> {
         let context = self.context;
         let (_, feature) = self.preceding(source)?;
@@ -283,8 +262,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The pick of the one line of its sketch that has the ends of the line
-    /// that the reference `line` holds.
     pub(super) fn sketch_line(&self, line: &WalkedLine) -> Option<Picked> {
         let placed = self.placed_sketch(line.sketch)?;
         let [length, x, y, z, along @ ..] = line.held;
@@ -306,8 +283,6 @@ impl<'a> Reader<'a> {
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
     }
 
-    /// The pick of the one point of the sketch whose feature has the number
-    /// `source` that lies at `point_m` in the model, in metres.
     fn sketch_point(&self, source: u32, point_m: [f64; 3]) -> Option<Picked> {
         let context = self.context;
         let placed = self.placed_sketch(source)?;
@@ -324,8 +299,6 @@ impl<'a> Reader<'a> {
         Some(Picked::new(PickTarget::SketchEntity(point.id.clone())))
     }
 
-    /// The picks of `faces`: each by its name, else by its path in the result
-    /// that holds it.
     pub(super) fn faces<'f, O: MemberOrder>(
         &mut self,
         faces: impl IntoIterator<Item = &'f Stored<'f>>,
@@ -340,8 +313,6 @@ impl<'a> Reader<'a> {
         Some(self.selection(picks))
     }
 
-    /// The pick of the vertex where the faces of the lists `faces` meet: by
-    /// their names, else by their lists alone.
     pub(super) fn meeting<O: MemberOrder>(&mut self, faces: &[Vec<u32>]) -> Option<Selection<O>> {
         let names = faces.iter().map(|list| self.name(list));
         let target = names
@@ -355,7 +326,6 @@ impl<'a> Reader<'a> {
         Some(self.selection(picks))
     }
 
-    /// The selection of `picks`.
     pub(super) fn selection<O: MemberOrder>(&mut self, picks: Picks<O>) -> Selection<O> {
         self.native_picks(&picks);
         Selection {
@@ -365,14 +335,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The pick of the face of `list` in another document of the assembly that the part is edited
-    /// in. The document is not read, so the pick keeps the stored identity of the face there.
     pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
         self.in_context(native(list), foreign)
     }
 
-    /// The pick of the vertex `vertex` in another document, by the class of the reference and the
-    /// lists of the entity that it names.
     pub(super) fn foreign_vertex(&mut self, vertex: &ForeignVertex) -> Option<Picked> {
         let lists = vertex.lists.iter().map(|list| {
             let words = list.iter().map(u32::to_string);
@@ -386,7 +352,6 @@ impl<'a> Reader<'a> {
         self.in_context(name, &vertex.place)
     }
 
-    /// The pick of `name` in the document at `foreign`.
     fn in_context(&mut self, name: NativeName, foreign: &ForeignEntity) -> Option<Picked> {
         let target = foreign.target.as_deref()?;
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
@@ -431,8 +396,6 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
-    /// State that the decoder does not resolve a pick of `picks` in this part, where one is
-    /// native.
     pub(super) fn native_picks<O: MemberOrder>(&mut self, picks: &Picks<O>) {
         let Picks::Named(picks) = picks else {
             return;
@@ -448,8 +411,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The faces the record stores, all of them in one operand, else `operand`
-    /// unread.
     pub(super) fn stored_faces<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         let stored = self.context.read.faces(self.record);
         (!stored.is_empty())
@@ -458,7 +419,6 @@ impl<'a> Reader<'a> {
             .unwrap_or_else(|| self.unread_picks(operand))
     }
 
-    /// The one pick of `target`.
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
         Selection {
             at: Anchor::Input,
@@ -467,8 +427,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The sketch of the history record `record`, where it precedes the
-    /// feature.
     pub(super) fn sketch_of(&self, record: &str) -> Option<SketchId> {
         let context = self.context;
         let feature = context.features.get(record)?;
@@ -483,7 +441,6 @@ impl<'a> Reader<'a> {
         Some(sketch.clone())
     }
 
-    /// The record of this swept feature's profile, where one is known.
     pub(super) fn profile_record(&self) -> Option<&str> {
         use crate::design_read::nodes::Profile;
         match self.context.stated_profiles.get(&self.record.id) {
@@ -496,7 +453,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The profile sketch stated by its node or its history record.
     pub(super) fn profile_sketch(&self) -> Option<SketchId> {
         use crate::design_read::nodes::Profile;
         match self.context.stated_profiles.get(&self.record.id) {
@@ -525,14 +481,11 @@ impl<'a> Reader<'a> {
         Some(self.selection(picks))
     }
 
-    /// The pick of [`Self::sketch_of`].
     pub(super) fn sketch<O: MemberOrder>(&self, record: &str) -> Option<Selection<O>> {
         let sketch = self.sketch_of(record)?;
         Some(Self::picked(PickTarget::Sketch(sketch)))
     }
 
-    /// A construction of one reference that the decoder does not read, noted
-    /// as the operand `operand`.
     pub(super) fn unread_construction<K: ConstructionKind>(
         &mut self,
         operand: &'static str,
@@ -540,8 +493,6 @@ impl<'a> Reader<'a> {
         through(None, self.unread_picks(operand))
     }
 
-    /// A selection that the record holds and the decoder does not read, noted
-    /// as the operand `operand`.
     pub(super) fn unread_picks<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread(operand);
         Selection {
@@ -551,7 +502,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The name of the face of `list`, where an earlier feature made it.
     fn name(&self, list: &[u32]) -> Option<TopoName> {
         let context = self.context;
         context
@@ -568,7 +518,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The pick whose native name is the text `name` in the result of `within`.
 pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
     let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
@@ -578,8 +527,6 @@ pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
     Some(picked)
 }
 
-/// The words of the identity `hop` after its feature, or after the hop that it
-/// wraps.
 fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
     match &hop.wraps {
         Some((_, words)) => words.clone(),
@@ -589,8 +536,6 @@ fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
     }
 }
 
-/// The classes and the words of the identity `hop`, from the outermost hop to
-/// the innermost: the native text of its pick.
 fn identity_text(hop: &WalkedFaceHop) -> String {
     let mut parts = vec!["sldprt:identity".to_owned()];
     let mut next = Some(hop);
@@ -604,7 +549,6 @@ fn identity_text(hop: &WalkedFaceHop) -> String {
     parts.join(":")
 }
 
-/// The construction through `reference`, whose role is `role`.
 fn through<K: ConstructionKind>(
     role: Option<InputRole>,
     reference: OrderedSelection,
@@ -618,17 +562,11 @@ fn through<K: ConstructionKind>(
     Construction::new(vec![input], None)
 }
 
-/// Metres to the millimetres of the model.
 const NATIVE_TO_IR: f64 = 1000.0;
-/// How far a sketch point can lie from the stored position of a reference to
-/// it, in millimetres.
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 
-/// The fewest faces that fix a vertex.
 const VERTEX_FACES: usize = 3;
 
-/// The construction of an axis through `reference`: the axis of a surface of
-/// revolution where it is a face, else its line.
 pub(super) fn axis_through(
     reference: OrderedSelection,
     face: bool,
@@ -644,12 +582,10 @@ pub(super) fn axis_through(
     through(Some(role), reference)
 }
 
-/// The construction that coincides with `reference`.
 pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
     Construction::new(vec![ConstructionInput::coincident(reference)], None)
 }
 
-/// The direction parallel to `reference`: the normal of a face.
 pub(super) fn along(
     reference: OrderedSelection,
 ) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
@@ -660,12 +596,10 @@ pub(super) fn along(
     through(Some(role), reference)
 }
 
-/// The construction from `reference`, whose role the record does not state.
 pub(super) fn construction<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
     through(None, reference)
 }
 
-/// The distinct picks of `picks`, in order.
 pub(super) fn named<O: MemberOrder>(
     picks: impl Iterator<Item = Option<Picked>>,
 ) -> Option<Picks<O>> {
@@ -679,8 +613,6 @@ pub(super) fn named<O: MemberOrder>(
     Some(Picks::Named(Members::new(distinct).ok()?))
 }
 
-/// `edges` without those whose two bounding faces an earlier one names: a
-/// record repeats the first edge of its roster after the roster.
 fn distinct_edges<'e, 's>(edges: &'e [Stored<'s>]) -> Vec<&'e Stored<'s>> {
     let mut seen = BTreeSet::new();
     edges
@@ -717,7 +649,6 @@ fn bounded_edge(
     })
 }
 
-/// A sketch with its stored frame, in millimetres.
 struct PlacedSketch<'a> {
     sketch: &'a SketchId,
     origin: Point3,
@@ -726,8 +657,6 @@ struct PlacedSketch<'a> {
 }
 
 impl PlacedSketch<'_> {
-    /// The sketch coordinates of the model point `point_m`, in metres, where
-    /// it lies on the plane of the sketch.
     fn at(&self, point_m: [f64; 3]) -> Option<[f64; 2]> {
         let [x, y, z] = point_m.map(|value| value * NATIVE_TO_IR);
         let from = Point3::new(x, y, z).vector_from(self.origin);
@@ -740,8 +669,6 @@ impl PlacedSketch<'_> {
     }
 }
 
-/// Whether the ends `held` of a line, in sketch coordinates, are the ends
-/// `stated`, in either order.
 fn same_ends(held: [[f64; 2]; 2], stated: [Point2; 2]) -> bool {
     let near = |one: [f64; 2], other: Point2| {
         (one[0] - other.u).hypot(one[1] - other.v) <= EPS_SKETCH_POINT

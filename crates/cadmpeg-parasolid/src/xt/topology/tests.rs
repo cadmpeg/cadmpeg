@@ -18,11 +18,6 @@ use crate::test_support::fixed_record::{self, put_f64, put_ref, put_vec3, record
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::record::FixedLayout;
 
-/// The fixed-record boundaries the graph fixtures were built against.
-///
-/// The test layout reproduces the fixture record lengths, the compact payload
-/// shifts, and the two schema boundaries the fixtures use. The graph algorithm
-/// under test reads them only through [`FixedLayout`].
 struct FixtureLayout;
 
 impl FixedLayout for FixtureLayout {
@@ -169,7 +164,6 @@ fn topology_rejects_shell_with_broken_face_ownership_chain() {
     );
 }
 
-/// The offset of the one record of `tag` with identity `xmt`.
 fn record_at(stream: &[u8], tag: u8, xmt: u8) -> usize {
     stream
         .windows(4)
@@ -190,7 +184,6 @@ fn a_shell_defines_a_body_shape_whatever_its_attribute_field_holds() {
         assert_eq!(graph.shell_owner_body(shells[0]), Some(2));
         assert_eq!(graph.shell_refusal(), None);
 
-        // A null BODY reference leaves the BODY that the REGION names.
         put_ref(&mut stream, shell + 10, 1);
         let region = record_at(&stream, 19, 12);
         put_ref(&mut stream, region + 10, 2);
@@ -841,8 +834,6 @@ fn ownership_admission_matches_pairwise_overlap() {
         end: pos + len,
         shift: 0,
     };
-    // Typed spans in key order, with one long span that reaches past later
-    // starts, so the admission cannot rely on sorted or disjoint input.
     let mut selected = Vec::new();
     for index in 0..1024_usize {
         let xmt = u32::try_from(1024 - index).unwrap() + 1;
@@ -870,7 +861,6 @@ fn ownership_admission_matches_pairwise_overlap() {
     assert_eq!(admitted, pairwise);
 }
 
-/// A body-shape SHELL whose first FACE is `face`; `last_face` 1 is null.
 fn shell_record(xmt: u16, face: u16, last_face: u16) -> Vec<u8> {
     let mut shell = record(13, 24);
     put_ref(&mut shell, 2, xmt);
@@ -888,8 +878,6 @@ fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
     face
 }
 
-// Fixture identities stay in 0x0100..=0x09ff: no high byte is a record tag,
-// so no reference field frames a second record.
 #[test]
 fn cyclic_shell_face_chains_are_rejected_in_one_lap() {
     const SHELLS: u16 = 1024;
@@ -1135,7 +1123,6 @@ fn an_unestablished_base_keeps_the_fixed_scan_and_reports_the_base() {
     assert_eq!(scanned.unestablished_base(), None);
 }
 
-/// The first FIN record start in the partition fixture.
 fn fixture_fin(stream: &[u8]) -> usize {
     stream
         .windows(2)
@@ -1203,8 +1190,8 @@ fn a_null_edge_fin_that_breaks_the_isolated_shape_is_refused() {
 fn a_closed_laminar_edge_takes_its_looped_fin_as_the_closed_witness() {
     let mut stream = topology_partition_stream();
     let fin = fixture_fin(&stream);
-    put_ref(&mut stream, fin + 12, 1); // null vertex
-    put_ref(&mut stream, fin + 14, 20); // partner
+    put_ref(&mut stream, fin + 12, 1);
+    put_ref(&mut stream, fin + 14, 20);
     let edge = stream
         .windows(4)
         .position(|window| window == [0, 16, 0, 8])
@@ -1248,9 +1235,6 @@ fn attribute_reference_with_a_high_byte_of_one_does_not_hide_the_real_edge() {
     assert_eq!(edge.pos(), 0);
 }
 
-/// A subtype `E` record has the fields of a subtype `R` record, and its edge
-/// support is a subtype `R` record with zero offsets: the zero-radius canal of
-/// the edge. Both are blend records.
 #[test]
 fn cliff_edge_blend_and_its_zero_radius_edge_support_are_blend_records() {
     let mut stream = blend_surface_topology_partition_stream();
@@ -1316,8 +1300,6 @@ fn parse_profile(stream: &[u8]) -> Graph {
 
 #[test]
 fn fin_followed_by_an_attribute_record_survives_overlapping_tag_matches() {
-    // The FIN's reference bytes also read as other record tags, so only the
-    // attribute record at its end identifies the FIN as the owner of those bytes.
     let stream = [
         0x00, 0x11, 0x00, 0x1e, 0x00, 0x01, 0x00, 0x6d, 0x00, 0x1d, 0x00, 0x24, 0x00, 0x0b, 0x00,
         0x1f, 0x00, 0x18, 0x00, 0x01, 0x00, 0x23, 0x2d, 0x00, 0x51, 0x00, 0x00, 0x00, 0x01, 0x00,
@@ -1454,11 +1436,8 @@ mod child_lists {
 
     type Links = (BTreeMap<u32, BodyLinks>, BTreeMap<u32, RegionLinks>);
 
-    /// A named change that breaks one link of [`chain`].
     type Break = (&'static str, fn(&mut Links));
 
-    /// A parent BODY 2 whose `child` list is 12, 447, 446, each the owner of
-    /// one REGION of BODY 2 with that region's SHELL.
     fn chain() -> Links {
         let body = |owner, child, next, previous, region, shell| BodyLinks {
             owner: Some(owner),
@@ -1482,7 +1461,6 @@ mod child_lists {
         (bodies, regions)
     }
 
-    /// Every BODY and REGION node of [`chain`].
     fn all_selected() -> BTreeSet<u32> {
         BTreeSet::from([2, 12, 447, 446, 9, 24, 445])
     }
@@ -1589,9 +1567,6 @@ mod child_lists {
     }
 }
 
-/// A triangle loop of FINs 30, 31, and 32 on edges 40, 41, and 42. Every FIN
-/// states a forward and a backward link; `forward_of_30` is FIN 30's forward
-/// link.
 fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
     let mut stream = topology_partition_stream();
     let loop_ = stream
@@ -1606,28 +1581,25 @@ fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
     ] {
         let mut fin = record(17, 23);
         put_ref(&mut fin, 2, fin_xmt);
-        put_ref(&mut fin, 6, 5); // loop
+        put_ref(&mut fin, 6, 5);
         put_ref(&mut fin, 8, forward);
         put_ref(&mut fin, 10, backward);
-        put_ref(&mut fin, 12, 10); // vertex
-        put_ref(&mut fin, 14, 1); // no partner fin
+        put_ref(&mut fin, 12, 10);
+        put_ref(&mut fin, 14, 1);
         put_ref(&mut fin, 16, edge);
-        put_ref(&mut fin, 18, 1); // no fin curve
+        put_ref(&mut fin, 18, 1);
         fin[22] = b'+';
         stream.extend_from_slice(&fin);
         let mut edge_record = record(16, 32);
         put_ref(&mut edge_record, 2, edge);
         put_f64(&mut edge_record, 10, 0.000_3);
         put_ref(&mut edge_record, 18, fin_xmt);
-        put_ref(&mut edge_record, 24, 9); // curve
+        put_ref(&mut edge_record, 24, 9);
         stream.extend_from_slice(&edge_record);
     }
     stream
 }
 
-/// Every FIN of a doubly linked triangle stores a forward link, and the
-/// forward link of FIN 30 names FIN 32, whose backward link names FIN 31.
-/// The ring follows the closed backward links, in forward order.
 #[test]
 fn an_unpaired_forward_link_among_forward_links_keeps_the_forward_ring() {
     let stream = doubly_linked_triangle_stream(32);

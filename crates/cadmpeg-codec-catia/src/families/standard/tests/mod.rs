@@ -7,12 +7,10 @@ use crate::families::standard::fbb::{
 use crate::families::standard::topology::TrimRecord;
 use crate::families::standard::trim_packet::{chain_budget, trim_record};
 
-/// The trim packet at the start of `bytes` and the first byte after it.
 fn trim_record_at(bytes: &[u8], width: usize) -> Option<(TrimRecord, usize)> {
     trim_record(bytes, 0, width, false, &chain_budget(bytes.len()))
 }
 
-/// The counted parts of one spine.
 struct Spine {
     tables: EdgeTables,
     trims: Vec<TrimRecord>,

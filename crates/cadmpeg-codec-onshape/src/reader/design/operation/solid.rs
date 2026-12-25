@@ -278,7 +278,6 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
 }
 
 pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    // CADIR Thicken has no disposition for the source sheets.
     if required_flag(source, "keepTools")? {
         return Err(Refusal::form(
             "keeping the source sheets has no typed thicken disposition",

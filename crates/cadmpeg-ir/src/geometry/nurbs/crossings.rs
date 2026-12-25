@@ -21,11 +21,9 @@ use cadmpeg_core::convert::f64_from_index;
 // resource-cap: MAX_PAIR_EVALS = 4
 pub const MAX_PAIR_EVALS: usize = 262_144;
 
-/// The most pairs of pieces to search for the crossings of two knot spans.
 // resource-cap: MAX_SPAN_EVALS = 4
 const MAX_SPAN_EVALS: usize = 16_384;
 
-/// The most pieces to search for the places of one point on a curve.
 // resource-cap: MAX_SPLIT_EVALS = 4
 const MAX_SPLIT_EVALS: usize = 8_192;
 
@@ -33,27 +31,16 @@ const MAX_SPLIT_EVALS: usize = 8_192;
 // resource-cap: MAX_CLUSTER_COUNT = 4
 const MAX_CLUSTER_COUNT: usize = 64;
 
-/// The part of the tolerance up to which a piece off its chord counts as that
-/// chord.
 const FLAT_FACTOR: f64 = 0.0625;
 
-/// The least length, as a multiple of the tolerance, of a stretch where two
-/// curves run along each other.
 const STRETCH_LENGTH_FACTOR: f64 = 16.0;
 
-/// The distance, as a multiple of the tolerance, within which two curves run
-/// along each other.
 const STRETCH_BAND_FACTOR: f64 = 4.0;
 
-/// The distance, as a multiple of the tolerance, that two curves do not leave
-/// between two contacts that are one.
 const GRAZING_BAND_FACTOR: f64 = 1.5;
 
-/// The distance between two contacts, as a multiple of the tolerance, up to
-/// which they are one.
 const MERGE_FACTOR: f64 = 4.0;
 
-/// The least size in millimetres of a piece that is halved.
 const MIN_PIECE_MM: f64 = 1.0e-12;
 
 /// The rounding of the distance of a piece from its chord, relative to its
@@ -68,13 +55,9 @@ const EPS_TURN: f64 = 1.0e-9;
 /// NURBS curvature at a departure parameter.
 const MIN_TANGENT_SPEED_FACTOR: f64 = 1.0e-12;
 
-/// Greatest number of times a piece is halved to find how far it turns about a
-/// point off it.
 // resource-cap: MAX_TURN_DEPTH = 4
 const MAX_TURN_DEPTH: u32 = 48;
 
-/// The half of the eight Gauss points of the interval from -1 to 1 above 0,
-/// each with its weight.
 const GAUSS: [(f64, f64); 4] = [
     (0.183_434_642_495_649_8, 0.362_683_783_378_362),
     (0.525_532_409_916_329, 0.313_706_645_877_887_3),
@@ -99,7 +82,6 @@ struct Piece {
     uneven: f64,
 }
 
-/// A place where a curve comes near a point or another curve.
 #[derive(Debug, Clone, Copy)]
 struct Contact {
     /// The parameter on the curve.
@@ -186,8 +168,6 @@ impl PlanarSpans {
                 .map(|at| {
                     let [first, middle, last] =
                         [at, at + 0.5, at + 1.0].map(|at| point_at(from + at * step));
-                    // The tangents at the ends meet at the middle pole, on the
-                    // way from the center through the middle of the piece.
                     let pole = [
                         middle.u - center.u + center.u * weight,
                         middle.v - center.v + center.v * weight,
@@ -233,7 +213,6 @@ impl PlanarSpans {
         })
     }
 
-    /// The pieces of the curve in a parameter interval.
     fn part(&self, [from, to]: [f64; 2]) -> impl Iterator<Item = Cow<'_, Piece>> {
         let range = [from.min(to), from.max(to)];
         self.pieces
@@ -293,7 +272,6 @@ impl PlanarSpans {
             .collect::<Vec<_>>();
         let mut turned = 0.0;
         while let Some((piece, depth)) = open.pop() {
-            // From outside the hull a piece turns by less than half a turn.
             if depth == MAX_TURN_DEPTH || !point_in_box(at, piece.bounds, 0.0) {
                 let (first, last) = piece.chord;
                 let (first, last) = (
@@ -371,7 +349,6 @@ impl PlanarSpans {
             .flat_map(|p| [p.u.abs(), p.v.abs()])
             .fold(1.0_f64, f64::max);
         if !speed.is_finite() || speed <= MIN_TANGENT_SPEED_FACTOR * scale {
-            // Fallback when first derivative vanishes at a clamped endpoint leg.
             let mut pts = Vec::with_capacity(oriented.len());
             for c in oriented.drain(..) {
                 pts.push(projected(c)?);
@@ -485,8 +462,6 @@ impl PlanarSpans {
         for parameter in parameters {
             let point = self.point_at(parameter);
             if let Some(&(last, before)) = kept.last() {
-                // The two ends of a closed curve are one point, but the curve
-                // between them leaves it.
                 if near(before, point) && near(before, self.point_at(0.5 * (last + parameter))) {
                     if parameter == r_hi && kept.len() > 1 {
                         kept.pop();
@@ -565,7 +540,6 @@ impl Piece {
         })
     }
 
-    /// The part of the piece in a parameter interval.
     fn within(&self, [low, high]: [f64; 2]) -> Option<Cow<'_, Self>> {
         let [first, last] = self.range;
         if low <= first && last <= high {
@@ -607,7 +581,6 @@ impl Piece {
         first + fraction * (last - first)
     }
 
-    /// Whether a search within `tolerance` takes the piece as its chord.
     fn settled(&self, tolerance: f64) -> bool {
         let [first, last] = self.range;
         let middle = f64::midpoint(first, last);
@@ -617,9 +590,6 @@ impl Piece {
             || middle >= last
     }
 
-    /// Adds to `found` where the piece comes near `point`: each place within
-    /// `tolerance` of it, some more than once. `None` where the pieces that
-    /// `evals` counts are too many.
     fn find(
         &self,
         point: Point2,
@@ -654,8 +624,6 @@ impl Piece {
         Some(())
     }
 
-    /// The parameter at which the piece comes nearest to `point`, within
-    /// `tolerance` of it.
     fn place(&self, point: Point2, tolerance: f64) -> Option<f64> {
         let mut found = Vec::new();
         self.find(point, tolerance, &mut 0, &mut found)?;
@@ -707,7 +675,6 @@ impl Piece {
     }
 }
 
-/// Two pieces and the halves that a search made of them, each made once.
 struct Halved<'a> {
     pieces: Vec<Cow<'a, Piece>>,
     /// The first of the two halves of each piece, which follow each other.
@@ -736,9 +703,6 @@ impl<'a> Halved<'a> {
         Some([first, first + 1])
     }
 
-    /// Adds to `found` where the first piece comes near the second: each place
-    /// within `tolerance` of it, some more than once. `None` where too many pairs
-    /// of halves are searched.
     fn search(mut self, tolerance: f64, work: &mut usize, found: &mut Vec<Contact>) -> Option<()> {
         let mut evals = 0;
         let mut open = vec![[0, 1]];
@@ -776,8 +740,6 @@ impl<'a> Halved<'a> {
     }
 }
 
-/// The stretches, in the order of the parameter, where each that goes on from
-/// another is one with it.
 fn join_stretches(mut stretches: Vec<[Contact; 2]>, tolerance: f64) -> Vec<[Contact; 2]> {
     stretches.sort_by(|left, right| left[0].at.total_cmp(&right[0].at));
     let mut found = Vec::<[Contact; 2]>::new();
@@ -797,8 +759,6 @@ fn join_stretches(mut stretches: Vec<[Contact; 2]>, tolerance: f64) -> Vec<[Cont
     found
 }
 
-/// The nearest of each group of contacts that are one: they lie together, or
-/// `same` says so. `None` where there are too many groups.
 fn distinct(
     mut contacts: Vec<Contact>,
     tolerance: f64,
@@ -885,7 +845,6 @@ fn on_chord((start, end): (Point2, Point2), fraction: f64) -> Point2 {
     )
 }
 
-/// The fraction of the chord at its point nearest to `point`.
 fn nearest_fraction(point: Point2, (start, end): (Point2, Point2)) -> f64 {
     let (du, dv) = (end.u - start.u, end.v - start.v);
     let length_squared = du * du + dv * dv;
@@ -896,15 +855,12 @@ fn nearest_fraction(point: Point2, (start, end): (Point2, Point2)) -> f64 {
     }
 }
 
-/// The fractions of two chords at which they come nearest to each other, and
-/// their distance there.
 fn nearest_fractions(left: (Point2, Point2), right: (Point2, Point2)) -> ([f64; 2], f64) {
     let to = |from: Point2, to: Point2| (to.u - from.u, to.v - from.v);
     let cross = |a: (f64, f64), b: (f64, f64)| a.0 * b.1 - a.1 * b.0;
     let (along, across) = (to(left.0, left.1), to(right.0, right.1));
     let between = to(left.0, right.0);
     let turn = cross(along, across);
-    // Rounding alone can cross two chords of one line, but not at one point.
     let met = [across, along].map(|chord| cross(between, chord) / turn);
     let crossed = met.iter().all(|at| (0.0..=1.0).contains(at));
     [

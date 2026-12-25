@@ -25,8 +25,6 @@ pub(in crate::families::freeform) struct Ruled {
 }
 
 impl Ruled {
-    /// The surface through both guides, linear in V, with the first guide at
-    /// `guide_v[0]` and the second at `guide_v[1]`.
     pub(super) fn new(guide: &A5GuideCurve, guide_v: [f64; 2]) -> Option<Self> {
         let knots = guide.knots();
         let bounds = [

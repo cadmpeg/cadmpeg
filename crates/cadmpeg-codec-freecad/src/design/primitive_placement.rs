@@ -9,8 +9,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 use std::collections::{HashMap, HashSet};
 
-/// The frame of primitive `object` in the document: its `Placement` after
-/// the placement of each coordinate-system group that holds it in turn.
 pub(crate) fn resolve(
     object: &ObjectRecord,
     parents: &ParentMap<'_>,

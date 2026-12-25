@@ -4,10 +4,8 @@ use super::{entry_tail, note_finished, short_end_len, stream_end_at};
 use crate::carchive::reader::Reader;
 use crate::test_support::carchive::read_with;
 
-/// A declaration of a class.
 const OBJECT: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 
-/// The 26-byte head of a fillet's end block with `word` at +10.
 fn end_head(word: u32) -> Vec<u8> {
     let mut bytes = vec![6, 0, 0, 0, 0, 0];
     for value in [0x5230, word, 0x5b2d, 0x58b7, 0x59d1] {
@@ -16,7 +14,6 @@ fn end_head(word: u32) -> Vec<u8> {
     bytes
 }
 
-/// `head`, `zeros` zero bytes and `next`.
 fn end(head: &[u8], zeros: usize, next: &[u8]) -> Vec<u8> {
     let mut bytes = head.to_vec();
     bytes.resize(head.len() + zeros, 0);
@@ -24,7 +21,6 @@ fn end(head: &[u8], zeros: usize, next: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Runs `read` on a reader over `bytes` of a file of `version`.
 fn with_reader<T>(
     bytes: &[u8],
     version: Option<u32>,
@@ -33,7 +29,6 @@ fn with_reader<T>(
     read_with(bytes, version, |reader| read(reader))
 }
 
-/// The reader's position after `entry_tail`, or `None` when it refuses the bytes.
 fn tail_end(bytes: &[u8], version: u32) -> Option<usize> {
     with_reader(bytes, Some(version), |reader| {
         entry_tail(reader).ok().map(|()| reader.p)
@@ -61,15 +56,12 @@ fn an_entry_of_another_file_skips_62_zero_bytes_when_they_stand() {
     }
 }
 
-/// A short end block: the head with `word` at +10, five zero bytes, the byte `byte` and three zero
-/// bytes.
 fn short_end(word: u32, byte: u8) -> Vec<u8> {
     let mut bytes = end(&end_head(word), 5, &[byte]);
     bytes.resize(35, 0);
     bytes
 }
 
-/// The length that `short_end_len` gives for `bytes` in a file of `version`.
 fn short_len(bytes: &[u8], version: Option<u32>) -> Option<usize> {
     with_reader(bytes, version, |reader| short_end_len(reader))
 }

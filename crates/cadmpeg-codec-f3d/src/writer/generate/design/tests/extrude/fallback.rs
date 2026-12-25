@@ -30,9 +30,6 @@ use crate::loss::F3dLossCode;
 use crate::writer::generate::reduce::{Failure, Reduction};
 use crate::writer::generate::writes_alone;
 
-/// [`with_a_rolled_back_extrude`] with a `Sketch` on a construction plane
-/// after the first extrude, rolled back with the second extrude. Returns the
-/// design and the second extrude.
 fn with_a_rolled_back_plane() -> (CadIr, FeatureId) {
     let (mut ir, second) = with_a_rolled_back_extrude();
     let mut top = Source::new(
@@ -60,27 +57,20 @@ fn with_a_rolled_back_plane() -> (CadIr, FeatureId) {
     (ir, second)
 }
 
-/// The families of the decoded item tails, in record order.
 fn families(decoded: &CadIr) -> Vec<String> {
     tails(decoded).into_iter().map(|tail| tail.0).collect()
 }
 
-/// The text of each failure the test seam makes.
 const TEST_FAILURE: &str = "a test failure of the records of";
 
-/// Why the writer writes no item whose records `id` fail.
 fn records_fail(id: &str) -> String {
     format!("the writer cannot write its records (not implemented yet: {TEST_FAILURE} {id})")
 }
 
-/// The records of the item of `feature` written with its state, and the
-/// records of its result body: a failure in either names the item.
 fn item_records(feature: &FeatureId) -> [String; 2] {
     [feature.to_string(), format!("body of {feature}")]
 }
 
-/// The records of the rolled-back item of `feature`, and the records of its
-/// body.
 fn rolled_records(feature: &FeatureId) -> [String; 2] {
     [
         format!("rolled {feature}"),
@@ -117,9 +107,6 @@ fn a_rolled_back_item_whose_records_fail_is_dropped_alone() {
     }
 }
 
-/// A rolled-back item that the stated rollback stands before is dropped
-/// alone; the timeline marker stands before the next written item, and the
-/// timeline value charges the stated rollback.
 #[test]
 fn a_dropped_item_at_the_stated_rollback_moves_the_marker_to_the_next_item() {
     let mut ir = sketch_and_extrude(blind(), true);
@@ -176,11 +163,6 @@ fn a_dropped_item_at_the_stated_rollback_moves_the_marker_to_the_next_item() {
     );
 }
 
-/// The failure of a later item that is written with its state ends the
-/// history-true run at it: the item before it keeps the state the writer
-/// writes for it when nothing fails, and its body. The item follows the
-/// timeline marker as a rolled-back item, whose entry states the failure
-/// once.
 #[test]
 fn a_later_run_item_whose_records_fail_ends_the_run_after_the_state_before_it() {
     let (ir, second) = with_a_second_extrude(Boolean::NewBody);
@@ -220,13 +202,10 @@ fn a_later_run_item_whose_records_fail_ends_the_run_after_the_state_before_it() 
     }
 }
 
-/// The reason the writer gives for the bodies after a held state.
 fn held_reason(before: &FeatureId) -> String {
     format!("the history-true design writes the state of the items before {before} at its timeline marker")
 }
 
-/// The ids of the topology and geometry records of the second extrude's
-/// prism in [`with_a_second_extrude`], in id order.
 fn second_records(ir: &CadIr) -> Vec<String> {
     let serde_json::Value::Object(arenas) =
         json::to_value(&ir.geometry).expect("the geometry serializes")
@@ -398,8 +377,6 @@ fn a_dropped_design_after_a_held_state_writes_every_current_body() {
     );
 }
 
-/// Where the rolled-back records of the item fail as well, the writer
-/// writes no item for it, and its entry states each failure once.
 #[test]
 fn a_run_item_whose_records_fail_in_both_forms_states_each_failure_once() {
     let (ir, second) = with_a_second_extrude(Boolean::NewBody);
@@ -498,9 +475,6 @@ fn a_sketch_whose_records_fail_is_dropped_with_the_item_that_needs_it() {
     assert!(!missing.contains(feature_id("later").as_str()), "{missing}");
 }
 
-/// In the history-true form, a dropped sketch ends the run at the item
-/// that needs it: the item before it keeps its state and its body. The
-/// entry of the item states the reason once.
 #[test]
 fn a_dropped_sketch_ends_the_run_at_the_item_that_needs_it() {
     let (ir, second) = with_a_second_extrude(Boolean::NewBody);

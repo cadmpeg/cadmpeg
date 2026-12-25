@@ -55,18 +55,11 @@ const COMPONENT_INSTANCE_TYPE: [u8; 16] = [
 const COMPONENT_REFERENCE_TYPE: [u8; 16] = [
     0xb7, 0x12, 0x78, 0x3b, 0x6e, 0x48, 0x9f, 0x62, 0x1f, 0x97, 0x88, 0x92, 0x91, 0xc2, 0x22, 0x43,
 ];
-/// The state bytes between the transform and the trailing words of a
-/// component instance record.
 const COMPONENT_INSTANCE_STATE_LEN: usize = 101;
 const GROUNDED_FLAGS_BIT: u32 = 0x0200_0000;
-/// Occurrence identity that stores the `"DCx"` label and a trailer.
 const IDENTITY_MODE_LABEL: u16 = 0x0200;
-/// Occurrence identity that stores one record reference and then ends.
 const IDENTITY_MODE_REFERENCE: u16 = 0x0202;
-/// The last segment major version whose `AmRx` segment stores component
-/// instance records and whose placement records store no graphics label.
 const LAST_COMPONENT_INSTANCE_MAJOR: u8 = 10;
-/// The first segment major version whose assembly records store no version words.
 const FIRST_MAJOR_WITHOUT_VERSION_WORDS: u8 = 15;
 
 /// Whether assembly records of a segment major version store u32 version words.
@@ -100,16 +93,12 @@ pub(crate) struct AssemblyInventory<'a> {
     pub(crate) issues: Vec<RecordIssue>,
 }
 
-/// An `AmRx` component instance record: one occurrence of a component.
 #[derive(Debug)]
 pub(crate) struct ComponentInstance {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) header_id: u16,
-    /// The record reference to the component reference record.
     pub(crate) component_reference: u32,
-    /// The database-reference index that the selected component reference
-    /// record stores.
     pub(crate) reference_index: Option<u32>,
     pub(crate) occurrence_id: u32,
     pub(crate) occurrence_key: u32,
@@ -165,10 +154,7 @@ pub(crate) struct DesignViewVisibilityOff<'a> {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) occurrence_path: Vec<u32>,
-    /// The state byte that follows the path: 0 hides the occurrence in the
-    /// view, 1 shows it.
     pub(crate) value: u8,
-    /// The bytes after the key list of the path node that the record selects.
     pub(crate) path_tail: View<'a>,
     pub(crate) suffix: View<'a>,
 }
@@ -185,7 +171,6 @@ pub(crate) struct OccurrenceGrounding<'a> {
     pub(crate) suffix: View<'a>,
 }
 
-/// Records one more occurrence of `cause` in a non-zero tally.
 pub(crate) fn count_unresolved<C: Ord>(
     counts: &mut BTreeMap<C, NonZeroUsize>,
     cause: C,
@@ -225,8 +210,6 @@ impl UnresolvedCause {
     }
 }
 
-/// Why the projection drops an occurrence whose id no other record builds.
-/// A repeated occurrence id drops nothing: the first record builds the id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DropCause {
     ExternalReference,
@@ -236,7 +219,6 @@ pub(crate) enum DropCause {
 }
 
 impl DropCause {
-    /// The count that the dropped occurrence is part of.
     pub(crate) const fn unresolved(self) -> UnresolvedCause {
         match self {
             Self::ExternalReference => UnresolvedCause::ExternalReference,
@@ -246,9 +228,6 @@ impl DropCause {
         }
     }
 
-    /// The cause of the give-up of the occurrence: a placement that is not
-    /// affine breaks the format, and a missing or ambiguous join is one the
-    /// decoder does not resolve.
     pub(crate) const fn give_up_cause(self) -> cadmpeg_ir::unknown::part::Cause {
         match self {
             Self::InvalidTransform => cadmpeg_ir::unknown::part::Cause::Unreadable,
@@ -259,39 +238,27 @@ impl DropCause {
     }
 }
 
-/// The design-view and occurrence state records that qualify an occurrence.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct OccurrenceStates<'a> {
     pub(crate) active_design_view: Option<&'a str>,
     pub(crate) representations: &'a [DesignViewRepresentationRecord],
     pub(crate) visibility_off: &'a [DesignViewVisibilityOffRecord],
     pub(crate) groundings: &'a [AssemblyGroundingRecord],
-    /// The stored-record positions that same-segment references select.
-    /// Without them, no record reference resolves.
     pub(crate) record_ordinals: Option<&'a RecordReferenceTargets>,
 }
 
 #[derive(Debug)]
 pub(crate) struct AssemblyProjection {
-    /// One definition of external storage per document the occurrences place.
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
-    /// Occurrences whose assembly record grounds them.
     pub(crate) grounded: BTreeSet<OccurrenceId>,
-    /// Hidden occurrences below a root occurrence; they stay in native records.
     pub(crate) nested_hidden: usize,
-    /// Occurrences whose state record carries the suppressed flag.
     pub(crate) suppressed_flagged: usize,
-    /// Occurrence identity records that no `UFRxDoc` occurrence names.
     pub(crate) unblocked: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
-    /// The ids of the occurrences the projection drops, each with the
-    /// first cause that drops it. An id that another `UFRx` record builds
-    /// is not dropped.
     pub(crate) unbuilt_placements: Vec<(String, DropCause)>,
 }
 
-/// How a record places an occurrence.
 enum Placed {
     At(Transform),
     /// Suppressed, with no placement record.
@@ -299,9 +266,6 @@ enum Placed {
     GivenUp,
 }
 
-/// The occurrences of one record generation as the projection builds them.
-/// Each generation finds the reference, the placement, and the state of an
-/// occurrence in its own records.
 #[derive(Default)]
 struct OccurrenceBuilder {
     definitions: BTreeMap<u32, ProductDefinition>,
@@ -326,8 +290,6 @@ impl OccurrenceBuilder {
         Ok(())
     }
 
-    /// Whether this is the first record with the occurrence id. A later
-    /// record is counted and builds nothing.
     fn claim(&mut self, occurrence_id: u32) -> Result<bool, CodecError> {
         let first = self.claimed.insert(occurrence_id);
         if !first {
@@ -336,8 +298,6 @@ impl OccurrenceBuilder {
         Ok(first)
     }
 
-    /// Places an occurrence by the placement record with its occurrence id. A
-    /// suppressed occurrence may have no placement record.
     fn place(
         &mut self,
         occurrence_id: u32,
@@ -356,8 +316,6 @@ impl OccurrenceBuilder {
         Ok(Placed::GivenUp)
     }
 
-    /// An occurrence of the referenced document with `reference_key`. The
-    /// first occurrence of a document states its definition.
     fn occurrence(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -417,16 +375,6 @@ impl OccurrenceBuilder {
     }
 }
 
-/// Projects the current document's occurrence table without loading prototypes.
-///
-/// `UFRx` supplies document order and the external prototype join. `AmDc` proves
-/// the occurrence identity, while `AmGraphics` supplies the placement. Referenced
-/// assemblies remain one unresolved external prototype, so their internal trees
-/// are not invented as children of this document.
-///
-/// The active design-view representation selects hidden occurrences through its
-/// member visibility-off records. An occurrence grounding record flags a
-/// grounded occurrence through the owning occurrence's references.
 pub(crate) fn project_occurrences(
     ctx: &DecodeContext<'_>,
     ufrx_occurrences: &[UfrxOccurrenceRecord],
@@ -537,14 +485,6 @@ pub(crate) fn project_occurrences(
     })
 }
 
-/// Projects the occurrences of a document that stores its external
-/// references in the `RSeDb` band extension and its occurrences as `AmRx`
-/// component instance records.
-///
-/// The reference index of an instance selects the one database reference
-/// with that index, which is the external prototype. The `AmGraphics`
-/// placement with the instance's occurrence id supplies the transform. No
-/// `UFRxDoc` header names an active design view, so no occurrence is hidden.
 pub(crate) fn project_component_instances(
     ctx: &DecodeContext<'_>,
     instances: &[ComponentInstanceRecord],
@@ -563,8 +503,6 @@ pub(crate) fn project_component_instances(
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
-    // The flags of each state that selects a placement, with the number of
-    // placements that carry its key.
     let mut linked_states = std::collections::HashMap::new();
     for (key, state) in grounding_keys {
         if let Some(state) = state {
@@ -638,11 +576,6 @@ pub(crate) fn project_component_instances(
     })
 }
 
-/// The charge of each occurrence that `unbuilt` names. An occurrence that has
-/// no placement because each of its placement records was given up goes with
-/// the give-up of the first of them: `rejected` holds the occurrence id and
-/// the stub of each given-up placement record, in record order. Every other
-/// occurrence is given up itself.
 pub(crate) fn unbuilt_losses(
     unbuilt: &[(String, DropCause)],
     rejected: &[(u32, Identity)],
@@ -674,11 +607,6 @@ pub(crate) fn unbuilt_losses(
         .collect()
 }
 
-/// Collects the occurrence keys the active design-view representation hides.
-///
-/// Only the representation the `UFRxDoc` header names as the active design
-/// view contributes. Member references that do not
-/// select a visibility-off state record in the same segment hide nothing.
 fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
     let (Some(name), Some(positions)) = (states.active_design_view, states.record_ordinals) else {
         return Vec::new();
@@ -711,8 +639,6 @@ fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
         .collect()
 }
 
-/// The state records that an occurrence's related references select in its
-/// segment.
 fn linked_state_records<'b>(
     occurrence: &AssemblyOccurrenceRecord,
     groundings: &HashMap<(String, u32), Option<&'b AssemblyGroundingRecord>>,
@@ -869,9 +795,6 @@ pub(crate) fn inventory<'a>(
     })
 }
 
-/// Reads the component reference and component instance records of an `AmRx`
-/// segment, and joins each instance to the database-reference index of the
-/// component reference record that its record reference selects.
 fn component_instances(
     ctx: &DecodeContext<'_>,
     segment: &SegmentDescriptor<'_>,
@@ -924,8 +847,6 @@ fn component_instances(
     Ok(())
 }
 
-/// Reads a component reference record and returns its database-reference
-/// index.
 fn parse_component_reference(payload: View<'_>, version: u8) -> Result<u32, CodecError> {
     let mut cursor = Cursor::scoped("Inventor", payload);
     cursor.u32("component reference header value")?;
@@ -949,7 +870,6 @@ fn parse_component_reference(payload: View<'_>, version: u8) -> Result<u32, Code
     Ok(index)
 }
 
-/// Reads a component instance record. The reference index stays unresolved.
 fn parse_component_instance(
     payload: View<'_>,
     version: u8,
@@ -1214,9 +1134,6 @@ fn parse_design_view_representation<'a>(
     })
 }
 
-/// Reads a visibility-off record. The record stores its occurrence path as a
-/// reference to an occurrence-path node when the segment does not store the key
-/// list inline.
 fn parse_visibility_off<'a>(
     payload: View<'a>,
     version: u8,
@@ -1275,7 +1192,6 @@ fn parse_visibility_off<'a>(
     })
 }
 
-/// Reads the key list and the trailing bytes of an occurrence-path record.
 fn parse_occurrence_path(
     payload: View<'_>,
     version: u8,
@@ -1389,7 +1305,6 @@ mod tests {
         assert_eq!(cursor.position(), bytes.len());
     }
 
-    /// The document that the definition an occurrence places names.
     fn prototype_document<'p>(
         projection: &'p super::AssemblyProjection,
         occurrence: &Occurrence,
@@ -1441,7 +1356,6 @@ mod tests {
         .expect("projection fits service policy")
     }
 
-    /// Projects occurrences of one external part with every record stored.
     fn project_part(
         ufrx_occurrences: &[UfrxOccurrenceRecord],
         assembly_occurrences: &[AssemblyOccurrenceRecord],
@@ -1461,8 +1375,6 @@ mod tests {
         )
     }
 
-    /// Projects one placed occurrence of the part, with `occurrence` as its
-    /// assembly record.
     fn project_one(
         occurrence: AssemblyOccurrenceRecord,
         states: super::OccurrenceStates<'_>,
@@ -1475,7 +1387,6 @@ mod tests {
         )
     }
 
-    /// Projects two placed occurrences of the part under a design-view state.
     fn project_two_in_view(
         active_design_view: Option<&str>,
         representations: &[DesignViewRepresentationRecord],
@@ -1896,9 +1807,6 @@ mod tests {
             Some("a\\Part.ipt")
         );
 
-        // A reference whose document identifier differs from the occurrence's
-        // first-section identifier, or no reference with the `reference_id`,
-        // leaves the occurrence unresolved.
         for references in [
             vec![external_reference_with_document_id(
                 4,
@@ -2075,7 +1983,6 @@ mod tests {
         );
     }
 
-    /// The synthetic document identifier of external reference `reference_id`.
     fn fixture_document_id(reference_id: u32) -> String {
         cadmpeg_ir::native::bytes::NativeBytes::from(fixture_document(reference_id)).to_string()
     }
@@ -2089,8 +1996,6 @@ mod tests {
         id
     }
 
-    /// A `UFRxDoc` occurrence of external reference `reference_id` whose
-    /// `AmDc`/`AmGraphics` key is `occurrence_id`.
     fn ufrx_occurrence(
         reference_id: u32,
         occurrence_id: u32,
@@ -2196,7 +2101,6 @@ mod tests {
         .expect("valid placement fixture")
     }
 
-    /// An occurrence record through its child reference, listing `related`.
     fn occurrence_prefix(related: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 6);
@@ -2732,8 +2636,6 @@ mod tests {
 
     #[test]
     fn two_representations_with_the_active_name_leave_no_active_view() {
-        // Mirrors the specification: a name that selects no single record
-        // hides no occurrence, including when the hide is a member of both.
         let projection = project_one(
             assembly_occurrence(7),
             super::OccurrenceStates {
@@ -3008,7 +2910,6 @@ mod tests {
         assert_eq!(placement.object_reference, 0x8000_000b);
         assert_eq!(placement.occurrence_id, 3);
         assert_eq!(placement.suffix.window(), 12_u32.to_le_bytes());
-        // The labelled form of version 13 does not frame these bytes.
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic placement fits policy");
