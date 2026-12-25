@@ -246,3 +246,5 @@ pub(crate) const fn construction_recipe_family_name_len(kind: ConstructionRecipe
         ConstructionRecipeKind::Vertex => b"vertex_recipe_data".len(),
     }
 }
+#[cfg(test)]
+mod old_new;
