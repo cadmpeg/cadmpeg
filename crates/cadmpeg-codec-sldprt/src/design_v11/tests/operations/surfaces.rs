@@ -72,7 +72,8 @@ fn surface_of(
     let boxes = boxes.map(|(index, (center_m, body))| PieceBox {
         at: after + index,
         center_m: *center_m,
-        body: *body,
+        faces: Vec::new(),
+        number: *body,
         count: (index == 0).then_some(pieces),
     });
     let surfaces = WalkedSurfaces {

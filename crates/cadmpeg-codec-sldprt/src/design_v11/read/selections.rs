@@ -488,9 +488,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<crate::carchive::surface_words::SurfaceWords> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.surface_words(&lane.id, &span)
+        self.held(record, |exact, lane, span| {
+            exact.surface_words(&lane.id, span)
+        })
     }
 
     /// The boxes of the pieces that the object of `record` holds after its
@@ -502,9 +502,9 @@ impl Read<'_> {
         let Some(from) = self.reference_lists(record).last().map(|list| list.at) else {
             return &[];
         };
-        let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record).map_or(&[], |(lane, span)| {
-            exact.piece_boxes(&lane.id, &(from..span.end))
+        self.listed(record, |exact, lane, span| {
+            let after = from.clamp(span.start, span.end)..span.end;
+            exact.piece_boxes(&lane.id, &after)
         })
     }
 

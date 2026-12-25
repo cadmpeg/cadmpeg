@@ -405,7 +405,7 @@ impl Out {
                  where the last word of the object is 1; the normal that this word refers to is \
                  not established (DI-126): {}",
                 self.offset_sides.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.surface_words.is_empty() {
@@ -416,7 +416,7 @@ impl Out {
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.sweep_options.is_empty() {
