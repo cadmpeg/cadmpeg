@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
@@ -18,13 +18,7 @@ fn vertex_id(name: &str) -> VertexId {
 }
 
 pub(crate) fn x_axis_line() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::x_axis_line()
 }
 
 pub(crate) fn add_curve(ir: &mut CadIr, id: &CurveId, geometry: SolvedCurveGeometry) {

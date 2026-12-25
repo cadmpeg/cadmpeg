@@ -730,7 +730,6 @@ fn decode_exchange_mode(
         let omitted_spans = exchange.omitted_spans().to_vec();
         let signature_spans = exchange.release_source_graph();
         let mut opaque = Vec::new();
-        let mut untyped_ids = Vec::new();
         for (span, omitted) in header_spans
             .iter()
             .map(|span| (span, false))
@@ -749,18 +748,14 @@ fn decode_exchange_mode(
             } else {
                 ids::header(span.start)
             };
-            if omitted {
-                untyped_ids.push(id.clone());
-            }
-            opaque.push(UnknownRecord::retained(
-                id,
-                u64_from_index(span.start),
-                bytes,
-                Vec::new(),
-            ));
+            let record = UnknownRecord::retained(id, u64_from_index(span.start), bytes, Vec::new());
+            opaque.push(if omitted {
+                record.with_untyped([ArenaClass::Model])
+            } else {
+                record
+            });
         }
         for source in opaque_sources {
-            untyped_ids.push(source.unknown_id.clone());
             let bytes = session
                 .ctx
                 .retained_copy(&input[source.span.clone()], "step_opaque_record")?;
@@ -775,12 +770,15 @@ fn decode_exchange_mode(
                     }
                 }
             }
-            opaque.push(UnknownRecord::retained(
-                source.unknown_id,
-                u64_from_index(source.span.start),
-                bytes,
-                links,
-            ));
+            opaque.push(
+                UnknownRecord::retained(
+                    source.unknown_id,
+                    u64_from_index(source.span.start),
+                    bytes,
+                    links,
+                )
+                .with_untyped([ArenaClass::Model]),
+            );
         }
         for (index, signature) in signature_spans.into_iter().enumerate() {
             let bytes = session
@@ -822,9 +820,6 @@ fn decode_exchange_mode(
             &mut session.ir,
             &mut source_fidelity,
         )?;
-        for id in untyped_ids {
-            source_fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
-        }
     }
     let coverage = &mut session.body.coverage;
     coverage.record(crate::coverage::BYTES_STRUCTURAL, accounting.structural);

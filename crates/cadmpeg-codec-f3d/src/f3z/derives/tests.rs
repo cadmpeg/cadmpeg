@@ -159,7 +159,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let mut ir = derived_document(&ctx, None);
     let followed = followed(vec![275, 276]);
     let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
-        .note(format!("derived base {SCOPE} has no source"))];
+        .note("feature f3d:model:feature#0: the design operation does not state the source of the derived bodies.")];
     let mut notes = Vec::new();
     apply(
         &ctx,

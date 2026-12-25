@@ -349,7 +349,10 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model",
+          "design"
+        ]
       },
       "solidcraft:native:section#appearances": {
         "bytes": {
@@ -370,6 +373,9 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model",
+      "design"
+    ]
   }
 }

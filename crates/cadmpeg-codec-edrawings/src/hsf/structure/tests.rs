@@ -312,7 +312,7 @@ fn unsupported_repeated_matrices_duplicate_bodies_and_stray_includes_are_recorde
     assert!(structure.ignored_matrix_segments.contains("mid"));
     assert!(structure.ignored_matrix_segments.contains(body));
     assert!(structure.ignored_matrix_segments.contains("sub0"));
-    assert_eq!(structure.duplicate_bodies, [body]);
+    assert_eq!(structure.duplicate_bodies.to_string(), body);
     assert_eq!(structure.ignored_includes, 1);
 }
 

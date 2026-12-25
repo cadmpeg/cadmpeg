@@ -35,13 +35,14 @@ fn a_cage_of_read_records_charges_no_loss() {
 }
 
 #[test]
-fn a_record_of_an_unread_kind_is_named_and_keeps_the_cage() {
+fn a_record_of_an_unread_kind_is_named_with_its_entry_and_keeps_the_cage() {
     let (cages, losses) = decode("vendor-extension 1 2 3\n", "1");
     assert_eq!(cages, 1);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");
     };
     assert_eq!(loss.code, F3dLossCode::TsplineRecordUntyped.kind());
+    assert!(loss.message.contains(ENTRY), "{}", loss.message);
     assert!(
         loss.message.contains("vendor-extension=1"),
         "{}",

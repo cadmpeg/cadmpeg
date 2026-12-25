@@ -129,15 +129,7 @@ pub(crate) fn decode(
     }
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
     source_fidelity.annotations = annotations;
-    let (unknowns, classes): (Vec<_>, Vec<_>) = unknowns.into_iter().unzip();
-    let ids = unknowns
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
     source_fidelity.attach_native_unknown_records(&mut ir, "creo", unknowns, ctx)?;
-    for (id, classes) in ids.iter().zip(classes) {
-        source_fidelity.mark_untyped(id.as_str(), classes)?;
-    }
     given_up.extend(build::report_coverage::give_up_unread_section_rows(
         ctx, &scan,
     )?);

@@ -278,14 +278,6 @@ impl CompletionLedger {
     }
 }
 
-pub(crate) fn linear_knots(parameters: &[f64]) -> Vec<f64> {
-    let mut knots = Vec::new();
-    knots.extend(parameters.first().copied());
-    knots.extend_from_slice(parameters);
-    knots.extend(parameters.last().copied());
-    knots
-}
-
 type SideLane = (Vec<Point2>, [Option<f64>; 2]);
 
 fn linear_pcurve_geometry(
@@ -303,7 +295,8 @@ fn linear_pcurve_geometry(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let knots = cadmpeg_ir::geometry::nurbs::KnotVector::new(linear_knots(parameters))?;
+    let knots = cadmpeg_ir::geometry::nurbs::linear_knots(parameters.iter().copied());
+    let knots = cadmpeg_ir::geometry::nurbs::KnotVector::new(knots)?;
     let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
         1,
         knots,

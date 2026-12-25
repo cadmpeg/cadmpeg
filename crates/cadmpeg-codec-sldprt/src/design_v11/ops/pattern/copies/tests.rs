@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -114,15 +114,7 @@ fn copy(code: u32, instance: u32) -> Vec<u32> {
 }
 
 fn hole(x: f64, y: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(x, y, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::z_cylinder_at(Point3::new(x, y, 0.0), 1.0)
 }
 
 fn holes(code: u32) -> Solid {

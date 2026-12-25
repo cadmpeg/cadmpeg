@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact NURBS surfaces of a profile curve that turns about an axis or moves
-//! along a straight path.
+//! along a straight path or another curve, and those between two curves.
 //!
 //! The profile keeps its parameter, and that parameter is `u`. A caller whose
 //! chart states the profile second transposes the surface.
@@ -151,6 +151,110 @@ impl NurbsSurface {
                 profile.knots().clone(),
                 profile.periodic(),
             ),
+            NurbsSurfaceAxis::new(1, vec![start, start, end, end], false),
+            poles,
+            false,
+        )
+    }
+
+    /// The surface `first(u) + second(v) − base`, the form of a neutral sum
+    /// construction. Each parameter keeps the periodic flag of its curve.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a pole that is not finite and a product of weights that is not
+    /// finite or underflows.
+    pub fn sum(first: &NurbsCurve, second: &NurbsCurve, base: Vector3) -> Result<Self, NurbsError> {
+        let across: Vec<_> = second
+            .weighted_poles()
+            .map(|(point, weight)| (Vector3::new(point.x, point.y, point.z) - base, weight))
+            .collect();
+        let axis = |curve: &NurbsCurve| {
+            NurbsSurfaceAxis::new(curve.degree(), curve.knots().clone(), curve.periodic())
+        };
+        let polynomial =
+            |curve: &NurbsCurve| matches!(curve.pole_rows(), NurbsPoles3::Polynomial { .. });
+        let poles = if polynomial(first) && polynomial(second) {
+            NurbsPoleGrid::Polynomial {
+                rows: first
+                    .weighted_poles()
+                    .map(|(point, _)| across.iter().map(|(offset, _)| point + *offset).collect())
+                    .collect(),
+            }
+        } else {
+            NurbsPoleGrid::Rational {
+                rows: first
+                    .weighted_poles()
+                    .map(|(point, weight)| {
+                        across
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (offset, other))| {
+                                Ok(WeightedPole3 {
+                                    point: point + *offset,
+                                    weight: admit_weight("poles", index, weight * other)?,
+                                })
+                            })
+                            .collect::<Result<Vec<_>, NurbsError>>()
+                    })
+                    .collect::<Result<_, _>>()?,
+            }
+        };
+        Self::new(axis(first), axis(second), poles, false)
+    }
+
+    /// The surface that is linear in `v` from `first(u)` at the start of
+    /// `range` to `second(u)` at its end.
+    ///
+    /// # Errors
+    ///
+    /// Refuses two curves that do not share their degree, knots, weights and
+    /// periodic flag, and a range that does not increase.
+    pub fn ruled(
+        first: &NurbsCurve,
+        second: &NurbsCurve,
+        range: [f64; 2],
+    ) -> Result<Self, NurbsError> {
+        fn rows<P: Copy>(first: &[P], second: &[P]) -> Vec<Vec<P>> {
+            let pairs = first.iter().zip(second);
+            pairs.map(|(first, second)| vec![*first, *second]).collect()
+        }
+        let [start, end] = range;
+        if start.partial_cmp(&end) != Some(std::cmp::Ordering::Less) {
+            return Err(NurbsError::Structure(format!(
+                "the rulings from {start} to {end} do not increase"
+            )));
+        }
+        // Equal degrees and knots state equal pole counts.
+        let one_basis = first.degree() == second.degree()
+            && first.knots() == second.knots()
+            && first.periodic() == second.periodic();
+        let poles = match (first.pole_rows(), second.pole_rows()) {
+            (
+                NurbsPoles3::Polynomial { points: first },
+                NurbsPoles3::Polynomial { points: second },
+            ) if one_basis => NurbsPoleGrid::Polynomial {
+                rows: rows(first, second),
+            },
+            (NurbsPoles3::Rational { points: first }, NurbsPoles3::Rational { points: second })
+                if one_basis
+                    && first
+                        .iter()
+                        .zip(second)
+                        .all(|(first, second)| first.weight == second.weight) =>
+            {
+                NurbsPoleGrid::Rational {
+                    rows: rows(first, second),
+                }
+            }
+            _ => {
+                return Err(NurbsError::Structure(
+                    "the two curves of a ruled surface do not share one basis".to_owned(),
+                ))
+            }
+        };
+        Self::new(
+            NurbsSurfaceAxis::new(first.degree(), first.knots().clone(), first.periodic()),
             NurbsSurfaceAxis::new(1, vec![start, start, end, end], false),
             poles,
             false,

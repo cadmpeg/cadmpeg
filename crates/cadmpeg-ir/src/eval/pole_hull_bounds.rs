@@ -4,19 +4,15 @@
 
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::basis;
-use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
+use super::pole_box::{first_poles, PoleBox};
+use crate::geometry::nurbs::NurbsSurface;
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 use cadmpeg_core::decode::WorkBudget;
 
 pub(super) const COARSE_GRID: usize = 8;
 pub(super) const COARSE_AXIS: usize = COARSE_GRID + 1;
 pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
-
-const EPS_HULL_ROUNDING: f64 = 1.0e-9;
-
-type Aabb = ([f64; 3], [f64; 3]);
 
 pub(super) fn spans_near(
     surface: &NurbsSurface,
@@ -28,15 +24,9 @@ pub(super) fn spans_near(
     let v_degree = usize::try_from(surface.v_degree()).ok()?;
     let u_spans = first_poles(surface.u_knots(), u_degree, surface.u_count())?;
     let v_spans = first_poles(surface.v_knots(), v_degree, surface.v_count())?;
-    let far = |boxes: &[Aabb]| {
-        let mut joined = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for (low, high) in boxes {
-            for axis in 0..3 {
-                joined.0[axis] = joined.0[axis].min(low[axis]);
-                joined.1[axis] = joined.1[axis].max(high[axis]);
-            }
-        }
-        box_distance(joined.0, joined.1, point) > reach
+    let far = |boxes: &[PoleBox]| {
+        let joined = boxes.iter().copied().reduce(PoleBox::merged);
+        joined.is_some_and(|joined| joined.excludes(point, reach))
     };
     let mut spans = Vec::new();
     let mut columns = Vec::with_capacity(surface.v_count());
@@ -46,15 +36,7 @@ pub(super) fn spans_near(
         }
         columns.clear();
         for v in 0..surface.v_count() {
-            let u_range = [u, u + u_degree];
-            columns.push(match surface.pole_grid() {
-                NurbsPoleGrid::Polynomial { rows } => {
-                    support_aabb(rows, u_range, [v, v], |pole| Some(*pole))
-                }
-                NurbsPoleGrid::Rational { rows } => {
-                    support_aabb(rows, u_range, [v, v], positive_weight_point)
-                }
-            }?);
+            columns.push(PoleBox::of_block(surface, u..=u + u_degree, v..=v)?);
         }
         if far(&columns) {
             continue;
@@ -69,17 +51,6 @@ pub(super) fn spans_near(
         }
     }
     Some(spans)
-}
-
-fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>> {
-    let active = knots.get(degree..=count)?;
-    let mut poles = Vec::new();
-    for (first, pair) in active.windows(2).enumerate() {
-        if pair[0] < pair[1] {
-            poles.push(first);
-        }
-    }
-    Some(poles)
 }
 
 pub(super) enum CoarseHullState {
@@ -108,7 +79,9 @@ impl CoarseHullState {
 }
 
 pub(super) struct CoarseHull {
-    boxes: Vec<Option<Aabb>>,
+    /// Unique `(u_span, v_span)` support pole boxes (`None` if out of bounds or
+    /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
+    boxes: Vec<Option<PoleBox>>,
     node_box: [u8; COARSE_NODES],
 }
 
@@ -119,9 +92,6 @@ impl CoarseHull {
         u_vals: &[FiniteReal; COARSE_AXIS],
         v_vals: &[FiniteReal; COARSE_AXIS],
     ) -> Result<Option<Self>, EvaluationRefusal> {
-        if surface.u_periodic() || surface.v_periodic() {
-            return Ok(None);
-        }
         let (Ok(u_degree), Ok(v_degree)) = (
             usize::try_from(surface.u_degree()),
             usize::try_from(surface.v_degree()),
@@ -163,34 +133,13 @@ impl CoarseHull {
         let (unique_u, nu, u_map) = deduplicate_spans(u_spans)?;
         let (unique_v, nv, v_map) = deduplicate_spans(v_spans)?;
         let mut boxes = Vec::with_capacity(nu * nv);
-        match surface.pole_grid() {
-            NurbsPoleGrid::Polynomial { rows } => {
-                for &u_span in &unique_u[..nu] {
-                    let u_first = u_span - u_degree;
-                    for &v_span in &unique_v[..nv] {
-                        let v_first = v_span - v_degree;
-                        boxes.push(support_aabb(
-                            rows,
-                            [u_first, u_span],
-                            [v_first, v_span],
-                            |pole| Some(*pole),
-                        ));
-                    }
-                }
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                for &u_span in &unique_u[..nu] {
-                    let u_first = u_span - u_degree;
-                    for &v_span in &unique_v[..nv] {
-                        let v_first = v_span - v_degree;
-                        boxes.push(support_aabb(
-                            rows,
-                            [u_first, u_span],
-                            [v_first, v_span],
-                            positive_weight_point,
-                        ));
-                    }
-                }
+        for &u_span in &unique_u[..nu] {
+            for &v_span in &unique_v[..nv] {
+                boxes.push(PoleBox::of_block(
+                    surface,
+                    u_span - u_degree..=u_span,
+                    v_span - v_degree..=v_span,
+                ));
             }
         }
         let nv_u8 = u8::try_from(nv).ok()?;
@@ -209,11 +158,8 @@ impl CoarseHull {
 
     pub(super) fn eval_bounds(&self, point: Point3, bounds: &mut [f64; COARSE_NODES]) {
         let mut box_dists = [0.0_f64; COARSE_NODES];
-        for (dist, aabb) in box_dists.iter_mut().zip(&self.boxes) {
-            *dist = match aabb {
-                Some((low, high)) => box_distance(*low, *high, point),
-                None => 0.0,
-            };
+        for (dist, support) in box_dists.iter_mut().zip(&self.boxes) {
+            *dist = support.map_or(0.0, |support| support.distance_bound(point));
         }
         for (bound, &box_idx) in bounds.iter_mut().zip(&self.node_box) {
             *bound = box_dists[usize::from(box_idx)];
@@ -256,83 +202,10 @@ fn deduplicate_spans(
     Some((unique, count, map))
 }
 
-fn support_aabb<P>(
-    rows: &[Vec<P>],
-    u_range: [usize; 2],
-    v_range: [usize; 2],
-    point: impl Fn(&P) -> Option<FinitePoint3>,
-) -> Option<Aabb> {
-    let mut low = [f64::INFINITY; 3];
-    let mut high = [f64::NEG_INFINITY; 3];
-    for row in rows.get(u_range[0]..=u_range[1])? {
-        for pole in row.get(v_range[0]..=v_range[1])? {
-            let pt = point(pole)?;
-            for (axis, value) in [pt.x, pt.y, pt.z].into_iter().enumerate() {
-                low[axis] = low[axis].min(value);
-                high[axis] = high[axis].max(value);
-            }
-        }
-    }
-    Some((low, high))
-}
-
-fn positive_weight_point(pole: &WeightedPole3<FinitePoint3>) -> Option<FinitePoint3> {
-    (pole.weight.get() > 0.0).then_some(pole.point)
-}
-
-#[inline]
-fn box_distance(low: [f64; 3], high: [f64; 3], point: Point3) -> f64 {
-    let coordinates = [point.x, point.y, point.z];
-    let mut scale = 1.0_f64;
-    let mut squared = 0.0_f64;
-    for ((low, high), coordinate) in low.into_iter().zip(high).zip(coordinates) {
-        scale = scale.max(low.abs()).max(high.abs()).max(coordinate.abs());
-        let excess = (low - coordinate).max(coordinate - high);
-        if excess > 0.0 {
-            squared += excess * excess;
-        }
-    }
-    let bound = squared.sqrt() - EPS_HULL_ROUNDING * scale;
-    if bound.is_finite() && bound > 0.0 {
-        bound
-    } else {
-        0.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-
-    fn multi_span_surface(rational: bool) -> NurbsSurface {
-        let u_knots = vec![0.0, 0.0, 0.0, 0.0, 0.4, 0.7, 1.0, 1.0, 1.0, 1.0];
-        let v_knots = vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
-        let mut points = Vec::new();
-        for i in 0..6 {
-            let mut row = Vec::new();
-            for j in 0..4 {
-                row.push(Point3::new(
-                    f64::from(i) * 2.1,
-                    f64::from(j) * 1.7,
-                    f64::from(i + j).sin(),
-                ));
-            }
-            points.push(row);
-        }
-        let weights = rational.then(|| {
-            (0..6)
-                .map(|i| (0..4).map(|j| 0.5 + 0.25 * f64::from(i + j)).collect())
-                .collect()
-        });
-        NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(3, u_knots, false),
-            NurbsSurfaceAxis::new(2, v_knots, false),
-            NurbsSurfaceLanes::new(points, weights),
-            false,
-        )
-        .unwrap()
-    }
+    use crate::eval::pole_box::tests::{multi_span_surface, positive_weights};
 
     #[test]
     fn a_coarse_bound_never_exceeds_the_distance_to_its_node() {
@@ -345,7 +218,7 @@ mod tests {
         let (u_vals, v_vals) = (grid_vals(), grid_vals());
         let mut positive = 0;
         for rational in [false, true] {
-            let surface = multi_span_surface(rational);
+            let surface = multi_span_surface(rational.then(positive_weights));
             let budget = WorkBudget::new(1 << 20);
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             let mut state = CoarseHullState::Unbuilt;
