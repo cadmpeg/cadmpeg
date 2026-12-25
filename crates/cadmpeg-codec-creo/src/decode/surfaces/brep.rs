@@ -3590,7 +3590,7 @@ fn one_coedge_pcurve_use(value: Option<PcurveUse>) -> Vec<PcurveUse> {
 fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, curve_id: u32) {
     cadmpeg_ir::report::loss::withdraw(
         losses,
-        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
         curve_id,
     );
 }
@@ -4590,7 +4590,7 @@ pub(in super::super) fn transfer_native_brep(
                                 range = Some(sampled_range);
                                 sampled_sweep_circles.insert(*curve_id);
                             }
-                            SampledCircleRange::Refused(loss) => losses.push(loss),
+                            SampledCircleRange::Refused(loss) => losses.push(*loss),
                             SampledCircleRange::Unrelated => {}
                         }
                         if unrelated {
@@ -4627,7 +4627,7 @@ pub(in super::super) fn transfer_native_brep(
                                     range = Some(hole_range);
                                     sampled_hole_circles.insert(*curve_id);
                                 }
-                                SampledCircleRange::Refused(loss) => losses.push(loss),
+                                SampledCircleRange::Refused(loss) => losses.push(*loss),
                                 SampledCircleRange::Unrelated => {}
                             }
                         }

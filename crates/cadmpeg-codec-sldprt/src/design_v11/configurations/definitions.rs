@@ -82,7 +82,7 @@ pub(in crate::design_v11) fn project(
     for (own, feature) in current.iter().zip(&*features) {
         let unread = base.is_some_and(|base| base.holds_unread(feature));
         if let (Some(active), true) = (active, unread || !same(own, feature)) {
-            unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
+            unstated.push(format!("{} in {}", own.id.as_str(), active.as_str()));
         }
     }
     for record in &mut configurations.records {
@@ -92,7 +92,7 @@ pub(in crate::design_v11) fn project(
         let mut named = HashSet::new();
         let mut differs = |feature: &FeatureId| {
             if named.insert(feature.clone()) {
-                unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
+                unstated.push(format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
         let lane = of(&record.id);

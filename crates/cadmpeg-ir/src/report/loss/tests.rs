@@ -341,7 +341,7 @@ fn withdraw_takes_back_the_notes_of_one_kind_and_one_subject() {
         LossNote::new(LossTaxonomy::TopologyNotTransferred, "a solid was reduced").about(1),
         LossNote::new(LossTaxonomy::GeometryNotTransferred, "curve 1 is missing"),
     ];
-    withdraw(&mut losses, LossTaxonomy::GeometryNotTransferred.into(), 1);
+    withdraw(&mut losses, &LossTaxonomy::GeometryNotTransferred.into(), 1);
     assert_eq!(losses.len(), 3);
     assert_eq!(losses[0], missing(12));
     assert!(json::to_value(&losses[0]).unwrap().get("subject").is_none());

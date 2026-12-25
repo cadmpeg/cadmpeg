@@ -172,7 +172,7 @@ pub(super) fn drop_unstated(
     let mut named = NamedCount::default();
     for (body, owner) in &leaving {
         if let Owner::Partition(partition) = owner {
-            named.push(&format!("{} (Config-{partition}-Partition)", body.as_str()));
+            named.push(format!("{} (Config-{partition}-Partition)", body.as_str()));
         }
     }
     if !named.is_empty() {

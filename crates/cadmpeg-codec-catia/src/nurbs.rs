@@ -313,7 +313,7 @@ impl LaneRefusals {
     pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
         cadmpeg_ir::report::loss::withdraw(
             &mut self.notes,
-            crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind(),
+            &crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind(),
             source_offset,
         );
     }

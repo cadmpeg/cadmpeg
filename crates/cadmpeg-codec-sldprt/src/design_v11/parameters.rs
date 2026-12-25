@@ -2166,7 +2166,7 @@ pub(super) fn references_unbound(
             .as_ref()
             .filter(|owner| features.contains(owner));
         let (Some(owner), Some(quantity)) = (owner, parameter.quantity()) else {
-            unbound.push(&format!("{} = {}", parameter.id, parameter.expression));
+            unbound.push(format!("{} = {}", parameter.id, parameter.expression));
             continue;
         };
         let owned = ParameterOwner::Feature(owner.clone());

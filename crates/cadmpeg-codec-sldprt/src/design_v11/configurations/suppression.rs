@@ -171,11 +171,11 @@ impl Suppression {
         let tree = record.is_some_and(|record| record.suppressed);
         match (flag, tree) {
             (Flag::Unread, _) => {
-                self.unread.push(&named());
+                self.unread.push(named());
                 None
             }
             (Flag::Built, true) => {
-                self.disagreeing.push(&named());
+                self.disagreeing.push(named());
                 None
             }
             (Flag::Suppressed, true) => None,

@@ -318,7 +318,7 @@ fn project_configuration_design_states_within(
                 {
                     observed.insert((*id).clone());
                 } else {
-                    result.unmatched.push(&format!("{owner}/{name}"));
+                    result.unmatched.push(format!("{owner}/{name}"));
                 }
             }
         }

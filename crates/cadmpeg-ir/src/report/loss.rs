@@ -726,9 +726,9 @@ impl LossNote {
 
 /// Takes back each note of kind `code` that is [about](LossNote::about)
 /// `subject`, because a later step settled the loss.
-pub fn withdraw(losses: &mut Vec<LossNote>, code: LossKind, subject: impl fmt::Display) {
+pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
     let subject = subject.to_string();
-    losses.retain(|loss| loss.code != code || loss.subject.as_deref() != Some(subject.as_str()));
+    losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
 }
 
 // Each optional key below names itself in whatever it refuses.
