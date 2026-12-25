@@ -56,6 +56,35 @@ fn a_feature_record_without_an_id_is_counted() {
 }
 
 #[test]
+fn a_cut_after_a_feature_without_an_id_names_no_wrong_body() {
+    let target = |id: Option<u64>| {
+        let document = json!({
+            "format": "solidcraft/57",
+            "name": "Bodies",
+            "units": "mm",
+            "params": [],
+            "features": [
+                {"id": 1, "type": "box", "dx": "1", "dy": "1", "dz": "1"},
+                {"id": id, "type": "box", "dx": "2", "dy": "2", "dz": "2"},
+                {"id": 3, "type": "box", "dx": "3", "dy": "3", "dz": "3"},
+                {"id": 4, "type": "remove", "bodies": ["Body3"]}
+            ]
+        });
+        let result = decoded(serde_json::to_vec(&document).unwrap());
+        let last = result.ir().design.features.last().unwrap().clone();
+        serde_json::to_value(last).unwrap()["definition"]["operation"]["value"]["bodies"]["picks"]
+            .clone()
+    };
+    let named = target(Some(2));
+    assert_eq!(named["kind"], "named", "{named}");
+    assert!(
+        named.to_string().contains("solidcraft:design:feature#3"),
+        "{named}"
+    );
+    assert_eq!(target(None)["kind"], "unread");
+}
+
+#[test]
 fn a_repeated_occurrence_id_places_the_first_record_alone() {
     let document = json!({
         "format": "solidcraft/57",

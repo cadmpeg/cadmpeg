@@ -202,6 +202,7 @@ pub(crate) fn decode(
         for record in features {
             let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
                 walk.tally.nameless += 1;
+                walk.bodies.read(record);
                 continue;
             };
             if !seen.insert(feature_id) {
