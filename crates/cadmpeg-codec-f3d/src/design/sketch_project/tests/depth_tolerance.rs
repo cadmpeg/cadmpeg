@@ -118,7 +118,7 @@ fn sketch_point(depth: f64) -> SketchPoint {
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            14,
+            std::num::NonZeroU64::new(14).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
             None,
             depth,

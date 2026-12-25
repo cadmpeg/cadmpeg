@@ -13,6 +13,7 @@ import tempfile
 import tomllib
 from unittest.mock import patch
 
+from scripts import ci_codec_families
 from scripts.ci_scope import STATIC_ONLY, parse_name_status, select, lock_dependents
 from scripts.ci_cargo import command, main as cargo_main
 
@@ -602,6 +603,8 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(scope['static'])
         self.assertFalse(scope['audit'])
         self.assertFalse(scope['inventor_cli'])
+        self.assertFalse(scope['package_check'])
+        self.assertFalse(scope['package_verify'])
         self.assertFalse(select(ROOT, ['Cargo.toml'], tested=True)['full'])
 
     def test_single_codec_gates_follow_their_build_inputs(self):
@@ -778,6 +781,107 @@ class ScopeTests(unittest.TestCase):
     def test_fuzz_follows_the_fuzz_crate_dependencies(self):
         self.assertTrue(select(ROOT, ['crates/cadmpeg-codec-f3d/src/lib.rs'])['fuzz'])
         self.assertFalse(select(ROOT, ['crates/cadmpeg-registry/src/lib.rs'])['fuzz'])
+
+    def test_codec_family_helper_and_facade_share_single_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'Cargo.toml').write_text(
+                '[workspace]\nmembers=["crates/*"]\nexclude=["crates/cadmpeg-fuzz"]\n'
+            )
+            manifests = {
+                'cadmpeg-f3d-native': '[package]\nname="cadmpeg-f3d-native"\n',
+                'cadmpeg-codec-f3d': (
+                    '[package]\nname="cadmpeg-codec-f3d"\n'
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                ),
+                'cadmpeg-registry': (
+                    '[package]\nname="cadmpeg-registry"\n'
+                    '[dependencies]\ncadmpeg-codec-f3d={path="../cadmpeg-codec-f3d"}\n'
+                ),
+                'cadmpeg': (
+                    '[package]\nname="cadmpeg"\n'
+                    '[dependencies]\ncadmpeg-registry={path="../cadmpeg-registry"}\n'
+                ),
+                'cadmpeg-fuzz': (
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                ),
+            }
+            for name, text in manifests.items():
+                package = root / 'crates' / name
+                package.mkdir(parents=True)
+                (package / 'Cargo.toml').write_text(text)
+            expected = ['cadmpeg', 'cadmpeg-codec-f3d', 'cadmpeg-f3d-native', 'cadmpeg-registry']
+            with patch.dict(
+                ci_codec_families.CODEC_FAMILIES,
+                {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+                clear=True,
+            ):
+                for path in (
+                    'crates/cadmpeg-f3d-native/src/lib.rs',
+                    'crates/cadmpeg-codec-f3d/src/lib.rs',
+                ):
+                    with self.subTest(path=path):
+                        scope = select(root, [path])
+                        self.assertEqual(scope['codec_scope'], ['f3d'])
+                        self.assertEqual(scope['packages'], expected)
+                        self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+                        self.assertTrue(scope['fuzz'])
+
+                # A non-codec fuzz dependent of a helper crate clears `codec_scope`.
+                shared = root / 'crates' / 'shared'
+                shared.mkdir(parents=True)
+                (shared / 'Cargo.toml').write_text(
+                    '[package]\nname="shared"\n'
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                )
+                (root / 'crates' / 'cadmpeg-fuzz' / 'Cargo.toml').write_text(
+                    '[dependencies]\nshared={path="../shared"}\n'
+                )
+                widened = select(root, ['crates/cadmpeg-f3d-native/src/lib.rs'])
+                self.assertEqual(widened['codec_scope'], [])
+                self.assertEqual(widened['test_shards'], ['workspace'])
+                self.assertTrue(widened['fuzz'])
+
+    def test_package_checker_and_exclude_edits_scope_packaging_tiers(self):
+        checker = select(ROOT, ['scripts/check-crate-package.py'])
+        self.assertFalse(checker['full'])
+        self.assertFalse(checker['rust'])
+        self.assertTrue(checker['static'])
+        self.assertTrue(checker['package_check'])
+        self.assertTrue(checker['package_verify'])
+
+        checker_test = select(ROOT, ['scripts/test_check_crate_package.py'])
+        self.assertFalse(checker_test['full'])
+        self.assertFalse(checker_test['rust'])
+        self.assertTrue(checker_test['package_check'])
+        self.assertFalse(checker_test['package_verify'])
+
+        routine = select(ROOT, ['crates/cadmpeg-codec-f3d/src/lib.rs'])
+        self.assertTrue(routine['package_check'])
+        self.assertFalse(routine['package_verify'])
+
+        manifest_rel = 'crates/cadmpeg-codec-f3d/Cargo.toml'
+        head_text = (ROOT / manifest_rel).read_text()
+        unchanged_excl = select(ROOT, [manifest_rel], base_manifests={manifest_rel: head_text})
+        self.assertTrue(unchanged_excl['package_check'])
+        self.assertFalse(unchanged_excl['package_verify'])
+
+        changed_excl = select(
+            ROOT,
+            [manifest_rel],
+            base_manifests={manifest_rel: head_text.replace('tests/golden/**', 'tests/other/**')},
+        )
+        self.assertTrue(changed_excl['package_check'])
+        self.assertTrue(changed_excl['package_verify'])
+
+        no_base = select(ROOT, [manifest_rel])
+        self.assertTrue(no_base['package_verify'])
+
+        lint_body, lint_if = ci_job('lint')
+        self.assertIn("needs.changes.outputs.package_check == 'true' && github.event.pull_request.draft != true", lint_if)
+        self.assertIn("if: needs.changes.outputs.rust == 'true'", lint_body)
+        self.assertIn("python3 scripts/check-crate-package.py package --skip-fetch", lint_body)
+        self.assertIn("python3 scripts/check-crate-package.py check --skip-fetch --scope-non-golden-excludes", lint_body)
 
 
 if __name__ == '__main__':

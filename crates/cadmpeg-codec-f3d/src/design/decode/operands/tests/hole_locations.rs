@@ -59,7 +59,7 @@ fn sketch_point(stream: &str, record_index: u32, owner: u32, persistent_id: u64)
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            persistent_id,
+            std::num::NonZeroU64::new(persistent_id).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             Some(2),
             0.0,

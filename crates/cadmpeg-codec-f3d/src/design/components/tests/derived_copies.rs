@@ -10,11 +10,12 @@ fn derived_scope(
     record: u32,
     construction: DesignDerivedInstanceConstruction,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
         record,
-    );
+    )
+    .unwrap();
     if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
         scope.payload_mut()
     {

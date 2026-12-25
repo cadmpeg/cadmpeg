@@ -77,7 +77,7 @@ mod tests {
     fn a_visual_token_reads_to_its_largest_length() {
         let read = |value: &str| {
             let mut bytes = Vec::new();
-            crate::test_support::lp_utf16(&mut bytes, value);
+            cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, value);
             super::lp_visual_token(&bytes, 0).map(|(value, end)| (value, end == bytes.len()))
         };
         let guid = "11111111-2222-3333-4444-555555555555";

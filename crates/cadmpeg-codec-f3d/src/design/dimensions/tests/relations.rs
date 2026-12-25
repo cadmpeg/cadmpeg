@@ -1344,7 +1344,7 @@ fn counted_group(
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            40,
+            std::num::NonZeroU64::new(40).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             0.0,

@@ -59,7 +59,8 @@ fn bind(
     texts: &[SketchText],
     entities: &[SketchEntity],
 ) -> (ProfileRef, Vec<String>) {
-    let scope = DesignParameterScope::empty(SCOPE, DesignScopePayload::Extrude(None), 12);
+    let scope =
+        DesignParameterScope::try_empty(SCOPE, DesignScopePayload::Extrude(None), 12).unwrap();
     let mut extrusion = crate::test_support::extrusion::new_body(&scope, plate());
     let extrusions = std::slice::from_mut(&mut extrusion);
     let losses =

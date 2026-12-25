@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{membership, terminal_membership, COMPONENT_GUID};
-use crate::test_support::typed_local_reference;
+use crate::bytes::test_support::typed_local_reference;
 
 fn local_tail(bodies: &[u64], owner: u64) -> Vec<u8> {
     let reference = |bytes: &mut Vec<u8>, target: u64| {

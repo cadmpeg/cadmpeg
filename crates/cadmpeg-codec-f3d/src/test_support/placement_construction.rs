@@ -225,7 +225,8 @@ pub(crate) fn primitive_scope(
     reference_members: Vec<u32>,
     primitive: crate::records::feature::primitives::DesignSolidPrimitive,
 ) -> crate::records::feature::scope::DesignParameterScope {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(id, kind, 1);
+    let mut scope =
+        crate::records::feature::scope::DesignParameterScope::try_empty(id, kind, 1).unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
