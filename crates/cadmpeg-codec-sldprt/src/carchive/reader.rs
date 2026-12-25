@@ -651,6 +651,35 @@ impl WalkedEntity {
 
 const CHAMFER_CLASS: &str = "Chamfer_c";
 
+/// One chain of the curves of a sketch (`moSketchChain_c`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchChain {
+    /// The position after the object.
+    pub(crate) end: usize,
+    /// The number of the contour that the chain makes.
+    pub(crate) contour: u32,
+    /// The chain identifiers of its curves, in order.
+    pub(crate) curves: Vec<u32>,
+}
+
+/// The guide curves of a loft.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedGuides {
+    /// The name of the loft feature.
+    pub(crate) name: String,
+    /// Each guide, where it is one contour of one sketch.
+    pub(crate) guides: Vec<Option<GuideContour>>,
+}
+
+/// A guide curve that is one contour of a sketch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GuideContour {
+    /// The feature number of the sketch.
+    pub(crate) sketch: u32,
+    /// The chain identifiers of the curves of the contour, in order.
+    pub(crate) curves: Vec<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedList {
     pub(crate) at: usize,
@@ -808,9 +837,13 @@ pub(crate) struct Reader<'b> {
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     pub(crate) plane_objects: LayeredMap<usize, PlaneObject>,
     pub(crate) sweeps: Vec<WalkedSweep>,
-    /// The curve identifiers of each `moSketchChain_c` read, with the position
-    /// after the object, in stream order.
-    pub(crate) sketch_chains: Vec<(usize, Vec<u32>)>,
+    /// The `moSketchChain_c` objects read, in stream order.
+    pub(crate) sketch_chains: Vec<SketchChain>,
+    /// The number of the contour that each component profile with a chooser takes, with the
+    /// position after the chooser, in stream order.
+    pub(crate) contours: Vec<(usize, u32)>,
+    /// The lofts read whose guide curves are contours of sketches, in stream order.
+    pub(crate) guides: Vec<WalkedGuides>,
     pub(crate) face_refs: Vec<WalkedFaceReference>,
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
@@ -967,6 +1000,8 @@ pub(crate) struct Snapshot {
     plane_objects: LayeredMap<usize, PlaneObject>,
     sweeps: usize,
     sketch_chains: usize,
+    contours: usize,
+    guides: usize,
     face_refs: usize,
     end_specs: usize,
     edge_refs: usize,
@@ -1062,6 +1097,8 @@ impl<'b> Reader<'b> {
             plane_objects: LayeredMap::default(),
             sweeps: Vec::new(),
             sketch_chains: Vec::new(),
+            contours: Vec::new(),
+            guides: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
             end_direction: None,
@@ -1200,6 +1237,8 @@ impl<'b> Reader<'b> {
             plane_objects: self.plane_objects.clone(),
             sweeps: self.sweeps.len(),
             sketch_chains: self.sketch_chains.len(),
+            contours: self.contours.len(),
+            guides: self.guides.len(),
             face_refs: self.face_refs.len(),
             end_specs: self.end_specs.len(),
             edge_refs: self.edge_refs.len(),
@@ -1285,6 +1324,8 @@ impl<'b> Reader<'b> {
         self.plane_objects = snapshot.plane_objects;
         self.sweeps.truncate(snapshot.sweeps);
         self.sketch_chains.truncate(snapshot.sketch_chains);
+        self.contours.truncate(snapshot.contours);
+        self.guides.truncate(snapshot.guides);
         self.face_refs.truncate(snapshot.face_refs);
         self.end_specs.truncate(snapshot.end_specs);
         self.edge_refs.truncate(snapshot.edge_refs);
@@ -2287,6 +2328,11 @@ impl<'b> Reader<'b> {
             .pointed_at(edge_at, edge)
             .and_then(|at| self.entities.get(&at).cloned().flatten());
         self.edge_radii.push(WalkedRadius { at, name, edge });
+    }
+
+    /// Keep the number of the contour that the component profile being read takes.
+    pub(crate) fn note_contour(&mut self, contour: u32) {
+        self.contours.push((self.p, contour));
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
