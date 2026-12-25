@@ -17,6 +17,7 @@ use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::minimum::sampled;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
@@ -45,10 +46,10 @@ const MAX_EDGE_SAMPLES: usize = 1 << 17;
 /// the edge, not to the face that first reads them, so every face that
 /// shares the edge reads the same samples in any meshing order.
 const EDGE_WORK: usize = 1 << 28;
-/// Ternary-search steps of a curve-parameter projection.
-const NEAREST_STEPS: usize = 100;
+/// Golden-section steps of a curve-parameter projection.
+const NEAREST_STEPS: u32 = 100;
 /// Samples of the coarse search of a curve-parameter projection.
-const NEAREST_SAMPLES: u8 = 64;
+const NEAREST_SAMPLES: u32 = 64;
 /// Ratio of a pcurve point's distance from its edge point to the surface
 /// size above which the pcurve is not used for that coedge.
 const PCURVE_MISMATCH: f64 = 1e-3;
@@ -220,34 +221,12 @@ impl Sampler<'_, '_> {
         point: Point3,
         domain: [f64; 2],
     ) -> Result<Option<f64>, Refusal> {
-        let gap = |t: f64| -> Result<Option<f64>, Refusal> {
-            Ok(self.curve_point(curve, t)?.map(|on| distance(on, point)))
+        let gap = |t: f64| -> Result<f64, Refusal> {
+            let on = self.curve_point(curve, t)?;
+            Ok(on.map_or(f64::INFINITY, |on| distance(on, point)))
         };
-        let span = domain[1] - domain[0];
-        let step = span / f64::from(NEAREST_SAMPLES);
-        let mut best: Option<(f64, f64)> = None;
-        for sample in 0..=NEAREST_SAMPLES {
-            let t = domain[0] + step * f64::from(sample);
-            if let Some(value) = gap(t)? {
-                if best.is_none_or(|(_, nearest)| value < nearest) {
-                    best = Some((t, value));
-                }
-            }
-        }
-        let Some((t, _)) = best else {
-            return Ok(None);
-        };
-        let (mut low, mut high) = (t - step, t + step);
-        for _ in 0..NEAREST_STEPS {
-            let first = low + (high - low) / 3.0;
-            let second = high - (high - low) / 3.0;
-            match (gap(first)?, gap(second)?) {
-                (Some(a), Some(b)) if a <= b => high = second,
-                (Some(_), Some(_)) => low = first,
-                _ => break,
-            }
-        }
-        Ok(Some(f64::midpoint(low, high)))
+        let nearest = sampled(domain, NEAREST_SAMPLES, NEAREST_STEPS, 0.0, gap)?;
+        Ok(nearest.map(|nearest| nearest.parameter))
     }
 
     /// The parameter range of an edge, from the model or from its vertices.
