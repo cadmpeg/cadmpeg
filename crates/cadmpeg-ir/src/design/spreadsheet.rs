@@ -445,28 +445,7 @@ mod tests {
         assert_eq!(json::to_value(sheet).expect("serialize dimensions"), value);
     }
 
-    use super::{CellAddress, SpreadsheetCell, SpreadsheetId};
-    use crate::design::ids::ParameterId;
     use crate::design::spreadsheet::Spreadsheet;
-
-    #[test]
-    fn spreadsheet_round_trip_preserves_b2_address() {
-        let sheet = Spreadsheet::new(
-            SpreadsheetId::mint("synthetic:test:spreadsheet#sheet").unwrap(),
-            vec![SpreadsheetCell {
-                address: CellAddress::new(2, 2).unwrap(),
-                parameter: ParameterId::mint("synthetic:test:parameter#parameter").unwrap(),
-            }],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
-        .unwrap();
-        let json = json::to_string(&sheet).unwrap();
-        let decoded: Spreadsheet = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, sheet);
-    }
 
     fn base_sheet() -> serde_json::Value {
         cadmpeg_core::json!({

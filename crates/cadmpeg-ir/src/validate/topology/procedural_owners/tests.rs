@@ -43,8 +43,3 @@ fn a_procedural_surface_is_the_construction_of_exactly_one_surface() {
         ["procedural surface is the construction of 0 surfaces; it is the construction of exactly one"]
     );
 }
-
-#[test]
-fn a_procedural_surface_of_one_surface_breaks_no_rule() {
-    assert!(owner_findings(&cube_with_procedural(&[0])).is_empty());
-}

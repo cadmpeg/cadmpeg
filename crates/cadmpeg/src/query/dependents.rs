@@ -25,6 +25,7 @@ use crate::design_projection::{select_feature, select_parameter, select_scope, D
 
 const HEADER: &[&str] = &["scope", "kind", "id", "name", "via"];
 
+/// Arguments for `query dependents`.
 #[derive(Debug, Args)]
 pub(crate) struct DependentsArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.

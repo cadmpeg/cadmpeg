@@ -346,9 +346,6 @@ pub(crate) struct Brep {
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     pub(crate) body_linear_precisions: Vec<cadmpeg_ir::scalar::PositiveLength>,
-    /// Source-local sequence-to-attribute links carried by face bridge
-    /// records. The decode boundary retains this map only for the active
-    /// source because SWIFT identifiers resolve in that source namespace.
     pub(crate) face_bridge_sequences: Vec<(u32, u32)>,
     pub(crate) edge_use_sequences: Vec<(u32, u32)>,
     pub(crate) vertex_use_sequences: Vec<(u32, u32)>,

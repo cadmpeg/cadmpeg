@@ -55,7 +55,6 @@ const CLASSES: [(LinearGeneralClass, [f64; ISO_RANGES]); 4] = [
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Linear {
-    /// The array by decimal places, in model length units.
     ByDecimals([f64; ENTRIES]),
     /// A class whose stored table equals ISO 2768-1 table 1.
     Iso2768(LinearGeneralClass),
@@ -64,7 +63,6 @@ enum Linear {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Record {
     linear: Result<Linear, &'static str>,
-    /// In degrees.
     angular: [f64; ENTRIES],
 }
 

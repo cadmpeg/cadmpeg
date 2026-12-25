@@ -33,8 +33,6 @@ use cadmpeg_core::convert::f64_from_index;
 const SECTION_ITERATIONS: usize = 64;
 const SECTION_PLAIN_ITERATIONS: usize = 8;
 const SECTION_RESIDUAL: f64 = 1.0e-10;
-/// Distance in millimetres between a section's plane and its target at which an ill-conditioned
-/// solve stops trying. This moves the section along the blend without taking it off the surface.
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
@@ -677,10 +675,8 @@ fn spine_domain(
     })
 }
 
-/// Largest distance between the ends of a closed spline spine, in millimeters.
 const CLOSED_SPINE_GAP: f64 = 1e-9;
 
-/// Whether the spline `spine` starts and ends `domain` at one point.
 fn spine_closes(
     admission: admission::EvaluationAdmission<'_, '_>,
     spine: &SolvedCurveGeometry,
@@ -1179,9 +1175,6 @@ struct NurbsFoot {
 }
 
 impl NurbsFoot {
-    /// The parameter step toward the closest point. It uses the surface's curvature where that
-    /// describes a minimum of the distance, because the step without curvature slows to a crawl
-    /// as the point nears a center of curvature.
     fn step(&self) -> Option<[f64; 2]> {
         let (du, dv, arm) = (self.du, self.dv, self.arm);
         let (right_u, right_v) = (arm.dot(du), arm.dot(dv));
@@ -1235,8 +1228,6 @@ fn nurbs_foot(
 }
 
 enum SpineSeeds<'a> {
-    /// A degree-one spine is a coarse chart whose kinks would make the section
-    /// vary unevenly along it.
     Chart(SmoothChart),
     Curve(&'a CurveId),
 }
@@ -2132,7 +2123,6 @@ mod tests {
             NurbsCurve::from_lanes(degree, knots, poles, None, false).unwrap()
         };
         assert!(closes(ring(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0])));
-        // A quadratic whose knots are not clamped does not reach its end poles.
         assert!(!closes(ring(2, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])));
         assert!(!closes(chart_along_y(0.0, 0.0)));
     }

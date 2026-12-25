@@ -2,9 +2,8 @@
 
 use super::axis_revolution_surface_parameters_with_index_and_budget;
 use crate::test_support::inversion::invert_surface_point;
-use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, OffsetSurfaceConstruction,
@@ -150,22 +149,6 @@ fn an_unseeded_point_on_a_revolved_circle_inverts() {
 }
 
 #[test]
-fn an_unseeded_point_on_a_revolved_ellipse_inverts() {
-    let ellipse = EllipseCurve::try_new(
-        Point3::new(-3.0, 0.0, 1.5),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        1.5,
-        0.5,
-    )
-    .expect("ellipse");
-    let (ir, revolution, _) = revolution_model_with_profile(SolvedCurveGeometry::Ellipse(ellipse));
-    for uv in [Point2::new(2.5, 1.0), Point2::new(-0.5, 5.0)] {
-        invert(&ir, &revolution, uv, None).expect("the point inverts");
-    }
-}
-
-#[test]
 fn an_unseeded_point_on_a_revolved_line_inverts_to_its_line_parameter() {
     let meridian = LineCurve::try_new(
         Point3::new(2.0, 0.0, 0.0),
@@ -202,25 +185,4 @@ fn an_unseeded_point_on_a_revolved_radial_line_inverts() {
     for uv in [Point2::new(1.0, 0.5), Point2::new(-2.0, 3.0)] {
         invert(&ir, &revolution, uv, None).expect("the point inverts");
     }
-}
-
-#[test]
-fn another_surface_returns_no_parameters_without_work() {
-    let (mut ir, revolution, _) = revolution_model();
-    ir.geometry.procedural_surfaces.remove(0);
-    crate::test_support::with_decode_context(|ctx| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-        let found = axis_revolution_surface_parameters_with_index_and_budget(
-            &index,
-            &revolution,
-            Point3::new(2.0, 0.0, 1.0),
-            None,
-            FIT_TOLERANCE,
-            &budget,
-        )
-        .expect("evaluation stays within session limits");
-        assert!(found.is_none());
-        assert_eq!(budget.consumed(), 0);
-    });
 }

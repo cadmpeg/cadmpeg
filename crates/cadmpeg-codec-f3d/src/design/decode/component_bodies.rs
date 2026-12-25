@@ -120,9 +120,6 @@ pub(crate) fn valid_owner<'a>(
         })
 }
 
-/// The roster proof of each owner record that exactly one roster lists, where
-/// the roster and its component definition name each other and no other roster
-/// names that component definition. Empty when a registered roster is unread.
 fn owner_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -310,10 +307,6 @@ pub(crate) fn release_contested_roster_owners(
 
 pub(crate) struct BodyMemberships {
     pub(crate) owners: BTreeMap<u64, OwnerResolution>,
-    /// Owner resolution of each Body presentation whose terminal container
-    /// reference points to an admitted Body container owned by a component.
-    /// Kept separate from `owners` so forward-list absence continues to gate
-    /// `history_only` detection.
     pub(crate) back_owners: BTreeMap<u64, OwnerResolution>,
     pub(crate) complete: bool,
 }

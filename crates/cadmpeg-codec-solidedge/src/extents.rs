@@ -93,9 +93,7 @@ const DRAFT_ANGLE_AFTER_NAME: usize = 476;
 
 #[derive(Clone, Copy)]
 enum Shape {
-    /// An extruded protrusion (`cut` false) or cutout (`cut` true).
     Extrude { cut: bool },
-    /// A revolved protrusion.
     Revolve { cut: bool },
 }
 
@@ -187,7 +185,6 @@ pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     }
 }
 
-/// Finite scalar value of a `Double Value Object`.
 pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
     cluster
         .object(id)
@@ -196,7 +193,6 @@ pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
         .filter(|value| value.is_finite())
 }
 
-/// Three consecutive finite `f64` values starting at `at`.
 pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
     let x = View::f64_le_at(bytes, at)?;
     let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
@@ -439,11 +435,8 @@ fn key_point_limit(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlaneOrder {
-    /// The start plane is the lower one.
     Stored,
-    /// The end plane is the lower one.
     Reversed,
-    /// The planes cross in the profile, or no curve of the profile reads.
     Unproved,
 }
 

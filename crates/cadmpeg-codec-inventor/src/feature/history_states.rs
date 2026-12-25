@@ -15,7 +15,7 @@ use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
     walk_entity_versions, walk_entity_versions_until, ChainFraming, DeltaStateView, EntityChange,
-    FramedSpan, HistoryChain, RecordArchiveFrames,
+    FramedSpan, HistoryChain, PreframedRecords, RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
@@ -49,7 +49,6 @@ pub(crate) fn creates_body(kind: &str) -> bool {
 }
 pub(crate) const LOFT_TAG: &str = "loft";
 
-/// Schema-44 attribute families that carry source-name pairs.
 const SCHEMA_44_FAMILIES: [&str; 6] = [
     "INV_NMX_GEN_TAG",
     "INV_NMX_SWEEPGENERATED_TAG",
@@ -58,7 +57,6 @@ const SCHEMA_44_FAMILIES: [&str; 6] = [
     "INV_NMX_BLEND_TAG",
     "INV_NMX_FEATURE_TAG",
 ];
-/// The last classes of the schema-38, -40, and -42 naming tags.
 const NAMING_TAG_CHAIN: [&str; 3] = ["NMx_Brep_tag", "NamingMatching", "attrib"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,10 +74,7 @@ pub(crate) struct StateIndex {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unread {
-    /// The chain does not frame, does not close, or does not agree with the
-    /// archived records.
     Unclosed,
-    /// The scan passed its work cap.
     Bounded,
 }
 
@@ -91,17 +86,13 @@ pub(crate) struct UnreadChain {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reading {
-    /// The chain was not read.
     Unread(Unread),
-    /// The chain closed.
     Read(StateIndex),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Class {
-    /// A body record with its key.
     Body(i64),
-    /// A naming attribute with its stored schema and the source indices it lists.
     Naming(i64, Vec<u32>),
 }
 
@@ -112,8 +103,6 @@ fn long(record: &Record, index: usize) -> Option<i64> {
     }
 }
 
-/// The stored schema and the source indices of a naming attribute, or `None`
-/// when the record is not a naming tag of a recognized form.
 pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
     let named = is_custom(record)
         || (leading_class(record)?.starts_with("NMx_")
@@ -143,15 +132,13 @@ pub(crate) struct Chain<'a> {
 }
 
 pub(crate) enum Prepared<'a> {
-    /// The chain was not read.
     Unread(Unread),
-    /// The chain frames and agrees with its archived records.
     Ready(Box<Chain<'a>>),
 }
 
 pub(crate) struct FramedChain {
     chain: HistoryChain,
-    preframed: RefCell<HashMap<usize, Record>>,
+    preframed: RefCell<PreframedRecords>,
 }
 
 impl std::ops::Deref for FramedChain {
@@ -209,11 +196,8 @@ pub(crate) fn prepare<'a>(
 }
 
 pub(crate) enum Framing {
-    /// The stream holds no `delta_state` record.
     Absent,
-    /// The chain does not frame.
     Unread(UnreadChain),
-    /// Every state frames.
     Framed(FramedChain),
 }
 
@@ -251,11 +235,8 @@ pub(crate) fn frame_chain(
 
 #[derive(Default)]
 struct LiveClasses {
-    /// The revision at each slot whose record has a class.
     slots: HashMap<i64, i64>,
-    /// Live body records by body key.
     bodies: BTreeMap<i64, usize>,
-    /// Live naming attributes by the source indices they list.
     sources: BTreeMap<u32, usize>,
 }
 
@@ -527,17 +508,11 @@ cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
 cadmpeg_core::named_optional_field!(deserialize_result_key, i64, "result_key");
 
 pub(crate) struct Inputs<'a> {
-    /// Stored result collections of the projected features.
     pub(crate) results: &'a [super::result::FeatureResult],
-    /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
-    /// History nodes, and the operation records keyed by their record id.
     pub(crate) nodes: super::node::Nodes<'a>,
-    /// Kernel-entity links.
     pub(crate) kernel_links: &'a [PmDcKernelEntityLink],
-    /// Joins of wrappers to kernel-entity links.
     pub(crate) wrapper_links: &'a [WrapperLink],
-    /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
 }
 
@@ -770,9 +745,7 @@ pub(crate) struct VisitedState<'v, 'c> {
 }
 
 pub(crate) enum Cut {
-    /// The local work cap of the reader refuses the state.
     Bounded,
-    /// The decode refuses the state.
     Refused(CodecError),
 }
 
@@ -784,9 +757,7 @@ impl From<CodecError> for Cut {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Walked {
-    /// To the oldest state that the reader asked for.
     All,
-    /// To the state that the reader's local work cap refused.
     Bounded,
 }
 
@@ -795,26 +766,18 @@ pub(crate) struct Closed<'a> {
     pub(crate) archived_ids: Vec<i64>,
     pub(crate) active_count: i64,
     pub(crate) index: StateIndex,
-    /// The save format version of the carrier header.
     save_format_version: Option<u32>,
     frames: RefCell<Option<RecordArchiveFrames>>,
     archive: OnceCell<Option<HashMap<i64, Record>>>,
     subtypes: OnceCell<SubtypeTable>,
 }
 
-/// The records of the carrier stream that a state selects from.
 #[derive(Clone, Copy)]
 pub(crate) struct Stream<'c> {
-    /// Records of every revision, by revision identifier.
     pub(crate) archive: &'c HashMap<i64, Record>,
-    /// The subtype definitions of the stream, which `{ref N}` numbers in
-    /// every state.
     pub(crate) subtypes: &'c SubtypeTable,
 }
 
-/// Subtype definitions of the carrier, in byte order: the active records,
-/// then the archived revisions. A `{ref N}` in a history state names
-/// definition `N` of this table, including a definition the state does not list.
 pub(crate) fn stream_subtype_table(
     archive: &HashMap<i64, Record>,
     save_format_version: Option<u32>,
@@ -825,7 +788,6 @@ pub(crate) fn stream_subtype_table(
 }
 
 impl<'a> Closed<'a> {
-    /// Join a prepared chain to its state index.
     pub(crate) fn new(
         chain: Chain<'a>,
         index: StateIndex,
@@ -885,11 +847,6 @@ impl<'a> Closed<'a> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn archive_built(&self) -> bool {
-        self.archive.get().is_some()
-    }
-
     pub(crate) fn archive(&self) -> Option<&HashMap<i64, Record>> {
         self.archive
             .get_or_init(|| {
@@ -899,8 +856,6 @@ impl<'a> Closed<'a> {
             .as_ref()
     }
 
-    /// The archive with its subtype definitions. `None` when the archive does
-    /// not close.
     pub(crate) fn stream(&self) -> Option<Stream<'_>> {
         let archive = self.archive()?;
         Some(Stream {
@@ -913,12 +868,8 @@ impl<'a> Closed<'a> {
 }
 
 pub(crate) enum Read<'a> {
-    /// The carrier has no chain to read: it is not an ASM carrier, its header
-    /// does not parse, or the stream holds no `delta_state` record.
     Absent,
-    /// The chain was not read.
     Unread(UnreadChain),
-    /// The chain closed.
     Closed(Box<Closed<'a>>),
 }
 

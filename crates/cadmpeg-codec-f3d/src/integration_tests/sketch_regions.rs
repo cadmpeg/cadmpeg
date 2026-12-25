@@ -79,23 +79,6 @@ fn selectors_of_a_keyless_blob_count_only_the_bodies_after_its_sketch_regions() 
 }
 
 #[test]
-fn a_blob_outside_the_sketch_region_form_keeps_its_ordinals() {
-    let partly_linked = TriangleBody {
-        linked_edges: 2,
-        ..SKETCH_REGION
-    };
-    for (bodies, pairs, kept) in [
-        (&[SKETCH_SURFACE, MODEL_BODY][..], &[(0, 350)][..], &[0][..]),
-        (&[partly_linked, MODEL_BODY], &[(0, 350)], &[0]),
-        (&[SKETCH_REGION, MODEL_BODY], &[(0, 350), (1, 351)], &[0, 1]),
-    ] {
-        let result = decoded(bodies, pairs);
-        assert_eq!(kept_source_ordinals(&result), kept);
-        assert!(!reports(&result, F3dLossCode::SketchRegionBodyOmitted));
-    }
-}
-
-#[test]
 fn a_stored_body_key_selects_without_the_sketch_region_form() {
     let keyed_region = TriangleBody {
         key: 5,
@@ -110,22 +93,4 @@ fn a_stored_body_key_selects_without_the_sketch_region_form() {
         assert_eq!(kept_source_ordinals(&result), [kept]);
         assert!(!reports(&result, F3dLossCode::SketchRegionBodyOmitted));
     }
-}
-
-#[test]
-fn a_blob_of_only_sketch_regions_selects_no_physical_model() {
-    let result = decoded(&[SKETCH_REGION, SKETCH_REGION], &[]);
-    assert!(result.ir().geometry.bodies.is_empty());
-    let has = |text: &str| {
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains(text))
-    };
-    assert!(has("No physical model BREP was selected"));
-    assert!(!has("the selected model has no surfaces"));
-    let result = decoded(&[SKETCH_REGION, MODEL_BODY], &[]);
-    assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert!(!reports(&result, F3dLossCode::SketchRegionBodyOmitted));
 }

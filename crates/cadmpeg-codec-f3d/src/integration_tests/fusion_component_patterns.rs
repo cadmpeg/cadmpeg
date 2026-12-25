@@ -8,10 +8,8 @@ use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::CadIr;
 
-/// Largest distance in millimetres of an occurrence from its place.
 const EPS_PLACE_MM: f64 = 1e-6;
 
-/// The one component pattern of `ir`.
 fn pattern(ir: &CadIr) -> &ComponentPattern {
     let mut patterns = ir.design.features.iter().filter_map(|feature| {
         assert!(
@@ -28,7 +26,6 @@ fn pattern(ir: &CadIr) -> &ComponentPattern {
     pattern
 }
 
-/// Asserts that the occurrence `id` stands at `x` and `y`, in millimetres.
 #[track_caller]
 fn assert_place(ir: &CadIr, id: &OccurrenceId, [x, y]: [f64; 2]) {
     let occurrence = ir
@@ -44,7 +41,6 @@ fn assert_place(ir: &CadIr, id: &OccurrenceId, [x, y]: [f64; 2]) {
     );
 }
 
-/// The seed of `pattern`, which its own item places before the pattern.
 #[track_caller]
 fn seed<'a>(ir: &CadIr, pattern: &'a ComponentPattern) -> &'a OccurrenceId {
     let Picks::Named(picks) = &pattern.seeds.picks else {
@@ -89,7 +85,6 @@ fn a_rectangular_component_pattern_names_the_occurrence_at_each_grid_position() 
             let [occurrence] = instance.occurrences.as_slice() else {
                 panic!("one seed");
             };
-            // The copies along direction two have no distance.
             assert_place(ir, occurrence, [50.0 + 20.0 * f64::from(u), 0.0]);
             (u, v)
         })

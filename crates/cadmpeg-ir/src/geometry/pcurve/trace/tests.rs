@@ -16,7 +16,6 @@ fn node(t: f64, uv: [f64; 2], tangent: Option<[f64; 2]>) -> TraceNode {
 fn a_parameter_rate_gives_the_closest_direction_of_the_tangent_plane() {
     let du = Vector3::new(2.0, 0.0, 0.0);
     let dv = Vector3::new(1.0, 4.0, 0.0);
-    // 3·du − 0.5·dv, with a part along the normal that no step reaches.
     let along = Vector3::new(5.5, -2.0, 7.0);
     let rate = parameter_rate([du, dv], along).expect("a tangent plane");
     assert!((rate.u - 3.0).abs() < 1e-15 && (rate.v + 0.5).abs() < 1e-15);
@@ -27,8 +26,6 @@ fn a_parameter_rate_gives_the_closest_direction_of_the_tangent_plane() {
     );
 }
 
-/// A Hermite span reproduces a cubic in `t` exactly: its middle is the
-/// cubic's value there.
 #[test]
 fn a_hermite_span_reproduces_a_cubic() {
     let f = |t: f64| [t * t * t - 2.0 * t, 0.5 * t * t + t];

@@ -27,7 +27,6 @@ const MAX_SPAN_EVALS: usize = 16_384;
 // resource-cap: MAX_SPLIT_EVALS = 4
 const MAX_SPLIT_EVALS: usize = 8_192;
 
-/// The most crossings of one pair of curves. A pair with more is degenerate.
 // resource-cap: MAX_CLUSTER_COUNT = 4
 const MAX_CLUSTER_COUNT: usize = 64;
 
@@ -43,16 +42,12 @@ const MERGE_FACTOR: f64 = 4.0;
 
 const MIN_PIECE_MM: f64 = 1.0e-12;
 
-/// The rounding of the distance of a piece from its chord, relative to its
-/// coordinates.
 const ROUNDING_SLACK: f64 = 64.0 * f64::EPSILON;
 
 /// The part of a turn by which rounding can lengthen the angle of a part of an
 /// ellipse.
 const EPS_TURN: f64 = 1.0e-9;
 
-/// Minimum tangent magnitude relative to coordinate scale for computing exact
-/// NURBS curvature at a departure parameter.
 const MIN_TANGENT_SPEED_FACTOR: f64 = 1.0e-12;
 
 // resource-cap: MAX_TURN_DEPTH = 4
@@ -65,30 +60,20 @@ const GAUSS: [(f64, f64); 4] = [
     (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
 ];
 
-/// A part of a curve as one Bezier polygon of positive weights.
 #[derive(Debug, Clone)]
 struct Piece {
-    /// The parameters of the ends, in ascending order.
     range: [f64; 2],
-    /// Each pole times its weight, and the weight.
     controls: Vec<[f64; 3]>,
     chord: (Point2, Point2),
-    /// The low and the high corner of a box that holds the poles.
     bounds: [Point2; 2],
-    /// The most that the piece is off its chord.
     off_chord: f64,
-    /// The most that a point at a fraction of the parameters is from the point
-    /// at that fraction of the chord, for what the weights add to it.
     uneven: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Contact {
-    /// The parameter on the curve.
     at: f64,
     point: Point2,
-    /// The distance there. `None` at an end of a stretch where two curves run
-    /// along each other, which no nearer contact replaces.
     gap: Option<f64>,
 }
 
@@ -634,8 +619,6 @@ impl Piece {
             .map(|(at, _)| at)
     }
 
-    /// The ends of the stretch where two pieces run along each other. Two
-    /// Bezier pieces that do so part only at an end of one of them.
     fn stretch_along(&self, other: &Self, tolerance: f64) -> Option<[Contact; 2]> {
         let band = STRETCH_BAND_FACTOR * tolerance;
         let ends = |piece: &Self| [piece.chord.0, piece.chord.1];
@@ -677,7 +660,6 @@ impl Piece {
 
 struct Halved<'a> {
     pieces: Vec<Cow<'a, Piece>>,
-    /// The first of the two halves of each piece, which follow each other.
     halves: Vec<Option<usize>>,
 }
 
@@ -803,7 +785,6 @@ fn point_in_box(point: Point2, bounds: [Point2; 2], tolerance: f64) -> bool {
         && point.v <= bounds[1].v + tolerance
 }
 
-/// Twice the signed area under a Bezier piece about the origin.
 fn bezier_doubled_area(controls: &[[f64; 3]]) -> f64 {
     let Some(degree) = controls.len().checked_sub(1).and_then(f64_from_index) else {
         return 0.0;

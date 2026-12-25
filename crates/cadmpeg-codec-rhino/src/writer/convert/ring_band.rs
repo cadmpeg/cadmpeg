@@ -19,17 +19,9 @@ use super::{
 };
 
 pub(super) enum RingBand {
-    /// The face is not a torus face of two stated rings.
     NotRings,
-    /// The directions of both rings along their coedges are not decided,
-    /// and the rings do not lie at one `v`: the band between their stated
-    /// `v` values is assumed.
     Assumed { rings: [String; 2] },
-    /// Both rings put the face on the same side of them, so no band of the
-    /// torus is the face.
     SameSide,
-    /// The face is the band above the lower ring: the trim at `index`, the
-    /// upper ring, moves by `turns` whole periods of `v`.
     Upper { index: usize, turns: f64 },
 }
 

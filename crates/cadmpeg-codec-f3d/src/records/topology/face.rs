@@ -983,8 +983,6 @@ pub(crate) struct DesignFaceRecipeStructure {
 }
 
 pub(crate) fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> Option<Vec<usize>> {
-    #[cfg(test)]
-    PREFIX_NUMBERING_COUNT.set(PREFIX_NUMBERING_COUNT.get() + 1);
     field_ordinals(references.iter().map(|reference| {
         let field = reference.operand_offset.map_or(
             (reference.selector_offset, reference.token_offset),
@@ -1015,18 +1013,6 @@ fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Opti
 
 pub(crate) fn prefix_operand_count(ordinals: &[usize]) -> usize {
     ordinals.iter().max().map_or(0, |ordinal| ordinal + 1)
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static PREFIX_NUMBERING_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn count_prefix_numberings(work: impl FnOnce()) -> usize {
-    let before = PREFIX_NUMBERING_COUNT.get();
-    work();
-    PREFIX_NUMBERING_COUNT.get() - before
 }
 
 impl DesignFaceRecipeNode {

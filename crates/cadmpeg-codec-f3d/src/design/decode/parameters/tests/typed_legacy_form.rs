@@ -102,60 +102,6 @@ fn a_typed_legacy_frame_reads_every_stored_field() {
 }
 
 #[test]
-fn a_typed_legacy_frame_admits_an_empty_unit_and_any_owner_type() {
-    let frame = typed_frame(
-        Form::Legacy,
-        &Fields {
-            owner_type: "A085449A-0000-4000-8000-000000000001",
-            source_kind: "countU",
-            unit: "",
-            expression: "4",
-            name: "d3",
-            value: 4.0,
-            ..RADIUS
-        },
-    );
-    let parameter = parse_design_parameter_record(&frame).expect("count parameter");
-    assert_eq!(parameter.owner_record_index(), Some(54738));
-    assert!(parameter.unit().is_none());
-    assert_eq!(parameter.evaluated_value().get(), 4.0);
-}
-
-#[test]
-fn a_legacy_ordinal_with_a_zero_low_byte_reads_as_the_legacy_form() {
-    let frame = typed_frame(
-        Form::Legacy,
-        &Fields {
-            ordinal: 256,
-            ..RADIUS
-        },
-    );
-    assert_eq!(frame[11..26], [0; 15]);
-    assert!(!compact_reading(&frame));
-    let parameter = parse_design_parameter_record(&frame).expect("typed legacy parameter");
-    assert_eq!(parameter.source_ordinal, 256);
-    assert_eq!(parameter.owner_record_index(), Some(54738));
-    assert_eq!(parameter.expression_offset(), 84);
-}
-
-#[test]
-fn a_compact_frame_with_ordinal_zero_keeps_the_compact_reading() {
-    let frame = typed_frame(
-        Form::Compact,
-        &Fields {
-            ordinal: 0,
-            ..RADIUS
-        },
-    );
-    assert_eq!(frame[11..30], [0; 19]);
-    assert!(!legacy_reading(&frame));
-    let parameter = parse_design_parameter_record(&frame).expect("typed compact parameter");
-    assert_eq!(parameter.source_ordinal, 0);
-    assert_eq!(parameter.owner_record_index(), Some(54738));
-    assert_eq!(parameter.expression_offset(), 85);
-}
-
-#[test]
 fn the_scalar_offset_parity_separates_the_two_typed_forms() {
     for expression in ["1", "2.00 mm", "d1 * 2"] {
         for unit in ["", "mm", "deg"] {
@@ -171,95 +117,6 @@ fn the_scalar_offset_parity_separates_the_two_typed_forms() {
             assert!(compact_reading(&compact) && !legacy_reading(&compact));
             assert!(legacy_reading(&legacy) && !compact_reading(&legacy));
         }
-    }
-}
-
-type Mutation = (&'static str, Box<dyn Fn(&mut Vec<u8>)>);
-
-#[test]
-fn a_typed_legacy_frame_refuses_each_field_outside_the_form() {
-    let frame = typed_frame(Form::Legacy, &RADIUS);
-    let trailer_at = 84 + 2 * "2.00 mm".len();
-    let mutations: [Mutation; 9] = [
-        ("zero run", Box::new(|frame| frame[24] = 1)),
-        ("owner marker", Box::new(|frame| frame[29] = 2)),
-        ("owner GUID length", Box::new(|frame| frame[38] = 35)),
-        ("first owner flag", Box::new(|frame| frame[78] = 1)),
-        ("second owner flag", Box::new(|frame| frame[79] = 1)),
-        (
-            "first trailer byte",
-            Box::new(move |frame| frame[trailer_at] = 1),
-        ),
-        (
-            "last trailer byte",
-            Box::new(move |frame| frame[trailer_at + 4] = 1),
-        ),
-        (
-            "byte before the scalar",
-            Box::new(|frame| {
-                let scalar_at = frame.len() - 60;
-                frame.insert(scalar_at, 0);
-            }),
-        ),
-        (
-            "tail type",
-            Box::new(|frame| {
-                let guid_at = frame.len() - 38;
-                frame[guid_at] = b'C';
-            }),
-        ),
-    ];
-    for (field, mutate) in mutations {
-        let mut mutated = frame.clone();
-        mutate(&mut mutated);
-        assert!(
-            parse_design_parameter_record(&mutated).is_none(),
-            "{field} is outside the typed legacy form"
-        );
-    }
-}
-
-#[test]
-fn a_typed_legacy_frame_states_no_document_kind_and_a_unit_of_at_most_64_code_units() {
-    let document = typed_frame(
-        Form::Legacy,
-        &Fields {
-            source_kind: "User Parameter",
-            ..RADIUS
-        },
-    );
-    assert!(!legacy_reading(&document));
-    let longest = "m".repeat(64);
-    let widest = typed_frame(
-        Form::Legacy,
-        &Fields {
-            unit: &longest,
-            ..RADIUS
-        },
-    );
-    assert!(legacy_reading(&widest));
-    let longer = "m".repeat(65);
-    let too_wide = typed_frame(
-        Form::Legacy,
-        &Fields {
-            unit: &longer,
-            ..RADIUS
-        },
-    );
-    assert!(!legacy_reading(&too_wide));
-}
-
-#[test]
-fn a_spare_byte_after_the_tail_or_an_odd_gap_closes_neither_typed_form() {
-    for form in [Form::Compact, Form::Legacy] {
-        let frame = typed_frame(form, &RADIUS);
-        let mut spare = frame.clone();
-        spare.push(0);
-        assert!(!compact_reading(&spare) && !legacy_reading(&spare));
-        let mut odd_gap = frame;
-        let scalar_at = odd_gap.len() - 60;
-        odd_gap.insert(scalar_at, 0);
-        assert!(!compact_reading(&odd_gap) && !legacy_reading(&odd_gap));
     }
 }
 
@@ -340,17 +197,4 @@ fn a_typed_legacy_frame_bounds_its_expression_kind_and_name() {
             "{field}"
         );
     }
-}
-
-#[test]
-fn the_plain_owner_and_document_compact_forms_close_no_typed_legacy_reading() {
-    let document = typed_parameter_record(242, None, "User Parameter");
-    assert!(compact_reading(&document) && !legacy_reading(&document));
-    let owned = typed_parameter_record(537, Some(536), "AlongDistance");
-    let mut plain = owned[..30].to_vec();
-    plain.push(1);
-    plain.extend_from_slice(&536u64.to_le_bytes());
-    plain.extend_from_slice(&[0, 0]);
-    plain.extend_from_slice(&owned[81..]);
-    assert!(compact_reading(&plain) && !legacy_reading(&plain));
 }

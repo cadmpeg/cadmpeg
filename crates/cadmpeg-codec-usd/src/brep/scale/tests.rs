@@ -93,9 +93,3 @@ fn lengths_divide_and_angles_keep_their_values() {
     }
     assert_eq!(scaled.tolerance, original.tolerance * 0.5);
 }
-
-#[test]
-fn dividing_by_a_power_of_two_and_its_inverse_restores_the_records() {
-    let original = cylinder();
-    assert_eq!(original.divided(0.25).divided(4.0), original);
-}

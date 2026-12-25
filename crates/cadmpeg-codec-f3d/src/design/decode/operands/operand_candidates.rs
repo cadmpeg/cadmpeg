@@ -67,10 +67,6 @@ pub(crate) fn bind_face_operand_candidates(
     }
 }
 
-/// Give each simple face recipe of a Work Plane or Work Axis without a bound
-/// history the faces of the bodies outside the current model that it names, so
-/// that its input state decides between them and the current candidates.
-/// `replaced` holds the tag groups that carry a name of a current face.
 pub(crate) fn bind_past_datum_faces(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],

@@ -16,26 +16,16 @@ pub(crate) enum Control {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cause {
     Control(Control),
-    /// The list of a feature's parameters.
     Parameters,
-    /// The stored parameter of that id.
     Parameter(String),
-    /// The profile selection.
     Profile,
     BodyFaceProfile,
-    /// The axis selection.
     Axis,
-    /// The stored state before the feature.
     State,
-    /// The profile and path of a sweep.
     SweepOperands,
-    /// The bodies of a Boolean.
     BooleanBodies,
-    /// The work budget of a sweep path.
     PathBudget,
-    /// The sense of a negative revolve angle.
     NegativeAngle,
-    /// A stored form with no decoder.
     Form,
     Other,
 }

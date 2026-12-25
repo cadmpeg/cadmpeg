@@ -10,9 +10,6 @@ use cadmpeg_ir::ids::{FaceId, LoopId, PcurveId, SurfaceId};
 use cadmpeg_ir::topology::Loop;
 
 pub(in crate::writer) struct PcurveSupports<'a> {
-    /// Per pcurve, the loop of each use: coedge uses in coedge order, then
-    /// pole-vertex uses in loop order. A coedge whose owner loop is missing
-    /// gives that loop id.
     uses: HashMap<&'a PcurveId, Vec<Result<&'a Loop, &'a LoopId>>>,
     face_surfaces: HashMap<&'a FaceId, &'a SurfaceId>,
     surfaces: HashMap<&'a SurfaceId, &'a SurfaceGeometry>,

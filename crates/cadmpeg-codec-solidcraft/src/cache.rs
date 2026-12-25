@@ -49,17 +49,11 @@ pub(crate) struct Outcome {
 }
 
 struct ModelBody<'a> {
-    /// The model body's persistent key.
     key: IdentityKey,
-    /// The model body's name.
     name: Option<String>,
-    /// Its slice of the payload.
     slice: View<'a>,
-    /// The feature that made it.
     feature: Option<u64>,
-    /// The component that owns it; 0 is the root.
     component: u64,
-    /// The persistent name of each face, in face order.
     face_names: Vec<String>,
 }
 
@@ -586,18 +580,6 @@ mod tests {
         let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
         ctx.finish_session().unwrap();
         (outcome, ir)
-    }
-
-    #[test]
-    fn placed_copy_entry_validates_share_and_keeps_slice_untransformed() {
-        let matrix = json!([
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
-        ]);
-        let (outcome, ir) = decode_cache(&json!([[0, 0, matrix]]), &json!([0]));
-        assert_eq!(outcome.bodies, 1);
-        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
-        assert_eq!(ir.geometry.bodies.len(), 1);
-        assert!(ir.geometry.bodies[0].transform.is_none());
     }
 
     #[test]

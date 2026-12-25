@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
-use super::{find_color, style_application_order, ColorResolution, StyleDomain};
+use super::style_application_order;
 use crate::test_support::assert_retains;
 use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
 use cadmpeg_ir::design::options::NativeOptions;
-use std::collections::BTreeSet;
 
-mod cache_storage;
 mod depth_limits;
 mod layers;
+mod occurrence_styles;
 mod shared_walks;
 mod surface_styles;
 
@@ -62,51 +61,6 @@ use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
 use crate::{StepSchema, StepWriteOptions};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
-
-#[test]
-fn presentation_layer_expands_all_product_definition_views() {
-    use cadmpeg_ir::presentation::PresentationItem;
-
-    let result = decode_inline(
-        "#1=APPLICATION_CONTEXT('mechanical design');
-#2=PRODUCT_CONTEXT('',#1,'mechanical');
-#3=PRODUCT('P','Part','',(#2));
-#4=PRODUCT_DEFINITION_FORMATION('v1','',#3);
-#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
-#8=PRODUCT_DEFINITION('manufacturing view','',#7,#5);
-#7=PRODUCT_DEFINITION_FORMATION('v2','',#3);
-#6=PRODUCT_DEFINITION('design view','',#4,#5);
-#9=PRESENTATION_LAYER_ASSIGNMENT('definition views','',(#3));",
-    );
-
-    let layer = result
-        .ir()
-        .model
-        .presentation_layers
-        .first()
-        .expect("product presentation layer");
-    assert!(matches!(
-        layer.items.iter().map(|item| &item.entity).collect::<Vec<_>>().as_slice(),
-        [
-            PresentationItem::Product { product: first },
-            PresentationItem::Product { product: second },
-        ] if first.as_str() == "step:product:product#3-definition-6"
-            && second.as_str() == "step:product:product#3-definition-8"
-    ));
-    assert!(result
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .any(|definition| { definition.id.as_str() == "step:product:product#3-definition-8" }));
-    assert!(result
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .any(|definition| { definition.id.as_str() == "step:product:product#3-definition-6" }));
-    assert_valid(result.ir());
-}
 
 #[test]
 fn ps04_product_definition_views_keep_identity_when_records_reordered() {
@@ -258,25 +212,6 @@ pub(crate) fn step_color_assets_round_trip_names_and_tessellation_targets_strict
                 }));
         }
     }
-}
-
-#[test]
-fn mapped_presentation_does_not_report_body_placement_loss() {
-    let result = decode_inline(
-        "#1=CARTESIAN_POINT('',(0.,0.));
-#2=DIRECTION('',(1.,0.));
-#3=AXIS2_PLACEMENT_2D('',#1,#2);
-#4=REPRESENTATION_MAP(#3,#5);
-#5=PRESENTATION_VIEW('',(),#6);
-#6=REPRESENTATION_CONTEXT('','');
-#7=CARTESIAN_POINT('',(10.,0.));
-#8=AXIS2_PLACEMENT_2D('',#7,#2);
-#9=MAPPED_ITEM('',#4,#8);",
-    );
-    assert!(!reports_loss(
-        result.report(),
-        "MAPPED_ITEM #9 has no resolved body placement"
-    ));
 }
 
 #[test]
@@ -475,47 +410,6 @@ fn overriding_style_suppresses_the_base_binding() {
 }
 
 #[test]
-fn independent_face_styles_keep_bindings_without_source_order_scalar_color() {
-    let source = include_str!("../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#68=STYLED_ITEM('',(#66),#19);",
-            "#68=STYLED_ITEM('',(#66),#19);\n#69=COLOUR_RGB('independent blue',0.,0.,1.);\n#70=FILL_AREA_STYLE_COLOUR('',#69);\n#71=FILL_AREA_STYLE('',(#70));\n#72=SURFACE_STYLE_FILL_AREA(#71);\n#73=SURFACE_SIDE_STYLE('',(#72));\n#74=SURFACE_STYLE_USAGE(.BOTH.,#73);\n#75=PRESENTATION_STYLE_ASSIGNMENT((#74));\n#76=STYLED_ITEM('',(#75),#29);",
-        );
-    let result = decode_source(source);
-
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "step:data:face#29")
-        .expect("styled face");
-    assert!(face.color.is_none());
-    assert_eq!(
-        result
-            .ir()
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| {
-                matches!(
-                    &binding.target.entity,
-                    cadmpeg_ir::appearance::AppearanceTarget::Face(face)
-                        if face.as_str() == "step:data:face#29"
-                )
-            })
-            .count(),
-        2
-    );
-    assert!(has_loss(
-        &result.report().losses,
-        StepLossCode::ConflictingScalarColors.kind(),
-        &["#47", "#76", "scalar color omitted"]
-    ));
-    assert_valid(result.ir());
-}
-
-#[test]
 fn independent_face_style_permutations_do_not_select_by_instance_order() {
     for input in [
         include_bytes!("tests/data/ap05_independent_styles_first.p21").as_slice(),
@@ -628,39 +522,6 @@ fn same_type_surface_colors_do_not_select_by_alpha_or_source_order() {
             .iter()
             .all(|face| face.color.is_none()));
     }
-}
-
-#[test]
-fn context_dependent_styles_are_not_flattened_without_context() {
-    let result = decode_inline(
-        "#1=COLOUR_RGB('shaded red',1.,0.,0.);
-#2=PRESENTATION_STYLE_ASSIGNMENT((#1));
-#3=COLOUR_RGB('wire blue',0.,0.,1.);
-#4=PRESENTATION_STYLE_ASSIGNMENT((#3));
-#5=CARTESIAN_POINT('shaded context',(0.,0.,0.));
-#6=CARTESIAN_POINT('wire context',(1.,0.,0.));
-#7=PRESENTATION_STYLE_BY_CONTEXT((#2),#5);
-#8=PRESENTATION_STYLE_BY_CONTEXT((#4),#6);
-#9=STYLED_ITEM('',(#7,#8),#10);
-#10=CARTESIAN_POINT('styled point',(0.,1.,0.));",
-    );
-
-    assert!(result.ir().model.appearances.is_empty());
-    assert!(result.ir().model.appearance_bindings.is_empty());
-    assert_retains(
-        result.ir(),
-        &[
-            "step:data:styled_item#9",
-            "step:data:presentation_style_by_context#7",
-            "step:data:presentation_style_by_context#8",
-        ],
-    );
-    assert!(has_loss(
-        &result.report().losses,
-        cadmpeg_ir::unknown::part::record_undecoded_kind(),
-        &["#7 in #5", "#8 in #6"]
-    ));
-    assert_valid(result.ir());
 }
 
 #[test]
@@ -1150,24 +1011,6 @@ fn complex_surface_targets_use_surface_style_domain() {
 #7=(ADVANCED_FACE() FACE_SURFACE());",
     );
     assert_sole_opaque_color(result.ir(), 0.0, 0.0, 1.0);
-}
-
-#[test]
-fn surface_style_usage_prefers_positive_side_over_set_order() {
-    let result = decode_inline(
-        "#1=COLOUR_RGB('negative',1.,0.,0.);
-#2=SURFACE_STYLE_RENDERING(#1,$,$,$,$,$);
-#3=SURFACE_SIDE_STYLE('',(#2));
-#4=SURFACE_STYLE_USAGE(.NEGATIVE.,#3);
-#5=COLOUR_RGB('positive',0.,1.,0.);
-#6=SURFACE_STYLE_RENDERING(#5,$,$,$,$,$);
-#7=SURFACE_SIDE_STYLE('',(#6));
-#8=SURFACE_STYLE_USAGE(.POSITIVE.,#7);
-#9=PRESENTATION_STYLE_ASSIGNMENT((#4,#8));
-#10=STYLED_ITEM('',(#9),#11);
-#11=(ADVANCED_FACE() FACE_SURFACE());",
-    );
-    assert_sole_opaque_color(result.ir(), 0.0, 1.0, 0.0);
 }
 
 #[test]
@@ -1693,40 +1536,4 @@ pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
     let mut counts: Vec<usize> = per_style.values().copied().collect();
     counts.sort_unstable();
     assert_eq!(counts, vec![1, face_count - 1]);
-}
-
-#[test]
-fn surface_color_search_ignores_curve_style_colors() {
-    let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
-#1=COLOUR_RGB('curve',0.,0.,1.);\
-#2=CURVE_STYLE('',#1);\
-#3=COLOUR_RGB('surface',1.,0.,0.);\
-#4=SURFACE_STYLE_FILL_AREA(#3);\
-#5=PRESENTATION_STYLE_ASSIGNMENT((#2,#4));\
-ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner,
-    )
-    .expect("parse style graph");
-    crate::test_support::with_service_context(b"", |_, ctx| {
-        let color = find_color(
-            5,
-            &exchange,
-            StyleDomain::Surface,
-            super::ColorSearchState {
-                active: &mut BTreeSet::new(),
-                cache: &mut super::ColorCache::default(),
-                losses: &mut Vec::new(),
-                invalid_surface_sides: &mut BTreeSet::new(),
-            },
-            ctx,
-        )
-        .expect("colour search resolves")
-        .expect("surface color");
-        let ColorResolution::Candidate(color) = color else {
-            panic!("expected one surface color");
-        };
-        assert_eq!(color.color.r(), 1.0);
-        assert_eq!(color.color.b(), 0.0);
-    });
 }

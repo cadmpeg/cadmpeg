@@ -90,8 +90,6 @@ fn nearby_points_come_with_their_distance_and_the_cells_hold_more() {
     assert_eq!(around, [0, 1, 2]);
 }
 
-/// Also across cell borders, at a distance of the whole tolerance, and for
-/// coordinates that no cell holds.
 #[test]
 fn the_first_near_point_is_the_first_of_a_scan() {
     for tolerance in [0.5, 1e-6, 0.0] {

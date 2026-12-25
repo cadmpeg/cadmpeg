@@ -43,25 +43,16 @@ const CLUSTER_CONFLICT: &str =
     "another Sketch scope in a different product definition binds the same unlisted sketch";
 
 struct Owned {
-    /// The position of the scope in its arena.
     scope: usize,
     id: FeatureId,
     owner: Option<ProductDefinitionId>,
     outputs: Vec<BodyId>,
-    /// The id that names the sketch of a Sketch scope as a planar sketch.
     placed: Option<SketchId>,
-    /// The planar sketch of a Sketch scope.
     sketch: Option<SketchId>,
-    /// Whether the definition owns a part of the stored outputs only.
     partial: bool,
-    /// The output body that an `UnStitch` scope consumes.
     consumed: Option<BodyId>,
-    /// The output bodies that a record of the scope names.
     recorded: Vec<BodyId>,
-    /// Whether the owner collection of the scope states the owner.
     stated: bool,
-    /// Whether every body that the feature changes is outside the current
-    /// model, and the history of these bodies gives the owner.
     changes_history: bool,
 }
 
@@ -77,24 +68,17 @@ struct Sources<'a> {
     sketches: &'a Sketches,
     definitions: &'a [ProductDefinition],
     bodies: &'a [Body],
-    /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
-    /// What the owner collection of each scope names, by scope id.
     components: &'a HashMap<String, StoredOwner>,
-    /// The owner of the history that a scope changes, by scope id.
     changed: &'a BTreeMap<String, HistoryOwner>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StoredOwner {
-    /// The component of the naming space with this root entity.
     Component(u64),
-    /// The component of this definition record, which binds no naming space.
     Unbound(u32),
-    /// The root component, whose definition record binds no naming space.
     Root(u32),
-    /// None, or one that no record of the stream tells apart.
     Unnamed,
 }
 
@@ -108,7 +92,6 @@ fn names_component(stored: Option<&StoredOwner>) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HistoryOwner {
     definition: ProductDefinitionId,
-    /// Whether the entity cluster of a body gives its owner.
     clustered: bool,
 }
 
@@ -214,11 +197,8 @@ fn changed_histories(
 }
 
 struct BlobOwner<'a> {
-    /// The definition that owns the body of every pair.
     definition: Option<&'a ProductDefinitionId>,
-    /// Whether a pair is history-only.
     history_only: bool,
-    /// Whether the entity cluster gives the owner of a history-only pair.
     clustered: bool,
 }
 
@@ -392,8 +372,6 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     features
 }
 
-/// The current bodies that the target node and the created-body nodes of a
-/// `Combine` scope name.
 fn combine_results(
     native: &F3dNative,
     rows: &BodyRows<'_>,
@@ -785,11 +763,6 @@ fn follow_consumed_inputs(
     }
 }
 
-/// The component that each component definition record of `owners` defines, by
-/// scope id. A naming space, and the records before it, name their component by
-/// its root entity. A record without a naming space is told apart only where the
-/// definition record of every naming space of the stream is known, or where the
-/// stream has no naming space and the scope is that of a joint or a rigid group.
 fn stored_owners(
     owners: HashMap<String, Option<u32>>,
     streams: &BTreeMap<String, StreamComponents>,
@@ -967,16 +940,6 @@ fn unbound_owner(
     owner.or_else(|| group.cloned())
 }
 
-/// A body's ASM history belongs to one component: the scope that creates the
-/// body (the earliest history state of that history among the feature
-/// scopes) names it, and every later scope that edits the body sits in that
-/// component's timeline. The naming-space position of a scope is only a
-/// record-order bound, and a component edited again after a later component
-/// was created leaves its scopes past that component's naming space. Each
-/// feature scope bound to a history therefore takes the owner of the
-/// history's creating scope when that owner is resolved. A scope whose owner
-/// collection names a component of `stored`, a joint and a rigid group keep
-/// their owner. The result holds the positions of the scopes that take another.
 fn follow_body_histories(
     native: &F3dNative,
     stored: &HashMap<String, StoredOwner>,

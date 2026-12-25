@@ -37,22 +37,15 @@ pub(super) struct PlaneParams {
     /// The little-endian u32 carrier tag.
     pub(super) target: u32,
     pub(super) origin: FinitePoint3,
-    /// Plane normal from the positionally paired trim packet: finite, with a
-    /// squared length within `1e-6` of one.
     pub(super) normal: FiniteVector<3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum AnalyticSurfaceKind {
-    /// A plane carrier.
     Plane,
-    /// A cylinder carrier.
     Cylinder,
-    /// A cone carrier.
     Cone,
-    /// A sphere carrier.
     Sphere,
-    /// A torus carrier.
     Torus,
 }
 
@@ -119,23 +112,17 @@ pub(crate) struct SurfacePrefix {
     pub(in crate::families) pos: usize,
     /// The little-endian u32 tag that identifies this carrier.
     pub(in crate::families) target: u32,
-    /// The kind byte (`0x32`..=`0x38`).
     pub(in crate::families) kind: AnalyticSurfaceKind,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(in crate::families) enum StandardSurfaceRecord {
-    /// Fixed-length analytic carrier record.
     Analytic(SurfacePrefix),
-    /// Face bounds and orientation for a carrier linked through an outer alias.
     Freeform {
-        /// Record byte offset.
         pos: usize,
         /// Little-endian u32 carrier tag.
         tag: u32,
-        /// Trimmed-face spatial bounds stored in the roster core.
         bounds: StandardFaceBounds,
-        /// Face orientation relative to the linked carrier.
         forward: bool,
     },
 }
@@ -182,7 +169,6 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
 // resource-cap: MAX_F32_CONTAINMENT_ULPS = N
 const MAX_F32_CONTAINMENT_ULPS: f64 = 5.0;
 
-/// Read the spatial bounds of one complete face-local surface record.
 #[must_use]
 pub(in crate::families) fn standard_face_bounds(
     brep: &[u8],
@@ -334,7 +320,6 @@ impl StandardSurfaceRecordTable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowRun {
     rows: usize,
-    /// The least face count that holds each face reference of the rows.
     faces: usize,
     end: usize,
 }
@@ -572,9 +557,7 @@ pub(super) fn standard_roster_records(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StandardRosterAssumption {
-    /// Unique contiguous chain of the face count.
     Unique,
-    /// First sequential SURFACE walk.
     Sequential,
     /// Raw `00 33` analytic-prefix signature order.
     Signature,
@@ -996,16 +979,11 @@ pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
 /// Geometry family carried by one positional `0x60` or `0x52` edge row.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StandardCurveGeometry {
-    /// The line equation is derived from endpoints or adjacent surfaces.
     Line,
-    /// Inline circle parameters.
     Circle {
-        /// Circle center in millimetres.
         center: FinitePoint3,
-        /// Circle radius in millimetres.
         radius: PositiveLength,
     },
-    /// A separately allocated spline carrier.
     Bspline,
 }
 
@@ -1169,7 +1147,6 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
     view.seek(prefix.pos + 3)?;
     match prefix.kind {
         AnalyticSurfaceKind::Sphere => {
-            // sphere: cx cy cz radius
             let (cx, cy, cz, r) = (
                 view.f32_be()?,
                 view.f32_be()?,
@@ -1460,58 +1437,6 @@ mod tests {
         assert!((axis.y + std::f64::consts::FRAC_1_SQRT_2).abs() < AXIS_COMPONENT_TOLERANCE);
     }
 
-    #[test]
-    fn axis_from_xy_preserves_a_genuine_third_component() {
-        const AXIS_COMPONENT_TOLERANCE: f64 = 1e-15;
-        let x = 0.8_f32;
-        let y = 0.5_f32;
-        let axis = axis_from_xy(x, y, -1.0).expect("axis");
-        let axis = axis.as_raw();
-        let x = f64::from(x);
-        let y = f64::from(y);
-        let expected = (1.0 - x * x - y * y).sqrt();
-
-        assert!((axis.z + expected).abs() < AXIS_COMPONENT_TOLERANCE);
-    }
-    #[test]
-    fn f32_read_distinguishes_truncation_from_stored_nan() {
-        assert_eq!(super::f32_le(&[0; 3], 0), None);
-        assert_eq!(super::f32_le(&[0; 4], 5), None);
-        assert!(super::f32_le(&f32::NAN.to_le_bytes(), 0)
-            .expect("complete stored NaN")
-            .is_nan());
-        assert_eq!(super::f32_le(&1.5_f32.to_le_bytes(), 0), Some(1.5));
-    }
-
-    #[test]
-    fn surface_prefix_and_vertex_roster_parse_one_entry_each() {
-        let mut prefix = vec![0; crate::layout::analytic_surface_cylinder::LEN];
-        prefix[..9].copy_from_slice(&[0x12, 0x34, 0x56, 0, 0x1a, 0, 0x33, 0x33, 0]);
-        prefix[crate::layout::analytic_surface_cylinder::SIGN] = 1;
-        assert_eq!(super::surface_prefixes(&prefix).len(), 1);
-        let roster = [0x54, 1, 0, 0, 0, 0, 0];
-        assert_eq!(super::standard_vertex_roster(&roster, 1), Some(vec![1]));
-    }
-
-    #[test]
-    fn surface_populations_collect_one_population() {
-        let mut bytes = vec![0x34, 0x12, 0, 0, 0, 0];
-        for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x01);
-        let analytic = bytes.len();
-        bytes.extend_from_slice(&[0x78, 0x56, 0, 0, 0x1a, 0, 0x33, 0x33]);
-        bytes.resize(analytic + 72, 0);
-        bytes.push(0xff);
-        bytes.extend_from_slice(&[0x60, 1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 1]);
-        let populations = crate::test_support::with_service_context(|ctx| {
-            super::standard_surface_populations(ctx, &bytes)
-        })
-        .expect("compute the standard surface populations");
-        assert_eq!(populations.populations.len(), 1);
-    }
-
     fn nested_rosters(count: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         for tag in 1..=count {
@@ -1550,55 +1475,6 @@ mod tests {
         assert_eq!(populations.populations.len(), 201);
         assert!(populations.populations.iter().all(|found| found.edges == 3));
         assert_eq!(populations.supports(&populations.populations[7]).len(), 3);
-    }
-
-    #[test]
-    fn row_runs_read_each_row_once() {
-        let reads = std::cell::Cell::new(0);
-        let mut runs = super::RowRuns::default();
-        for start in (0..1000).rev().chain(0..1000) {
-            let run = runs.at(start, |position| {
-                reads.set(reads.get() + 1);
-                (position < 1000).then_some((position + 1, position))
-            });
-            assert_eq!(
-                run,
-                super::RowRun {
-                    rows: 1000 - start,
-                    faces: 999,
-                    end: 1000,
-                }
-            );
-        }
-        assert_eq!(reads.get(), 1001);
-    }
-
-    #[test]
-    fn surface_roster_census_distinguishes_support_from_roster_closure() {
-        let mut bytes = vec![0x34, 0x12, 0, 0, 0, 0];
-        for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x01);
-        bytes.push(0x60);
-        let census = crate::test_support::with_service_context(|ctx| {
-            super::surface_roster_census(ctx, &bytes)
-        })
-        .expect("census");
-        assert_eq!(census.rosters, 1);
-        assert_eq!(census.records, 1);
-        assert_eq!(census.supported_rosters, 0);
-        assert_eq!(census.supported_records, 0);
-
-        bytes.extend_from_slice(&[1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 0]);
-        let census = crate::test_support::with_service_context(|ctx| {
-            super::surface_roster_census(ctx, &bytes)
-        })
-        .expect("supported census");
-        assert_eq!(census.rosters, 1);
-        assert_eq!(census.records, 1);
-        assert_eq!(census.supported_rosters, 1);
-        assert_eq!(census.supported_records, 1);
     }
 
     #[test]

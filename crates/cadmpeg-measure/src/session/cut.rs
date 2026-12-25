@@ -477,14 +477,12 @@ fn advance_frontier<T>(
 }
 
 struct Ahead<C, M> {
-    /// The position of the last item the cut needs; every item once unknown.
     last: Arc<AtomicUsize>,
     state: Mutex<AheadState<C, M>>,
 }
 
 struct AheadState<C, M> {
     marks: Vec<Option<M>>,
-    /// The items the copy has read, a prefix of those finished.
     read: usize,
     cut: C,
 }
@@ -547,23 +545,18 @@ impl BodyReads {
 #[derive(Debug, Clone)]
 enum VolumeNeed<'ir> {
     Decided,
-    /// The first missing flux in shell order decides the failure.
     Flux {
         positions: Arc<FastMap<&'ir str, usize>>,
         available: Vec<Option<bool>>,
         next: usize,
     },
-    /// A missing flux decides the sum, but an open shell takes precedence.
     Closure,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: bool,
-    /// The faces read before the area's decision that await a witness.
     witnessed: Vec<&'ir str>,
-    /// The shells known open: by an edge, or by a face read whose region
-    /// reaches a natural domain edge.
     open: BTreeSet<&'ir str>,
     volume: VolumeNeed<'ir>,
 }
@@ -650,7 +643,6 @@ pub(super) struct FaceMark<'ir> {
     missing_flux: bool,
     verdict: Verdict,
     shell: &'ir str,
-    /// Whether the face's region reaches a natural domain edge.
     natural: bool,
 }
 

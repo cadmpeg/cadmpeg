@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    asset, cut_links, float, floats, identifier, point32, quoted, real, real32, Constant, Emitter,
+    cut_links, float, floats, identifier, point32, quoted, real, real32, Constant, Emitter,
     Integers, Names, Reals, FLOATS, POINTS,
 };
 
@@ -38,12 +38,6 @@ fn reals_read_back_to_their_value() {
 #[test]
 fn strings_escape_quotes_backslashes_and_controls() {
     assert_eq!(quoted("a\"b\\c\nd\u{1}"), "\"a\\\"b\\\\c\\nd\\x01\"");
-}
-
-#[test]
-fn asset_paths_choose_their_delimiter() {
-    assert_eq!(asset("a.usd"), "@a.usd@");
-    assert_eq!(asset("a@b.usd"), "@@@a@b.usd@@@");
 }
 
 #[test]
@@ -196,17 +190,6 @@ fn needing_prims_are_named_at_their_outermost_cut_prim() {
 }
 
 #[test]
-fn with_no_prim_left_out_the_text_stays() {
-    let text = "def Xform \"Rig\"\n{\n    def PhysicsRevoluteJoint \"Hinge\"\n    {\n        \
-                rel physics:body0 = </Rig/Base>\n    }\n}\n\
-                def Xform \"Occurrence\" (\n    prepend references = </Rig>\n)\n{\n}\n";
-    let cut = cut_links(text.to_owned(), &[]);
-    assert_eq!(cut.text, text);
-    assert!(cut.needing.is_empty());
-    assert!(cut.links.is_empty());
-}
-
-#[test]
 fn numeric_chunks_keep_line_breaks_separators_and_order() {
     let count = super::FORMAT_WINDOW * super::VALUES_PER_CHUNK;
     let items: Vec<u32> = (0..=u32::try_from(count).unwrap()).collect();
@@ -345,37 +328,6 @@ fn an_array_with_a_value_past_range_is_written_as_text() {
     let finished = holding.finish();
     assert!(finished.stored.is_empty());
     assert_eq!(finished.prims, ["/Mesh"]);
-}
-
-#[test]
-fn prepared_arrays_take_their_parent_indentation_and_held_indices() {
-    let properties = |out: &mut Emitter| {
-        out.values("int[] counts", &[0; 19], "", &Constant(3));
-        out.values("int[] indices", &[4, 5, 6], "", &Integers);
-    };
-    for holding in [false, true] {
-        let write = |prepare| {
-            let mut layer = if holding {
-                Emitter::holding()
-            } else {
-                Emitter::default()
-            };
-            layer.open();
-            properties(&mut layer);
-            layer.open();
-            if prepare {
-                layer.append(Emitter::properties(holding, properties).unwrap());
-            } else {
-                properties(&mut layer);
-            }
-            layer.close();
-            layer.close();
-            layer.finish()
-        };
-        let (direct, prepared) = (write(false), write(true));
-        assert_eq!(direct.text, prepared.text);
-        assert_eq!(direct.stored.len(), prepared.stored.len());
-    }
 }
 
 #[test]

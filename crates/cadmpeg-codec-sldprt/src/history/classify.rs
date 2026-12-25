@@ -522,8 +522,6 @@ pub(super) fn is_offset_plane(feature: &Feature) -> bool {
 
 pub(crate) struct PrincipalPlanes<'a> {
     features: &'a [Feature],
-    /// The Front, Top, and Right records of a history without feature-input
-    /// classes.
     legacy: Option<[&'a Feature; 3]>,
 }
 

@@ -31,7 +31,6 @@ const CREATION_DATE: u32 = 2_024_001;
 
 const TIME_STAMP: u32 = 1_704_067_200;
 
-/// The FILETIME of [`TIME_STAMP`], high u32 then low u32.
 const FILETIME: (u32, u32) = (31_079_493, 1_988_739_072);
 
 const PLANE_HALF_EXTENT: f64 = 0.05;
@@ -147,15 +146,11 @@ pub(super) struct Body {
     pub(super) id: u32,
     pub(super) feature_id: u32,
     pub(super) name: String,
-    /// The body's GUID text.
     pub(super) guid: String,
     pub(super) sheet: bool,
 }
 
 impl Body {
-    /// The `index`-th body (from zero): `Imported<index + 1>`, its feature
-    /// numbered by `numbering`, and a GUID derived from the part name and
-    /// index.
     pub(super) fn numbered(
         part: &str,
         numbering: &Numbering,
@@ -180,8 +175,6 @@ impl Body {
     }
 }
 
-/// A GUID in the `8-4-4-4-12` text form from the SHA-256 of `part` and the
-/// body identifier `id`.
 fn guid(part: &str, id: u32) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();

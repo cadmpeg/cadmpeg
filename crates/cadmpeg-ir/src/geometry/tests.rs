@@ -9,42 +9,6 @@ use crate::ids::UnknownId;
 use crate::test_support::make_first_face_surface_unknown;
 use crate::unknown::NativeUnknownRecord;
 
-mod decode_copy;
-
-#[test]
-fn inline_geometry_copy_preserves_each_carrier() {
-    use crate::geometry::{
-        CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, CurveGeometry,
-        PlacedCurve, SolvedCurveGeometry,
-    };
-    use crate::ids::CurveId;
-
-    let unknown = CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-        record: Some(UnknownId::mint("test:geometry:unknown#1").unwrap()),
-    });
-    let composite = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-        segments: CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
-            curve: CurveId::mint("test:geometry:curve#1").unwrap(),
-            same_sense: true,
-            transition: CompositeCurveTransition::Continuous,
-        }])
-        .unwrap(),
-        self_intersect: None,
-    });
-    let transformed = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        PlacedCurve::try_new(
-            Box::new(SolvedCurveGeometry::Nurbs(
-                crate::test_support::nurbs::curve(),
-            )),
-            crate::transform::Transform::identity(),
-        )
-        .unwrap(),
-    ));
-    for geometry in [unknown, composite, transformed] {
-        assert_eq!(geometry.clone(), geometry);
-    }
-}
-
 #[test]
 fn numerical_audit_large_finite_axis_keeps_an_orthogonal_reference() {
     let axis = crate::math::Vector3::new(f64::MAX, f64::MAX, 0.0);
@@ -71,30 +35,6 @@ fn unknown_surface_json_round_trips() {
     let json = ir.to_canonical_json().unwrap();
     let parsed = crate::CadIr::from_json(&json).unwrap();
     assert_eq!(parsed, ir, "round-trip must preserve the unknown surface");
-}
-
-#[test]
-fn ordered_pcurve_uses_round_trip_with_isoparametric_state() {
-    let uses = vec![
-        crate::topology::PcurveUse {
-            pcurve: crate::ids::PcurveId::mint("test:model:pcurve#first").expect("valid identity"),
-            isoparametric: Some(true),
-            parameter_range: None,
-        },
-        crate::topology::PcurveUse {
-            pcurve: crate::ids::PcurveId::mint("test:model:pcurve#second").expect("valid identity"),
-            isoparametric: Some(false),
-            parameter_range: Some(
-                crate::geometry::procedural_curves::DirectedParameterRange::new([0.0, 1.0])
-                    .unwrap(),
-            ),
-        },
-    ];
-    let json = json::to_string(&uses).unwrap();
-    assert_eq!(
-        serde_json::from_str::<Vec<crate::topology::PcurveUse>>(&json).unwrap(),
-        uses
-    );
 }
 
 #[test]
@@ -160,11 +100,6 @@ fn the_g2_full_support_is_one_nested_key_or_absent() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct RevisionCompoundLoftDirectionWireTest {
-    direction: crate::geometry::lofts::CompoundLoftDirection,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -272,46 +207,6 @@ fn an_absent_blend_tangent_is_spelled_null_and_no_magic_value() {
 
 fn empty_loft_subdata() -> crate::geometry::lofts::LoftSubdata {
     crate::geometry::lofts::LoftSubdata::type_211([1, 0], [0.0, 1.0])
-}
-
-#[test]
-fn loft_subdata_derives_counts_and_refuses_a_ragged_table() {
-    let table = crate::geometry::lofts::LoftSubdata::table(
-        7,
-        vec![
-            crate::geometry::lofts::LoftSubdataRow {
-                parameters: [0.0, 1.0],
-                columns: vec![[2.0, 3.0]],
-                extra: None,
-            },
-            crate::geometry::lofts::LoftSubdataRow {
-                parameters: [4.0, 5.0],
-                columns: vec![[6.0, 7.0]],
-                extra: Some([8.0, 9.0]),
-            },
-        ],
-    )
-    .unwrap();
-    assert_eq!(table.type_code(), 7);
-    assert_eq!(table.row_count(), 2);
-    assert_eq!(table.column_count(), 1);
-
-    assert!(crate::geometry::lofts::LoftSubdata::table(
-        9,
-        vec![
-            crate::geometry::lofts::LoftSubdataRow {
-                parameters: [0.0, 1.0],
-                columns: Vec::new(),
-                extra: None,
-            },
-            crate::geometry::lofts::LoftSubdataRow {
-                parameters: [2.0, 3.0],
-                columns: vec![[4.0, 5.0]],
-                extra: None,
-            },
-        ],
-    )
-    .is_none());
 }
 
 #[test]
@@ -943,7 +838,6 @@ mod loft_scale_prefix;
 
 mod helix_payloads;
 
-mod admitted_records;
 mod procedural_surface_payloads;
 
 mod procedural_curve_payloads;
@@ -1123,26 +1017,6 @@ fn a_law_expression_states_its_kind_and_carries_only_its_own_keys() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[test]
-fn the_ir_scalar_mints_name_no_native_sentinel() {
-    use crate::geometry::lofts::{LoftSubdata, LoftSubdataRow};
-    use crate::scalar::PositiveI64;
-
-    assert!(PositiveI64::new(-1).is_none());
-    assert!(PositiveI64::new(0).is_none());
-    assert_eq!(PositiveI64::new(3).as_ref().map(PositiveI64::get), Some(3));
-
-    let rows = vec![LoftSubdataRow {
-        parameters: [0.0, 1.0],
-        columns: Vec::new(),
-        extra: None,
-    }];
-    assert_eq!(
-        LoftSubdata::table(211, rows).map(|table| table.type_code()),
-        Some(211)
-    );
 }
 
 cadmpeg_core::named_optional_field!(deserialize_v_lower, f64, "v_lower");

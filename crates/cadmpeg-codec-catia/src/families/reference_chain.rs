@@ -4,9 +4,6 @@
 use std::collections::{hash_map::Entry, HashMap};
 use std::ops::ControlFlow;
 
-/// The end of the chain from the record `start`. `step` gives the next record,
-/// or the end of the chain. A cycle has no end. `resolved` has the outcome of
-/// each record that a chain passed, so that every record is followed once.
 pub(in crate::families) fn chain_end(
     start: u32,
     resolved: &mut HashMap<u32, Option<u32>>,
@@ -15,7 +12,6 @@ pub(in crate::families) fn chain_end(
     let mut passed = Vec::new();
     let mut current = start;
     let end = loop {
-        // A record without an outcome that the chain meets again closes a cycle.
         match resolved.entry(current) {
             Entry::Occupied(known) => break *known.get(),
             Entry::Vacant(place) => place.insert(None),

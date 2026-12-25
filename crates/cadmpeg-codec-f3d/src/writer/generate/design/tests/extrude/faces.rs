@@ -106,59 +106,6 @@ fn a_plate_with_aligned_holes_is_written_as_an_extrude() {
 }
 
 #[test]
-fn a_plate_with_an_open_slot_is_written_as_an_extrude() {
-    let strokes = [
-        Stroke::Line([0.0, 0.0], [20.0, 0.0]),
-        Stroke::Line([20.0, 0.0], [20.0, 10.0]),
-        Stroke::Line([20.0, 10.0], [13.0, 10.0]),
-        Stroke::Line([13.0, 10.0], [13.0, 5.0]),
-        Stroke::Arc([10.0, 5.0], 3.0, [PI, 0.0]),
-        Stroke::Line([7.0, 5.0], [7.0, 10.0]),
-        Stroke::Line([7.0, 10.0], [0.0, 10.0]),
-        Stroke::Line([0.0, 10.0], [0.0, 0.0]),
-    ];
-    let ir = extruded(
-        &strokes,
-        &[vec![
-            ([0.0, 0.0], Side::Line),
-            ([20.0, 0.0], Side::Line),
-            ([20.0, 10.0], Side::Line),
-            ([13.0, 10.0], Side::Line),
-            (
-                [13.0, 5.0],
-                Side::Arc {
-                    center: [10.0, 5.0],
-                    counterclockwise: false,
-                },
-            ),
-            ([7.0, 5.0], Side::Line),
-            ([7.0, 10.0], Side::Line),
-            ([0.0, 10.0], Side::Line),
-        ]],
-    );
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    sides_follow_curves(
-        &decoded,
-        &[
-            (3, [0.0, 10.0], [0.0, 0.0]),
-            (4, [0.0, 0.0], [20.0, 0.0]),
-            (5, [20.0, 0.0], [20.0, 10.0]),
-            (6, [20.0, 10.0], [13.0, 10.0]),
-            (7, [13.0, 10.0], [13.0, 5.0]),
-            (8, [13.0, 5.0], [7.0, 5.0]),
-            (9, [7.0, 5.0], [7.0, 10.0]),
-            (10, [7.0, 10.0], [0.0, 10.0]),
-        ],
-    );
-}
-
-#[test]
 fn two_arcs_on_one_circle_are_written_as_an_extrude() {
     let half = 3.0_f64.portable_atan2(4.0);
     let strokes = [

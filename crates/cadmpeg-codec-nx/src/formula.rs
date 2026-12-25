@@ -12,7 +12,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 pub(crate) enum Token<'a> {
     Number(&'a str),
     Name(&'a str),
-    /// An operator, a parenthesis, or a comma.
     Mark(char),
 }
 
