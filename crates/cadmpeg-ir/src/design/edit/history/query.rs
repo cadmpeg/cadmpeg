@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     currents, Anchor, ContainerOrder, Currents, DependencyEdgeKind, DependencyNode, Dependents,
-    EditError, Graph, History, Step,
+    EditError, Extent, Graph, History, Step,
 };
 use crate::design::container::Container;
 use crate::design::evaluation::StateBase;
@@ -289,12 +289,6 @@ impl DesignDependencies {
         }
     }
 
-    /// Returns what the records of `features` name outside them, and in turn
-    /// what those records name, without the features that `kept` holds and
-    /// what only they name. A state that a record reads in its own scope is
-    /// the work of the scope and names no feature; a state of another scope
-    /// names each feature it can contain. The result has no evaluation and no
-    /// current state.
     #[must_use]
     pub(crate) fn named_outside(
         &self,
@@ -398,6 +392,61 @@ impl DesignDependencies {
                 }
             }
         }
+    }
+
+    /// Returns the features that the state at `at` holds (§5.3): the features
+    /// before it in its container and in each container above, a container
+    /// up to its rollback. An unstated rollback excludes no feature. `None`
+    /// if `at` names a member without a place, or if one of the containers
+    /// states no order.
+    #[must_use]
+    pub fn features_at(&self, at: &Position) -> Option<BTreeSet<FeatureId>> {
+        let mut found = BTreeSet::new();
+        match self.history.extent(Anchor::At(at))? {
+            Extent::Root(root) => self.add_built(root, &mut found)?,
+            Extent::Path(steps, inclusive) => {
+                for (level, step) in steps.iter().enumerate() {
+                    let (_, members) = self.history.members(step.container.as_str())?;
+                    let before = match step.order {
+                        ContainerOrder::Ordered => members.get(..step.index)?,
+                        ContainerOrder::Unordered => &[],
+                        ContainerOrder::Unstated => return None,
+                    };
+                    let own = members
+                        .get(step.index)
+                        .filter(|_| inclusive && level + 1 == steps.len());
+                    for member in before.iter().chain(own) {
+                        self.add_built(member, &mut found)?;
+                    }
+                }
+            }
+        }
+        Some(found)
+    }
+
+    /// Adds the features under `member`, each container up to its rollback.
+    fn add_built(&self, member: &Member, found: &mut BTreeSet<FeatureId>) -> Option<()> {
+        let mut stack = vec![member];
+        let mut seen = BTreeSet::new();
+        while let Some(next) = stack.pop() {
+            match next {
+                Member::Feature(feature) => {
+                    found.insert(feature.clone());
+                }
+                Member::Container(id) if seen.insert(id) => {
+                    let Some((order, members)) = self.history.members(id.as_str()) else {
+                        continue;
+                    };
+                    if *order == ContainerOrder::Unstated {
+                        return None;
+                    }
+                    let end = self.rollback_cutoffs.get(id).copied();
+                    stack.extend(&members[..end.unwrap_or(members.len())]);
+                }
+                Member::Container(_) => {}
+            }
+        }
+        Some(())
     }
 
     /// Returns the features of `scope` in root order, visiting nested

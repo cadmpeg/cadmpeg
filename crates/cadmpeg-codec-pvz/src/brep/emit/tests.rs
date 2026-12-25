@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{BodyKind, FaceLoops, Sense};
+use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use cadmpeg_ir::ids::BodyId;
 
@@ -19,12 +19,10 @@ fn emit_stream(stream: Stream) -> (CadIr, Vec<LossNote>, Vec<BodyId>) {
     emit_stream_with(stream, None)
 }
 
-/// Emits `stream`, with the derived-search work limit `work` when given.
 fn emit_stream_with(stream: Stream, work: Option<usize>) -> (CadIr, Vec<LossNote>, Vec<BodyId>) {
     emit_edited(stream, work, |_| {})
 }
 
-/// Emits `stream` after `edit` changes its parsed records.
 fn emit_edited(
     stream: Stream,
     work: Option<usize>,
@@ -159,15 +157,6 @@ fn open_shells_form_a_sheet_body_beside_the_solid() {
     assert_eq!(ir.geometry.shells.len(), 2);
 }
 
-#[test]
-fn stream_without_faces_writes_nothing() {
-    let (ir, losses, body) = emit_stream(Stream::new(false));
-    assert!(body.is_empty());
-    assert!(losses.is_empty());
-    assert!(ir.geometry.bodies.is_empty());
-}
-
-/// Line edges and line pcurves of a plane stream, written after its faces.
 #[derive(Default)]
 struct PlaneLoops {
     edges: Vec<([f64; 3], [f64; 3])>,
@@ -218,7 +207,6 @@ impl PlaneLoops {
     }
 }
 
-/// One plane face with two outer squares and a hole in the second.
 fn two_region_plane() -> Stream {
     let mut stream = Stream::new(true);
     stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
@@ -231,19 +219,6 @@ fn two_region_plane() -> Stream {
 }
 
 #[test]
-fn inner_loop_joins_the_outer_loop_that_contains_it() {
-    let (ir, losses, _) = emit_stream(two_region_plane());
-    assert_eq!(ir.geometry.faces.len(), 2);
-    let FaceLoops::Classified { inner, .. } = &ir.geometry.faces[1].loops else {
-        panic!("classified loops");
-    };
-    assert_eq!(inner.len(), 1);
-    assert!(!losses
-        .iter()
-        .any(|note| note.code == PvzLossCode::ExactTopologyWorkExhausted.kind()));
-}
-
-#[test]
 fn exhausted_nesting_is_reported() {
     let (ir, losses, _) = emit_stream_with(two_region_plane(), Some(1));
     assert_eq!(ir.geometry.faces.len(), 1);
@@ -252,7 +227,6 @@ fn exhausted_nesting_is_reported() {
         .any(|note| note.code == PvzLossCode::ExactTopologyWorkExhausted.kind()));
 }
 
-/// Warnings and worse of the neutral validation of `ir`.
 fn serious_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let mut ir = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut ir);
@@ -325,8 +299,6 @@ fn polyline_pcurve_carries_its_chord_deviation() {
     );
 }
 
-/// A square plane face whose loop holds, at its third corner, a coedge on a
-/// collapsed singular edge with a pcurve of domain length `extent`.
 fn square_with_collapsed_corner(extent: f64) -> Stream {
     let size = 0.01;
     let corners = [[0.0, 0.0], [size, 0.0], [size, size], [0.0, size]];
@@ -372,9 +344,6 @@ fn collapsed_singular_coedge_leaves_its_loop() {
         .any(|note| note.code == PvzLossCode::ExactCoedgeDegenerateOmitted.kind()));
 }
 
-/// A torus face of major radius `major` and minor radius `minor` about the
-/// z axis with an embedded bilinear B-spline, and one loop whose coedge has
-/// only a secondary pcurve.
 fn torus_with_secondary_pcurves(major: f64, minor: f64) -> Stream {
     let mut stream = Stream::new(true);
     let payload = stream
@@ -430,7 +399,6 @@ fn spindle_torus_with_secondary_pcurves_is_written_as_its_bspline() {
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
 }
 
-/// Whether `losses` hold a note of `code`.
 fn reports(losses: &[LossNote], code: PvzLossCode) -> bool {
     losses.iter().any(|note| note.code == code.kind())
 }

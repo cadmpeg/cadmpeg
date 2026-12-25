@@ -82,9 +82,6 @@ pub(super) fn mark_supports(
     Ok(())
 }
 
-// EXPRESS geometry, placements and topology define their referenced geometry.
-// Root item collections and presentation are separate: they do not establish
-// construction ownership merely by referring to a carrier.
 fn construction(name: &str) -> bool {
     matches!(
         name,

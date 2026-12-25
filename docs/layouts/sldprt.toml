@@ -10554,8 +10554,16 @@ value = [0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0
 
 [[record.gap]]
 offset = 176
-size = 16
-note = "The sixteen bytes at +176; their meaning is open item DR-1191."
+size = 12
+note = "The twelve bytes at +176; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "merge"
+offset = 188
+type = "u32"
+source = "spec"
+anchor = "The u32 at +188 is the merge word"
+note = "`0` for a result of its own, `1` or `2` for a join."
 
 [[record.field]]
 name = "flags_tail"
@@ -21893,6 +21901,64 @@ note = "The second table starts after the first table and the u32 that a nonzero
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
 contains = "objat(reader, rest + rest_table::LEN)"
 note = "The next object opens at the end of the second table, which places the end of the block tail."
+
+[[record]]
+name = "sketch_pattern_reference_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+size = 54
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs"
+
+[[record.field]]
+name = "zero_prefix"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "kind"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "separator"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "x"
+offset = 18
+type = "f64"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "y"
+offset = 26
+type = "f64"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "z"
+offset = 34
+type = "f64"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "zero_tail"
+offset = 42
+type = "bytes[12]"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
 
 [[record]]
 name = "three_sentinel_box_block"

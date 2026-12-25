@@ -5,15 +5,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::scope_order::ScopeOrder;
-use crate::ids::native_stream;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// The records of the scopes that the document links to `item` and that are
-/// features of their own, in stored order: each scope of the kind of the item
-/// that changes a history state, and where neither the item nor a scope that it
-/// links stores a history state, each scope of the kind of the item. The state
-/// of a linked scope is that of an item without one, and the other linked
-/// scopes are parts of the item then.
 pub(super) fn followers(
     item: &DesignParameterScope,
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,
@@ -43,7 +37,6 @@ pub(super) fn followers(
         .collect()
 }
 
-/// Whether the reader of `kind` places the linked scopes of its item.
 fn places_linked_scopes_itself(kind: &DesignFeatureKind) -> bool {
     matches!(
         kind,
@@ -75,10 +68,6 @@ fn edits_bodies(kind: &DesignFeatureKind) -> bool {
     )
 }
 
-/// Take the linked scopes out of `order` that change one history with another
-/// scope of their item where the preceding states do not follow the order. They
-/// are parts of the item then. `histories` holds the ASM history of each scope
-/// that binds one, by scope id.
 pub(crate) fn release_parts<'a>(
     order: &mut ScopeOrder<'a>,
     scopes: &'a [DesignParameterScope],

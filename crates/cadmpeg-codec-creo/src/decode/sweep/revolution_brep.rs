@@ -123,6 +123,12 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             continue;
         };
         let [profile] = profiles.as_mut_slice() else {
+            push_revolution_loss(
+                losses,
+                feature_id,
+                "has a section of several closed profiles; its B-rep was skipped",
+                &[],
+            );
             continue;
         };
         let Some(area) = extrusion_profile_signed_area(profile) else {
@@ -363,9 +369,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 geometry: pcurve_geometry,
             } in boundaries
             {
-                // With the material to the left of the profile, the ring at the
-                // start of a segment runs against the section normal and the
-                // ring at its end runs along it.
                 let (vertex_index, along_normal) = match boundary {
                     RevolutionBoundary::Start => (index, area.get() < 0.0),
                     RevolutionBoundary::End => (next, area.get() > 0.0),

@@ -10,7 +10,6 @@ use super::techdraw::{
 };
 use crate::native::parse_bool;
 
-/// Whether the shared application-property registry knows this GUI property.
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
     gui_value_tag(type_name).is_some()
         || is_gui_link_type(type_name)
@@ -389,8 +388,6 @@ fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Resul
     Ok(())
 }
 
-/// The records of a list that [`validate_gui_records`] admits, none of which
-/// holds an element.
 fn flat_gui_records<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     property_name: &str,
@@ -406,8 +403,6 @@ fn flat_gui_records<'a, 'input>(
     Ok(records)
 }
 
-/// Refuses a list whose `count` does not match its records, or that holds a
-/// record `invalid` rejects.
 fn validate_gui_records(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -429,7 +424,6 @@ fn validate_gui_records(
     Ok(())
 }
 
-/// The one value element of `property`, which `tag` names in the refusal.
 fn sole_gui_value<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     property_name: &str,
@@ -442,7 +436,6 @@ fn sole_gui_value<'a, 'input>(
     })
 }
 
-/// The one value element of `property`, required to be a `tag` list.
 fn sole_gui_list<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     property_name: &str,
@@ -521,7 +514,6 @@ fn gui_constraint_error(property_name: &str, detail: &str, attribute: &str) -> C
     ))
 }
 
-/// Refuses a `record` value whose `attribute` is not a finite scalar.
 fn require_finite_attribute(
     node: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -1045,7 +1037,6 @@ fn validate_gui_shape_list(
     })
 }
 
-/// Requires one value element `tag` with the attribute `attribute`.
 fn validate_gui_attribute_value(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -1061,7 +1052,6 @@ fn validate_gui_attribute_value(
     Ok(())
 }
 
-/// Requires one list `tag` whose records are all `record` elements.
 fn validate_gui_tagged_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,

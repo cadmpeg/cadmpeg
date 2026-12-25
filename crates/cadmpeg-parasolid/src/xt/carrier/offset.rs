@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certified offset-cache fit and offset-surface parameter inversion.
 
-use super::blend::{
-    blend_surface_parameter_grid_with_index_and_budget,
-    blend_surface_parameters_for_fit_with_grid_and_budget, BlendParameterGrid,
-};
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
-use super::support_uv::{linear_knots, missing_support_parameter};
+use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_cache;
+use super::support_uv::missing_support_parameter;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::CodecError;
@@ -31,7 +28,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::solve::least_squares_step;
+use cadmpeg_ir::math::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
@@ -52,7 +49,6 @@ const EPS_OFFSET_SOLVE_DAMPED_LEAST_SQUARES_4X4_E12: f64 = 1.0e-12;
 // resource-cap: MAX_OFFSET_FIT_CACHE_ENTRIES = N
 const MAX_OFFSET_FIT_CACHE_ENTRIES: usize = 4096;
 
-/// Collect the offset surfaces whose support is already emitted.
 pub(crate) fn saved_offset_carriers(
     ir: &CadIr,
     graph: &Graph,
@@ -96,9 +92,6 @@ pub(crate) fn saved_offset_carriers(
 
     let mut matches = BTreeMap::<u32, Vec<(&SurfaceId, f64)>>::new();
     let mut candidate_owners = BTreeMap::<&SurfaceId, Vec<u32>>::new();
-    // A fit depends only on the support, candidate, distance, and tolerance;
-    // cap the cache so a large offset roster cannot turn this optimization
-    // into unbounded model-sized storage.
     let mut fit_cache = std::collections::HashMap::<
         (&SurfaceId, &SurfaceId, u64, u64),
         Option<f64>,
@@ -190,12 +183,8 @@ pub(crate) fn saved_offset_carriers(
     Ok(result)
 }
 
-/// The parameterization that a support shares with its offset cache: the
-/// periodic directions and the active domain bounds as bits.
 type OffsetParameterization = ([bool; 2], [[u64; 2]; 2]);
 
-/// The parameterization of a carrier that an offset fit can compare, or `None`
-/// where the form, the active domain, or the weights admit no fit.
 fn offset_parameterization(surface: &SurfaceGeometry) -> Option<OffsetParameterization> {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = surface else {
         return None;
@@ -204,8 +193,6 @@ fn offset_parameterization(surface: &SurfaceGeometry) -> Option<OffsetParameteri
     positive_weights(surface).then_some(([surface.u_periodic(), surface.v_periodic()], domain))
 }
 
-/// Certify the fit of a candidate that shares the support's
-/// [`offset_parameterization`].
 fn certified_offset_cache_fit_with_budget<'a>(
     (support_id, support): (&'a SurfaceId, &SurfaceGeometry),
     (candidate_id, candidate): (&'a SurfaceId, &SurfaceGeometry),
@@ -289,8 +276,6 @@ fn certified_offset_cache_fit_with_budget<'a>(
     .transpose()
 }
 
-/// The midpoint of a support's active domain, with the support's point and
-/// oriented normal there.
 #[derive(Clone, Copy)]
 struct SupportSample {
     u: f64,
@@ -299,12 +284,9 @@ struct SupportSample {
     normal: Vector3,
 }
 
-/// The samples that [`offset_candidate_sample_error`] reads, kept for one
-/// offset roster. A support sample charges no work.
 #[derive(Default)]
 pub(super) struct OffsetSamples<'a> {
     supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
-    /// Each candidate's point at a support's midpoint parameters.
     candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::units::FinitePoint3>>,
 }
 
@@ -345,8 +327,6 @@ impl<'a> OffsetSamples<'a> {
     }
 }
 
-/// The midpoint sample of `support`, or `None` where its active domain is
-/// empty or its normal there does not orient.
 fn support_sample(
     support: &NurbsSurface,
     geometry_budget: &GeometryWorkBudget<'_>,
@@ -1110,10 +1090,6 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     let distance = definition_payload.distance().get();
     let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, support, geometry_budget.ctx)?;
-    // The target lies on the offset carrier, so its distance from the base
-    // carrier may be the full offset distance even for an exact fit. Enlarge
-    // only the base-surface seed search; the iterations and final caller-side
-    // evaluation still certify the requested tolerance on the offset itself.
     let support_fit_tolerance = fit_tolerance.and_then(|tolerance| {
         let tolerance = tolerance + distance.abs();
         tolerance.is_finite().then_some(tolerance)
@@ -1180,9 +1156,6 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
             return Ok(Some(parameters));
         }
     }
-    // The target-space coarse seed evaluates the offset carrier directly. Try
-    // its certified Newton refinement before the more expensive support-wide
-    // inverse, while retaining the global route for a missed branch.
     if fit_tolerance.is_some() {
         let coarse = if let Some(domain) = domain {
             coarse_model_surface_parameters(index, surface, point, domain, geometry_budget)?
@@ -1275,10 +1248,6 @@ pub fn refine_offset_surface_parameters_with_index_and_budget(
         .map(|(parameters, _)| parameters))
 }
 
-/// The parameters of `surface` nearest `target` from `seed`, within `domain`
-/// when one bounds the surface, and the distance there. The search is done
-/// within `reach` of the target. A search that exhausts the budget has no
-/// foot.
 pub(super) fn model_surface_foot(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1557,9 +1526,6 @@ pub(super) fn parameter_derivative_step(parameter: f64, domain: Option<[f64; 2]>
     )
 }
 
-// Keep the parameter-space and finite-difference policy explicit while passing
-// the caller-owned budget through every surface evaluation.
-
 struct SurfaceDerivative {
     parameters: Point2,
     step: f64,
@@ -1568,8 +1534,6 @@ struct SurfaceDerivative {
     periods: [Option<f64>; 2],
 }
 
-/// The point and first partials of a surface that evaluates them, or `None`
-/// where a caller differences points instead.
 fn model_surface_partials(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1646,8 +1610,6 @@ fn model_surface_difference(
     )))
 }
 
-/// The point and first partials of `surface`, the partials by differences
-/// within `domain` where the carrier states none.
 fn model_surface_jet(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1698,9 +1660,6 @@ fn model_surface_jet(
     }))
 }
 
-/// Continue one chart-selected surface-intersection branch in both support
-/// parameter spaces. The chart seeds and orders the branch; corrected points
-/// satisfy the two support surfaces rather than interpolating chart samples.
 pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surfaces: [&SurfaceId; 2],
@@ -1717,90 +1676,16 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     {
         return Ok(None);
     }
-    let mut fit_parameters = |side: usize,
-                              point: Point3,
-                              seed: Option<Point2>|
-     -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-        let surface = surfaces[side];
-        let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            return Ok(None);
-        };
-        let geometry = &carrier.geometry;
-        match geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                fit_nurbs_surface_parameter(
-                    surface,
-                    nurbs,
-                    point,
-                    seed,
-                    fit_tolerance,
-                    geometry_budget,
-                )
-                .map(|parameter| parameter.map(FinitePoint2::get))
-            }
-            SurfaceGeometry::Procedural { .. } => {
-                let revolution =
-                    super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                        index,
-                        surface,
-                        point,
-                        seed,
-                        fit_tolerance,
-                        geometry_budget,
-                    )?;
-                if revolution.is_some() {
-                    return Ok(revolution);
-                }
-                let sweep = super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    fit_tolerance,
-                    geometry_budget,
-                )?;
-                if sweep.is_some() {
-                    return Ok(sweep);
-                }
-                let offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    Some(fit_tolerance),
-                    geometry_budget,
-                )?;
-                if offset.is_some() {
-                    return Ok(offset);
-                }
-                if !blend_parameter_grids.contains(surface) {
-                    let grid = blend_surface_parameter_grid_with_index_and_budget(
-                        index,
-                        surface,
-                        0,
-                        geometry_budget,
-                    )?;
-
-                    blend_parameter_grids.insert(surface.clone(), grid);
-                }
-                let grid = blend_parameter_grids
-                    .get(surface)
-                    .map_or(BlendParameterGrid::Disabled, BlendParameterGrid::Provided);
-                blend_surface_parameters_for_fit_with_grid_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    fit_tolerance,
-                    grid,
-                    geometry_budget,
-                )
-            }
-            geometry @ SurfaceGeometry::Solved(_) => {
-                Ok(analytic_surface_parameters(geometry, point).map(Point2::from))
-            }
-        }
+    let mut fit_parameters = |side: usize, point: Point3, seed: Option<Point2>| {
+        surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+            index,
+            surfaces[side],
+            point,
+            seed,
+            fit_tolerance,
+            geometry_budget,
+            blend_parameter_grids,
+        )
     };
     let (Some(first0), Some(first1)) = (
         fit_parameters(0, chart[0], seeds[0])?,
@@ -1943,7 +1828,6 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     Ok(Some(lanes))
 }
 
-/// Return the parameter periods of one surface carrier.
 pub(crate) fn surface_parameter_periods_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1966,9 +1850,6 @@ pub(crate) fn surface_parameter_periods_with_index(
     [None, None]
 }
 
-/// One link of a parameter-period lookup: the periods of a surface that
-/// states its own parameterization, or the support whose parameterization an
-/// offset inherits.
 enum PeriodStep<'a> {
     Periods([Option<f64>; 2]),
     Support(&'a SurfaceId),
@@ -2000,9 +1881,6 @@ fn period_step<'a>(
         },
     }
 }
-
-// Newton correction carries its chart, scale, and shared work slice together
-// so no nested solve can silently create an independent budget.
 
 struct IntersectionCorrection<'inputs> {
     surfaces: [&'inputs SurfaceId; 2],
@@ -2278,49 +2156,15 @@ fn null_vector_3x4(mut matrix: [[f64; 4]; 3]) -> Option<[f64; 4]> {
     (norm.is_finite() && norm > 1.0e-14).then(|| vector.map(|value| value / norm))
 }
 
-fn solve_4x4(mut matrix: [[f64; 4]; 4], mut rhs: [f64; 4]) -> Option<[f64; 4]> {
-    for pivot in 0..4 {
-        let row = (pivot..4).max_by(|first, second| {
-            matrix[*first][pivot]
-                .abs()
-                .total_cmp(&matrix[*second][pivot].abs())
-        })?;
-        if !matrix[row][pivot].is_finite() || matrix[row][pivot].abs() <= 1.0e-14 {
-            return None;
-        }
-        matrix.swap(pivot, row);
-        rhs.swap(pivot, row);
-        let pivot_row = matrix[pivot];
-        for row in pivot + 1..4 {
-            let factor = matrix[row][pivot] / matrix[pivot][pivot];
-            for (value, pivot_value) in matrix[row][pivot..].iter_mut().zip(&pivot_row[pivot..]) {
-                *value -= factor * pivot_value;
-            }
-            rhs[row] -= factor * rhs[pivot];
-        }
-    }
-    let mut solution = [0.0; 4];
-    for row in (0..4).rev() {
-        let known = (row + 1..4)
-            .map(|column| matrix[row][column] * solution[column])
-            .sum::<f64>();
-        solution[row] = (rhs[row] - known) / matrix[row][row];
-    }
-    solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(solution)
+/// The pivot at and below which a parameter correction system is singular.
+const SINGULAR_PIVOT: f64 = 1.0e-14;
+
+fn solve_4x4(mut matrix: [[f64; 4]; 4], rhs: [f64; 4]) -> Option<[f64; 4]> {
+    let mut solution = rhs.map(|value| [value]);
+    solve_dense(&mut matrix, &mut solution, SINGULAR_PIVOT)?;
+    Some(solution.map(|[value]| value))
 }
 
-/// Return a finite correction for a consistent rank-deficient linearization.
-///
-/// Tangential surface intersections can lose one first-order direction even
-/// though the chart-selected nonlinear branch remains well defined. The
-/// column-scaled diagonal term selects a bounded minimum-norm correction
-/// without making the result depend on unlike support parameter units. The
-/// caller still requires the corrected nonlinear surfaces to agree and to
-/// remain inside the source chart tolerance, so this fallback cannot qualify a
-/// nearby branch.
 pub(crate) fn solve_damped_least_squares_4x4(
     mut matrix: [[f64; 4]; 4],
     mut rhs: [f64; 4],
@@ -2335,10 +2179,8 @@ pub(crate) fn solve_damped_least_squares_4x4(
         .flatten()
         .map(|v| v.abs())
         .fold(0.0_f64, f64::max);
-    // A zero matrix bounds no binade and states no direction to correct along.
     let matrix_exponent = cadmpeg_ir::math::power_of_two_bound(matrix_scale)?;
     let rhs_scale = rhs.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-    // A zero right-hand side is already solved.
     let Some(rhs_exponent) = cadmpeg_ir::math::power_of_two_bound(rhs_scale) else {
         return Some([0.0; 4]);
     };
@@ -2399,7 +2241,6 @@ pub(crate) fn solve_damped_least_squares_4x4(
     None
 }
 
-/// Position of the first surface in `surfaces` with each of `ids`.
 pub(crate) fn first_surface_positions<'ids>(
     surfaces: &[Surface],
     ids: impl IntoIterator<Item = &'ids SurfaceId>,
@@ -2419,16 +2260,8 @@ pub(crate) fn first_surface_positions<'ids>(
         .collect()
 }
 
-/// The map from the serialized to the model parameters of a support and the
-/// model parameter periods of that support.
 pub(crate) type SupportParameterization = (SupportParameterMap, [Option<f64>; 2]);
 
-/// Classify one intersection support side from its surface carrier and serialized lanes.
-///
-/// `support` holds the side's surface identity and, when that surface has a
-/// carrier, the map from its serialized to its model parameters and the
-/// model parameter periods of the surface. Each periodic model parameter of
-/// the lane takes the representative nearest the preceding lane parameter.
 pub(crate) fn intersection_side(
     support: Option<(&SurfaceId, Option<SupportParameterization>)>,
     uv: Option<(&[cadmpeg_ir::units::FiniteVector<2>], &[f64])>,
@@ -2453,7 +2286,11 @@ pub(crate) fn intersection_side(
                 .into_iter()
                 .map(|point| FinitePoint2::new(point).map(FinitePoint2::get))
                 .collect::<Option<Vec<_>>>()
-                .map(|control_points| (control_points, linear_knots(parameters)))
+                .map(|control_points| {
+                    let knots =
+                        cadmpeg_ir::geometry::nurbs::linear_knots(parameters.iter().copied());
+                    (control_points, knots)
+                })
         }
         _ => None,
     };
@@ -2476,10 +2313,6 @@ pub(crate) fn intersection_side(
     })
 }
 
-/// Convert serialized support parameters to model parameters: planar
-/// parameters and the axial parameter of a cylinder or cone are lengths in
-/// metres, the others are unchanged. A scaled parameter is finite only when
-/// the serialized one is, so the one admission states both.
 pub(super) fn surface_parameters(surface: &SurfaceGeometry, uv: [f64; 2]) -> Option<FinitePoint2> {
     let [u, v] = match surface {
         SurfaceGeometry::Procedural { .. } => uv,
@@ -2488,7 +2321,6 @@ pub(super) fn surface_parameters(surface: &SurfaceGeometry, uv: [f64; 2]) -> Opt
     FinitePoint2::new(Point2::new(u, v))
 }
 
-/// The serialized-to-model parameter map of a solved support.
 fn solved_parameter_map(mut surface: &SolvedSurfaceGeometry) -> SupportParameterMap {
     loop {
         let scales = match surface {
@@ -2511,7 +2343,6 @@ fn solved_parameter_map(mut surface: &SolvedSurfaceGeometry) -> SupportParameter
     }
 }
 
-/// Normalize serialized pcurve parameters into the surface parameter domain.
 pub(crate) fn normalize_pcurve_parameters(
     pcurve: &mut PcurveGeometry,
     surface: &SurfaceGeometry,
@@ -2519,8 +2350,6 @@ pub(crate) fn normalize_pcurve_parameters(
     normalize_pcurve_parameters_with(pcurve, |uv| surface_parameters(surface, uv))
 }
 
-/// Normalize serialized pcurve parameters by the parameter map of a support
-/// surface.
 pub(crate) fn normalize_pcurve_parameters_by(
     pcurve: &mut PcurveGeometry,
     map: SupportParameterMap,
@@ -2568,34 +2397,24 @@ fn normalize_pcurve_parameters_with(
     Some(())
 }
 
-/// The map from the serialized parameters of a pcurve on a procedural
-/// support to the model parameters of that support.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SupportParameterMap {
-    /// Model `u` is serialized `v`, and model `v` is serialized `u`.
     pub(crate) transposed: bool,
-    /// The factor from each serialized parameter, in model order, to the
-    /// model parameter.
     pub(crate) scales: [f64; 2],
 }
 
 impl SupportParameterMap {
-    /// The map of a support whose model parameters are its serialized
-    /// parameters.
     pub(crate) const IDENTITY: Self = Self {
         transposed: false,
         scales: [1.0, 1.0],
     };
 
-    /// The model parameters of the serialized parameters `uv`.
     #[must_use]
     pub(crate) fn model(self, uv: [f64; 2]) -> [f64; 2] {
         let [u, v] = if self.transposed { [uv[1], uv[0]] } else { uv };
         [u * self.scales[0], v * self.scales[1]]
     }
 
-    /// The serialized parameters of the model parameters `uv`, or `None`
-    /// when a scale is zero.
     #[must_use]
     pub(crate) fn serialized(self, uv: [f64; 2]) -> Option<[f64; 2]> {
         if self.scales.contains(&0.0) {
@@ -2615,8 +2434,6 @@ const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
     )
 }
 
-/// Offset links followed from an offset support to the surface whose
-/// parameterization it inherits.
 // resource-cap: MAX_OFFSET_SUPPORT_DEPTH = 2
 const MAX_OFFSET_SUPPORT_DEPTH: usize = 8;
 
@@ -2671,8 +2488,6 @@ pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -
     }
 }
 
-/// Whether the recursive support of the `OFFSET_SURF` record `offset` in
-/// `graph` is a `SPUN_SURF`.
 pub(crate) fn spun_offset_lineage(graph: &Graph, offset: &Node) -> bool {
     let mut current = offset;
     for _ in 0..=MAX_OFFSET_SUPPORT_DEPTH {
@@ -2690,10 +2505,6 @@ pub(crate) fn spun_offset_lineage(graph: &Graph, offset: &Node) -> bool {
     false
 }
 
-/// The surfaces whose model normal `∂u × ∂v` is opposite the normal of
-/// their serialized parameters: an axis revolution, whose model parameters
-/// transpose the `SPUN_SURF` parameters, and an offset whose recursive
-/// support is one.
 pub(crate) fn transposed_surfaces(ir: &CadIr) -> BTreeSet<SurfaceId> {
     surfaces_with_terminal(ir, |terminal, definition| {
         matches!(
@@ -2710,9 +2521,6 @@ pub(crate) fn transposed_surfaces(ir: &CadIr) -> BTreeSet<SurfaceId> {
     .collect()
 }
 
-/// The offsets whose recursive support is a NURBS surface with a reversed
-/// normal. Their `OFFSET_SURF` header repeats the `-` sense of that
-/// `B_SURFACE`, and their model normal `∂u × ∂v` is opposite that sense.
 pub(crate) fn reversed_nurbs_offsets(ir: &CadIr) -> BTreeSet<SurfaceId> {
     surfaces_with_terminal(ir, |terminal, _| {
         matches!(
@@ -2725,8 +2533,6 @@ pub(crate) fn reversed_nurbs_offsets(ir: &CadIr) -> BTreeSet<SurfaceId> {
     .collect()
 }
 
-/// The surfaces of `ir` whose parameterization support satisfies `select`,
-/// each with whether it is an offset of that support.
 fn surfaces_with_terminal<'a>(
     ir: &'a CadIr,
     select: impl Fn(
@@ -2768,15 +2574,10 @@ fn surfaces_with_terminal<'a>(
         .collect()
 }
 
-/// The factor from the model offset distance over `support` to the
-/// serialized `OFFSET_SURF` distance of a record whose header and support
-/// header state the forward sense.
 pub(crate) fn serialized_offset_distance_factor(ir: &CadIr, support: &SurfaceId) -> f64 {
     offset_distance_factor(ir, support, false)
 }
 
-/// [`support_parameter_map`] of the support `surface` in the model that
-/// `index` reads.
 pub(super) fn support_parameter_map_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceGeometry,
@@ -2814,9 +2615,6 @@ pub fn model_support_parameters(
     FinitePoint2::new(Point2::new(u, v))
 }
 
-/// Convert serialized parameters on the support `surface` to its model
-/// parameters through [`support_parameter_map_with_index`]. A support with no
-/// map keeps the serialized parameters.
 pub(super) fn support_surface_parameters(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceGeometry,
@@ -2826,10 +2624,6 @@ pub(super) fn support_surface_parameters(
     FinitePoint2::new(Point2::new(u, v))
 }
 
-/// The surface whose parameterization the support `surface` states: the
-/// recursive support of an offset, or `surface` itself. Returns `None` when
-/// the offset chain does not resolve within [`MAX_OFFSET_SUPPORT_DEPTH`]
-/// links.
 pub(crate) fn parameterization_support<'a>(
     surface: &'a SurfaceGeometry,
     definition: &dyn Fn(
@@ -2866,8 +2660,6 @@ fn parameter_map_with<'a>(
     }
 }
 
-/// The parameter map of a procedural support that states its own
-/// parameterization.
 fn terminal_parameter_map(
     definition: &ProceduralSurfaceDefinition,
     line: &dyn Fn(&cadmpeg_ir::ids::CurveId) -> bool,
@@ -2890,8 +2682,6 @@ const fn linear_sweep_map(line: bool) -> SupportParameterMap {
     }
 }
 
-/// The model parameters of an axis revolution are the angle and then the
-/// profile parameter.
 const fn axis_revolution_map(line: bool) -> SupportParameterMap {
     SupportParameterMap {
         transposed: true,
@@ -2899,16 +2689,11 @@ const fn axis_revolution_map(line: bool) -> SupportParameterMap {
     }
 }
 
-/// [`support_parameter_map`] and the model parameter periods of every
-/// procedural surface of one model, keyed by construction identity and read
-/// on the first lookup of a procedural support.
 #[derive(Default)]
 pub(crate) struct SupportParameterMaps(
     std::cell::OnceCell<HashMap<String, ProceduralParameterization>>,
 );
 
-/// The parameter map and the model parameter periods of one procedural
-/// surface. A surface without periods here has those of its cache.
 #[derive(Clone, Copy)]
 struct ProceduralParameterization {
     map: Option<SupportParameterMap>,
@@ -2979,9 +2764,6 @@ impl SupportParameterMaps {
         maps
     }
 
-    /// The map of `surface` in `ir`: [`support_parameter_map`] of a
-    /// procedural support from the table, which holds the procedural surfaces,
-    /// surfaces, and curves of `ir` at the first lookup.
     pub(crate) fn get(&self, ir: &CadIr, surface: &SurfaceGeometry) -> Option<SupportParameterMap> {
         match surface {
             SurfaceGeometry::Solved(solved) => Some(solved_parameter_map(solved)),
@@ -2993,8 +2775,6 @@ impl SupportParameterMaps {
         }
     }
 
-    /// The model parameter periods of `surface` in `ir`, read from the same
-    /// table as [`Self::get`].
     pub(crate) fn periods(&self, ir: &CadIr, surface: &SurfaceGeometry) -> [Option<f64>; 2] {
         match surface {
             SurfaceGeometry::Solved(solved) => solved.parameter_periods(),

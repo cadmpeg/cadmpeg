@@ -22,72 +22,47 @@ use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
 use crate::operation::Operation;
 
-/// The tree of one part root.
 pub(super) struct Tree<'a> {
-    /// Byte offset of the graph that holds the root, the key of its identities.
     pub(super) graph_offset: u64,
-    /// The part root.
     pub(super) root: &'a CatiaFeatureContainer,
-    /// Members the root lists outside every set.
     pub(super) group: Vec<Item<'a>>,
-    /// The root's sets in list order, then the sets no read list holds.
     pub(super) sets: Vec<Set<'a>>,
-    /// The entity the root's `CurrentFeature` selects: the in-work object.
     pub(super) current: Evidence<u32>,
-    /// Tree records the projection does not state.
     pub(super) unstated: Vec<Unstated>,
-    /// The sets among `sets` that no read list holds.
     pub(super) unlisted: Vec<String>,
     pub(super) unread_lists: Vec<&'a str>,
-    /// The root body in each Boolean feature's tool slot, by Boolean entity.
     pub(super) tools: BooleanTools<'a>,
-    /// The surface, wireframe, and datum features that no list holds, that
-    /// another feature selects, directly or through another record, and that
-    /// no listed feature owns.
     pub(super) nested: Vec<Item<'a>>,
-    /// The members that no list holds. Each is in the container of the listed
-    /// feature that owns it.
     pub(super) owned: HashSet<u32>,
-    /// The expanded member entities of each `UdfFeature`, in execution order.
     pub(super) template_members: HashMap<u32, Vec<u32>>,
+    /// Internal section sketches owned by a hole, mapping sketch entity to hole
+    /// entity.
+    pub(super) hole_sections: HashMap<u32, u32>,
 }
 
 pub(super) type BooleanTools<'a> = HashMap<u32, Result<&'a CatiaFeatureContainer, &'static str>>;
 
-/// A body or a geometrical set and its members in stored order.
 pub(super) struct Set<'a> {
     pub(super) container: &'a CatiaFeatureContainer,
-    /// Display name that the container's record stores.
     pub(super) name: Option<&'a str>,
     pub(super) kind: SetKind,
     pub(super) members: Vec<Item<'a>>,
-    /// No material enters the set before its members: it stores no import,
-    /// and `members` is its whole list.
     pub(super) opens_empty: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SetKind {
-    /// A `MechanicalTool`, the `HybridBody` that `MainTool` selects, or a
-    /// `HybridBody` that lists a feature only a body holds or that a Boolean
-    /// absorbs.
     Body,
-    /// A `UdfFeatureSet`, which holds user-feature records without an order.
     Group,
-    /// Any other set: whether it is a body, an ordered geometrical set, or
-    /// a geometrical set is unread.
     KindUnread,
 }
 
-/// One listed member, in stored order.
 pub(super) enum Item<'a> {
     Feature {
         entity_id: u32,
-        /// The object record.
         record: &'a str,
         class: &'a str,
     },
-    /// A member whose record the decoder cannot read; it keeps its place.
     Unread {
         member: &'a CatiaFeatureMember,
         reason: &'static str,
@@ -96,7 +71,6 @@ pub(super) enum Item<'a> {
 }
 
 impl Item<'_> {
-    /// The entity identity of the item's record.
     pub(super) fn entity_id(&self) -> u32 {
         match self {
             Item::Feature { entity_id, .. } => *entity_id,
@@ -105,8 +79,6 @@ impl Item<'_> {
         }
     }
 
-    /// The item neither adds material to the body that lists it nor changes
-    /// that body's material.
     pub(super) fn leaves_solid(&self) -> bool {
         match self {
             Item::Feature { class, .. } => classes::operation(class).leaves_solid(),
@@ -116,13 +88,11 @@ impl Item<'_> {
     }
 }
 
-/// A tree record the projection does not state, and why.
 pub(super) struct Unstated {
     pub(super) record: String,
     pub(super) reason: String,
 }
 
-/// The deepest set that the projection states below the part root.
 // resource-cap: MAX_SET_DEPTH = 2
 pub(super) const MAX_SET_DEPTH: usize = 128;
 
@@ -135,9 +105,6 @@ const SET_CLASSES: [&str; 4] = [
     UDF_SET_CLASS,
 ];
 
-/// The tree of the one part root in the modelling graphs: `Ok(None)` where
-/// the graphs hold no feature-tree record, and `Err` with the reason where
-/// they hold records but no tree is read.
 pub(super) fn read<'a>(
     native: &'a CatiaNative,
     scope: &ModelingGraphScope,
@@ -308,24 +275,16 @@ pub(super) fn read<'a>(
         nested: Vec::new(),
         owned: HashSet::new(),
         template_members: HashMap::new(),
+        hole_sections: HashMap::new(),
     }))
 }
 
-/// The fields that select the parts or the results of a record, and not what
-/// it reads.
 const OWN_FIELDS: [&str; 4] = ["_FtrList", "Component", "ResultIN", "ResultOUT"];
-/// The class of a record that selects a profile, and the field that does it.
 const PROFILE: (&str, &str) = ("Profile", "ProfileList");
-/// The field of a datum that selects the record that defines it.
 const DEFINITION: &str = "TypeObject";
-/// The wireframe classes that have no neutral operation.
 const NATIVE_WIREFRAME: [&str; 2] = ["GSMExtremum", "GSMNear"];
 
 impl<'a> Tree<'a> {
-    /// Expand each `UdfFeature` with the non-set, unplaced modeling, datum,
-    /// and sketch features that `UdfComponents` lists. Members follow their
-    /// instance in `ResultIN`/`ResultOUT` order where chained, else in
-    /// `UdfComponents` order.
     pub(super) fn expand_templates(&mut self, named: &NamedRecords<'a>) {
         let graph = self.root.object_graph.as_str();
         let mut placed = HashSet::new();
@@ -359,7 +318,13 @@ impl<'a> Tree<'a> {
     /// feature owns to the container of that feature, right before it. A
     /// template instance and its members stay contiguous. `stated` tells
     /// whether an operation record states the feature of an entity.
-    pub(super) fn nest(&mut self, named: &NamedRecords<'a>, stated: impl Fn(u32) -> bool) {
+    /// `is_sketch` tells whether an admitted sketch record exists for it.
+    pub(super) fn nest(
+        &mut self,
+        named: &NamedRecords<'a>,
+        stated: impl Fn(u32) -> bool,
+        is_sketch: impl Fn(u32) -> bool,
+    ) {
         let graph = self.root.object_graph.as_str();
         let mut listed = Vec::new();
         let mut sets = self.sets.iter().collect::<Vec<_>>();
@@ -378,10 +343,12 @@ impl<'a> Tree<'a> {
         for (instance, members) in &self.template_members {
             anchors.extend(members.iter().map(|member| (*member, *instance)));
         }
+        self.hole_sections = hole_sections(named, graph, &listed, &anchors, &is_sketch);
         let mut selected = Selected {
             named,
             graph,
             listed: &anchors,
+            skipped: &self.hole_sections,
             entered: HashSet::new(),
             definitions: HashSet::new(),
             order: Vec::new(),
@@ -395,7 +362,12 @@ impl<'a> Tree<'a> {
             .filter(|it| it.id == graph)
             .flat_map(|it| named.records(it))
             .map(|record| (record.entity.entity_id, record.class()))
-            .filter(|(id, class)| !class.is_empty() && !anchors.contains_key(id) && stated(*id))
+            .filter(|(id, class)| {
+                !class.is_empty()
+                    && !anchors.contains_key(id)
+                    && !self.hole_sections.contains_key(id)
+                    && stated(*id)
+            })
             .map(|(id, _)| id)
             .collect::<HashSet<_>>();
         let mut roots = unlisted.iter().copied().collect::<Vec<_>>();
@@ -449,7 +421,6 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// Add to `items` the features that each one owns, right before it.
 fn add_owned<'a>(items: &mut Vec<Item<'a>>, owned: &mut HashMap<u32, Vec<Item<'a>>>) {
     for mut item in std::mem::take(items) {
         if let Item::Set(set) = &mut item {
@@ -460,21 +431,17 @@ fn add_owned<'a>(items: &mut Vec<Item<'a>>, owned: &mut HashMap<u32, Vec<Item<'a
     }
 }
 
-/// The records that no list holds and that a feature selects, directly or
-/// through another record.
 struct Selected<'s, 'a> {
     named: &'s NamedRecords<'a>,
     graph: &'s str,
     listed: &'s HashMap<u32, u32>,
+    skipped: &'s HashMap<u32, u32>,
     entered: HashSet<u32>,
-    /// The records that define a datum. Such a record is no feature.
     definitions: HashSet<u32>,
-    /// The entered records, each after the ones that it selects.
     order: Vec<u32>,
 }
 
 impl Selected<'_, '_> {
-    /// Enter the record of `root` and the records that it selects.
     fn enter(&mut self, root: u32) {
         let mut open = vec![(root, false)];
         while let Some((entity_id, left)) = open.pop() {
@@ -507,6 +474,7 @@ impl Selected<'_, '_> {
     fn enters(&self, entity_id: u32) -> bool {
         !self.entered.contains(&entity_id)
             && !self.listed.contains_key(&entity_id)
+            && !self.skipped.contains_key(&entity_id)
             && self
                 .named
                 .record(self.graph, entity_id)
@@ -520,7 +488,76 @@ impl Selected<'_, '_> {
     }
 }
 
-/// The entities that `record` reads, and whether each one defines it.
+/// Internal section sketches owned by listed holes: an un-listed admitted
+/// sketch selected by `Hole.Profile` or `CATSm_Hole3D.Profile` and by no other
+/// feature.
+fn hole_sections(
+    named: &NamedRecords<'_>,
+    graph: &str,
+    listed: &[u32],
+    anchors: &HashMap<u32, u32>,
+    is_sketch: &impl Fn(u32) -> bool,
+) -> HashMap<u32, u32> {
+    let mut candidates = HashMap::<u32, Option<u32>>::new();
+    for &entity_id in listed {
+        let Some(record) = named.record(graph, entity_id) else {
+            continue;
+        };
+        if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
+            continue;
+        }
+        let [profile] = *record.fields().entities("Profile") else {
+            continue;
+        };
+        if anchors.contains_key(&profile) || !is_sketch(profile) {
+            continue;
+        }
+        let Some(sketch) = named.record(graph, profile) else {
+            continue;
+        };
+        if !classes::is_sketch(sketch.class()) {
+            continue;
+        }
+        match candidates.entry(profile) {
+            Entry::Vacant(entry) => {
+                entry.insert(Some(entity_id));
+            }
+            Entry::Occupied(mut entry) => {
+                entry.insert(None);
+            }
+        }
+    }
+    let mut sections = candidates
+        .into_iter()
+        .filter_map(|(sketch, hole)| Some((sketch, hole?)))
+        .collect::<HashMap<_, _>>();
+    if sections.is_empty() {
+        return sections;
+    }
+    let mut rejected = HashSet::new();
+    for record in named
+        .graphs()
+        .iter()
+        .filter(|it| it.id == graph)
+        .flat_map(|it| named.records(it))
+    {
+        let owner = record.object.owner_entity_id();
+        let record_id = record.entity.entity_id;
+        for (selected, _) in selections(record) {
+            let Some(&hole) = sections.get(&selected) else {
+                continue;
+            };
+            if record_id != hole && record_id != selected && owner != Some(selected) {
+                rejected.insert(selected);
+            }
+        }
+    }
+    for id in rejected {
+        sections.remove(&id);
+    }
+    sections
+}
+
 fn selections(record: &NamedRecord<'_>) -> Vec<(u32, bool)> {
     let fields = record.fields();
     let mut selected = Vec::new();
@@ -539,15 +576,12 @@ fn selections(record: &NamedRecord<'_>) -> Vec<(u32, bool)> {
     selected
 }
 
-/// Whether a record of `class` is a surface, wireframe, or datum feature that
-/// another feature can hold.
 fn nests(class: &str) -> bool {
     class.starts_with("GSM")
         && (NATIVE_WIREFRAME.contains(&class)
             || !matches!(classes::operation(class), Operation::Native { .. }))
 }
 
-/// Add the feature that `item` is to `features`, or the set to `sets`.
 fn features_of<'s, 'a>(item: &'s Item<'a>, features: &mut Vec<u32>, sets: &mut Vec<&'s Set<'a>>) {
     match item {
         Item::Set(set) => sets.push(set),
@@ -674,9 +708,6 @@ fn expand_list<'a>(
     }
 }
 
-/// Topologically order `components` by `ResultIN` -> `ResultOUT` edges and
-/// member-sketch references inside the list, keeping `UdfComponents` order
-/// where no edge orders two entries.
 fn order_components<'a>(
     named: &NamedRecords<'a>,
     graph: &str,
@@ -745,18 +776,12 @@ fn order_components<'a>(
 
 struct Walk<'a, 'm> {
     containers: &'m HashMap<&'a str, &'a CatiaFeatureContainer>,
-    /// The features that list the results they state, by object record.
     result_lists: &'m HashMap<&'a str, &'a CatiaFeatureContainer>,
-    /// The entities that the read list of a set holds.
     listed: &'m BTreeSet<u32>,
-    /// The display names of the containers, by entity record.
     names: HashMap<&'a str, &'a str>,
     main: Option<&'a str>,
-    /// The records that Boolean features select as tools.
     absorbed: HashSet<&'a str>,
-    /// The first parent of each placed entity.
     placed: HashMap<u32, u32>,
-    /// Result lists that were already scanned once.
     read_results: HashSet<&'a str>,
     unstated: Vec<Unstated>,
     unread_lists: Vec<&'a str>,
@@ -817,8 +842,6 @@ impl<'a> Walk<'a, '_> {
         Some(Item::Set(self.set(container, depth)))
     }
 
-    /// The results that `member` of `parent` lists and that no set holds. The
-    /// container that holds the feature holds them right before it.
     fn results(
         &mut self,
         parent: &CatiaFeatureContainer,
@@ -856,7 +879,6 @@ impl<'a> Walk<'a, '_> {
         results
     }
 
-    /// The set of `container`, which `depth` sets hold.
     fn set(&mut self, container: &'a CatiaFeatureContainer, depth: usize) -> Set<'a> {
         let listed = self.members(container);
         let kind = if container.class.name == UDF_SET_CLASS {
@@ -965,7 +987,6 @@ impl<'a> RecordEvidence<'a> {
         })
     }
 
-    /// The members of `_FtrList` and `ToolList` in the tool slot of a Boolean.
     fn selected_tools(&self) -> [Option<&'a CatiaFeatureMember>; 2] {
         let feature_tool = self.members().value().and_then(|list| match list {
             [_, tool] => Some(tool),
@@ -978,8 +999,6 @@ impl<'a> RecordEvidence<'a> {
         [feature_tool, explicit_tool]
     }
 
-    /// The body that a Boolean absorbs. Its tool slot selects the body, or
-    /// `SecondOperand` selects the body's result.
     fn boolean_tool(
         &self,
         root_bodies: &HashMap<&str, &'a CatiaFeatureContainer>,

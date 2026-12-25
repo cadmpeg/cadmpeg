@@ -26,13 +26,11 @@ use crate::native::named_value::StoredValue;
 use crate::native::{relation_symbols, CatiaRelationExpression, CatiaRelationTypeInput};
 
 const PARAMETER_SET: &str = "ParameterSet";
-/// Second name of a set that holds the parameters of other documents.
 const EXTERNAL_SET: &str = "ExternalParameterSet";
 const EQUIVALENCE: &str = "EquivalentDimensions";
 const CHECK: &str = "RelationExpCtr";
 const RULE: &str = "RelationExpPg";
 const LAW: &str = "CkeLaw";
-/// Classes of the records whose text has no neutral record.
 const REACTION: &str = "kweReaction";
 const ACTION: &str = "kweAction";
 const RULE_BASES: [&str; 2] = ["CATKWERuleBase", "RuleBase"];
@@ -41,32 +39,22 @@ const OPTIMIZATION: &str = "OptOptimizationSet";
 const PROGRAM_TEXT_OPERATION: &str = "retain CATIA rule text";
 pub(super) const OPTION_TEXT_OPERATION: &str = "retain CATIA parameter option text";
 
-/// The relations that drive parameters, as the formulas state them.
 pub(super) struct Drivers<'a> {
     pub(super) definitions: BTreeMap<ParameterId, Definition<'a>>,
-    /// The active relations that drive each output, by entity record.
     pub(super) output_counts: HashMap<&'a str, usize>,
-    /// The records that a transferred relation reads completely.
     pub(super) relations: HashSet<&'a str>,
 }
 
-/// A rule or a law and the outputs that its signature names.
 pub(super) struct Rule<'a> {
     program: Program,
-    /// Its text, which states a rule that has no neutral body.
     source: ProgramBody,
-    /// Every output that is a parameter, with its entity record.
     outputs: Vec<(ParameterId, &'a str)>,
-    /// Every output is a parameter that a statement assigns.
     closed: bool,
     checked: bool,
     law: bool,
-    /// The records that state the rule.
     pub(super) records: [&'a CatiaEntityRecord; 2],
 }
 
-/// The named records of the document, and the graphs that model the part or
-/// the product.
 pub(super) struct Knowledge<'s, 'c, 'n, 'a> {
     pub(super) ctx: &'s DecodeContext<'c>,
     pub(super) named: &'n NamedRecords<'a>,
@@ -84,8 +72,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             .flat_map(move |graph| named.records(graph))
     }
 
-    /// The members of the list `field` of `record`. `None` holds the place of
-    /// a member that is no record of the graph.
     pub(super) fn members(
         &self,
         record: &NamedRecord<'_>,
@@ -102,8 +88,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             .collect())
     }
 
-    /// The expressions that a relation other than a formula selects, in every
-    /// graph.
     pub(super) fn expressions(&self) -> HashSet<String> {
         self.named
             .graphs()
@@ -114,16 +98,12 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             .collect()
     }
 
-    /// Whether the `active` value of `record` is not false.
     pub(super) fn is_active(&self, record: &NamedRecord<'_>) -> bool {
         self.named
             .target(record, "active")
             .is_none_or(|active| !is_false(active.entity, active.catalog))
     }
 
-    /// Admits each member of each parameter set of the part and returns how
-    /// many non-set members had no read named value. The structure of a
-    /// product gives the values of its own sets.
     pub(super) fn admit_sets(&self, candidates: &mut Candidates) -> Result<usize, CodecError> {
         let mut unread = 0;
         let of_part = |set: &NamedRecord<'_>| self.scope.contains(&set.entity.object_graph);
@@ -157,7 +137,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         Ok(unread)
     }
 
-    /// Reads the equivalences, the checks, the rules, and the laws.
     pub(super) fn relations(
         &self,
         candidates: &mut Candidates,
@@ -187,8 +166,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         Ok(rules)
     }
 
-    /// An equivalence is one formula for each output, whose expression is the
-    /// parameter in the `value` field.
     fn equivalence(
         &self,
         record: &'n NamedRecord<'a>,
@@ -250,7 +227,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         Ok(())
     }
 
-    /// A check is a formula whose output is its `result` value.
     fn check(
         &self,
         record: &'n NamedRecord<'a>,
@@ -331,10 +307,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         Ok(())
     }
 
-    /// A rule, or a law, which is a rule over the stored values of its formal
-    /// parameters. `None` where its signature does not name its inputs and
-    /// outputs, or where the text gives an output another value than it
-    /// stores.
     fn rule(
         &self,
         record: &'n NamedRecord<'a>,
@@ -427,7 +399,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         }))
     }
 
-    /// The expression entity of `record` and its text.
     fn text(
         &self,
         record: &NamedRecord<'_>,
@@ -436,8 +407,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         Some((entity, entity.relation_expression.as_ref()?))
     }
 
-    /// The operand that each clause names: the member of the list `field` at
-    /// its position. `None` where the list has another length.
     fn operands(
         &self,
         record: &NamedRecord<'_>,
@@ -467,8 +436,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
 }
 
 impl Rule<'_> {
-    /// Gives the outputs that only this rule drives to its program. A program
-    /// with another output holds its source text.
     pub(super) fn assign(
         self,
         output_counts: &HashMap<&str, usize>,
@@ -503,7 +470,6 @@ impl Rule<'_> {
     }
 }
 
-/// Counts `record` where one of its parameters is one of another document.
 pub(super) fn count_external(record: &NamedRecord<'_>, transfer: &mut FormulaTransfer) {
     let fields = record.fields();
     let external = ["paramin", "paramout", "result"]
@@ -523,8 +489,6 @@ fn symbols<'c>(
         .collect()
 }
 
-/// The user's name of a relation: its `CkeAliasName` text, or else its second
-/// name where that name is not its class.
 pub(super) fn relation_name(record: &NamedRecord<'_>) -> Option<NonBlankString> {
     record
         .relation_alias()

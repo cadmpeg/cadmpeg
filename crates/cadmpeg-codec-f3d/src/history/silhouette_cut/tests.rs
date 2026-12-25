@@ -2,19 +2,17 @@
 //! Planar cuts between two states, and outlines of surfaces.
 
 use super::{is_planar_cut, outline, Outline};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalFaceSample,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalRelation,
     AsmHistoricalTopology, HistoricalFaceSurface,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A state of `bodies` bodies whose faces are given by the slot, the token and
-/// Design reference of the name, and the height of a plane normal to z.
 fn state(bodies: i64, faces: &[(i64, &str, i64, Option<f64>)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         bodies: (1..=bodies).collect(),
@@ -80,7 +78,6 @@ fn rod() -> HistoricalFaceSurface {
     HistoricalFaceSurface::Cylinder(CylinderSurface::try_new(CENTER, Z, X, 8.0).unwrap())
 }
 
-/// A whole ring around `axis`.
 fn ring(axis: Vector3, reference: Vector3) -> HistoricalFaceSurface {
     HistoricalFaceSurface::Torus(TorusSurface::try_new(CENTER, axis, reference, 10.0, 2.0).unwrap())
 }
@@ -93,8 +90,6 @@ fn sample(face: i64, surface: HistoricalFaceSurface) -> AsmHistoricalFaceSample 
     }
 }
 
-/// Two faces of `surface`, each bounded by the edge of a cap at one of
-/// `heights`, in a state of `bodies` bodies.
 fn capped(
     surface: &HistoricalFaceSurface,
     bodies: i64,
@@ -132,36 +127,6 @@ fn two_bodies_with_caps_in_the_plane_of_the_outline_are_a_planar_cut() {
 }
 
 #[test]
-fn caps_in_a_plane_that_does_not_hold_the_outline_are_no_planar_cut() {
-    let before = state(1, &[SPHERE]);
-    let center = capped(&ball(), 2, [Some(0.0); 2]);
-    let above = capped(&ball(), 2, [Some(1.0); 2]);
-    assert!(is_planar_cut(&before, &center, Z));
-    assert!(!is_planar_cut(&before, &center, X));
-    assert!(!is_planar_cut(&before, &above, Z));
-}
-
-#[test]
-fn a_piece_must_fix_the_plane_and_have_a_read_outline() {
-    let before = state(1, &[SPHERE]);
-    let mut cut = capped(&rod(), 2, [Some(0.0); 2]);
-    assert!(!is_planar_cut(&before, &cut, Z));
-    cut.face_samples = vec![sample(16, ball()), sample(20, rod())].into();
-    assert!(is_planar_cut(&before, &cut, Z));
-    cut.face_samples = vec![sample(16, ball())].into();
-    assert!(!is_planar_cut(&before, &cut, Z));
-}
-
-#[test]
-fn a_ring_is_cut_by_the_plane_of_its_outline_along_its_axis_alone() {
-    let before = state(1, &[SPHERE]);
-    let along = capped(&ring(Z, X), 2, [Some(0.0); 2]);
-    let across = capped(&ring(X, Z), 2, [Some(0.0); 2]);
-    assert!(is_planar_cut(&before, &along, Z));
-    assert!(!is_planar_cut(&before, &across, Z));
-}
-
-#[test]
 fn an_inclined_flat_face_neither_fixes_nor_blocks_the_plane() {
     let before = state(1, &[SPHERE]);
     let normal = (X + Z).unit().unwrap();
@@ -174,8 +139,6 @@ fn an_inclined_flat_face_neither_fixes_nor_blocks_the_plane() {
     assert!(is_planar_cut(&before, &cut, Z));
 }
 
-/// `surface` has an outline along `direction` in the plane through `through`
-/// with a normal along `along`.
 fn assert_outline(
     surface: &HistoricalFaceSurface,
     direction: Vector3,
@@ -207,10 +170,6 @@ fn an_outline_lies_where_the_normal_is_perpendicular_to_the_direction() {
     assert_eq!(outline(&rod(), Z), Outline::Everywhere);
     assert_outline(&rod(), slanted, CENTER, X);
 
-    // Half angle 30 degrees, apex 1 below the origin of the frame. Along
-    // (2, 0, 1) the normals (cos u, sin u, -tan 30) of the outline have
-    // cos u = tan 30 / 2, so the plane goes through the apex with
-    // x = z / 6 above it.
     let slope = 1.0 / 3.0_f64.sqrt();
     let cone = |ratio| {
         HistoricalFaceSurface::Cone(

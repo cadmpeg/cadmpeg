@@ -106,27 +106,21 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some((basis_x, scale_x)) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
             .and_then(|v| {
@@ -244,7 +238,6 @@ pub(super) fn project(
                 let Some((payload, _)) = admit(
                     axis.ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
                         .and_then(|axis| {
-                            // The end points give the parameters.
                             cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
                                 plane_origin.get(),
                                 *axis.as_raw(),
@@ -543,8 +536,6 @@ pub(super) fn project(
             );
             continue;
         };
-        // CADIR decision: IGES defines the carrier and ordered endpoints but
-        // does not prescribe an endpoint-consistency test or receiver action.
         let resolution = global.minimum_resolution_mm();
         if !endpoint_agrees_with_coefficient_carrier(start, evaluated_start.get(), resolution) {
             push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("conic start point disagrees with the evaluated carrier beyond the minimum resolution"));

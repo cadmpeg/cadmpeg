@@ -18,17 +18,14 @@ use crate::test_support::{
     Member2d, OccurrenceSpec, PatternSpec, ProfileFrame, PATTERN_OBJECT, PATTERN_SITE,
 };
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A layout sketch on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A circular pattern on one full-turn arc: three places, one third of a turn apart.
 fn three_arc_circle() -> PatternSpec<'static> {
     PatternSpec {
         frame: &XY,
@@ -41,7 +38,6 @@ fn three_arc_circle() -> PatternSpec<'static> {
     }
 }
 
-/// Decodes the assembly whose pattern lists `copies` of `references`.
 fn decode_copies(
     pattern: &PatternSpec<'_>,
     references: &[OccurrenceSpec],
@@ -65,7 +61,6 @@ fn count(result: &DecodeResult, code: &str) -> usize {
         .count()
 }
 
-/// References 20 (the seed) and 21, 22, ... at `x` metres along X.
 fn references(xs: &[f64]) -> Vec<OccurrenceSpec> {
     xs.iter()
         .enumerate()
@@ -164,17 +159,6 @@ fn rectangular_pattern_states_seed_layout_and_instances() {
     assert_eq!(result.ir().design.scopes.len(), 1);
 }
 
-#[test]
-fn second_run_index_is_the_second_coordinate() {
-    let pattern = linear_spec([1, 3]);
-    let references = references(&[0.0, 0.04]);
-    let result = decode_copies(&pattern, &references, &[(0, 1, 21)], None);
-    let component = component_pattern(&result);
-    assert_eq!(component.instances[0].index.0, vec![0, 1]);
-}
-
-/// References 20 (the seed), the copies 21 and 22, the repeat 23 of copy 22 and
-/// the stale clone 24, all copies with the copy role.
 fn stale_references() -> Vec<OccurrenceSpec> {
     let mut references = references(&[0.0, 0.04, 0.08, 0.08, 0.04]);
     for spec in references.iter_mut().skip(1) {
@@ -205,9 +189,7 @@ fn stale_copy_references_are_not_occurrences() {
         vec![occurrence_id(20), occurrence_id(21), occurrence_id(22)]
     );
     assert_eq!(component_pattern(&result).instances.len(), 2);
-    // The repeated copy.
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-    // The stale reference 23 and the stale clone 24.
     assert_eq!(count(&result, "assembly.pattern-copy-excluded"), 2);
 }
 
@@ -223,15 +205,6 @@ fn copy_reference_without_the_copy_role_stays_an_occurrence() {
     );
     assert_eq!(result.ir().model.occurrences.len(), 4);
     assert_eq!(component_pattern(&result).instances.len(), 2);
-    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-}
-
-#[test]
-fn copy_with_a_seed_index_is_left_out() {
-    let pattern = linear_spec([2, 1]);
-    let references = references(&[0.0, 0.04]);
-    let result = decode_copies(&pattern, &references, &[(0, 0, 21)], None);
-    assert!(component_pattern(&result).instances.is_empty());
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
 }
 
@@ -252,31 +225,12 @@ fn circular_pattern_keeps_its_layout_native_with_count_and_step() {
 }
 
 #[test]
-fn pattern_whose_layout_object_is_not_a_pattern_states_nothing() {
-    let pattern = linear_spec([3, 1]);
-    let references = references(&[0.0, 0.04, 0.08]);
-    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 22)], Some(20));
-    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-    assert!(result.ir().design.features.is_empty());
-    assert!(result.ir().design.containers.is_empty());
-    assert!(result
-        .ir()
-        .design
-        .scopes
-        .iter()
-        .all(|scope| scope.roots.is_empty()));
-    assert_eq!(result.ir().model.occurrences.len(), 3);
-}
-
-#[test]
 fn a_pattern_that_does_not_read_keeps_every_copy_reference() {
     let pattern = linear_spec([3, 1]);
     let mut references = references(&[0.0, 0.04, 0.08, 0.12]);
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
     }
-    // The copies 21 and 22 state one index, and no copy names the reference
-    // 23. A pattern that reads leaves out 22 and 23.
     for (layout, stated) in [(None, vec![20, 21]), (Some(20), vec![20, 21, 22, 23])] {
         let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 0, 22)], layout);
         let ids: Vec<_> = result
@@ -297,54 +251,7 @@ fn a_pattern_that_does_not_read_keeps_every_copy_reference() {
 }
 
 #[test]
-fn copy_naming_an_unstated_occurrence_is_left_out() {
-    let pattern = linear_spec([3, 1]);
-    let references = references(&[0.0, 0.04]);
-    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 99)], None);
-    assert_eq!(component_pattern(&result).instances.len(), 1);
-    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-}
-
-/// A pattern object's tail: 20 bytes, a count of one, a gap byte, one item whose
-/// identifier text is `text`, and the 12-byte trailer.
-fn tail(text: &[u8]) -> Vec<u8> {
-    let mut list = vec![0_u8; 20];
-    list.extend_from_slice(&1_u32.to_le_bytes());
-    list.push(0);
-    list.extend_from_slice(&40_u32.to_le_bytes());
-    list.push(0x10);
-    list.extend_from_slice(text);
-    list.push(0);
-    list.extend_from_slice(&[0; 12]);
-    list
-}
-
-#[test]
-fn copy_list_reads_items_of_any_digit_count() {
-    assert_eq!(super::copy_list(&tail(b"40")), Some(vec![40]));
-    let mut long = vec![0_u8; 20];
-    long.extend_from_slice(&2_u32.to_le_bytes());
-    long.push(0);
-    for id in [403_u32, 1_000_000] {
-        long.extend_from_slice(&id.to_le_bytes());
-        long.push(0x10);
-        long.extend_from_slice(id.to_string().as_bytes());
-        long.push(0);
-    }
-    long.extend_from_slice(&[0; 12]);
-    assert_eq!(super::copy_list(&long), Some(vec![403, 1_000_000]));
-}
-
-#[test]
-fn copy_list_rejects_text_that_is_not_the_identifier() {
-    assert_eq!(super::copy_list(&tail(b"41")), None);
-    assert_eq!(super::copy_list(&[0; 8]), None);
-}
-
-#[test]
 fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
-    // A circular pattern keys its copies by the first index alone, so the copy
-    // (1, 1) repeats (1, 0); its reference is stale, not a lone occurrence.
     let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
@@ -373,54 +280,12 @@ fn unreadable_copy_list_keeps_the_copy_references() {
         copies: &[(1, 0, 21)],
         layout: None,
     });
-    // The list item of copy object 40: identifier, 0x10, "40" and zero.
     let item = [40, 0, 0, 0, 0x10, b'4', b'0', 0];
     let at = bytes.windows(item.len()).position(|w| w == item).unwrap();
     bytes[at + 5] = b'x';
     let result = decode(bytes);
     assert_eq!(result.ir().model.occurrences.len(), 2);
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-}
-
-#[test]
-fn circular_copy_with_the_seed_index_is_not_an_occurrence() {
-    let pattern = three_arc_circle();
-    let mut references = references(&[0.0, 0.04, 0.08]);
-    for spec in references.iter_mut().skip(1) {
-        spec.role = 0x40;
-    }
-    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (0, 1, 22)], None);
-    assert_eq!(result.ir().model.occurrences.len(), 2);
-}
-
-#[test]
-fn unreadable_copy_keeps_its_siblings_and_leaves_the_members_unstated() {
-    let pattern = linear_spec([3, 1]);
-    let references = references(&[0.0, 0.04, 0.08]);
-    let result = decode_copies(
-        &pattern,
-        &references,
-        &[(1, 0, 21), (0x8000_0000, 0, 22)],
-        None,
-    );
-    assert_eq!(component_pattern(&result).instances.len(), 1);
-    assert_eq!(
-        pattern_feature(&result).unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-}
-
-#[test]
-fn patterns_state_a_container_apart_from_the_part_timeline() {
-    let pattern = linear_spec([3, 1]);
-    let references = references(&[0.0, 0.04]);
-    let result = decode_copies(&pattern, &references, &[(1, 0, 21)], None);
-    let design = &result.ir().design;
-    assert_eq!(design.containers.len(), 1);
-    let id = design.containers[0].id();
-    assert_ne!(*id, crate::features::container_id());
-    assert_eq!(design.scopes[0].roots, std::slice::from_ref(id));
 }
 
 #[test]

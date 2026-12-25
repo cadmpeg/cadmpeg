@@ -22,24 +22,17 @@ use crate::settings::{CoordinateLane, MillimeterScale, Plane};
 use crate::views::layouts::{Layouts, Space};
 use crate::wire::{scaled_coordinate, Uuid};
 
-/// The largest plane coordinate that a V1 annotation states. openNURBS puts the
-/// default in place of a larger one.
 const LARGEST_PLANE_COORDINATE: f64 = 1.0e10;
 
-/// The V1 annotation types that measure along one direction of the plane, in
-/// place of the direction between the points.
 const DIRECTED_LINEAR_TYPES: [i32; 4] = [2, 3, 5, 10];
 const DIAMETER_TYPE: i32 = 7;
 const RADIUS_TYPE: i32 = 8;
 
-/// A V1 annotation in the fields of a V2 one.
 enum Shown {
-    /// A text or a leader, with its V2 class.
     Note(Uuid, V2AnnotationPayload),
     Dimension(V2Annotation, V2Family),
 }
 
-/// Adds what the annotation record `id` shows to `ir`, and returns its losses.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -121,8 +114,6 @@ fn unstated(code: RhinoLossCode, offset: usize, what: &str) -> LossNote {
     ))
 }
 
-/// `payload` in millimetres. `None` where it shows nothing: a text without
-/// characters, and a leader of fewer than two points.
 fn shown(
     payload: &V1AnnotationPayload,
     scale: MillimeterScale,
@@ -235,7 +226,6 @@ fn shown(
     }))
 }
 
-/// The entity plane `source` in millimetres, with unit axes.
 fn plane(source: &V1Plane, scale: MillimeterScale, offset: usize) -> Result<Plane, FramingError> {
     let bounded = |values: [FiniteReal; 3], default: [f64; 3]| {
         std::array::from_fn(|axis| {

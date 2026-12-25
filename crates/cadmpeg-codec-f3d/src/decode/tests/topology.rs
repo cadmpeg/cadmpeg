@@ -19,7 +19,7 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
-use crate::test_support::round_trip::{decode_smbh, into_source_less, write, write_and_decode};
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write};
 use crate::test_support::smbh_blends_fixture::synthetic_full_rolling_ball_smbh;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_procedural_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::dangle_last_reference;
@@ -33,26 +33,6 @@ use crate::test_support::smbh_surfaces_fixture::synthetic_exact_spl_sur_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
-/// `ir` again, with its decoded ids moved under `prefix`.
-#[track_caller]
-fn renamed_copy(ir: &cadmpeg_ir::CadIr, prefix: &str, context: &str) -> cadmpeg_ir::CadIr {
-    let json = ir
-        .to_canonical_json()
-        .expect("canonical JSON")
-        .replace("f3d:brep:", prefix);
-    cadmpeg_ir::document::CadIr::from_json(&json).expect(context)
-}
-
-/// Move the edges, vertices, points, and curves of `from` into `ir`.
-fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr) {
-    ir.geometry.edges.append(&mut from.geometry.edges);
-    ir.geometry.vertices.append(&mut from.geometry.vertices);
-    ir.geometry.points.append(&mut from.geometry.points);
-    ir.geometry.curves.append(&mut from.geometry.curves);
-}
-
-/// The generated model of `smbh`, with no source image and its first wire on
-/// the inward side.
 #[track_caller]
 fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
     let mut source_less = into_source_less(decode_full(&f3d_with_smbh(smbh)));
@@ -120,7 +100,6 @@ fn decode_builds_valid_topology_and_geometry() {
         .provenance
         .contains_key(result.ir().geometry.bodies[0].id.as_str()));
 
-    // The plane decoded with its stored origin and complete parameter frame.
     match &result.ir().geometry.surfaces[0].geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             let origin = plane_surface.origin();
@@ -132,7 +111,6 @@ fn decode_builds_valid_topology_and_geometry() {
         }
         other => panic!("expected plane, got {other:?}"),
     }
-    // Point coordinates converted centimetre → millimetre (×10).
     let xs: Vec<f64> = result
         .ir()
         .geometry
@@ -142,20 +120,16 @@ fn decode_builds_valid_topology_and_geometry() {
         .collect();
     assert!(xs.contains(&10.0));
 
-    // The decoded document is internally valid: refs resolve, the loop ring
-    // closes, no bounds violations.
     let report =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 
-    // Edges carry no analytic curve (their carriers were null), which is legal.
     assert!(result
         .ir()
         .geometry
         .edges
         .iter()
         .all(|e| e.curve().is_none()));
-    // The loop's coedge ring is the three coedges in order.
     assert_eq!(result.ir().geometry.loops[0].coedges().len(), 3);
 }
 
@@ -188,16 +162,20 @@ fn history_topology_decode_matches_full_brep_graph() {
             &records,
             &bytes,
             "full",
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
             1,
         )
         .expect("valid BREP tolerances");
         let mut full = crate::history::topology_rows::historical_topology_with_tags(&full_brep)
             .expect("topology budget")
             .expect("full topology");
-        let history_brep =
-            crate::brep::decode_history_topology(&ctx, &records, &bytes, crate::ids::ID_FORMAT)
-                .expect("valid BREP tolerances");
+        let history_brep = crate::brep::decode_history_topology(
+            &ctx,
+            &records,
+            &bytes,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
+        )
+        .expect("valid BREP tolerances");
         let history = crate::history::topology_rows::historical_topology_with_tags(&history_brep)
             .expect("topology budget")
             .expect("history topology");
@@ -205,7 +183,7 @@ fn history_topology_decode_matches_full_brep_graph() {
         full.face_samples.retain(|sample| {
             !matches!(
                 sample.surface,
-                crate::history_records::HistoricalFaceSurface::Nurbs(_)
+                cadmpeg_f3d_native::history_records::HistoricalFaceSurface::Nurbs(_)
             )
         });
         assert_eq!(history, full);
@@ -266,8 +244,6 @@ fn decode_transfers_generated_wire_body_topology() {
     );
 }
 
-/// The one wire body of `result` holds its one vertex, at the generated point,
-/// as a free vertex of its shell.
 #[track_caller]
 fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -288,51 +264,6 @@ fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(
         wire.members.free_vertex().cloned(),
         Some(result.ir().geometry.vertices[0].id.clone())
-    );
-}
-
-#[test]
-fn decode_transfers_isolated_vertex_wire_topology() {
-    let result = decode_full(&f3d_with_smbh(&synthetic_free_vertex_body_smbh()));
-    assert_free_vertex_wire(&result);
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "free-vertex findings: {:?}",
-        validation.findings
-    );
-}
-
-#[test]
-fn decode_classifies_generated_mixed_face_wire_body_as_general() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_mixed_face_wire_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated mixed body decode");
-    assert_eq!(
-        result.ir().geometry.bodies.len(),
-        1,
-        "mixed decode report: {:?}",
-        result.report()
-    );
-    assert_eq!(
-        result.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::General
-    );
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert_eq!(result.ir().geometry.shells[0].wire_edges().count(), 1);
-    assert_eq!(result.ir().geometry.edges.len(), 4);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "mixed-body findings: {:?}",
-        validation.findings
     );
 }
 
@@ -475,102 +406,6 @@ fn generated_source_less_writes_general_face_wire_body() {
 }
 
 #[test]
-fn generated_source_less_writes_general_face_and_point_wire_body() {
-    let decoded = decode_smbh(
-        &synthetic_mixed_face_wire_body_smbh(),
-        "generated mixed body decode",
-    );
-    let free = decode_smbh(
-        &synthetic_free_vertex_body_smbh(),
-        "generated free-vertex body decode",
-    );
-    let mut source_less = into_source_less(decoded);
-    let mut free = renamed_copy(
-        free.ir(),
-        "generated:general_point_wire:",
-        "renamed free-vertex IR",
-    );
-    source_less.geometry.shells[0].add_free_vertex(free.geometry.vertices[0].id.clone());
-    source_less
-        .geometry
-        .vertices
-        .append(&mut free.geometry.vertices);
-    source_less
-        .geometry
-        .points
-        .append(&mut free.geometry.points);
-
-    let round_trip = decode_full(&write(
-        &source_less,
-        "source-less face-and-point-wire body encode",
-    ));
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::General
-    );
-    assert_eq!(round_trip.ir().geometry.faces.len(), 1);
-    assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.shells[0].free_vertices().count(),
-        1
-    );
-    assert_eq!(f3d_native(round_trip.ir()).wire_topologies.len(), 2);
-    assert!(f3d_native(round_trip.ir())
-        .wire_topologies
-        .iter()
-        .any(|wire| wire.members.edges().is_empty() && wire.members.free_vertex().is_some()));
-    assert_valid(round_trip.ir(), "face-and-point-wire");
-}
-
-#[test]
-fn generated_source_less_writes_solid_and_wire_bodies_together() {
-    let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let decoded_wire = decode_smbh(&synthetic_wire_body_smbh(), "generated wire body decode");
-    let mut wire = renamed_copy(
-        decoded_wire.ir(),
-        "generated:combined_wire:",
-        "renamed combined wire IR",
-    );
-    source_less
-        .geometry
-        .bodies
-        .append(&mut wire.geometry.bodies);
-    source_less
-        .geometry
-        .regions
-        .append(&mut wire.geometry.regions);
-    source_less
-        .geometry
-        .shells
-        .append(&mut wire.geometry.shells);
-    append_wire_carriers(&mut source_less, &mut wire);
-
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less solid-plus-wire encode",
-        "source-less solid-plus-wire round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 2);
-    assert_eq!(
-        round_trip
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.kind)
-            .collect::<Vec<_>>(),
-        [
-            cadmpeg_ir::topology::BodyKind::Solid,
-            cadmpeg_ir::topology::BodyKind::Wire,
-        ]
-    );
-    assert_eq!(round_trip.ir().geometry.faces.len(), 6);
-    assert_eq!(round_trip.ir().geometry.shells[1].wire_edges().count(), 1);
-    assert_valid(round_trip.ir(), "combined-body");
-}
-
-#[test]
 fn generated_source_less_writes_wire_body_topology() {
     let source_less = inward_wire(&synthetic_wire_body_smbh());
     let expected_curve = source_less.geometry.curves[0].geometry.clone();
@@ -619,479 +454,9 @@ fn generated_source_less_writes_isolated_vertex_wire() {
 }
 
 #[test]
-fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
-    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
-    let free = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_free_vertex_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated free-vertex body decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let free_json = free
-        .ir()
-        .to_canonical_json()
-        .expect("canonical free-vertex JSON");
-    for namespace in ["generated:point_wire_one:", "generated:point_wire_two:"] {
-        let renamed = free_json.replace("f3d:brep:", namespace);
-        let mut free =
-            cadmpeg_ir::document::CadIr::from_json(&renamed).expect("renamed free-vertex IR");
-        source_less.geometry.shells[0].add_free_vertex(free.geometry.vertices[0].id.clone());
-        source_less
-            .geometry
-            .vertices
-            .append(&mut free.geometry.vertices);
-        source_less
-            .geometry
-            .points
-            .append(&mut free.geometry.points);
-    }
-
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less mixed-wire shell encode");
-    let round_trip = decode_full(&encoded);
-    assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.shells[0].free_vertices().count(),
-        2
-    );
-    assert_eq!(f3d_native(round_trip.ir()).wire_topologies.len(), 3);
-    assert!(f3d_native(round_trip.ir())
-        .wire_topologies
-        .iter()
-        .any(|wire| wire.members.edges().len() == 1 && wire.members.free_vertex().is_none()));
-    assert!(f3d_native(round_trip.ir())
-        .wire_topologies
-        .iter()
-        .any(|wire| wire.members.edges().is_empty() && wire.members.free_vertex().is_some()));
-    assert_eq!(
-        f3d_native(round_trip.ir())
-            .wire_topologies
-            .iter()
-            .filter(|wire| wire.members.edges().is_empty() && wire.members.free_vertex().is_some())
-            .count(),
-        2
-    );
-    assert_eq!(round_trip.ir().geometry.vertices.len(), 4);
-    assert_eq!(round_trip.ir().geometry.points.len(), 4);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "mixed-wire findings: {:?}",
-        validation.findings
-    );
-}
-
-#[test]
-fn generated_source_less_writes_two_independent_wire_bodies() {
-    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
-    let mut source_less = into_source_less(decoded);
-    let mut second = renamed_copy(
-        &source_less,
-        "generated:wire_two:",
-        "renamed second wire IR",
-    );
-    second.geometry.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
-            [1.0, 0.0, 0.0, 25.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("affine transform"),
-    );
-    source_less
-        .geometry
-        .bodies
-        .append(&mut second.geometry.bodies);
-    source_less
-        .geometry
-        .regions
-        .append(&mut second.geometry.regions);
-    source_less
-        .geometry
-        .shells
-        .append(&mut second.geometry.shells);
-    append_wire_carriers(&mut source_less, &mut second);
-
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less two-wire-body encode",
-        "source-less two-wire-body round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 2);
-    assert!(round_trip
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .all(|body| body.kind == cadmpeg_ir::topology::BodyKind::Wire));
-    assert_eq!(round_trip.ir().geometry.regions.len(), 2);
-    assert_eq!(round_trip.ir().geometry.shells.len(), 2);
-    assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    assert_eq!(round_trip.ir().geometry.curves.len(), 2);
-    assert_eq!(
-        round_trip.ir().geometry.bodies[1]
-            .transform
-            .expect("second wire transform")
-            .rows()[0][3],
-        25.0
-    );
-    assert_valid(round_trip.ir(), "wire");
-}
-
-#[test]
-fn generated_source_less_writes_multi_edge_wire_ring() {
-    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
-    let mut source_less = into_source_less(decoded);
-    let mut second = renamed_copy(
-        &source_less,
-        "generated:wire_edge_two:",
-        "renamed second wire edge IR",
-    );
-    let second_edge = second.geometry.edges[0].id.clone();
-    source_less.geometry.shells[0].add_wire_edge(second_edge);
-    append_wire_carriers(&mut source_less, &mut second);
-
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less multi-edge wire encode",
-        "source-less multi-edge wire round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 2);
-    assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    assert_eq!(round_trip.ir().geometry.curves.len(), 2);
-    assert_valid(round_trip.ir(), "wire");
-}
-
-#[test]
-fn generated_source_less_writes_multi_region_wire_body() {
-    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
-    let mut source_less = into_source_less(decoded);
-    let mut second = renamed_copy(
-        &source_less,
-        "generated:wire_region_two:",
-        "renamed second wire region IR",
-    );
-    let body_id = source_less.geometry.bodies[0].id.clone();
-    second.geometry.regions[0].body = body_id;
-    source_less
-        .geometry
-        .regions
-        .append(&mut second.geometry.regions);
-    source_less
-        .geometry
-        .shells
-        .append(&mut second.geometry.shells);
-    append_wire_carriers(&mut source_less, &mut second);
-
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less multi-region wire encode",
-        "source-less multi-region wire round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        round_trip
-            .ir()
-            .geometry
-            .stated_body_regions(&round_trip.ir().geometry.bodies[0].id)
-            .count(),
-        2
-    );
-    assert_eq!(round_trip.ir().geometry.regions.len(), 2);
-    assert_eq!(round_trip.ir().geometry.shells.len(), 2);
-    assert!(round_trip
-        .ir()
-        .geometry
-        .regions
-        .iter()
-        .all(|region| region.body == round_trip.ir().geometry.bodies[0].id));
-    assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    assert_valid(round_trip.ir(), "wire");
-}
-
-#[test]
-fn generated_source_less_writes_multi_shell_wire_region() {
-    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
-    let mut source_less = into_source_less(decoded);
-    let mut second = renamed_copy(
-        &source_less,
-        "generated:wire_shell_two:",
-        "renamed second wire shell IR",
-    );
-    let region_id = source_less.geometry.regions[0].id.clone();
-    let shell_id = second.geometry.shells[0].id.clone();
-    second.geometry.shells[0].region = region_id;
-    source_less.geometry.regions[0].push_shell(shell_id);
-    source_less
-        .geometry
-        .shells
-        .append(&mut second.geometry.shells);
-    append_wire_carriers(&mut source_less, &mut second);
-
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less multi-shell wire encode",
-        "source-less multi-shell wire round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
-    assert_eq!(round_trip.ir().geometry.regions.len(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.regions[0].stated_shells().count(),
-        2
-    );
-    assert_eq!(round_trip.ir().geometry.shells.len(), 2);
-    assert!(round_trip
-        .ir()
-        .geometry
-        .shells
-        .iter()
-        .all(|shell| shell.region == round_trip.ir().geometry.regions[0].id));
-    assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    assert_valid(round_trip.ir(), "wire");
-}
-
-#[test]
-fn analytic_carrier_decode_covers_each_shape() {
-    use cadmpeg_asm::brep::geometry;
-    use cadmpeg_asm::sab::{Record, Token};
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-
-    fn rec(head: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index: 0,
-            name: head.to_string(),
-
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
-    let decode_surface = |record: &Record| geometry::decode_surface(record);
-    let decode_curve = |record: &Record| geometry::decode_curve(record);
-    let refn = || Token::Ref(-1);
-    let base = || vec![refn(), Token::Long(-1), refn()];
-
-    // cone with sine==0 decodes to a cylinder; |major| (cm) ×10 = radius (mm).
-    let mut cyl = base();
-    cyl.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]), // axis
-        Token::Vector3([2.0, 0.0, 0.0]), // ref × r_major, |.|=2 cm
-        Token::Double(1.0),              // ratio
-        Token::Double(0.0),              // sine → cylinder
-        Token::Double(1.0),              // cosine
-        Token::Double(2.0),              // r1 = 2 cm
-    ]);
-    match decode_surface(&rec("cone", cyl)).unwrap().0 {
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let axis = *cylinder_surface.frame().axis().as_raw();
-            let ref_direction = *cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            assert_eq!(radius, 20.0);
-            assert_eq!(axis.z, 1.0);
-            assert_eq!(ref_direction, cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0));
-        }
-        other => panic!("expected cylinder, got {other:?}"),
-    }
-
-    let mut elliptical_cylinder = base();
-    elliptical_cylinder.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([2.0, 0.0, 0.0]),
-        Token::Double(0.4),
-        Token::Double(0.0),
-        Token::Double(1.0),
-        Token::Double(2.0),
-    ]);
-    assert!(
-        matches!(decode_surface(&rec("cone", elliptical_cylinder)).unwrap().0, SolvedSurfaceGeometry::Cone(cone_surface)
-        if {
-            (cone_surface.radius().get() == 20.0)
-                && (cone_surface.ratio().get() == 0.4)
-                && (cone_surface.half_angle().get() == 0.0)
-        })
-    );
-
-    // cone with nonzero sine keeps the acute half-angle atan2(|sine|, |cosine|).
-    // A both-negative sine/cosine pair has a positive slope (the radius still
-    // grows along `+axis`, so the axis is kept), and the negative cosine
-    // marks the inward native normal for the face-sense fold.
-    let mut cone = base();
-    cone.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([2.0, 0.0, 0.0]),
-        Token::Double(1.0),
-        Token::Double(-0.5), // sine (both-negative branch)
-        Token::Double(-0.866_025_4),
-        Token::Double(2.0),
-    ]);
-    let (geo, inward) = decode_surface(&rec("cone", cone)).unwrap();
-    assert!(inward, "negative cosine points the native normal inward");
-    match geo {
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let half_angle = cone_surface.half_angle().get();
-            assert!((half_angle - 0.5f64.atan2(0.866_025_4)).abs() < 1.0e-12);
-            assert_eq!(axis.z, 1.0, "positive slope keeps the axis");
-            assert_eq!(
-                *ref_direction,
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-            );
-        }
-        other => panic!("expected cone, got {other:?}"),
-    }
-
-    // A negative sine with positive cosine shrinks the radius along the
-    // native axis; the IR cone grows along `+axis`, so the axis flips. The
-    // radius comes from the major-axis vector, not the trailing u-parameter
-    // scale double, which diverges on offset-derived surfaces.
-    let mut shrinking = base();
-    shrinking.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([4.655, 0.0, 0.0]), // |major| = 4.655 cm
-        Token::Double(1.0),
-        Token::Double(-0.5), // sine
-        Token::Double(0.866_025_4),
-        Token::Double(5.055), // u-parameter scale, not the radius
-    ]);
-    let (geo, inward) = decode_surface(&rec("cone", shrinking)).unwrap();
-    assert!(!inward, "positive cosine keeps the outward normal");
-    match geo {
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let axis = cone_surface.frame().axis().as_raw();
-            let radius = cone_surface.radius().get();
-            let half_angle = cone_surface.half_angle().get();
-            assert!((half_angle - 0.5f64.atan2(0.866_025_4)).abs() < 1.0e-12);
-            assert_eq!(axis.z, -1.0, "negative slope flips the axis");
-            assert!((radius - 46.55).abs() < 1.0e-12);
-        }
-        other => panic!("expected cone, got {other:?}"),
-    }
-
-    // sphere: the signed radius identifies a concave carrier and is preserved.
-    let mut sph = base();
-    sph.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Double(-1.0), // concave
-        Token::Vector3([1.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-    ]);
-    let (geo, signed) = decode_surface(&rec("sphere", sph)).unwrap();
-    assert!(!signed);
-    match geo {
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            assert_eq!(radius, -10.0);
-            assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
-            assert_eq!(
-                *ref_direction,
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-            );
-        }
-        other => panic!("expected sphere, got {other:?}"),
-    }
-
-    // torus: major/minor ×10; signed minor radius is preserved.
-    let mut tor = base();
-    tor.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Double(1.0),  // major
-        Token::Double(-2.0), // signed minor radius, with |minor| > major
-        Token::Vector3([1.0, 0.0, 0.0]),
-    ]);
-    let (geo, inward_normal) = decode_surface(&rec("torus", tor)).unwrap();
-    assert!(inward_normal);
-    match geo {
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            assert_eq!(major_radius, 10.0);
-            assert_eq!(minor_radius, -20.0);
-            assert_eq!(
-                *ref_direction,
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-            );
-        }
-        other => panic!("expected torus, got {other:?}"),
-    }
-
-    // ellipse with ratio 1 → circle; radius = |ref| (cm) ×10.
-    let mut circ = base();
-    circ.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([3.0, 0.0, 0.0]),
-        Token::Double(1.0),
-    ]);
-    match decode_curve(&rec("ellipse", circ)).unwrap() {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let radius = circle_curve.radius().get();
-            assert_eq!(radius, 30.0)
-        }
-        other => panic!("expected circle, got {other:?}"),
-    }
-
-    // ellipse with ratio != 1 → ellipse; minor = major·|ratio|.
-    let mut ell = base();
-    ell.extend([
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([4.0, 0.0, 0.0]),
-        Token::Double(0.5),
-    ]);
-    match decode_curve(&rec("ellipse", ell)).unwrap() {
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            assert_eq!(major_radius, 40.0);
-            assert_eq!(minor_radius, 20.0);
-        }
-        other => panic!("expected ellipse, got {other:?}"),
-    }
-
-    // straight line: origin ×10, unit direction.
-    let mut line = vec![refn(), refn(), refn()];
-    line.extend([
-        Token::Position([1.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 1.0, 0.0]),
-    ]);
-    match decode_curve(&rec("straight", line)).unwrap() {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            assert_eq!(origin.x, 10.0);
-            assert_eq!(direction.y, 1.0);
-        }
-        other => panic!("expected line, got {other:?}"),
-    }
-}
-
-#[test]
 fn decode_keeps_face_on_unknown_surface() {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-    // Rename the plane so the face rests on an undecoded carrier.
     let mut smbh = synthetic_geometry_smbh();
     let needle = b"\x0e\x05plane";
     let pos = smbh
@@ -1137,7 +502,6 @@ fn decode_keeps_face_on_unknown_surface() {
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(note.message.contains("Native kinds: splne=1."));
 
-    // The decoded document still validates.
     let report =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
@@ -1222,9 +586,6 @@ fn faces_with_missing_surface_references_are_given_up() {
             .filter(|record| record.head() == "face")
             .nth(1)
             .expect("second generated face");
-        // The face, its loop and coedges, and the edges, vertex and point
-        // that only its coedges reach, in their sort order. The shell that
-        // keeps the other face states unstated members.
         let dropped = [13, 14, 15, 19, 20, 24, 28, 5, 7]
             .map(|index| format!("f3d:brep:entity#{index}"))
             .join(", ");

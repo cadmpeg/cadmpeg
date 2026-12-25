@@ -38,13 +38,6 @@ const WAVE_REGIONS: usize = 256;
 const WAVE_FACES: usize = 65_536;
 
 impl<'a> Builder<'a> {
-    /// Emit all shape items in deterministic document order.
-    ///
-    /// Self-contained B-rep regions run across `workers` in bounded waves using
-    /// a read-only view of precomputed `Approximator` fits (falling back to
-    /// serial for any region that requires dynamic `Approximator` / `Helices`
-    /// mutation, shares topology/carriers with another region, or hits a
-    /// resource refusal).
     pub(super) fn emit_shape_items_parallel(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         let ir = self.tables.ir;
         let regions = self.region_items();
@@ -502,19 +495,15 @@ enum RegionFlavor {
     Sheet { mixed_wire: bool },
 }
 
-/// How a region, or one solid of it, is written.
 pub(super) struct RegionPlan<'a> {
     flavor: RegionFlavor,
     complete: Option<&'a [ShellId]>,
     stated: Vec<ShellId>,
     face_count: usize,
-    /// Whether another thread can write it.
     eligible: bool,
 }
 
 impl<'a> RegionPlan<'a> {
-    /// The plan of `item` alone. It does not know what other items share with
-    /// it.
     fn of(tables: &ModelTables<'a>, item: RegionItem<'a>) -> Self {
         let region = item.region;
         if tables.omitted_prototype_bodies.contains(&region.body) {
@@ -579,22 +568,18 @@ impl<'a> RegionPlan<'a> {
         matches!(self.flavor, RegionFlavor::Wire)
     }
 
-    /// Whether the region is one geometric set when its faces allow it.
     fn may_be_surface_set(&self) -> bool {
         matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false })
     }
 
-    /// Whether its body is a solid.
     pub(super) fn is_closed(&self) -> bool {
         matches!(self.flavor, RegionFlavor::Solid)
     }
 
-    /// Whether a part of the region has no statement.
     pub(super) fn is_partial(&self) -> bool {
         self.complete.is_none()
     }
 
-    /// Whether it also holds edges that no face uses.
     pub(super) fn is_mixed_wire(&self) -> bool {
         matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: true })
     }

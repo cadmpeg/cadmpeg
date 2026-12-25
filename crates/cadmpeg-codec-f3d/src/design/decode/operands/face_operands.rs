@@ -8,18 +8,20 @@ use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, DesignPrimaryFrame};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::patterns::DesignCircularPatternConstruction;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::{DesignExtrudeOperandRole, DesignOperandRole};
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeOperandRole, DesignOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
 
@@ -27,7 +29,8 @@ pub(crate) struct RegisteredFaceOperandFrame {
     pub(super) header: DesignRecordHeader,
     pub(super) offsets: [usize; 5],
     pub(super) next_record_index: u32,
-    pub(super) recipe_frame: Option<crate::records::topology::face::RegisteredFaceRecipeFrame>,
+    pub(super) recipe_frame:
+        Option<cadmpeg_f3d_native::records::topology::face::RegisteredFaceRecipeFrame>,
 }
 
 pub(super) fn registered_face_operand_frame(
@@ -56,19 +59,21 @@ pub(super) fn registered_face_operand_frame(
         (
             recipe.member_end,
             record_index,
-            Some(crate::records::topology::face::RegisteredFaceRecipeFrame {
-                record_index,
-                primary_offset: u64::try_from(recipe.start).ok()?,
-                secondary_offset: u64::try_from(recipe.member_end).ok()?,
-                end_offset: u64::try_from(recipe.end).ok()?,
-                next_primary_index: meta
-                    .records
-                    .binary_search_by_key(&u64::try_from(recipe.end).ok()?, |record| {
-                        record.bulk_offset
-                    })
-                    .ok()
-                    .map(|index| meta.records[index].entity_id),
-            }),
+            Some(
+                cadmpeg_f3d_native::records::topology::face::RegisteredFaceRecipeFrame {
+                    record_index,
+                    primary_offset: u64::try_from(recipe.start).ok()?,
+                    secondary_offset: u64::try_from(recipe.member_end).ok()?,
+                    end_offset: u64::try_from(recipe.end).ok()?,
+                    next_primary_index: meta
+                        .records
+                        .binary_search_by_key(&u64::try_from(recipe.end).ok()?, |record| {
+                            record.bulk_offset
+                        })
+                        .ok()
+                        .map(|index| meta.records[index].entity_id),
+                },
+            ),
         )
     } else {
         let next = frames.get(ordinal.checked_add(chain.len())?)?;
@@ -97,7 +102,6 @@ pub(super) fn registered_face_operand_frame(
     })
 }
 
-/// Decode face-recipe operand frames named by grouped and direct feature references.
 pub(crate) fn decode_face_operands(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -105,7 +109,7 @@ pub(crate) fn decode_face_operands(
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
     recipes: &[ConstructionRecipe],
-    types: &[crate::records::entity_header::SegmentType],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Result<(Vec<DesignFaceOperand>, Vec<LossNote>), CodecError> {
     let mut header_index = HashMap::new();
     for header in headers {
@@ -129,9 +133,9 @@ pub(crate) fn decode_face_operands(
     for scope in scopes.iter().filter(|scope| {
         matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::SplitFace
-                | crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
         )
     }) {
         let Some(stream) = native_stream(&scope.id) else {
@@ -186,7 +190,7 @@ pub(crate) fn decode_face_operands(
     let mut record_offset_index: HashMap<&str, std::sync::Arc<IndexedRecordOffsets>> =
         HashMap::new();
     for scope in scope_index.values().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -241,7 +245,6 @@ pub(crate) fn decode_face_operands(
                 group.role(),
                 DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
             );
-        // A Revolve profile can be a bounded face of the preceding state.
         let is_revolve_profile = design_feature_family(&scope.kind())
             == Some(DesignFeatureFamily::Revolve)
             && group.role() == DesignOperandRole::PROFILE;
@@ -262,26 +265,28 @@ pub(crate) fn decode_face_operands(
         let is_pattern_face_seed = crate::design::is_pattern_face_seed_group(&scope.kind(), group);
         let is_bend_stationary = matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::Bend
-                | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Bend
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Unfold
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
         ) && group.role() == DesignOperandRole::ROLE_0X10;
-        let is_rip_face = scope.kind() == crate::records::feature::scope::DesignFeatureKind::Rip
+        let is_rip_face = scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Rip
             && group.role() == DesignOperandRole::BODIES_B;
         let is_split_face_operand = scope.kind()
-            == crate::records::feature::scope::DesignFeatureKind::SplitFace
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
             && matches!(
                 group.role(),
                 DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10
             );
         let is_delete_face_operand = matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::MoveFace
-                | crate::records::feature::scope::DesignFeatureKind::DeleteFace
-                | crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-                | crate::records::feature::scope::DesignFeatureKind::UnStitch
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::UnStitch
         );
         let is_emboss_face = scope.kind()
-            == crate::records::feature::scope::DesignFeatureKind::Emboss
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
             && group.role() == DesignOperandRole::ROLE_0X10
             && scope
                 .emboss_operand_construction()
@@ -290,9 +295,10 @@ pub(crate) fn decode_face_operands(
                         && group.scope_reference_ordinal == 2
                 });
         let is_thread_face = scope.kind()
-            == crate::records::feature::scope::DesignFeatureKind::Thread
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
             && group.role() == DesignOperandRole::ROLE_0X10;
-        let is_hole_face = scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+        let is_hole_face = scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
             && group.role() == DesignOperandRole::BODIES_A;
         let is_draft_operand =
             design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Draft);
@@ -309,7 +315,7 @@ pub(crate) fn decode_face_operands(
             == Some(DesignFeatureFamily::SurfaceTrim)
             && group.role() == DesignOperandRole::ROLE_0X9
             && group.members().len() == 1;
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
+        if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
             && !is_split_face_operand
         {
             for member in group.members() {
@@ -376,7 +382,7 @@ pub(crate) fn decode_face_operands(
                     .get(u64::from(*record_index))
                     .is_some_and(|(guid, _)| {
                         guid.eq_ignore_ascii_case(
-                            crate::records::feature::path_features::pipe::RECIPE_GUID,
+                            cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
                         )
                     })
             }) {
@@ -397,8 +403,6 @@ pub(crate) fn decode_face_operands(
             let Some(header) = header else {
                 continue;
             };
-            // A selection of Sketch curves holds no face recipe: the next one in
-            // the stream belongs to another record.
             if registered_frame.is_none()
                 && parse_profile_curve_selection_prefix(
                     bytes,
@@ -484,7 +488,7 @@ pub(crate) fn decode_face_operands(
     }
     for scope in scope_index.values().filter(|scope| {
         let is_legacy_as_built_421 = scope.kind()
-            == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
             && crate::design::assembly::legacy_as_built_421_generation(
                 scope.frame_length(),
                 scope.class_tag.as_str(),
@@ -503,10 +507,10 @@ pub(crate) fn decode_face_operands(
             )
         ) || matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::SplitFace
-                | crate::records::feature::scope::DesignFeatureKind::Hole
-                | crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
         ) || is_legacy_as_built_421
     }) {
         let Some(stream) = native_stream(&scope.id) else {
@@ -526,7 +530,7 @@ pub(crate) fn decode_face_operands(
             }
         };
         let legacy_as_built = scope.kind()
-            == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
             && crate::design::assembly::legacy_as_built_421_generation(
                 scope.frame_length(),
                 scope.class_tag.as_str(),
@@ -535,12 +539,10 @@ pub(crate) fn decode_face_operands(
             .is_some();
         let datum_types = matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
         )
         .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
-        // Of the direct references of a circular pattern, its axis alone can
-        // select a face.
         let circular =
             design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern);
         let axis_selection = scope
@@ -556,7 +558,7 @@ pub(crate) fn decode_face_operands(
             if datum_types.as_ref().is_some_and(|types| {
                 !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
                     guid.eq_ignore_ascii_case(
-                        crate::records::feature::path_features::pipe::RECIPE_GUID,
+                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
                     )
                 })
             }) {
@@ -565,7 +567,8 @@ pub(crate) fn decode_face_operands(
             if circular && axis_selection != Some(record_index) {
                 continue;
             }
-            if scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReplaceFace
+            if scope.kind()
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ReplaceFace
                 && grouped_members.contains(&(stream, scope.record_index, record_index))
             {
                 continue;
@@ -575,9 +578,9 @@ pub(crate) fn decode_face_operands(
             }
             let registered_frame = matches!(
                 scope.kind(),
-                crate::records::feature::scope::DesignFeatureKind::SplitFace
-                    | crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                    | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
             )
             .then(|| split_face_frames.get(&(stream, record_index)))
             .flatten();
@@ -589,7 +592,7 @@ pub(crate) fn decode_face_operands(
                 continue;
             };
             let caller_next_byte_offset = if scope.kind()
-                == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                 && crate::design::assembly::legacy_as_built_421_generation(
                     scope.frame_length(),
                     scope.class_tag.as_str(),
@@ -649,7 +652,7 @@ pub(crate) fn decode_face_operands(
             let stream = native_stream(&operand.id)?;
             let scope = scope_index.get(&(stream, operand.scope_record_index))?;
             let record_index = operand.record_index();
-            (scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
+            (scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
                 && !split_face_frames.contains_key(&(stream, record_index)))
             .then(|| {
                 let envelope = if separate_status_frames.contains(&(stream, record_index)) {

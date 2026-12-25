@@ -22,42 +22,31 @@ use super::roster::sketches::SketchRecords;
 use super::roster::values::Timestamps;
 use super::roster::{self, Context, ItemRecords, RosterBody};
 use super::types;
-use crate::native::F3dNative;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_links::{
-    DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
-};
 use crate::writer::generate::presentation::{deterministic_guid, GeneratedDesignRegistry, TypeRow};
 use crate::writer::generate::records::ParameterRecords;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_links::{
+    DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
+};
 
 /// The first value of the persistent-identity counter: a `Sketch` or
 /// `WorkPlane` scope owns one identity and the `Base Feature` scope the
 /// next, in timeline order (f3d.md §3.1, "Design records of Sketch items"
 /// and the design records of `WorkPlane` items).
 pub(super) const FIRST_IDENTITY: u64 = 300;
-/// The feature-family name of the scope.
 const FAMILY: &str = "Base Feature";
-/// The display name of the one item of the family.
 pub(super) const ITEM_NAME: &str = "Base Feature1";
-/// The GUID the scope frame stores before its scope-reference count.
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-/// The counter the timeline context keeps for the `Base Feature` family.
 const FAMILY_COUNTER: &str = "DcBaseFeatureMetaType";
-/// The counter the timeline context keeps for the `Sketch` family.
 const SKETCH_COUNTER: &str = "DcSketchMetaType";
-/// The counter the timeline context keeps for the `WorkPlane` family.
 const WORKPLANE_COUNTER: &str = "DcWorkPlaneMetaType";
 /// The flag of a dependency-table edge from a profile selection to its
 /// `Sketch` scope (f3d-open-items.md DR-919), and from a placement path to
 /// the `WorkPlane` scope of the plane it names.
 pub(super) const SKETCH_EDGE: u32 = 4;
-/// The flag of a dependency-table edge to the component record.
 pub(super) const COMPONENT_EDGE: u32 = 0x1000;
-/// The flag of every other dependency-table edge.
 pub(super) const EDGE: u32 = 1;
-/// The evaluation epoch of the item tail: `250`, below the `252` Fusion
-/// writes, until the decoder reads an epoch-252 tail beside record indices
-/// 209 to 212 (interim, F3D-EPOCH).
 pub(super) const EPOCH: u32 = 250;
 /// The evaluation duration of the item tail, the median of Fusion's Base
 /// Feature items (DR-913).
@@ -78,12 +67,8 @@ pub(super) fn item_tail_loss(scope: u32) -> Option<LossNote> {
     )
 }
 
-/// The bodies the `Base Feature` stores, in body order, each with its faces
-/// in the order of its lump, shell and face chains.
 pub(super) struct BaseFeaturePlan<'a> {
     bodies: Vec<PlannedBody<'a>>,
-    /// The scope's persistent identity: the one after the `Sketch` and
-    /// `WorkPlane` items'.
     persistent_id: u64,
 }
 
@@ -93,8 +78,6 @@ struct PlannedBody<'a> {
     edges: usize,
 }
 
-/// The persistent identity of a `Base Feature` or swept scope after
-/// `preceding` timeline items; a swept scope owns it and the next.
 pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
     u64::try_from(preceding)
         .ok()
@@ -102,8 +85,6 @@ pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
         .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))
 }
 
-/// The bodies of `target`'s B-rep stream as one `Base Feature` after
-/// `items` `Sketch` and `WorkPlane` items stores them.
 pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, CodecError> {
     let geometry = &target.geometry;
     let children = geometry.child_lists();
@@ -164,7 +145,6 @@ pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, 
     })
 }
 
-/// The record indices of one result body.
 struct BodyRecords {
     design_reference: u32,
     parameter_reference: u32,
@@ -174,13 +154,9 @@ struct BodyRecords {
     parameter_guid: String,
 }
 
-/// The record indices of the design.
 struct Indices {
     timeline: u32,
     context: u32,
-    /// The scope, the result owner and its parameter companion, the
-    /// tracked-results table, the item-tail companion and the scope's
-    /// record-timestamp table, where the design has result bodies.
     item: Option<ItemIndices>,
     owner_collection: u32,
     component: u32,
@@ -209,12 +185,9 @@ struct ItemIndices {
     scope_timestamps: u32,
 }
 
-/// The class tags of the written types.
 struct Classes {
     timeline: DesignClassTag,
     context: DesignClassTag,
-    /// The classes of the `Base Feature` item's own types, which a design
-    /// with a geometry item in its place does not register.
     item: Option<ItemClasses>,
     timestamps: DesignClassTag,
     owner_collection: DesignClassTag,
@@ -232,8 +205,6 @@ struct Classes {
     collection: DesignClassTag,
     collection_companion: DesignClassTag,
     aggregate: DesignClassTag,
-    /// The class of the body-reference records, which a design with no
-    /// result body does not register.
     body_reference: Option<DesignClassTag>,
     object: DesignClassTag,
     tracking_entry: DesignClassTag,
@@ -241,14 +212,11 @@ struct Classes {
 }
 
 impl BaseFeaturePlan<'_> {
-    /// The plan of a design that writes no `Base Feature`.
     pub(super) fn without_bodies(mut self) -> Self {
         self.bodies.clear();
         self
     }
 
-    /// Whether the design has a `Base Feature` item: the B-rep stream writes
-    /// a body.
     pub(super) fn has_item(&self) -> bool {
         !self.bodies.is_empty()
     }
@@ -309,11 +277,6 @@ impl BaseFeaturePlan<'_> {
         .collect())
     }
 
-    /// The records of a design with no result body, which has no timeline
-    /// item, the parameter records whose tails name its parameter
-    /// collection, and the losses of the byte positions whose values the
-    /// specification does not state. A design with a result body takes the
-    /// roster path ([`Self::roster_records`]).
     pub(super) fn encode(
         &self,
         parameters: &ParameterPlan,
@@ -348,7 +311,6 @@ impl BaseFeaturePlan<'_> {
         Ok((parameter_records, out, residual_losses(&indices, &bodies)))
     }
 
-    /// Each result body as the roster writes it.
     pub(super) fn roster_bodies<'a>(&self, target: &'a CadIr) -> Vec<RosterBody<'a>> {
         self.bodies
             .iter()
@@ -371,9 +333,6 @@ impl BaseFeaturePlan<'_> {
             .collect()
     }
 
-    /// The timeline, its context and the records they name, the origin
-    /// container, the parameter collection and its companion, the body
-    /// tracking entries, and the user parameters, at the roster's indices.
     pub(super) fn roster_records(
         ctx: &Context<'_>,
         parameters: &ParameterPlan,
@@ -452,8 +411,6 @@ impl BaseFeaturePlan<'_> {
         )
     }
 
-    /// The record indices of each result body. Its design body-reference
-    /// record is the body-map entity suffix of the body.
     fn body_records(
         &self,
         registry: &mut GeneratedDesignRegistry,
@@ -504,7 +461,6 @@ impl BaseFeaturePlan<'_> {
 }
 
 impl Indices {
-    /// The indices of the one-body roster.
     fn roster() -> Self {
         Self {
             timeline: 207,
@@ -536,7 +492,6 @@ impl Indices {
         }
     }
 
-    /// The indices of a design with no timeline item.
     fn allocate(registry: &mut GeneratedDesignRegistry) -> Result<Self, CodecError> {
         let timeline = registry.allocate()?;
         let context = registry.allocate()?;
@@ -565,7 +520,6 @@ impl Indices {
 }
 
 impl Classes {
-    /// The class tags of the roster's type table.
     fn of(ctx: &Context<'_>) -> Result<Self, CodecError> {
         let class = |row: TypeRow| ctx.class(row.guid);
         Ok(Self {
@@ -680,7 +634,6 @@ impl Classes {
     }
 }
 
-/// The class tags of the types only the `Base Feature` item writes.
 struct ItemClasses {
     scope: DesignClassTag,
     result_owner: DesignClassTag,
@@ -689,7 +642,6 @@ struct ItemClasses {
     item_companion: DesignClassTag,
 }
 
-/// Writes the records of one design.
 struct Writer<'a> {
     indices: &'a Indices,
     classes: &'a Classes,
@@ -698,26 +650,18 @@ struct Writer<'a> {
     /// The ACT component record the `549FBB80` record names, where the
     /// archive holds an ACT segment.
     act_component: Option<u32>,
-    /// The records of the `Sketch` items before the `Base Feature`.
     sketches: &'a [SketchRecords],
-    /// The records of the `WorkPlane` items, each before its first sketch.
     planes: &'a [PlaneRecords],
-    /// The `Base Feature` scope's persistent identity.
     persistent_id: u64,
-    /// The geometry items in timeline order: the item written in place of
-    /// the `Base Feature`, then the items after the timeline marker.
     geometry: Vec<GeometryItem<'a>>,
-    /// The timeline context value.
     context_value: u64,
 }
 
-/// The records of the geometry item, and the `Sketch` scope of its profile.
 struct GeometryItem<'a> {
     records: &'a ItemRecords<'a>,
     profile: u32,
 }
 
-/// One item of the timeline.
 enum TimelineItem<'a> {
     Sketch(&'a SketchRecords),
     Plane(&'a PlaneRecords),
@@ -725,7 +669,6 @@ enum TimelineItem<'a> {
 }
 
 impl Writer<'_> {
-    /// The `Sketch`, `WorkPlane` and geometry items in timeline order.
     fn items(&self) -> Vec<TimelineItem<'_>> {
         let mut items = Vec::with_capacity(self.sketches.len() + self.planes.len() + 1);
         let geometry = |position: usize| {
@@ -750,8 +693,6 @@ impl Writer<'_> {
 }
 
 impl Writer<'_> {
-    /// The feature timeline: ten zero bytes, the timeline context, and the
-    /// item references.
     fn timeline(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let indices = self.indices;
         let scopes = self
@@ -835,10 +776,6 @@ impl Writer<'_> {
         members
     }
 
-    /// The timeline context: the browser nodes of the result bodies and of
-    /// the rolled-back bodies, the family counters, the context value, the
-    /// component link, the seven context records, and the component
-    /// aggregate after the paired header.
     fn context(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let indices = self.indices;
         let nodes = self
@@ -910,8 +847,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// The `Base Feature` scope and the records its item tail and result
-    /// runs name.
     fn item(&self, out: &mut DesignRecords, item: &ItemIndices) -> Result<(), CodecError> {
         let (indices, classes) = (self.indices, self.classes);
         let bodies = count(self.bodies.len())?;
@@ -947,9 +882,6 @@ impl Writer<'_> {
             .reference(item.result_owner)
             .u32(HEAD_STATE)
             .lp_utf16(FAMILY)?;
-        // The 78-byte item tail: family ordinal 1, no label, state bytes
-        // `00 00 00`, the preceding state, the two evaluation epochs around
-        // the duration, `s0 = s1 = 0`.
         out.u32(1)
             .u32(0)
             .u32(0)
@@ -1027,8 +959,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// The owner collection, the component record and the records the
-    /// timeline context names.
     fn components(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (indices, classes) = (self.indices, self.classes);
         let members = self.owner_members();
@@ -1089,8 +1019,6 @@ impl Writer<'_> {
             out.reference(*member);
         }
 
-        // The dependency table: the input map, the context, and the
-        // dependent map of the same edges by the record read.
         let (inputs, dependents) = self.dependencies();
         out.record(&classes.dependencies, indices.dependencies)
             .zeros(10)
@@ -1100,9 +1028,6 @@ impl Writer<'_> {
         out.reference(indices.context).u32(count(dependents.len())?);
         dependency_entries(out, &dependents)?;
 
-        // The persistent-id table in the forward form: each scope with its
-        // identities, in ascending record index, then the pairs in ascending
-        // identity.
         let identities = self.identities();
         let mut forward = identities.clone();
         forward.sort_unstable_by_key(|(scope, _)| *scope);
@@ -1127,9 +1052,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// `(scope, identities)` of every timeline item in timeline order, from
-    /// `300`: one for a `Sketch` or `WorkPlane` item, two for the geometry item,
-    /// then one for the `Base Feature`.
     fn identities(&self) -> Vec<(u32, Vec<u64>)> {
         let mut identities = Vec::new();
         let mut next = FIRST_IDENTITY;
@@ -1238,7 +1160,6 @@ impl Writer<'_> {
         (inputs, merged)
     }
 
-    /// The origin container and the header of each record it names.
     fn origin(&self, out: &mut DesignRecords) {
         let (indices, classes) = (self.indices, self.classes);
         self.origin_container(out);
@@ -1251,8 +1172,6 @@ impl Writer<'_> {
         }
     }
 
-    /// The origin container: the origin point, axes and planes, and the
-    /// component aggregate.
     fn origin_container(&self, out: &mut DesignRecords) {
         let (indices, classes) = (self.indices, self.classes);
         out.record(&classes.origin, indices.origin)
@@ -1268,7 +1187,6 @@ impl Writer<'_> {
         out.reference(indices.aggregate);
     }
 
-    /// The parameter collection and its companion.
     fn parameter_collection(
         &self,
         out: &mut DesignRecords,
@@ -1295,8 +1213,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Each result body's design and parameter body-reference records, each
-    /// naming the other.
     fn body_references(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         for body in self.bodies {
             let class = self.classes.body_reference.as_ref().ok_or_else(|| {
@@ -1327,9 +1243,6 @@ impl Writer<'_> {
     }
 }
 
-/// A record-timestamp table: fourteen zero bytes, `01 01` for the scope's
-/// table and `00 00` for the others, the `(record, timestamp)` entries, the
-/// owner entry and eight zero bytes.
 pub(super) fn timestamp_table(
     out: &mut DesignRecords,
     class: &DesignClassTag,
@@ -1351,10 +1264,8 @@ pub(super) fn timestamp_table(
     Ok(())
 }
 
-/// A dependency-table entry: a record and its `(record, flag)` edges.
 pub(super) type Dependency = (u32, Vec<(u32, u32)>);
 
-/// Dependency-table entries, each the record, its edge count and its edges.
 fn dependency_entries(out: &mut DesignRecords, entries: &[Dependency]) -> Result<(), CodecError> {
     for (record, edges) in entries {
         out.reference(*record).u32(count(edges.len())?);
@@ -1369,7 +1280,6 @@ fn count(length: usize) -> Result<u32, CodecError> {
     u32::try_from(length).map_err(|_| CodecError::NotImplemented("Design run exceeds u32".into()))
 }
 
-/// The records whose bytes the specification does not state in full.
 fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Vec<LossNote> {
     let mut records = vec![
         format!(

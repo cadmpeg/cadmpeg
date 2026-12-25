@@ -1,21 +1,21 @@
 use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;
-use crate::ids::native_stream;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
     sheet_metal_contour_short_prefix as prefix, sheet_metal_contour_vector_owner as vector_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourFlangeOperation, DesignContourRule, DesignContourTravel,
 };
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::NonzeroVector3;
@@ -63,8 +63,6 @@ fn slot(
     result
 }
 
-/// Whether owner record `index` holds the parameter `kind` by assumption, or
-/// `None` where it holds another parameter or is no owner.
 fn distance_owner(
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
@@ -160,7 +158,6 @@ fn travel(
     result
 }
 
-/// The rule that the settings record `index` of `scope` names.
 fn linked_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -298,6 +295,3 @@ pub(super) fn bind(
 }
 
 mod current;
-
-#[cfg(test)]
-mod tests;

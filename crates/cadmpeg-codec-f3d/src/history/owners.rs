@@ -28,88 +28,60 @@ use crate::design::sketches::Sketches;
 use crate::design::stored_results;
 use crate::history::brep_source::historical_brep_source;
 use crate::history::scope_graph::{sole_component, ComponentHistoryNamespace, ScopeHistoryGraph};
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::{
     ids::{native_scope_matches, native_stream},
-    loss::F3dLossCode,
     native::F3dNative,
 };
 
 mod inputs;
 
-/// Loss reason when two Sketch scopes in different definitions bind one
-/// unlisted sketch.
 const CLUSTER_CONFLICT: &str =
     "another Sketch scope in a different product definition binds the same unlisted sketch";
 
-/// A feature of a timeline, with the definition that owns it.
 struct Owned {
-    /// The position of the scope in its arena.
     scope: usize,
     id: FeatureId,
     owner: Option<ProductDefinitionId>,
     outputs: Vec<BodyId>,
-    /// The id that names the sketch of a Sketch scope as a planar sketch.
     placed: Option<SketchId>,
-    /// The planar sketch of a Sketch scope.
     sketch: Option<SketchId>,
-    /// Whether the definition owns a part of the stored outputs only.
     partial: bool,
-    /// The output body that an `UnStitch` scope consumes.
     consumed: Option<BodyId>,
-    /// The output bodies that a record of the scope names.
     recorded: Vec<BodyId>,
-    /// Whether the owner collection of the scope states the owner.
     stated: bool,
-    /// Whether every body that the feature changes is outside the current
-    /// model, and the history of these bodies gives the owner.
     changes_history: bool,
 }
 
-/// What the owners of the features read beside the native records.
 pub(crate) struct AttachInputs<'a> {
     pub(crate) sketches: &'a Sketches,
     pub(crate) parameters: &'a [Parameter],
-    /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: &'a HashMap<String, String>,
-    /// The scopes that make or change bodies of which none is active, by scope
-    /// id.
     pub(crate) inactive_outputs: &'a BTreeSet<String>,
-    /// The owner of each history-only body-map pair, by pair id.
     pub(crate) history_owners: &'a HashMap<String, HistoryPairOwner>,
 }
 
-/// Where the sketches of a document are listed, and the definitions that its
-/// records can name.
 struct Sources<'a> {
     sketches: &'a Sketches,
     definitions: &'a [ProductDefinition],
     bodies: &'a [Body],
-    /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
-    /// What the owner collection of each scope names, by scope id.
     components: &'a HashMap<String, StoredOwner>,
-    /// The owner of the history that a scope changes, by scope id.
     changed: &'a BTreeMap<String, HistoryOwner>,
 }
 
-/// The component that the owner collection of a scope names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StoredOwner {
-    /// The component of the naming space with this root entity.
     Component(u64),
-    /// The component of this definition record, which binds no naming space.
     Unbound(u32),
-    /// The root component, whose definition record binds no naming space.
     Root(u32),
-    /// None, or one that no record of the stream tells apart.
     Unnamed,
 }
 
-/// Whether an owner collection names a component.
 fn names_component(stored: Option<&StoredOwner>) -> bool {
     matches!(
         stored,
@@ -117,17 +89,12 @@ fn names_component(stored: Option<&StoredOwner>) -> bool {
     )
 }
 
-/// The definition that owns every body of one history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HistoryOwner {
     definition: ProductDefinitionId,
-    /// Whether the entity cluster of a body gives its owner.
     clustered: bool,
 }
 
-/// The definition that the model states for `definition`, an owner that the pair
-/// owner `owner` gives. The document stands for a root component that the model
-/// does not hold.
 fn modelled<'a>(
     owner: &HistoryPairOwner,
     definition: &'a ProductDefinitionId,
@@ -142,10 +109,6 @@ fn modelled<'a>(
     }
 }
 
-/// The owner of the history whose state each scope of `inactive_outputs`
-/// changes, by scope id. The Design body map gives the bodies of the BREP blob
-/// that holds the history, and one of them at least is history-only. The
-/// document stands for a component of `implicit_roots` that has no definition.
 fn changed_histories(
     native: &F3dNative,
     definitions: &[ProductDefinition],
@@ -166,7 +129,7 @@ fn changed_histories(
             insert_consistent(&mut holders, body, &definition.id);
         }
     }
-    let document = crate::ids::archive_product_definition_id();
+    let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
     let mut blobs = HashMap::<(&str, &str), BlobOwner<'_>>::new();
     for binding in &native.design_body_bindings {
         let (Some(stream), Some(blob)) = (
@@ -222,7 +185,7 @@ fn changed_histories(
                 scope.id.clone(),
                 HistoryOwner {
                     definition: if !defined && implicit_roots.contains(definition) {
-                        crate::ids::archive_product_definition_id()
+                        cadmpeg_f3d_native::ids::archive_product_definition_id()
                     } else {
                         definition.clone()
                     },
@@ -233,18 +196,12 @@ fn changed_histories(
         .collect()
 }
 
-/// What the body-map pairs of one BREP blob state about its owner.
 struct BlobOwner<'a> {
-    /// The definition that owns the body of every pair.
     definition: Option<&'a ProductDefinitionId>,
-    /// Whether a pair is history-only.
     history_only: bool,
-    /// Whether the entity cluster gives the owner of a history-only pair.
     clustered: bool,
 }
 
-/// State on each scope of `native` the definition that owns its feature, and
-/// keep the output bodies that the definition owns.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
@@ -336,7 +293,7 @@ pub(crate) fn attach(
 }
 
 fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
-    let document = crate::ids::archive_product_definition_id();
+    let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
     for scope in scopes.iter_mut() {
         scope.product_owner = None;
     }
@@ -356,7 +313,6 @@ fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
     }
 }
 
-/// The features of the timelines of `native`, in the order of their ids.
 fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     let scopes = &native.design_parameter_scopes;
     let timelines = &native.design_feature_timelines;
@@ -416,8 +372,6 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     features
 }
 
-/// The current bodies that the target node and the created-body nodes of a
-/// `Combine` scope name.
 fn combine_results(
     native: &F3dNative,
     rows: &BodyRows<'_>,
@@ -447,11 +401,6 @@ fn combine_results(
     target.into_iter().flatten().chain(created).collect()
 }
 
-/// The hidden body without an admitted, assumed, or ambiguous component owner
-/// whose body-visibility browser-node member the one source record of an
-/// `UnStitch` scope names in its stream. The table of the scope holds the face
-/// group, followed by one member for each separated body or by the one member
-/// of a body selection, and the source record is none of these records.
 fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Option<&'a BodyId> {
     let operation = scope.unstitch_operation()?;
     let [consumed] = operation.consumed_bodies.as_slice() else {
@@ -493,7 +442,6 @@ fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Opt
     (hidden && unadmitted).then_some(body)
 }
 
-/// The features of `native` with their owners.
 fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
@@ -525,7 +473,7 @@ fn read(
         .collect::<HashMap<_, _>>();
     let history_moved =
         follow_body_histories(native, sources.components, scope_histories, &mut owners);
-    let member_root = crate::ids::archive_product_definition_id();
+    let member_root = cadmpeg_f3d_native::ids::archive_product_definition_id();
     let held = sources
         .definitions
         .iter()
@@ -581,10 +529,6 @@ fn read(
         let scope = &native.design_parameter_scopes[feature.scope];
         let stored = sources.components.get(&scope.id);
         feature.stated = feature.owner.is_some() && names_component(stored);
-        // A feature whose changed bodies a later feature consumes has no
-        // output body. It belongs to the definition that owns the bodies of
-        // the history that it changes, unless its scope names the owner or it
-        // is a joint or a rigid group.
         if let (true, Some(owner), Some(holder)) = (
             feature.outputs.is_empty() && !feature.stated && !component_context::is_joint(scope),
             &feature.owner,
@@ -603,11 +547,6 @@ fn read(
                 moved.push((index, definition.clone()));
             }
         }
-        // A feature whose scope states its owner can create and change bodies
-        // of other components: they stay its outputs, and a loss names those
-        // that the decoder takes from the body history. A linked scope of a Reverse
-        // Normal keeps the bodies of its own component where it names any. A
-        // joint or a rigid group keeps every output body.
         let linked = scope
             .reverse_normal_operation()
             .is_some_and(|operation| operation.link.is_some());
@@ -620,8 +559,6 @@ fn read(
                         .outputs
                         .iter()
                         .any(|body| owned_bodies.contains(body));
-            // The body that an `UnStitch` consumes keeps its output link and
-            // takes no part in the owner of the feature.
             let outputs = feature
                 .outputs
                 .iter()
@@ -632,10 +569,6 @@ fn read(
                 .filter(|body| !owned_bodies.contains(*body))
                 .filter(|body| trimmed || !feature.recorded.contains(body))
                 .count();
-            // A feature can place its result bodies in another component than
-            // the one whose naming space holds its scope. When one product
-            // definition owns every output body, that definition owns the
-            // feature.
             let output_owner = if outside == 0 || feature.stated {
                 None
             } else {
@@ -704,8 +637,6 @@ fn read(
             feature.owner = listed.cloned();
             continue;
         }
-        // The position of a Base Feature and of a `CutPaste` gives an owner
-        // only where that component holds every stored result body.
         if matches!(stored, Some(StoredOwner::Unnamed))
             && position_misleads(native, &scope.id)
             && owned_by_position(native, &scope.id, scope.record_index)
@@ -726,8 +657,6 @@ fn read(
                 }
             }
         }
-        // A feature its body history moved is moved like one its outputs
-        // moved: the inputs it alone consumes follow it.
         if history_moved.contains(&feature.scope) && !moved.iter().any(|(at, _)| *at == index) {
             if let Some(owner) = feature.owner.clone() {
                 moved.push((index, owner));
@@ -736,9 +665,6 @@ fn read(
         let Some((sketch, cluster)) = feature.sketch.clone().zip(feature.owner.clone()) else {
             continue;
         };
-        // The sketch collection links a sketch to its component by an explicit
-        // reference, which outranks the owner of the Sketch scope. The first
-        // owner to claim an unlisted sketch keeps it.
         match sources.listed.get(&sketch) {
             Some(holder) => {
                 if feature.stated && *holder != cluster {
@@ -760,8 +686,6 @@ fn read(
             }
         }
     }
-    // A record states these owners, so an input without a readable owner follows
-    // them as it follows a moved feature.
     if features.iter().any(|feature| !feature.stated) {
         for (index, feature) in features.iter().enumerate() {
             let scope = &native.design_parameter_scopes[feature.scope];
@@ -788,16 +712,6 @@ fn read(
     Ok(features)
 }
 
-/// Moves the inputs a feature consumes to the definition that its outputs moved
-/// it to or that a record states, so that definition's history replays on its own.
-///
-/// An input moves only when it produces and changes no body and every feature that
-/// consumes it already belongs to the new definition. The captured bodies of a
-/// base feature keep their component, and so do a joint, a rigid group, a scope
-/// that names its owner collection, and a sketch that a collection of another
-/// definition lists: the explicit collection reference outranks consumption. An
-/// input of a body history does not follow a stated owner. A `CutPaste` without a
-/// readable owner keeps none.
 fn follow_consumed_inputs(
     features: &mut [Owned],
     native: &F3dNative,
@@ -824,7 +738,7 @@ fn follow_consumed_inputs(
                 || row.stated
                 || row.changes_history
                 || scope.kind() == DesignFeatureKind::BaseFeature
-                || crate::records::feature::derived_base::is_derived_base(scope)
+                || cadmpeg_f3d_native::records::feature::derived_base::is_derived_base(scope)
                 || component_context::is_joint(scope)
                 || scope.kind_name() == "CutPaste"
                 || names_component(sources.components.get(&scope.id))
@@ -849,11 +763,6 @@ fn follow_consumed_inputs(
     }
 }
 
-/// The component that each component definition record of `owners` defines, by
-/// scope id. A naming space, and the records before it, name their component by
-/// its root entity. A record without a naming space is told apart only where the
-/// definition record of every naming space of the stream is known, or where the
-/// stream has no naming space and the scope is that of a joint or a rigid group.
 fn stored_owners(
     owners: HashMap<String, Option<u32>>,
     streams: &BTreeMap<String, StreamComponents>,
@@ -898,8 +807,6 @@ fn stored_owners(
         .collect()
 }
 
-/// Whether `id` names the scope of a Base Feature or a `CutPaste`, whose position
-/// does not tell its component: a paste follows the records of what it moves.
 fn position_misleads(native: &F3dNative, id: &str) -> bool {
     native
         .design_parameter_scopes
@@ -907,8 +814,6 @@ fn position_misleads(native: &F3dNative, id: &str) -> bool {
         .any(|scope| scope.id == id && matches!(scope.kind_name(), "Base Feature" | "CutPaste"))
 }
 
-/// Whether the owner of the scope `id`, which names no component, comes from its
-/// position among the naming spaces of several components.
 fn owned_by_position(native: &F3dNative, id: &str, record_index: u32) -> bool {
     let spaces = &native.design_component_naming_spaces;
     matches!(
@@ -917,14 +822,12 @@ fn owned_by_position(native: &F3dNative, id: &str, record_index: u32) -> bool {
     ) && sole_component(spaces, &native.design_types, id).is_none()
 }
 
-/// The assumed owner of the scope `id`, which names no component.
 fn position_assumed(id: &str) -> LossNote {
     F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
         "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it, from the bodies that it changes or from the features that consume it."
     ))
 }
 
-/// Whether `id` names the scope of a joint or a rigid group.
 fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
     native
         .design_parameter_scopes
@@ -932,11 +835,6 @@ fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
         .any(|scope| scope.id == id && component_context::is_joint(scope))
 }
 
-/// The stored-frame group that owns each feature of a component definition record
-/// without a naming space, by scope position. Where the features of a record with
-/// output bodies give one group, its other features take that group too, except
-/// one with an output body outside the group, a joint, a rigid group, and a sketch
-/// that a collection lists.
 fn stored_frame_groups<'a>(
     native: &F3dNative,
     sources: &Sources<'a>,
@@ -978,8 +876,6 @@ fn stored_frame_groups<'a>(
     groups
 }
 
-/// Whether `definition` holds every output body of `feature`. The body that an
-/// `UnStitch` consumes takes no part.
 fn holds_outputs(definition: &ProductDefinition, feature: &Owned) -> bool {
     feature
         .outputs
@@ -987,9 +883,6 @@ fn holds_outputs(definition: &ProductDefinition, feature: &Owned) -> bool {
         .all(|body| feature.consumed.as_ref() == Some(body) || definition.bodies.contains(body))
 }
 
-/// The group of fallback-owned bodies that holds every output body of `feature`,
-/// where the scope names a component definition record without a naming space and
-/// is no joint or rigid group. The body that an `UnStitch` consumes takes no part.
 fn stored_frame_group<'a>(
     native: &F3dNative,
     sources: &Sources<'a>,
@@ -1006,16 +899,16 @@ fn stored_frame_group<'a>(
     sources
         .definitions
         .iter()
-        .filter(|definition| crate::ids::is_stored_frame_group(&definition.id))
+        .filter(|definition| cadmpeg_f3d_native::ids::is_stored_frame_group(&definition.id))
         .find(|definition| holds_outputs(definition, feature))
         .map(|definition| &definition.id)
 }
 
-/// The definition of the component definition record `record` in the stream of the
-/// scope `id`.
 fn record_definition(sources: &Sources<'_>, id: &str, record: u32) -> Option<ProductDefinitionId> {
     native_stream(id)
-        .map(|stream| crate::ids::neutral_component_record_id(stream, u64::from(record)))
+        .map(|stream| {
+            cadmpeg_f3d_native::ids::neutral_component_record_id(stream, u64::from(record))
+        })
         .filter(|owner| {
             sources
                 .definitions
@@ -1024,9 +917,6 @@ fn record_definition(sources: &Sources<'_>, id: &str, record: u32) -> Option<Pro
         })
 }
 
-/// The definition of the component definition record `record`, which binds no
-/// naming space, as the owner of the scope `id`; without one, the assumed
-/// `group`.
 fn unbound_owner(
     native: &F3dNative,
     sources: &Sources<'_>,
@@ -1052,16 +942,6 @@ fn unbound_owner(
     owner.or_else(|| group.cloned())
 }
 
-/// A body's ASM history belongs to one component: the scope that creates the
-/// body (the earliest history state of that history among the feature
-/// scopes) names it, and every later scope that edits the body sits in that
-/// component's timeline. The naming-space position of a scope is only a
-/// record-order bound, and a component edited again after a later component
-/// was created leaves its scopes past that component's naming space. Each
-/// feature scope bound to a history therefore takes the owner of the
-/// history's creating scope when that owner is resolved. A scope whose owner
-/// collection names a component of `stored`, a joint and a rigid group keep
-/// their owner. The result holds the positions of the scopes that take another.
 fn follow_body_histories(
     native: &F3dNative,
     stored: &HashMap<String, StoredOwner>,
@@ -1113,11 +993,6 @@ fn follow_body_histories(
     moved
 }
 
-/// The definition that owns the record `record_index` named `id`: for a scope,
-/// that of the component whose owner collection lists it. For another record,
-/// and for a scope that names none and is no joint or rigid group, it is that of
-/// the last component stored before the record. `group` is the owner that a scope
-/// takes where the component that it names has no definition.
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,
@@ -1144,7 +1019,7 @@ fn resolve(
         Some(StoredOwner::Root(record)) => {
             return Some(
                 record_definition(sources, id, *record)
-                    .unwrap_or_else(crate::ids::archive_product_definition_id),
+                    .unwrap_or_else(cadmpeg_f3d_native::ids::archive_product_definition_id),
             )
         }
         Some(StoredOwner::Unbound(record)) => {
@@ -1190,13 +1065,13 @@ fn resolve(
                     {
                         candidates.insert(id);
                     } else if sources.implicit_roots.contains(&id) {
-                        candidates.insert(crate::ids::archive_product_definition_id());
+                        candidates.insert(cadmpeg_f3d_native::ids::archive_product_definition_id());
                     }
                 }
             }
         }
         Some(ComponentHistoryNamespace::Aggregate) => {
-            candidates.insert(crate::ids::archive_product_definition_id());
+            candidates.insert(cadmpeg_f3d_native::ids::archive_product_definition_id());
         }
         None => return None,
     }

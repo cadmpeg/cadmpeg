@@ -13,14 +13,12 @@ use super::super::body::Source;
 use crate::design::decode::scopes::extrude::place_words::settles_target_words;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignExtrudeScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 const NEAREST: u32 = 1;
 const FARTHEST: u32 = 2;
 
-/// State for each target of `span` whether its side ends at the farthest place.
-/// The side `last` ends the span, and the sides `at_body` end at a body.
 pub(super) fn state(
     stored: &DesignExtrudeScope,
     last: usize,
@@ -75,7 +73,6 @@ pub(super) fn state(
     }
 }
 
-/// Whether a member of the target `group` is a whole-body recipe.
 pub(super) fn names_a_body(
     group: Option<&DesignConstructionOperandGroup>,
     source: &Source<'_>,
@@ -90,7 +87,6 @@ pub(super) fn names_a_body(
     })
 }
 
-/// Whether `target` is one plane face. The profile meets it at one place.
 fn is_one_plane(target: &SetSelection) -> bool {
     let (Picks::Named(members)
     | Picks::Rule {

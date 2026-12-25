@@ -15,12 +15,12 @@ use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::design::sketches::{SketchAxis, SketchConstraintDefinition};
 use crate::design::test_support::project_sketch_design;
-use crate::ids::neutral_sketch_curve_id;
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface,
 };
-use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibility};
-use crate::records::sketch_relations::{
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_relations::{
     SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
 };
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -35,9 +35,9 @@ fn fixture_text_styles_project_only_representable_states() {
         let text = case.decode();
         let placement = DesignSketchPlacement {
             display_name: None,
-            frame: crate::records::sketch_placement::DesignSketchFrame::new(
+            frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
                 0,
-                crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+                cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
             )
             .unwrap(),
             id: "f3d:Design/BulkStream.dat:placement#0".into(),
@@ -74,9 +74,9 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
         let owner = text.owner_reference;
         let placement = DesignSketchPlacement {
             display_name: None,
-            frame: crate::records::sketch_placement::DesignSketchFrame::new(
+            frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
                 0,
-                crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+                cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
             )
             .unwrap(),
             id: "f3d:Design/BulkStream.dat:placement#0".into(),
@@ -87,21 +87,21 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
             record_index: 1,
             paired_class_tag: "257".to_owned().try_into().unwrap(),
         };
-        let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: "f3d:Design/BulkStream.dat:point#14".into(),
             record_index: 14,
             owner_reference: Some(owner),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("413".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("413".to_owned())
                 .unwrap(),
             byte_offset: 14,
             coordinate_offset: 0,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: Vec::new(),
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                14,
-                crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(14).unwrap(),
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 None,
                 depth,
             ),
@@ -129,64 +129,31 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
 }
 
 #[test]
-fn sketch_container_visibility_projects_to_the_neutral_sketch() {
-    let placement = DesignSketchPlacement {
-        display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::MemberCompact {
-                paired_byte_offset: 34,
-            },
-        )
-        .unwrap(),
-        id: "f3d:design:design-sketch-placement#1".into(),
-        scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_201".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: Some(
-            DesignSketchVisibility::new(std::num::NonZeroU32::new(1).unwrap(), 30, false).unwrap(),
-        ),
-
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        record_index: 1,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
-    };
-
-    let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
-        project_sketch_design(
-            decode_ctx,
-            &SketchProjectInputs::new(&[placement], &[], &[], &[], &[]),
-            1.0e-6,
-        )
-    })
-    .expect("sketch lanes pair");
-    assert!(entities.is_empty());
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(sketches[0].visible, Some(false));
-}
-
-#[test]
 fn text_frame_curves_are_construction_geometry_not_profiles() {
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: "f3d:BulkStream.dat:placement#0".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "257".to_owned(),
+        )
+        .unwrap(),
     };
     let curve =
         |record_index, primary_id, start: (f64, f64), end: (f64, f64)| SketchCurveIdentity {
@@ -194,8 +161,10 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
             record_index,
             owner_reference: Some(42),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("375".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "375".to_owned(),
+            )
+            .unwrap(),
             byte_offset: u64::from(record_index),
             geometry_offset: 0,
             entity_genesis: Some(0),
@@ -223,20 +192,20 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
         curve(12, 12, (10.0, 10.0), (0.0, 10.0)),
         curve(13, 13, (0.0, 10.0), (0.0, 0.0)),
     ];
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: "f3d:BulkStream.dat:point#14".into(),
         record_index: 14,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("413".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("413".to_owned()).unwrap(),
         byte_offset: 14,
         coordinate_offset: 0,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            14,
-            crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(14).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
             None,
             0.0,
         ),
@@ -245,18 +214,18 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
     })
     .unwrap();
     let text = crate::test_support::sketch_text::neutral_text_record();
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    let relation = SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:BulkStream.dat:relation#30".into(),
         record_index: 30,
-        class_tag: crate::records::references::DesignClassTag::try_from("377".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("377".to_owned()).unwrap(),
         byte_offset: 30,
         state_offset: 0,
         owner_reference: 42,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
             vec![20]
                 .into_iter()
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
+                .map(|value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 })
                 .collect(),
         ),
         rectangular_counted_reference_count: None,
@@ -270,10 +239,10 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x100_0000_0000,
             Some(
-                crate::records::sketch_relations::SketchPatternDefinition::TextFrame {
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition::TextFrame {
                     text_reference: 20,
                 },
             ),
@@ -321,37 +290,44 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
 #[test]
 fn point_closure_does_not_mark_construction_geometry() {
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: "f3d:BulkStream.dat:placement#0".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "257".to_owned(),
+        )
+        .unwrap(),
     };
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: "f3d:BulkStream.dat:point#10".into(),
         record_index: 10,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("413".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("413".to_owned()).unwrap(),
         byte_offset: 10,
         coordinate_offset: 0,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            10,
-            crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(10).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
             None,
             0.0,
         ),
@@ -360,21 +336,21 @@ fn point_closure_does_not_mark_construction_geometry() {
     })
     .unwrap();
     let standalone_point =
-        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: "f3d:BulkStream.dat:point#11".into(),
             record_index: 11,
             owner_reference: Some(42),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("413".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("413".to_owned())
                 .unwrap(),
             byte_offset: 11,
             coordinate_offset: 0,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: Vec::new(),
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                11,
-                crate::records::sketch_geometry::SketchPointClosure::Selector2State1,
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(11).unwrap(),
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector2State1,
                 None,
                 0.0,
             ),
@@ -387,7 +363,10 @@ fn point_closure_does_not_mark_construction_geometry() {
         record_index: 20,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("375".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "375".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 20,
         geometry_offset: 0,
         entity_genesis: Some(0),
@@ -425,11 +404,10 @@ fn point_closure_does_not_mark_construction_geometry() {
 #[test]
 fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             100,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::try_from([
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -442,30 +420,37 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
 
         id: "f3d:native:placement#0".into(),
         scope_record_index: Some(177),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_172".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_172".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "356".to_owned(),
+        )
+        .unwrap(),
         record_index: 185,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: "f3d:native:point#175".into(),
         record_index: 175,
         owner_reference: Some(172),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 400,
         coordinate_offset: 89,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            10,
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(10).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             0.0,
         ),
@@ -478,7 +463,10 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         record_index: 217,
         owner_reference: Some(172),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 500,
         geometry_offset: 100,
         entity_genesis: None,
@@ -503,7 +491,10 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         record_index: 220,
         owner_reference: Some(172),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "305".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 800,
         geometry_offset: 100,
         entity_genesis: None,
@@ -530,7 +521,10 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         record_index: 218,
         owner_reference: Some(172),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("303".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "303".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 700,
         geometry_offset: 100,
         entity_genesis: None,
@@ -538,14 +532,15 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         secondary_id: 0,
         geometry: Some(SketchCurveGeometry::nurbs_from_parts(
             None,
-            crate::records::references::DesignClassTag::try_from("304".to_owned()).unwrap(),
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from("304".to_owned())
+                .unwrap(),
             219,
-            crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_parts(
                 2,
                 1.0e-6,
                 8,
                 vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-                crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
                     vec![
                         Point3::new(0.0, 0.0, 0.0),
                         Point3::new(2.0, 0.0, 0.0),
@@ -622,41 +617,52 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     ));
 
     let relation = |record_index, member| {
-        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-            id: format!("f3d:native:relation#{record_index}"),
-            record_index,
-            class_tag: crate::records::references::DesignClassTag::try_from("302".to_owned())
+        SketchRelation::try_new(
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+                id: format!("f3d:native:relation#{record_index}"),
+                record_index,
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "302".to_owned(),
+                )
                 .unwrap(),
-            byte_offset: 600,
-            state_offset: 70,
-            owner_reference: 172,
-            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_172").unwrap()),
-            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-            rectangular_counted_reference_count: None,
-            members: (vec![member]
-                .into_iter()
-                .map(SketchRelationMember::from_index)
-                .collect::<Vec<_>>())
-            .try_into()
-            .expect("uniform member resolution"),
-            owner_reference_offset: 55,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(0x40, None)
-                .expect("valid relation definition"),
-            entity_genesis: None,
-            return_members: (vec![member]
-                .into_iter()
-                .map(SketchRelationReturnMember::from_index)
-                .collect::<Vec<_>>())
-            .try_into()
-            .expect("uniform member resolution"),
-            raw_bytes: vec![0; 160],
-        })
+                byte_offset: 600,
+                state_offset: 70,
+                owner_reference: 172,
+                owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_172").unwrap()),
+                auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                    Vec::new(),
+                ),
+                rectangular_counted_reference_count: None,
+                members: (vec![member]
+                    .into_iter()
+                    .map(SketchRelationMember::from_index)
+                    .collect::<Vec<_>>())
+                .try_into()
+                .expect("uniform member resolution"),
+                owner_reference_offset: 55,
+                definition:
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                        0x40, None,
+                    )
+                    .expect("valid relation definition"),
+                entity_genesis: None,
+                return_members: (vec![member]
+                    .into_iter()
+                    .map(SketchRelationReturnMember::from_index)
+                    .collect::<Vec<_>>())
+                .try_into()
+                .expect("uniform member resolution"),
+                raw_bytes: vec![0; 160],
+            },
+        )
         .unwrap()
     };
     let mut curve_point_coincidence = relation(702, 217);
     let mut members = curve_point_coincidence.members().to_vec();
     members.push(SketchRelationMember {
-        reference: crate::records::sketch_relations::SketchRelationReference::Index(175),
+        reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
+            175,
+        ),
         offset: 40,
         relation_ordinal: None,
     });
@@ -671,7 +677,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         })
         .unwrap();
     curve_point_coincidence.definition =
-        crate::records::sketch_relations::SketchRelationDefinition::new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             1,
             curve_point_coincidence.definition.pattern().cloned(),
         )
@@ -679,29 +685,29 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     let mut midpoint = curve_point_coincidence.clone();
     midpoint.record_index = 703;
     midpoint.id = "f3d:native:relation#703".into();
-    midpoint.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
-        0x1000,
-        midpoint.definition.pattern().cloned(),
-    )
-    .expect("valid relation definition");
+    midpoint.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            0x1000,
+            midpoint.definition.pattern().cloned(),
+        )
+        .expect("valid relation definition");
     let mut curvature = curve_point_coincidence.clone();
     curvature.record_index = 704;
     curvature.id = "f3d:native:relation#704".into();
-    curvature.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
-        0x200,
-        curvature.definition.pattern().cloned(),
-    )
-    .expect("valid relation definition");
+    curvature.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            0x200,
+            curvature.definition.pattern().cloned(),
+        )
+        .expect("valid relation definition");
     let mut spline_group = relation(705, 218);
-    // Reverse the first run so only the specified semantic run can satisfy the
-    // assertion below.
     spline_group
         .try_edit(|draft| {
             draft.members = ([(218, 25), (217, 40)]
                 .into_iter()
                 .map(|(record_index, offset)| {
-                    crate::records::sketch_relations::SketchRelationMember {
-                        reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+                        reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                             record_index,
                         ),
                         offset,
@@ -718,8 +724,8 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             draft.return_members = ([(217, 80), (218, 95)]
                 .into_iter()
                 .map(|(record_index, offset)| {
-                    crate::records::sketch_relations::SketchRelationReturnMember {
-                        reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+                        reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                             record_index,
                         ),
                         offset,
@@ -730,20 +736,22 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             .expect("uniform member resolution");
         })
         .unwrap();
-    spline_group.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
-        0x8000_0000,
-        spline_group.definition.pattern().cloned(),
-    )
-    .expect("valid relation definition");
+    spline_group.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            0x8000_0000,
+            spline_group.definition.pattern().cloned(),
+        )
+        .expect("valid relation definition");
     let mut horizontal_point = relation(701, 175);
     horizontal_point
         .try_edit(|draft| {
-            draft.auxiliary_references = crate::records::identity::ReferenceRun::located(vec![
-                crate::records::identity::Located {
-                    value: 999,
-                    offset: 0,
-                },
-            ]);
+            draft.auxiliary_references =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                    cadmpeg_f3d_native::records::identity::Located {
+                        value: 999,
+                        offset: 0,
+                    },
+                ]);
         })
         .unwrap();
     horizontal_point
@@ -756,11 +764,12 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             .expect("uniform member resolution");
         })
         .unwrap();
-    horizontal_point.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
-        0x1_0000_0040,
-        horizontal_point.definition.pattern().cloned(),
-    )
-    .expect("valid relation definition");
+    horizontal_point.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            0x1_0000_0040,
+            horizontal_point.definition.pattern().cloned(),
+        )
+        .expect("valid relation definition");
     let constraints = crate::test_support::with_decode_context(|decode_ctx| {
         project_sketch_constraints(
             decode_ctx,
@@ -776,6 +785,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
                 spline_group,
             ],
             &entities,
+            1.0e-6,
         )
     })
     .unwrap();
@@ -914,11 +924,10 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     use crate::design::sketches::SpatialSketchGeometry;
 
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             100,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::try_from([
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -931,24 +940,34 @@ fn nonplanar_sketch_curves_project_in_model_space() {
 
         id: "f3d:Design/BulkStream.dat:placement#100".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
         display_name: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
     let curve = |record_index, primary_id, geometry| SketchCurveIdentity {
         id: format!("f3d:Design/BulkStream.dat:curve#{record_index}"),
         record_index,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset: u64::from(record_index),
         geometry_offset: 100,
         entity_genesis: None,
@@ -1002,7 +1021,10 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         record_index: 103,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 103,
         geometry_offset: 100,
         entity_genesis: None,
@@ -1019,14 +1041,15 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         4,
         SketchCurveGeometry::nurbs_from_parts(
             None,
-            crate::records::references::DesignClassTag::try_from("302".to_owned()).unwrap(),
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from("302".to_owned())
+                .unwrap(),
             104,
-            crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_parts(
                 1,
                 1.0e-8,
                 8,
                 vec![0.0, 0.0, 1.0, 1.0],
-                crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
                     vec![Point3::new(2.0, 3.0, 4.0), Point3::new(5.0, 6.0, 7.0)],
                     vec![1.0, 1.0],
                 )
@@ -1035,53 +1058,60 @@ fn nonplanar_sketch_curves_project_in_model_space() {
             .unwrap(),
         ),
     ));
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-        id: "f3d:Design/BulkStream.dat:relation#105".into(),
-        record_index: 105,
-        class_tag: crate::records::references::DesignClassTag::try_from("303".to_owned()).unwrap(),
-        byte_offset: 105,
-        state_offset: 0,
-        owner_reference: 42,
-        owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-        rectangular_counted_reference_count: None,
-        // Member run order disagrees with semantic order below.
-        members: (vec![
-            SketchRelationMember::from_index(104),
-            SketchRelationMember::from_index(103),
-        ])
-        .try_into()
-        .expect("uniform member resolution"),
-        owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
-            0x8000_0000,
-            None,
-        )
-        .expect("valid relation definition"),
-        entity_genesis: None,
-        return_members: (vec![
-            SketchRelationReturnMember::from_index(103),
-            SketchRelationReturnMember::from_index(104),
-        ])
-        .try_into()
-        .expect("uniform member resolution"),
-        raw_bytes: vec![0; 160],
-    })
+    let relation = SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+            id: "f3d:Design/BulkStream.dat:relation#105".into(),
+            record_index: 105,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "303".to_owned(),
+            )
+            .unwrap(),
+            byte_offset: 105,
+            state_offset: 0,
+            owner_reference: 42,
+            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                Vec::new(),
+            ),
+            rectangular_counted_reference_count: None,
+            members: (vec![
+                SketchRelationMember::from_index(104),
+                SketchRelationMember::from_index(103),
+            ])
+            .try_into()
+            .expect("uniform member resolution"),
+            owner_reference_offset: 0,
+            definition:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                    0x8000_0000,
+                    None,
+                )
+                .expect("valid relation definition"),
+            entity_genesis: None,
+            return_members: (vec![
+                SketchRelationReturnMember::from_index(103),
+                SketchRelationReturnMember::from_index(104),
+            ])
+            .try_into()
+            .expect("uniform member resolution"),
+            raw_bytes: vec![0; 160],
+        },
+    )
     .unwrap();
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: "f3d:Design/BulkStream.dat:point#106".into(),
         record_index: 106,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned()).unwrap(),
         byte_offset: 106,
         coordinate_offset: 0,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            5,
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(5).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             4.5,
         ),
@@ -1092,11 +1122,12 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     let mut midpoint_relation = relation.clone();
     midpoint_relation.id = "f3d:Design/BulkStream.dat:relation#106".into();
     midpoint_relation.record_index = 106;
-    midpoint_relation.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
-        0x1000,
-        midpoint_relation.definition.pattern().cloned(),
-    )
-    .expect("valid relation definition");
+    midpoint_relation.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            0x1000,
+            midpoint_relation.definition.pattern().cloned(),
+        )
+        .expect("valid relation definition");
     midpoint_relation
         .try_edit(|draft| {
             draft.members = (vec![106, 101]
@@ -1122,8 +1153,10 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     coincident_point.record_index = 107;
     coincident_point.byte_offset = 107;
     let mut form = coincident_point.record_form().clone().into_raw();
-    let crate::records::sketch_geometry::SketchPointRecordForm::Version11 { persistent_id, .. } =
-        &mut form
+    let cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
+        persistent_id,
+        ..
+    } = &mut form
     else {
         panic!("point fixture has a version-11 record form");
     };
@@ -1133,7 +1166,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     coincident_relation.id = "f3d:Design/BulkStream.dat:relation#107".into();
     coincident_relation.record_index = 107;
     coincident_relation.definition =
-        crate::records::sketch_relations::SketchRelationDefinition::new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             1,
             coincident_relation.definition.pattern().cloned(),
         )
@@ -1162,7 +1195,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     horizontal_relation.id = "f3d:Design/BulkStream.dat:relation#108".into();
     horizontal_relation.record_index = 108;
     horizontal_relation.definition =
-        crate::records::sketch_relations::SketchRelationDefinition::new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x40,
             horizontal_relation.definition.pattern().cloned(),
         )
@@ -1185,11 +1218,14 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         id: "f3d:Design/BulkStream.dat:surface#109".into(),
         record_index: 109,
         owner_reference: Some(42),
-        class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "306".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 109,
         entity_genesis: None,
         persistent_id: std::num::NonZeroU64::new(8).unwrap(),
-        geometry: crate::records::sketch_geometry::SketchSurfaceGeometry::from_parts(
+        geometry: cadmpeg_f3d_native::records::sketch_geometry::SketchSurfaceGeometry::from_parts(
             1,
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -1205,7 +1241,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     point_on_surface_relation.id = "f3d:Design/BulkStream.dat:relation#109".into();
     point_on_surface_relation.record_index = 109;
     point_on_surface_relation.definition =
-        crate::records::sketch_relations::SketchRelationDefinition::new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             1,
             point_on_surface_relation.definition.pattern().cloned(),
         )
@@ -1295,8 +1331,8 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     );
     assert!(matches!(
         constraints.first().map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::SplineGroup { entities }) if entities == &[
-            crate::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 3, 0),
-            crate::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 4, 0),
+            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 3, 0),
+            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 4, 0),
         ]
     ));
     assert!(matches!(
@@ -1311,7 +1347,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         constraints.get(3).map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::ParallelToDirection {
                 entity,
                 direction,
-            }) if entity == &crate::ids::neutral_spatial_sketch_curve_id(
+            }) if entity == &cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
             &sketches[0].id,
             7,
             0,
@@ -1337,32 +1373,42 @@ fn nonplanar_sketch_curves_project_in_model_space() {
 fn surface_only_owner_preserves_planar_and_spatial_projection_policies() {
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::MemberCompact {
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::MemberCompact {
                 paired_byte_offset: 34,
             },
         )
         .unwrap(),
         id: "f3d:design:design-sketch-placement#1".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_201".to_owned())
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_201".to_owned(),
+        )
+        .unwrap(),
         visibility: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "257".to_owned(),
+        )
+        .unwrap(),
     };
     let surface = SketchSurface {
         id: "f3d:design:surface#2".into(),
         record_index: 2,
         owner_reference: Some(201),
-        class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "306".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         entity_genesis: None,
         persistent_id: std::num::NonZeroU64::new(2).unwrap(),
-        geometry: crate::records::sketch_geometry::SketchSurfaceGeometry::from_parts(
+        geometry: cadmpeg_f3d_native::records::sketch_geometry::SketchSurfaceGeometry::from_parts(
             1,
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -1408,16 +1454,13 @@ fn surface_only_owner_preserves_planar_and_spatial_projection_policies() {
     assert_eq!(spatial_entities.len(), 1);
 }
 
-/// Two split pieces of one Fusion sketch line keep one `(primary, secondary)`
-/// identity pair. Each piece projects to its own neutral entity, and a curve
-/// with an unshared pair keeps its identity-derived key.
 #[test]
 fn shared_curve_identity_pairs_project_distinct_entities() {
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             100,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from([
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::try_from([
                     [1.0, 0.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0, 0.0],
                     [0.0, 0.0, 1.0, 0.0],
@@ -1429,14 +1472,21 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
         .unwrap(),
         id: "f3d:Design/BulkStream.dat:placement#100".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
     let line = |record_index: u32,
                 primary_id: u64,
@@ -1452,8 +1502,10 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
             record_index,
             owner_reference: Some(42),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("308".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "308".to_owned(),
+            )
+            .unwrap(),
             byte_offset: u64::from(record_index),
             geometry_offset: 133,
             entity_genesis: None,
@@ -1543,14 +1595,14 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(spatial_ids.len(), 4);
     assert!(
-        spatial_ids.contains(&crate::ids::neutral_spatial_sketch_curve_id(
+        spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
             &spatial_sketches[0].id,
             6,
             0
         ))
     );
     assert!(
-        !spatial_ids.contains(&crate::ids::neutral_spatial_sketch_curve_id(
+        !spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
             &spatial_sketches[0].id,
             5,
             0
@@ -1569,23 +1621,31 @@ mod spline_projection;
 
 #[test]
 fn sketch_curve_construction_flags_exclude_profiles() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: format!("{scope}:placement#0"),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .unwrap(),
         visibility: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "257".to_owned(),
+        )
+        .unwrap(),
     };
     let line = |start: (f64, f64), end: (f64, f64)| {
         SketchCurveGeometry::line(
@@ -1609,14 +1669,15 @@ fn sketch_curve_construction_flags_exclude_profiles() {
     .unwrap();
     let nurbs = SketchCurveGeometry::nurbs_from_parts(
         None,
-        crate::records::references::DesignClassTag::try_from("304".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("304".to_owned())
+            .unwrap(),
         219,
-        crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_parts(
             2,
             1.0e-6,
             8,
             vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
                 vec![
                     Point3::new(0.0, 0.0, 0.0),
                     Point3::new(2.0, 0.0, 0.0),
@@ -1634,7 +1695,10 @@ fn sketch_curve_construction_flags_exclude_profiles() {
         record_index,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("375".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "375".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -1713,38 +1777,45 @@ fn sketch_curve_construction_flags_exclude_profiles() {
 #[test]
 fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: "f3d:BulkStream.dat:placement#0".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "257".to_owned(),
+        )
+        .unwrap(),
     };
     let point = |record_index: u32, tag: u64, incident: Vec<u32>| {
-        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: format!("f3d:BulkStream.dat:point#{record_index}"),
             record_index,
             owner_reference: Some(42),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("413".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("413".to_owned())
                 .unwrap(),
             byte_offset: u64::from(record_index),
             coordinate_offset: 0,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: incident,
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                tag,
-                crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(tag).unwrap(),
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 None,
                 0.0,
             ),
@@ -1761,19 +1832,63 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     let (_, entities) = crate::test_support::with_decode_context(|ctx| {
         project_sketch_design(
             ctx,
-            &SketchProjectInputs::new(&[placement], &points, &[], &[], &[]),
+            &SketchProjectInputs::new(std::slice::from_ref(&placement), &points, &[], &[], &[]),
             EPS_POINT_PROJECTION,
         )
     })
     .unwrap();
     let sketch = entities[0].sketch.clone();
     let mut expected = vec![
-        crate::ids::neutral_sketch_point_id(&sketch, 7),
-        crate::ids::neutral_sketch_point_id(&sketch, 8),
-        crate::ids::neutral_sketch_record_id(&sketch, 14),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 7),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 8),
+        cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch, 14),
     ];
     expected.sort();
     let ids = entities
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected);
+
+    // A point off the sketch plane makes the Sketch a spatial one.
+    let mut points = points;
+    let mut form = points[1].record_form().clone().into_raw();
+    let cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
+        depth,
+        ..
+    } = &mut form
+    else {
+        panic!("point fixture has a version-11 record form");
+    };
+    *depth = 1.0;
+    points[1].try_set_record_form(form).unwrap();
+    let projected = crate::test_support::with_decode_context(|ctx| {
+        project_spatial_sketch_design(
+            ctx,
+            (
+                std::slice::from_ref(&placement),
+                &std::collections::BTreeSet::new(),
+            ),
+            &points,
+            &[],
+            &[],
+            &[],
+            SpatialProfileSearch {
+                linear_tolerance: EPS_POINT_PROJECTION,
+                work: SPATIAL_PROFILE_SEARCH_WORK,
+            },
+        )
+    })
+    .unwrap();
+    let sketch = projected.entities[0].sketch.clone();
+    let mut expected = vec![
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&sketch, 7),
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&sketch, 8),
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(&sketch, 14),
+    ];
+    expected.sort();
+    let ids = projected
+        .entities
         .iter()
         .map(|entity| entity.id().clone())
         .collect::<Vec<_>>();

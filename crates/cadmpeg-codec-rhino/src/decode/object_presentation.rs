@@ -20,24 +20,16 @@ use super::ObjectDisplay;
 use crate::loss::RhinoLossCode;
 use crate::settings::LayerRecord;
 
-/// One decoded object, as its source associations name it: the object UUID
-/// and the instance path it was decoded through.
 pub(super) type ObjectKey = (String, Vec<String>);
 
-/// The display state one object was decoded with.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ObjectPresentation {
     pub(super) display: ObjectDisplay,
-    /// The archive index of the object's layer, where the layer table
-    /// resolves it to one layer.
     pub(super) layer_index: Option<i32>,
 }
 
-/// The objects decoded, each with its display state; `None` where two
-/// objects share a key and state different display.
 pub(super) type ObjectPresentations = HashMap<ObjectKey, Option<ObjectPresentation>>;
 
-/// Records the display state of one decoded object.
 pub(super) fn record(
     objects: &mut ObjectPresentations,
     key: ObjectKey,
@@ -53,10 +45,6 @@ pub(super) fn record(
         .or_insert(Some(presentation));
 }
 
-/// States what the bodies and meshes of the decoded objects do not: each
-/// layer as a presentation layer listing the bodies, meshes, and free carriers
-/// of its objects; and the colour and visibility of a carrier no topology uses
-/// as an appearance binding, and its object's name as its `name` attribute.
 pub(super) fn state(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -155,8 +143,6 @@ pub(super) fn state(
     Ok(losses)
 }
 
-/// One presentation layer per layer record, each listing the items placed on
-/// it, under the layer its hierarchy names as parent.
 fn presentation_layers(
     ctx: &DecodeContext<'_>,
     layers: &[LayerRecord],
@@ -213,7 +199,6 @@ fn presentation_layers(
     Ok(stated)
 }
 
-/// The appearance of one display colour.
 fn appearance_id(color: Color) -> AppearanceId {
     AppearanceId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "model", "appearance"),
@@ -227,23 +212,12 @@ fn appearance_id(color: Color) -> AppearanceId {
     )
 }
 
-/// Each body with the object its faces, wire edges, free vertices, or cage
-/// were decoded from.
 fn body_objects<'p>(
     ir: &CadIr,
     lookup: &dyn Fn(Option<&SourceObjectAssociation>) -> Option<&'p ObjectPresentation>,
 ) -> Vec<(BodyId, &'p ObjectPresentation)> {
     let geometry = &ir.geometry;
-    let regions = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), &region.body))
-        .collect::<HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((shell.id.as_str(), *regions.get(shell.region.as_str())?)))
-        .collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let surfaces = geometry
         .surfaces
         .iter()
@@ -278,14 +252,14 @@ fn body_objects<'p>(
     let mut found: BTreeMap<&BodyId, &'p ObjectPresentation> = BTreeMap::new();
     for face in &geometry.faces {
         if let (Some(body), Some(presentation)) = (
-            shells.get(face.shell.as_str()),
+            owners.of_face(face),
             lookup(surfaces.get(face.surface.as_str()).copied().flatten()),
         ) {
-            found.entry(*body).or_insert(presentation);
+            found.entry(body).or_insert(presentation);
         }
     }
     for shell in &geometry.shells {
-        let Some(body) = shells.get(shell.id.as_str()) else {
+        let Some(body) = owners.of_shell(&shell.id) else {
             continue;
         };
         for member in &shell.members {
@@ -300,7 +274,7 @@ fn body_objects<'p>(
                 ShellMember::Subd { id } => subds.get(id.as_str()).copied().flatten(),
             };
             if let Some(presentation) = lookup(association) {
-                found.entry(*body).or_insert(presentation);
+                found.entry(body).or_insert(presentation);
             }
         }
     }

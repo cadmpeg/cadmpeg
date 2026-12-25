@@ -34,59 +34,32 @@ use crate::resolved_features::terminations::{
 
 pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
-    /// The record of the feature that made each body of [`Self::hole_bodies`],
-    /// where every lane that holds the hole gives the same ones.
     pub(in crate::design_v11) hole_makers: HashMap<String, Vec<String>>,
-    /// The bodies that the scope of each hole names, each by the list of a
-    /// face of it, where every lane that holds the hole names the same.
-    pub(in crate::design_v11) hole_targets: HashMap<String, Vec<Vec<u32>>>,
-    /// The translation of each body move.
+    pub(in crate::design_v11) hole_targets:
+        HashMap<String, Vec<crate::carchive::reader::WalkedEntity>>,
     pub(in crate::design_v11) body_moves: BTreeMap<String, [Length; 3]>,
     pub(in crate::design_v11) combines: HashMap<String, CombineSelection>,
     pub(in crate::design_v11) drafts: HashMap<String, DraftOperands>,
-    /// The direction of each face move.
     pub(in crate::design_v11) face_moves: BTreeMap<String, UnitVector3>,
-    /// The sketch of the positions of each hole that its lanes name.
     pub(in crate::design_v11) hole_positions: HashMap<String, &'a Feature>,
-    /// The sketch of the profile of each hole that lists no children.
     pub(in crate::design_v11) hole_profiles: HashMap<String, &'a Feature>,
-    /// The plane table of each lane that names the position sketch of a
-    /// hole, by lane id.
     pub(in crate::design_v11) plane_frames: HashMap<String, HashMap<u32, SketchPlaneFrame>>,
-    /// Helix placements fitted from uniquely owned control streams.
     pub(in crate::design_v11) helix_fits: HashMap<String, crate::resolved_features::helix::Fit>,
     pub(in crate::design_v11) patterns: HashMap<String, PatternOperands<'a>>,
-    /// The end spec of each extrusion.
     pub(in crate::design_v11) end_specs: HashMap<String, EndSpec>,
-    /// The operation of each extrusion and revolution that states one.
     pub(in crate::design_v11) operations: HashMap<String, BooleanOp>,
-    /// Extrusion operations established by lane records, without history defaults.
     pub(in crate::design_v11) lane_operations: HashMap<String, BooleanOp>,
-    /// The extrusions whose lane operation rests on a form code that also
-    /// occurs on the other operation.
     pub(in crate::design_v11) assumed_operations: HashSet<String>,
-    /// The `moICE_c` extrusions that state their operation by no type token,
-    /// trailer, or form code other than `11`, which [`Self::operations`] reads
-    /// as cuts.
     pub(in crate::design_v11) form_11_cuts: HashSet<String>,
-    /// The history features whose objects the lanes hold.
     pub(in crate::design_v11) held: HashSet<String>,
-    /// The extrusions and the revolutions that the lanes hold with an end or
-    /// an operation that is not read, which they inherit.
     pub(in crate::design_v11) unread: HashSet<String>,
-    /// The record of the profile beside each extrusion.
     pub(in crate::design_v11) profiles: HashMap<&'a str, &'a str>,
     pub(in crate::design_v11) revolutions: RevolutionInputs<'a>,
     pub(in crate::design_v11) witnessed: Witnessed<'a>,
-    /// The split lines that project a sketch, each with the record of that
-    /// sketch where one is established.
     pub(in crate::design_v11) split_lines: HashMap<String, Option<String>>,
     pub(in crate::design_v11) sweeps: HashMap<String, SweepOperands>,
-    /// The section and guide operands that the lanes of each loft store.
     pub(in crate::design_v11) lofts: HashMap<String, LoftOperands>,
-    /// Component-reference paths and the history records they name.
     pub(in crate::design_v11) sweep_paths: HashMap<String, SweepReferencePath>,
-    /// The sweeps whose lanes state that they join.
     pub(in crate::design_v11) joined_sweeps: HashSet<String>,
 }
 
@@ -266,8 +239,6 @@ impl<'a> Objects<'a> {
         })
     }
 
-    /// State of the extrusions and the revolutions what `base` states where
-    /// these objects do not, and hold as unread what their lanes hold of it.
     pub(in crate::design_v11) fn inherit(&mut self, base: &Self) {
         for (record, base) in &base.end_specs {
             match self.end_specs.get_mut(record) {
@@ -304,7 +275,6 @@ impl<'a> Objects<'a> {
         }
     }
 
-    /// State the active lane's extrusions, revolutions, and combines.
     pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
         self.end_specs.clone_from(&other.end_specs);
         self.operations.clone_from(&other.operations);
@@ -319,8 +289,6 @@ impl<'a> Objects<'a> {
     }
 }
 
-/// The records of the features that made the bodies `ids` of the lane `lane`,
-/// in their order. `None` where one of them has no one maker.
 fn makers(
     histories: &[FeatureHistory],
     lane: &FeatureInputLane,

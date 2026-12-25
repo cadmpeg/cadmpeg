@@ -29,7 +29,6 @@ fn after(name: &str) -> Position {
     Position::After(Member::Feature(id(name)))
 }
 
-/// A revolve that states no Boolean.
 fn revolve(name: &str) -> Feature {
     json::from_value(json!({
         "id": format!("sldprt:model:feature#{name}"),
@@ -44,7 +43,6 @@ fn revolve(name: &str) -> Feature {
     .unwrap()
 }
 
-/// The state after the feature `of`: the state `base` without `removed`.
 fn state(of: &str, base: StateBase, removed: Vec<RecordRef>) -> Evaluation {
     Evaluation {
         id: evaluation(of),
@@ -67,8 +65,6 @@ fn evaluation(of: &str) -> cadmpeg_ir::design::ids::EvaluationId {
     cadmpeg_ir::design::ids::EvaluationId::mint(format!("sldprt:model:evaluation#{of}")).unwrap()
 }
 
-/// The Boolean of the revolve `Second`, and whether it stays unread, where the current state after
-/// `Third` holds `current`, and the states after `Second` and `First` drop those bodies.
 fn second(current: &[BodyId], second: Vec<RecordRef>, first: Vec<RecordRef>) -> Option<Boolean> {
     let mut features = vec![revolve("First"), revolve("Second"), revolve("Third")];
     let states = [
@@ -150,7 +146,6 @@ fn a_feature_without_a_state_before_it_stays_unread() {
         |_| true,
     );
     assert_eq!(unread.len(), 1);
-    // A feature that does not add material is not settled either.
     let first = state("First", StateBase::Current(at.clone()), Vec::new());
     let states = Settled {
         evaluations: vec![&first],
@@ -214,8 +209,6 @@ fn a_feature_that_adds_a_body_and_changes_another_stays_unread() {
     assert_eq!(unread.len(), 1);
 }
 
-/// A face of the body before the feature that the state before states again: `second_loop` is its
-/// loop there, and `loop#1` its loop now.
 fn restated_face(second_loop: &str) -> bool {
     let face = |surface: &str, own: &str| -> Face {
         json::from_value(json!({
@@ -263,8 +256,6 @@ fn a_face_with_another_carrier_and_the_same_loops_is_no_change_of_its_body() {
     assert!(!restated_face("2"));
 }
 
-/// The feature that made every face of a body made the body, and a feature
-/// that made some of its faces did not.
 #[test]
 fn a_feature_that_made_every_face_of_a_body_made_the_body() {
     let geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
@@ -276,7 +267,6 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
     let current = [geometry.bodies[0].id.clone()];
     let alone = sole_makers(&geometry, &current, &makers);
     assert_eq!(alone, HashSet::from([second.clone()]));
-    // A body of another configuration shows nothing of this one.
     assert!(sole_makers(&geometry, &[body("other")], &makers).is_empty());
     let mut features = vec![revolve("First"), revolve("Second")];
     let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
@@ -309,8 +299,6 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
     assert!(sole_makers(&geometry, &current, &makers).is_empty());
 }
 
-/// The states that show a join settle it, also where the feature made every
-/// face of a current body.
 #[test]
 fn the_stored_states_come_before_the_maker_of_every_face() {
     let mut features = vec![revolve("First"), revolve("Second")];
@@ -342,7 +330,6 @@ fn the_stored_states_come_before_the_maker_of_every_face() {
     ));
 }
 
-/// A curve between two features holds no body, and no state is stored for it.
 #[test]
 fn a_curve_before_a_feature_leaves_the_state_before_the_curve() {
     let mut curve = revolve("Curve");

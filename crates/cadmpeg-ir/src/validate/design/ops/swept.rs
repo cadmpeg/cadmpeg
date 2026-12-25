@@ -360,9 +360,6 @@ pub(super) fn check_helical_sweep(
     );
 }
 
-/// `HelixStart::Circle` selects exactly one circle or arc. An edge or a
-/// curve name does not state its curve's shape, so only a sketch entity's
-/// curve is read.
 pub(super) fn check_helix_circle(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -705,7 +702,6 @@ pub(super) fn check_loft(
     );
 }
 
-/// Where a `CornerTransition` other than a sweep's occurs.
 pub(super) fn check_corner(
     site: Site<'_, '_>,
     field: &str,

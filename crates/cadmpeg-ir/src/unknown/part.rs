@@ -248,8 +248,6 @@ impl GivenUpRecord {
     }
 }
 
-/// The loss of `cause` that names `named` given up: `head`, then the lists
-/// of `tail`, with the ids it carries for the decode wrapper.
 fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
     let mut loss = cause.note(message(head, Some(&tail)));
     loss.give_up = Some(Box::new(GiveUpIds::Charge { named, tail }));
@@ -261,11 +259,7 @@ fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
 /// wire form leaves them out: its text states them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GiveUpIds {
-    /// A give-up's loss: the given-up record or stub, and the lists the
-    /// text names after its head.
     Charge { named: Identity, tail: Tail },
-    /// A `record.dropped-with` note: `record` is dropped only because it
-    /// needs `needs`.
     Needs { record: Identity, needs: Identity },
 }
 
@@ -378,8 +372,6 @@ pub fn rescope_stream(loss: &mut LossNote, stream: Moved<'_>) -> Result<(), Code
     Ok(())
 }
 
-/// Restates the `stream=` field of the give-up text `text` from `old` to
-/// `new`.
 fn restate_stream(text: &mut String, old: &str, new: &StreamName) {
     let field = |stream: &str| format!(" stream={stream:?} offset=");
     let old = field(old);
@@ -388,8 +380,6 @@ fn restate_stream(text: &mut String, old: &str, new: &StreamName) {
     }
 }
 
-/// The text that names the ids of `ids` at the head of its message, and
-/// the text of the list that ends it.
 fn give_up_text(ids: &GiveUpIds) -> (String, String) {
     match ids {
         GiveUpIds::Needs { record, needs } => {
@@ -399,8 +389,6 @@ fn give_up_text(ids: &GiveUpIds) -> (String, String) {
     }
 }
 
-/// The given-up record or stub the give-up loss `loss` names, and the
-/// records it names dropped, where `loss` carries them.
 pub(crate) fn charged(loss: &LossNote) -> Option<(&Identity, &[String])> {
     match loss.give_up.as_deref() {
         Some(GiveUpIds::Charge { named, tail }) => Some((named, &tail.dropped)),
@@ -417,9 +405,6 @@ pub fn needs(loss: &LossNote) -> Option<(&Identity, &Identity)> {
     }
 }
 
-/// Adds to the give-up loss `loss` the records `dropped` and
-/// `marked`, and the `stated` outcome of each stored state, and restates its
-/// tail. A loss that carries no give-up is unchanged.
 pub(crate) fn name_released(
     loss: &mut LossNote,
     dropped: impl IntoIterator<Item = String>,
@@ -598,9 +583,6 @@ impl<'a> Part<'a> {
         self
     }
 
-    /// Adds to the part what `other`, a reading of the part with the same id,
-    /// states: the longer bytes, all of its lists, and a consequence that the
-    /// part does not state.
     fn join(&mut self, other: Self) {
         if other.bytes.byte_len() > self.bytes.byte_len() {
             self.bytes = other.bytes;
@@ -638,8 +620,6 @@ impl<'a> Part<'a> {
     }
 }
 
-/// The address a part's stub id is minted from: its kind, stream, and
-/// offset, each length-prefixed.
 fn part_address(kind: &str, stream: Option<&StreamName>, offset: u64) -> Vec<u8> {
     let stream = stream.map_or("", StreamName::as_str);
     let mut address = Vec::new();
@@ -651,9 +631,6 @@ fn part_address(kind: &str, stream: Option<&StreamName>, offset: u64) -> Vec<u8>
     address
 }
 
-/// The address the stub id of a record given up after the decode is minted
-/// from: its kind and its path in the document, each length-prefixed, after
-/// a tag no length of a part's kind takes.
 fn record_address(kind: &str, path: &str) -> Vec<u8> {
     let mut address = (u64::MAX - 1).to_be_bytes().to_vec();
     for field in [kind.as_bytes(), path.as_bytes()] {
@@ -682,23 +659,18 @@ pub struct GivenUpPart {
     stub: NativeUnknownRecord,
     retained: RetainedSourceRecord,
     loss: LossNote,
-    /// The loss message before the records the give-up drops.
     head: String,
     tail: Option<Tail>,
 }
 
-/// The records a give-up drops and marks and the entries it loses, which
-/// its loss names after the head.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Tail {
     dropped: Vec<String>,
     marked: Option<Vec<String>>,
-    /// The outcome of each stored state that the release changed.
     stated: Vec<String>,
     lost: Vec<String>,
 }
 
-/// The loss message of a part: `head`, then the lists of `tail`.
 fn message(head: &str, tail: Option<&Tail>) -> String {
     let mut message = head.to_owned();
     if let Some(tail) = tail {
@@ -707,7 +679,6 @@ fn message(head: &str, tail: Option<&Tail>) -> String {
     message
 }
 
-/// The lists of `tail` as a loss message states them after its head.
 fn tail_text(tail: &Tail) -> String {
     let mut text = format!("; dropped=[{}]", tail.dropped.join(", "));
     if let Some(marked) = &tail.marked {
@@ -727,7 +698,6 @@ fn tail_text(tail: &Tail) -> String {
     text
 }
 
-/// Puts the ids of `more` into the sorted set `ids`.
 fn join_sorted(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     ids.extend(more);
     ids.sort_unstable();
@@ -735,27 +705,10 @@ fn join_sorted(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
 }
 
 impl GivenUpPart {
-    /// The stub id of a record the decode wrapper gives up after the decode,
-    /// minted from codec, the record's kind, and its path in the document,
-    /// which stand for the part's kind, stream, and offset.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when the codec name cannot open an id.
     pub(crate) fn record_id(codec: &str, kind: &str, path: &str) -> Result<UnknownId, CodecError> {
         part_id(codec, &record_address(kind, path))
     }
 
-    /// A record the decode wrapper gives up after the decode, as a part: its
-    /// kind is the record's, its stream is the record's path in the
-    /// document, its bytes are the record's canonical JSON `text`, kept
-    /// `untyped` with `classes`, and `loss` names it. It sits in no record,
-    /// so its stub links to the document.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when `path` is empty or the codec name
-    /// cannot open an id.
     pub(crate) fn of_record(
         codec: &'static str,
         kind: &'static str,
@@ -1197,16 +1150,13 @@ impl GivenUpPart {
     }
 }
 
-/// A piece that [`GivenUpPart::commit_all`] adds to the document.
 struct Admitted {
     codec: CodecId,
     links: Vec<Identity>,
     retained: RetainedSourceRecord,
-    /// The places of its losses among those of the call.
     losses: Vec<usize>,
 }
 
-/// Whether two retained records span the same source bytes, kept or digested.
 fn same_bytes(held: &RetainedSourceRecord, given_up: &RetainedSourceRecord) -> bool {
     held.offset() == given_up.offset()
         && held.byte_len() == given_up.byte_len()
@@ -1265,17 +1215,12 @@ fn merge_sorted_records(arena: &mut Vec<NativeRecord>, mut incoming: Vec<NativeR
     *arena = merged;
 }
 
-/// Restates the give-up loss of the part whose stub id changed
-/// from `from` to `to`, as when a decoder composing several documents
-/// rescopes one document's records. Returns whether `loss` names `from`.
 #[cfg(test)]
 pub(crate) fn restate_loss(loss: &mut LossNote, from: &str, to: &str) -> bool {
     charged(loss).is_some_and(|(named, _)| named.as_str() == from)
         && rescope_give_up(loss, |id| Ok(if id == from { to } else { id }.to_owned())).is_ok()
 }
 
-/// Restates the `record=` field of the loss text `text` from `from` to
-/// `to`. Returns whether `text` names `from`.
 fn restate_record(text: &mut String, from: &str, to: &str) -> bool {
     let field = format!(" record={from}: ");
     let Some(at) = text.find(&field) else {
@@ -1308,7 +1253,6 @@ pub fn link_committed(
     else {
         return Ok(false);
     };
-    // The arena is in identity order only once the document is finalized.
     let found = match arena.binary_search_by(|stub| stub.id().cmp(id)) {
         Ok(at) => Some(at),
         Err(_) => arena.iter().position(|stub| stub.id() == id),

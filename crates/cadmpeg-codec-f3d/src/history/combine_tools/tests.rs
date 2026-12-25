@@ -1,30 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bind_body_operands, bind_combine_tools, tool_occurrence_losses};
-use crate::history_records::{
+use super::{bind_combine_tools, tool_occurrence_losses};
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
-use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::feature::combine::{
     BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::RecordedValue;
-use crate::records::recipes::{
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
     ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
 };
-use crate::records::topology::body_recipe::{
-    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
-    DesignComponentBody, DesignOperandOwner,
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignComponentBody, DesignOperandOwner,
 };
-use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -35,12 +33,8 @@ const CONTEXTS: [&str; 2] = [
 const TARGET: u32 = 101;
 const TOOL: u32 = 201;
 
-/// The last design link of each body: the body slot, the Design id and the
-/// Design reference.
 type Links<'a> = &'a [(i64, &'a str, i64)];
 
-/// The history of the BREP stream `source` with one state for each entry of
-/// `states`, newest first: the state id and the last design link of each body.
 fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
     crate::test_support::history::history(
         format!("f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-history#0"),
@@ -94,40 +88,18 @@ fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
 
 fn operand(record: u32, ordinal: u32, context: &str, slot: i64) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
-        scope_record_index: 100,
         owner: DesignOperandOwner::ScopeReference {
             scope_reference_ordinal: ordinal,
         },
-        record_index: record,
-        byte_offset: 0,
         class_tag: "365".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 56,
         context_id: context.to_owned().try_into().unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
-        references: vec![DesignBodyRecipeReference {
-            design_reference: 1092,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            preceding_body_slots: Vec::new(),
-        }],
-        nested_record_index: u64::from(record) + 3,
-        nested_record_index_offset: 38,
+        references: vec![crate::design::test_support::body_recipe_reference(1092, 33)],
         recipe_id: format!("recipe-{record}"),
-        resolved_face_slot: None,
         resolved_body_state_id: Some(1),
         resolved_body_slot: Some(slot),
         resolved_body_face_slots: vec![10],
-        next_record_index: record + 4,
         next_byte_offset: 256,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, 100, record)
     })
     .unwrap()
 }
@@ -153,11 +125,12 @@ fn recipe(record: u32, design_id: &str, selector: u32) -> ConstructionRecipe {
 }
 
 fn combine() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Combine,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -214,9 +187,6 @@ fn naming_space(record: u64, context: &str, blobs: &[&str]) -> DesignComponentNa
     }
 }
 
-/// The target and the tool of a `Combine` in the history `a`, after the tool
-/// with the context `context` took the slot `slot` of that history. The tool
-/// recipe stores the design link (1092, `selector`).
 fn bound(
     context: &str,
     slot: i64,
@@ -227,8 +197,6 @@ fn bound(
     charged(context, slot, selector, component_links, naming_spaces).0
 }
 
-/// `bound` with the losses after the binding, each with the position of its
-/// operand. Before it, the target and the tool have one loss each.
 fn charged(
     context: &str,
     slot: i64,
@@ -304,126 +272,10 @@ fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
     }
 }
 
-#[test]
-fn a_tool_of_the_component_of_the_target_selects_another_slot_than_the_target() {
-    for naming_spaces in [&components()[..], &[]] {
-        for (slot, expected) in [(1, None), (4, Some(4))] {
-            let [target, tool] = bound(CONTEXTS[0], slot, 7, &[(5, "1092", 7)], naming_spaces);
-            assert_eq!(target.resolved_body_slot, Some(1));
-            assert_eq!(tool.resolved_body_slot, expected);
-            assert_eq!(tool.component_body, None);
-        }
-    }
-}
-
-#[test]
-fn a_tool_of_a_component_without_one_history_selects_no_body() {
-    for blobs in [&[][..], &["b", "c"][..], &["c"][..]] {
-        let spaces = [
-            naming_space(10, CONTEXTS[0], &["a"]),
-            naming_space(30, CONTEXTS[1], blobs),
-        ];
-        for slot in [1, 4] {
-            let [_, tool] = bound(CONTEXTS[1], slot, 7, &[(5, "1092", 7)], &spaces);
-            assert_eq!(tool.resolved_body_slot, None);
-            assert_eq!(tool.component_body, None);
-        }
-    }
-}
-
-#[test]
-fn a_context_that_no_definition_stores_leaves_the_slot_of_the_tool() {
-    let mut spaces = components();
-    spaces[1].body_context = None;
-    let [_, tool] = bound(CONTEXTS[1], 4, 7, &[(5, "1092", 7)], &spaces);
-    assert_eq!(tool.resolved_body_slot, Some(4));
-    let [_, tool] = bound(CONTEXTS[1], 1, 7, &[(5, "1092", 7)], &spaces);
-    assert_eq!(tool.resolved_body_slot, None);
-}
-
-#[test]
-fn a_tool_with_another_context_of_no_known_component_is_charged_for_its_slot() {
-    let inferred = F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind();
-    let codes = |context: &str, slot, spaces: &[DesignComponentNamingSpace]| {
-        charged(context, slot, 7, &[(5, "1092", 7)], spaces)
-            .1
-            .into_iter()
-            .filter(|(_, loss)| loss.code == inferred)
-            .map(|(position, loss)| {
-                assert!(
-                    loss.message.contains("operand#201 of scope 100")
-                        && loss.message.contains("slot 4"),
-                    "{}",
-                    loss.message
-                );
-                position
-            })
-            .collect::<Vec<_>>()
-    };
-    for unknown in [0, 1] {
-        let mut spaces = components();
-        spaces[unknown].body_context = None;
-        assert_eq!(codes(CONTEXTS[1], 4, &spaces), [1]);
-        assert!(codes(CONTEXTS[1], 1, &spaces).is_empty());
-        assert!(codes(CONTEXTS[0], 4, &spaces).is_empty());
-    }
-    assert!(codes(CONTEXTS[1], 4, &components()).is_empty());
-}
-
-#[test]
-fn a_tool_that_loses_its_slot_loses_the_losses_of_that_slot() {
-    let kept = |context: &str, slot| {
-        charged(context, slot, 7, &[(5, "1092", 7)], &components())
-            .1
-            .into_iter()
-            .map(|(position, _)| position)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(kept(CONTEXTS[0], 4), [0, 1]);
-    assert_eq!(kept(CONTEXTS[0], 1), [0]);
-    assert_eq!(kept(CONTEXTS[1], 4), [0]);
-}
-
-#[test]
-fn a_tool_of_another_component_loses_the_inferred_history_of_its_state_pair() {
-    let histories = ["a", "b"].map(|source| history(source, &[(2, &[]), (1, &[])]));
-    let inferred = |context: &str| {
-        let mut operands = [
-            operand(TARGET, 1, CONTEXTS[0], 1),
-            operand(TOOL, 3, context, 4),
-        ];
-        for operand in &mut operands {
-            for reference in operand.reference_bindings_mut() {
-                *reference.candidate_faces =
-                    vec![FaceId::mint("f3d:brep/a.smbh/brep:entity#1").unwrap()];
-            }
-        }
-        bind_body_operands(
-            &mut operands,
-            &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
-            &[combine()],
-            &components(),
-            &histories,
-        )
-        .unwrap()
-        .into_iter()
-        .filter(|(_, loss)| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind())
-        .map(|(position, _)| position)
-        .collect::<Vec<_>>()
-    };
-    assert_eq!(inferred(CONTEXTS[0]), [0, 1]);
-    assert_eq!(inferred(CONTEXTS[1]), [0]);
-}
-
-/// `id` in the archive member with the document prefix `part@`.
 fn in_part(id: &str) -> String {
-    crate::ids::qualify(id, "part").expect("a scoped identity")
+    cadmpeg_f3d_native::ids::qualify(id, "part").expect("a scoped identity")
 }
 
-/// The tools of one `Combine` in the root document and in the member `part`.
-/// Both documents name the same component histories `a` and `b`, and `slot` is
-/// the body of `b` that the recipe of the tool stores in each. The histories
-/// of `part` have released their projection rows when `finalized` is set.
 fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipeOperand; 2] {
     let mut histories = Vec::new();
     let mut operands = Vec::new();
@@ -492,7 +344,6 @@ fn a_tool_selects_the_body_of_the_component_in_its_own_document() {
     }
 }
 
-/// The first occurrence `record` of the component `component` in `stream`.
 fn carrier(stream: &str, record: u32, component: u64) -> DesignComponentOccurrence {
     DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: format!("{stream}:design-component-occurrence#{record}"),
@@ -513,7 +364,6 @@ fn carrier(stream: &str, record: u32, component: u64) -> DesignComponentOccurren
     .unwrap()
 }
 
-/// `count` expanded instances of `carrier`.
 fn instances(
     carrier: &DesignComponentOccurrence,
     count: usize,

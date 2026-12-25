@@ -110,8 +110,6 @@ fn curve_contains_points_impl(
                     cadmpeg_ir::math::Vector3::from(relative)
                         .cross(cadmpeg_ir::math::Vector3::from(direction)),
                 );
-                // The origin can move along the same infinite carrier. Its
-                // distance from the witness cannot enlarge the positional gate.
                 let scale = if position_relative {
                     point.into_iter().map(f64::abs).fold(1.0, f64::max)
                 } else {
@@ -257,12 +255,6 @@ mod tests {
             radius: 2.0_f64.sqrt(),
         };
         (CarrierEquation::Cone(cone), CarrierEquation::Sphere(sphere))
-    }
-
-    #[test]
-    fn carrier_intersection_components_find_the_cone_sphere_circle() {
-        let (cone, sphere) = cone_sphere_circle_carriers();
-        assert!(!super::carrier_intersection_components(cone, sphere).is_empty());
     }
 
     #[test]

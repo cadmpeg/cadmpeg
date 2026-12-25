@@ -22,15 +22,10 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::stage::{Prim, Resolved};
 use crate::text::value::{typed, Typed};
 
-/// What the schema readers could not read, by attribute path.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Issues {
-    /// Attributes whose value does not have its declared type, with the
-    /// reason.
     pub(crate) malformed: Vec<(String, String)>,
-    /// Attributes with time samples or a spline.
     pub(crate) animated: BTreeSet<String>,
-    /// Color attributes whose source space is not converted.
     pub(crate) color_spaces: BTreeSet<String>,
 }
 
@@ -40,9 +35,6 @@ impl Issues {
             .push((format!("{}.{name}", prim.path), reason.into()));
     }
 
-    /// Why reads that began when `since` values were malformed found no
-    /// value that a record needs: unreadable where they recorded a malformed
-    /// value, undecoded where the prim states none.
     pub(crate) fn cause_since(&self, since: usize) -> Cause {
         if self.malformed.len() > since {
             Cause::Unreadable
@@ -52,8 +44,6 @@ impl Issues {
     }
 }
 
-/// The typed value of attribute `name` at the default time, or `None` when
-/// it has no value or its value is malformed.
 pub(crate) fn attribute(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Typed> {
     if prim.is_animated(name) {
         issues.animated.insert(format!("{}.{name}", prim.path));
@@ -71,8 +61,6 @@ pub(crate) fn attribute(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Opt
     }
 }
 
-/// Attribute `name` as `read` takes it from the typed value. A value that
-/// `read` refuses is malformed, and the reason is `expected`.
 fn read_attribute<T>(
     prim: &Prim<'_>,
     name: &str,
@@ -88,7 +76,6 @@ fn read_attribute<T>(
     taken
 }
 
-/// The token or string value of attribute `name`.
 pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
     read_attribute(
         prim,
@@ -102,14 +89,12 @@ pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<
     )
 }
 
-/// The token-array value of attribute `name`.
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {
     read_attribute(prim, name, issues, "expected a token array", |value| {
         value.texts().filter(|_| value.array).map(<[_]>::to_vec)
     })
 }
 
-/// The scalar integer value of attribute `name`.
 pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<i128> {
     read_attribute(
         prim,
@@ -123,7 +108,6 @@ pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Optio
     )
 }
 
-/// The integer-array value of attribute `name`.
 pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<i128>> {
     read_attribute(prim, name, issues, "expected an integer array", |value| {
         value
@@ -133,8 +117,6 @@ pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Opti
     })
 }
 
-/// The integer-array value of attribute `name`, `width` components per
-/// element.
 pub(crate) fn integer_tuples(
     prim: &Prim<'_>,
     name: &str,
@@ -150,7 +132,6 @@ pub(crate) fn integer_tuples(
     })
 }
 
-/// The scalar bool value of attribute `name`.
 pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<bool> {
     read_attribute(
         prim,
@@ -164,7 +145,6 @@ pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Optio
     )
 }
 
-/// The real-array value of attribute `name`, `width` components per element.
 pub(crate) fn reals(
     prim: &Prim<'_>,
     name: &str,
@@ -180,7 +160,6 @@ pub(crate) fn reals(
     })
 }
 
-/// The tuple value of attribute `name`, `width` real components.
 pub(crate) fn vector(
     prim: &Prim<'_>,
     name: &str,
@@ -196,7 +175,6 @@ pub(crate) fn vector(
     })
 }
 
-/// The real-array value of attribute `name` as `[x, y, z]` triples.
 pub(crate) fn vectors3(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<[f64; 3]>> {
     let values = reals(prim, name, 3, issues)?;
     Some(
@@ -207,7 +185,6 @@ pub(crate) fn vectors3(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Opti
     )
 }
 
-/// One `usize` index from a source integer.
 pub(crate) fn index(value: i128) -> Option<usize> {
     usize::try_from(value).ok()
 }

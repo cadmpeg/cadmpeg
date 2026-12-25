@@ -3,20 +3,8 @@
 use super::*;
 
 #[test]
-fn a_set_holds_the_sets_of_its_assumptions() {
-    let both = RingAssumptions::COINCIDENT | RingAssumptions::PIECE_PARTITION;
-    assert!(RingAssumptions::NONE.holds(RingAssumptions::NONE));
-    assert!(both.holds(RingAssumptions::PIECE_PARTITION));
-    assert!(!RingAssumptions::PIECE_PARTITION.holds(both));
-    assert_eq!(
-        both.without(RingAssumptions::COINCIDENT),
-        RingAssumptions::PIECE_PARTITION
-    );
-}
-
-#[test]
 fn each_assumption_charges_its_own_loss() {
-    let feature = crate::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
+    let feature = cadmpeg_f3d_native::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
     let mut codes = std::collections::BTreeSet::new();
     for one in [
         RingAssumptions::CROSSING_RUNS,

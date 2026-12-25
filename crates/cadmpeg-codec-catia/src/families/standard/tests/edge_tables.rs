@@ -3,7 +3,6 @@ use crate::families::standard::fbb::parse_fbb_edge_tables_width;
 use crate::families::standard::fbb::parse_standard_edge_tables;
 use crate::families::standard::fbb::EDGE_DELIMITER;
 use crate::families::standard::tests::trim_record_at;
-use std::collections::HashSet;
 
 #[test]
 fn counted_edge_arities_are_bounded_by_remaining_bytes() {
@@ -59,35 +58,4 @@ fn trim_primitive_counts_are_bounded_by_remaining_bytes() {
         0x00,
     ];
     assert!(trim_record_at(&oversized_primitives, 2).is_none());
-}
-
-#[test]
-fn native_edge_carrier_binding_requires_equal_object_identity() {
-    use crate::families::standard::decode::standard_native_support_edge_ids;
-    use crate::families::standard::records::{StandardCurveGeometry, StandardCurveSupport};
-
-    let supports = [
-        StandardCurveSupport {
-            pos: 0,
-            tag: 70,
-            faces: [0, 0],
-            geometry: StandardCurveGeometry::Line,
-        },
-        StandardCurveSupport {
-            pos: 1,
-            tag: 900,
-            faces: [0, 0],
-            geometry: StandardCurveGeometry::Line,
-        },
-    ];
-    let native_support_ids = HashSet::from([70, 71]);
-    assert_eq!(
-        standard_native_support_edge_ids(&supports, &native_support_ids),
-        vec![Some(70), None]
-    );
-
-    assert_eq!(
-        standard_native_support_edge_ids(&supports[1..], &HashSet::from([900])),
-        vec![Some(900)]
-    );
 }

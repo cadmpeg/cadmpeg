@@ -24,7 +24,6 @@ use crate::rse::{
 pub(crate) mod streams;
 use streams::stream_part;
 
-/// One parsed Inventor compound container.
 pub(crate) struct InventorContainer<'a> {
     pub(crate) snapshot: CompoundSnapshot<'a>,
     pub(crate) rse: RseInventory<'a>,
@@ -41,8 +40,8 @@ impl<'a> InventorContainer<'a> {
             snapshot.entry("RSeStorage"),
             Some(CompoundEntry::Storage(_))
         ) {
-            return Err(CodecError::Malformed(
-                "Inventor document has no RSeStorage storage".into(),
+            return Err(CodecError::WrongFormat(
+                "not an Inventor document: the compound file has no RSeStorage storage".into(),
             ));
         }
         let mut streams = StreamLedger::default();
@@ -165,8 +164,6 @@ impl<'a> InventorContainer<'a> {
     }
 }
 
-/// One loss for each deviation of the compound file, except the broken chain of
-/// a stream in `given_up`.
 pub(crate) fn deviation_losses(
     snapshot: &CompoundSnapshot<'_>,
     given_up: &[CompoundStreamId],
@@ -200,8 +197,6 @@ pub(crate) fn has_inventor_evidence(paths: &CompoundPaths) -> bool {
         })
 }
 
-/// The role of `entry`. A stream in a band storage takes a segment or
-/// revision-table role only when its band is one of `segment_bands`.
 fn classify(entry: &CompoundEntry, segment_bands: &[StorageBand]) -> ContainerRole {
     let path = entry.path();
     if path.eq_ignore_ascii_case("RSeStorage") {

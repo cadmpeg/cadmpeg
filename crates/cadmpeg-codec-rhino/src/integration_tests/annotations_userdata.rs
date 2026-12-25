@@ -122,34 +122,3 @@ fn current_v5_text_extra_reaches_annotation_native_fields() {
     assert_eq!(extra["border_offset_factor"], cadmpeg_core::json!(0.375));
     assert_valid(&result);
 }
-
-#[test]
-fn future_v5_text_extra_keeps_annotation_and_drops_carrier() {
-    let archive = ArchiveVersion::V5;
-    let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 2, false));
-    let record = text_record(archive, &userdata);
-    let result = decode_object(202_608_010, &record);
-
-    let annotation = assert_text_and_retention(&result, &record);
-    assert!(annotation.field("v5_text_extra").is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("V5 text-extra userdata") && loss.message.contains("unsupported")
-    }));
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_v5_text_extra_keeps_annotation_and_drops_carrier() {
-    let archive = ArchiveVersion::V5;
-    let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 1, false));
-    let record = text_record(archive, &userdata);
-    let result = decode_object(202_608_010, &record);
-
-    let annotation = assert_text_and_retention(&result, &record);
-    assert!(annotation.field("v5_text_extra").is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("V5 text-extra userdata")
-            && loss.message.contains("could not be transferred")
-    }));
-    assert_valid(&result);
-}

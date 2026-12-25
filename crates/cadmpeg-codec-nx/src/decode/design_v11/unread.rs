@@ -10,9 +10,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::operation::{Operands, Stated};
 use super::parameters::Parameters;
 use crate::loss::NxLossCode;
-use crate::native::operation::{Definition, History, Operation};
+use crate::native::operation::{Definition, History, Operation, SketchEntityContent};
 
-/// Operation labels, each with the number of operations it names.
 #[derive(Default)]
 struct Labels<'a>(BTreeMap<&'a str, usize>);
 
@@ -35,7 +34,6 @@ impl<'a> Labels<'a> {
     }
 }
 
-/// The unread operations and sketch entities of one history.
 #[derive(Default)]
 pub(super) struct Unread<'a> {
     native: Labels<'a>,
@@ -45,8 +43,6 @@ pub(super) struct Unread<'a> {
 }
 
 impl<'a> Unread<'a> {
-    /// Notes what `stated` leaves unread of `operation`. A history node holds
-    /// no construction to read.
     pub(super) fn note(&mut self, operation: &'a Operation, stated: &Stated) {
         match &stated.operation {
             FeatureOperation::Native { .. } => {
@@ -59,12 +55,14 @@ impl<'a> Unread<'a> {
             _ => {}
         }
         if let Definition::Sketch(sketch) = &operation.definition {
-            self.sketch_entities += sketch.entities.len();
+            self.sketch_entities += sketch
+                .entities
+                .iter()
+                .filter(|entity| matches!(entity.content, SketchEntityContent::Native(_)))
+                .count();
         }
     }
 
-    /// Charges what was noted, and the states and values of `history` and
-    /// `parameters` that the decoder does not read.
     pub(super) fn charge(
         &self,
         history: &History,

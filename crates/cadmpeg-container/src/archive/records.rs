@@ -9,26 +9,20 @@ use crate::layout::{
     central_header, digital_signature, end_record, local_header, zip64_end, zip64_locator,
 };
 
-/// The bytes of a record of `length` bytes that starts with `signature`.
 fn signed(bytes: &[u8], signature: [u8; 4], length: usize) -> Option<&[u8]> {
     bytes
         .get(..length)
         .filter(|record| record.starts_with(&signature))
 }
 
-/// Which extra field a 32-bit value of all ones refers to.
 const ZIP64_EXTRA: u16 = 1;
 
-/// Why the extra fields of a header do not give one ZIP64 field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExtraFault {
-    /// A field passes the end of the extra data.
     Truncated,
-    /// Two fields have the ZIP64 number.
     Duplicate,
 }
 
-/// The value of the ZIP64 field of `extra`, the extra fields of one header.
 pub(crate) fn zip64_extra(mut extra: &[u8]) -> Result<Option<&[u8]>, ExtraFault> {
     let mut found = None;
     while !extra.is_empty() {
@@ -44,34 +38,27 @@ pub(crate) fn zip64_extra(mut extra: &[u8]) -> Result<Option<&[u8]>, ExtraFault>
     Ok(found)
 }
 
-/// The header of a member in the central directory.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CentralHeader {
     pub(crate) flags: u16,
     pub(crate) method: u16,
     pub(crate) crc32: u32,
-    /// The stated compressed size, without a ZIP64 value.
     compressed: u32,
-    /// The stated expanded size, without a ZIP64 value.
     expanded: u32,
-    /// The stated local-header position, without a ZIP64 value.
     local: u32,
     name_length: u16,
     extra_length: u16,
     comment_length: u16,
 }
 
-/// The sizes and the position of a member, after its ZIP64 values.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MemberExtent {
     pub(crate) compressed: u64,
     pub(crate) expanded: u64,
-    /// Position of the local header, from the start of the archive.
     pub(crate) local: u64,
 }
 
 impl CentralHeader {
-    /// Reads the fixed part of the header at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x01\x02", central_header::LEN)?;
         Some(Self {
@@ -87,24 +74,19 @@ impl CentralHeader {
         })
     }
 
-    /// Offsets of the name in the header.
     pub(crate) fn name(&self) -> Range<usize> {
         central_header::LEN..central_header::LEN + usize::from(self.name_length)
     }
 
-    /// Offsets of the extra fields in the header.
     pub(crate) fn extra(&self) -> Range<usize> {
         let start = self.name().end;
         start..start + usize::from(self.extra_length)
     }
 
-    /// Length of the header with its name, extra fields and comment.
     pub(crate) fn len(&self) -> usize {
         self.extra().end + usize::from(self.comment_length)
     }
 
-    /// The sizes and the position, where a full 32-bit value takes the next
-    /// value of the ZIP64 field of `extra`.
     pub(crate) fn extent(&self, extra: &[u8]) -> Result<MemberExtent, &'static str> {
         let mut extent = MemberExtent {
             compressed: u64::from(self.compressed),
@@ -135,7 +117,6 @@ impl CentralHeader {
     }
 }
 
-/// The header before the data of a member.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LocalHeader {
     pub(crate) flags: u16,
@@ -150,7 +131,6 @@ pub(crate) struct LocalHeader {
 impl LocalHeader {
     pub(crate) const SIGNATURE: [u8; 4] = *b"PK\x03\x04";
 
-    /// Reads the fixed part of the header at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, Self::SIGNATURE, local_header::LEN)?;
         Some(Self {
@@ -164,41 +144,34 @@ impl LocalHeader {
         })
     }
 
-    /// Offsets of the name in the header.
     pub(crate) fn name(&self) -> Range<usize> {
         local_header::LEN..local_header::LEN + usize::from(self.name_length)
     }
 
-    /// Offsets of the extra fields in the header.
     pub(crate) fn extra(&self) -> Range<usize> {
         let start = self.name().end;
         start..start + usize::from(self.extra_length)
     }
 
-    /// Length of the header with its name and extra fields.
     pub(crate) fn len(&self) -> usize {
         self.extra().end
     }
 
-    /// Whether the sizes stand in a data descriptor after the data.
     pub(crate) fn has_descriptor(&self) -> bool {
         self.flags & 0x0008 != 0
     }
 
-    /// Whether a size stands in the ZIP64 field.
     pub(crate) fn has_wide_sizes(&self) -> bool {
         self.compressed == u32::MAX || self.expanded == u32::MAX
     }
 }
 
-/// Length of the directory signature at the start of `bytes`, with its data.
 pub(crate) fn directory_signature_len(bytes: &[u8]) -> Option<usize> {
     let record = signed(bytes, *b"PK\x05\x05", digital_signature::LEN)?;
     let data = View::u16_le_at(record, digital_signature::DATA_LENGTH)?;
     Some(digital_signature::LEN + usize::from(data))
 }
 
-/// The record that ends a ZIP.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct EndRecord {
     pub(crate) disk: u16,
@@ -211,7 +184,6 @@ pub(crate) struct EndRecord {
 }
 
 impl EndRecord {
-    /// Reads the fixed part of the record at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x05\x06", end_record::LEN)?;
         Some(Self {
@@ -225,13 +197,11 @@ impl EndRecord {
         })
     }
 
-    /// Length of the record with its comment.
     pub(crate) fn len(&self) -> usize {
         end_record::LEN + usize::from(self.comment_length)
     }
 }
 
-/// The record before an end record that gives the position of a ZIP64 record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Zip64Locator {
     pub(crate) record_disk: u32,
@@ -240,7 +210,6 @@ pub(crate) struct Zip64Locator {
 }
 
 impl Zip64Locator {
-    /// Reads the record at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x06\x07", zip64_locator::LEN)?;
         Some(Self {
@@ -251,7 +220,6 @@ impl Zip64Locator {
     }
 }
 
-/// The ZIP64 record that states the directory with 64-bit values.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Zip64End {
     pub(crate) disk: u32,
@@ -263,7 +231,6 @@ pub(crate) struct Zip64End {
 }
 
 impl Zip64End {
-    /// Reads the fixed part of the record at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x06\x06", zip64_end::LEN)?;
         Some(Self {
@@ -276,8 +243,6 @@ impl Zip64End {
         })
     }
 
-    /// Length of the record at the start of `bytes`, from its signature and
-    /// its size field.
     pub(crate) fn stated_len(bytes: &[u8]) -> Option<u64> {
         let record = signed(bytes, *b"PK\x06\x06", zip64_end::PRODUCER_VERSION)?;
         View::u64_le_at(record, zip64_end::RECORD_SIZE)?.checked_add(

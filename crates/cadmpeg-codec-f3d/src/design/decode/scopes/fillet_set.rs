@@ -4,57 +4,58 @@
 use super::shared_frames::{
     distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
 };
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::fillet_scope_prologue as prologue;
 use crate::layout::fillet_set_asymmetric as asymmetric;
 use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_current_flags as flags;
 use crate::layout::fillet_set_short_constant as short;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::fillet_set::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
     DesignFilletSetListForm,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
 
 const INDEXED_HEADER_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-/// Offset from the rolling-ball corner byte of the zero byte of the current
-/// flag run. The byte after it is a flag whose meaning is open.
 const CURRENT_FLAG_RUN_ZERO: usize = 1;
-/// Offset from the corner byte of the reserved byte of the current run. The
-/// eight bytes after it are unset.
 const CURRENT_FLAG_RUN_RESERVED: usize = 3;
 const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
 
-/// What a fillet set list holds beside the settings it states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FilletSetNotes {
-    /// The reserved byte of the flag run is nonzero.
     pub(super) padding_assumed: bool,
-    /// The flag of the current flag run whose meaning is open is zero.
     pub(super) run_flag_clear: bool,
 }
 
-/// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms.
-pub(super) fn fillet_set_list(
+/// The prefix of a `Fillet` scope, up to the entity GUID.
+pub(super) struct FilletScopePrefix {
+    pub(super) set_references: Vec<u32>,
+    pub(super) compatibility: u32,
+    rolling_ball: u8,
+    pub(super) form: DesignFilletSetListForm,
+    /// What the flag run holds beside the settings.
+    pub(super) notes: FilletSetNotes,
+    /// Groups of the reference table of the scope, one for each set.
+    pub(super) group_references: Vec<u32>,
+}
+
+/// The prefix of `scope` when each of its sets names one group.
+pub(super) fn fillet_scope_prefix(
     bytes: &[u8],
-    records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    parameters: &[DesignParameter],
-    parameter_owners: &[DesignParameterOwner],
-) -> Option<(DesignFilletSetList, FilletSetNotes)> {
+) -> Option<FilletScopePrefix> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
         return None;
     }
@@ -73,9 +74,6 @@ pub(super) fn fillet_set_list(
     cursor += 4;
     let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let compatibility = View::u32_le_at(frame, cursor)?;
-    if compatibility > 1 || (compatibility == 1 && count != 1) {
-        return None;
-    }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
     let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
@@ -108,18 +106,53 @@ pub(super) fn fillet_set_list(
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
+    group_references
+        .iter()
+        .all(|group| {
+            scope
+                .reference_members()
+                .values()
+                .any(|member| member == group)
+        })
+        .then_some(FilletScopePrefix {
+            set_references,
+            compatibility,
+            rolling_ball,
+            form,
+            notes: FilletSetNotes {
+                padding_assumed,
+                run_flag_clear,
+            },
+            group_references,
+        })
+}
+
+/// The fillet set list of `scope`, admitted when the prefix, every set frame,
+/// and every owner reference match their forms.
+pub(super) fn fillet_set_list(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    parameters: &[DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
+) -> Option<(DesignFilletSetList, FilletSetNotes)> {
+    let FilletScopePrefix {
+        set_references,
+        compatibility,
+        rolling_ball,
+        form,
+        notes,
+        group_references,
+    } = fillet_scope_prefix(bytes, scope)?;
+    let count = u32::try_from(set_references.len()).ok()?;
+    if compatibility > 1 || (compatibility == 1 && count != 1) {
+        return None;
+    }
     let mut sets = Vec::new();
     let mut ordinals = Vec::new();
     for (list_ordinal, (set_record_index, group_record_index)) in
         (0..count).zip(set_references.into_iter().zip(group_references))
     {
-        if !scope
-            .reference_members()
-            .values()
-            .any(|member| *member == group_record_index)
-        {
-            return None;
-        }
         let (set, ordinal) = fillet_set(
             bytes,
             records,
@@ -146,14 +179,10 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        FilletSetNotes {
-            padding_assumed,
-            run_flag_clear,
-        },
+        notes,
     ))
 }
 
-/// A set with a stored ordinal, as its frame stores it.
 struct StoredSet {
     len: usize,
     group_record_index: u32,
@@ -256,8 +285,6 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     })
 }
 
-/// Whether the owners of a set are distinct and each owns a parameter of the
-/// kind that its place in the set requires.
 fn owners_hold(
     law: &DesignFilletSetLaw,
     weight: Option<u32>,
@@ -274,8 +301,6 @@ fn owners_hold(
         })
 }
 
-/// The compact constant form, with its stored ordinal. The fields that the
-/// writer leaves unset can hold any bytes.
 fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let end = start.checked_add(compact::LEN)?;
     let frame = bytes.get(start..end)?;
@@ -328,8 +353,6 @@ fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     })
 }
 
-/// Whether `ordinals` holds each of `0..ordinals.len()` exactly once and is
-/// not empty.
 pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
     let mut seen = vec![false; ordinals.len()];
     !ordinals.is_empty()
@@ -341,8 +364,6 @@ pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
         })
 }
 
-/// The fillet set record `record_index` of a prefix list of `count` sets,
-/// admitted in exactly one form, with its stored set ordinal.
 fn fillet_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -468,7 +489,6 @@ fn short_constant_set(
     })
 }
 
-/// The two-offset form without a tangency weight.
 fn unweighted_offsets_set(
     bytes: &[u8],
     start: usize,
@@ -532,8 +552,6 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
     ))
 }
 
-/// Source kind of the one Design parameter that owner `owner_record_index`
-/// of `scope` references and that references the owner back.
 fn owned_source_kind<'a>(
     scope: &DesignParameterScope,
     owner_record_index: u32,
@@ -551,9 +569,6 @@ fn owned_source_kind<'a>(
     owned.next().is_none().then(|| parameter.source_kind_str())
 }
 
-/// Whether radius group `group` uses the parameters that the owners of `set`
-/// reference; `owned_parameter` maps an owner record to its parameter record.
-/// A set that names no weight states nothing of the weight of its group.
 pub(crate) fn fillet_set_matches_radius_group(
     set: &DesignFilletSet,
     group: &DesignFilletRadiusGroup,
@@ -566,11 +581,8 @@ pub(crate) fn fillet_set_matches_radius_group(
         })
 }
 
-/// Construction-operand groups decoded for each scope, keyed by stream, scope
-/// record, and group record.
 pub(crate) type DecodedGroupKeys = std::collections::HashSet<(String, u32, u32)>;
 
-/// Keys of `groups` before any group retention pass.
 pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> DecodedGroupKeys {
     groups
         .iter()
@@ -584,14 +596,6 @@ pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> D
         .collect()
 }
 
-/// Settle the fillet sets of each scope against the radius groups that the
-/// order of the owners gives. The radius-law and `TangencyWeight` parameters
-/// of a set apply to its groups, so a group that differs takes them. A set
-/// names its edge group alone; its face group is the group that had the
-/// parameters of the edge group. A set list that names an edge group outside
-/// the decoded construction-operand groups of its scope is cleared, unless its
-/// laws project without the group. Returns the scopes with a group that
-/// differed.
 pub(crate) fn settle_fillet_sets(
     scopes: &mut [DesignParameterScope],
     decoded_groups: &DecodedGroupKeys,
@@ -614,8 +618,9 @@ pub(crate) fn settle_fillet_sets(
             })
         });
         if !grouped && !sets.supports_set_law_projection() {
-            if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
-                scope.payload_mut()
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Fillet(
+                slot,
+            ) = scope.payload_mut()
             {
                 slot.sets = None;
             }
@@ -672,8 +677,6 @@ pub(crate) fn settle_fillet_sets(
     conflicts
 }
 
-/// The loss that names the Fillet scopes whose sets differ from the radius
-/// groups that the order of the owners gives.
 pub(crate) fn fillet_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {

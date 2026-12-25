@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters of operations that remain native or unresolved in the design
-//! layer, and of couplings, whose ratio is the quotient of two parameters.
+//! layer, of component patterns whose layout is not read, and of couplings,
+//! whose ratio is the quotient of two parameters.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::shared::JointKind;
+use cadmpeg_ir::design::ops::shared::{JointKind, PatternLayout, Spacing};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-/// State each parameter that such a feature owns as an option of its operation,
-/// where no option states it. A loss names each that no option can state.
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
@@ -33,6 +32,9 @@ pub(super) fn project(
             | FeatureOperation::Unresolved { native_options, .. } => native_options,
             FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Coupling { .. }) => {
                 &mut joint.native_options
+            }
+            FeatureOperation::ComponentPattern(pattern) if unread(&pattern.layout) => {
+                &mut pattern.native_options
             }
             _ => continue,
         };
@@ -62,5 +64,19 @@ pub(super) fn project(
                 unstated.join(", ")
             )));
         }
+    }
+}
+
+fn unread(layout: &PatternLayout) -> bool {
+    match layout {
+        PatternLayout::Native(_) => true,
+        PatternLayout::Circular(circle) => matches!(
+            circle.angular.spacing,
+            Spacing::Span {
+                count: None,
+                span: None
+            }
+        ),
+        _ => false,
     }
 }

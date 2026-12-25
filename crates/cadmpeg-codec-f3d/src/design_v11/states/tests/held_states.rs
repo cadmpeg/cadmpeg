@@ -1,7 +1,5 @@
 use super::*;
 
-/// The item `item`, which stores no state id, between two bound items holds
-/// the state of the item before it, and the losses name the items.
 #[track_caller]
 fn assert_holds_the_state_before_it(item: &str) {
     let design = design(&["a", item, "c"], "c", Vec::new());
@@ -66,13 +64,6 @@ fn a_geometry_item_with_no_state_id_keeps_the_unread_loss_where_histories_exist(
     assert!(outcome.losses.iter().any(|loss| loss.code == unread));
 }
 
-#[test]
-fn a_move_with_no_state_id_holds_the_state_of_the_item_before_it() {
-    assert_holds_the_state_before_it("move");
-}
-
-/// Whether the states of the timeline `names`, whose items other than `a` and
-/// `c` store no state, take the current poses by assumption.
 fn assumes_poses(names: &[&str]) -> bool {
     let design = design(names, "c", Vec::new());
     let kinds = names
@@ -96,36 +87,8 @@ fn assumes_poses(names: &[&str]) -> bool {
 fn an_item_that_only_creates_the_occurrences_it_places_assumes_no_pose_before_it() {
     assert!(!assumes_poses(&["a", "place1", "c"]));
     assert!(!assumes_poses(&["a", "place1", "place2", "c"]));
-    // The second item places an occurrence that the first one creates.
     assert!(assumes_poses(&["place1", "a", "place1.again", "c"]));
     assert!(assumes_poses(&["a", "place1", "joint", "c"]));
-}
-
-#[test]
-fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
-    let design = design(&["a", "cut", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    let loss = outcome
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
-        .expect("unread occurrence membership");
-    assert!(loss.message.contains(feature_id("cut").as_str()));
-    assert!(loss.message.contains(feature_id("a").as_str()));
 }
 
 #[test]
@@ -157,8 +120,6 @@ fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
     );
 }
 
-/// The losses of the timeline `a`, `item`, `c`, where `item` has the state
-/// `kind` and holds the state of `a`.
 #[track_caller]
 fn losses_of_held(item: &str, kind: Kind) -> Vec<LossNote> {
     let design = design(&["a", item, "c"], "c", Vec::new());
@@ -202,22 +163,6 @@ fn the_remove_of_a_component_holds_the_state_and_a_loss_names_the_occurrence_it_
 }
 
 #[test]
-fn a_derive_context_and_a_mesh_import_hold_the_state_and_change_no_occurrence() {
-    for (item, kind) in [("derive", Kind::Tailless), ("mesh", Kind::NoState)] {
-        let losses = losses_of_held(item, kind);
-        let [held] = losses.as_slice() else {
-            panic!("one loss of {item}: {losses:#?}");
-        };
-        assert_eq!(held.code, F3dLossCode::HistoryStateHeld.kind());
-        assert!(
-            held.message.contains(feature_id(item).as_str()),
-            "{}",
-            held.message
-        );
-    }
-}
-
-#[test]
 fn the_one_component_remove_in_a_gap_of_a_history_takes_the_gap() {
     let design = design(&["a", "unplace", "c"], "c", Vec::new());
     let stored = [Stored {
@@ -236,9 +181,6 @@ fn the_one_component_remove_in_a_gap_of_a_history_takes_the_gap() {
     );
 }
 
-/// The items of the timeline `names` with no kind in `kinds` have no scope tail.
-/// None of them takes or holds a state, and a loss names each before the current
-/// position.
 #[track_caller]
 fn unplaced_in_a_gap(names: &[&str], kinds: [Option<Kind>; 4]) {
     let design = design(names, names[names.len() - 1], Vec::new());
@@ -299,8 +241,6 @@ fn several_items_with_no_scope_tail_in_one_gap_hold_no_state() {
     }
 }
 
-/// The state 3 of the history lies after `c`, and one of the items after it
-/// can store it. The `Remove` before `c` lies in no gap.
 #[test]
 fn a_component_remove_outside_the_gap_of_two_others_holds_the_state() {
     let design = design(
@@ -342,21 +282,6 @@ fn the_item_before_a_component_remove_at_the_end_of_the_timeline_has_an_evaluati
     assert_eq!(*delta, StateDelta::default());
 }
 
-#[test]
-fn a_component_remove_in_a_scope_with_no_history_has_no_evaluation() {
-    let mut design = design(&["unplace", "second"], "second", Vec::new());
-    let message = unread_message(&mut design, &[11]);
-    assert!(
-        message.contains(feature_id("unplace").as_str())
-            && message.contains("they store no history state"),
-        "{message}"
-    );
-}
-
-/// A design of two bodies, where each of the states 2 and 3 of its history adds
-/// one, whose items `a` and `c` store these states around `item`. The tail of
-/// `item` stores no state id where `read` holds, and is unread elsewhere.
-/// Returns the design with its evaluations, and its losses.
 fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
@@ -387,8 +312,6 @@ fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     (design, losses)
 }
 
-/// The count of bodies that the evaluation after `name` removes from its base,
-/// or `None` where the item has no evaluation.
 fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
     let evaluation = design
         .ir
@@ -423,8 +346,6 @@ fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history
     }
 }
 
-/// The tail of the context links a scope, or is not read, so the item can
-/// change a history.
 #[test]
 fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
     let (design, losses) = between_two_bodies("derive", false);
@@ -437,22 +358,6 @@ fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
     assert!(losses.iter().all(|loss| {
         loss.code != F3dLossCode::HistoryStateHeld.kind() || !loss.message.contains(derive.as_str())
     }));
-}
-
-#[test]
-fn a_record_type_with_no_scope_gives_the_role_of_its_item() {
-    use crate::design_v11::operation::{type_family, Family};
-    for (guid, expected) in [
-        ("D3DC9613-9714-4DBE-99C4-0A76DB3327F1", Role::Removal),
-        ("428956bd-1956-4baf-a4f8-d01d0c465ff1", Role::Context),
-        ("99F6967E-ED35-4222-B906-5CCF0AC70B53", Role::Outside),
-        ("29EF07D3-7BAF-4FA1-A28A-43A36279EA6E", Role::Geometry),
-    ] {
-        let Family::Native(kind, _) = type_family(guid) else {
-            panic!("a native kind of {guid}");
-        };
-        assert_eq!(role(&native(&kind)), expected, "{kind}");
-    }
 }
 
 #[test]

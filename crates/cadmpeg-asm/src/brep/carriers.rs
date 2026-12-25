@@ -28,8 +28,6 @@ use crate::sab::{Token, TokenSlice};
 /// records of its record tables.
 pub struct StreamCarriers<'t> {
     table: &'t SubtypeTable,
-    /// The reaches of the definitions of `table` that the decoded tables
-    /// reference.
     reach: RefCell<ReferenceReach>,
     tables: Cell<u64>,
     reach_only: bool,
@@ -151,8 +149,6 @@ impl<'t> StreamCarriers<'t> {
         self.table
     }
 
-    /// The reaches of the definitions of the subtype table that the decoded
-    /// tables reference.
     pub(super) fn reach(&self) -> std::cell::RefMut<'_, ReferenceReach> {
         self.reach.borrow_mut()
     }
@@ -196,23 +192,18 @@ impl<'t> StreamCarriers<'t> {
     }
 }
 
-/// The carrier decodes of one decode of a record table, under the subtype
-/// table of its stream, and the decoded carriers of the stream that it
-/// shares.
 #[derive(Clone, Copy)]
 pub(super) struct CarrierDecodes<'a> {
     pub(super) table: &'a SubtypeTable,
     pub(super) shared: Option<&'a StreamCarriers<'a>>,
 }
 
-/// The live and frozen maps of one kind of carrier.
 type CarrierMaps<'a, T> = (
     for<'s> fn(&'s StreamCarriers<'a>) -> &'s Decoded<T>,
     fn(&FrozenCarriers) -> &FrozenMap<T>,
 );
 
 impl<'a> CarrierDecodes<'a> {
-    /// [`decode`] against the maps of one kind of carrier.
     fn cached<T: Clone>(
         self,
         ctx: &DecodeContext<'_>,
@@ -263,8 +254,6 @@ impl<'a> CarrierDecodes<'a> {
         )
     }
 
-    /// The face-surface cache of a `spline` record whose construction is
-    /// not decoded, with the fit tolerance stored after it.
     pub(super) fn untyped_surface_cache(
         self,
         ctx: &DecodeContext<'_>,
@@ -338,8 +327,6 @@ impl<'a> CarrierDecodes<'a> {
         crate::nurbs::proc_curve::cacheless_curve_supports_resolving_refs(ctx, tokens, self.table)
     }
 
-    /// The pcurve that `selector` names in the intcurve whose tokens are
-    /// `tokens`, and whether it is on the native chart.
     pub(super) fn pcurve(
         self,
         ctx: &DecodeContext<'_>,
@@ -363,13 +350,8 @@ impl<'a> CarrierDecodes<'a> {
     }
 }
 
-/// Keyed by `(tokens.as_slice().as_ptr().cast::<Token>().addr(), selector)`.
-/// Kept entries hold `_keep_alive: TokenSlice` so the backing slab cannot be
-/// reused while cached, avoiding slab detach/drop on cache hits.
 type CarrierKey = (usize, i64);
 
-/// What one decode gave, the resource operations it made, and the last
-/// record table that decoded or took it.
 struct Kept<T> {
     _keep_alive: TokenSlice,
     value: Option<T>,
@@ -377,7 +359,6 @@ struct Kept<T> {
     table: u64,
 }
 
-/// The decodes of one kind of carrier, by record and selector.
 struct Decoded<T>(RefCell<super::FastMap<CarrierKey, Kept<T>>>);
 
 impl<T> Default for Decoded<T> {
@@ -400,11 +381,6 @@ impl<T> Decoded<T> {
     }
 }
 
-/// What `run` gives for the record `tokens` and `selector`. With `shared`,
-/// the stream's carriers `decoded` of this kind and the record table `table`
-/// that decodes, the value is taken from `decoded` where `ctx` accepts the
-/// resource operations of the decode that gave it. An error, and a decode
-/// that a limit refuses, are not kept.
 type SharedCache<'a, T> = (&'a Decoded<T>, Option<&'a FrozenMap<T>>, u64);
 
 fn decode<T: Clone>(

@@ -11,30 +11,20 @@ use super::face_operand_history::{
 };
 use super::feature_states::FeatureStates;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
-use crate::history_records::AsmHistory;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::ids::FaceId;
 use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests;
 
-/// The candidate and unreferenced candidate faces of one recipe in one state.
 type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 
-/// Replace the candidate faces of each simple face recipe of a work plane or
-/// work axis with the faces that carry its persistent reference in the input
-/// state of the scope.
-///
-/// A later operation can move the reference to another face slot, so the faces
-/// of the final B-rep need not be in the input state. An operand keeps those
-/// faces where the input state is not known, is of another B-rep, or does not
-/// name exactly one referenced face. A referenced face is one that a reference
-/// of the recipe's own record matches.
 pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
@@ -50,7 +40,7 @@ pub(crate) fn bind_datum_face_history(
         .iter()
         .filter(|scope| kinds.contains(&scope.kind()) && scope.history_state_id().is_none())
         .filter_map(|scope| {
-            let stream = crate::ids::native_stream(&scope.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
             let state = features.before(scope).last()?.left.known()?;
             Some(((stream, scope.record_index), state))
         })
@@ -73,11 +63,10 @@ pub(crate) fn bind_datum_face_history(
                 && operand.alternate_selector_candidate_faces.is_empty()
         })
         .filter_map(|(position, operand)| {
-            let stream = crate::ids::native_stream(&operand.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
             let &(history_index, state_index) =
                 datum_scopes.get(&(stream, operand.scope_record_index))?;
             let record_index = i64::from(*record_indices.get(operand.recipe_id.as_str())?);
-            // The state must be of the B-rep that holds the current faces.
             let same_brep =
                 historical_brep_source(&histories[history_index].id).is_none_or(|source| {
                     operand
@@ -134,7 +123,6 @@ pub(crate) fn bind_datum_face_history(
     );
     for (position, candidates) in batches.into_iter().flatten() {
         let (faces, unreferenced) = candidates?;
-        // Two referenced faces select none, so the final faces stay the better claim.
         if faces.len() == unreferenced.len() + 1 {
             operands[position].candidate_faces = faces;
             operands[position].unreferenced_candidate_faces = unreferenced;

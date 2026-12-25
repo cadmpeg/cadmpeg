@@ -35,21 +35,10 @@ pub(super) struct WritableModel<'a> {
     pub(super) loops: Vec<WritableLoop<'a>>,
     pub(super) faces: Vec<WritableFace<'a>>,
     pub(super) surfaces: Vec<WritableFaceSurface<'a>>,
-    /// The losses of the Brep write: `export:record.invalid` for each record
-    /// it writes although its geometry disagrees, and
-    /// `rhino:writer.attributes-omitted` for the face names and colors a Brep
-    /// face does not hold.
     pub(super) losses: Vec<LossNote>,
-    /// The trims of the measured faces ([`Self::try_new`]) that leave
-    /// their edges.
     pub(super) trim_misses: Vec<TrimMiss>,
 }
 
-/// A trim of a measured face that fails a Brep write check at its trim
-/// tolerance: one that leaves its edge curve or its coedge's vertices by more
-/// than that tolerance or cannot be measured, leaves the parameter domain of
-/// its NURBS surface, or, singular, leaves its vertex. The face, and the edge
-/// with the finding.
 pub(super) struct TrimMiss {
     pub(super) face: String,
     pub(super) reason: String,
@@ -77,8 +66,6 @@ pub(super) enum WritableEdgeCurve<'a> {
 }
 
 impl WritableEdgeCurve<'_> {
-    /// The edge curve's point at `parameter`, or why it has no finite point
-    /// there. A NURBS parameter outside the evaluable domain has no value.
     pub(super) fn point(
         self,
         ctx: &DecodeContext<'_>,
@@ -101,13 +88,9 @@ impl WritableEdgeCurve<'_> {
     }
 }
 
-/// The edge a trim runs along.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrimEdge {
-    /// The edge at this position of [`WritableModel::edges`].
     Edge(usize),
-    /// A singular edge, which a 3DM Brep holds as no edge: the trim's ends
-    /// meet at the vertex at this position.
     Singular(usize),
 }
 
@@ -121,11 +104,8 @@ pub(super) struct WritableCoedge<'a> {
     /// coedge's way on a forward face and the other way on a reversed face.
     pub(super) reversed: bool,
     pub(super) c2: ([u8; 16], Vec<u8>),
-    /// The trim's parameter interval: its pcurve's, or its edge's where the
-    /// trim is the edge's projection.
     pub(super) domain: [f64; 2],
     pub(super) fit_tolerance: f64,
-    /// The 3DM iso value of the trim.
     pub(super) iso: i32,
 }
 
@@ -133,9 +113,7 @@ pub(super) struct WritablePcurve<'a> {
     pub(super) source: &'a Pcurve,
     pub(super) payload: ([u8; 16], Vec<u8>),
     pub(super) domain_extent_points: Vec<cadmpeg_ir::math::Point2>,
-    /// The parameter interval the trim runs over.
     pub(super) domain: [f64; 2],
-    /// Whether `payload` runs the pcurve record backwards over `domain`.
     pub(super) reversed: bool,
 }
 
@@ -151,15 +129,12 @@ pub(super) struct WritableFace<'a> {
     pub(super) loops: Vec<usize>,
 }
 
-/// A free curve admitted for native Rhino object writing.
 pub(super) struct WritableObjectCurve<'a> {
     geometry: ObjectCurveGeometry<'a>,
 }
 
 enum ObjectCurveGeometry<'a> {
-    /// A circle, or its arc over an angle range of at most one turn.
     Circle(&'a cadmpeg_ir::geometry::analytic::CircleCurve, [f64; 2]),
-    /// A bounded line: its endpoints and its parameter range.
     Line {
         from: Point3,
         to: Point3,
@@ -169,7 +144,6 @@ enum ObjectCurveGeometry<'a> {
 }
 
 impl<'a> WritableObjectCurve<'a> {
-    /// Admits a free curve with writable attributes and geometry.
     pub(super) fn try_new(curve: &'a cadmpeg_ir::geometry::Curve) -> Result<Self, CodecError> {
         let geometry = match &curve.geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
@@ -212,7 +186,7 @@ impl<'a> WritableObjectCurve<'a> {
                 }
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) => {
-                let nurbs = polyline_nurbs(polyline).map_err(|error| {
+                let nurbs = polyline.to_nurbs().map_err(|error| {
                     CodecError::NotImplemented(format!(
                         "polyline {} has no degree-1 NURBS form: {error}",
                         curve.id.as_str()
@@ -256,7 +230,6 @@ impl<'a> WritableObjectCurve<'a> {
         Ok(Self { geometry })
     }
 
-    /// Encodes the admitted curve as a native class payload.
     pub(super) fn payload(&self) -> Result<([u8; 16], Vec<u8>), CodecError> {
         Ok(match &self.geometry {
             ObjectCurveGeometry::Line { from, to, domain } => (
@@ -285,39 +258,6 @@ impl<'a> WritableObjectCurve<'a> {
     }
 }
 
-/// The degree-1 NURBS curve through the samples of `polyline`, at their
-/// stated parameters or, where it states none, at their indexes.
-fn polyline_nurbs(
-    polyline: &cadmpeg_ir::geometry::sampled::PolylineCurve,
-) -> Result<NurbsCurve, String> {
-    let points = polyline
-        .points()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect::<Vec<_>>();
-    if points.len() < 2 {
-        return Err("it holds one sample".into());
-    }
-    let parameters = match polyline.parameters() {
-        Some(parameters) => parameters.map(FiniteReal::get).collect::<Vec<_>>(),
-        None => (0..points.len())
-            .map(|index| {
-                cadmpeg_core::convert::f64_from_index(index)
-                    .ok_or_else(|| "a sample index exceeds the f64 range".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    };
-    let (Some(first), Some(last)) = (parameters.first(), parameters.last()) else {
-        return Err("it holds no sample".into());
-    };
-    let knots = std::iter::once(*first)
-        .chain(parameters.iter().copied())
-        .chain(std::iter::once(*last))
-        .collect::<Vec<_>>();
-    let poles = cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(points, None)
-        .map_err(|error| error.to_string())?;
-    NurbsCurve::new(1, knots, poles, false).map_err(|error| error.to_string())
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum WritableFaceSurface<'a> {
     Plane {
@@ -327,8 +267,6 @@ pub(super) enum WritableFaceSurface<'a> {
     },
     Nurbs {
         surface: &'a NurbsSurface,
-        /// Pole count at the archive's own lane width, proven by
-        /// `check_nurbs_surface` when the surface was admitted.
         pole_count: i32,
     },
 }
@@ -402,7 +340,6 @@ fn positions<'a>(
     Ok(positions)
 }
 
-/// The position of the first record with each identifier.
 fn first_positions<'a>(ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
     let mut positions = BTreeMap::new();
     for (position, id) in ids.enumerate() {
@@ -419,9 +356,6 @@ fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecEr
 }
 
 impl<'a> WritableModel<'a> {
-    /// The writable Brep of `ir`, with the trims of the faces of `measured`
-    /// that a check finds off their edges measured against their trim
-    /// tolerance.
     pub(super) fn try_new(
         ctx: &DecodeContext<'_>,
         ir: &'a CadIr,
@@ -1105,30 +1039,6 @@ impl<'a> WritableModel<'a> {
                 return Err(CodecError::NotImplemented(format!(
                     "singular edge {id} has {uses} uses, and a 3DM singular trim is one use"
                 )));
-            }
-        }
-        if layout == Layout::MultiFace {
-            let mut neighbors = vec![Vec::new(); result.faces.len()];
-            let face = |index: usize| result.loops[result.coedges[index].owner_loop].face;
-            for edge in &result.edges {
-                if let &[a, b] = edge.uses.as_slice() {
-                    neighbors[face(a)].push(face(b));
-                    neighbors[face(b)].push(face(a));
-                }
-            }
-            let mut reached = BTreeSet::from([0_usize]);
-            let mut pending = vec![0_usize];
-            while let Some(current) = pending.pop() {
-                for &next in &neighbors[current] {
-                    if reached.insert(next) {
-                        pending.push(next);
-                    }
-                }
-            }
-            if reached.len() != result.faces.len() {
-                return Err(CodecError::NotImplemented(
-                    "multi-face planar sheet must be edge-connected in one shell".into(),
-                ));
             }
         }
         let mut plane_findings = Vec::new();

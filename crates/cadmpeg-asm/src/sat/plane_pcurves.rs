@@ -10,18 +10,11 @@ use super::{length_cm, Record, Token};
 use crate::brep::geometry::coedge_pcurve_ref;
 use std::collections::{BTreeSet, HashSet};
 
-/// The stream length unit of each record: `(first record, millimetres per
-/// unit)` for every independently headed stream, in record order.
 pub(super) type SegmentScales = [(usize, f64)];
 
-/// Convert the BS2 coordinates of every face-bound pcurve on a plane face
-/// into the binary centimetre convention. A pcurve construction that is also
-/// bound to a face of another surface kind is left unconverted. The error is
-/// the index of a record holding a coordinate that is not representable in
-/// centimetres.
 pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<(), usize> {
     let (on_plane, elsewhere) = face_bound_pcurves(records);
-    let definitions = definitions(records);
+    let definitions: Vec<_> = crate::nurbs::toks::definitions(records).collect();
     let blocks = |pcurves: &BTreeSet<usize>| -> BTreeSet<(usize, usize)> {
         pcurves
             .iter()
@@ -84,9 +77,6 @@ fn record_at(records: &[Record], reference: Option<i64>) -> Option<&Record> {
     records.get(usize::try_from(reference?).ok()?)
 }
 
-/// The pcurves bound by one kind of face, with the loops and coedges already
-/// walked for that kind. A walk that reaches a walked loop or coedge has
-/// already collected the rest of that chain or ring.
 #[derive(Default)]
 struct BoundPcurves {
     loops: HashSet<i64>,
@@ -94,8 +84,6 @@ struct BoundPcurves {
     pcurves: BTreeSet<usize>,
 }
 
-/// Pcurve record indices bound to a coedge of a plane face, and those bound
-/// to a coedge of any other face.
 fn face_bound_pcurves(records: &[Record]) -> (BTreeSet<usize>, BTreeSet<usize>) {
     let mut on_plane = BoundPcurves::default();
     let mut elsewhere = BoundPcurves::default();
@@ -134,8 +122,6 @@ fn face_bound_pcurves(records: &[Record]) -> (BTreeSet<usize>, BTreeSet<usize>) 
     (on_plane.pcurves, elsewhere.pcurves)
 }
 
-/// The record and token index of the BS2 marker of the inline or referenced
-/// `exp_par_cur` construction of pcurve record `index`.
 fn exp_par_cur_block(
     records: &[Record],
     definitions: &[(usize, usize)],
@@ -172,27 +158,6 @@ fn exp_par_cur_block(
     }
 }
 
-/// The record and token index of every subtype definition, in stream order.
-fn definitions(records: &[Record]) -> Vec<(usize, usize)> {
-    records
-        .iter()
-        .enumerate()
-        .flat_map(|(owner, record)| {
-            record
-                .tokens
-                .windows(2)
-                .enumerate()
-                .filter_map(move |(pos, pair)| {
-                    matches!(pair, [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name)] if name != "ref")
-                        .then_some((owner, pos))
-                })
-        })
-        .collect()
-}
-
-/// Convert the pole coordinates of the typed BS2 block at `marker`; weights
-/// stay unscaled. A block the grammar did not type is left unchanged. Absent
-/// when a converted coordinate is not representable.
 fn scale_bs2_block(tokens: &mut [Token], marker: usize, scale: f64) -> Option<()> {
     for index in pole_coordinates(tokens, marker).unwrap_or_default() {
         if let Some(Token::Double(value)) = tokens.get_mut(index) {
@@ -202,9 +167,6 @@ fn scale_bs2_block(tokens: &mut [Token], marker: usize, scale: f64) -> Option<()
     Some(())
 }
 
-/// The token indices of the pole coordinates of the BS2 block at `marker`,
-/// absent unless every field has its typed form: marker, degree, closure
-/// enum, knot count, `(knot, multiplicity)` pairs, and the poles.
 fn pole_coordinates(tokens: &[Token], marker: usize) -> Option<Vec<usize>> {
     let rational = match tokens.get(marker)? {
         Token::Ident(name) if name == "nubs" => false,

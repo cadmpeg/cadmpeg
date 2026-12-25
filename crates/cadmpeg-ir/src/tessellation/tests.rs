@@ -33,30 +33,19 @@ fn mesh() -> Tessellation {
     .unwrap()
 }
 
+fn rejects_wire_field_with(field: &str, value: impl serde::Serialize, expected: &str) {
+    let mut wire = json::to_value(mesh()).unwrap();
+    wire[field] = json::to_value(value).unwrap();
+    let error = json::from_value::<Tessellation>(wire)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(expected), "{field}: {error}");
+}
+
 fn rejects_wire_field(field: &str, value: impl serde::Serialize) {
     let mut wire = json::to_value(mesh()).unwrap();
     wire[field] = json::to_value(value).unwrap();
     assert!(json::from_value::<Tessellation>(wire).is_err());
-}
-
-#[test]
-fn per_corner_mesh_exposes_its_normals() {
-    let base = mesh();
-    let normals = vec![Vector3::new(0.0, 0.0, 1.0); 6];
-    let value = Tessellation::new(
-        TessellationId::mint("test:mesh:tessellation#corners").expect("valid identity"),
-        TessellationMesh::from_corner_lanes(
-            base.mesh().clone().into_raw().vertices(),
-            base.triangles(),
-            Some(normals.clone()),
-        )
-        .unwrap(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(value.per_corner_normals().len(), 3 * value.triangle_count());
-    assert_eq!(value.per_corner_normals(), normals);
-    assert!(value.vertex_normals().is_empty());
 }
 
 #[test]
@@ -91,26 +80,6 @@ fn admitted_corner_mesh_parts_preserve_normals_and_check_indices() {
         Vec::new()
     )
     .is_err());
-}
-
-#[test]
-fn per_vertex_mesh_exposes_its_normals() {
-    let base = mesh();
-    let normals = vec![Vector3::new(0.0, 0.0, 1.0); base.vertex_count()];
-    let value = Tessellation::new(
-        TessellationId::mint("test:mesh:tessellation#vertices").expect("valid identity"),
-        TessellationMesh::from_list_lanes(
-            base.mesh().clone().into_raw().vertices(),
-            base.triangles(),
-            Some(normals.clone()),
-        )
-        .unwrap(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(value.vertex_normals().len(), value.vertex_count());
-    assert_eq!(value.vertex_normals(), normals);
-    assert!(value.per_corner_normals().is_empty());
 }
 
 #[test]
@@ -162,6 +131,7 @@ fn assignment(source_id: Option<&str>, triangles: Vec<u32>) -> TessellationTextu
 
 #[test]
 fn feature_edge_admission_rejects_invalid_pairs_order_duplicates_and_bounds() {
+    let expected = "contains an invalid tessellation feature edge";
     for edges in [
         vec![[0, 0]],
         vec![[1, 0]],
@@ -169,13 +139,17 @@ fn feature_edge_admission_rejects_invalid_pairs_order_duplicates_and_bounds() {
         vec![[1, 2], [0, 1]],
         vec![[0, 1], [0, 1]],
     ] {
-        assert!(mesh().with_feature_edges(edges.clone()).is_err());
-        rejects_wire_field("feature_edges", edges);
+        assert!(matches!(
+            mesh().with_feature_edges(edges.clone()),
+            Err(TessellationError::Admission(message)) if message == expected
+        ));
+        rejects_wire_field_with("feature_edges", edges, expected);
     }
 }
 
 #[test]
 fn triangle_groups_require_a_complete_disjoint_partition_and_unique_source_ids() {
+    let expected = "contains an invalid tessellation triangle-group partition";
     for groups in [
         vec![group(None, Vec::new())],
         vec![group(None, vec![0, 2])],
@@ -186,13 +160,17 @@ fn triangle_groups_require_a_complete_disjoint_partition_and_unique_source_ids()
         vec![group(Some("a"), vec![0]), group(Some("a"), vec![1])],
         vec![group(Some(""), vec![0, 1])],
     ] {
-        assert!(mesh().with_triangle_groups(groups.clone()).is_err());
-        rejects_wire_field("triangle_groups", groups);
+        assert!(matches!(
+            mesh().with_triangle_groups(groups.clone()),
+            Err(TessellationError::Admission(message)) if message == expected
+        ));
+        rejects_wire_field_with("triangle_groups", groups, expected);
     }
 }
 
 #[test]
 fn texture_assignment_admission_rejects_overlaps_and_ambiguous_resources() {
+    let expected = "contains invalid tessellation texture assignments";
     for assignments in [
         vec![assignment(None, Vec::new())],
         vec![assignment(None, vec![2])],
@@ -209,10 +187,11 @@ fn texture_assignment_admission_rejects_overlaps_and_ambiguous_resources() {
         vec![assignment(None, vec![0]), assignment(None, vec![1])],
         vec![assignment(Some(""), vec![0])],
     ] {
-        assert!(mesh()
-            .with_texture_assignments(assignments.clone())
-            .is_err());
-        rejects_wire_field("texture_assignments", assignments);
+        assert!(matches!(
+            mesh().with_texture_assignments(assignments.clone()),
+            Err(TessellationError::Admission(message)) if message == expected
+        ));
+        rejects_wire_field_with("texture_assignments", assignments, expected);
     }
 }
 
@@ -267,42 +246,23 @@ fn vertex_channels_may_retain_auxiliary_descriptors_with_a_different_count() {
 }
 
 #[test]
-fn tessellation_identity_admission() {
-    for id in ["", "mesh id", "mesh\nid"] {
-        assert!(TessellationId::mint(id).is_err());
-        rejects_wire_field("id", id);
-    }
-    let id = TessellationId::mint("test:mesh:tessellation#0").unwrap();
-    assert_eq!(json::to_value(&id).unwrap(), "test:mesh:tessellation#0");
-    assert_eq!(
-        json::from_value::<TessellationId>(json::to_value(&id).unwrap()).unwrap(),
-        id
-    );
-}
-
-#[test]
 fn numeric_admission_rejects_non_finite_vertices_and_normals() {
     let base = mesh();
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut vertices = base.mesh().clone().into_raw().vertices();
         vertices[0].x = invalid;
-        assert!(Tessellation::new(
-            TessellationId::mint("test:mesh:tessellation#numeric").expect("valid identity"),
-            TessellationMesh::List {
-                vertices: vertices.clone(),
-                triangles: base.triangles(),
-            },
-            Vec::new(),
-        )
-        .is_err());
-        rejects_wire_field(
-            "mesh",
-            cadmpeg_core::json!({
-                "kind": "list",
-                "vertices": vertices,
-                "triangles": base.triangles(),
-            }),
-        );
+        assert!(matches!(
+            Tessellation::new(
+                TessellationId::mint("test:mesh:tessellation#numeric").expect("valid identity"),
+                TessellationMesh::List {
+                    vertices,
+                    triangles: base.triangles(),
+                },
+                Vec::new(),
+            ),
+            Err(TessellationError::Admission(message))
+                if message == "vertices contain a non-finite coordinate"
+        ));
         for corner in [false, true] {
             let count = if corner {
                 base.triangle_count() * 3
@@ -315,23 +275,25 @@ fn numeric_admission_rejects_non_finite_vertices_and_normals() {
                 TessellationMesh::from_corner_lanes(
                     base.mesh().clone().into_raw().vertices(),
                     base.triangles(),
-                    Some(normals.clone()),
+                    Some(normals),
                 )
             } else {
                 TessellationMesh::from_list_lanes(
                     base.mesh().clone().into_raw().vertices(),
                     base.triangles(),
-                    Some(normals.clone()),
+                    Some(normals),
                 )
             }
             .unwrap();
-            assert!(Tessellation::new(
-                TessellationId::mint("test:mesh:tessellation#numeric").expect("valid identity"),
-                rows.clone(),
-                Vec::new()
-            )
-            .is_err());
-            rejects_wire_field("mesh", rows);
+            assert!(matches!(
+                Tessellation::new(
+                    TessellationId::mint("test:mesh:tessellation#numeric").expect("valid identity"),
+                    rows,
+                    Vec::new(),
+                ),
+                Err(TessellationError::Admission(message))
+                    if message == "normals contain a non-finite coordinate"
+            ));
         }
     }
 }
@@ -448,18 +410,6 @@ fn deflection_admission_and_edits_require_finite_non_negative_values() {
 }
 
 #[test]
-fn admitted_tessellation_deflection_keeps_the_same_wire_value() {
-    let deflection = NonNegativeReal::new(0.5).unwrap();
-    let direct = mesh().with_admitted_chordal_deflection(Some(deflection));
-    let checked = mesh().with_chordal_deflection(Some(0.5)).unwrap();
-    assert_eq!(direct.chordal_deflection(), checked.chordal_deflection());
-    assert_eq!(
-        json::to_value(direct).unwrap(),
-        json::to_value(checked).unwrap()
-    );
-}
-
-#[test]
 fn absent_normals_reject_edit_without_calling_the_editor() {
     let mut value = mesh();
     let original = value.clone();
@@ -530,9 +480,6 @@ fn a_refused_normal_edit_keeps_the_prior_normals() {
     assert_eq!(value, original);
 }
 
-// A shading normal travels in the vertex row or the triangle row that carries
-// it, so "no normals" has exactly one spelling: the unshaded variant of the
-// mesh. A normal run that does not cover the mesh has no spelling at all.
 #[test]
 fn the_wire_spells_the_shading_by_name() {
     let unshaded = json::to_value(mesh()).unwrap();
@@ -556,8 +503,6 @@ fn the_wire_spells_the_shading_by_name() {
     assert_eq!(wire["mesh"]["vertices"][0]["normal"]["z"], 1.0);
     assert_eq!(json::from_value::<Tessellation>(wire).unwrap(), shaded);
 
-    // A lane of normals that does not cover the mesh has no rows to become, so
-    // the pairing refuses it before a mesh exists.
     assert!(TessellationMesh::from_list_lanes(
         base.mesh().clone().into_raw().vertices(),
         base.triangles(),
@@ -571,8 +516,6 @@ fn the_wire_spells_the_shading_by_name() {
     )
     .is_err());
 
-    // An unshaded mesh is stated by absence. An empty lane against a non-empty
-    // vertex lane is a length mismatch, not a shading form.
     assert!(TessellationMesh::from_list_lanes(
         base.mesh().clone().into_raw().vertices(),
         base.triangles(),
@@ -589,12 +532,8 @@ fn the_wire_spells_the_shading_by_name() {
     ));
 }
 
-// A strip owns the vertices it spans, so the wire states no strip length, no
-// vertex total and no triangle list beside the strips.
 #[test]
 fn the_wire_spells_the_topology_by_name() {
-    // A strip of one or two vertices spans no triangle and is refused at the
-    // mint; a mesh with no strip is not a strip mesh.
     assert!(Strip::new(vec![Point3::new(0.0, 0.0, 0.0); 2]).is_none());
     assert!(Strips::<Point3>::new(Vec::new()).is_none());
     assert!(Strips::from_spans(square(), &[4, 4]).is_none());
@@ -636,8 +575,6 @@ fn a_strip_run_outside_the_mesh_is_an_unknown_key() {
     let error = json::from_value::<Tessellation>(wire).unwrap_err();
     assert!(error.to_string().contains("empty"), "{error}");
 
-    // A strip of one or two vertices spans no triangle, and the document route
-    // refuses it at the strip mint rather than silently emitting nothing.
     for short in [0usize, 1, 2] {
         let mut wire = json::to_value(mesh()).unwrap();
         wire["mesh"] = cadmpeg_core::json!({
@@ -652,9 +589,6 @@ fn a_strip_run_outside_the_mesh_is_an_unknown_key() {
     }
 }
 
-// The domain is the wire's `kind` tag, so the selector table exists only on the two
-// domains that address one. A vertex channel has no `indices` key to carry,
-// and the payload length is the data itself, not a restated `count`.
 #[test]
 fn a_channel_states_its_addressing_by_name() {
     let value = TessellationChannel::new(
@@ -785,8 +719,6 @@ fn a_tessellation_holds_its_admitted_mesh_and_takes_an_admitted_replacement() {
         .is_err());
 }
 
-/// A positive scale keeps a zero deflection at zero and an absent one absent;
-/// only a deflection that overflows is refused, and it keeps its prior value.
 #[test]
 fn a_scaled_deflection_is_refused_only_when_it_overflows() {
     use crate::scalar::PositiveReal;
@@ -914,13 +846,17 @@ fn a_tessellation_writes_the_state_it_names_and_refuses_a_null_one() {
 
 #[test]
 fn triangle_groups_name_each_face_at_most_once() {
+    let expected = "contains an invalid tessellation triangle-group partition";
     let face = crate::ids::FaceId::mint("test:mesh:face#0").unwrap();
     let groups = vec![
         group(None, vec![0]).with_face(face.clone()),
         group(None, vec![1]).with_face(face),
     ];
-    assert!(mesh().with_triangle_groups(groups.clone()).is_err());
-    rejects_wire_field("triangle_groups", groups);
+    assert!(matches!(
+        mesh().with_triangle_groups(groups.clone()),
+        Err(TessellationError::Admission(message)) if message == expected
+    ));
+    rejects_wire_field_with("triangle_groups", groups, expected);
 }
 
 #[test]

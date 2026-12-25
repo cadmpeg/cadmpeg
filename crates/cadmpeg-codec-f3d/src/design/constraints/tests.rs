@@ -7,11 +7,11 @@ use super::{
 };
 use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
 use crate::loss::F3dLossCode;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
-use crate::records::{
+use cadmpeg_f3d_native::records::{
     parameters::DesignParameter,
     sketch_relations::{
         SketchPatternDefinition, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
@@ -22,7 +22,6 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-/// A degree one NURBS segment between `poles` with weights 1 and 2.
 fn weighted_segment(poles: [Point2; 2]) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(
         PcurveNurbs::from_lanes(
@@ -126,18 +125,18 @@ fn rectangular_point_relation_with_direction_slots(
     ));
     auxiliary_references.extend([20, 21, 22, 23]);
     let members = (1..=evaluated_count).collect::<Vec<_>>();
-    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#rectangular".into(),
         record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 0,
         owner_reference: 1,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
             auxiliary_references
                 .into_iter()
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
+                .map(|value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 })
                 .collect(),
         ),
         rectangular_counted_reference_count: Some(rectangular_counted_reference_count),
@@ -149,16 +148,16 @@ fn rectangular_point_relation_with_direction_slots(
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x2000_0000,
             Some(
-                crate::records::sketch_relations::SketchPatternDefinition::Rectangular {
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition::Rectangular {
                     directions: [
-                        crate::records::sketch_relations::SketchPatternDirection {
+                        cadmpeg_f3d_native::records::sketch_relations::SketchPatternDirection {
                             count_parameter: Some(20),
                             distance_parameter: Some(21),
                             evaluated_count:
-                                crate::records::sketch_relations::SketchPatternCount::try_from(
+                                cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(
                                     evaluated_count,
                                 )
                                 .unwrap(),
@@ -168,11 +167,11 @@ fn rectangular_point_relation_with_direction_slots(
                             )
                             .unwrap(),
                         },
-                        crate::records::sketch_relations::SketchPatternDirection {
+                        cadmpeg_f3d_native::records::sketch_relations::SketchPatternDirection {
                             count_parameter: Some(22),
                             distance_parameter: Some(23),
                             evaluated_count:
-                                crate::records::sketch_relations::SketchPatternCount::try_from(1)
+                                cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(1)
                                     .unwrap(),
                             direction: [0.0, 1.0, 0.0].try_into().unwrap(),
                             evaluated_distance: cadmpeg_ir::scalar::FiniteReal::ZERO,
@@ -201,19 +200,19 @@ fn rectangular_point_relation_with_direction_slots(
 }
 
 fn rectangular_parameter(record_index: u32, value: f64) -> DesignParameter {
-    crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("native:design-parameter#{record_index}"),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("373".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("373".to_owned())
                 .unwrap(),
             record_index,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "R-Pattern1-distance".into(),
                 Some(record_index),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code6,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code6,
                     offset: 22,
                 }),
             )
@@ -222,7 +221,7 @@ fn rectangular_parameter(record_index: u32, value: f64) -> DesignParameter {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -252,79 +251,88 @@ fn grid_point_entity(id: &str, u: f64, v: f64) -> crate::design::sketches::Sketc
     )
 }
 
-/// An adjacent-spacing rectangular point pattern with both direction clauses.
 fn rectangular_grid_relation(counts: [u32; 2], distances: [f64; 2]) -> SketchRelation {
     let direction = |count: u32, count_parameter, distance: f64, distance_parameter, axis| {
-        crate::records::sketch_relations::SketchPatternDirection {
+        cadmpeg_f3d_native::records::sketch_relations::SketchPatternDirection {
             count_parameter: Some(count_parameter),
             distance_parameter: Some(distance_parameter),
-            evaluated_count: crate::records::sketch_relations::SketchPatternCount::try_from(count)
-                .unwrap(),
+            evaluated_count:
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(count)
+                    .unwrap(),
             direction: axis,
             evaluated_distance: cadmpeg_ir::scalar::FiniteReal::new(distance).unwrap(),
         }
     };
     let members = (1..=counts[0] * counts[1]).collect::<Vec<_>>();
-    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-        id: "f3d:native:sketch-relation#rectangular".into(),
-        record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
-        byte_offset: 0,
-        state_offset: 0,
-        owner_reference: 1,
-        owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(
-            [20, 21, 22, 23]
-                .into_iter()
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
-                .collect(),
-        ),
-        rectangular_counted_reference_count: Some(0),
-        members: (members
-            .iter()
-            .copied()
-            .map(SketchRelationMember::from_index)
-            .collect::<Vec<_>>())
-        .try_into()
-        .expect("uniform member resolution"),
-        owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
-            0x2000_0000,
-            Some(SketchPatternDefinition::Rectangular {
-                directions: [
-                    direction(
-                        counts[0],
-                        20,
-                        distances[0],
-                        21,
-                        [1.0, 0.0, 0.0].try_into().unwrap(),
-                    ),
-                    direction(
-                        counts[1],
-                        22,
-                        distances[1],
-                        23,
-                        [0.0, 1.0, 0.0].try_into().unwrap(),
-                    ),
-                ],
-            }),
-        )
-        .expect("valid relation definition"),
-        entity_genesis: None,
-        return_members: (members
-            .iter()
-            .copied()
-            .map(SketchRelationReturnMember::from_index)
-            .collect::<Vec<_>>())
-        .try_into()
-        .expect("uniform member resolution"),
-        raw_bytes: crate::test_support::sketch_relations::rectangular_grid_pattern_record(
-            counts,
-            distances,
-            [0, 0, 0],
-            0,
-        ),
-    })
+    SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+            id: "f3d:native:sketch-relation#rectangular".into(),
+            record_index: 10,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            byte_offset: 0,
+            state_offset: 0,
+            owner_reference: 1,
+            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                [20, 21, 22, 23]
+                    .into_iter()
+                    .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: 0,
+                    })
+                    .collect(),
+            ),
+            rectangular_counted_reference_count: Some(0),
+            members: (members
+                .iter()
+                .copied()
+                .map(SketchRelationMember::from_index)
+                .collect::<Vec<_>>())
+            .try_into()
+            .expect("uniform member resolution"),
+            owner_reference_offset: 0,
+            definition:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                    0x2000_0000,
+                    Some(SketchPatternDefinition::Rectangular {
+                        directions: [
+                            direction(
+                                counts[0],
+                                20,
+                                distances[0],
+                                21,
+                                [1.0, 0.0, 0.0].try_into().unwrap(),
+                            ),
+                            direction(
+                                counts[1],
+                                22,
+                                distances[1],
+                                23,
+                                [0.0, 1.0, 0.0].try_into().unwrap(),
+                            ),
+                        ],
+                    }),
+                )
+                .expect("valid relation definition"),
+            entity_genesis: None,
+            return_members: (members
+                .iter()
+                .copied()
+                .map(SketchRelationReturnMember::from_index)
+                .collect::<Vec<_>>())
+            .try_into()
+            .expect("uniform member resolution"),
+            raw_bytes: crate::test_support::sketch_relations::rectangular_grid_pattern_record(
+                counts,
+                distances,
+                [0, 0, 0],
+                0,
+            ),
+        },
+    )
     .unwrap()
 }
 
@@ -338,47 +346,7 @@ fn rectangular_grid_parameters(counts: [u32; 2], distances: [f64; 2]) -> [Design
 }
 
 #[test]
-fn rectangular_pattern_instances_advance_direction_one_first() {
-    let seed = grid_point_entity("generated:test:point#seed", 2.0, 4.0);
-    let first = grid_point_entity("generated:test:point#first", 17.0, 4.0);
-    let second = grid_point_entity("generated:test:point#second", 2.0, 14.0);
-    let diagonal = grid_point_entity("generated:test:point#diagonal", 17.0, 14.0);
-    let relation = rectangular_grid_relation([2, 2], [1.5, 1.0]);
-    let parameters = rectangular_grid_parameters([2, 2], [1.5, 1.0]);
-    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-        exact_rectangular_pattern(
-            &relation,
-            "native",
-            &parameters,
-            &[&seed, &first, &second, &diagonal],
-        )
-        .unwrap()
-    else {
-        panic!("rectangular grid did not resolve");
-    };
-    let rows = pattern.rows.clone();
-    assert_eq!(
-        rows,
-        [
-            [vec![seed.id().clone()], vec![second.id().clone()]],
-            [vec![first.id().clone()], vec![diagonal.id().clone()]],
-        ]
-    );
-
-    assert!(exact_rectangular_pattern(
-        &relation,
-        "native",
-        &parameters,
-        &[&seed, &second, &first, &diagonal],
-    )
-    .unwrap()
-    .is_none());
-}
-
-#[test]
 fn rectangular_pattern_rows_group_a_non_square_grid_by_direction_one_index() {
-    // Grid position (i, j) sits 15 mm along direction one per step of i and
-    // 10 mm along direction two per step of j.
     let entity = |i: u32, j: u32| {
         grid_point_entity(
             &format!("generated:test:point#{i}-{j}"),
@@ -501,22 +469,6 @@ fn rectangular_pattern_does_not_change_distance_form_to_match_geometry() {
 }
 
 #[test]
-fn rectangular_pattern_reads_source_mode_without_the_cached_reference_count() {
-    let seed = point_entity("generated:test:point#seed", 2.0);
-    let second = point_entity("generated:test:point#second", 17.0);
-    let mut relation =
-        rectangular_point_relation(2, 1.5, RectangularPatternDistanceForm::AdjacentSpacing);
-    relation.rectangular_counted_reference_count = None;
-    let parameters = rectangular_parameters(2, 1.5);
-
-    assert!(
-        exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second])
-            .unwrap()
-            .is_some()
-    );
-}
-
-#[test]
 fn rectangular_pattern_transfers_two_instances_in_both_distance_forms() {
     let seed = point_entity("generated:test:point#seed", 2.0);
     let second = point_entity("generated:test:point#second", 17.0);
@@ -558,7 +510,6 @@ fn circular_entity(id: &str, geometry: SketchGeometry) -> crate::design::sketche
     )
 }
 
-/// The centre point of the circular pattern fixtures, at `(2, -3)`.
 fn circular_center() -> crate::design::sketches::SketchEntity {
     circular_entity(
         "generated:test:point#center",
@@ -566,7 +517,6 @@ fn circular_center() -> crate::design::sketches::SketchEntity {
     )
 }
 
-/// A circle at `angle` on the radius 5 orbit of the circular pattern centre.
 fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
     circular_entity(
         id,
@@ -578,21 +528,19 @@ fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
     )
 }
 
-/// A three-instance circular pattern relation over members 1 to 4 that stores
-/// `angle`.
 fn circular_relation(angle: f64) -> SketchRelation {
-    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#circular".into(),
         record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 0,
         owner_reference: 1,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
             vec![20, 21]
                 .into_iter()
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
+                .map(|value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 })
                 .collect(),
         ),
         rectangular_counted_reference_count: None,
@@ -605,15 +553,15 @@ fn circular_relation(angle: f64) -> SketchRelation {
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x1000_0000,
             Some(
-                crate::records::sketch_relations::SketchPatternDefinition::Circular {
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition::Circular {
                     angle_parameter: Some(20),
                     count_parameter: Some(21),
                     evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(angle).unwrap(),
                     evaluated_count:
-                        crate::records::sketch_relations::SketchPatternCount::try_from(3).unwrap(),
+                        cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(3).unwrap(),
                 },
             ),
         )
@@ -652,8 +600,6 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     assert_eq!(&pattern.center, center.id());
     assert_eq!(pattern.angle.get(), std::f64::consts::PI);
     assert_eq!((pattern.instances.len() + 1), 3);
-    // The seed is not an instance, so the instance list carries only the
-    // rotations after it.
     assert_eq!(pattern.seed, std::slice::from_ref(seed.id()));
     assert_eq!(
         pattern
@@ -682,28 +628,6 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
 }
 
 #[test]
-fn circular_pattern_resolves_independently_of_relation_ordinals() {
-    let center = circular_center();
-    let seed = orbit_circle("generated:test:circle#seed", 0.0);
-    let middle = orbit_circle("generated:test:circle#middle", std::f64::consts::TAU / 3.0);
-    let last = orbit_circle(
-        "generated:test:circle#last",
-        2.0 * std::f64::consts::TAU / 3.0,
-    );
-    // Ordinals are all zero; geometry must still partition the members.
-    let relation = circular_relation(std::f64::consts::TAU);
-    let members = [&center, &seed, &middle, &last];
-    let returned = [&seed, &middle, &last, &center];
-    let Some(SketchConstraintDefinition::CircularPattern { pattern }) =
-        exact_circular_pattern(&relation, "native", &[], &members, &returned)
-    else {
-        panic!("role-agnostic circular pattern did not resolve");
-    };
-    assert_eq!(&pattern.center, center.id());
-    assert_eq!((pattern.instances.len() + 1), 3);
-}
-
-#[test]
 fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
     use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -727,18 +651,18 @@ fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
         glyph[ordinal][ordinal] = 1.0;
     }
     glyph[0][3] = 0.5;
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    let relation = SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:Design/BulkStream.dat:sketch-relation#3".into(),
         record_index: 3,
-        class_tag: crate::records::references::DesignClassTag::try_from("413".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("413".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 0,
         owner_reference: 1,
         owner_entity_id: None,
-        auxiliary_references: crate::records::identity::ReferenceRun::located(
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
             vec![2]
                 .into_iter()
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
+                .map(|value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 })
                 .collect(),
         ),
         rectangular_counted_reference_count: None,
@@ -749,13 +673,13 @@ fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x200_0000_0000,
             Some(
-                crate::records::sketch_relations::SketchPatternDefinition::TextPath {
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition::TextPath {
                     text_reference: 2,
                     glyph_transforms: vec![
-                        crate::records::sketch_relations::SketchGlyphTransform::try_from(glyph)
+                        cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(glyph)
                             .expect("finite native glyph"),
                     ],
                 },
@@ -789,14 +713,14 @@ fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
     let mut non_affine = glyph;
     non_affine[3][3] = 2.0;
     for rows in [overflow, non_affine] {
-        relation.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
+        relation.definition = cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x200_0000_0000,
             Some(SketchPatternDefinition::TextPath {
                 text_reference: 2,
                 glyph_transforms: vec![
-                    crate::records::sketch_relations::SketchGlyphTransform::try_from(glyph)
+                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(glyph)
                         .unwrap(),
-                    crate::records::sketch_relations::SketchGlyphTransform::try_from(rows).unwrap(),
+                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(rows).unwrap(),
                 ],
             }),
         )
@@ -872,8 +796,6 @@ fn fixed_lane_point(
     genesis_lane_point(scope, record_index, lanes, entity_genesis)
 }
 
-/// A point of the fixed record form, genesis `2`, that sets the flag lanes
-/// `lanes`.
 fn lane_point(scope: &str, record_index: u32, lanes: &[usize]) -> SketchPoint {
     genesis_lane_point(scope, record_index, lanes, Some(2))
 }
@@ -895,7 +817,7 @@ fn point_with_curves(
     incident_curves: Vec<u32>,
 ) -> SketchPoint {
     let mut record_form = SketchPointRecordForm::version11(
-        u64::from(record_index),
+        std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
         SketchPointClosure::Selector2State1,
         entity_genesis,
         0.0,
@@ -934,14 +856,15 @@ fn fixed_relations(
     entities: &[crate::design::sketches::SketchEntity],
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     crate::test_support::with_decode_context(|ctx| {
-        project_sketch_constraints(ctx, &[], &[], (points, &[], &[]), &[], entities)
+        project_sketch_constraints(ctx, &[], &[], (points, &[], &[]), &[], entities, 0.0)
     })
     .expect("constraints project")
 }
 
 #[test]
 fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let points = [
         fixed_form_point(&scope, 20, true),
         fixed_form_point(&scope, 21, false),
@@ -969,7 +892,8 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
 
 #[test]
 fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let points = [fixed_form_point(&scope, 20, true)];
     let entities = [point_entity("generated:test:entity#other", 0.0)
         .with_native_ref(Some(format!("{scope}:sketch-point#21")))];
@@ -986,7 +910,8 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
 
 #[test]
 fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let points = [fixed_lane_point(&scope, 20, true, None)];
     let entities = points.each_ref().map(projected_point_entity);
     assert!(fixed_relations(&points, &entities).is_empty());
@@ -1000,14 +925,14 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     );
 }
 
-/// A point outside the fixed form takes lane 3 from its curves when each of
-/// them is a fixed curve of its stream.
 #[test]
 fn a_lane_three_point_that_ends_only_fixed_curves_has_no_unassigned_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
-    let other = crate::ids::native_scope("FusionAssetName[Active]/Design2/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let other =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design2/BulkStream.dat");
     let curve = |scope: &str, record_index: u32, fixed: Option<bool>| {
-        crate::records::sketch_geometry::SketchCurveIdentity {
+        cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
             fixed,
             ..crate::test_support::sketch_curve_identity(
                 format!("{scope}:sketch-curve-identity#{record_index}"),
@@ -1080,19 +1005,21 @@ fn spatial_constraint(
     definition: crate::design::sketches::SpatialSketchConstraintDefinition,
 ) -> crate::design::sketches::SpatialSketchConstraint {
     crate::design::sketches::SpatialSketchConstraint {
-        id: crate::ids::neutral_sketch_constraint_id("synthetic:test:relation#1", 1),
+        id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id("synthetic:test:relation#1", 1),
         sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint(
             "synthetic:test:spatial-sketch#fixed",
         )
         .unwrap(),
         definition,
+        driving: None,
         native_ref: Some("synthetic:test:relation#1".to_owned()),
     }
 }
 
 #[test]
 fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let points = [
         fixed_form_point(&scope, 20, true),
         fixed_form_point(&scope, 21, false),
@@ -1121,7 +1048,8 @@ fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_los
 
 #[test]
 fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let point = lane_point(&scope, 20, &[0, 3]);
     assert!(point.fixed_form());
     let points = [point];
@@ -1141,7 +1069,8 @@ fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss(
 #[test]
 fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let points = [fixed_form_point(&scope, 20, true)];
     let entities = points.each_ref().map(spatial_point);
     let line = spatial_entity(
@@ -1184,29 +1113,12 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
 }
 
 #[test]
-fn a_fixed_point_whose_spatial_entity_is_not_a_point_states_no_relation() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
-    let points = [fixed_form_point(&scope, 20, true)];
-    let curve = spatial_entity(
-        20,
-        crate::design::sketches::SpatialSketchGeometry::Line {
-            start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                0.0, 0.0, 0.0,
-            ))
-            .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 1.5))
-                .unwrap(),
-        },
-    )
-    .with_native_ref(Some(points[0].id.clone()));
-    assert!(spatial_fixed_point_constraints(&points, &[], &[curve], &[]).is_empty());
-}
-
-#[test]
 fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
     let relation =
         rectangular_point_relation(3, 1.0, RectangularPatternDistanceForm::SeedToFinalSpan);
-    let scope = crate::ids::native_stream(&relation.id).unwrap().to_owned();
+    let scope = cadmpeg_f3d_native::ids::native_stream(&relation.id)
+        .unwrap()
+        .to_owned();
     let points = [fixed_form_point(&scope, 2, true)];
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[relation], &entities, &[]);

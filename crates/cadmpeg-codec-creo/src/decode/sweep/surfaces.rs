@@ -31,7 +31,7 @@ use crate::decode::analytic::pcurves::{
 use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
 use crate::lane_refusal::JoinedLaneRecords;
@@ -39,6 +39,7 @@ use crate::loss::CreoLossCode;
 use crate::scalar;
 use crate::vecmath::{dot, normalize, normalize_with_length, points_agree_within};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::{conic_angle, sampled_arc_runs_forward};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -390,7 +391,6 @@ pub(in super::super) struct RevolvedSectionCircle {
 }
 
 impl RevolvedSectionCircle {
-    /// Whether the circle leaves its section point to the side of `direction`.
     pub(super) fn leaves_along(&self, direction: Vector3) -> bool {
         self.axis.cross(self.ref_direction).dot(direction) > 0.0
     }
@@ -520,29 +520,17 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
                 continue;
             }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "protextrude_section_carrier",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry,
+                SurfaceRecord {
+                    section: "FeatDefs",
+                    offset: segment.offset,
+                    tag: "protextrude_section_carrier",
+                    object: format_args!("VisibGeom:{surface_id}"),
                 },
             )?;
             transferred += 1;
@@ -582,29 +570,17 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
                 continue;
             }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(offset),
-                "protextrude_saved_section_carrier",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry,
+                SurfaceRecord {
+                    section: "FeatDefs",
+                    offset,
+                    tag: "protextrude_saved_section_carrier",
+                    object: format_args!("VisibGeom:{native_surface_id}"),
                 },
             )?;
             transferred += 1;
@@ -1146,21 +1122,9 @@ fn paired_points(
         return Ok(None);
     };
     let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
-    let mut points = ctx.alloc_filled(
-        record.samples.len(),
-        [0.; 3],
-        "map Creo sweep chart samples",
-    )?;
-    for (sample, point) in record.samples.iter().zip(&mut points) {
-        let Some([first, second]) = stored_samples::paired_points(ctx, charts, *sample)? else {
-            return Ok(None);
-        };
-        if !points_agree_within(first, second, EPS_STORED_SAMPLE) {
-            return Ok(None);
-        }
-        *point = first;
-    }
-    Ok(Some(points))
+    stored_samples::record_points(ctx, record, charts, |_, [first, second]| {
+        points_agree_within(first, second, EPS_STORED_SAMPLE).then_some(first)
+    })
 }
 
 fn admit_angular_chart_pair(
@@ -1314,65 +1278,41 @@ pub(in crate::decode) fn orient_sampled_circle(
     {
         return None;
     }
-    let center: [f64; 3] = circle.center().get().into();
-    let reference = normalize(std::array::from_fn(|i| endpoints[0][i] - center[i]))?;
-    let original_axis = *circle.frame().axis().as_raw();
-    let original_axis = [original_axis.x, original_axis.y, original_axis.z];
-    let closed = points_agree(endpoints[0], endpoints[1]);
-    let mut selected = None;
-    for sign in [1., -1.] {
-        let axis = original_axis.map(|v| v * sign);
-        let transverse = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
-        let angle = |point: [f64; 3]| {
-            let relative = std::array::from_fn(|i| point[i] - center[i]);
-            dot(relative, transverse)
-                .atan2(dot(relative, reference))
-                .rem_euclid(std::f64::consts::TAU)
-        };
-        let span = if closed {
-            std::f64::consts::TAU
+    let center = circle.center().get();
+    let reference = Vector3::from(normalize(
+        Point3::from(endpoints[0]).vector_from(center).into(),
+    )?);
+    let from_start = |axis: Vector3| {
+        CircleCurve::try_new(center, axis, reference, circle.radius().get())
+            .ok()
+            .map(SolvedCurveGeometry::Circle)
+    };
+    let axis = *circle.frame().axis().as_raw();
+    let along = from_start(axis)?;
+    let end = |circle: &SolvedCurveGeometry| {
+        if points_agree(endpoints[0], endpoints[1]) {
+            Some(std::f64::consts::TAU)
         } else {
-            angle(endpoints[1])
-        };
-        if span <= EPS_SAMPLE_ANGLE {
-            continue;
+            conic_angle(circle, endpoints[1].into())
+                .map(|angle| angle.rem_euclid(std::f64::consts::TAU))
         }
-        let mut previous = 0.;
-        let mut valid = true;
-        for step in 1..samples.len() - 1 {
-            let index = if forward {
-                step
-            } else {
-                samples.len() - 1 - step
-            };
-            let current = angle(samples[index]);
-            if current <= previous + EPS_SAMPLE_ANGLE || current >= span - EPS_SAMPLE_ANGLE {
-                valid = false;
-                break;
-            }
-            previous = current;
-        }
-        if !valid {
-            continue;
-        }
-        if selected.is_some() {
-            return None;
-        }
-        let oriented = CircleCurve::try_new(
-            Point3::from(center),
-            Vector3::from(axis),
-            Vector3::from(reference),
-            circle.radius().get(),
-        )
-        .ok()?;
-        selected = Some((
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(oriented)),
-            [0., span],
-        ));
+    };
+    let mut angles = samples[1..samples.len() - 1]
+        .iter()
+        .map(|&sample| conic_angle(&along, sample.into()))
+        .collect::<Option<Vec<_>>>()?;
+    if !forward {
+        angles.reverse();
     }
-    selected
+    let ends = [0.0, end(&along)? % std::f64::consts::TAU];
+    let turned =
+        if sampled_arc_runs_forward(ends, &angles, std::f64::consts::TAU, EPS_SAMPLE_ANGLE)? {
+            along
+        } else {
+            from_start(axis.scale(-1.0))?
+        };
+    let span = end(&turned)?;
+    (span > EPS_SAMPLE_ANGLE).then_some((CurveGeometry::Solved(turned), [0., span]))
 }
 
 fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
@@ -1382,16 +1322,15 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
     let radius = circle.radius().get();
     let vector = |v: &Vector3| [v.x, v.y, v.z];
     let length = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+    let cross_len = |a: [f64; 3], b: [f64; 3]| {
+        length(<[f64; 3]>::from(Vector3::from(a).cross(Vector3::from(b))))
+    };
     let relative = |origin: Point3| {
         let origin: [f64; 3] = origin.into();
         let offset: [f64; 3] = std::array::from_fn(|i| center[i] - origin[i]);
         offset.into_iter().all(f64::is_finite).then_some(offset)
     };
-    let parallel = |other: [f64; 3]| {
-        length(<[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(other)),
-        )) <= EPS_SAMPLE_ANGLE
-    };
+    let parallel = |other: [f64; 3]| cross_len(axis, other) <= EPS_SAMPLE_ANGLE;
     let tolerance = |offset: [f64; 3], scale: f64| {
         EPS_SAMPLE_POINT
             * offset
@@ -1414,11 +1353,24 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             };
             let tolerance = tolerance(offset, cylinder.radius().get());
             parallel(other_axis)
-                && length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(offset)
-                        .cross(cadmpeg_ir::math::Vector3::from(other_axis)),
-                )) <= tolerance
+                && cross_len(offset, other_axis) <= tolerance
                 && (radius - cylinder.radius().get()).abs() <= tolerance
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            if (cone.ratio().get() - 1.0).abs() > EPS_SAMPLE_POINT {
+                return false;
+            }
+            let other_axis = vector(cone.frame().axis().as_raw());
+            let Some(offset) = relative(cone.origin().get()) else {
+                return false;
+            };
+            let axial = dot(offset, other_axis);
+            let expected_radius = cone.radius().get() + axial * cone.half_angle().get().tan();
+            let tolerance = tolerance(offset, expected_radius.abs());
+            expected_radius > 0.0
+                && parallel(other_axis)
+                && cross_len(offset, other_axis) <= tolerance
+                && (radius - expected_radius).abs() <= tolerance
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
             let other_axis = vector(torus.frame().axis().as_raw());
@@ -1430,10 +1382,7 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             let tolerance = tolerance(offset, major.max(minor));
             let height = dot(offset, other_axis);
             if parallel(other_axis) {
-                length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(offset)
-                        .cross(cadmpeg_ir::math::Vector3::from(other_axis)),
-                )) <= tolerance
+                cross_len(offset, other_axis) <= tolerance
                     && ((radius - major).hypot(height) - minor).abs() <= tolerance
             } else {
                 dot(axis, other_axis).abs() <= EPS_SAMPLE_ANGLE
@@ -1456,7 +1405,9 @@ fn chart_circle(
         || !matches!(
             surface,
             SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Torus(_)
+                SolvedSurfaceGeometry::Cylinder(_)
+                    | SolvedSurfaceGeometry::Cone(_)
+                    | SolvedSurfaceGeometry::Torus(_)
             )
         )
     {
@@ -1630,7 +1581,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
 
 pub(in crate::decode) enum SampledCircleRange {
     Unrelated,
-    Refused(cadmpeg_ir::report::loss::LossNote),
+    Refused(Box<cadmpeg_ir::report::loss::LossNote>),
     Admitted([f64; 2]),
 }
 
@@ -1679,12 +1630,10 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
         source_carriers,
     )? {
         Some(range) => Ok(SampledCircleRange::Admitted(range)),
-        None => Ok(SampledCircleRange::Refused(
-            CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
+        None => Ok(SampledCircleRange::Refused(Box::new(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
                 "Curve {} at byte {} has no unique ordered circular sweep interval; its interval remains native",
                 record.curve_id, record.offset
-            )),
-        )),
+            ))))),
     }
 }
 
@@ -1736,48 +1685,48 @@ pub(in crate::decode) fn sampled_hole_circle_range(
                 .unique(id)
                 .map(|surface| source_carriers.surface_geometry(surface))
         });
-        let cylinder = match kinds {
+        let (revolved_face, is_cone) = match kinds {
             [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))] => {
-                record.faces[0]
+                (record.faces[0], false)
             }
             [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)))] => {
-                record.faces[1]
+                (record.faces[1], false)
+            }
+            [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))] => {
+                (record.faces[0], true)
+            }
+            [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)))] => {
+                (record.faces[1], true)
             }
             _ => return Ok(None),
         };
-        let Some(cylinder_surface) = index.unique(cylinder) else {
+        let Some(revolved_surface) = index.unique(revolved_face) else {
             return Ok(None);
         };
-        let bounded_owner = if cylinder_surface
-            .id
-            .as_str()
-            .starts_with("creo:visibgeom:surface#")
-        {
-            let mut owners = scan
-                .surfaces
-                .rows
-                .iter()
-                .filter(|surface| surface.id == cylinder);
-            let parameter =
-                crate::surface::unique_surface_parameter(&scan.surfaces.parameters, cylinder);
-            matches!((owners.next(), owners.next()), (Some(owner), None)
-                if owner.feature_id == row.feature_id && owner.kind == crate::surface::SurfaceKind::Cylinder)
-                && parameter
+        let sid = revolved_surface.id.as_str();
+        let bounded_owner = if sid.starts_with("creo:visibgeom:surface#") {
+            let mut owners = scan.surfaces.rows.iter().filter(|s| s.id == revolved_face);
+            let expected = if is_cone {
+                crate::surface::SurfaceKind::Cone
+            } else {
+                crate::surface::SurfaceKind::Cylinder
+            };
+            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.kind == expected)
+                && (is_cone
+                    || crate::surface::unique_surface_parameter(
+                        &scan.surfaces.parameters,
+                        revolved_face,
+                    )
                     .and_then(crate::surface::SurfaceParameterRecord::positional_cylinder_frame)
                     .and_then(|frame| frame.length())
-                    .is_some()
-        } else if cylinder_surface
-            .id
-            .as_str()
-            .starts_with("creo:actdatums:surface#")
-        {
+                    .is_some())
+        } else if !is_cone && sid.starts_with("creo:actdatums:surface#") {
             let mut owners = scan
                 .planes
                 .datum_cylinders
                 .iter()
-                .filter(|surface| surface.id == cylinder);
-            matches!((owners.next(), owners.next()), (Some(owner), None)
-                if owner.feature_id == row.feature_id && owner.frame.length().is_some())
+                .filter(|s| s.id == revolved_face);
+            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.frame.length().is_some())
         } else {
             false
         };
@@ -1798,9 +1747,9 @@ pub(in crate::decode) fn sampled_hole_circle_range(
             *geometry = oriented;
             Ok(SampledCircleRange::Admitted(range))
         }
-        None => Ok(SampledCircleRange::Refused(CreoLossCode::HoleCircleIntervalUnresolved.note(
+        None => Ok(SampledCircleRange::Refused(Box::new(CreoLossCode::HoleCircleIntervalUnresolved.note(
             format!("Hole curve {} at byte {} retains an unresolved owned plane/cylinder sample pair or ordered circle interval", record.curve_id, record.offset)
-        ))),
+        )))),
     }
 }
 
@@ -1872,7 +1821,6 @@ fn sampled_sweep_circle_range_impl(
 
 const EPS_HOLE_GENERATOR_RADIUS: f64 = 1.0e-9;
 
-/// The generator line of the hole curve `curve_id`, whose record is at `offset`.
 fn hole_generator(
     (curve_id, offset): (u32, usize),
     patches: &[CylinderPatch; 2],
@@ -1899,7 +1847,7 @@ fn hole_generator_patch(
             .then_some(())?;
         let parameter = crate::surface::unique_surface_parameter(&scan.surfaces.parameters, face)?;
         let frame = parameter.positional_cylinder_frame()?;
-        let cache = scalar::ScalarCache::from_section_checked(&parameter.body);
+        let cache = scalar::ScalarCache::from_section(&parameter.body);
         let bounds = crate::surface::cylinder_frame_readers::bounded_rotation_parameter_bounds(
             &parameter.body,
             frame,

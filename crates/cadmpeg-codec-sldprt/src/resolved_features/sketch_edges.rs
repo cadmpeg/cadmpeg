@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -18,22 +19,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
-/// Largest distance at which a projected NURBS endpoint snaps to its edge vertex.
 const EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM: f64 = 1.0e-2;
-/// Smallest distance within which an edge vertex inverts onto its NURBS carrier.
 const EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM: f64 = 1.0e-2;
 const EPS_SKETCH_EDGES_CIRCLE_CONTAINS_POINT_E9: f64 = 1.0e-9;
 const EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9: f64 = 1.0e-9;
 
-/// The projection tolerance of one edge projected onto a sketch plane.
-///
-/// The projection resolves to [`EPS_SKETCH_EDGES_PROJECT_EDGE_E9`]. An edge
-/// that states a finer tolerance, or no tolerance, projects at that bound.
 #[derive(Debug, Clone, Copy)]
 struct EdgeProjectionTolerance(f64);
 
 impl EdgeProjectionTolerance {
-    /// The projection tolerance of `edge`.
     fn of(edge: &cadmpeg_ir::topology::Edge) -> Self {
         Self(
             edge.tolerance
@@ -43,13 +37,11 @@ impl EdgeProjectionTolerance {
         )
     }
 
-    /// The tolerance value.
     fn get(self) -> f64 {
         self.0
     }
 }
 
-/// The sketch and the source position whose shared endpoints become constraints.
 #[derive(Clone, Copy)]
 pub(super) struct EndpointConstraintSource<'a> {
     pub(super) sketch: &'a SketchId,
@@ -144,22 +136,13 @@ pub(super) fn project_endpoint_constraints(
     Ok(())
 }
 
-/// The sketch plane a projection maps model space onto.
-///
-/// The origin and the two in-plane axes are one frame: a projection reads
-/// all three together or none of them.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SketchPlaneFrame {
-    /// Plane origin in model space.
     pub(super) origin: Point3,
-    /// In-plane u direction.
     pub(super) u_axis: Vector3,
-    /// In-plane v direction.
     pub(super) v_axis: Vector3,
 }
 
-/// The edge parameter interval on its NURBS carrier, as
-/// `[start vertex parameter, end vertex parameter]`.
 pub(super) fn nurbs_edge_trim_range(
     ctx: &DecodeContext<'_>,
     edge: &cadmpeg_ir::topology::Edge,
@@ -207,14 +190,11 @@ pub(super) fn nurbs_edge_trim_range(
         .max(vertex_tolerance(&ends.start))
         .max(vertex_tolerance(&ends.end))
         .max(EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM);
-    if nurbs.degree() == 1 {
-        let (Some(start), Some(end)) = (
-            degree_one_nurbs_parameter(nurbs, *start_point, tolerance),
-            degree_one_nurbs_parameter(nurbs, *end_point, tolerance),
-        ) else {
-            return Ok(None);
-        };
-        return Ok((start != end).then_some([start, end]));
+    if let Some(polyline) = DegreeOneSpline::of(nurbs) {
+        let place = |point| Some(polyline.only_foot(point, |_| tolerance)?.parameter);
+        if let (Some(start), Some(end)) = (place(*start_point), place(*end_point)) {
+            return Ok((start != end).then_some([start, end]));
+        }
     }
     let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(None);
@@ -244,90 +224,6 @@ fn invert_nurbs_vertex(
         cadmpeg_ir::eval::nurbs_curve_parameter_near_point(ctx, curve, point, tolerance, seed)?
             .map(cadmpeg_ir::scalar::FiniteReal::get),
     )
-}
-
-/// The parameter of `point` on a degree-one NURBS curve within `tolerance`.
-fn degree_one_nurbs_parameter(
-    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    point: Point3,
-    tolerance: f64,
-) -> Option<f64> {
-    if curve.degree() != 1 || curve.periodic() {
-        return None;
-    }
-    let knots = curve.knots();
-    let (poles, weights): (Vec<Point3>, Option<Vec<f64>>) = match curve.pole_rows() {
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-            (points.iter().map(|point| point.get()).collect(), None)
-        }
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => (
-            points.iter().map(|point| point.point.get()).collect(),
-            Some(points.iter().map(|point| point.weight.get()).collect()),
-        ),
-    };
-    if poles.len() < 2 || knots.len() != poles.len().checked_add(2)? {
-        return None;
-    }
-    let mut best: Option<(f64, f64)> = None;
-    for index in 0..poles.len() - 1 {
-        let [start, end] = [knots.get(index + 1)?, knots.get(index + 2)?];
-        if !start.is_finite() || !end.is_finite() || start >= end {
-            continue;
-        }
-        let origin = poles[index];
-        let direction = cadmpeg_ir::math::Vector3::new(
-            poles[index + 1].x - origin.x,
-            poles[index + 1].y - origin.y,
-            poles[index + 1].z - origin.z,
-        );
-        let length_squared =
-            direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
-        if !length_squared.is_finite() || length_squared <= tolerance * tolerance {
-            continue;
-        }
-        let offset = cadmpeg_ir::math::Vector3::new(
-            point.x - origin.x,
-            point.y - origin.y,
-            point.z - origin.z,
-        );
-        let fraction = (offset.x * direction.x + offset.y * direction.y + offset.z * direction.z)
-            / length_squared;
-        if !fraction.is_finite() {
-            continue;
-        }
-        let fraction = fraction.clamp(0.0, 1.0);
-        let foot = cadmpeg_ir::math::Point3::new(
-            origin.x + fraction * direction.x,
-            origin.y + fraction * direction.y,
-            origin.z + fraction * direction.z,
-        );
-        let distance = (point.x - foot.x)
-            .hypot(point.y - foot.y)
-            .hypot(point.z - foot.z);
-        if distance > tolerance {
-            continue;
-        }
-        let local = match &weights {
-            None => fraction,
-            Some(weights) => {
-                let first = weights[index];
-                let second = weights[index + 1];
-                let denominator = second * (1.0 - fraction) + fraction * first;
-                if !denominator.is_finite() || denominator == 0.0 {
-                    continue;
-                }
-                fraction * first / denominator
-            }
-        };
-        let parameter = start + local * (end - start);
-        if !parameter.is_finite() {
-            continue;
-        }
-        if best.is_none_or(|(best_distance, _)| distance < best_distance) {
-            best = Some((distance, parameter));
-        }
-    }
-    best.map(|(_, parameter)| parameter)
 }
 
 /// Positive when the carrier parameter turns counter-clockwise in the sketch plane.

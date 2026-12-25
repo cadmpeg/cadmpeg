@@ -19,10 +19,8 @@ use super::placements::{against, definition_record, second_axis, settled_definit
 use crate::native::named_records::NamedRecord;
 use crate::operation::{Definition, Input, Operands, Operation, Pick, Reference, ScalarKind};
 
-/// The class of a record that has no definition: the position is its own.
 const EXPLICIT: &str = "GSMInternal";
 
-/// The operands of an extremum that no input states.
 const LATER_DIRECTIONS: &[&str] = &["Direction2", "ExtremumType2", "Direction3", "ExtremumType3"];
 
 const WHOLE_COINCIDENT: (Subject, Relation) = (Subject::Whole, Relation::Coincident);
@@ -57,7 +55,6 @@ impl Value {
         }
     }
 
-    /// The length of this value, or its opposite.
     fn signed(self, opposite: bool) -> Option<Dimension<Length>> {
         let stored = self.stored;
         Some(match self.length()? {
@@ -68,16 +65,13 @@ impl Value {
     }
 }
 
-/// The inputs of one definition while it is read.
 #[derive(Default)]
 struct Inputs {
     inputs: Vec<Input>,
-    /// A stored operand has no statement.
     unread: bool,
 }
 
 impl Inputs {
-    /// Adds the input of `role` where the reader found it.
     fn push(&mut self, input: Option<Input>) {
         match input {
             Some(input) => self.inputs.push(input),
@@ -86,9 +80,6 @@ impl Inputs {
     }
 }
 
-/// The one plane or face that a sketch with the record `support` lies on, and
-/// whether it has the normal of the sketch. Without that, its normal can be
-/// opposite.
 pub(super) fn support_element(support: &NamedRecord<'_>) -> Option<(u32, bool)> {
     [("GenerElts", true), ("SupportElts", false)]
         .into_iter()
@@ -96,7 +87,6 @@ pub(super) fn support_element(support: &NamedRecord<'_>) -> Option<(u32, bool)> 
 }
 
 impl<'a> Reader<'_, 'a> {
-    /// The operands of the point, plane, axis system, or line `record`.
     pub(super) fn datum(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let entity_id = record.entity.entity_id;
         let position = self
@@ -141,8 +131,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The plane or face that a sketch lies on, and the records that its
-    /// elements are projections of.
     pub(super) fn support(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let element = self
             .named
@@ -171,8 +159,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The inputs of the axis system `record`. An axis that selects a point
-    /// runs from the origin to it.
     fn axis_system(&self, record: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         let selection = axis_selection(record);
         inputs.unread |= selection.is_none() || record.fields().entity("RefAxisSystem").is_some();
@@ -227,7 +213,6 @@ impl<'a> Reader<'_, 'a> {
     }
 }
 
-/// Whether a record of `class` is a point or selects a vertex.
 fn is_point(class: &str) -> bool {
     matches!(classes::operation(class), Operation::Point)
         || (class.starts_with("Feature") && class.ends_with("VERTEX"))
@@ -245,7 +230,6 @@ impl<'a> Reader<'_, 'a> {
             .map(|target| Reference::Picks(vec![Pick::Record(target)])))
     }
 
-    /// The input of `role` on the record that field `name` selects.
     fn on(
         &self,
         record: &NamedRecord<'a>,
@@ -257,8 +241,6 @@ impl<'a> Reader<'_, 'a> {
             .map(|reference| input(role, Some(reference), None)))
     }
 
-    /// The values that field `name` selects. `None` where their number is
-    /// not `N` or a value is unread.
     fn values<const N: usize>(
         &self,
         record: &NamedRecord<'a>,
@@ -280,8 +262,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(values.try_into().ok())
     }
 
-    /// The frame that coordinates are in, and the point that they start at.
-    /// `None` for the part's own frame and origin.
     fn coordinate_frame(
         &self,
         record: &NamedRecord<'a>,
@@ -302,8 +282,6 @@ impl<'a> Reader<'_, 'a> {
         )))
     }
 
-    /// The input of an element at the fraction `Ratio` from the element that
-    /// field `first` selects to the one that field `second` selects.
     fn between(
         &self,
         definition: &NamedRecord<'a>,
@@ -334,7 +312,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The input of `Angle` to the element that field `name` selects.
     fn angle_to(
         &self,
         definition: &NamedRecord<'a>,
@@ -353,7 +330,6 @@ impl<'a> Reader<'_, 'a> {
         }))
     }
 
-    /// The inputs of the definition record `definition`.
     fn defined(&self, definition: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         match definition.class() {
             "GSMPlaneOffset" => {
@@ -534,13 +510,11 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// Whether field `name` selects a face of a body.
     fn faces(&self, record: &NamedRecord<'a>, name: &str) -> bool {
         self.select(record, name)
             .is_some_and(|target| FACES.contains(&target.class()))
     }
 
-    /// The two ends of a line, by their lengths from its point.
     fn lengths(&self, definition: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         let Some(lengths) = self.values::<2>(definition, "Values")? else {
             inputs.unread = true;
@@ -558,8 +532,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// A plane with an equation, or with the normal of an equation and a
-    /// point.
     fn equation(
         &self,
         definition: &NamedRecord<'a>,
@@ -599,8 +571,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// A point at a ratio or at a length of a curve, from an end of the curve
-    /// or from a point.
     fn on_curve(
         &self,
         definition: &NamedRecord<'a>,
@@ -638,9 +608,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// The point where an element ends in a direction. `ExtremumType` one is the
-    /// maximum along `Direction`, and minus one the minimum. The part that the
-    /// other two directions have is not read.
     fn extremum(
         &self,
         definition: &NamedRecord<'a>,
@@ -664,7 +631,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// The direction that field `name` selects.
     fn direction(
         &self,
         definition: &NamedRecord<'a>,
@@ -694,8 +660,6 @@ impl<'a> Reader<'_, 'a> {
         )])))
     }
 
-    /// The frame on a plane that the coordinates of a point on it are in: the
-    /// foot of the reference point, and the two directions in the plane.
     fn measured_on(&self, definition: &NamedRecord<'a>) -> Result<Option<Reference>, CodecError> {
         let Some(support) = self.on(definition, "Support", WHOLE_COINCIDENT)? else {
             return Ok(None);
@@ -733,8 +697,6 @@ impl<'a> Reader<'_, 'a> {
     }
 }
 
-/// The fields of the four parts of an axis system, in the order of the mode
-/// bits and of the list `_Elts`, and the role of the element of each.
 const AXIS_SYSTEM_PARTS: [(&str, (Subject, Relation)); 4] = [
     ("_Origin", (Subject::Origin, Relation::Coincident)),
     ("_XAxis", (Subject::XAxis, Relation::Parallel)),
@@ -742,8 +704,6 @@ const AXIS_SYSTEM_PARTS: [(&str, (Subject, Relation)); 4] = [
     ("_ZAxis", (Subject::Whole, Relation::Parallel)),
 ];
 
-/// The element that defines each part of an axis system. `None` where the list
-/// `_Elts` holds an element without a part.
 fn axis_selection(record: &NamedRecord<'_>) -> Option<[Option<u32>; 4]> {
     let fields = AXIS_SYSTEM_PARTS.map(|(name, _)| record.fields().entity(name));
     let listed = record.fields().entities("_Elts");
@@ -774,7 +734,6 @@ fn native_relation(name: &str) -> Option<Relation> {
     CodecName::new(&cadmpeg_ir::codec_id!("catia"), name).map(Relation::Native)
 }
 
-/// The kind of a point on a curve at a distance along a direction.
 const ALONG_DIRECTION: i32 = 1;
 
 fn position([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {

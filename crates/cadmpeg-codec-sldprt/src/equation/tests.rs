@@ -5,7 +5,6 @@ use cadmpeg_ir::design::expr::{AddOp, MulOp};
 
 use super::{names, parse, quoted, quoted_name, tokens, Function, Name, Tree};
 
-/// The syntax tree of `text`.
 fn tree(text: &str) -> Option<Tree<'_, String>> {
     parse(tokens(text).map(|token| token?.1.resolved(|name| Some(name.into_owned()))))
 }
@@ -14,7 +13,6 @@ fn name(text: &str) -> Tree<'static, String> {
     Tree::Name(text.to_owned())
 }
 
-/// The text of each name of `equation`.
 #[track_caller]
 fn spelled(equation: &str) -> Vec<String> {
     let names = names(equation).expect("closed quotes");

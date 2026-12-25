@@ -164,10 +164,6 @@ fn every_asm_brep_schema_position_has_one_spelling() {
     assert!(report.accepting.is_empty(), "{:?}", report.accepting);
 }
 
-/// `WireMembers` writes a map keyed by `edges` or `free_vertex`, and the
-/// `JsonSchema` derive reads `#[serde(try_from = "WireMembersWire")]`, so
-/// the published schema states those two properties rather than the
-/// neutral enum's `Edges` and `Vertex` arms.
 #[test]
 fn the_wire_member_schema_states_the_keys_the_writer_states() {
     let schema = json::to_value(schemars::schema_for!(WireMembers)).expect("members schema");

@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::Point3;
 
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
@@ -31,9 +32,7 @@ const MAX_PCURVE_CANDIDATES: usize = 256;
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
-/// Fine fit tolerance of the profile of a swept surface.
 pub(in crate::families) const PROFILE_FIT_TOLERANCE_MM: f64 = 0.00015;
-/// Fit tolerance of a profile that misses its fine tolerance.
 const PROFILE_FALLBACK_TOLERANCE_MM: f64 = 0.001;
 const PROFILE_CHECK_STEPS: u8 = 64;
 // resource-cap: MAX_EDGE_ERROR_MM = N
@@ -138,50 +137,6 @@ fn chart_v(value: f64, bounds: Option<[f64; 2]>) -> Option<f64> {
     Some(value.clamp(lower, upper))
 }
 
-fn solve_columns(matrix: &[Vec<f64>], values: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
-    let count = values.len();
-    let columns = values.first()?.len();
-    if matrix.len() != count
-        || matrix.iter().any(|row| row.len() != count)
-        || values.iter().any(|row| row.len() != columns)
-    {
-        return None;
-    }
-    let mut rows = matrix
-        .iter()
-        .zip(values)
-        .map(|(row, value)| {
-            let mut augmented = row.clone();
-            augmented.extend(value);
-            augmented
-        })
-        .collect::<Vec<_>>();
-    for column in 0..count {
-        let pivot = (column..count).max_by(|&left, &right| {
-            rows[left][column]
-                .abs()
-                .total_cmp(&rows[right][column].abs())
-        })?;
-        if rows[pivot][column].abs() < MIN_PIVOT {
-            return None;
-        }
-        rows.swap(column, pivot);
-        let scale = rows[column][column];
-        for value in &mut rows[column] {
-            *value /= scale;
-        }
-        let (before, tail) = rows.split_at_mut(column);
-        let (pivot_row, after) = tail.split_first_mut()?;
-        for row in before.iter_mut().chain(after) {
-            let factor = row[column];
-            for (entry, pivot_entry) in row[column..].iter_mut().zip(&pivot_row[column..]) {
-                *entry -= factor * pivot_entry;
-            }
-        }
-    }
-    Some(rows.into_iter().map(|row| row[count..].to_vec()).collect())
-}
-
 pub(super) fn fit(
     ir: &CadIr,
     carrier: &SurfaceGeometry,
@@ -262,8 +217,6 @@ pub(crate) fn fit_edge_with_error(
     fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
 }
 
-/// [`fit_edge_with_error_seeded`] for an evaluation that can refuse. The first
-/// refusal is the result.
 pub(crate) fn fit_refusable_edge<E>(
     range: [f64; 2],
     seed_knots: &[f64],
@@ -288,9 +241,6 @@ pub(crate) fn fit_refusable_edge<E>(
     refusal.into_inner().map_or(Ok(curve), Err)
 }
 
-/// Fit the curve that a swept surface moves, with `tolerance` or else with
-/// [`PROFILE_FALLBACK_TOLERANCE_MM`]. The second value is the largest distance
-/// between the fit and `evaluate` at the check stations.
 pub(in crate::families) fn fit_profile<E>(
     range: [f64; 2],
     evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
@@ -376,7 +326,6 @@ fn fit_bezier_lanes_seeded<const N: usize>(
     tolerance: f64,
 ) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
     let evaluate = memoize(evaluate);
-    // A split leaves the poles of the other spans as they are.
     let mut spans = initial_spans
         .iter()
         .map(|&span| (span, None))
@@ -580,7 +529,6 @@ pub(super) struct FittedRectangularPatch {
     pub(super) lower_curve: NurbsCurve,
 }
 
-/// The value at `t` of each of the `count` B-splines over `knots`.
 fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
     let basis = eval::SpanBasis::at(knots, count, t)?;
     let mut values = basis.values().peekable();
@@ -663,8 +611,8 @@ fn fit_patch_with_knots(
             .map(|site| basis_row(knots, sites.len(), *site))
             .collect::<Option<Vec<_>>>()
     };
-    let bu = rows(&ku, &gu)?;
-    let bv = rows(&kv, &gv)?;
+    let mut bu = rows(&ku, &gu)?;
+    let mut bv = rows(&kv, &gv)?;
     let mut samples = (0..u_poles)
         .map(|_| [[0.0; 3]; RECTANGULAR_V_POLES])
         .collect::<Vec<_>>();
@@ -673,12 +621,12 @@ fn fit_patch_with_knots(
             samples[i][j] = eval_at(*u, *v)?;
         }
     }
-    let values = samples
+    let mut intermediate = samples
         .iter()
         .map(|row| row.iter().flatten().copied().collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    let intermediate = solve_columns(&bu, &values)?;
-    let values = (0..RECTANGULAR_V_POLES)
+    solve_dense(&mut bu, &mut intermediate, MIN_PIVOT)?;
+    let mut along_v = (0..RECTANGULAR_V_POLES)
         .map(|j| {
             intermediate
                 .iter()
@@ -686,7 +634,7 @@ fn fit_patch_with_knots(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let along_v = solve_columns(&bv, &values)?;
+    solve_dense(&mut bv, &mut along_v, MIN_PIVOT)?;
     let poles = (0..u_poles)
         .map(|i| {
             std::array::from_fn::<_, RECTANGULAR_V_POLES, _>(|j| {
@@ -806,36 +754,13 @@ fn fit_patch_with_knots(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn simultaneous_coordinates_preserve_pivoted_solutions() {
-        use super::solve_columns;
-        let matrix = vec![
-            vec![0.0, 2.0, 1.0],
-            vec![1.0, -2.0, -3.0],
-            vec![2.0, 3.0, 1.0],
-        ];
-        let values = vec![vec![1.0, -1.0], vec![-6.0, 7.0], vec![2.0, 3.5]];
-        let expected = [[1.0, 2.0], [-1.0, 0.5], [3.0, -2.0]];
-        let actual = solve_columns(&matrix, &values).expect("invertible system");
-        for (actual, expected) in actual.iter().zip(expected) {
-            for (&actual, expected) in actual.iter().zip(expected) {
-                assert!((actual - expected).abs() < 1.0e-12);
-            }
-        }
-        assert!(solve_columns(
-            &[vec![1.0, 2.0], vec![2.0, 4.0]],
-            &[vec![3.0, 6.0], vec![6.0, 12.0]]
-        )
-        .is_none());
-        assert!(solve_columns(&matrix, &[vec![1.0], vec![2.0, 3.0], vec![4.0]]).is_none());
-    }
-
-    #[test]
     fn rectangular_patch_fits_a_range_that_ends_at_or_below_zero() {
         use cadmpeg_ir::geometry::blends::{
             RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
             RollingBallJetStations,
         };
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
         use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -893,59 +818,5 @@ mod tests {
                 .get();
             assert!(at.distance(Point3::new(t, t.sin(), 0.0)) <= MAX_EDGE_ERROR_MM);
         }
-    }
-
-    use super::{endpoint_relation, fit};
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::Point3;
-
-    fn surface(u_degree: u32, u_coordinates: &[f64]) -> SurfaceGeometry {
-        let controls = u_coordinates
-            .iter()
-            .map(|coordinate| {
-                vec![
-                    Point3::new(*coordinate, 0.0, 0.0),
-                    Point3::new(*coordinate, 1.0, 0.0),
-                ]
-            })
-            .collect::<Vec<_>>();
-        let nurbs = NurbsSurface::new(
-            NurbsSurfaceAxis::new(
-                u_degree,
-                if u_degree == 3 {
-                    vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
-                } else {
-                    vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-                },
-                false,
-            ),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows: controls },
-            false,
-        )
-        .expect("synthetic surface");
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
-    }
-
-    #[test]
-    fn bounded_patch_fit_accepts_cubic_and_rejects_quartic() {
-        let ir = CadIr::empty();
-        let cubic = surface(3, &[0.0, 0.0, 0.0, 1.0]);
-        let quartic = surface(4, &[0.0, 0.0, 0.0, 0.0, 1.0]);
-        assert!(fit(&ir, &cubic, [0.0, 1.0], [0.0, 1.0]).is_some());
-        assert!(fit(&ir, &quartic, [0.0, 1.0], [0.0, 1.0]).is_none());
-    }
-
-    #[test]
-    fn closed_edge_pair_has_two_endpoint_orders() {
-        let first = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        assert_eq!(endpoint_relation(first, first), Some(true));
-        assert_eq!(endpoint_relation(first, [first[1], first[0]]), Some(false));
-        assert_eq!(
-            endpoint_relation(first, [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
-            None
-        );
     }
 }

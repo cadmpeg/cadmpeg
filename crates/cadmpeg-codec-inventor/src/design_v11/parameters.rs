@@ -24,12 +24,6 @@ use crate::design::{neutral_unit, Formula, PmDcUnitDimension, ReadParameter};
 use crate::loss::InventorLossCode;
 use crate::record_identity::{Located, RecordPayload};
 
-/// States the part's parameters from `admitted`, each read from its
-/// `PmDc` parameter, table, and unit records. Each takes its place in the
-/// member list of the one parameter table of `records` that names it, where
-/// the parameters of its owner come from one table. A parameter of `counts`
-/// drives an instance count and is an integer. A parameter with a dependency
-/// outside `admitted` holds its text, which reports that dependency.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -132,7 +126,6 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
     })
 }
 
-/// The parameters that drive the instance counts of the patterns of `nodes`.
 pub(super) fn count_parameters(nodes: crate::feature::node::Nodes<'_>) -> BTreeSet<&ParameterId> {
     use crate::feature::operation::{Operation, PatternLaw};
     nodes
@@ -166,7 +159,6 @@ pub(super) fn count_parameters(nodes: crate::feature::node::Nodes<'_>) -> BTreeS
         .collect()
 }
 
-/// The value of a dimensionless parameter whose value is a whole number.
 fn whole(parameter: &ReadParameter) -> Option<i64> {
     let number = parameter.number?.get();
     if parameter.dimension != PmDcUnitDimension::Dimensionless || number.fract() != 0.0 {
@@ -175,16 +167,12 @@ fn whole(parameter: &ReadParameter) -> Option<i64> {
     cadmpeg_core::convert::truncate_f64_to_i64(number)
 }
 
-/// A read parameter's identity for its place in a parameter table.
 struct Placed<'a> {
     id: &'a ParameterId,
     native_ref: &'a str,
     owner: Option<&'a FeatureId>,
 }
 
-/// The place of each of `reads` in the member list of the one table of
-/// `tables` that names its record, where the parameters of its owner come
-/// from one table.
 fn positions<'a, T: RecordPayload>(
     reads: &[Placed<'a>],
     raw: &HashMap<String, Option<&Located<T>>>,
@@ -220,9 +208,6 @@ fn positions<'a, T: RecordPayload>(
         .collect()
 }
 
-/// The neutral tree of a formula whose parameters are all in `kinds`, whose
-/// result is of `kind` and which nests within the bound of an expression, or
-/// else its source text.
 fn expression(
     formula: &Formula,
     kinds: &BTreeMap<ParameterId, ValueKind>,

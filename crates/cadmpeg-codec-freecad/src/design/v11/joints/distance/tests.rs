@@ -186,8 +186,6 @@ fn a_type_the_case_reads_must_resolve() {
     assert_eq!(classify([&unresolved("Face"), &plane]), Err(Unresolved));
     assert_eq!(classify([&plane, &unresolved("Face")]), Err(Unresolved));
     assert_eq!(classify([&vertex(), &unresolved("Edge")]), Err(Unresolved));
-    // A curve that is no line makes the pair the default case whatever the
-    // face is.
     assert_eq!(
         classify([&edge(CurveType::Circle, 1.0), &unresolved("Face")]),
         Ok((true, Form::Planar))
@@ -262,7 +260,6 @@ fn an_axis_pair_keeps_its_axes_parallel() {
     assert_eq!(coaxial.kind, JointKind::Concentric);
     assert!(!coaxial.parallel);
     assert_eq!(coaxial.alignment, Some(Alignment::Nearest));
-    // The solver squares the separation, so a negative one is its magnitude.
     let crossed = restated(Form::RevCyl { extra: 0.0 }, -1.0);
     assert_eq!(length(&crossed.kind), Some(1.0));
     assert!(crossed.parallel);
@@ -272,19 +269,16 @@ fn an_axis_pair_keeps_its_axes_parallel() {
 #[test]
 fn a_separation_from_an_axis_or_a_point_adds_the_radii() {
     let axis = restated(Form::CylSph { extra: 2.0 }, -1.0);
-    // §6.7 `PointOnAxis` relates the point first.
     assert!(matches!(axis.kind, JointKind::PointOnAxis { .. }));
     assert_eq!(length(&axis.kind), Some(1.0));
     assert_eq!(axis.shapes, [Shape::Axis, Shape::Point]);
     assert!(axis.reversed);
     assert_eq!(axis.alignment, None);
-    // The solver squares the separation from an axis.
     let crossed = restated(Form::CylSph { extra: 2.0 }, -3.0);
     assert_eq!(length(&crossed.kind), Some(1.0));
     let points = restated(Form::SphSph { extra: 4.0 }, -1.5);
     assert_eq!(length(&points.kind), Some(2.5));
     assert_eq!(points.shapes, [Shape::Point, Shape::Point]);
-    // The solver holds the length of the separation of two points.
     assert_eq!(
         restatement(Form::SphSph { extra: 0.0 }, -0.5, None),
         Err(FreecadLossCode::FeatureJointDistanceUnsatisfiable)
@@ -336,8 +330,6 @@ fn only_the_stored_distance_itself_binds_its_parameter() {
     ] {
         assert_eq!(bound(form, distance), (true, true), "{form:?}");
     }
-    // A radius added, a magnitude taken, or no value stated leaves the
-    // stored distance unstated.
     for (form, distance) in [
         (Form::PointInPlane { extra: 3.0 }, -1.0),
         (Form::RevCyl { extra: 0.0 }, -2.0),
@@ -352,8 +344,6 @@ fn only_the_stored_distance_itself_binds_its_parameter() {
 
 #[test]
 fn a_mapped_name_tells_the_faces_of_an_extrusion_from_other_faces() {
-    // Mapped names of end faces: the extruded face, the same face in a Body,
-    // and the face of the face maker.
     for name in [
         "Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6",
         "P01a.;#14:1;:G0;XTR;:H735:8,F;:H736,F.Face6",
@@ -368,15 +358,12 @@ fn a_mapped_name_tells_the_faces_of_an_extrusion_from_other_faces() {
         assert_eq!(extruded(name, "Face6"), Some(Extruded::Side), "{name}");
     }
     for name in [
-        // The element of another index.
         "Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face5",
-        // A face of a taper, of cuts, and of revolutions.
         ";#d:1;:L#25;PSM;:H61e:a,F.Face6",
         ";#14:1;:G0;XTR;:Hdf7:8,F;:M;CUT;:Hdf9:7,F.Face6",
         ";#6:1;:G;XTR;:Hdf7:7,F;:M;CUT;:Hdf9:7,F.Face6",
         ";#d:2;:G;RVL;:Hc23:7,F.Face6",
         "Revolution.;#17:4;:H-c24,F.Face6",
-        // An edge, no tag, no base, and no mapped name.
         ";#14:1;:G0;XTR;:Hdf7:8,E.Face6",
         ";#14:1;:G0;XTR.Face6",
         ";;:G0;XTR;:Hdf7:8,F.Face6",

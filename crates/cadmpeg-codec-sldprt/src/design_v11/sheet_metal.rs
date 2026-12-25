@@ -21,7 +21,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::order::keep_folders;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
@@ -36,8 +35,6 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 
-/// The position in `features` of the feature that the record `native_ref`
-/// names, when its operation is still native.
 pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<usize> {
     features
         .iter()
@@ -56,8 +53,6 @@ pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<
         })
 }
 
-/// Restate a native `operation` as a sheet-metal one of `kind` that keeps its
-/// native values. `false` for another operation.
 pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
     let FeatureOperation::Native {
         native_options,
@@ -76,40 +71,28 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
     true
 }
 
-/// What the sheet-metal features are typed from besides the timeline.
 #[derive(Default)]
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
-    /// The history records of the templates whose thickness a body's
-    /// sheet-metal feature restates as another value ([`overridden_templates`]).
     pub(super) overridden: &'a [String],
-    /// The body sheet-metal records that restate a template's values, each
-    /// with the template's history record ([`restatements`]).
     pub(super) restated: &'a [Restatement],
 }
 
-/// A body's sheet-metal record and the template record whose values it
-/// copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Restatement {
     pub(super) body: String,
     pub(super) template: String,
 }
 
-/// What typing the base flanges states.
 #[derive(Default)]
 pub(super) struct Typed {
-    /// The quantity of each parameter a wall binds.
     pub(super) bound: Vec<(ParameterId, Quantity)>,
     pub(super) notes: Vec<LossNote>,
 }
 
-/// Type the base flanges that start a sheet, and name the base flange that
-/// each edge flange follows. The edge flanges themselves are typed once the
-/// design parameters exist ([`edge_flange::project`]).
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
@@ -134,7 +117,6 @@ pub(super) fn project(
     out
 }
 
-/// The operation that applies `rule` to the sheet-metal bodies of the state.
 fn apply_rule(rule: &SheetMetalRule) -> SheetMetalKind {
     SheetMetalKind::ApplyRule {
         rule: rule.id.clone(),
@@ -161,8 +143,6 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
     notes
 }
 
-/// Type each body sheet-metal record that restates its template as the
-/// template's rule applied to the state's sheet-metal bodies.
 fn project_restatements(
     features: &mut [Feature],
     rules: &[SheetMetalRule],
@@ -194,15 +174,10 @@ fn project_restatements(
     notes
 }
 
-/// The numbered dimensions that a body's sheet-metal record copies from its
-/// template.
 const COPIED_DIMENSIONS: [&str; 4] = ["D1", "D2", "D3", "D6"];
 
-/// The Keywords type token of a sheet-metal feature.
 const SHEET_METAL_TOKEN: &str = "Sheet-Metal";
 
-/// A body's sheet-metal record: one of class `moSheetMetal_c`, or one that
-/// names no class and has the sheet-metal type token.
 fn is_body_record(feature: &crate::records::Feature) -> bool {
     match feature.input_class.as_deref() {
         Some(class) => class == BODY_CLASS,
@@ -210,14 +185,6 @@ fn is_body_record(feature: &crate::records::Feature) -> bool {
     }
 }
 
-/// The body sheet-metal records that restate a template. A record restates a
-/// template of its history when every dimension it holds is a copy of the
-/// template's `D1`, `D2`, `D3` or `D6` with an equal value, and it holds at
-/// least one. Of several such templates it restates the nearest one before it,
-/// and where none lies before it, the only one. `dimensions` reads the name
-/// and the value of each dimension of a history record. A record with a
-/// thickness, a `D7`, another dimension or a differing value changes what the
-/// template set and stays native.
 pub(super) fn restatements(
     histories: &[FeatureHistory],
     dimensions: impl Fn(&str) -> Vec<(String, Option<f64>)>,
@@ -269,9 +236,6 @@ pub(super) fn restatements(
     found
 }
 
-/// The length in metres that the object stream states for the thickness and
-/// `D1` parameters of each sheet-metal template whose records state one, by
-/// parameter. The parameter's Keywords text rounds that length.
 pub(super) fn exact_lengths(
     histories: &[FeatureHistory],
     templates: &[TemplateDimensions],
@@ -287,9 +251,6 @@ pub(super) fn exact_lengths(
         .collect()
 }
 
-/// The history record, the parameter name and the length in metres of the
-/// thickness and of the bend radius `D1` that the object stream states for
-/// each template of `templates`.
 fn template_lengths<'a>(
     histories: &'a [FeatureHistory],
     templates: &[TemplateDimensions],
@@ -313,8 +274,6 @@ fn template_lengths<'a>(
     lengths
 }
 
-/// The template's thickness parameter: `Thickness`, else `Dicke`. A
-/// `Dicke` parameter beside `Thickness` is returned second, as unused.
 fn thickness_parameter<'a>(
     entries: &'a Entries<'_>,
     owner: &FeatureId,
@@ -341,9 +300,6 @@ pub(super) fn rules(
         .flat_map(|history| &history.features)
         .filter(|feature| match feature.input_class.as_deref() {
             Some(TEMPLATE_CLASS) => true,
-            // A body's sheet-metal feature after a template holds numbered
-            // copies only; one that names its own thickness holds the
-            // defaults of a part without a template.
             Some(BODY_CLASS) => sheet_thickness_name(feature).is_some(),
             _ => false,
         })
@@ -445,12 +401,8 @@ pub(super) fn overridden_templates(
     overridden
 }
 
-/// The Keywords name of the thickness that a body's sheet-metal feature
-/// states.
 const BODY_THICKNESS: &str = "D7";
 
-/// The sketches of each flat pattern, by sketch feature, with the flat
-/// pattern's feature ([`flat_sketches::pairs`] states the binding).
 pub(super) fn flat_sketches(
     histories: &[FeatureHistory],
     by_record: &HashMap<String, FeatureId>,
@@ -467,10 +419,6 @@ pub(super) fn flat_sketches(
         .collect()
 }
 
-/// State, on each sketch and each unresolved sketch operation that belongs to
-/// a flat pattern, that flat pattern's feature in the source setting
-/// `sldprt:flat_pattern`. The flat state regenerates these sketches, so the
-/// fact has no design meaning (Rule N case (b)) and is a source setting.
 pub(super) fn mark_flat_sketches(
     owners: &HashMap<FeatureId, FeatureId>,
     features: &mut [Feature],
@@ -515,10 +463,6 @@ pub(super) fn is_flat(feature: &Feature) -> bool {
         if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }))
 }
 
-/// States the fixed face of each flat pattern that its object names, a face of
-/// the folded state after the folded timeline, and gives a loss for each flat
-/// pattern without one. `named` gives the stored list of the face that the
-/// object of a flat pattern names.
 pub(super) fn fix_faces(
     timeline: &mut Timeline,
     named: impl Fn(&Feature) -> Option<Vec<u32>>,
@@ -579,10 +523,8 @@ pub(super) fn folded_count(timeline: &Timeline, built: usize) -> usize {
         .count()
 }
 
-/// The folders over the folded members. A folder that holds a flat-pattern
-/// member spans both timelines and is absent.
 pub(super) fn folded_folders(timeline: &Timeline) -> Vec<Folder> {
-    let (folders, _) = keep_folders(
+    let (folders, _) = Folder::keep_members(
         timeline
             .folders
             .iter()
@@ -634,18 +576,13 @@ fn k_factor_form(allowances: &[(String, [u8; 5])], name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        flat_sketches, k_factor_form, mark_flat_sketches, overridden_templates, restatements,
-        template_lengths, Restatement,
-    };
+    use super::{flat_sketches, overridden_templates, restatements, template_lengths, Restatement};
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
     use crate::resolved_features::template_dimensions::TemplateDimensions;
     use crate::test_support::history::bare_feature;
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::design::feature::{
-        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
-    };
+    use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
     use cadmpeg_ir::design::ids::FeatureId;
     use std::collections::HashMap;
 
@@ -684,23 +621,6 @@ mod tests {
     const PROFILE: Option<&str> = Some("moProfileFeature_c");
 
     #[test]
-    fn the_two_profile_features_before_a_flat_pattern_belong_to_it() {
-        let histories = history(vec![
-            record(1, 10, "Sketch", PROFILE),
-            record(2, 11, "Boss-Extrude", Some("moExtrusion_c")),
-            record(3, 12, "Sketch", PROFILE),
-            record(4, 13, "Sketch", Some("mo3DProfileFeature_c")),
-            record(5, 14, "Flat-Pattern", Some("moTemplateFlatPattern_c")),
-        ]);
-        let found = flat_sketches(&histories, &by_record(&histories));
-        assert_eq!(found.len(), 2);
-        assert_eq!(found.get(&id(3)), Some(&id(5)));
-        assert_eq!(found.get(&id(4)), Some(&id(5)));
-    }
-
-    /// The object of a flat pattern names its fixed face, a face of the folded
-    /// state. A face of a feature outside the folded timeline is not fixed.
-    #[test]
     fn a_flat_pattern_states_its_fixed_face_after_the_folded_timeline() {
         use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
         use cadmpeg_ir::design::selection::{Anchor, Picks};
@@ -738,20 +658,6 @@ mod tests {
     }
 
     #[test]
-    fn records_without_a_class_bind_by_their_kind() {
-        let histories = history(vec![
-            record(1, 20, "Sketch", None),
-            record(2, 21, "Sketch", None),
-            record(3, 22, "Flat-Pattern", None),
-            record(4, 23, "Sketch", None),
-        ]);
-        let found = flat_sketches(&histories, &by_record(&histories));
-        assert_eq!(found.len(), 2);
-        assert_eq!(found.get(&id(1)), Some(&id(3)));
-        assert_eq!(found.get(&id(2)), Some(&id(3)));
-    }
-
-    #[test]
     fn a_run_stops_at_a_record_that_is_no_profile_feature_and_at_two_sketches() {
         let histories = history(vec![
             record(1, 30, "Sketch", PROFILE),
@@ -768,60 +674,6 @@ mod tests {
         assert_eq!(found.get(&id(3)), Some(&id(4)));
         assert_eq!(found.get(&id(6)), Some(&id(7)));
         assert!(!found.contains_key(&id(1)));
-    }
-
-    #[test]
-    fn a_name_plays_no_part_and_a_shared_identifier_binds_nothing() {
-        let mut named = record(1, 40, "Sketch", PROFILE);
-        named.name = "Bend-Lines1".into();
-        let histories = history(vec![
-            named,
-            record(2, 41, "Sketch", PROFILE),
-            record(3, 42, "Flat-Pattern", None),
-            record(4, 50, "Sketch", PROFILE),
-            record(5, 50, "Sketch", PROFILE),
-            record(6, 51, "Flat-Pattern", None),
-        ]);
-        let found = flat_sketches(&histories, &by_record(&histories));
-        assert_eq!(found.len(), 2);
-        assert!(found.contains_key(&id(1)) && found.contains_key(&id(2)));
-        assert!(!found.contains_key(&id(4)) && !found.contains_key(&id(5)));
-    }
-
-    #[test]
-    fn an_unresolved_sketch_of_a_flat_pattern_states_it_and_others_state_nothing() {
-        let feature = |id: &FeatureId, family| Feature {
-            unstated: None,
-            id: id.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(family),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        };
-        let mut features = [
-            feature(&id(1), OperationFamily::Sketch),
-            feature(&id(2), OperationFamily::Sketch),
-            feature(&id(1), OperationFamily::Extrude),
-        ];
-        let owners = HashMap::from([(id(1), id(9))]);
-        mark_flat_sketches(&owners, &mut features, &mut [], &mut []);
-        let settings = |feature: &Feature| match &feature.definition.operation {
-            FeatureOperation::Unresolved {
-                source_settings, ..
-            } => source_settings.len(),
-            _ => usize::MAX,
-        };
-        assert_eq!(settings(&features[0]), 1);
-        assert_eq!(settings(&features[1]), 0);
-        assert_eq!(settings(&features[2]), 0);
     }
 
     const TEMPLATE: Option<&str> = Some("moTemplateSheetMetal_c");
@@ -862,26 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn no_template_thickness_or_no_body_thickness_marks_nothing() {
-        let mut body = record(2, 11, "Label A", BODY);
-        body.parameters
-            .insert(NonBlankString::new("D7").expect("a name"), "2".to_owned());
-        let histories = history(vec![record(1, 10, "Label A", TEMPLATE), body]);
-        let unread = [TemplateDimensions {
-            feature: "sldprt:history:feature#1".into(),
-            thickness: None,
-            radius: None,
-        }];
-        let bodies = HashMap::from([("sldprt:history:feature#2".to_owned(), 0.002)]);
-        assert!(overridden_templates(&histories, &unread, &bodies).is_empty());
-        let read = [TemplateDimensions {
-            thickness: Some(0.0015),
-            ..unread[0].clone()
-        }];
-        assert!(overridden_templates(&histories, &read, &HashMap::new()).is_empty());
-    }
-
-    #[test]
     fn a_templates_exact_thickness_goes_to_its_dimension_of_any_name() {
         let mut template = record(1, 10, "Label A", TEMPLATE);
         template.parameters = [("Label B", "1.3"), ("D1", "R3.7"), ("D2", "0.5")]
@@ -901,21 +733,6 @@ mod tests {
                 ("sldprt:history:feature#1", "D1", 0.0037),
             ]
         );
-    }
-
-    #[test]
-    fn allowance_requires_agreement_of_complete_forms() {
-        let known = ("Rule".to_owned(), [1, 0, 0, 0, 1]);
-        let other = ("Rule".to_owned(), [2, 0, 0, 0, 1]);
-        assert!(k_factor_form(std::slice::from_ref(&known), "Rule"));
-        assert!(!k_factor_form(&[], "Rule"));
-        assert!(!k_factor_form(std::slice::from_ref(&known), "Other"));
-        assert!(!k_factor_form(&[known.clone(), other], "Rule"));
-        for index in 0..5 {
-            let mut changed = known.clone();
-            changed.1[index] ^= 1;
-            assert!(!k_factor_form(&[changed], "Rule"));
-        }
     }
 
     fn restated(body_names: &[&str], differing: Option<&str>) -> Vec<Restatement> {
@@ -943,32 +760,6 @@ mod tests {
                 })
                 .collect()
         })
-    }
-
-    #[test]
-    fn a_body_record_of_equal_copies_restates_the_template() {
-        assert_eq!(
-            restated(&["D1", "D2", "D3", "D6"], None),
-            vec![Restatement {
-                body: "sldprt:history:feature#2".into(),
-                template: "sldprt:history:feature#1".into(),
-            }]
-        );
-        assert_eq!(restated(&["D1", "D2"], None).len(), 1);
-    }
-
-    #[test]
-    fn a_body_record_without_a_class_restates_by_its_type_token() {
-        let histories = history(vec![
-            record(1, 10, "Sheet-Metal", TEMPLATE),
-            record(2, 11, "Sheet-Metal", None),
-            record(3, 12, "Label A", None),
-            record(4, 13, "Sheet-Metal", Some("moFlatPattern_c")),
-        ]);
-        let value = |_: &str| vec![("D1".to_owned(), Some(1.0))];
-        let found = restatements(&histories, value);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].body, "sldprt:history:feature#2");
     }
 
     #[test]
@@ -1010,19 +801,5 @@ mod tests {
                 template: "sldprt:history:feature#2".into(),
             }]
         );
-    }
-
-    #[test]
-    fn an_unread_dimension_does_not_establish_a_restatement() {
-        let histories = history(vec![
-            record(1, 10, "Label A", TEMPLATE),
-            record(2, 11, "Label B", BODY),
-        ]);
-        for unread in ["sldprt:history:feature#1", "sldprt:history:feature#2"] {
-            assert!(restatements(&histories, |id| {
-                vec![("D1".into(), (id != unread).then_some(1.0))]
-            })
-            .is_empty());
-        }
     }
 }

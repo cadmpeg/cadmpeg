@@ -24,25 +24,23 @@ use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
-use crate::history_records::states::unique_history_state;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::states::unique_history_state;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
-use crate::ids::{document_prefix, native_stream};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::component_item::can_change_bodies;
-use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::recipes::DesignComponentNamingSpace;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// The two components of each group that selects in another component.
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
-    /// The faces that [`withdraw`] took from operands.
     pub(crate) withdrawn: &'a Withdrawn,
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -53,24 +51,14 @@ pub(crate) struct Inputs<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
-/// The limit faces that lie in other components, each with the id of its
-/// Extrude scope.
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 
-/// By operand, the one face of the state before the Extrude that the operand
-/// selected in the occurrence of the Extrude.
 pub(crate) type Withdrawn = HashMap<String, i64>;
 
-/// Whether `group` selects in another occurrence of the component that the
-/// Extrude works in. A face that its recipe names in the history of the Extrude
-/// then has another place than in the occurrence of the Extrude.
 pub(crate) fn is_elsewhere(group: &str, places: &HashMap<String, LimitPlaces>) -> bool {
     places.get(group).is_some_and(LimitPlaces::same_component)
 }
 
-/// Clear the faces that operands select in the occurrence of the Extrude for a
-/// group that selects elsewhere, before a rule charges or uses them. The body
-/// holds the same faces in each occurrence, so [`bind`] can place them.
 pub(crate) fn withdraw(
     operands: &mut [DesignFaceOperand],
     groups: &[DesignConstructionOperandGroup],
@@ -102,24 +90,17 @@ pub(crate) fn withdraw(
     withdrawn
 }
 
-/// Clear the face that `operand` selects.
 fn clear(operand: &mut DesignFaceOperand) {
     operand.resolved_face_slots.clear();
     operand.resolved_active_face = None;
 }
 
-/// Whether `operand` is a member of `group`.
 fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
     operand.scope_record_index == group.scope_record_index
         && operand.group_record_index() == Some(group.record_index)
         && native_stream(&operand.id) == native_stream(&group.id)
 }
 
-/// The face in another occurrence that each termination group of `extrusions`
-/// selects. A face of another component is read where no reference of its recipe
-/// names a face of the history of the Extrude. The operand of such a face keeps
-/// no face of that history, and neither does one that selects in another
-/// occurrence of the component of the Extrude.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -164,7 +145,6 @@ pub(crate) fn bind(
     Ok(found)
 }
 
-/// State `faces` on their scopes.
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
     for (id, face) in faces {
         let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
@@ -226,9 +206,6 @@ impl Inputs<'_> {
         }
     }
 
-    /// The face that `operand` selects in `state` of `history`. `withdrawn` is
-    /// the face of this state that the operand selected in the occurrence of
-    /// the Extrude.
     fn face_in(
         &self,
         (history, state): (&AsmHistory, &AsmDeltaState),
@@ -254,8 +231,6 @@ impl Inputs<'_> {
         } else {
             named.clone()
         };
-        // No cap confirms a face at an offset that is unread, or at one from a
-        // face whose outward normal is unread.
         let agrees = |slot| {
             let (placement, offset) = (placement?, offset?);
             let plane = exact_plane(&topology, slot)?;
@@ -273,12 +248,14 @@ impl Inputs<'_> {
                 .copied()
                 .filter(|slot| agrees(*slot).unwrap_or_default()),
         );
+        let recipe_index = std::cell::OnceCell::new();
+        let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                FaceRecipeIndex::new(&topology)
+                recipes()
                     .resolve_own_name(&named_operand, &topology, &work)
                     .ok()?
             })
@@ -287,7 +264,7 @@ impl Inputs<'_> {
                     return None;
                 }
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                let closest = FaceRecipeIndex::new(&topology)
+                let closest = recipes()
                     .closest_named_faces(&named_operand, &named, &work)
                     .ok()?;
                 let tolerances = (self.linear_tolerance, self.angular_tolerance);
@@ -315,12 +292,6 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The state of `history` before `scope`: that of the last timeline item
-    /// before it with a scope that commits to the history. The highest state of
-    /// the scopes of one item is the state after it. The state is open where a
-    /// scope of that item can commit to several histories, and where a scope
-    /// that is no timeline item stores no state or no current result, or has no
-    /// known position.
     fn entered_state<'h>(
         &self,
         scope: &DesignParameterScope,
@@ -382,8 +353,6 @@ impl Inputs<'_> {
             .filter(move |scope| native_stream(&scope.id) == Some(stream))
     }
 
-    /// The history that `scope` binds. The scopes of one component that an item
-    /// creates commit to one history, which any of them can bind.
     fn history_of(&self, stream: &str, scope: &DesignParameterScope) -> Option<&str> {
         let bound =
             |scope: &DesignParameterScope| self.scope_histories.get(&scope.id).map(String::as_str);
@@ -402,9 +371,6 @@ impl Inputs<'_> {
         })
     }
 
-    /// The position of the timeline item to which `scope` belongs. A scope that
-    /// is no item belongs to the item that links it. One that changes bodies and
-    /// that no item links belongs to the item that creates its component.
     fn position(
         &self,
         stream: &str,
@@ -426,11 +392,6 @@ impl Inputs<'_> {
         })
     }
 
-    /// The planes of the end caps of `extrusion`, in the frame of its component:
-    /// the faces that it makes or changes across its travel and away from its
-    /// start. A plane in which it changes or removes a face of the state before
-    /// it is none, because that face can lie there without an end cap. There is
-    /// none where the start is no plane of a sketch.
     fn caps(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
@@ -472,8 +433,6 @@ impl Inputs<'_> {
         read().unwrap_or_default()
     }
 
-    /// Whether one of `caps` lies at `offset` from the plane `target`, along its
-    /// normal.
     fn ends_at(
         &self,
         caps: &[AsmHistoricalPlane],
@@ -488,7 +447,6 @@ impl Inputs<'_> {
     }
 }
 
-/// A point and the outward normal of the plane face `slot` of `topology`.
 fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3, Vector3)> {
     let sample = topology
         .face_samples
@@ -502,7 +460,6 @@ fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3,
     Some((plane.origin().get(), normal))
 }
 
-/// `point` and `normal`, moved by `placement`.
 fn moved((point, normal): (Point3, Vector3), placement: Transform) -> Option<(Point3, Vector3)> {
     let point = placement.apply_point(point)?;
     let normal = placement.apply_normal(normal)?;

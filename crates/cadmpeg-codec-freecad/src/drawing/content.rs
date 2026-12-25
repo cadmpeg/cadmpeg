@@ -167,8 +167,6 @@ pub(crate) fn enrich(
     Ok(())
 }
 
-/// The element of a list of curves a view stores, with the source its curves
-/// state and the loss of one that does not transfer.
 fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {
     Some(match property.type_name.as_str() {
         "TechDraw::PropertyCosmeticEdgeList" => (
@@ -195,7 +193,6 @@ fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, F
     })
 }
 
-/// Whether [`enrich`] states or charges each entry of `property`.
 pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
     curve_list(property).is_some()
 }
@@ -257,7 +254,6 @@ fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
     }
 }
 
-/// A point of a record whose Y runs down, in the view frame, whose Y runs up.
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
     let [x, y] = point(node)?.get();
     FiniteVector::new([x, 0.0 - y])
@@ -291,7 +287,6 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
             center: point_y_down(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
         },
-        // The points of an arc run up already, unlike those of the other records.
         2.0 => DrawingCurveGeometry::Arc {
             center: point(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
@@ -322,8 +317,6 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     })
 }
 
-/// The line a center line draws: the stored one with its adjustment, in the
-/// frame of a view of `scale`.
 fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<DrawingCurve> {
     let references = scalar(node, "Type")?;
     if ![0.0, 1.0, 2.0].contains(&scalar(node, "Mode")?) || ![0.0, 1.0, 2.0].contains(&references) {
@@ -339,7 +332,6 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
     let shift = [scalar(node, "HShift")?, scalar(node, "VShift")?];
     let turn = scalar(node, "Rotate")?;
     let extend = scalar(node, "Extend")?;
-    // A line through two vertices swaps its ends, and then extends inward.
     let inward = boolean(node, "Flip")? && references == 2.0;
     if inward {
         std::mem::swap(start, end);
@@ -351,7 +343,6 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
     let middle = [f64::midpoint(ax, bx), f64::midpoint(ay, by)];
     let half = [(bx - ax) / 2.0, (by - ay) / 2.0];
     let length = half[0].hypot(half[1]);
-    // The extension is a length on the sheet; the rest is before the scale.
     let extension = if extend == 0.0 {
         0.0
     } else if inward {

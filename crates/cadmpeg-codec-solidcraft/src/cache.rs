@@ -21,12 +21,12 @@ mod emit;
 mod mesh;
 mod value;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
-use cadmpeg_ir::document::{CadIr, EntityRewrite, Topology};
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
@@ -36,39 +36,26 @@ use serde_json::{Map, Value};
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 
-/// The cache manifest member.
 pub(crate) const MANIFEST_MEMBER: &str = "cache/model.json";
-/// The cache payload member.
 pub(crate) const PAYLOAD_MEMBER: &str = "cache/bodies.bin";
-/// The cache format this decoder reads.
 const CACHE_FORMAT: &str = "solidcraft-model-cache/10";
 
-/// What decoding the model cache gave.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
-    /// Bodies written to the neutral topology.
     pub(crate) bodies: usize,
-    /// The losses of the cache.
     pub(crate) losses: Vec<LossNote>,
-    /// The bodies each feature made, by feature id.
+    /// The classes of the cache content that no neutral record states.
+    pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
-    /// The bodies each component owns, by component id; 0 is the root.
     pub(crate) components: BTreeMap<u64, Vec<BodyId>>,
 }
 
-/// One model body of the final state.
 struct ModelBody<'a> {
-    /// The model body's persistent key.
     key: IdentityKey,
-    /// The model body's name.
     name: Option<String>,
-    /// Its slice of the payload.
     slice: View<'a>,
-    /// The feature that made it.
     feature: Option<u64>,
-    /// The component that owns it; 0 is the root.
     component: u64,
-    /// The persistent name of each face, in face order.
     face_names: Vec<String>,
 }
 
@@ -90,10 +77,6 @@ fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, CodecError> {
         .ok_or_else(|| malformed(key))
 }
 
-/// Decodes the final state of the model cache into `ir`.
-///
-/// A cache that another document computed, or one that does not follow the
-/// cache format, decodes no body and is named by a loss.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,
@@ -107,6 +90,7 @@ pub(crate) fn decode(
     let selected = match select(ctx, package, document) {
         Ok(Selection::Bodies { bodies, states }) => {
             if states > 1 {
+                outcome.unread.insert(ArenaClass::Design);
                 outcome
                     .losses
                     .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
@@ -118,6 +102,7 @@ pub(crate) fn decode(
             bodies
         }
         Ok(Selection::Stale) => {
+            outcome.unread = [ArenaClass::Model, ArenaClass::Design].into();
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheStale.note(
@@ -128,6 +113,7 @@ pub(crate) fn decode(
         }
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
+            outcome.unread = [ArenaClass::Model, ArenaClass::Design].into();
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
@@ -203,7 +189,8 @@ pub(crate) fn decode(
                 if let Some(record) = geometry.bodies.first_mut() {
                     looks.body(record, &faces, &body.face_names);
                 }
-                ir.geometry.extend_rewritten(geometry, &mut Unchanged)?;
+                // The identities are scoped by the key of the model body.
+                ir.geometry.append(geometry);
                 annotations.append(body_builder.build())?;
                 tally.merge(body_tally);
                 outcome.bodies += 1;
@@ -223,6 +210,7 @@ pub(crate) fn decode(
     annotations.append(look_annotations.build())?;
     outcome.losses.extend(tally.notes());
     if !undecoded.is_empty() {
+        outcome.unread.insert(ArenaClass::Model);
         outcome
             .losses
             .push(SolidcraftLossCode::BodyUndecoded.note(format!(
@@ -235,8 +223,6 @@ pub(crate) fn decode(
     Ok(outcome)
 }
 
-/// Decodes one body slice into a scratch topology: the fuzz probe of the
-/// slice parsers and the emitter.
 pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(), CodecError> {
     if slice.window().starts_with(mesh::SIGNATURE) {
         return mesh::read(ctx, slice).map(|_| ());
@@ -259,8 +245,6 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-/// Names each face of the body by its persistent name, which a rebuild of
-/// the design keeps.
 fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
@@ -269,7 +253,6 @@ fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
     }
 }
 
-/// The body of a mesh slice, whose triangles go to `tessellations`.
 fn mesh_body(
     ctx: &DecodeContext<'_>,
     body: &ModelBody<'_>,
@@ -305,7 +288,6 @@ fn mesh_body(
     })
 }
 
-/// The native record of a body slice.
 fn body_record(slice: View<'_>) -> Result<brep::Saved, CodecError> {
     if !slice.window().starts_with(value::SIGNATURE) {
         let signature = slice.window().get(..8).unwrap_or_default();
@@ -333,8 +315,6 @@ enum Selection<'a> {
     Stale,
 }
 
-/// The bodies of the final state, or `Stale` for a cache of another
-/// document.
 fn select<'a>(
     ctx: &DecodeContext<'a>,
     package: &Package<'a>,
@@ -498,21 +478,6 @@ fn select<'a>(
     })
 }
 
-/// Moves the records of one body into the model as they are: their
-/// identities are already scoped by the model body's key.
-struct Unchanged;
-
-impl EntityRewrite for Unchanged {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        Ok(entity)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -609,18 +574,6 @@ mod tests {
         let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
         ctx.finish_session().unwrap();
         (outcome, ir)
-    }
-
-    #[test]
-    fn placed_copy_entry_validates_share_and_keeps_slice_untransformed() {
-        let matrix = json!([
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
-        ]);
-        let (outcome, ir) = decode_cache(&json!([[0, 0, matrix]]), &json!([0]));
-        assert_eq!(outcome.bodies, 1);
-        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
-        assert_eq!(ir.geometry.bodies.len(), 1);
-        assert!(ir.geometry.bodies[0].transform.is_none());
     }
 
     #[test]

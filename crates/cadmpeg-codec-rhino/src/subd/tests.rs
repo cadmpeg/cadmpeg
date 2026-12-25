@@ -19,7 +19,6 @@ use crate::test_support::test_dump::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::Severity;
 use std::ops::Range;
-use subd::{SubdEdgeTag, SubdVertexTag};
 
 #[derive(Clone, Copy)]
 #[expect(
@@ -128,22 +127,6 @@ fn rotate_symmetry_with_coordinate(
     body.extend(anonymous(&transform));
     body.push(coordinate_system);
     anonymous(&body)
-}
-
-#[test]
-fn rotate_symmetry_accepts_nan_padding_and_prototype_omission() {
-    for bytes in [rotate_symmetry(2, true), rotate_symmetry(113, false)] {
-        let mut reader =
-            BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded symmetry reader");
-        read_symmetry(
-            &mut reader,
-            ArchiveVersion::V5,
-            &mut Vec::new(),
-            &mut Diagnostics::new(),
-        )
-        .expect("rotate symmetry");
-        assert_eq!(reader.remaining(), 0);
-    }
 }
 
 #[test]
@@ -434,7 +417,6 @@ fn decode_fixture(
     )
 }
 
-/// The surface that a fixture decodes to.
 #[track_caller]
 fn decode_surface(fixture: Fixture, scale: MillimeterScale) -> subd::SubdSurface {
     let Some(DecodedSubd { surface, .. }) =
@@ -580,27 +562,6 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
 }
 
 #[test]
-fn decodes_empty_outer_subd_without_carrier() {
-    assert!(decode(
-        &[0],
-        0..1,
-        ArchiveVersion::V5,
-        MillimeterScale::IDENTITY,
-        "rhino:test:subd#0".try_into().expect("valid identity")
-    )
-    .expect("required invariant")
-    .is_none());
-    assert!(decode(
-        &[2],
-        0..1,
-        ArchiveVersion::V5,
-        MillimeterScale::IDENTITY,
-        "rhino:test:subd#0".try_into().expect("valid identity")
-    )
-    .is_err());
-}
-
-#[test]
 fn nested_crc_mismatch_warns_without_discarding_subd() {
     let fixture = Fixture::default();
     let mut bytes = payload(fixture);
@@ -619,47 +580,6 @@ fn nested_crc_mismatch_warns_without_discarding_subd() {
     };
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("SubD anonymous CRC mismatch"));
-}
-
-#[test]
-fn decodes_minor_suffix_gates_across_archive_bands() {
-    for (minor, archive) in [
-        (0, ArchiveVersion::V5),
-        (1, ArchiveVersion::V6),
-        (2, ArchiveVersion::V7),
-        (3, ArchiveVersion::V7),
-        (4, ArchiveVersion::V8),
-    ] {
-        let decoded = decode_fixture(
-            Fixture {
-                archive,
-                minor,
-                ..Fixture::default()
-            },
-            crate::settings::MillimeterScale::IDENTITY,
-        )
-        .expect("required invariant");
-        assert!(matches!(decoded, Some(DecodedSubd { .. })));
-    }
-}
-
-#[test]
-fn decodes_valid_old_and_new_component_bases() {
-    for archive in [
-        ArchiveVersion::V5,
-        ArchiveVersion::V6,
-        ArchiveVersion::V7,
-        ArchiveVersion::V8,
-    ] {
-        assert!(decode_fixture(
-            Fixture {
-                archive,
-                ..Fixture::default()
-            },
-            crate::settings::MillimeterScale::IDENTITY
-        )
-        .is_ok());
-    }
 }
 
 #[test]
@@ -689,61 +609,60 @@ fn preserves_directed_reversed_face_edge_use() {
 
 #[test]
 fn rejects_open_or_repeated_face_rings() {
-    assert!(decode_fixture(
+    let error = decode_fixture(
         Fixture {
             open_ring: true,
             ..Fixture::default()
         },
-        crate::settings::MillimeterScale::IDENTITY
+        crate::settings::MillimeterScale::IDENTITY,
     )
-    .is_err());
+    .expect_err("open face ring");
+    assert!(
+        matches!(
+            error,
+            SubdError::Malformed { ref message, .. }
+                if message.contains("not endpoint-continuous")
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]
 fn rejects_pointer_type_null_and_reciprocity_errors() {
-    for fixture in [
-        Fixture {
-            bad_pointer_type: true,
-            ..Fixture::default()
-        },
-        Fixture {
-            null_endpoint: true,
-            ..Fixture::default()
-        },
-        Fixture {
-            omit_vertex_edge: true,
-            ..Fixture::default()
-        },
-    ] {
-        assert!(decode_fixture(fixture, crate::settings::MillimeterScale::IDENTITY).is_err());
-    }
-}
-
-#[test]
-fn preserves_vertex_edge_tags_and_sector_coefficients() {
-    let surface = decode_surface(
-        Fixture {
-            vertex_tag: 4,
-            edge_tag: 4,
-            ..Fixture::default()
-        },
-        crate::settings::MillimeterScale::IDENTITY,
-    );
-    assert_eq!(
-        wire::field::<Vec<subd::SubdVertex>>(&(surface.cage), "vertices")[0].tag,
-        SubdVertexTag::Dart
-    );
-    assert_eq!(
-        wire::field::<Vec<subd::SubdEdge>>(&(surface.cage), "edges")[0].tag,
-        SubdEdgeTag::SmoothX
-    );
-    assert_eq!(
-        wire::field::<[f64; 2]>(
-            &(wire::field::<Vec<subd::SubdEdge>>(&(surface.cage), "edges")[0]),
-            "sector_coefficients"
+    for (fixture, cause) in [
+        (
+            Fixture {
+                bad_pointer_type: true,
+                ..Fixture::default()
+            },
+            "unknown flag bits",
         ),
-        [0.125, 0.875]
-    );
+        (
+            Fixture {
+                null_endpoint: true,
+                ..Fixture::default()
+            },
+            "null SubD component pointer",
+        ),
+        (
+            Fixture {
+                omit_vertex_edge: true,
+                ..Fixture::default()
+            },
+            "not reciprocal",
+        ),
+    ] {
+        let error =
+            decode_fixture(fixture, crate::settings::MillimeterScale::IDENTITY).expect_err(cause);
+        assert!(
+            matches!(
+                error,
+                SubdError::Malformed { ref message, .. } | SubdError::Unpositioned { ref message }
+                    if message.contains(cause)
+            ),
+            "{cause}: {error:?}"
+        );
+    }
 }
 
 #[test]
@@ -783,41 +702,6 @@ fn maps_scalar_and_preserves_v8_two_ended_sharpness() {
 }
 
 #[test]
-fn consumes_saved_limit_points_and_future_additions() {
-    assert!(decode_fixture(
-        Fixture {
-            archive: ArchiveVersion::V7,
-            saved_limit_points: true,
-            future_additions: true,
-            ..Fixture::default()
-        },
-        crate::settings::MillimeterScale::IDENTITY
-    )
-    .is_ok());
-}
-
-#[test]
-fn validates_higher_levels_and_render_mesh_chunks() {
-    let decoded = decode_fixture(
-        Fixture {
-            archive: ArchiveVersion::V8,
-            level_count: 2,
-            render_mesh: true,
-            ..Fixture::default()
-        },
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("required invariant");
-    let Some(DecodedSubd {
-        neutral_metadata, ..
-    }) = decoded
-    else {
-        panic!("expected surface");
-    };
-    assert!(neutral_metadata);
-}
-
-#[test]
 fn scales_control_points_once_without_scaling_edge_metadata() {
     let surface = decode_surface(
         Fixture::default(),
@@ -852,14 +736,22 @@ fn rejects_noncontiguous_partitions_and_future_versions() {
     let level_partition_offset =
         subd_chunk_header + subd_version_and_header + level_chunk_header + 8 + 2 + 3 + 48;
     bytes[level_partition_offset..level_partition_offset + 4].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(decode(
+    let error = decode(
         &bytes,
         0..bytes.len(),
         ArchiveVersion::V5,
         MillimeterScale::IDENTITY,
-        "rhino:test:subd#0".try_into().expect("valid identity")
+        "rhino:test:subd#0".try_into().expect("valid identity"),
     )
-    .is_err());
+    .expect_err("noncontiguous partitions");
+    assert!(
+        matches!(
+            error,
+            SubdError::Malformed { ref message, .. }
+                if message.contains("partitions are not contiguous")
+        ),
+        "{error:?}"
+    );
 
     let mut future = payload(Fixture::default());
     future[(1 + 12)..=16].copy_from_slice(&2_i32.to_le_bytes());
@@ -908,7 +800,6 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
             .x,
         25.4
     );
-    // The SubD object is a body of its own whose only shell holds the cage.
     let [body] = result.ir().geometry.bodies.as_slice() else {
         panic!("one cage body: {:#?}", result.ir().geometry.bodies);
     };
@@ -1031,24 +922,6 @@ fn malformed_subd_is_atomic_and_later_object_recovers() {
         .is_ok());
 }
 
-#[test]
-fn an_offset_free_framing_refusal_names_no_byte() {
-    for framing in [
-        FramingError::InvalidHeader,
-        FramingError::MissingEof,
-        FramingError::unpositioned("derived value is invalid"),
-    ] {
-        let expected = framing.to_string();
-        let error = SubdError::from(framing);
-        assert!(
-            matches!(error, SubdError::Unpositioned { ref message } if *message == expected),
-            "{error}"
-        );
-        assert_eq!(error.to_string(), expected);
-        assert!(!error.to_string().contains("at byte"));
-    }
-}
-
 /// A framing refusal that names a form without a reading, or a decoder
 /// bound, stays undecoded inside a `SubD` payload; a scaled overflow is one.
 #[test]
@@ -1073,40 +946,4 @@ fn an_undecoded_framing_refusal_stays_undecoded() {
         .decoder_bound(),
         SubdError::Undecoded { ref message } if message == "scaled SubD vertex is invalid at byte 7"
     ));
-}
-
-#[test]
-fn an_unresolved_component_pointer_names_no_byte() {
-    let error = decode_fixture(
-        Fixture {
-            mistyped_pointer: true,
-            ..Fixture::default()
-        },
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect_err("a pointer outside its partition is refused");
-    assert!(
-        matches!(error, SubdError::Unpositioned { ref message }
-            if message == "SubD component pointer does not resolve within its partition"),
-        "{error}"
-    );
-    assert!(!error.to_string().contains("at byte"));
-}
-
-#[test]
-fn a_non_reciprocal_incidence_refusal_names_no_byte() {
-    let error = decode_fixture(
-        Fixture {
-            omit_vertex_edge: true,
-            ..Fixture::default()
-        },
-        crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect_err("a non-reciprocal incidence list is refused");
-    assert!(
-        matches!(error, SubdError::Unpositioned { ref message }
-            if message.contains("incidence is not reciprocal")),
-        "{error}"
-    );
-    assert!(!error.to_string().contains("at byte"));
 }

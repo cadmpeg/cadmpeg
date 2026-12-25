@@ -7,26 +7,16 @@ use super::cell_content::formula::{Origin, Path};
 use super::is_spreadsheet;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// The objects of a document and their properties, by the names that a formula
-/// gives them.
 pub(crate) struct Names<'a> {
-    /// Each object by its id.
     by_id: HashMap<&'a str, &'a ObjectRecord>,
-    /// Each object by its name.
     by_name: HashMap<&'a str, &'a ObjectRecord>,
-    /// Each object by its label, where no other object has the label.
     by_label: HashMap<&'a str, Option<&'a ObjectRecord>>,
-    /// Each property by the id of its object and its name.
     properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
 }
 
-/// What a path names: an object, and the components of the path from the
-/// object's property on.
 pub(crate) struct Named<'a, 'p> {
     pub(crate) object: &'a ObjectRecord,
-    /// Empty where the path has an indexer.
     pub(crate) rest: &'p [String],
-    /// The link properties that the path follows to the object, in order.
     pub(crate) links: Vec<&'a PropertyRecord>,
 }
 
@@ -71,14 +61,6 @@ impl<'a> Names<'a> {
         self.properties.get(&(object.id().as_str(), name)).copied()
     }
 
-    /// What `path` names in a formula of `own`, `None` where it names something
-    /// outside the document. A path of one component, or one
-    /// that starts with `.`, names a property of `own`; a longer path names a
-    /// property of the object its first component names, by name and then by
-    /// label. It names a property of `own` where no object has the name, or
-    /// where that object has no such property and `own` has the first component
-    /// as one. A component after a link names a property of the object that the
-    /// link names.
     pub(crate) fn resolve<'p>(
         &self,
         own: &'a ObjectRecord,
@@ -127,9 +109,6 @@ impl<'a> Names<'a> {
         })
     }
 
-    /// Whether `object` can have the property `name`. The document does not
-    /// store the cells of a sheet, the properties that a link takes from its
-    /// object, and the pseudo properties of `FreeCAD` as properties.
     fn may_have(&self, object: &ObjectRecord, name: &str) -> bool {
         name.starts_with('_')
             || is_spreadsheet(&object.type_name)
@@ -137,8 +116,6 @@ impl<'a> Names<'a> {
             || self.property(object, name).is_some()
     }
 
-    /// The link property `name` of `object` and the other object that it names
-    /// in the document.
     fn linked(
         &self,
         object: &ObjectRecord,
@@ -168,10 +145,6 @@ impl<'a> Names<'a> {
 }
 
 impl<'a> Named<'a, '_> {
-    /// The parameter that `find` gives for the object and the path from its
-    /// property on. The flag states that the path goes on to the `Value` of
-    /// the parameter, the number of a quantity in the unit that `FreeCAD`
-    /// stores it in.
     pub(crate) fn parameter<P>(
         &self,
         find: impl Fn(&'a ObjectRecord, &[String]) -> Option<P>,
@@ -187,8 +160,6 @@ impl<'a> Named<'a, '_> {
     }
 }
 
-/// Whether the value of a link property is a tuple or `None`: an `XLink` that
-/// stores a sub-name, or a link that stores no target.
 pub(crate) fn refused(property: &PropertyRecord) -> bool {
     property.values().iter().any(|value| {
         let empty = |key: &str| value.attributes.get(key).is_some_and(String::is_empty);

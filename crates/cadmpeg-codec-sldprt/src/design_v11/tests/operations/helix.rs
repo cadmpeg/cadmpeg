@@ -8,6 +8,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature};
@@ -38,7 +39,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     );
     let (ir, read) = super::super::state_zero::read_fixture_for(ir);
     let mut native = crate::test_support::native::sldprt_native(&ir);
-    let hole = SketchEntityId::mint("sldprt:model:sketch-entity#test:hole").unwrap();
+    let hole = mint::<SketchEntityId>("sldprt:model:sketch-entity#test:hole");
     let mut two_circles = read.clone();
     let second = two_circles
         .sketch_entities
@@ -49,7 +50,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     two_circles
         .sketch_entities
         .push(crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint("sldprt:model:sketch-entity#test:second").unwrap(),
+            mint::<SketchEntityId>("sldprt:model:sketch-entity#test:second"),
             second.sketch.clone(),
             second.geometry.clone(),
         ));
@@ -99,7 +100,6 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     };
 }
 
-/// The law of a helix of `dimensions`, and the names of its native options.
 fn law(
     dimensions: &[(&str, &str)],
     check: impl FnOnce(&HelixLaw, Vec<&str>, &dyn Fn(&str) -> ParameterId),

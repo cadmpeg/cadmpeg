@@ -8,19 +8,17 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::configuration::{Arrangement, Overrides, ParameterOverride};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ids::{ArrangementId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome, WritePath};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_test_support::solidcraft::{solidcraft_text, with_outside_driver};
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -55,16 +53,7 @@ fn named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feat
 }
 
 fn parameter(ir: &CadIr, name: &str) -> ParameterId {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|found| found.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("parameter {name}"))
+    cadmpeg_test_support::design::parameter_named(ir, name)
         .id
         .clone()
 }
@@ -80,46 +69,6 @@ fn rectangle_ir() -> CadIr {
             .into_parts()
             .0
     })
-}
-
-#[test]
-fn box_dimensions_do_not_reuse_the_base_cache_under_an_arrangement() {
-    let mut ir = design::cube_with_extrusion();
-    let Dimension::Parameter(id) = design::push_length::<Length>(&mut ir, "Boss", "box_side", 10.0)
-    else {
-        panic!("box parameter")
-    };
-    let arrangement: ArrangementId = "test:design:arrangement#one".try_into().unwrap();
-    let mut overrides = Overrides::default();
-    overrides.parameters.insert(
-        id.clone(),
-        ParameterOverride {
-            expression: Some(solidcraft_text("15 mm")),
-            value: Some(ParameterValue::Number(FiniteReal::new(15.0).unwrap())),
-        },
-    );
-    ir.design.arrangements.push(Arrangement {
-        id: arrangement.clone(),
-        scope: ir.design.scopes[0].definition.clone(),
-        name: None,
-        kind: None,
-        configuration: None,
-        overrides,
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    });
-    ir.design.scopes[0].active_arrangements.insert(arrangement);
-    assert_eq!(effective_numbers(&ir).unwrap()[&id], 15.0);
-    ir.design.arrangements[0]
-        .overrides
-        .parameters
-        .get_mut(&id)
-        .unwrap()
-        .value = None;
-    assert!(!effective_numbers(&ir).unwrap().contains_key(&id));
 }
 
 #[test]
@@ -314,6 +263,37 @@ fn clean_parametric_lowering_reports_editable_features() {
         .find(|parameter| parameter["name"] == "d")
         .unwrap();
     assert_eq!(depth["expr"], "2 * w + 5 mm");
+}
+
+#[test]
+fn a_feature_with_unread_operands_is_not_written_live() {
+    let mut ir = rectangle_ir();
+    let id = named(&ir, "Extrude1").id.clone();
+    let extrude = ir.design.features.iter_mut().find(|held| held.id == id);
+    extrude.unwrap().unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let error = document(&ir, Encoding::Json, None).unwrap_err().to_string();
+    assert!(error.contains("operands that were not read"), "{error}");
+    assert!(error.contains(id.as_str()), "{error}");
+}
+
+#[test]
+fn the_cleanup_of_a_result_that_the_target_does_not_hold_is_named() {
+    let mut ir = rectangle_ir();
+    let id = named(&ir, "Extrude1").id.clone();
+    let named_in = |ir: &CadIr| {
+        let (report, document) = synthesize(ir);
+        assert_eq!(document["features"][1]["name"], "Extrude1");
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains("splitter boundaries")
+                && loss.message.contains(id.as_str())
+        })
+    };
+    assert!(!named_in(&ir));
+    let features = &mut ir.design.features;
+    let extrude = features.iter_mut().find(|held| held.id == id).unwrap();
+    extrude.definition.refine = Some(true);
+    assert!(named_in(&ir));
 }
 
 #[test]

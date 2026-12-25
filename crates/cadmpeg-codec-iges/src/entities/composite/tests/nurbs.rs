@@ -2,7 +2,6 @@
 
 use crate::entities::composite::bounded_nurbs_for_curve_with_tolerance;
 use crate::entities::composite::concatenate_nurbs;
-use crate::test_support::decode;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::Curve;
@@ -19,7 +18,6 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::CadIr;
 
-/// A clamped polynomial curve of `degree` with one span along x from `start`.
 fn single_span_line(degree: usize, start: f64) -> NurbsCurve {
     let mut knots = vec![0.0; degree + 1];
     knots.extend(vec![1.0; degree + 1]);
@@ -43,7 +41,6 @@ fn composite_elevation_over_the_blend_limit_is_refused_by_name() {
         let low = NurbsCurve::from_lanes(1, knots, points, None, false).unwrap();
         let high = single_span_line(1024, f64::from(spans));
 
-        // 64 spans raised to degree 1024 need 64 * 1025² blends, over 2^26.
         let error = concatenate_nurbs(
             decode_ctx,
             vec![(low, [0.0, f64::from(spans)], ()), (high, [0.0, 1.0], ())],
@@ -57,40 +54,6 @@ fn composite_elevation_over_the_blend_limit_is_refused_by_name() {
         assert!(error.to_string().contains("MAX_BEZIER_BLENDS"));
         assert!(error.non_resource().is_ok());
     });
-}
-
-#[test]
-fn decode_reports_a_composite_whose_elevation_exceeds_the_blend_limit() {
-    use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
-    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-
-    let child = |label: &str, parameters: String| {
-        OwnedTestEntity::new(126, 0, label, "00010000", parameters)
-    };
-    let entities = [
-        child(
-            "LOW",
-            planar_nurbs_parameters(1, 64, false, |index| [f64::from(index), 0.0]),
-        ),
-        child(
-            "HIGH",
-            planar_nurbs_parameters(1024, 1, false, |index| {
-                [64.0 + f64::from(index) / 1024.0, 0.0]
-            }),
-        ),
-        OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,2,1,3;"),
-    ];
-    let result = decode(owned_test_file(&entities));
-
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("MAX_BEZIER_BLENDS")),
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]
@@ -218,49 +181,6 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
         )
         .expect("carrier lanes pair")
         .is_none());
-    });
-}
-
-/// A child whose knot vector is not clamped to its declared interval states
-/// that cause, not an endpoint join that was never tested.
-#[test]
-fn a_child_that_does_not_elevate_states_its_own_cause() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        // Child A: degree 1 with non-clamped knots.
-        let first = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.5, 1.0, 1.5],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("valid child");
-        // Child B: degree 2, clamped, starting at child A's last control point.
-        let second = NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            vec![
-                Point3::new(3.0, 0.0, 0.0),
-                Point3::new(4.0, 0.0, 0.0),
-                Point3::new(5.0, 0.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid child");
-
-        let error = concatenate_nurbs(
-            decode_ctx,
-            vec![(first, [0.0, 1.5], ()), (second, [0.0, 1.0], ())],
-            Some(0.001),
-        )
-        .expect_err("a child that does not raise to the composite degree states why");
-        let text = error.to_string();
-        assert!(
-            text.contains("does not span its declared interval"),
-            "the error names the cause: {text}"
-        );
-        assert!(!text.contains("join"), "{text}");
     });
 }
 

@@ -11,21 +11,20 @@ use super::Owned;
 use crate::design::datum::work_point_input_history_state_id;
 use crate::design::sketches::Sketches;
 use crate::history::scope_graph::{ScopeHistoryGraph, ScopeHistoryPredecessor};
-use crate::ids::native_stream;
-use crate::native::F3dNative;
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::swept_selection::DesignSelectedProfile;
-use crate::records::feature::work_geometry::{DesignWorkPointInput, DesignWorkPointInputCarrier};
-use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignWorkPointInput, DesignWorkPointInputCarrier,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 
-/// The features of a document by the records that name them.
 struct Index<'a> {
     scopes: HashMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,
-    /// By the entity id of the sketch.
     placements: HashMap<(&'a str, u64), usize>,
     sketches: HashMap<&'a SketchId, usize>,
-    /// The sketch that holds a point, by the record of the point.
     points: HashMap<&'a str, usize>,
 }
 
@@ -87,8 +86,6 @@ impl<'a> Index<'a> {
         Some(self.scopes.get(&(stream, record))?.0)
     }
 
-    /// The feature that an entity selection of a feature of `kind` names: a
-    /// sketch by a part of it, the seed of a pattern, or a work plane.
     fn selected(
         &self,
         stream: &str,
@@ -114,8 +111,6 @@ impl<'a> Index<'a> {
         Some(seed.or_else(plane)?.0)
     }
 
-    /// The feature that an input of a construction point of `scope`, or the
-    /// place of a hole, names by its record.
     fn carried(&self, stream: &str, input: &DesignWorkPointInput) -> Option<usize> {
         match input.carrier()? {
             DesignWorkPointInputCarrier::SketchPoint { selection } => {
@@ -143,7 +138,6 @@ fn pattern(kind: &DesignFeatureKind) -> bool {
     )
 }
 
-/// Whether a feature of `kind` names whole bodies of its input state.
 fn takes_bodies(kind: &DesignFeatureKind) -> bool {
     pattern(kind)
         || matches!(
@@ -155,8 +149,6 @@ fn takes_bodies(kind: &DesignFeatureKind) -> bool {
         )
 }
 
-/// The feature of each parameter that an expression names, with the feature
-/// of the parameter that has the expression.
 fn expressions(
     parameters: &[crate::design::parameters::Parameter],
     features: &[Owned],
@@ -186,7 +178,6 @@ fn expressions(
         .collect()
 }
 
-/// The positions of the features that each of `features` consumes.
 pub(super) fn read(
     native: &F3dNative,
     sketches: &Sketches,

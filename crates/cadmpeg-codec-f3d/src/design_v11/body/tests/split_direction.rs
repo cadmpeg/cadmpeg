@@ -2,13 +2,11 @@
 //! The inputs of the direction of an along-vector Split Face.
 
 use super::*;
-use crate::records::feature::split_face::{
+use crate::test_support::direction_frame::located_direction;
+use cadmpeg_f3d_native::records::feature::split_face::{
     DesignSplitFaceDirectionReference, DesignSplitFaceMethodControl, DesignSplitFaceOperation,
 };
-use crate::test_support::direction_frame::located_direction;
 
-/// The feature with a Split Face along Z whose carrier has the frame `frame`
-/// and the complete run of the selections `inputs`.
 fn split_along(inputs: &[u64], frame: DesignDirectionFrame) -> Stated {
     split_document(inputs, frame).stated()
 }
@@ -63,7 +61,6 @@ fn direction(stated: Stated) -> Construction<kinds::Direction> {
     direction
 }
 
-/// The inputs of the direction of a Split Face with the selections `inputs`.
 fn direction_inputs(inputs: &[u64]) -> Vec<ConstructionInput> {
     let direction = direction(split_along(inputs, DesignDirectionFrame::Owner));
     assert_eq!(direction.resolved, Some(UnitVector3::Z_AXIS));

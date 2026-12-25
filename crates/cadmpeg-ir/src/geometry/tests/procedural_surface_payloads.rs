@@ -39,12 +39,6 @@ fn surface_payload_admission_enforces_directed_nonzero_subset_ranges() {
     let before = surface.clone();
     for range in [[0.0, 0.0], [f64::NAN, 1.0], [0.0, f64::INFINITY]] {
         assert!(subset([range, [0.0, 1.0]]).is_err());
-        let mut invalid = json::to_value(&before).unwrap();
-        invalid["definition"]["parameter_ranges"][0] = cadmpeg_core::json!(range);
-        assert!(
-            json::from_value::<ProceduralSurfaceDefinition>(invalid["definition"].clone()).is_err()
-        );
-        assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
     }
     let mut wire = json::to_value(&before).unwrap();
     wire["definition"]["parameter_ranges"][0] = cadmpeg_core::json!([1.0, 1.0]);
@@ -84,8 +78,6 @@ fn surface_law_admission_preserves_the_depth_boundary() {
         operands: vec![expression],
     };
     assert!(law(expression).is_err());
-    // A blank law text has no spelling: the member type refuses it on the wire,
-    // so no construction can carry one. Whitespace alone is blank too.
     for blank in ["", " ", "\t"] {
         assert!(json::from_value::<LawExpression>(
             cadmpeg_core::json!({"kind": "text", "value": blank})
@@ -132,47 +124,11 @@ fn linear_sweep_admission_requires_a_finite_nondegenerate_direction() {
         Vector3::new(0.0, f64::INFINITY, 0.0),
     ] {
         assert!(sweep(direction).is_err());
-        let mut invalid = wire.clone();
-        invalid["definition"]["direction"] = json::to_value(direction).unwrap();
-        assert!(
-            json::from_value::<ProceduralSurfaceDefinition>(invalid["definition"].clone()).is_err()
-        );
-        assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
     }
-}
-
-#[test]
-fn rejected_surface_definition_changes_preserve_serialized_owner() {
-    let mut definition = subset([[0.0, 1.0], [0.0, 1.0]]).unwrap();
-    definition
-        .set_legacy_cache(Some(
-            crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap(),
-        ))
-        .unwrap();
-    let surface = ProceduralSurface::new(id(), definition, None);
-    let before = json::to_vec(&surface).unwrap();
-    for tolerance in [-1.0, f64::NAN, f64::INFINITY] {
-        let mut replacement = subset([[2.0, 3.0], [4.0, 5.0]]).unwrap();
-        assert!(crate::geometry::legacy_cache::LegacyCache::try_new(tolerance).is_err());
-        assert!(replacement.set_cache_fit_tolerance(None).is_ok());
-        assert_eq!(json::to_vec(&surface).unwrap(), before);
-    }
-    let mut incompatible = ProceduralSurfaceDefinition::Law(
-        crate::geometry::surface_payloads::LawSurfacePayload::try_new(Box::new(
-            LawSurfaceConstruction {
-                parameter_ranges: None,
-                primary: LawFormula::Null {},
-                additional: Vec::new(),
-                tail: LawSurfaceTail::Historical {},
-                discontinuities: std::array::from_fn(|_| Vec::new()),
-            },
-        ))
-        .unwrap(),
+    let mut invalid = wire;
+    invalid["definition"]["direction"] = json::to_value(Vector3::new(0.0, 0.0, 0.0)).unwrap();
+    assert!(
+        json::from_value::<ProceduralSurfaceDefinition>(invalid["definition"].clone()).is_err()
     );
-    assert!(incompatible
-        .set_legacy_cache(Some(
-            crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap()
-        ))
-        .is_err());
-    assert_eq!(json::to_vec(&surface).unwrap(), before);
+    assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
 }

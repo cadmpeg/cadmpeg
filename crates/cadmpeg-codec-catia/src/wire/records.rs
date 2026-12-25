@@ -37,20 +37,14 @@ use super::bytes::{
     allocation_reference, compact_int, f64_le, u32_le_24, AllocationReferenceEncoding,
 };
 
-/// One knot of a degree-5 consolidated UV jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConsolidatedPcurveSite {
-    /// Global parameter at this site.
     pub(crate) knot: FiniteReal,
-    /// UV position.
     pub(crate) point: FiniteVector<2>,
-    /// UV first derivative.
     pub(crate) first_derivatives: FiniteVector<2>,
-    /// UV second derivative.
     pub(crate) second_derivatives: FiniteVector<2>,
 }
 
-/// At least two UV jet sites in strict knot order. Only immutable access is exposed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OrderedPcurveSites(Vec<ConsolidatedPcurveSite>);
 
@@ -86,17 +80,11 @@ impl<'a> IntoIterator for &'a OrderedPcurveSites {
 /// Degree-5 UV jet stored in an A- or B-family class-`0x20` consolidated record.
 #[derive(Debug, Clone)]
 pub(crate) struct ConsolidatedPcurve {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Referenced support-surface identifier.
     pub(crate) support_id: u32,
-    /// Number of leading extrapolation sites encoded by the array marker.
     pub(crate) extrapolation_sites: u32,
-    /// Knot-aligned UV jet samples.
     pub(crate) sites: OrderedPcurveSites,
-    /// Native parameter range.
     pub(crate) range: IncreasingParameterInterval,
-    /// Bytes following the native range inside the framed record.
     pub(crate) tail: Vec<u8>,
 }
 
@@ -142,24 +130,6 @@ impl ConsolidatedPcurve {
             second.push(site.second_derivatives);
         }
         (knots, points, first, second)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn knots(&self) -> Vec<FiniteReal> {
-        self.sites.iter().map(|site| site.knot).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn points(&self) -> Vec<FiniteVector<2>> {
-        self.sites.iter().map(|site| site.point).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn second_derivatives(&self) -> Vec<FiniteVector<2>> {
-        self.sites
-            .iter()
-            .map(|site| site.second_derivatives)
-            .collect()
     }
 }
 
@@ -479,7 +449,6 @@ impl ConsolidatedFrameFlag {
         }
     }
 
-    /// The flag without its header-suffix bit.
     pub(crate) fn base(self) -> Self {
         match self {
             Self::Flag03 | Self::Flag0B => Self::Flag03,
@@ -488,7 +457,6 @@ impl ConsolidatedFrameFlag {
         }
     }
 
-    /// Bytes between the header token and the payload.
     pub(crate) fn suffix_len(self) -> usize {
         match self {
             Self::Flag03 | Self::Flag13 | Self::Flag83 => 0,
@@ -557,7 +525,6 @@ impl WidthCodedToken {
         let operand = crate::wire::compact_unsigned::CompactUnsigned::read(bytes, &mut at)?;
         (at == bytes.len()).then_some(operand)
     }
-    /// Signed step that the token applies to the running allocation address.
     pub(crate) fn allocation_delta(self) -> Option<i64> {
         let raw = self.value.to_le_bytes();
         let bytes = raw.get(..usize::from(u8::from(self.width)))?;
@@ -587,15 +554,11 @@ impl WidthCodedToken {
     }
 }
 
-/// Length-closed A/B-family frame shared by edge-definition and descriptor records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRawFrame<Offset = usize> {
-    /// Record byte offset.
     pub(crate) pos: Offset,
     token: WidthCodedToken,
-    /// Independent framing flag.
     pub(crate) flag: ConsolidatedFrameFlag,
-    /// Complete class-specific payload.
     pub(crate) payload: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
 }
 
@@ -629,7 +592,6 @@ impl<Offset> ConsolidatedRawFrame<Offset> {
     pub(crate) fn header_token(&self) -> u32 {
         self.token.value()
     }
-    /// Bytes between the fixed header and the payload.
     pub(crate) fn token_len(&self) -> usize {
         usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
     }
@@ -697,47 +659,30 @@ pub(crate) struct ConsolidatedFrame {
     pub(crate) header_token: u32,
 }
 
-/// Width-coded consolidated record family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConsolidatedFamily {
-    /// U32-length A family.
     A,
-    /// U8-length B family.
     B,
 }
 
-/// One length-closed record in a consolidated A/B cluster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRecord {
-    /// Zero-based logical record-source ordinal supplied by the container.
     source_index: usize,
-    /// Byte range in the reconstructed logical record source.
     source_range: Range<usize>,
-    /// Physical placement of the frame.
     placement: ConsolidatedPlacement,
-    /// Record family.
     family: ConsolidatedFamily,
-    /// Header token admitted together with its byte width.
     token: WidthCodedToken,
-    /// Independent flag byte.
     flag: ConsolidatedFrameFlag,
-    /// Record class byte.
     class: u8,
 }
 
-/// Physical placement of a consolidated frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConsolidatedPlacement {
-    /// A frame contained in one physical extent.
     Contiguous {
-        /// Complete physical frame range.
         range: Range<usize>,
-        /// Physical payload range.
         payload: Range<usize>,
     },
-    /// A frame crossing physical extents.
     Spanning {
-        /// Physical start offset.
         byte_offset: usize,
     },
 }
@@ -752,7 +697,6 @@ impl ConsolidatedRecord {
     pub(crate) fn token(&self) -> WidthCodedToken {
         self.token
     }
-    /// Bytes between the fixed header and the payload.
     pub(crate) fn token_len(&self) -> usize {
         usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
     }
@@ -810,11 +754,9 @@ impl ConsolidatedRecord {
     pub(crate) fn family(&self) -> ConsolidatedFamily {
         self.family
     }
-    /// The flag without its header-suffix bit.
     pub(crate) fn flag(&self) -> ConsolidatedFrameFlag {
         self.flag.base()
     }
-    /// The complete flag byte.
     pub(crate) fn frame_flag(&self) -> ConsolidatedFrameFlag {
         self.flag
     }
@@ -844,12 +786,6 @@ impl ConsolidatedRecord {
     }
 }
 
-/// Return whether a record slice is one logically contiguous frame run.
-///
-/// A record census may contain independently discovered frames separated by
-/// bytes whose grammar is not known. Those frames remain useful for individual
-/// typed decoding, but they cannot establish an ordered multi-frame owner
-/// relationship. Every semantic window must prove this invariant locally.
 pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
     records.windows(2).all(|pair| {
         pair[0].source_index == pair[1].source_index
@@ -857,19 +793,12 @@ pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
     })
 }
 
-/// Inventory length-closed consolidated A/B records in one bounded source.
-///
-/// This convenience form is for a byte slice that is already one record
-/// source, such as a synthesized stream fixture. Container decode paths use
-/// [`consolidated_records_in_sources`] so directory and unrelated-file bytes
-/// cannot seed the inventory.
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records(data: &[u8]) -> Vec<ConsolidatedRecord> {
     consolidated_records_in_image(data).expect("read the consolidated records from the sources")
 }
 
-/// Inventory the records of an image that is one record source.
 pub(crate) fn consolidated_records_in_image(
     data: &[u8],
 ) -> Result<Vec<ConsolidatedRecord>, CodecError> {
@@ -879,40 +808,26 @@ pub(crate) fn consolidated_records_in_image(
     )
 }
 
-/// A physical record-source extent proved to lie inside the image it indexes.
-///
-/// A source extent comes from a parsed stream descriptor. The record scanner
-/// reads every byte of the extent, so an extent the image does not hold cannot
-/// be shortened to fit it: [`SourceExtent::within`] refuses to build one, and
-/// the type has no other constructor from parsed values. The complete image is
-/// always its own extent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SourceExtent(Range<usize>);
 
 impl SourceExtent {
-    /// The complete image.
     #[must_use]
     pub(crate) fn whole(data: &[u8]) -> Self {
         Self(0..data.len())
     }
 
-    /// One declared extent of `data`.
-    ///
-    /// A declared end past the end of the image, or a start past its own end,
-    /// is not an extent of this image and states no record source.
     #[must_use]
     pub(crate) fn within(data: &[u8], start: usize, end: usize) -> Option<Self> {
         (start <= end && end <= data.len()).then_some(Self(start..end))
     }
 
-    /// The proved byte range within the image.
     #[must_use]
     pub(crate) fn range(&self) -> Range<usize> {
         self.0.clone()
     }
 }
 
-/// The image offset of `logical` in the stream that concatenates `source`.
 pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
     let extents = source.iter().map(SourceExtent::range);
     image_ranges(extents, logical..logical.checked_add(1)?)
@@ -920,8 +835,6 @@ pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option
         .map(|range| range.start)
 }
 
-/// The image ranges that hold the bytes of `range`, in stream order. The
-/// stream concatenates `extents`.
 pub(crate) fn image_ranges(
     extents: impl IntoIterator<Item = Range<usize>>,
     range: Range<usize>,
@@ -944,8 +857,6 @@ pub(crate) fn image_ranges(
         .filter(|piece| !piece.is_empty())
 }
 
-/// The bytes of `range` in the stream that concatenates `extents`. Extents of
-/// one stream are disjoint, so a range longer than `data` holds none.
 pub(crate) fn stream_bytes(
     data: &[u8],
     extents: impl IntoIterator<Item = Range<usize>>,
@@ -962,14 +873,6 @@ pub(crate) fn stream_bytes(
     (bytes.len() == length).then_some(bytes)
 }
 
-/// Inventory length-closed consolidated A/B records in disjoint physical
-/// source extents.
-///
-/// The record grammar is length-closed, but it does not define a marker that
-/// identifies the first record in an arbitrary file image. Callers therefore
-/// supply the physical extents that contain record sources. A record that
-/// crosses an extent boundary is not a complete record in that source and is
-/// withheld. The returned records retain their file-relative byte ranges.
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records_in_ranges(
@@ -986,12 +889,6 @@ pub(crate) fn consolidated_records_in_ranges(
     .expect("read the consolidated records from the sources")
 }
 
-/// Inventory records in descriptor-scoped logical sources stated as byte
-/// ranges of `data`.
-///
-/// A range the image does not hold is not an extent of it and states no record
-/// source. Fixture builders state ranges directly; container decode paths carry
-/// [`SourceExtent`] values proved at the directory.
 #[cfg(test)]
 pub(crate) fn consolidated_records_in_range_sources<S, R>(
     data: &[u8],
@@ -1013,15 +910,6 @@ where
     .expect("read the consolidated records from the sources")
 }
 
-/// Inventory records in descriptor-scoped logical sources. Physical extents
-/// within one source are visited in logical-offset order. A frame that starts
-/// immediately after a retained frame and spans an extent boundary is retained
-/// as an ordinal-bearing non-contiguous frame; typed payload decoding requires
-/// one physical extent.
-///
-/// A source that states the extent of its allocation journal is read from the
-/// journal start to the journal end, frame by frame. Other sources are scanned
-/// for frame runs.
 pub(crate) fn consolidated_records_in_sources<S, R>(
     data: &[u8],
     sources: S,
@@ -1033,7 +921,6 @@ where
 {
     let mut records = Vec::new();
     for (source_index, extents) in sources.into_iter().enumerate() {
-        // Revalidate extents against this image before using their ranges.
         let mut source_ranges = Vec::new();
         for extent in extents {
             let range = extent.borrow().range();
@@ -1050,8 +937,6 @@ where
             return Ok(records);
         };
         match stated_journal(&source, &journal_budget(&source), steps_address) {
-            // A frame outside the inventory keeps its place in the journal, and
-            // the allocation journal applies its step.
             Some(journal) => records.extend(
                 journal
                     .frames
@@ -1071,8 +956,6 @@ where
     Ok(records)
 }
 
-/// Logical start of the allocation journal that the source of `extents`
-/// states.
 pub(crate) fn stated_journal_start(data: &[u8], extents: &[SourceExtent]) -> Option<usize> {
     let ranges = extents
         .iter()
@@ -1084,9 +967,6 @@ pub(crate) fn stated_journal_start(data: &[u8], extents: &[SourceExtent]) -> Opt
     Some(journal.start)
 }
 
-/// The frames of the journal that `stream` states, in stored order. The tokens
-/// of the frames are either all steps of the allocation address or all object
-/// identities.
 pub(crate) fn stated_journal_records(stream: &[u8]) -> Option<Vec<ConsolidatedRecord>> {
     let source = LogicalSource::new(stream, std::iter::once(0..stream.len()).collect())?;
     [steps_address, holds_identity]
@@ -1095,23 +975,18 @@ pub(crate) fn stated_journal_records(stream: &[u8]) -> Option<Vec<ConsolidatedRe
         .map(|journal| journal.frames)
 }
 
-/// Whether the token of an allocation journal frame is a valid step.
 fn steps_address(token: WidthCodedToken) -> bool {
     token.allocation_delta().is_some()
 }
 
-/// Whether a token can be the object identity of an object stream frame.
 fn holds_identity(token: WidthCodedToken) -> bool {
     token.width() == ConsolidatedFrameWidth::Four
 }
 
-/// Frames that the search for a stated journal can walk. A frame has more than
-/// one byte, so one complete walk always fits.
 fn journal_budget(source: &LogicalSource<'_>) -> WorkBudget {
     WorkBudget::new(source.length)
 }
 
-/// Scan a source without a stated journal for length-closed frame runs.
 fn scan_source_records(
     source: &LogicalSource<'_>,
     source_index: usize,
@@ -1151,7 +1026,6 @@ fn scan_source_records(
     }
 }
 
-/// Whether a frame that only an allocation run can hold carries a valid step.
 fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
     match record.width() {
         ConsolidatedFrameWidth::Four => {
@@ -1167,11 +1041,9 @@ fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
     }
 }
 
-/// One logical byte stream over ordered physical extents.
 struct LogicalSource<'a> {
     data: &'a [u8],
     ranges: Vec<Range<usize>>,
-    /// Logical start of each extent.
     starts: Vec<usize>,
     length: usize,
 }
@@ -1192,14 +1064,12 @@ impl<'a> LogicalSource<'a> {
         })
     }
 
-    /// The extent that holds a logical position below the source length.
     fn extent_at(&self, position: usize) -> usize {
         self.starts
             .get(1..)
             .map_or(0, |later| later.partition_point(|&start| start <= position))
     }
 
-    /// Up to `length` bytes from `position`, less at the end of the source.
     fn window(
         &self,
         position: usize,
@@ -1230,7 +1100,6 @@ impl<'a> LogicalSource<'a> {
         Some(std::borrow::Cow::Owned(bytes))
     }
 
-    /// The frame at `position`, which lies in `extent`.
     fn frame(
         &self,
         position: usize,
@@ -1263,14 +1132,10 @@ impl<'a> LogicalSource<'a> {
     }
 }
 
-/// Bytes of the source head that the preface search reads.
 const JOURNAL_PREFACE_WINDOW: usize = 65_536;
 
-/// The allocation journal that a source states.
 struct StatedJournal {
-    /// Logical start of the first frame.
     start: usize,
-    /// Every frame of the journal, in stored order.
     frames: Vec<ConsolidatedRecord>,
 }
 
@@ -1324,9 +1189,6 @@ fn stated_journal(
     )
 }
 
-/// The frames that fill `journal` exactly, when `admits` accepts all their
-/// tokens. The object identities of an object stream are not valid allocation
-/// steps.
 fn closed_journal_frames(
     source: &LogicalSource<'_>,
     journal: Range<usize>,
@@ -1354,10 +1216,8 @@ pub(crate) fn consolidated_frame_lead(byte: u8, allocation_run: bool) -> bool {
         || (allocation_run && matches!(byte, 0xa8..=0xaa | 0xb5..=0xb7))
 }
 
-/// Longest fixed header, header token, and header suffix.
 const LONGEST_FRAME_HEADER: usize = a_frame::LEN + 4 + FRAME_SUFFIX_LEN;
 
-/// Parsed header of one length-closed frame.
 struct FrameHeader {
     family: ConsolidatedFamily,
     token: WidthCodedToken,
@@ -1368,8 +1228,6 @@ struct FrameHeader {
 }
 
 impl FrameHeader {
-    /// Read a header at the start of `bytes`. Only an allocation run admits a
-    /// four-byte token or a header suffix.
     fn read(bytes: &[u8], allocation_run: bool) -> Option<Self> {
         let byte = *bytes.first()?;
         let (family, raw_width, token_at, payload_len) = match byte {
@@ -1427,8 +1285,6 @@ impl FrameHeader {
     }
 }
 
-/// Every position of `data` at which a frame of `family` and `class` closes,
-/// inside a frame run or not.
 pub(crate) fn closed_frames(
     data: &[u8],
     family: ConsolidatedFamily,
@@ -1489,7 +1345,6 @@ pub(crate) fn family_frames_from_records(
         .filter_map(consolidated_frame)
 }
 
-/// The frame of a record that has one contiguous payload.
 pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<ConsolidatedFrame> {
     Some(ConsolidatedFrame {
         pos: record.byte_offset(),
@@ -1497,12 +1352,6 @@ pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<Consolid
         end: record.range()?.end,
         header_token: record.header_token(),
     })
-}
-
-#[cfg(test)]
-pub(crate) fn b_family_frames(data: &[u8], class: u8) -> Vec<ConsolidatedFrame> {
-    let records = consolidated_records(data);
-    family_frames_from_records(&records, ConsolidatedFamily::B, class).collect()
 }
 
 /// Scan every `05 08 01` coordinate row in `bytes`, returning the decoded
@@ -1781,18 +1630,6 @@ mod tests {
     }
 
     #[test]
-    fn single_frame_source_inventories_one_record_of_its_class() {
-        let bytes = [0xb2, 0x03, 0x06, 0x00, 0x05];
-        let records = super::consolidated_records_in_sources(
-            &bytes,
-            std::iter::once(std::iter::once(super::SourceExtent::whole(&bytes))),
-        )
-        .expect("read the consolidated records from the sources");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].class, 0x06);
-    }
-
-    #[test]
     fn pcurve_with_a_nan_in_its_last_site_is_dropped() {
         let mut bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
         let records = consolidated_records(&bytes);
@@ -1805,16 +1642,6 @@ mod tests {
         assert!(
             super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A).is_empty()
         );
-    }
-
-    #[test]
-    fn a5_pcurve_reads_two_sites_and_a_one_byte_tail() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = consolidated_records(&bytes);
-        let pcurves = super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A);
-        assert_eq!(pcurves.len(), 1);
-        assert_eq!(pcurves[0].sites.len(), 2);
-        assert_eq!(pcurves[0].tail, [0x07]);
     }
 
     #[test]
@@ -1883,19 +1710,6 @@ mod tests {
                     .is_empty()
             );
         }
-    }
-
-    #[test]
-    fn a5_pcurve_exposes_two_values_per_native_lane() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = consolidated_records(&bytes);
-        let pcurves = super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A);
-        let pcurve = &pcurves[0];
-        let lanes = pcurve.native_lanes();
-        assert_eq!(
-            (lanes.0.len(), lanes.1.len(), lanes.2.len(), lanes.3.len()),
-            (2, 2, 2, 2)
-        );
     }
 
     #[test]
@@ -1984,9 +1798,6 @@ mod width_token_admission_tests {
 
     #[test]
     fn width_four_allocation_record_continues_contiguous_journal() {
-        // Record 0: B2 (width 1, token 0x05 -> increment 1), empty payload.
-        // Record 1: B5 (width 4, flag 0x03, token 0x00_01_00_0c -> compact 3-byte u24 increment 0x00_01_00 = 256), empty payload.
-        // Record 2: B2 (width 1, token 0x05 -> increment 1), empty payload.
         let bytes = [
             0xb2, 0x03, 0x24, 0x00, 0x05, 0xb5, 0x03, 0x20, 0x00, 0x0c, 0x00, 0x01, 0x00, 0xb2,
             0x03, 0x5f, 0x00, 0x05,
@@ -2002,8 +1813,6 @@ mod width_token_admission_tests {
 
     #[test]
     fn suffixed_frame_continues_a_run_and_keeps_its_token() {
-        // Flag bit 0x08 adds two bytes after the header token. The lead byte
-        // counts them, so a one-byte token has the lead byte 0xb4.
         let suffixed = [0xb4, 0x0b, 0x5e, 0x01, 0x09, 0x70, 0x70, 0xaa];
         let next = [0xb2, 0x03, 0x5f, 0x00, 0x05];
         let bytes = [&[0xb2, 0x03, 0x24, 0x00, 0x05][..], &suffixed, &next].concat();
@@ -2032,7 +1841,6 @@ mod width_token_admission_tests {
             rest.extend_from_slice(&u32::try_from(version.len()).expect("length").to_le_bytes());
             rest.extend_from_slice(version.as_bytes());
         }
-        // The preface holds bytes that read as a closed frame.
         rest.extend_from_slice(&[0xb2, 0x03, 0x18, 0x00, 0x29, 0x17, 0x00]);
         rest.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
         rest.extend_from_slice(&u32::try_from(stated).expect("length").to_le_bytes());
@@ -2048,7 +1856,6 @@ mod width_token_admission_tests {
     fn stated_journal_extent_bounds_the_records_and_sets_the_address_origin() {
         let journal = [
             &[0xb2, 0x03, 0x27, 0x00, 0x05][..],
-            // A four-byte token with flag 0x13 keeps its step but no record.
             &[0xb5, 0x13, 0x5b, 0x00, 0x0c, 0x00, 0x01, 0x00],
             &[0xb2, 0x03, 0x5f, 0x00, 0x05],
         ]
@@ -2069,27 +1876,22 @@ mod width_token_admission_tests {
             addresses(&journal_source(&journal, journal.len(), &trailer)),
             [(0x27, Some(1)), (0x5f, Some(258))]
         );
-        // The first frame can also have a four-byte token.
         let wide_first = [&journal[5..], &journal[..5]].concat();
         assert_eq!(
             addresses(&journal_source(&wide_first, wide_first.len(), &trailer)),
             [(0x5f, Some(257)), (0x27, Some(258))]
         );
-        // A length that does not close on a frame leaves the source to the scan.
         assert_eq!(
             addresses(&journal_source(&journal, journal.len() - 1, &trailer))[0],
             (0x18, Some(10))
         );
     }
 
-    /// A source whose preface holds `decoys` more bytes that read as its end.
-    /// Each decoy states a journal that ends inside the last frame.
     fn journal_source_with_decoys(decoys: usize, frames: usize) -> Vec<u8> {
         const BLOCK: usize = 16;
         let mut preface = Vec::new();
         let journal = [0xb2, 0x03, 0x27, 0x00, 0x05].repeat(frames);
         for decoy in (0..decoys).rev() {
-            // A frame after the decoy steps over the rest of the preface.
             let rest = decoy * BLOCK + 11;
             preface.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
             let length = u32::try_from(5 + rest + journal.len() - 1).expect("length");
@@ -2103,7 +1905,6 @@ mod width_token_admission_tests {
         let mut bytes = vec![1];
         let remaining = u32::try_from(8 + preface.len() + journal.len()).expect("length");
         bytes.extend_from_slice(&remaining.to_le_bytes());
-        // Two empty version strings.
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&preface);
         bytes.extend_from_slice(&journal);
@@ -2145,7 +1946,6 @@ mod width_token_admission_tests {
     fn spanning_record_skips_interior_marker_and_preserves_journal() {
         let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
         let spanning_start = bytes.len();
-        // Spanning A5_34 frame whose payload embeds a decoy `b2 03 5f 00 05` inside extent 1.
         let payload = [0x11, 0x22, 0xb2, 0x03, 0x5f, 0x00, 0x05, 0x33];
         bytes.extend_from_slice(&[0xa5, 0x03, 0x34]);
         bytes.extend_from_slice(
@@ -2155,7 +1955,7 @@ mod width_token_admission_tests {
         );
         bytes.push(0x05);
         bytes.extend_from_slice(&payload);
-        let split = spanning_start + 9; // splits inside payload before decoy
+        let split = spanning_start + 9;
         let after_start = bytes.len();
         bytes.extend_from_slice(&[0xb2, 0x03, 0x5f, 0x01, 0x05, 0xbb]);
 

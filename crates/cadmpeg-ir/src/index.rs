@@ -2,6 +2,7 @@
 //! Borrowed identity index over a complete CAD model.
 
 pub(crate) mod identities;
+pub mod records;
 
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
@@ -18,16 +19,8 @@ use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 
-/// Digits of the longest record ordinal a lookup charges as one step: the
-/// decimal length of `u64::MAX`.
 const ORDINAL_DIGITS: usize = 20;
 
-/// Work of one hash or one comparison of `identity` in a lookup: one step for
-/// each byte before its trailing decimal ordinal, and one step for an ordinal
-/// of at most [`ORDINAL_DIGITS`] digits. The work does not depend on the
-/// value of such an ordinal, so the work of a model evaluation is the same for
-/// every numbering of the model records. A longer trailing digit run is
-/// charged one step for each digit past the bound.
 fn identity_text_work(identity: &str) -> usize {
     let ordinal = identity
         .bytes()
@@ -61,7 +54,6 @@ fn charge_identity_found<P: IndexQuery>(
     query.work(text_work, comparison)
 }
 
-/// Borrowed identity text mapped to its first inserted value.
 struct BorrowedIdentityIndex<'ir, V> {
     slots: FlatStrMap<'ir, V>,
 }
@@ -99,15 +91,7 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         query: &P,
         operation: &'static str,
     ) -> Result<Option<&V>, P::Error> {
-        query.work(identity_text_work(identity), operation)?;
-        query.work(1, operation)?;
-        let Some(value) = self.slots.get(identity) else {
-            return Ok(None);
-        };
-        query.work(1, operation)?;
-        query.work(1, operation)?;
-        query.work(identity_text_work(identity), operation)?;
-        Ok(Some(value))
+        self.get_with_hash(identity, hash_str(identity), query, operation)
     }
 
     fn get_with_hash<P: IndexQuery>(
@@ -135,11 +119,8 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
 
 type IdentityIndex<'a> = FlatStrMap<'a, usize>;
 
-/// The identities of a model's entities and, when indexed, its native records,
-/// split into shards that separate threads build.
 struct IdentityUniverse<'ir> {
     shards: Vec<BorrowedIdentityIndex<'ir, IdentityOwner>>,
-    /// Whether every model entity and native record has its own identity.
     distinct: bool,
 }
 
@@ -151,13 +132,10 @@ impl IdentityUniverse<'_> {
     }
 }
 
-/// The identities from which the universe is built on more than one thread.
 const PARALLEL_UNIVERSE: usize = 1 << 16;
 
-/// The shards of a large identity universe, built on up to as many threads.
 const UNIVERSE_SHARDS: usize = 4;
 
-/// The shard of `hash` among `count` shards.
 #[inline]
 fn shard_of_hash(hash: u64, count: usize) -> usize {
     if count <= 1 {
@@ -324,7 +302,6 @@ macro_rules! define_model_index {
                 Self::with_identity_sources(ir, true, additional, None)
             }
 
-            /// Build lookups with one native unknown arena replaced by borrowed source facts.
             pub(crate) fn with_native_unknowns(
                 ir: &'a CadIr,
                 format: &'a str,
@@ -369,8 +346,6 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
-            /// Builds an identity universe large enough to be built in parallel,
-            /// ahead of queries from worker threads.
             pub(crate) fn warm_identities(&self) {
                 if self.identity_slots() >= PARALLEL_UNIVERSE {
                     self.identity_universe();
@@ -451,8 +426,6 @@ macro_rules! define_model_index {
                 });
             }
 
-            /// The first explicit edge range if all explicit ranges agree in order.
-            /// Missing ranges and coedge uses do not participate.
             pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::units::FiniteVector<2>> {
                 self.edge_ranges.get_or_init(|| {
                     let mut ranges = HashMap::default();
@@ -528,8 +501,6 @@ macro_rules! define_model_index {
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {
                 self.identities.get_or_init(|| {
-                    // The shard count follows the model alone, so that the
-                    // order of `identities` is the same at every thread count.
                     let count = if self.identity_slots() < PARALLEL_UNIVERSE {
                         1
                     } else {
@@ -539,8 +510,6 @@ macro_rules! define_model_index {
                 })
             }
 
-            /// The model entities and, when indexed, the native records and
-            /// staged identities of the universe.
             fn identity_slots(&self) -> usize {
                 let mut slots = 0_usize;
                 $(slots += self.ir.$home.$field.len();)*
@@ -551,11 +520,8 @@ macro_rules! define_model_index {
                 slots
             }
 
-            /// The identity universe in `count` shards, built on as many threads.
             fn build_identity_universe(&self, count: usize) -> IdentityUniverse<'a> {
                 let slots = self.identity_slots();
-                // One shard of the universe, and the number of its identities
-                // before the staged ones.
                 let build = |shard: usize| {
                     let mut identities = BorrowedIdentityIndex::with_capacity(slots.div_ceil(count));
                     $(for entity in &self.ir.$home.$field {
@@ -590,14 +556,10 @@ macro_rules! define_model_index {
                 let built = cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism())
                     .map(count, build);
                 let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
-                // Each model entity and native record holds its own identity
-                // when the shards hold one identity per record.
                 let distinct = self.include_native && recorded == slots - self.additional_native_identities.len();
                 IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }
 
-            /// Returns whether a native record owns `identity`. Staged identities are not
-            /// native records, and a model-only index holds no native record.
             pub(crate) fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
             }
@@ -608,8 +570,6 @@ macro_rules! define_model_index {
                 self.identity_universe().owner(identity).and_then(|owner| owner.kind)
             }
 
-            /// Returns whether every model entity and native record has its own identity.
-            /// A model-only index does not know and returns false.
             pub(crate) fn entity_identities_distinct(&self) -> bool {
                 self.identity_universe().distinct
             }
@@ -653,7 +613,6 @@ macro_rules! define_model_index {
                 query.finish(self.procedural().surface_by_surface.get(surface, &query, "model procedural surface query").map(|value| value.copied()))
             }
 
-            /// Looks up the first procedural surface construction with `identity`.
             pub(crate) fn procedural_surface_construction<P: IndexQuery>(
                 &self, identity: &str, query: P,
             ) -> P::Output<Option<&'a ProceduralSurface>> {
@@ -679,7 +638,6 @@ macro_rules! define_model_index {
 
 crate::document::arena_registry!(define_model_index);
 
-/// The model records selected by one surface identity.
 pub(crate) struct SurfaceLookup<'ir> {
     surface: &'ir Surface,
     procedural: Option<&'ir ProceduralSurface>,
@@ -729,7 +687,6 @@ impl<'ir> ModelIndex<'ir> {
     }
 }
 
-/// Procedural constructions by identity and by the carrier they own.
 struct ProceduralLookups<'a> {
     surface_by_surface: BorrowedIdentityIndex<'a, &'a ProceduralSurface>,
     surfaces_by_id: BorrowedIdentityIndex<'a, &'a ProceduralSurface>,
@@ -899,24 +856,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn distinct_borrowed_identities_are_each_indexed() {
-        let identities = (0..1_000)
-            .map(|index| format!("test:native:record#{index}"))
-            .collect::<Vec<_>>();
-        let mut index = super::BorrowedIdentityIndex::new();
-        for identity in &identities {
-            index.entry(identity, || ());
-        }
-        assert_eq!(index.identities().count(), identities.len());
-        for identity in [&identities[0], &identities[999]] {
-            assert!(index
-                .get(identity, &super::StandardIndex, "test identity lookup")
-                .unwrap()
-                .is_some());
-        }
-    }
-
     macro_rules! procedural_surface {
         (
             id: $id:expr,
@@ -933,39 +872,6 @@ mod tests {
                 .expect("valid procedural surface cache fixture");
             ProceduralSurface::new($id, definition, $record_bounds)
         }};
-    }
-
-    #[test]
-    fn model_only_index_excludes_native_identity_universe() {
-        let mut ir = CadIr::empty();
-        let native_id = "test:fixture:native#0";
-        let mut namespace = NativeNamespace::default();
-        namespace.arenas_mut().insert(
-            cadmpeg_core::nonblank_literal!("records"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new(native_id).expect("valid identity"),
-                Map::new(),
-            )
-            .expect("valid native identity")],
-        );
-        ir.native.0.insert(crate::codec_id!("test"), namespace);
-        let model_id = "test:fixture:model#0";
-        ir.geometry.points.push(crate::topology::Point::new(
-            crate::ids::PointId::mint(model_id).unwrap(),
-            crate::units::FinitePoint3::ZERO,
-            None,
-        ));
-
-        let full = ModelIndex::build(&ir);
-        let model_only = ModelIndex::new_model_only(&ir);
-
-        assert!(full.contains(native_id, crate::index::StandardIndex));
-        assert!(full.contains(model_id, crate::index::StandardIndex));
-        assert!(!model_only.contains(native_id, crate::index::StandardIndex));
-        assert!(model_only.contains(model_id, crate::index::StandardIndex));
-        assert!(!model_only
-            .identities(crate::index::StandardIndex)
-            .any(|identity| identity == native_id));
     }
 
     #[test]

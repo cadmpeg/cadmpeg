@@ -5,16 +5,11 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::document::CadIr;
+use crate::ids::component;
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::source_fidelity::SourceFidelity;
-
-/// The definition key of an id: the key of a `File` definition's id is the
-/// text after its `#`.
-fn definition_key(definition: &ProductDefinition) -> Option<&str> {
-    definition.id.as_str().split_once('#').map(|(_, key)| key)
-}
 
 /// The keys of the document's component files: the `File` definitions with
 /// a source. The root definition qualifies no record (§2.2).
@@ -22,27 +17,8 @@ pub(in crate::validate) fn file_keys(ir: &CadIr) -> BTreeSet<&str> {
     ir.model
         .product_definitions
         .iter()
-        .filter(|definition| is_component_file(definition))
-        .filter_map(definition_key)
+        .filter_map(ProductDefinition::component_key)
         .collect()
-}
-
-/// Whether `definition` is read from a component file of the decode set.
-fn is_component_file(definition: &ProductDefinition) -> bool {
-    matches!(
-        definition.storage,
-        Storage::File {
-            source: Some(_),
-            ..
-        }
-    )
-}
-
-/// The definition key that qualifies an id's `<scope>`: the text before the
-/// scope's `@`, where it holds one.
-fn qualifier(id: &str) -> Option<&str> {
-    let scope = id.split(':').nth(1)?;
-    scope.split_once('@').map(|(key, _)| key)
 }
 
 /// Every scope that holds `@` begins with the key of a `File` definition of
@@ -52,7 +28,7 @@ pub(in crate::validate) fn check_qualified_scope(
     id: &str,
     findings: &mut Vec<Finding>,
 ) {
-    if let Some(key) = qualifier(id) {
+    if let Some(key) = component::key(id) {
         if !file_keys.contains(key) {
             crate::validate::record_finding(
                 findings,
@@ -80,8 +56,7 @@ pub(in crate::validate) fn check_component_records(
         .model
         .product_definitions
         .iter()
-        .filter(|definition| is_component_file(definition))
-        .filter_map(|definition| Some((definition, definition_key(definition)?)))
+        .filter_map(|definition| Some((definition, definition.component_key()?)))
         .collect::<Vec<_>>();
     if files.is_empty() {
         return;
@@ -100,8 +75,7 @@ pub(in crate::validate) fn check_component_records(
             };
             if definition.id != file.id {
                 owned.push(definition.id.as_str());
-                // A file the component file places owns its own records.
-                if is_component_file(definition) {
+                if definition.is_component_file() {
                     continue;
                 }
             }
@@ -110,7 +84,7 @@ pub(in crate::validate) fn check_component_records(
         owned.design_scope(&design, records, file);
         topology.extend(&mut owned);
         for id in owned.ids {
-            if qualifier(id) != Some(key) {
+            if component::key(id) != Some(key) {
                 crate::validate::record_finding(
                     findings,
                     Check::Identity,
@@ -126,7 +100,6 @@ pub(in crate::validate) fn check_component_records(
     }
 }
 
-/// The ids of the records read from one component file.
 #[derive(Default)]
 struct ComponentRecords<'a> {
     ids: BTreeSet<&'a str>,
@@ -138,7 +111,6 @@ impl<'a> ComponentRecords<'a> {
         self.ids.insert(id);
     }
 
-    /// The bodies and occurrences a definition of the file owns.
     fn definition(&mut self, definition: &'a ProductDefinition) {
         for body in &definition.bodies {
             self.push(body.as_str());
@@ -149,9 +121,6 @@ impl<'a> ComponentRecords<'a> {
         }
     }
 
-    /// The records of the design scope of `file`: the containers below its
-    /// roots and their features, the sketches those features hold with their
-    /// entities and constraints, and the records keyed to the scope.
     fn design_scope(
         &mut self,
         design: &DesignOwners<'a>,
@@ -262,9 +231,6 @@ impl<'a> DesignOwners<'a> {
     }
 }
 
-/// The topology records below each body, by the parent pointers of the
-/// records (a region's body, a shell's region, a face's shell, a loop's
-/// face, a coedge's loop), with the edges, vertices, and carriers they name.
 struct TopologyOwners<'a> {
     carriers: Children<'a>,
     edge_refs: Children<'a>,
@@ -337,7 +303,6 @@ impl<'a> TopologyOwners<'a> {
         }
     }
 
-    /// Adds to `owned` the topology records below its bodies.
     fn extend(&self, owned: &mut ComponentRecords<'a>) {
         let mut below = BTreeSet::new();
         let mut pending = owned.bodies.iter().copied().collect::<Vec<_>>();

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve the complete ASM transition interval of a feature scope.
 
-use crate::history_records::states::history_state_pair;
-use crate::history_records::AsmHistoricalEntityDelta;
-use crate::history_records::AsmHistory;
+use cadmpeg_f3d_native::history_records::states::history_state_pair;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta;
+use cadmpeg_f3d_native::history_records::AsmHistory;
 use std::collections::{BTreeSet, HashMap};
 
 pub(super) struct OutputChain {
@@ -12,8 +12,6 @@ pub(super) struct OutputChain {
     transient: BTreeSet<i64>,
 }
 
-/// Body slots whose first change in the interval is an insertion and whose
-/// last change is a deletion.
 fn transient_bodies<'a>(
     oldest_first: impl Iterator<Item = &'a AsmHistoricalEntityDelta>,
 ) -> BTreeSet<i64> {

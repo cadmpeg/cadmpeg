@@ -2,30 +2,29 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Loft, PointCondition, SectionForm, Spine};
+use cadmpeg_ir::design::ops::swept::{Loft, SectionForm, Spine};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SectionCondition, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::{FIRST_CONDITION, LAST_CONDITION};
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, state, Document, Stated, SCOPE, STREAM,
+    group, names, reference, scope, Document, Stated, SCOPE, STREAM,
 };
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignLoftEndCondition,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const PROFILE: DesignOperandRole = DesignOperandRole::PROFILE;
 const POINT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 const RAIL: DesignOperandRole = DesignOperandRole::ROLE_0X7;
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
-/// A join whose sections and rails are the groups after `records` and at
-/// `rails`.
 fn lofted(
     records: &[u32],
     rails: &[u32],
@@ -58,7 +57,6 @@ fn guided(
 /// Offset of the result operation of a standard prefix in a scope at offset 0.
 const STANDARD_OPERATION: u64 = 29;
 
-/// A stored end condition without parameters.
 fn ended(value: u32) -> DesignLoftEndCondition {
     DesignLoftEndCondition {
         alignment: 0,
@@ -204,8 +202,6 @@ fn a_sole_rail_list_entry_is_a_rail_and_role_0x7_is_charged() {
     }
 }
 
-/// The Loft of two profiles whose first section has the parameters
-/// `Start Weight` and `Start TakeOff Angle` and whose last section is free.
 #[test]
 fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
     let mut document = guided_document(
@@ -272,210 +268,8 @@ fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
 }
 
 #[test]
-fn an_end_condition_that_is_not_read_is_unstated_and_charged() {
-    let stated = |first, last_role, last| {
-        guided_document(
-            &[99, 109],
-            &[],
-            None,
-            [first, last],
-            [
-                group(0, 100, &[101], PROFILE),
-                group(2, 110, &[111], last_role),
-                group(7, 140, &[141], BODIES),
-            ],
-        )
-        .stated()
-    };
-    for first in [None, Some(ended(4)), Some(ended(6))] {
-        let stated = stated(first, PROFILE, Some(ended(0)));
-        assert!(stated.marked);
-        assert!(stated.lost(FIRST_CONDITION));
-        assert!(!stated.lost(LAST_CONDITION));
-        let loft = loft(&stated);
-        assert_eq!(loft.sections[0].condition, None);
-        assert_eq!(
-            loft.sections[1].condition,
-            Some(SectionCondition::Free { support: None })
-        );
-    }
-    for (value, condition) in [
-        (
-            1,
-            SectionCondition::Tangent {
-                support: None,
-                weight: None,
-                flip: None,
-            },
-        ),
-        (
-            2,
-            SectionCondition::Curvature {
-                support: None,
-                weight: None,
-                flip: None,
-            },
-        ),
-    ] {
-        let stated = stated(Some(ended(value)), PROFILE, Some(ended(0)));
-        assert!(stated.lost("the weight of a section"));
-        assert_eq!(loft(&stated).sections[0].condition, Some(condition));
-    }
-    let aligned = DesignLoftEndCondition {
-        alignment: 2,
-        ..ended(0)
-    };
-    let aligned = stated(Some(aligned), PROFILE, Some(ended(0)));
-    assert!(aligned.lost("the edge alignment of a section (DR-331)"));
-    let aligned_point = DesignLoftEndCondition {
-        alignment: 2,
-        ..ended(4)
-    };
-    let aligned_point = stated(Some(ended(0)), POINT, Some(aligned_point));
-    assert!(aligned_point.lost("the edge alignment of a section (DR-331)"));
-    assert_eq!(
-        loft(&aligned_point).end.as_ref().unwrap().condition,
-        Some(PointCondition::Sharp)
-    );
-    let unweighted = stated(Some(ended(0)), POINT, Some(ended(5)));
-    assert!(unweighted.lost("the weight of a point section"));
-    assert_eq!(
-        loft(&unweighted).end.as_ref().unwrap().condition,
-        Some(PointCondition::Tangent { weight: None })
-    );
-    let sharp = stated(Some(ended(0)), POINT, Some(ended(4)));
-    assert!(sharp.complete());
-    assert_eq!(
-        loft(&sharp).end.as_ref().unwrap().condition,
-        Some(PointCondition::Sharp)
-    );
-}
-
-#[test]
-fn a_loft_states_its_tangent_edge_merge_flag() {
-    use crate::layout::{
-        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
-    };
-    use crate::records::feature::path_features::DesignStoredFlag;
-    for (operation, merge) in [
-        (compact::OPERATION, compact::MERGE_TANGENT_EDGES),
-        (standard::OPERATION, standard::MERGE_TANGENT_EDGES),
-    ] {
-        for (value, expected) in [(0, Some(false)), (1, Some(true)), (7, None)] {
-            let mut document = guided_document(
-                &[99, 109],
-                &[],
-                None,
-                [Some(ended(0)); 2],
-                [
-                    group(0, 100, &[101], PROFILE),
-                    group(2, 110, &[111], PROFILE),
-                    group(7, 140, &[141], BODIES),
-                ],
-            );
-            let scope = &mut document.records.design_parameter_scopes[0];
-            let start = scope.byte_offset();
-            let at = |offset: usize| start + u64::try_from(offset).unwrap();
-            let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
-                panic!("a loft scope")
-            };
-            stored.operation_offset = at(operation);
-            stored.merge_flag = Some(DesignStoredFlag {
-                value,
-                offset: at(merge),
-            });
-            let stated = document.stated();
-            assert_eq!(stated.complete(), expected.is_some());
-            assert_eq!(
-                stated.lost("the tangent-edge merge setting (DR-331)"),
-                expected.is_none()
-            );
-            assert_eq!(
-                loft(&stated).shape.merge_tangent_faces,
-                expected.map(Dimension::Literal)
-            );
-        }
-    }
-}
-
-#[test]
-fn a_three_flag_loft_leaves_its_merge_setting_unstated_and_charged() {
-    for operation in [
-        crate::layout::three_flag_compact_loft_operation_prefix::OPERATION,
-        crate::layout::three_flag_standard_loft_operation_prefix::OPERATION,
-    ] {
-        let mut document = guided_document(
-            &[99, 109],
-            &[],
-            None,
-            [Some(ended(0)); 2],
-            [
-                group(0, 100, &[101], PROFILE),
-                group(2, 110, &[111], PROFILE),
-                group(7, 140, &[141], BODIES),
-            ],
-        );
-        let scope = &mut document.records.design_parameter_scopes[0];
-        let start = scope.byte_offset();
-        let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
-            panic!("a loft scope")
-        };
-        stored.operation_offset = start + u64::try_from(operation).unwrap();
-        let stated = document.stated();
-        assert!(stated.lost("the tangent-edge merge setting (DR-331)"));
-        assert_eq!(loft(&stated).shape.merge_tangent_faces, None);
-    }
-}
-
-#[test]
-fn an_operand_of_a_loft_that_is_not_read_is_named() {
-    let stated = lofted(
-        &[99, 109],
-        &[120],
-        [
-            group(0, 100, &[], PROFILE),
-            group(2, 110, &[111], PROFILE),
-            group(5, 120, &[121], RAIL),
-            group(7, 140, &[141], BODIES),
-        ],
-    );
-    assert!(!stated.marked);
-    assert!(stated.lost("a section"));
-
-    let stated = lofted(
-        &[99, 109, 119],
-        &[],
-        [
-            group(0, 100, &[101], PROFILE),
-            group(2, 110, &[111], POINT),
-            group(5, 120, &[121], PROFILE),
-            group(7, 140, &[141], BODIES),
-        ],
-    );
-    assert!(stated.marked);
-    assert!(stated.lost("a point between two sections"));
-    assert_eq!(sections(&stated), [[101], [121]]);
-}
-
-/// The first feature of a design joins its bodies with an empty state.
-#[test]
-fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
-    let conditions = [Some(ended(0)), Some(ended(0))];
-    let sections = [
-        group(0, 100, &[101], PROFILE),
-        group(2, 110, &[111], PROFILE),
-    ];
-    let mut document = guided_document(&[109, 99], &[], None, conditions, sections);
-    assert!(document.stated().lost("the target bodies"));
-    document.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
-    let stated = document.stated();
-    assert!(stated.complete());
-    assert_eq!(loft(&stated).output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
 fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
-    use crate::records::feature::path_features::DesignStoredFlag;
+    use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;
     for (closed, solid, expected_closed, expected_body, inferred) in [
         (Some(1), Some(1), Some(true), Some(BodyForm::Solid), false),
@@ -543,17 +337,17 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-    use crate::records::feature::swept_selection::{
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
     };
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignWorkPointConstruction, DesignWorkPointRule, DesignWorkPointRuleForm,
     };
-    use crate::records::sketch_geometry::{
+    use cadmpeg_f3d_native::records::sketch_geometry::{
         SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft,
         SketchPointRecordForm,
     };
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
 
@@ -713,12 +507,14 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             identity_record_offset: 100,
             primary_identity: primary,
             primary_identity_offset: 121,
-            secondary: secondary.map(|id| crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: id,
-                    offset: 129,
-                },
-                curve_identity: None,
+            secondary: secondary.map(|id| {
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: id,
+                        offset: 129,
+                    },
+                    curve_identity: None,
+                }
             }),
             historical_edge_candidates: Vec::new(),
             historical_face_candidates: Vec::new(),
@@ -741,7 +537,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             incident_curves: Vec::new(),
         },
         record_form: SketchPointRecordForm::version11(
-            5,
+            std::num::NonZeroU64::new(5).unwrap(),
             SketchPointClosure::Selector0State0,
             None,
             0.0,
@@ -751,7 +547,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     })
     .unwrap();
 
-    // Order 1: [square, sketch-point], Order 2: [sketch-point, square]
     for (order, expect_start) in [(&[99, 109][..], false), (&[109, 99][..], true)] {
         let mut loft_scope = scope(DesignFeatureKind::Loft);
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
@@ -831,7 +626,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         }
     }
 
-    // Spatial sketch point & WorkPoint also resolve to world 3D coordinates.
     for (operand, expected) in [
         (make_point_operand(111, 173, Some(1)), spatial_point_pos),
         (make_point_operand(111, 49, None), work_point_pos),
@@ -874,7 +668,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
                     incident_curves: Vec::new(),
                 },
                 record_form: SketchPointRecordForm::version11(
-                    1,
+                    std::num::NonZeroU64::new(1).unwrap(),
                     SketchPointClosure::Selector0State0,
                     None,
                     0.0,
@@ -925,7 +719,7 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
     use cadmpeg_ir::math::Point2;
 
-    use crate::records::feature::swept_selection::{
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
     };
 

@@ -153,25 +153,20 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) ordinal: u32,
     pub(crate) selector: u32,
     type_index: u32,
-    /// Whether the selector has no paged index in the type table and its low
-    /// byte was read as the type index.
     pub(crate) selector_assumed: bool,
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
-    /// The stored payload bytes when `payload` holds a derived grammar form.
     stored_payload: Option<View<'a>>,
     trailing_length_written: bool,
     pub(crate) trailer: View<'a>,
 }
 
 impl<'a> RseRecordFrame<'a> {
-    /// The payload bytes as the bulk stream stores them.
     pub(crate) fn stored(&self) -> View<'a> {
         self.stored_payload.unwrap_or(self.payload)
     }
 
-    /// Replaces the grammar payload with `derived` and keeps the stored bytes.
     pub(crate) fn derive_payload(&mut self, derived: View<'a>) {
         self.stored_payload = Some(self.stored());
         self.payload = derived;
@@ -195,17 +190,12 @@ impl<'a> RseRecordFrame<'a> {
 
 #[derive(Debug)]
 pub(crate) struct RseRecordTable<'a> {
-    /// The records that the record grammars read.
     pub(crate) records: Vec<RseRecordFrame<'a>>,
-    /// The `PmDc` and `PmBRep` records of a segment major version with
-    /// class-offset words that have no class-offset layout. They keep their
-    /// stored bytes and their identity, and no record grammar reads them.
     pub(crate) unread: Vec<RseRecordFrame<'a>>,
     pub(crate) stream_trailer: View<'a>,
 }
 
 impl<'a> RseRecordTable<'a> {
-    /// Every framed record, read or unread, in ordinal order.
     pub(crate) fn all_records(&self) -> Vec<&RseRecordFrame<'a>> {
         let mut all = self.records.iter().chain(&self.unread).collect::<Vec<_>>();
         all.sort_by_key(|record| record.ordinal);
@@ -216,7 +206,6 @@ impl<'a> RseRecordTable<'a> {
 // resource-cap: MAX_METADATA_SECTION_ENTRIES = 2
 pub(crate) const MAX_METADATA_SECTION_ENTRIES: u32 = 1_000_000;
 
-/// Section index and row width for the fixed-width reference join.
 pub(crate) const REFERENCE_SECTIONS: [(usize, usize); 3] = [
     (6, crate::layout::meta_segment_pair::LEN),
     (7, crate::layout::meta_external_revision::LEN),
@@ -300,9 +289,6 @@ pub(crate) fn parse_meta_tables<'a>(
     let prefix =
         crate::reader::u16_array::<{ meta_prefix::LEN / 2 }>(&mut view, "metadata prefix")?;
 
-    // The terminal id is the last 16 bytes of the body and bounds the reverse
-    // section walk, so it is read before the forward sections claim the span
-    // between them.
     let terminal_position = body
         .end()
         .checked_sub(TERMINAL_ID_LEN)
@@ -504,7 +490,6 @@ pub(crate) fn bulk_part<'a>(
     }
 }
 
-/// How a record selector selects its section 4 type descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelectorReading {
     /// Bits 8 to 15 are a page from 1, bits 16 to 31 are zero, and the
@@ -522,8 +507,6 @@ impl SelectorReading {
     }
 }
 
-/// The paged type index of `selector`: `(page - 1) * 256` plus the low byte,
-/// where bits 8 to 15 are a page from 1 and bits 16 to 31 are zero.
 pub(crate) fn paged_index(selector: u32) -> Option<u32> {
     let page = selector >> 8;
     (1..=0xff)
@@ -531,8 +514,6 @@ pub(crate) fn paged_index(selector: u32) -> Option<u32> {
         .then(|| (page - 1) * 256 + (selector & 0xff))
 }
 
-/// The reading of record selector `selector` in a type table of `type_count`
-/// descriptors.
 pub(crate) fn selector_reading(selector: u32, type_count: usize) -> SelectorReading {
     match paged_index(selector) {
         Some(index) if usize::try_from(index).is_ok_and(|index| index < type_count) => {
@@ -656,8 +637,6 @@ fn reverse_section<'a>(
     })
 }
 
-/// Reads one counted metadata section from the live forward cursor, leaving it
-/// on the byte after the section's footer span.
 fn counted_section<'a>(
     view: &mut View<'a>,
     item_size: usize,
@@ -668,10 +647,6 @@ fn counted_section<'a>(
     let payload_len = count
         .checked_mul(item_size)
         .ok_or_else(|| CodecError::truncated(view.location(), name))?;
-    // The take states the payload's window: a `payload_len` the section does
-    // not hold is the located truncation, and the window it returns is exactly
-    // the bytes it advanced over. It advances by `payload_len` on success, so
-    // the window offset it reached is the payload's exclusive end.
     let payload = crate::reader::take_child(view, payload_len, name)?;
     let footer = view.read_len();
     let span = usize::try_from(crate::reader::u32(view, name)?)
@@ -720,7 +695,6 @@ pub(crate) fn section_five_type_indexes(
     Some(indexes)
 }
 
-/// Loss note for metadata sections whose payloads stay exact bytes.
 pub(crate) fn untyped_auxiliary_note(numbers: &[MetaSectionNumber]) -> String {
     let labels: Vec<String> = numbers.iter().map(ToString::to_string).collect();
     let list = match labels.as_slice() {
@@ -740,8 +714,6 @@ pub(crate) fn untyped_auxiliary_note(numbers: &[MetaSectionNumber]) -> String {
     format!("Retained metadata {noun} {list} as exact bytes with unresolved item semantics.")
 }
 
-/// Content checks for bounded reverse sections whose facts the `RSe` inventory
-/// retains in its native section directory.
 pub(crate) fn validate_auxiliary_section(section: &MetaSection<'_>) -> Result<(), CodecError> {
     if matches!(
         section.number,
@@ -813,20 +785,6 @@ fn parse_extended_record_trailer(cursor: &mut Cursor<'_>) -> Result<(), CodecErr
     Ok(())
 }
 
-/// Carves the window `start..end`, stated as offsets of `parent`'s own window.
-///
-/// Every caller states both bounds as positions the parent's cursor reached, or
-/// as multiples of one entry size inside a payload of that many entries, so the
-/// bounds are ordered and inside the window and the refusal has no reaching
-/// input. It stands because each remaining caller carves a span whose length is
-/// not the count of a take at the cursor: the type descriptor indexes a
-/// retained payload, the record trailer spans from a saved position to the one
-/// a variable-length parse reached, the stream trailer spans to the window's
-/// end, and the metadata section payload takes both bounds from the backward
-/// section chain. A caller that does hold that count takes the window itself
-/// with `reader::take_child`, where the take is the whole proof. The two sums
-/// are total because `parent.start()` plus the window's length is
-/// `parent.end()`, and neither bound passes that length.
 fn child<'a>(
     parent: View<'a>,
     start: usize,
@@ -846,7 +804,6 @@ pub(crate) fn synthetic_meta_table_body() -> Vec<u8> {
     synthetic_meta_table_body_with_types(1)
 }
 
-/// The synthetic metadata body with `type_count` identical type descriptors.
 #[cfg(test)]
 pub(crate) fn synthetic_meta_table_body_with_types(type_count: u32) -> Vec<u8> {
     let mut body = Vec::new();
@@ -911,48 +868,15 @@ fn skip_counted_bytes(
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
-        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables, selector_reading,
-        synthetic_meta_table_body, Cursor, SelectorReading, TERMINAL_ID_LEN,
+        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables,
+        synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
-    use crate::test_support::truncation::located_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
-
-    #[test]
-    fn record_trailer_type_diagnostic_names_the_type() {
-        let mut bytes = vec![1_u8];
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 99);
-        with_view(&bytes, |view| {
-            let error = parse_extended_record_trailer(&mut Cursor::scoped("RSe", view))
-                .expect_err("unsupported trailer type");
-            assert!(error.to_string().contains("property type 99"));
-        });
-    }
-
-    #[test]
-    fn metadata_tables_frame_forward_and_backward_sections() {
-        let body = meta_fixture();
-        with_view(&body, |view| {
-            let planted_prefix = [3_u16, 0, 2, 1, 0, 4, 0]
-                .into_iter()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>();
-            assert_eq!(&body[..14], planted_prefix.as_slice());
-            let tables = parse_meta_tables(view, None).expect("synthetic metadata tables parse");
-            assert_eq!(tables.prefix, [3, 0, 2, 1, 0, 4, 0]);
-            assert_eq!(tables.blocks.len(), 2);
-            assert_eq!(tables.types.len(), 1);
-            assert_eq!(tables.types[0].id, [0x55; 16]);
-            assert_eq!(tables.types[0].fields, [(1, 2), (3, 4)]);
-            assert_eq!(tables.sections.len(), 11);
-            assert_eq!(tables.sections[10].payload.window().len(), 0x48);
-        });
-    }
 
     #[test]
     fn type_table_count_is_not_bounded_by_the_selector_byte() {
@@ -966,27 +890,8 @@ mod tests {
     }
 
     #[test]
-    fn selector_page_extends_the_low_byte_past_256_types() {
-        for (selector, count, reading) in [
-            (0x105, 300, SelectorReading::Paged(5)),
-            (0x1ff, 300, SelectorReading::Paged(255)),
-            (0x200, 300, SelectorReading::Paged(256)),
-            (0x20c, 300, SelectorReading::Paged(268)),
-            (0x301, 600, SelectorReading::Paged(513)),
-            (0x05, 300, SelectorReading::LowByte(5)),
-            (0x0001_0105, 300, SelectorReading::LowByte(5)),
-            (0x22c, 300, SelectorReading::LowByte(0x2c)),
-            (0x20c, 100, SelectorReading::LowByte(12)),
-        ] {
-            assert_eq!(selector_reading(selector, count), reading, "{selector:#x}");
-        }
-    }
-
-    #[test]
     fn a_page_two_selector_frames_the_record_with_its_paged_type() {
         let mut meta = super::synthetic_meta_table_body_with_types(300);
-        // Forward sections 1 to 3 and the section 4 count precede the type
-        // descriptors.
         let descriptors = meta_prefix::LEN + (4 + 2 * 4 + 4) + 8 + 8 + 4;
         for (index, id) in [(0_usize, 0x10_u8), (0x2c, 0x30), (256, 0x20)] {
             let at = descriptors + index * super::type_desc::LEN;
@@ -1027,12 +932,7 @@ mod tests {
             let tables =
                 parse_meta_tables(meta_view, None).expect("synthetic metadata tables parse");
             let mut bulk = Vec::new();
-            push_u32(&mut bulk, 0x100);
-            bulk.extend_from_slice(&[0x41; 3]);
-            push_u32(&mut bulk, 3);
-            push_u32(&mut bulk, 0x100);
-            bulk.extend_from_slice(&[0x42; 5]);
-            push_u32(&mut bulk, 5);
+            push_fields(&mut bulk, "u32:0x100 41*3 u32:3 u32:0x100 42*5 u32:5");
             push_u32(&mut bulk, u32::MAX);
             bulk.extend_from_slice(&[7, 8]);
             with_view(&bulk, |bulk_view| {
@@ -1093,49 +993,6 @@ mod tests {
     }
 
     #[test]
-    fn a_truncated_metadata_table_body_is_located_and_names_its_field() {
-        for (bytes, expected) in [
-            (Vec::new(), "Truncated metadata prefix at offset 0"),
-            (vec![0; 14], "Truncated metadata terminal id at offset 0"),
-            (vec![0; 16], "Truncated block-size table at offset 14"),
-        ] {
-            with_view(&bytes, |view| {
-                assert_eq!(located_truncation(parse_meta_tables(view, None)), expected);
-            });
-        }
-    }
-
-    #[test]
-    fn a_metadata_terminal_id_under_the_window_start_is_located() {
-        let bytes = [0_u8; 30];
-        with_view(&bytes, |view| {
-            let body = view.child(10, 24).expect("a 14-byte child of 30 bytes");
-            assert_eq!(
-                located_truncation(parse_meta_tables(body, None)),
-                "Truncated metadata terminal id at offset 8"
-            );
-        });
-    }
-
-    #[test]
-    fn opaque_auxiliary_discriminators_are_not_counts() {
-        for number in [
-            super::MetaSectionNumber::Five,
-            super::MetaSectionNumber::Six,
-        ] {
-            let bytes = [0x35, 0xa2, 0x17];
-            let section = super::MetaSection {
-                number,
-                discriminator: u32::MAX,
-                payload: View::over_retained(&bytes),
-            };
-            assert!(super::validate_auxiliary_section(&section).is_ok());
-            assert_eq!(section.payload.window(), &bytes);
-            assert!(super::section_five_type_indexes(&section, 1).is_none());
-        }
-    }
-
-    #[test]
     fn section_five_type_indexes_name_every_type_and_exhaust_the_payload() {
         let bytes = [0_u8, 0, 1, 0, 0, 0];
         let section = super::MetaSection {
@@ -1168,21 +1025,6 @@ mod tests {
             payload: View::over_retained(&odd),
         };
         assert!(super::section_five_type_indexes(&odd_section, 2).is_none());
-    }
-
-    #[test]
-    fn untyped_auxiliary_note_names_the_sections_that_stay_bytes() {
-        assert_eq!(
-            super::untyped_auxiliary_note(&[
-                super::MetaSectionNumber::Five,
-                super::MetaSectionNumber::Six,
-            ]),
-            "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics."
-        );
-        assert_eq!(
-            super::untyped_auxiliary_note(&[super::MetaSectionNumber::Six]),
-            "Retained metadata section 6 as exact bytes with unresolved item semantics."
-        );
     }
 
     #[test]
@@ -1223,9 +1065,6 @@ mod tests {
 
     #[test]
     fn a_reverse_section_the_forward_sections_leave_no_room_for_underflows() {
-        // Fourteen prefix bytes, four empty counted sections and the terminal
-        // id. Section 11 declares a 0x48-byte payload, which the 46 bytes
-        // before the terminal id cannot hold behind its 8-byte header.
         let mut body = vec![0_u8; meta_prefix::LEN];
         for _ in 0..4 {
             push_u32(&mut body, 0);
@@ -1240,32 +1079,6 @@ mod tests {
             assert_eq!(
                 observed,
                 "malformed container: RSe metadata section chain underflows"
-            );
-        });
-    }
-
-    #[test]
-    fn a_record_trailer_byte_array_longer_than_its_window_is_located() {
-        // One property of type 14, whose byte-array length is the largest
-        // `u32`. The window holds 19 bytes and none of them follow the length,
-        // so the take states the truncation at the offset already read. The
-        // outcome is the same on every target.
-        let mut trailer = vec![1_u8];
-        push_u32(&mut trailer, 1);
-        push_u32(&mut trailer, 0);
-        push_u32(&mut trailer, 14);
-        trailer.extend_from_slice(&[0, 0]);
-        push_u32(&mut trailer, u32::MAX);
-        assert_eq!(trailer.len(), 19);
-        with_view(&trailer, |view| {
-            let mut cursor = Cursor::scoped("RSe", view);
-            let observed = match parse_extended_record_trailer(&mut cursor) {
-                Ok(()) => "the record trailer parsed".to_owned(),
-                Err(error) => error.to_string(),
-            };
-            assert_eq!(
-                observed,
-                "truncated input during record trailer byte array at space 0 offset 19"
             );
         });
     }

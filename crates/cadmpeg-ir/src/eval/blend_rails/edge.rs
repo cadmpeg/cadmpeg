@@ -18,12 +18,9 @@ use crate::math::{Point3, Vector3};
 pub struct BlendEdge {
     start: Point3,
     end: Point3,
-    /// The circle of an arc. Two arcs of one circle join two points, and the
-    /// rails of a blend tell which of them the edge is.
     circle: Option<Circle>,
 }
 
-/// A circle by its centre, its unit axis, and its radius.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Circle {
     pub(super) center: Point3,
@@ -89,7 +86,6 @@ impl BlendEdge {
         })
     }
 
-    /// The edge from its end to its start.
     pub(super) fn reversed(self) -> Self {
         Self {
             start: self.end,
@@ -106,10 +102,6 @@ impl BlendEdge {
         self.end
     }
 
-    /// The section across the edge, where `rails` are the points of the rails
-    /// beside it. An arc runs on the side that the rails cover: the rails of a
-    /// chain also cover the other edges of the chain, so one point of a rail
-    /// does not tell the side.
     pub(super) fn section_beside(self, rails: &[&[Point3]]) -> Result<Section, Unproven> {
         let ahead = self.section(None).ok_or(Unproven::EdgeUnread)?;
         let Some(circle) = self.circle else {
@@ -149,34 +141,24 @@ impl BlendEdge {
     }
 }
 
-/// The section across an edge, the same at each point of the edge: the plane
-/// across a straight edge, or the half plane from the axis of an arc.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Section {
-    /// A point of the straight edge, or the centre of the arc.
     origin: Point3,
     /// The unit direction of a straight edge, or the axis that an arc turns
     /// about counterclockwise.
     along: Vector3,
-    /// Two unit directions across `along`. For an arc, the first runs from the
-    /// centre to the start.
     axes: [Vector3; 2],
-    /// The length of the edge.
     length: f64,
     turn: Option<Turn>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Turn {
-    /// The radius of the arc.
     radius: f64,
-    /// The angle from the start of the arc to its middle.
     middle: f64,
 }
 
 impl Section {
-    /// The section across the straight edge of `length` from `origin` in the
-    /// unit direction `along`.
     pub(super) fn straight(origin: Point3, along: Vector3, length: f64) -> Option<Self> {
         let aside = if along.x.abs() < along.y.abs() {
             Vector3::new(1.0, 0.0, 0.0)
@@ -193,8 +175,6 @@ impl Section {
         })
     }
 
-    /// The section across the arc of `circle` that turns from `start` through
-    /// `sweep`.
     pub(super) fn turned(circle: Circle, start: Point3, sweep: f64) -> Option<Self> {
         let arm = start.vector_from(circle.center);
         let first = (arm - circle.axis.scale(arm.dot(circle.axis))).unit()?;
@@ -214,7 +194,6 @@ impl Section {
         self.length
     }
 
-    /// The place of the edge.
     pub(super) fn edge(&self) -> Place {
         [self.turn.map_or(0.0, |turn| turn.radius), 0.0]
     }
@@ -224,15 +203,11 @@ impl Section {
         [arm.dot(self.axes[0]), arm.dot(self.axes[1])]
     }
 
-    /// The angle of `point` about the axis, from the start of the arc.
     pub(super) fn angle(&self, point: Point3) -> f64 {
         let [x, y] = self.across(point);
         y.portable_atan2(x)
     }
 
-    /// Whether `rails` pass the half planes from the axis through the quarter
-    /// points and the middle of the arc. A rail that only ends at one of them
-    /// covers no arc.
     fn covered(&self, rails: &[&[Point3]]) -> bool {
         let Some(turn) = self.turn else {
             return false;
@@ -252,8 +227,6 @@ impl Section {
             .all(|part| passed(part * turn.middle))
     }
 
-    /// Where `point` lies along the edge and in the section. The position
-    /// along an arc is the length of the arc to it, measured on the edge.
     pub(super) fn sample(&self, point: Point3) -> Sample {
         let height = point.vector_from(self.origin).dot(self.along);
         let across = self.across(point);
@@ -263,8 +236,6 @@ impl Section {
                 point: across,
             };
         };
-        // The far side of the circle from the middle of the arc parts the
-        // points before the start from the points after the end.
         let angle = across[1].portable_atan2(across[0]);
         let angle = if angle < turn.middle - PI {
             angle + TAU
@@ -277,8 +248,6 @@ impl Section {
         }
     }
 
-    /// The point of the straight edge at `place` that lies `station` along it,
-    /// or the point at `place` that is turned by `station`.
     pub(super) fn point(&self, place: Place, station: f64) -> Point3 {
         let [first, second] = self.axes;
         if self.turn.is_some() {
@@ -295,14 +264,10 @@ impl Section {
         }
     }
 
-    /// The unit directions at an angle of zero and of a quarter turn.
     pub(super) fn axes(&self) -> [Vector3; 2] {
         self.axes
     }
 
-    /// The profile of `surface`, where the section of the surface is the same
-    /// along the whole edge to `resolution`. A cone has two halves, and the
-    /// profile is of the half at the height of `near`.
     pub(super) fn profile(
         &self,
         surface: &SolvedSurfaceGeometry,
@@ -315,7 +280,6 @@ impl Section {
         }
     }
 
-    /// The profile of `surface`, where the whole edge lies on the surface.
     pub(super) fn profile_through_edge(
         &self,
         surface: &SolvedSurfaceGeometry,
@@ -324,7 +288,6 @@ impl Section {
         let edge = self.edge();
         let profile = self.profile(surface, edge, resolution)?;
         let on_edge = match (self.turn, surface) {
-            // The ends of a straight edge lie on the surface each by itself.
             (None, SolvedSurfaceGeometry::Plane(plane)) => {
                 let normal = *plane.frame().axis().as_raw();
                 let origin = plane.origin().get();
@@ -338,8 +301,6 @@ impl Section {
         on_edge.then_some(profile)
     }
 
-    /// The profile of a plane along a straight edge, or of a cylinder whose
-    /// axis runs along it.
     fn swept_profile(&self, surface: &SolvedSurfaceGeometry, resolution: f64) -> Option<Profile> {
         match surface {
             SolvedSurfaceGeometry::Plane(plane) => {
@@ -372,8 +333,6 @@ impl Section {
         }
     }
 
-    /// The profile of a surface of revolution about the axis of an arc of
-    /// `reach`.
     fn turned_profile(
         &self,
         surface: &SolvedSurfaceGeometry,
@@ -387,7 +346,6 @@ impl Section {
             (arm - self.along.scale(arm.dot(self.along))).norm() <= resolution
         };
         let along_axis = |axis: Vector3| axis.cross(self.along).norm() * reach <= resolution;
-        // The point of the axis of a surface that is level with the arc.
         let level = |origin: Point3, axis: Vector3| {
             origin.translated(axis, self.origin.vector_from(origin).dot(axis))
         };
@@ -415,8 +373,6 @@ impl Section {
                 if !round || !along_axis(axis) || !on_axis(level(origin, axis)) {
                     return None;
                 }
-                // The cone lies at the distance `|a + b h|` from the axis at
-                // the height `h`.
                 let rate = cone.half_angle().get().portable_tan() * axis.dot(self.along).signum();
                 let at_zero = radius - rate * height(origin);
                 let half = (at_zero + rate * near[1]).signum();

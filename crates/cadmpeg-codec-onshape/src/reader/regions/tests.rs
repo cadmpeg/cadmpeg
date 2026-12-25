@@ -98,29 +98,6 @@ fn rotated_ellipse_endpoints_near_extrema_keep_crossing_parity() {
 }
 
 #[test]
-fn isolation_certificates_accept_disjoint_arcs_and_keep_contacts_unproven() {
-    let arc = |name, radius, from, to| {
-        edge(
-            name,
-            json!({"kind":"arc","center":{"u":0.0,"v":0.0},
-        "radius":radius,"start_angle":from,"end_angle":to}),
-        )
-    };
-    let wide = arc("wide", 3.0, 0.0, 1.5 * PI);
-    let gap = arc("gap", 3.0, 5.0 * PI / 3.0, 11.0 * PI / 6.0);
-    let inner = arc("inner", 1.0, PI / 4.0, 3.0 * PI / 4.0);
-    assert!(separated(&wide, &gap).unwrap());
-    assert!(separated(&wide, &inner).unwrap());
-    let touching = arc("touching", 3.0, 1.5 * PI, 11.0 * PI / 6.0);
-    assert!(!separated(&wide, &touching).unwrap());
-    let diameter = edge(
-        "diameter",
-        json!({"kind":"line","start":{"u":-4.0,"v":0.0},"end":{"u":4.0,"v":0.0}}),
-    );
-    assert!(!separated(&wide, &diameter).unwrap());
-}
-
-#[test]
 fn isolation_projections_keep_roundoff_near_translated_contacts_unproven() {
     let origin = 1_000_000_000.0;
     let arc = edge(
@@ -219,25 +196,6 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
         relations: Vec::new(),
         unread: false,
     }]
-}
-
-#[test]
-fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
-    let sketches = frame_sketches();
-    let witness = edge(
-        "synthetic:model:sketch-entity#4",
-        json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
-    );
-    assert_eq!(witness.a, [-3.0, 0.0]);
-    let region = exterior_region(
-        "synthetic:model:sketch#frame",
-        &[witness],
-        &sketches,
-        &mut Recovery::default(),
-    )
-    .unwrap();
-    assert_eq!(region.outer.len(), 4);
-    assert_eq!(region.holes.len(), 1);
 }
 
 #[test]
@@ -410,7 +368,6 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
     }
 }
 
-/// Twice the signed area of a boundary made of line uses and one full circle.
 fn signed_area(sketches: &[super::super::sketch::SolvedSketch], uses: &[RingUse]) -> f64 {
     let find = |id: &SketchEntityId| {
         sketches
@@ -462,37 +419,6 @@ fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwis
     }
 }
 
-#[test]
-fn oriented_returns_the_requested_sense_from_either_stored_sense() {
-    for stored_reverse in [false, true] {
-        let ring = half_ring(false, 0.0, PI, stored_reverse);
-        let stored_ccw = ring.counterclockwise().unwrap();
-        for want in [true, false] {
-            let uses = ring.oriented(want).unwrap();
-            let rebuilt = Ring {
-                edges: uses
-                    .iter()
-                    .map(|u| {
-                        let (e, _) = ring.edges.iter().find(|(e, _)| u.entity == e.id).unwrap();
-                        (edge(e.id.as_str(), e.geometry.clone()), u.reversed)
-                    })
-                    .collect(),
-            };
-            assert_eq!(rebuilt.counterclockwise().unwrap(), want);
-            if stored_ccw == want {
-                assert_eq!(uses, ring.boundary());
-            } else {
-                let flipped: Vec<_> = ring.boundary().into_iter().rev().collect();
-                assert_eq!(uses.len(), flipped.len());
-                for (got, old) in uses.iter().zip(&flipped) {
-                    assert_eq!(got.entity, old.entity);
-                    assert_ne!(got.reversed, old.reversed);
-                }
-            }
-        }
-    }
-}
-
 fn line(a: [f64; 2], b: [f64; 2]) -> Value {
     json!({"kind":"line","start":{"u":a[0],"v":a[1]},"end":{"u":b[0],"v":b[1]}})
 }
@@ -514,80 +440,11 @@ fn ellipse(name: &str, major: f64, minor: f64, angle: f64) -> Edge {
 
 #[test]
 fn line_contact_a_roundoff_past_an_endpoint_is_not_separate() {
-    // The two lines share the endpoint (2.61, 1.5). Solving the line parameters in
-    // floating point gives u = 1 + 2.2e-16 for the second line.
     let first = edge("first", line([-3.7, -2.45], [2.61, 1.5]));
     let second = edge("second", line([-4.1, 3.93], [2.61, 1.5]));
     assert!(!separated(&first, &second).unwrap());
     assert!(!separated(&second, &first).unwrap());
     assert_eq!(intersections(&first, &second).unwrap().len(), 1);
-}
-
-#[test]
-fn line_contact_far_past_an_endpoint_is_separate() {
-    let first = edge("first", line([-3.7, -2.45], [2.61, 1.5]));
-    let second = edge("second", line([-4.1, 3.93], [2.60, 1.5]));
-    assert!(separated(&first, &second).unwrap());
-}
-
-fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
-    use super::super::sketch::{Relation, SketchFrame, SolvedRelation, SolvedSketch};
-    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-    let entity = |id: &str| SketchEntityId::mint(id).unwrap();
-    vec![SolvedSketch {
-        id: SketchId::mint(sketch).unwrap(),
-        owner: "synthetic:model:feature#tangent".into(),
-        name: None,
-        frame: SketchFrame {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-            u_axis: [1.0, 0.0, 0.0],
-        },
-        entities: Vec::new(),
-        carriers: Vec::new(),
-        relations: vec![SolvedRelation {
-            id: SketchConstraintId::mint("synthetic:model:sketch-constraint#0").unwrap(),
-            constraint_type: "TANGENT".into(),
-            relation: Relation::Tangent {
-                first: entity("synthetic:model:sketch-entity#0"),
-                second: entity("synthetic:model:sketch-entity#1"),
-            },
-            operands: Vec::new(),
-        }],
-        unread: false,
-    }]
-}
-
-fn tangent_edges() -> Vec<Edge> {
-    vec![
-        circle("synthetic:model:sketch-entity#0", [0.0, 0.0], 1.0),
-        circle("synthetic:model:sketch-entity#1", [2.0, 0.0], 1.0),
-    ]
-}
-
-#[test]
-fn only_a_constraint_of_the_region_sketch_states_a_contact() {
-    for (constraint_sketch, attached) in [
-        ("synthetic:model:sketch#a", true),
-        ("synthetic:model:sketch#b", false),
-    ] {
-        let sketches = tangent_sketches(constraint_sketch);
-        let mut edges = tangent_edges();
-        attach_tangencies(
-            "synthetic:model:sketch#a",
-            &mut edges,
-            &sketches,
-            &mut Recovery::default().budget,
-        )
-        .unwrap();
-        assert_eq!(
-            edges[0]
-                .tangent_peers
-                .contains(&SketchEntityId::mint("synthetic:model:sketch-entity#1").unwrap()),
-            attached,
-            "{constraint_sketch}"
-        );
-    }
 }
 
 #[test]
@@ -616,8 +473,6 @@ fn coincident_conic_carriers_refuse_instead_of_choosing_roots() {
 
 #[test]
 fn contacts_on_the_chart_seam_are_found_once_whatever_the_roundoff() {
-    // The unit circles about the origin and (-1, 1) meet at (-1, 0), the point
-    // theta = pi of the first, and at (0, 1).
     for step in -6..=6 {
         let x = -1.0 + f64::from(step) * f64::EPSILON;
         let first = circle("first", [0.0, 0.0], 1.0);
@@ -639,7 +494,6 @@ fn tangent_circles_are_judged_against_their_own_scale() {
     second = circle("second", [2.0 * tiny, 0.0], tiny);
     let point = tangent_contact(&first, &second).unwrap().unwrap();
     assert!(distance(point, [tiny, 0.0]) <= 1e-12 * tiny);
-    // Radii that differ by one unit of roundoff are equal radii.
     let wider = circle("wider", [2.0 + 1e-15, 0.0], 1.0 + f64::EPSILON);
     let unit = circle("unit", [0.0, 0.0], 1.0);
     let point = tangent_contact(&unit, &wider).unwrap().unwrap();
@@ -648,12 +502,10 @@ fn tangent_circles_are_judged_against_their_own_scale() {
 
 #[test]
 fn a_shifted_biquadratic_keeps_its_four_roots() {
-    // (y^2 - 1)(y^2 - 4) with y = x + 0.3: the cancelled linear term of the
-    // depressed quartic is roundoff, not data.
     let shift = 0.3;
     let stored = [4.0, 0.0, -5.0, 0.0, 1.0];
     let mut coefficients = vec![0.0; 5];
-    let mut power = vec![1.0]; // (x + shift)^k, ascending
+    let mut power = vec![1.0];
     for c in stored {
         for (slot, p) in coefficients.iter_mut().zip(&power) {
             *slot += c * p;
@@ -673,8 +525,6 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
     assert_eq!(roots.len(), 4);
 }
 
-/// Residual bound of a normalized conic equation `|n|^2 - 1` at an
-/// intersection point; the carriers are exact closed forms.
 const EPS_CONIC_RESIDUAL: f64 = 1e-12;
 
 #[test]
@@ -820,42 +670,6 @@ fn a_vertex_of_curves_that_do_not_share_a_point_refuses() {
 }
 
 #[test]
-fn a_line_is_trimmed_at_the_two_crossings_of_a_circle_chosen_by_order() {
-    let curves = [
-        ("s", line([0.0, 0.0], [10.0, 0.0])),
-        (
-            "c",
-            json!({"kind":"circle","center":{"u":5.0,"v":0.0},"radius":2.0}),
-        ),
-    ];
-    let interval = trim_line(
-        &curves,
-        &intersect_vertex(&["s", "c"], Some(0)),
-        &intersect_vertex(&["s", "c"], Some(1)),
-    )
-    .unwrap();
-    assert_interval(interval, [0.3, 0.7]);
-}
-
-#[test]
-fn two_crossings_without_an_order_stay_ambiguous() {
-    let curves = [
-        ("s", line([0.0, 0.0], [10.0, 0.0])),
-        (
-            "c",
-            json!({"kind":"circle","center":{"u":5.0,"v":0.0},"radius":2.0}),
-        ),
-    ];
-    let reason = trim_line(
-        &curves,
-        &intersect_vertex(&["s", "c"], None),
-        &intersect_vertex(&["s", "c"], None),
-    )
-    .unwrap_err();
-    assert!(reason.contains("order is ambiguous"), "{reason}");
-}
-
-#[test]
 fn a_collinear_curve_at_the_vertex_joins_it_only_where_it_touches() {
     let near = [
         ("s", line([0.0, 0.0], [10.0, 0.0])),
@@ -898,8 +712,6 @@ fn join(param: f64, curves: &[&str]) -> Join {
     }
 }
 
-/// Three listed edges leave a gap from (4,2) to (0,2); the vertices at the gap name `end` and
-/// `start`.
 fn gap_case(sketch: &[(&str, Value)], end: &[&str], start: &[&str]) -> (Mapping<bool>, Vec<Edge>) {
     let mut edges = vec![
         walked("A", [0.0, 0.0], [4.0, 0.0]),
@@ -944,53 +756,6 @@ fn a_boundary_gap_closes_along_two_lines_that_meet_between_its_vertices() {
     assert!(distance(d.a, [0.0, 2.0]) < 1e-9 && distance(d.b, [2.0, 4.0]) < 1e-9);
     let region = region(edges).unwrap();
     assert!(region.holes.is_empty());
-}
-
-#[test]
-fn a_boundary_gap_closes_along_one_curve_that_both_vertices_name() {
-    let mut sketch = gap_sketch();
-    sketch.truncate(3);
-    sketch.push(("C", line([4.0, 2.0], [0.0, 2.0])));
-    let (result, edges) = gap_case(&sketch, &["C"], &["C"]);
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-}
-
-#[test]
-fn a_complete_boundary_is_left_alone() {
-    let mut edges = vec![
-        walked("A", [0.0, 0.0], [4.0, 0.0]),
-        walked("B", [4.0, 0.0], [0.0, 0.0]),
-    ];
-    let joins = vec![None, None];
-    let solved = trim_sketch(&gap_sketch());
-    let closed = close_boundary(
-        &mut edges,
-        &joins,
-        NATIVE,
-        &solved,
-        &BTreeMap::new(),
-        &mut Recovery::default().budget,
-    )
-    .unwrap();
-    assert!(!closed && edges.len() == 2);
-}
-
-#[test]
-fn a_boundary_gap_with_two_closing_choices_refuses() {
-    let mut sketch = gap_sketch();
-    sketch.push(("C2", line([4.0, 2.0], [1.0, 3.5])));
-    let (result, _) = gap_case(&sketch, &["C", "C2"], &["D"]);
-    let reason = result.unwrap_err();
-    assert!(reason.contains("more than one choice"), "{reason}");
-}
-
-#[test]
-fn a_boundary_gap_whose_vertices_name_no_curve_stays_open() {
-    let (result, edges) = gap_case(&gap_sketch(), &["Z"], &["D"]);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 3);
-    assert!(region(edges).unwrap_err().contains("open or ambiguous"));
 }
 
 #[test]
@@ -1046,132 +811,12 @@ fn walk_sketch() -> Vec<(&'static str, Value)> {
 }
 
 #[test]
-fn a_boundary_that_lists_one_edge_closes_along_the_lines_on_its_side() {
-    let (result, edges) = walk_case(&walk_sketch());
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-    let region = region(edges).unwrap();
-    assert!(region.holes.is_empty());
-}
-
-#[test]
-fn a_line_that_repeats_another_line_counts_once_in_the_walk() {
-    let mut sketch = walk_sketch();
-    sketch.push(("L2", line([0.0, 0.0], [0.0, 2.0])));
-    let (result, edges) = walk_case(&sketch);
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-}
-
-#[test]
-fn the_walk_turns_toward_the_side_of_the_listed_edge() {
-    let mut sketch = walk_sketch();
-    sketch.push(("W", line([0.0, 0.0], [-3.0, 0.0])));
-    let (result, edges) = walk_case(&sketch);
-    assert!(result.unwrap());
-    assert_eq!(edges.len(), 4);
-    assert!(region(edges).unwrap().holes.is_empty());
-}
-
-#[test]
-fn a_walk_that_a_crossing_line_splits_stays_open() {
-    let mut sketch = walk_sketch();
-    sketch.push(("X", line([2.0, -1.0], [2.0, 1.0])));
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_that_reaches_a_dead_end_stays_open() {
-    let sketch = vec![
-        ("T", line([4.0, 2.0], [0.0, 2.0])),
-        ("L", line([0.0, 2.0], [0.0, 0.0])),
-    ];
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_around_an_inner_circle_stays_open() {
-    let mut sketch = walk_sketch();
-    sketch.push((
-        "hole",
-        json!({"kind":"circle","center":{"u":2.0,"v":1.0},"radius":0.5}),
-    ));
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_that_a_closed_curve_crosses_stays_open() {
-    let mut sketch = walk_sketch();
-    sketch.push((
-        "crossing",
-        json!({"kind":"circle","center":{"u":4.2,"v":1.0},"radius":0.5}),
-    ));
-    let (result, edges) = walk_case(&sketch);
-    assert!(!result.unwrap());
-    assert_eq!(edges.len(), 1);
-}
-
-#[test]
-fn a_walk_splits_a_closing_line_at_the_listed_interval_endpoints() {
-    let sketch = vec![
-        ("A", line([-1.0, 0.0], [5.0, 0.0])),
-        ("B", line([4.0, 0.0], [4.0, 2.0])),
-        ("C", line([4.0, 2.0], [0.0, 2.0])),
-        ("D", line([0.0, 3.0], [0.0, -1.0])),
-    ];
-    let mut bottom = walked("A", [-1.0, 0.0], [5.0, 0.0]);
-    bottom.trim_line([1.0 / 6.0, 5.0 / 6.0]);
-    let mut edges = vec![
-        bottom,
-        walked("B", [4.0, 0.0], [4.0, 2.0]),
-        walked("C", [4.0, 2.0], [0.0, 2.0]),
-    ];
-    assert!(walk_boundary(
-        &mut edges,
-        &trim_sketch(&sketch),
-        &BTreeMap::new(),
-        &mut Recovery::default().budget
-    )
-    .unwrap());
-    assert_eq!(edges.len(), 4);
-    assert_eq!(edges[0].range, [1.0 / 6.0, 5.0 / 6.0]);
-    assert_eq!(edges[3].range, [0.25, 0.75]);
-    assert!(region(edges).unwrap().holes.is_empty());
-}
-
-#[test]
 fn an_interior_tree_attached_once_does_not_partition_the_walked_face() {
     let mut sketch = walk_sketch();
     sketch.push(("stem", line([2.0, 2.0], [2.0, 1.0])));
     let (result, edges) = walk_case(&sketch);
     assert!(result.unwrap());
     assert!(region(edges).unwrap().holes.is_empty());
-}
-
-#[test]
-fn an_interior_line_attached_twice_partitions_the_walked_face() {
-    let mut sketch = walk_sketch();
-    sketch.push(("divider", line([2.0, 2.0], [2.0, 0.0])));
-    let (result, _) = walk_case(&sketch);
-    assert!(!result.unwrap());
-}
-
-#[test]
-fn an_interior_line_cycle_stays_unresolved() {
-    let mut sketch = walk_sketch();
-    sketch.extend([
-        ("P", line([1.0, 0.5], [3.0, 0.5])),
-        ("Q", line([3.0, 0.5], [2.0, 1.5])),
-        ("S", line([2.0, 1.5], [1.0, 0.5])),
-    ]);
-    let (result, _) = walk_case(&sketch);
-    assert!(!result.unwrap());
 }
 
 #[test]

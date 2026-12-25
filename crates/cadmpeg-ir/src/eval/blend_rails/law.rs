@@ -7,27 +7,17 @@ mod tests;
 use super::Unproven;
 use crate::design::ops::shared::Interpolation;
 
-/// The least change of a rail's distance from its edge that tells a linear law
-/// from a smooth one, in multiples of the resolution.
 const LEAST_CHANGE: f64 = 100.0;
 
-/// How far measured places lie from each law between the two ends of an edge.
 #[derive(Debug)]
 pub(super) struct Fit {
-    /// The most that a place lies from the line through the outermost places.
     pub(super) linear: f64,
-    /// The most that a place lies from the cubic `3t² - 2t³`, which is level at
-    /// both ends. Infinite where a place lies outside the edge.
     pub(super) smooth: f64,
-    /// The measure at the start and at the end by the linear law.
     linear_ends: [f64; 2],
-    /// The outermost measures.
     outermost: [f64; 2],
 }
 
 impl Fit {
-    /// The fit of `places`, each a position along an edge of `length` and the
-    /// measure there.
     pub(super) fn new(
         places: &[(f64, f64)],
         length: f64,
@@ -66,8 +56,6 @@ impl Fit {
         })
     }
 
-    /// The one law within `resolution` of every place, and the measure that it
-    /// gives at each end.
     pub(super) fn law(&self, resolution: f64) -> Result<(Interpolation, [f64; 2]), Unproven> {
         if self.linear <= resolution {
             Ok((Interpolation::Linear, self.linear_ends))
@@ -79,8 +67,6 @@ impl Fit {
     }
 }
 
-/// The most that the measure of a place differs from `law` at its position.
-/// Infinite where a difference is not a number.
 fn farthest(places: &[(f64, f64)], law: impl Fn(f64) -> f64) -> f64 {
     places.iter().fold(0.0, |most: f64, (station, measure)| {
         let off = (measure - law(*station)).abs();

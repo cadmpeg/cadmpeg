@@ -20,14 +20,11 @@ use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;
 
-/// The sign of a stored azimuth about the axis of `frame`. The azimuth runs
-/// from the reference direction to `direction_y`, which can be on either side.
 pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> f64 {
     let normal = frame.reference().as_raw().cross(direction_y);
     normal.dot(*frame.axis().as_raw()).signum()
 }
 
-/// Validate an active angular interval and its centered full-turn chart domain.
 pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2]) -> bool {
     const TOLERANCE: f64 = 1.0e-12;
     let range_midpoint = (range[0] + range[1]) * 0.5;
@@ -41,8 +38,6 @@ pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2])
         && (range_midpoint - domain_midpoint).abs() <= TOLERANCE
 }
 
-/// Whether `range` is an increasing angular interval inside the full-turn
-/// `domain`.
 pub(crate) fn angular_range_is_in_turn(range: [f64; 2], domain: [f64; 2]) -> bool {
     periodic_angular_range_is_valid(range, domain)
         || periodic_angular_range_is_valid(domain, domain)
@@ -51,9 +46,6 @@ pub(crate) fn angular_range_is_in_turn(range: [f64; 2], domain: [f64; 2]) -> boo
             && range[1] <= domain[1]
 }
 
-/// The radius of a cone at the slant coordinate `slant` from the circle of
-/// `reference_radius`, on rulings at `radial_angle` from the radial plane.
-/// `None` beyond the apex.
 pub(crate) fn cone_radius_at(
     reference_radius: f64,
     radial_angle: Angle,
@@ -67,8 +59,6 @@ pub(crate) fn cone_radius_at(
     NonNegativeLength::new(radius)
 }
 
-/// Validate an active tube-angle interval of a torus and its chart domain. A
-/// tube that crosses the axis has the arc outside the axis as its domain.
 pub(crate) fn torus_tube_range_is_valid(
     [major_radius, minor_radius]: [f64; 2],
     range: [f64; 2],
@@ -86,7 +76,6 @@ pub(crate) fn torus_tube_range_is_valid(
         && (domain[1] - limit).abs() <= TOLERANCE
 }
 
-/// Validate the active azimuth and latitude intervals of a sphere chart.
 pub(crate) fn sphere_angular_ranges_are_valid(
     azimuth_range: [f64; 2],
     latitude_range: [f64; 2],
@@ -98,15 +87,27 @@ pub(crate) fn sphere_angular_ranges_are_valid(
         && latitude_range[1] <= std::f64::consts::FRAC_PI_2
 }
 
-/// Cylinder from an already-decoded `origin` plus a direction frame.
-///
-/// Reads two direction rows `u`, `v` then the radius from `c`, which must be
-/// positioned at the first row (the row block is contiguous in every family,
-/// but its offset relative to `origin` is not, so the caller reads `origin`
-/// and positions `c` itself). The axis is `u × v` normalised and the
-/// zero-azimuth reference is `u` normalised; both fail on a degenerate frame.
-///
-/// The returned radius is the carrier's admitted positive radius.
+/// Whether a sphere class-`1d` great-circle pcurve maps intrinsic station `t`
+/// to chart coordinate `U = chart_shift + direction * t` instead of `U = t`.
+pub(crate) fn sphere_circle_uses_affine_station(equator_reflected: bool, direction: f64) -> bool {
+    equator_reflected || direction < 0.0
+}
+
+/// Map an intrinsic station `t` on a sphere class-`1d` great-circle pcurve to
+/// its length-valued chart coordinate `U`.
+pub(crate) fn sphere_circle_chart_u(
+    equator_reflected: bool,
+    chart_shift: f64,
+    direction: f64,
+    station: f64,
+) -> f64 {
+    if sphere_circle_uses_affine_station(equator_reflected, direction) {
+        direction.mul_add(station, chart_shift)
+    } else {
+        station
+    }
+}
+
 pub(crate) fn cylinder_uvr(
     c: &mut Cursor,
     origin: FinitePoint3,

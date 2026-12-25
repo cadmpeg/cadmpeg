@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{last_state_in, last_states, FeatureStates, LeftState};
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::history::{delta_state, history};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn scope(record: u32, state: Option<i64>) -> DesignParameterScope {
     let id = format!("{STREAM}:design-parameter-scope#{record}");
-    let mut scope = DesignParameterScope::empty(&id, DesignFeatureKind::Extrude, record);
+    let mut scope =
+        DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = state)
         .unwrap();
@@ -26,8 +27,6 @@ fn states(id: &str, state_ids: &[i64]) -> AsmHistory {
     history(id.into(), 0, None, false, states.collect())
 }
 
-/// Two histories that both hold the state 4, and the scopes 100 to 104 at the
-/// positions 1 to 5. The scopes 100 and 103 are bound.
 #[test]
 fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
     let histories = [states("first", &[4, 5]), states("second", &[4, 6])];
@@ -57,7 +56,6 @@ fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
             (1, Some(1), LeftState::Known((1, 0))),
             (2, None, LeftState::Known((1, 1))),
             (3, None, LeftState::Open(vec![0, 1])),
-            // The bound history does not hold the state 6.
             (4, Some(0), LeftState::Open(vec![0])),
         ]
     );

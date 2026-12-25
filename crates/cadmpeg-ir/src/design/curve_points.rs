@@ -18,7 +18,6 @@ use crate::math::point_grid::PointGrid;
 use crate::math::Point2;
 use crate::units::FinitePoint2;
 
-/// A point of a curve.
 type At<'a> = (&'a SketchEntityId, CurvePoint);
 
 /// The entities of one planar sketch and the points of its curves.
@@ -29,25 +28,15 @@ type At<'a> = (&'a SketchEntityId, CurvePoint);
 #[derive(Debug, Clone)]
 pub struct CurvePoints<'a> {
     entities: Vec<(&'a SketchEntityId, Option<Cow<'a, PlanarCurve>>)>,
-    /// The first entity that has each id.
     by_id: HashMap<&'a SketchEntityId, usize>,
     standing: HashMap<At<'a>, &'a SketchEntityId>,
-    /// The points that the source names where the curve has no such point,
-    /// with their role on the curve.
     named: HashMap<At<'a>, (FinitePoint2, DefiningRole)>,
-    /// The points of curves where each point entity stands.
     stands: HashMap<&'a SketchEntityId, Vec<At<'a>>>,
-    /// The points that relations name. `None` where the curve has no such
-    /// point, or another entity holds the id of the minted one.
     located: HashMap<At<'a>, Option<Located<'a>>>,
-    /// The minted points, in the order in which relations name them.
     minted: Vec<At<'a>>,
-    /// What stands between the id of a curve and the name of its point in the
-    /// id of a minted point.
     separator: char,
 }
 
-/// The entity that states a point of a curve.
 #[derive(Debug, Clone)]
 struct Located<'a> {
     entity: Cow<'a, SketchEntityId>,

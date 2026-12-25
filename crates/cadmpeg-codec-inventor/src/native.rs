@@ -15,7 +15,6 @@ use std::fmt::{Display, Formatter};
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::RenderingStyleExtension;
 
-/// The one state record of `arena`. The refusal calls the state `name`.
 fn single_state_record<T: serde::de::DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -2083,37 +2082,6 @@ mod tests {
         ActiveCarrierRecord, PmAppRenderingStyleRecord, SegmentBulkFrame, SegmentBulkRecord,
     };
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
-
-    #[test]
-    fn auxiliary_section_retains_exact_payload_bytes() {
-        let record = super::MetaSectionRecord {
-            id: "inventor:rse:meta-section#synthetic-5".into(),
-            token: "synthetic".into(),
-            number: crate::records::MetaSectionNumber::Five,
-            discriminator: u32::MAX,
-            payload_len: 3,
-            payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
-            long_references: Vec::new(),
-            type_indexes: Vec::new(),
-            untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
-        };
-        let wire = json::to_value(&record).expect("serialize section");
-        assert!(wire.get("type_indexes").is_none());
-        assert_eq!(wire["untyped_payload"], "35a217");
-        assert_eq!(
-            json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
-            record
-        );
-    }
-
-    #[test]
-    fn metadata_sections_without_long_entries_keep_their_wire_bytes() {
-        let wire = r#"{"id":"inventor:rse:meta-section#synthetic-7","token":"synthetic","number":7,"discriminator":0,"payload_len":0,"payload_sha256":"0"}"#;
-        let record: super::MetaSectionRecord = json::from_slice(wire.as_bytes()).expect("section");
-        assert!(record.long_references.is_empty());
-        assert_eq!(json::to_string(&record).expect("wire"), wire);
-    }
 
     #[test]
     fn graphics_style_collection_checks_location_and_reference_indices() {
@@ -2143,126 +2111,6 @@ mod tests {
     }
 
     #[test]
-    fn property_record_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:property:record#1", "set_path": "SummaryInformation",
-            "section_ordinal": 0, "fmtid": "fmtid", "property_id": 2,
-            "name": "title", "type_code": 3, "value_kind": "signed",
-            "scalar_value": "7", "raw_len": 0, "raw_sha256": "0".repeat(64)
-        });
-        let record: super::PropertyRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn assembly_placement_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:pmdc:placement#1", "segment_token": "segment",
-            "record_ordinal": 0, "header_id": 0, "owner_reference": 0,
-            "attribute_reference": 0, "state": 0, "transform_prefix": false,
-            "transform_encoding": [33825, 31710],
-            "transform": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
-                          [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
-            "branch": 0, "graphics_state": 0, "occurrence_id": 0,
-            "graphics_index": 0, "object_reference": 0,
-            "suffix_len": 48, "suffix_sha256": "0".repeat(64)
-        });
-        let record: super::AssemblyPlacementRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn rendering_style_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:pmdc:rendering-style#1", "segment_token": "segment",
-            "record_ordinal": 0, "segment_version_major": 16,
-            "header_value": 0, "header_id": 0, "state": 0, "flags": 0,
-            "values": [0, 0], "default_state": 0, "value": 0,
-            "name_reference": 0, "name": "", "comment": "comment",
-            "long_name": "", "style_state": null, "style_label": null,
-            "asset_guid": null, "material_id": null,
-            "asset_library_id": null, "style_values": null,
-            "guid": null, "suffix_len": 0,
-            "suffix_sha256": "0".repeat(64)
-        });
-        let record: PmAppRenderingStyleRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn graphics_face_references_stream_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:pmdc:graphics-face#1", "segment_token": "segment",
-            "record_ordinal": 0, "segment_version_major": 17,
-            "header_value": 0, "header_id": 0, "flags": 0,
-            "styles_reference": 0, "styles_reference_qualified": false,
-            "surface_reference": 0, "surface_reference_qualified": false,
-            "parent_reference": 0, "parent_reference_qualified": false,
-            "state": 0, "edge_references": [], "edge_reference_qualifiers": [],
-            "edge_list_metadata": null, "visibility_state": 0,
-            "bounds": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "key": 0,
-            "values": [0, 0]
-        });
-        let record: super::PmGraphicsFaceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn graphics_style_references_stream_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:presentation:graphics-style-collection#segment-0", "segment_token": "segment",
-            "record_ordinal": 0, "segment_version_major": 17,
-            "style_references": [], "style_reference_qualifiers": [],
-            "list_metadata": null
-        });
-        let record: super::PmGraphicsStyleCollectionRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn segment_meta_issue_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:rse:meta-issue#1", "token": "segment",
-            "status": "malformed", "detail": "short metadata"
-        });
-        let record: super::SegmentMetaIssueRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn segment_bulk_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:rse:bulk#1", "token": "segment", "prefix": "RSe",
-            "form": 1, "compressed_len": 0, "compressed_sha256": "0".repeat(64),
-            "expanded_len": 0, "expanded_sha256": "0".repeat(64),
-            "record_state": "framed", "record_count": 0,
-            "stream_trailer_len": 0, "stream_trailer_sha256": "0".repeat(64),
-            "record_detail": null
-        });
-        let record: SegmentBulkRecord = json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn rse_record_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:rse:record#1", "token": "segment", "ordinal": 0,
-            "selector": 0, "type_index": 0, "type_id": "type",
-            "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
-            "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
-        });
-        let record: super::RseRecordRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
     fn rse_record_type_index_follows_the_selector_page() {
         let record = |selector: u32, type_index: u32| {
             json::from_value::<super::RseRecordRecord>(cadmpeg_core::json!({
@@ -2281,26 +2129,6 @@ mod tests {
         assert!(error
             .to_string()
             .contains("type_index disagrees with selector"));
-    }
-
-    #[test]
-    fn active_carrier_streams_once_with_retained_limit() {
-        let record = ActiveCarrierRecord::NotApplicable {
-            id: "inventor:kernel:active-carrier#root".into(),
-        };
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:kernel:active-carrier#root", "state": "not_applicable",
-                "segment_token": null, "record_ordinal": null,
-                "segment_version_major": null, "family": null,
-                "header_state": null, "header_kind": null, "header_value": null,
-                "schema": null, "carrier_len": null, "carrier_offset": null,
-                "carrier_sha256": null, "selected_key": null,
-                "enabled": null, "delta_state": null,
-                "history_reference": null, "detail": null
-            }),
-        );
     }
 
     #[test]

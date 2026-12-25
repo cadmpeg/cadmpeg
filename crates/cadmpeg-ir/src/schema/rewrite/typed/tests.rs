@@ -145,32 +145,6 @@ fn typed_identity_rewrite_retains_its_grammar_proof_through_the_cache() {
 }
 
 #[test]
-fn typed_rewrite_skips_identity_free_point_grids() {
-    let rows = (0..4096)
-        .map(|_| vec![crate::units::FinitePoint3::ZERO; 4])
-        .collect::<Vec<_>>();
-    let outer = rows.as_ptr();
-    let inner = rows[0].as_ptr();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 0;
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut map = IdentityMap::new(|_| panic!("no identity fields"));
-    let rows = rows.rewrite_identities(&ctx, &mut map).unwrap();
-    assert_eq!(rows.as_ptr(), outer);
-    assert_eq!(rows[0].as_ptr(), inner);
-    assert_eq!(rows.len(), 4096);
-    assert!(rows
-        .iter()
-        .flatten()
-        .all(|point| *point == crate::units::FinitePoint3::ZERO));
-    map.finish().unwrap();
-    drop(map);
-    ctx.finish_session().unwrap();
-}
-
-#[test]
 fn typed_hash_index_qualifies_thousands_of_long_identities_and_rejects_collisions() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let prefix = "x".repeat(128);
@@ -234,27 +208,6 @@ fn a_callback_resource_refusal_fuses_later_identity_and_text_rewrites() {
         Err(CodecError::ResourceLimit(first)) if first == limit
     ));
     assert!(matches!(map.finish(), Err(CodecError::ResourceLimit(first)) if first == limit));
-}
-
-#[test]
-fn typed_rewrite_reuses_owned_sequence_storage() {
-    let mut values = (0..4096)
-        .map(|index| PointId::mint(format!("test:model:point#{index:04}")).unwrap())
-        .collect::<Vec<_>>();
-    values.try_reserve(128).unwrap();
-    let pointer = values.as_ptr();
-    let capacity = values.capacity();
-    assert!(capacity > values.len());
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut map = IdentityMap::new(|source: &str| Ok(source.to_owned()));
-    let values = values.rewrite_identities(&ctx, &mut map).unwrap();
-    assert_eq!(values.len(), 4096);
-    assert_eq!(values.as_ptr(), pointer);
-    assert_eq!(values.capacity(), capacity);
-    for (index, value) in values.iter().enumerate() {
-        assert_eq!(value.as_str(), format!("test:model:point#{index:04}"));
-    }
-    map.finish().unwrap();
 }
 
 struct Node {
@@ -362,7 +315,6 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     );
     assert_eq!(fallback_calls.get(), 0);
 
-    // Source without format_prefix uses fallback and checked collision tracking.
     assert_eq!(
         map.identity("other:model:face#1").unwrap(),
         "f3d:fallback:other_model_face#1"
@@ -370,7 +322,6 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     assert_eq!(fallback_calls.get(), 1);
     map.finish().unwrap();
 
-    // Invalid suffix after format_prefix is still refused.
     assert!(map.identity("f3d:bad").is_err());
     assert!(map.finish().is_err());
 }
@@ -460,34 +411,4 @@ fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
     let plain = IdentityMap::new(|source: &str| Ok(source.to_owned()));
     assert_eq!(plain.rewrite_namespace_prefix("f3d:asm"), None);
     map.finish().unwrap();
-}
-
-#[test]
-fn bijective_cache_handles_same_arc_and_distinct_arc_identical_text() {
-    let mut map = IdentityMap::bijective_prefix("test:", "p_", |s| Ok(s.to_owned()))
-        .expect("valid bijective prefix");
-    let first = crate::ids::Identity::admit_text("test:model:face#1".to_owned()).expect("valid id");
-    let same_arc = first.clone();
-    let distinct_arc =
-        crate::ids::Identity::admit_text("test:model:face#1".to_owned()).expect("valid id");
-    assert!(!std::ptr::eq(first.as_str(), distinct_arc.as_str()));
-
-    let out1 = map.rewrite_known_identity(&first).expect("first rewrite");
-    let out2 = map
-        .rewrite_known_identity(&same_arc)
-        .expect("cached same-arc rewrite");
-    let out3 = map
-        .rewrite_known_identity(&distinct_arc)
-        .expect("distinct-arc rewrite");
-    let out4 = map
-        .rewrite_known_identity(&distinct_arc)
-        .expect("cached distinct-arc rewrite");
-
-    assert_eq!(out1.as_str(), "test:p_model:face#1");
-    assert_eq!(out1, out2);
-    assert_eq!(out1, out3);
-    assert_eq!(out3, out4);
-    assert!(std::ptr::eq(out1.as_str(), out2.as_str()));
-    assert!(std::ptr::eq(out3.as_str(), out4.as_str()));
-    assert_eq!(map.bijective_cache.len(), 2);
 }

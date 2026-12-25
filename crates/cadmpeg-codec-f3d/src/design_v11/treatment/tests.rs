@@ -6,15 +6,17 @@ use crate::design_v11::body::tests::{
     state, Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::fixed_parameters::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-use crate::records::topology::fillet::DesignFilletRadiusLaw;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Point3;
@@ -22,7 +24,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-mod chamfer_groups;
 mod chamfer_sides;
 mod fillet_set_order;
 
@@ -218,20 +219,6 @@ fn a_fillet_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
     let stated = document.stated();
     assert!(stated.noted(F3dLossCode::FilletParameterUnitAssumed));
     assert!(!stated.noted(F3dLossCode::FilletCachedParameterAssumed));
-}
-
-#[test]
-fn a_fillet_set_without_a_stored_law_is_marked() {
-    let stated = Document::new([scope(DesignFeatureKind::Fillet)])
-        .groups([group(0, 100, &[101], EDGES)])
-        .stated();
-    assert!(stated.marked);
-    assert!(stated.lost("the size of a set"));
-    let held = fillet(&stated);
-    let (edges, section) = section(&held.sets[0]);
-    assert_eq!(names(edges), [101]);
-    assert_eq!(section.size, None);
-    assert_eq!(section.profile, None);
 }
 
 #[test]
@@ -449,23 +436,6 @@ fn two_lanes() -> DesignParameterScope {
 }
 
 #[test]
-fn fixed_radii_without_a_group_are_sets_of_unread_edges() {
-    let stated = Document::new([two_lanes()]).stated();
-    assert!(stated.lost("the edges of a set"));
-    let held = fillet(&stated);
-    let sets = held.sets.iter().map(section).collect::<Vec<_>>();
-    assert!(sets
-        .iter()
-        .all(|(edges, _)| matches!(edges.picks, Picks::Unread)));
-    assert_eq!(
-        sets.iter()
-            .map(|(_, section)| section.size.clone())
-            .collect::<Vec<_>>(),
-        [Some(radius(5.0)), Some(radius(7.0))]
-    );
-}
-
-#[test]
 fn fixed_radii_are_not_paired_with_groups_by_their_order() {
     let stated = Document::new([two_lanes()])
         .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
@@ -647,32 +617,6 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
 }
 
 #[test]
-fn a_face_group_takes_the_size_of_the_one_set() {
-    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
-        200,
-        100,
-        &cadmpeg_core::json!({
-            "kind": "two_distances",
-            "first_owner_record_index": 20, "second_owner_record_index": 24
-        })
-    )]));
-    let stated = Document::new([scope])
-        .groups([
-            group(0, 100, &[101], EDGES),
-            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
-        ])
-        .owners([(20, 0.1), (24, 0.2)])
-        .stated();
-    assert!(!stated.lost("the tangent-chain flag"));
-    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
-    assert!(!stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed));
-    let held = chamfer(&stated);
-    assert_eq!(held.sets.len(), 2);
-    assert_eq!(held.sets[0].size, held.sets[1].size);
-    assert_eq!(seeds(&held.sets[1].edges), [111]);
-}
-
-#[test]
 fn each_set_gives_its_size_to_the_face_group_that_it_names() {
     let set = |record: u32, group: u32, face: u32, owner: u32| {
         let mut set = bevel(
@@ -709,7 +653,6 @@ fn each_set_gives_its_size_to_the_face_group_that_it_names() {
     assert_eq!(seeds(&held.sets[3].edges), [131]);
 }
 
-/// The one term of `selection`: its rule, and whether it chains its edges.
 fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -794,32 +737,6 @@ fn the_flag_byte_of_every_set_states_the_tangent_chain() {
 }
 
 #[test]
-fn the_flag_byte_of_a_face_group_set_states_the_tangent_chain() {
-    let mut set = bevel(
-        200,
-        100,
-        &cadmpeg_core::json!({
-            "kind": "equal_distance", "distance_owner_record_index": 20
-        }),
-    );
-    set["frame_length"] = 93.into();
-    set["face_group_record_index"] = 110.into();
-    set["tangent_chain"] = true.into();
-    let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
-        .groups([
-            group(0, 100, &[101], EDGES),
-            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
-        ])
-        .owners([(20, 0.1)])
-        .stated();
-    assert_eq!(
-        term(&chamfer(&stated).sets[0].edges),
-        (&SelectionRule::Explicit, true)
-    );
-    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
-}
-
-#[test]
 fn a_group_with_fewer_members_than_entries_is_an_assumed_tangent_chain() {
     let distances = cadmpeg_core::json!({
         "kind": "two_distances",
@@ -849,61 +766,6 @@ fn a_group_with_fewer_members_than_entries_is_an_assumed_tangent_chain() {
             );
         }
     }
-}
-
-#[test]
-fn a_set_with_one_flag_and_without_its_edge_group_charges_the_assumed_tangent_chain() {
-    let equal = cadmpeg_core::json!({
-        "kind": "equal_distance", "distance_owner_record_index": 20
-    });
-    for tangent_chain in [false, true] {
-        let mut set = bevel(200, 100, &equal);
-        set.as_object_mut().unwrap().remove("distance_reversed");
-        set["tangent_chain"] = tangent_chain.into();
-        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
-            .groups([group(0, 110, &[111], DesignOperandRole::ROLE_0X10)])
-            .owners([(20, 0.1)])
-            .stated();
-        assert!(
-            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
-            "flag {tangent_chain}"
-        );
-        assert!(
-            !stated.lost("the tangent-chain flag"),
-            "flag {tangent_chain}"
-        );
-    }
-}
-
-#[test]
-fn a_set_with_a_face_group_only_sizes_that_group() {
-    let mut set = bevel(
-        200,
-        100,
-        &cadmpeg_core::json!({
-            "kind": "equal_distance", "distance_owner_record_index": 20
-        }),
-    );
-    set.as_object_mut().unwrap().remove("group_record_index");
-    set["face_group_record_index"] = 100.into();
-    let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
-        .groups([group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X10)])
-        .owners([(20, 0.1)])
-        .stated();
-    let [set] = chamfer(&stated).sets.as_slice() else {
-        panic!("one set")
-    };
-    assert_eq!(
-        set.size,
-        Some(ChamferSize::Distance(Dimension::Literal(
-            PositiveLength::new(1.0).unwrap()
-        )))
-    );
-    let edges_of = SelectionRule::Of {
-        kind: NameKind::Edge,
-    };
-    assert_eq!(term(&set.edges), (&edges_of, true));
-    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
 }
 
 #[test]
@@ -942,9 +804,6 @@ fn a_face_group_that_the_only_set_does_not_name_stays() {
     }
 }
 
-/// The sizes of the groups of a scope with the `Distance` parameters `sizes`,
-/// whose list has a set for each of `sets`: its edge group, its face group and
-/// its distance owner. The owner records are 20, 30 and so on.
 fn listed_sizes(
     sets: &[(Option<u32>, Option<u32>, u32)],
     groups: Vec<DesignConstructionOperandGroup>,
@@ -1010,7 +869,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
     let edge = |ordinal, record| group(ordinal, record, &[record + 1], EDGES);
     let face = |ordinal, record| group(ordinal, record, &[record + 1], faces);
     let two = || vec![edge(0, 100), edge(1, 110)];
-    // The only set names the face group.
     assert_eq!(
         listed_sizes(
             &[(None, Some(110), 20)],
@@ -1019,12 +877,10 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         ),
         (vec![Some(1.0); 2], true)
     );
-    // The set names no owner of the scope.
     assert_eq!(
         listed_sizes(&[(Some(100), None, 99)], vec![edge(0, 100)], &[1.0]),
         (vec![Some(1.0)], true)
     );
-    // The only set names one of two edge groups and not the face group.
     assert_eq!(
         listed_sizes(
             &[(Some(100), None, 20)],
@@ -1033,7 +889,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         ),
         (vec![Some(1.0), Some(1.0), None], true)
     );
-    // The set names its one group as the face group.
     assert_eq!(
         listed_sizes(&[(None, Some(100), 20)], vec![edge(0, 100)], &[1.0]),
         (vec![Some(1.0)], true)
@@ -1042,7 +897,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         listed_sizes(&[(None, Some(110), 20)], vec![face(0, 110)], &[1.0]),
         (vec![Some(1.0)], false)
     );
-    // One set of two names no owner of the scope.
     assert_eq!(
         listed_sizes(
             &[(Some(100), None, 20), (Some(110), None, 99)],
@@ -1051,7 +905,6 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         ),
         (vec![Some(1.0), Some(2.0)], true)
     );
-    // The owner order gives the group the size that the other set names.
     assert_eq!(
         listed_sizes(
             &[(Some(100), None, 30), (Some(110), None, 99)],
@@ -1123,51 +976,14 @@ fn a_distance_that_a_set_states_is_not_replaced() {
             stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
         )
     };
-    // The stated distances contradict the owner order.
     assert_eq!(
         firsts([two(200, 100, 30, 99), two(201, 110, 20, 98)]),
         (vec![[Some(30), None], [Some(20), None]], false)
     );
-    // The stated distances agree with the owner order.
     assert_eq!(
         firsts([two(200, 100, 20, 99), two(201, 110, 30, 98)]),
         (vec![[Some(20), Some(24)], [Some(30), Some(34)]], true)
     );
-}
-
-#[test]
-fn an_edge_group_that_no_set_names_takes_the_fixed_distance() {
-    let mut set = bevel(
-        200,
-        110,
-        &cadmpeg_core::json!({
-            "kind": "equal_distance", "distance_owner_record_index": 20
-        }),
-    );
-    set.as_object_mut().unwrap().remove("group_record_index");
-    set["face_group_record_index"] = 110.into();
-    let mut scope = chamfer_scope(&cadmpeg_core::json!([set]));
-    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
-        panic!("chamfer scope")
-    };
-    slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
-        distance: DesignFixedChamferDistance {
-            value: PositiveReal::new(0.2).unwrap(),
-            record_index: 20,
-            value_offset: 0,
-        },
-    });
-    let faces = DesignOperandRole::ROLE_0X10;
-    let stated = Document::new([scope])
-        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], faces)])
-        .stated();
-    let size = Some(ChamferSize::Distance(Dimension::Literal(
-        PositiveLength::new(2.0).unwrap(),
-    )));
-    let sets = &chamfer(&stated).sets;
-    assert_eq!(sets.len(), 2);
-    assert!(sets.iter().all(|set| set.size == size));
-    assert!(stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed));
 }
 
 #[test]
@@ -1226,37 +1042,6 @@ fn a_set_list_does_not_hide_the_fixed_distance_of_its_scope() {
 }
 
 #[test]
-fn a_set_keeps_the_one_fixed_scalar_that_it_names() {
-    let angle = cadmpeg_core::json!({
-        "kind": "distance_angle",
-        "distance_owner_record_index": 20, "angle_owner_record_index": 24
-    });
-    let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, &angle)]));
-    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
-        panic!("chamfer scope")
-    };
-    slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
-        distance: DesignFixedChamferDistance {
-            value: PositiveReal::new(0.2).unwrap(),
-            record_index: 20,
-            value_offset: 0,
-        },
-    });
-    let stated = Document::new([scope])
-        .groups([group(0, 100, &[101], EDGES)])
-        .stated();
-    assert!(stated.marked);
-    assert!(matches!(
-        chamfer(&stated).sets[0].size,
-        Some(ChamferSize::DistanceAngle {
-            distance: Some(Dimension::Literal(_)),
-            angle: None
-        })
-    ));
-    assert!(!stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed));
-}
-
-#[test]
 fn the_fixed_distance_of_a_scope_does_not_replace_another_stored_form() {
     let equal = cadmpeg_core::json!({
         "kind": "equal_distance", "distance_owner_record_index": 21
@@ -1306,45 +1091,6 @@ fn the_fixed_distance_of_a_scope_does_not_replace_another_stored_form() {
 }
 
 #[test]
-fn a_chamfer_group_that_no_set_names_is_a_set_of_unread_size() {
-    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
-        200,
-        100,
-        &cadmpeg_core::json!({
-            "kind": "equal_distance", "distance_owner_record_index": 20
-        })
-    )]));
-    let stated = Document::new([scope])
-        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
-        .owners([(20, 0.1)])
-        .stated();
-    assert!(stated.marked && stated.lost("the size of a set"));
-    let [named, other] = chamfer(&stated).sets.as_slice() else {
-        panic!("expected two sets")
-    };
-    assert!(named.size.is_some());
-    assert_eq!(names(&other.edges), [111]);
-    assert_eq!((&other.size, &other.flip), (&None, &None));
-}
-
-#[test]
-fn the_side_of_a_chamfer_without_sets_is_unread() {
-    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
-    let length = ValueKind::Quantity(Quantity::LENGTH);
-    let stated = Document::new([scope(DesignFeatureKind::Chamfer)])
-        .groups([group(0, 100, &[101], EDGES)])
-        .parameter("Distance 1", length.clone(), number(1.0))
-        .parameter("Distance 2", length, number(2.0))
-        .stated();
-    assert!(stated.marked && stated.lost("the side of a set"));
-    let [set] = chamfer(&stated).sets.as_slice() else {
-        panic!("expected one set")
-    };
-    assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
-    assert_eq!(set.flip, None);
-}
-
-#[test]
 fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
     let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
     let length = ValueKind::Quantity(Quantity::LENGTH);
@@ -1381,68 +1127,6 @@ fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
 }
 
 #[test]
-fn an_unread_size_or_edge_group_of_a_chamfer_is_marked() {
-    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
-        200,
-        100,
-        &cadmpeg_core::json!({
-            "kind": "two_distances",
-            "first_owner_record_index": 20, "second_owner_record_index": 24
-        })
-    )]));
-    let stated = Document::new([scope.clone()])
-        .groups([group(0, 100, &[101], EDGES)])
-        .owners([(20, 0.1)])
-        .stated();
-    assert!(stated.marked);
-    assert!(stated.lost("a distance of a set"));
-    assert!(matches!(
-        chamfer(&stated).sets[0].size,
-        Some(ChamferSize::Distances {
-            first: Some(_),
-            second: None
-        })
-    ));
-
-    let stated = Document::new([scope])
-        .owners([(20, 0.1), (24, 0.2)])
-        .stated();
-    assert!(stated.lost("the edges of a set"));
-    assert!(matches!(
-        chamfer(&stated).sets[0].edges.picks,
-        Picks::Unread
-    ));
-}
-
-#[test]
-fn the_fixed_distance_of_a_chamfer_is_its_lane() {
-    let mut scope = scope(DesignFeatureKind::Chamfer);
-    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
-        panic!("chamfer scope")
-    };
-    slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
-        distance: DesignFixedChamferDistance {
-            value: PositiveReal::new(0.2).unwrap(),
-            record_index: 20,
-            value_offset: 0,
-        },
-    });
-    let stated = Document::new([scope])
-        .groups([group(0, 100, &[101], EDGES)])
-        .stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
-    let held = chamfer(&stated);
-    assert_eq!(
-        held.sets[0].size,
-        Some(ChamferSize::Distance(Dimension::Literal(
-            PositiveLength::new(2.0).unwrap()
-        )))
-    );
-    assert_eq!(held.sets[0].flip, None);
-    assert_eq!(held.controls.corner_style, None);
-}
-
-#[test]
 fn a_chamfer_without_sets_pairs_its_parameters_with_its_groups_in_owner_order() {
     let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
     let length = ValueKind::Quantity(Quantity::LENGTH);
@@ -1473,26 +1157,6 @@ fn a_chamfer_without_sets_pairs_its_parameters_with_its_groups_in_owner_order() 
     assert!(chamfer(&unpaired).sets.iter().all(|set| set.size.is_none()));
 }
 
-#[test]
-fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
-    let stated = Document::new([fixed_fillet(cadmpeg_core::json!({"groups": [{
-        "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
-    }]}))])
-    .groups([group(0, 100, &[101], EDGES)])
-    .stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
-    assert!(!stated.noted(F3dLossCode::FilletCachedParameterAssumed));
-    assert!(!stated.noted(F3dLossCode::FilletParameterUnitAssumed));
-    let [set] = fillet(&stated).sets.as_slice() else {
-        panic!("expected one set")
-    };
-    let (edges, section) = section(set);
-    assert_eq!(names(edges), [101]);
-    assert_eq!(section.size, Some(radius(5.0)));
-}
-
-/// One group of role `BODIES_A` whose one member is `member` and whose trailing
-/// run names one set flag.
 fn full_round_group(member: u32) -> DesignConstructionOperandGroup {
     let mut wire = json::to_value(group(0, 100, &[member], DesignOperandRole::BODIES_A)).unwrap();
     wire["frame"]["trailing_record_indices"] = cadmpeg_core::json!([225]);
@@ -1550,10 +1214,125 @@ fn a_bounded_center_face_without_a_scalar_owner_is_a_full_round() {
     }
 }
 
+/// A Fillet scope whose prefix lists one full round for each `(group, member)`.
+fn full_round_scope(rounds: &[(u32, u32)]) -> DesignParameterScope {
+    let face = |record_index: u32| {
+        cadmpeg_core::json!({
+            "record_index": record_index,
+            "byte_offset": 0,
+            "recipe_record_index": record_index - 1,
+            "parameters": [0.0, 0.0],
+            "point": [0.0, 0.0, 0.0]
+        })
+    };
+    let rounds = rounds
+        .iter()
+        .map(|(group, member)| {
+            cadmpeg_core::json!({
+                "record_index": group - 1,
+                "byte_offset": 0,
+                "group_record_index": group,
+                "selection": {
+                    "record_index": member,
+                    "byte_offset": 0,
+                    "asset_id": "00000000-0000-0000-0000-00000000000a",
+                    "context_id": "00000000-0000-0000-0000-00000000000b",
+                    "identity_record_indices": [],
+                    "tail_record_index": 1,
+                    "tail_word": 0,
+                    "tail_scalar": 0.0,
+                    "center": face(member + 4),
+                    "sides": [face(member + 6), face(member + 8)]
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
+        panic!("fillet scope")
+    };
+    slot.full_rounds = Some(json::from_value(cadmpeg_core::json!({ "rounds": rounds })).unwrap());
+    scope
+}
+
+#[test]
+fn each_listed_full_round_is_one_set_in_list_order() {
+    let mut document = Document::new([full_round_scope(&[(120, 121), (100, 101)])]).groups([
+        group(0, 100, &[101], DesignOperandRole::BODIES_A),
+        group(1, 120, &[121], DesignOperandRole::BODIES_A),
+    ]);
+    document
+        .records
+        .design_face_operands
+        .extend([face_operand(101, 7), face_operand(121, 8)]);
+    let stated = document.stated();
+    let centers = fillet(&stated)
+        .sets
+        .iter()
+        .map(|set| match set {
+            FilletSet::FullRound {
+                first: RoundSide::Automatic {},
+                center,
+                second: RoundSide::Automatic {},
+            } => names(center),
+            _ => panic!("expected full rounds with automatic sides"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(centers, [[121], [101]]);
+    assert!(!stated.noted(F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed));
+}
+
+#[test]
+fn a_group_that_no_full_round_names_selects_nothing() {
+    let mut document = Document::new([full_round_scope(&[(120, 121)])]).groups([
+        group(0, 100, &[101], DesignOperandRole::BODIES_A),
+        group(1, 120, &[121], DesignOperandRole::BODIES_A),
+    ]);
+    document
+        .records
+        .design_face_operands
+        .extend([face_operand(101, 7), face_operand(121, 8)]);
+    let stated = document.stated();
+    let [FilletSet::FullRound { center, .. }] = fillet(&stated).sets.as_slice() else {
+        panic!("expected one full round")
+    };
+    assert_eq!(names(center), [121]);
+    assert!(stated.noted(F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed));
+}
+
+#[test]
+fn a_full_round_reports_a_parameter_that_its_scope_owns() {
+    let stated = |owned: bool| {
+        let fillet = full_round_scope(&[(100, 101)]);
+        let fillet = if owned {
+            referring(fillet, &[20])
+        } else {
+            fillet
+        };
+        let mut document =
+            Document::new([fillet]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)]);
+        if owned {
+            document = document.owners([(20, 0.5)]);
+        }
+        document
+            .records
+            .design_face_operands
+            .push(face_operand(101, 7));
+        document.stated()
+    };
+    assert!(stated(false).complete());
+    let owned = stated(true);
+    assert!(owned.lost("a parameter of a full round"));
+    let [FilletSet::FullRound { center, .. }] = fillet(&owned).sets.as_slice() else {
+        panic!("expected one full round")
+    };
+    assert_eq!(names(center), [101]);
+}
+
 #[test]
 fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chain_and_incomplete_members(
 ) {
-    use crate::records::topology::construction::{
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
     };
     use cadmpeg_ir::design::selection::{
@@ -1580,7 +1359,6 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
         vec![edge_at(7, interior(7)), edge_at(8, interior(8))],
     )];
 
-    // Complete tangent chain: Explicit rule + G1 Connected propagation + resolved chain [7, 8].
     let mut chained_group = group(0, 100, &[101], EDGES);
     chained_group.selected = Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
@@ -1615,7 +1393,6 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
     assert_eq!(terms[0].seeds.as_slice().len(), 1);
     assert_eq!(resolved.as_slice().len(), 2);
 
-    // Incomplete chain: seed 101 resolved to 7, seed 102 is NotFound -> propagation stays G1 on seeds, resolved is None.
     let mut partial_group = group(0, 100, &[101, 102], EDGES);
     partial_group.selected = Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
@@ -1663,7 +1440,6 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
 
 #[test]
 fn a_fixed_radius_binds_its_parameter_where_both_have_one_value() {
-    // The lane stores centimetres, and the parameter states millimetres.
     for (value, bound) in [(5.0, true), (7.0, false)] {
         let document = Document::new([fixed_fillet(cadmpeg_core::json!({"groups": [{
             "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]

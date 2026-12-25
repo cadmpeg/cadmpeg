@@ -34,7 +34,6 @@ fn relation_count(sketches: &[SolvedSketch]) -> usize {
     sketches.iter().map(|sketch| sketch.relations.len()).sum()
 }
 
-/// Takes `count` from `remaining`. A shortfall exhausts the whole budget.
 fn charge(remaining: &mut usize, exhausted: &mut bool, count: usize) -> Mapping<()> {
     if *exhausted {
         return Err(BUDGET_LOSS.into());
@@ -147,8 +146,6 @@ fn kind(query: &Value, entity: &str, query_type: &str) -> Mapping<()> {
     Ok(())
 }
 
-/// Whether a trimmed conic edge lists one `INTERSECT` vertex only. A conic that one point cuts
-/// is one closed edge that starts and ends at that point, so the edge is the whole conic.
 fn whole_conic_edge(edge: &Value, native: &str) -> Mapping<bool> {
     let Ok([data]) = rows(edge, "disambiguationData") else {
         return Ok(false);
@@ -177,7 +174,6 @@ struct FaceRegion {
     arrangement_assumed: bool,
 }
 
-/// The region that one resolved face query describes by its directed boundary.
 fn face_region(
     resolved: &Value,
     inputs: &topology::Inputs<'_>,
@@ -552,14 +548,6 @@ pub(super) fn single_region(sketch: &SketchId, inputs: &topology::Inputs<'_>) ->
     Ok(true)
 }
 
-/// The regions `qSketchRegion(sketch, true)` selects: every region not contained in another
-/// region, each with the loops directly inside it as holes. The whole sketch when no loop is
-/// contained. Two crossing loops keep the whole sketch; crossing loops among three or more, and
-/// loops nested more than one level, are refused.
-///
-/// Source loops that share vertices or overlap along a line have no separate rings. `stored` is the
-/// count of region ids the query lists; curves that bound that many faces, none of them inside
-/// another, select the whole sketch.
 pub(super) fn filtered_profile(
     sketch: &SketchId,
     stored: usize,
@@ -626,10 +614,6 @@ pub(super) fn filtered_profile(
     })
 }
 
-/// The face that one untrimmed boundary edge names when that edge is a whole edge of a closed
-/// source loop, or the whole of a closed curve and the directed side lies inside the loop. The face is the loop less the loops
-/// directly inside it. A side outside the loop, a loop in a deeper nest, or an open divider that
-/// is not isolated names no face here.
 fn loop_face(
     edges: &[Edge],
     joins: &[Option<[Join; 2]>],
@@ -683,16 +667,11 @@ fn loop_face(
     ring_region(topology, outer_index, &inside.direct, budget).map(Some)
 }
 
-/// The source loops inside one source loop.
 struct LoopsInside {
-    /// The loops that lie in no other loop inside it.
     direct: Vec<usize>,
-    /// Whether another loop lies in one of those.
     nested: bool,
 }
 
-/// The loops inside the ring `outer`. A ring that enters it may not meet it, and no two rings
-/// inside it may meet.
 fn loops_inside(topology: &Loops, outer: usize, budget: &mut Budget) -> Mapping<LoopsInside> {
     let mut members = vec![outer];
     for index in (0..topology.rings.len()).filter(|index| *index != outer) {
@@ -711,8 +690,6 @@ fn loops_inside(topology: &Loops, outer: usize, budget: &mut Budget) -> Mapping<
     })
 }
 
-/// Whether a part of `ring` lies inside the ring `outer`. A ring that only touches it from outside
-/// has none.
 fn ring_enters(ring: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
     for (edge, _) in &ring.edges {
         if edge_enters(edge, outer, budget)? {
@@ -722,8 +699,6 @@ fn ring_enters(ring: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> 
     Ok(false)
 }
 
-/// Whether a part of `edge` lies inside `ring`. The contacts with the ring split the edge, and the
-/// middle of a piece decides for the piece. An edge with an unresolved contact enters.
 fn edge_enters(edge: &Edge, ring: &Ring, budget: &mut Budget) -> Mapping<bool> {
     budget.work(ring.edges.len())?;
     let met: Vec<&Edge> = ring
@@ -763,7 +738,6 @@ fn edge_enters(edge: &Edge, ring: &Ring, budget: &mut Budget) -> Mapping<bool> {
     }))
 }
 
-/// The region between the ring `outer` and the rings `holes`.
 fn ring_region(
     topology: &Loops,
     outer: usize,
@@ -788,7 +762,6 @@ fn ring_region(
     })
 }
 
-/// Whether each open curve of the sketch stays out of the face between the rings `outer` and `holes`.
 fn dividers_clear(
     topology: &Loops,
     outer: usize,
@@ -804,9 +777,6 @@ fn dividers_clear(
     Ok(true)
 }
 
-/// Whether an open curve stays out of the face between `outer` and its `holes`: it touches no
-/// other sketch curve, or it is a line that meets the outer ring only at its own ends and lies
-/// outside it, or lies inside a hole.
 fn divider_clear(
     divider: &Edge,
     topology: &Loops,
@@ -848,14 +818,12 @@ fn divider_clear(
     Ok(false)
 }
 
-/// Which of the source rings `rings` lies inside which other.
 fn ring_nesting(rings: &[&Ring], budget: &mut Budget) -> Mapping<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
         ring_holds(rings[outer], rings[inner], budget)
     })
 }
 
-/// Whether the ring `outer` holds the ring `inner`, which may not meet it.
 fn ring_holds(outer: &Ring, inner: &Ring, budget: &mut Budget) -> Mapping<bool> {
     budget.work(
         inner
@@ -947,7 +915,6 @@ fn sketch_tangent_peers(
     Ok(peers)
 }
 
-/// The directed end of `edge` that a boundary walk leaves it by, and the vertex there.
 fn directed_ends(edge: &Edge) -> ([f64; 2], [f64; 2]) {
     if edge.side < 0 {
         (edge.b, edge.a)
@@ -956,7 +923,6 @@ fn directed_ends(edge: &Edge) -> ([f64; 2], [f64; 2]) {
     }
 }
 
-/// A closing segment of a solved line, running from `from` to `to` in the walk direction.
 fn closing_edge(
     curve: &SolvedEntity,
     solved: &SolvedSketch,
@@ -981,7 +947,6 @@ fn closing_edge(
     Ok(edge)
 }
 
-/// Whether another solved curve crosses the interior of `segment`.
 fn crossed_inside(segment: &Edge, other: &Edge) -> Mapping<bool> {
     let delta = [segment.b[0] - segment.a[0], segment.b[1] - segment.a[1]];
     let len_sq = dot(delta, delta);
@@ -1013,14 +978,8 @@ fn crossed_inside(segment: &Edge, other: &Edge) -> Mapping<bool> {
     }))
 }
 
-/// A sketch curve with the points between which a closing walk follows it.
 type ClosingSegment<'a> = (&'a SolvedEntity, [f64; 2], [f64; 2]);
 
-/// Closes a boundary that the pick lists only in part. The listed edges chain up to one open end
-/// and one open start. Each of those two trimming vertices names the sketch curves through it.
-/// The gap closes along one curve that both vertices name, along the two lines that they name when
-/// those meet, or along those two lines and one further sketch line that crosses both, and only
-/// when exactly one such choice exists and no other curve crosses it.
 fn close_boundary(
     edges: &mut Vec<Edge>,
     joins: &[Option<[Join; 2]>],
@@ -1066,8 +1025,6 @@ fn close_boundary(
         let pair = joins[index]
             .as_ref()
             .ok_or("the directed sketch-region boundary is open at an untrimmed edge")?;
-        // The lower join lies at `a` and the upper at `b`; a walk leaves an edge at `b`
-        // unless the edge is reversed.
         let at_b = (edge.side >= 0) == leaving;
         let (join, point) = if at_b {
             (&pair[1], edge.b)
@@ -1085,7 +1042,6 @@ fn close_boundary(
             .entity(&id("entity", &format!("{native}/{name}")))
             .filter(|entity| !entity.construction)
     };
-    // Each solution is the closing segments, in walk order, each as (curve, from, to).
     let mut solutions: Vec<Vec<ClosingSegment>> = Vec::new();
     for first_name in &end_join.curves {
         let Some(first_curve) = curve(first_name) else {
@@ -1181,7 +1137,6 @@ fn close_boundary(
             if closing.iter().any(|own| own.id == entity.id) {
                 continue;
             }
-            // A point, a text or a curve without a resolved parameter range has no edge to cross.
             let Ok(mut other) = Edge::new(entity.id.clone(), &entity.wire(&solved.id)) else {
                 continue;
             };
@@ -1200,10 +1155,8 @@ fn close_boundary(
     Ok(true)
 }
 
-/// Roundoff of the turn angle between two lines that leave one vertex.
 const TURN_ROUNDOFF: f64 = ROUNDOFF_FACTOR * f64::EPSILON;
 
-/// Recover omitted line boundaries from the solved sketch arrangement.
 fn walk_boundary(
     edges: &mut Vec<Edge>,
     solved: &SolvedSketch,
@@ -1397,8 +1350,6 @@ fn walk_boundary(
     Ok(true)
 }
 
-/// Whether a conic runs through the face that `outline` bounds. The outline contacts split the
-/// conic, also where they are outline vertices; the middle of a piece decides for the piece.
 fn conic_enters(
     curve: &Edge,
     outline: &[&Edge],
@@ -1423,7 +1374,6 @@ fn conic_enters(
         for [x, y] in points {
             let [u, v] = conic.normalize([x - conic.center[0], y - conic.center[1]]);
             let offset = (v.atan2(u) - from).rem_euclid(std::f64::consts::TAU);
-            // A contact at an end of the conic can fall just outside its range.
             if offset < span {
                 cuts.push(offset);
             }
@@ -1445,9 +1395,6 @@ fn conic_enters(
     }))
 }
 
-/// The parameters that cut `line` into pieces, its ends among them: where another curve ends on it,
-/// where another line crosses it, and where one of `points` lies on it. A line without a length has
-/// none.
 fn line_cuts<'a>(
     line: &Edge,
     others: impl IntoIterator<Item = &'a Edge>,
@@ -1573,23 +1520,16 @@ fn vertex_order(vertex: &Value) -> Mapping<Option<usize>> {
     }
 }
 
-/// A vertex that ends the kept part of a stored line: the fraction of the line at which it lies
-/// and the other sketch curves that pass through it.
 struct Join {
     param: f64,
     curves: Vec<String>,
 }
 
-/// The kept part of a stored line and the vertices at its two ends, the one at the lower
-/// fraction first.
 struct LineTrim {
     range: [f64; 2],
     joins: [Join; 2],
 }
 
-/// The part of a stored line that a region boundary keeps. The two `INTERSECT` vertices of the
-/// boundary edge each lie where the line meets another sketch curve; the kept interval runs
-/// between them, as fractions of the stored segment from its start to its end.
 fn line_interval(
     edge: &Value,
     native: &str,
@@ -1804,12 +1744,8 @@ fn line_interval(
     })
 }
 
-/// How a stored line meets another stored line.
 enum LineContact {
-    /// The fraction of the first line at which they cross; a meeting at an end of the first line
-    /// is taken as that end. The other line is crossed inside its own stored segment.
     Crossing(f64),
-    /// The lines have no single crossing point.
     Parallel,
 }
 
@@ -1854,7 +1790,6 @@ fn line_contact(line: &Edge, other: &Edge) -> Mapping<LineContact> {
     Ok(LineContact::Crossing(parameters[0]))
 }
 
-/// Whether `point` lies on the stored segment of `line`, within the slack of that segment.
 fn on_segment(line: &Edge, point: [f64; 2]) -> bool {
     let direction = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
     let length = direction[0].hypot(direction[1]);
@@ -2654,8 +2589,6 @@ fn intersections(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
         })
         .collect()
 }
-/// Where two edges meet. Edges whose carriers are tangent meet at the point of contact, which the
-/// roots of [`intersections`] do not resolve.
 fn contacts(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
     let Ok(Some(point)) = tangent_contact(a, b) else {
         return intersections(a, b);
@@ -2875,8 +2808,6 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
     Ok(candidates)
 }
 
-/// Roundoff of a line parameter that a point at `extent` from the origin sets, in units of the
-/// line length. A contact the parameter misses by less than this stays a contact.
 fn parameter_slack(coordinates: impl IntoIterator<Item = f64>, length: f64) -> f64 {
     let extent = coordinates
         .into_iter()
@@ -3084,9 +3015,6 @@ impl Ring {
         self.edges.iter().map(|(e, r)| e.boundary(*r)).collect()
     }
 
-    /// The boundary uses in the requested sense about the sketch normal. A ring
-    /// stored in the other sense is traversed backwards: the edge order reverses
-    /// and every use flips.
     fn oriented(&self, counterclockwise: bool) -> Mapping<Vec<RingUse>> {
         if self.counterclockwise()? == counterclockwise {
             return Ok(self.boundary());
@@ -3245,8 +3173,6 @@ impl Ring {
     }
 }
 
-/// The closed loops of the non-construction curves of the sketch and the curves that are in none,
-/// each from the last stored curve to the first.
 fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<Loops> {
     let mut edges = Vec::new();
     budget.work(entity_count(sketches))?;
@@ -3316,18 +3242,12 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
     Ok(Loops { rings, open })
 }
 
-/// Where an end of a source edge lies.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Joint {
-    /// On the closed edge itself.
     Own(usize),
-    /// At a point where ends meet.
     Met(usize),
 }
 
-/// The number of bounded faces of the non-construction curves of the sketch. Curves split where
-/// another curve crosses, meets or overlaps them. Each piece must bound a face, and no face can lie
-/// inside another, because the query leaves such a face out.
 fn tied_faces(sketch: &SketchId, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<usize> {
     let solved = sketch::find(sketches, sketch.as_str())
         .ok_or("the selected sketch has no resolved geometry and plane")?;

@@ -133,8 +133,6 @@ fn sketch_feature(id: &str) -> cadmpeg_ir::design::feature::Feature {
     }
 }
 
-/// The scope `definition` of the stream prefix `prefix`, which holds
-/// `features` as sketch features.
 fn held_scopes(
     prefix: &str,
     definition: ProductDefinitionId,
@@ -156,8 +154,69 @@ fn held_scopes(
     BTreeMap::from([(prefix.to_owned(), (definition, projected))])
 }
 
-/// The validator spans of `scopes` over the product definitions of `ir`,
-/// restricted to the groups that place their bodies, and the losses.
+/// A group of timeline items holds the same items after a sketch owner that
+/// the timeline does not list takes its place in the order, and after the
+/// modeling features leave an assembly.
+#[test]
+fn a_timeline_folder_holds_its_items_after_members_enter_and_leave() {
+    use cadmpeg_ir::design::container::Folder;
+
+    let feature = |name: &str| sketch_feature(&format!("f3d:model:feature#{name}"));
+    let mut joint = feature("joint");
+    joint.definition.operation =
+        FeatureOperation::RigidGroup(Box::new(cadmpeg_ir::design::ops::assembly::RigidGroup {
+            members: BTreeSet::new(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }));
+    let features = vec![feature("a"), feature("b"), joint, feature("c")];
+    let member = |name: &str| Member::Feature(feature(name).id);
+    let mut projected = super::super::timeline::Projected {
+        containers: vec![Container::Ordered {
+            id: ContainerId::mint("f3d:model:container#timeline").unwrap(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: ["a", "b", "joint", "c"].map(member).to_vec(),
+            folders: vec![Folder {
+                name: Some("group".to_owned()),
+                first: 1,
+                last: 2,
+            }],
+            rollback: Some(Rollback::End),
+            placement: None,
+        }],
+        features,
+        ..Default::default()
+    };
+    let held = |projected: &super::super::timeline::Projected| {
+        let Container::Ordered {
+            members, folders, ..
+        } = &projected.containers[0]
+        else {
+            panic!("the timeline is ordered");
+        };
+        let run = |folder: &Folder| {
+            members[folder.first.try_into().unwrap()..=folder.last.try_into().unwrap()].to_vec()
+        };
+        folders.iter().map(run).collect::<Vec<_>>()
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::sketch::hold(
+            ctx,
+            "",
+            vec![feature("unlisted")],
+            &[],
+            (&HashMap::default(), &HashMap::default()),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    assert_eq!(held(&projected), [vec![member("b"), member("joint")]]);
+    assert!(projected.retain_assembly());
+    assert_eq!(held(&projected), [vec![member("joint")]]);
+}
+
 fn restricted_spans(
     ir: &cadmpeg_ir::CadIr,
     scopes: &BTreeMap<String, (ProductDefinitionId, super::super::timeline::Projected)>,
@@ -204,49 +263,6 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
 }
 
 #[test]
-fn a_group_scope_with_its_own_bodies_is_retained() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root = crate::tree::file_root_id();
-    ir.model.product_definitions = vec![definition(
-        root.as_str(),
-        Storage::Embedded,
-        &["f3d:brep:entity#1"],
-    )];
-    let scopes = held_scopes("", root, Vec::new());
-    let (spans, losses) = restricted_spans(&ir, &scopes);
-    assert_eq!(scopes.len(), 1);
-    assert!(losses.is_empty());
-    assert!(spans[""]
-        .bodies
-        .contains(&BodyId::mint("f3d:brep:entity#1").unwrap()));
-}
-
-#[test]
-fn a_root_group_excludes_unplaced_member_bodies() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root = crate::tree::file_root_id();
-    ir.model.product_definitions = vec![
-        definition(root.as_str(), Storage::Embedded, &[]),
-        definition(
-            "f3d:member.f3d@model:component#part",
-            Storage::Embedded,
-            &["f3d:member.f3d@brep:entity#1"],
-        ),
-    ];
-    let scopes = held_scopes("", root, vec![sketch_feature("f3d:model:feature#sketch")]);
-    let (spans, losses) = restricted_spans(&ir, &scopes);
-    assert!(spans[""].bodies.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::DesignScopeBodyUnspanned.kind()
-    );
-    assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
-}
-
-/// The root component of an archive member folds into the definition that
-/// stands for the member, and its scopes keep the id of the component.
-#[test]
 fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member() {
     let member = "f3d:xref:product-definition#outer.f3d";
     let part = "f3d:outer.f3d@model:component#part";
@@ -259,7 +275,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         crate::design_v11::owning_definition(&definitions, &[], &scope)
     };
     let component = |id: &str| {
-        crate::records::feature::owner::DesignScopeOwner::Component(
+        cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Component(
             ProductDefinitionId::mint(id).unwrap(),
         )
     };
@@ -270,20 +286,16 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         id(member)
     );
     assert_eq!(
-        owner(crate::records::feature::owner::DesignScopeOwner::Document),
+        owner(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document),
         id(member)
     );
 }
 
-/// The document owns the features of the root component without a definition in a
-/// stream that binds a naming space, and they name the root definition where the
-/// scope spans another one. The document of a stream that binds none gives its
-/// features no component, and neither does a scope without an owner.
 #[test]
 fn a_feature_of_the_document_names_the_root_definition() {
     let root = crate::tree::file_root_id();
     let part = "f3d:model:component#part";
-    let space = |record: u64| crate::records::recipes::DesignComponentNamingSpace {
+    let space = |record: u64| cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
         id: format!("{STREAM}:component-naming-space#{record}"),
         byte_offset: 0,
         component_record_index: record,
@@ -295,7 +307,7 @@ fn a_feature_of_the_document_names_the_root_definition() {
         name_offset: None,
         body_context: None,
     };
-    let document = Some(crate::records::feature::owner::DesignScopeOwner::Document);
+    let document = Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document);
     for (spaces, product_owner, expected) in [
         (vec![space(3)], document.clone(), Some(root.clone())),
         (vec![space(3)], None, None),

@@ -11,11 +11,9 @@ use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
-#[cfg(test)]
-use crate::history_records::AsmHistoricalTopology;
-use crate::history_records::AsmHistoricalTransition;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTransition;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
     if !matches!(
@@ -41,7 +39,6 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     if first.blind()? <= 0.0 || second.blind()? <= 0.0 {
         return None;
     }
-    // From the plane of the profile the second side can run either way.
     let [first, second] = sweep.heights()?;
     let mut matching = [second, -second]
         .into_iter()
@@ -49,25 +46,6 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
         .filter(on_planes);
     let interval = matching.next()?;
     matching.next().is_none().then_some(interval)
-}
-
-#[cfg(test)]
-fn unchanged_face(
-    before: &AsmHistoricalTopology,
-    after: &AsmHistoricalTopology,
-    transition: &AsmHistoricalTransition,
-    face: i64,
-) -> bool {
-    let indexes = [
-        HistoricalTopologyIndex::new(before),
-        HistoricalTopologyIndex::new(after),
-    ];
-    unchanged_face_indexed(
-        &indexes,
-        &transition.records.updated.iter().copied().collect(),
-        transition,
-        face,
-    )
 }
 
 fn unchanged_face_indexed(

@@ -20,7 +20,6 @@ fn dot(first: [f64; 3], second: [f64; 3]) -> f64 {
     first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
 }
 
-/// Whether a component of `first × second` is more than `tolerance` from `axis`.
 fn cross_departs(first: [f64; 3], second: [f64; 3], axis: [f64; 3], tolerance: f64) -> bool {
     let cross = [
         first[1] * second[2] - first[2] * second[1],

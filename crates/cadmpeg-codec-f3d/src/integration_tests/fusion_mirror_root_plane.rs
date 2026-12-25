@@ -32,8 +32,6 @@ fn a_mirror_across_a_root_plane_states_the_plane_in_its_own_component() {
             .as_f64()
             .unwrap_or_else(|| panic!("{mirror} {losses:#?}"))
     };
-    // Fusion reads the seed at x = 0 to 20 mm and the copy at x = 80 to
-    // 100 mm in the component, with equal y and z.
     let middle = f64::midpoint(0.0, 100.0);
     assert!(
         (number("origin", "x") - middle).abs() < EPS_PLANE,
@@ -50,7 +48,6 @@ fn a_mirror_across_a_root_plane_states_the_plane_in_its_own_component() {
     }
 }
 
-/// `pick` lies in the root component, which places the component of the Mirror.
 fn assert_reached_from_the_root(pick: &Value) {
     let context = &pick["context"];
     assert_eq!(context["kind"], "in_context", "{pick}");
@@ -65,9 +62,6 @@ fn a_mirror_across_a_root_origin_plane_names_the_plane_and_its_component() {
     ));
     let losses = &result.report().losses;
     let ir = wire(result.ir());
-    // Fusion reads each copy in the frame of its component. The middle between
-    // it and the seed is y = -5 mm in A, x = -10 mm in B and y = 0 mm in the
-    // root component.
     let mut expected: Vec<(&str, f64, bool)> =
         vec![("y", -5.0, true), ("x", -10.0, true), ("y", 0.0, false)];
     for feature in rows(&ir["design"]["features"]) {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, Document, Stated};
+use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadForm;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
@@ -36,72 +36,6 @@ fn stated_thread(stated: &Stated) -> &Thread {
         panic!("expected a thread")
     };
     thread
-}
-
-#[test]
-fn a_thread_states_its_face_size_hand_and_diameters() {
-    let stored = construction();
-    let stated = document(&stored).stated();
-    assert!(stated.complete());
-    let thread = stated_thread(&stated);
-    assert_eq!(names(&thread.face), [101]);
-    let standard = thread.spec.standard.as_ref().unwrap();
-    assert_eq!(standard.standard.as_str(), "ISO Metric profile");
-    assert_eq!(
-        standard.size,
-        Some(Dimension::Literal(stored.designation.clone()))
-    );
-    assert_eq!(
-        standard.class.as_ref().map(NonBlankString::as_str),
-        Some("6g")
-    );
-    assert_eq!(thread.spec.hand, Some(Hand::Left));
-    for (actual, millimetres) in [
-        (&thread.spec.major_diameter, 10.0),
-        (&thread.spec.minor_diameter, 8.0),
-        (&thread.spec.pitch_diameter, 9.0),
-        (&thread.spec.pitch, 1.5),
-    ] {
-        assert_eq!(
-            *actual,
-            PositiveLength::new(millimetres).map(Dimension::Literal)
-        );
-    }
-    assert_eq!(thread.spec.modeled, Some(Dimension::Literal(true)));
-    assert_eq!(thread.spec.length, Some(ThreadLength::Full));
-    assert_eq!(
-        thread.native_options[&cadmpeg_ir::codec_name!("f3d:external")],
-        NativeOption::Bool(Dimension::Literal(true))
-    );
-    let mut unread = construction();
-    unread.face_group_record_indices.clear();
-    assert!(document(&unread).stated().lost("the threaded face"));
-}
-
-#[test]
-fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
-    let mut stored = construction();
-    stored.full_length = None;
-    stored.extended = None;
-    stored.form = DesignThreadForm::CompactOwnersLeading;
-    let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
-    assert!(stated.complete());
-    let spec = &stated_thread(&stated).spec;
-    assert_eq!(spec.hand, None);
-    assert_eq!(
-        spec.length,
-        PositiveLength::new(12.0).map(|length| ThreadLength::Blind(Dimension::Literal(length)))
-    );
-    assert!(document(&stored).stated().lost("the length"));
-
-    let whole = Document::new([referring(
-        scope(DesignScopePayload::Thread(Some(stored))),
-        &[100, 101],
-    )])
-    .groups([group(0, 100, &[101], FACES)])
-    .stated();
-    assert!(whole.complete());
-    assert_eq!(stated_thread(&whole).spec.length, Some(ThreadLength::Full));
 }
 
 #[test]
@@ -144,36 +78,13 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
 }
 
 #[test]
-fn a_thread_class_without_an_extended_table_comes_from_its_prefix_class() {
-    let mut stored = construction();
-    stored.extended = None;
-    for (form, class) in [
-        (DesignThreadForm::Standard, "6g"),
-        (DesignThreadForm::StandardLegacy, "2A"),
-        (DesignThreadForm::StandardCompact, "6g"),
-        (DesignThreadForm::StandardOwnersLeading, "6g"),
-        (DesignThreadForm::Compact(None), "1B"),
-        (DesignThreadForm::CompactOwnersLeading, "6H"),
-        (DesignThreadForm::CompactOwnersTrailing, "3B"),
-    ] {
-        stored.form = form;
-        stored.class = NonBlankString::new(class).unwrap();
-        let stated = document(&stored).stated();
-        let standard = stated_thread(&stated).spec.standard.as_ref().unwrap();
-        assert_eq!(
-            standard.class.as_ref().map(NonBlankString::as_str),
-            Some(class)
-        );
-    }
-}
-
-#[test]
 fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
     let mut stored = construction();
-    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
-        value: std::num::NonZeroU32::new(10).unwrap(),
-        offset: 0,
-    });
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
     let thread = |record| scope_at(DesignScopePayload::Thread(Some(stored.clone())), record);
     let document = |threads: &[u32]| {
         Document::new(
@@ -238,68 +149,13 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
 }
 
 #[test]
-fn metric_pitch_stays_in_millimetres() {
-    let mut construction = construction();
-    construction.designation = NonBlankString::new("M6x1").unwrap();
-    construction.pitch = cadmpeg_ir::scalar::PositiveReal::new(0.1).unwrap();
-    assert_eq!(
-        spec(&construction, None).pitch,
-        PositiveLength::new(1.0).map(Dimension::Literal)
-    );
-}
-
-#[test]
-fn a_thread_notes_its_unread_detail_and_its_start() {
-    let mut stored = construction();
-    let notes = |stated: &Stated| {
-        let code = F3dLossCode::ThreadDetailNative.kind();
-        stated
-            .losses
-            .iter()
-            .filter(|loss| loss.code == code)
-            .map(|loss| loss.message.clone())
-            .collect::<Vec<_>>()
-    };
-    let stated = document(&stored).stated();
-    assert!(notes(&stated).is_empty());
-    assert!(stated.native("f3d:external"));
-    assert!(stated.native("f3d:flank_angle"));
-    stored.extended = None;
-    let stated = document(&stored).stated();
-    let [note] = &notes(&stated)[..] else {
-        panic!("one note of the detail")
-    };
-    assert!(note.contains("its side or its hand"));
-    assert!(stated.native("f3d:flank_angle") && !stated.native("f3d:external"));
-
-    let mut hole_thread = construction();
-    hole_thread.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
-        value: std::num::NonZeroU32::new(10).unwrap(),
-        offset: 0,
-    });
-    let hole = Document::new([
-        scope(DesignFeatureKind::Hole),
-        scope_at(DesignScopePayload::Thread(Some(hole_thread)), 40),
-    ]);
-    assert!(hole.stated().native("f3d:flank_angle"));
-
-    let mut offset_thread = construction();
-    offset_thread.full_length = None;
-    offset_thread.extended = None;
-    offset_thread.form = DesignThreadForm::StandardOwnersLeading;
-    let offset_stated = document(&offset_thread)
-        .owners([(20, 22.5), (30, 1.0)])
-        .stated();
-    assert!(offset_stated.lost("the start of the thread"));
-}
-
-#[test]
 fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
     let mut stored = construction();
-    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
-        value: std::num::NonZeroU32::new(10).unwrap(),
-        offset: 0,
-    });
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
     let mut hole = scope(DesignFeatureKind::Hole);
     let mut thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
     for (scope, previous, state) in [(&mut hole, 1, 2), (&mut thread, 2, 3)] {

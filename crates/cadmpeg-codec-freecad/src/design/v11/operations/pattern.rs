@@ -28,8 +28,6 @@ use super::{
     InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
 };
 
-/// The design pattern of `read`, and whether a stored operand is not in it.
-/// `None` where its seeds or its layout have no statement.
 pub(super) fn state(
     read: &ReadPattern,
     stating: &Stating<'_>,
@@ -105,8 +103,6 @@ pub(super) fn state(
     Some((operation, unstated))
 }
 
-/// The picks of the seed features `seeds`, and of the first. `None` where a seed
-/// has no statement.
 fn features(
     seeds: &[FeatureId],
     stating: &Stating<'_>,
@@ -153,25 +149,17 @@ fn widened(stage: CompositeStage) -> PatternLayout {
     }
 }
 
-/// What a scale leaves in place.
 enum Center {
-    /// The centroid of the first seed.
     Centroid(OrderedSelection),
-    /// The placement of the feature whose whole shape the pattern repeats.
     Placement(Option<FeatureId>),
 }
 
-/// A layout, and what its statement drops.
 struct Layout<'a> {
     stating: &'a Stating<'a>,
-    /// The transformation of a multi-transform whose properties hold the
-    /// values. `None` where they are properties of the pattern.
     member: Option<&'a ReadMember>,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
-    /// An operand that the pattern needs is stated nowhere.
     unstated: bool,
-    /// The values that no field of the layout takes.
     native_options: NativeOptions,
 }
 
@@ -254,7 +242,6 @@ impl Layout<'_> {
         )
     }
 
-    /// The layout of one run, or of one in each of two directions.
     fn linear(&mut self, first: &ReadLinear, second: Option<&ReadLinear>) -> Option<LinearLayout> {
         Some(LinearLayout {
             first: self.linear_run(first, "")?,
@@ -266,7 +253,6 @@ impl Layout<'_> {
         })
     }
 
-    /// The properties of `read` end with `suffix`.
     fn linear_run(&mut self, read: &ReadLinear, suffix: &str) -> Option<LinearRun> {
         if read.direction.is_none() {
             self.dropped.push("pattern direction");
@@ -315,8 +301,6 @@ impl Layout<'_> {
         })
     }
 
-    /// The spacing of a run whose properties end with `suffix`. `extent` names
-    /// the one that holds the whole extent.
     fn spacing<Q: Clone>(
         &mut self,
         read: Option<&ReadSpacing>,
@@ -348,8 +332,6 @@ impl Layout<'_> {
                 pitch: Some(gap(self, gaps.offset.get())?),
             },
             Some(ReadSpacing::Gaps(gaps)) => {
-                // The list has no field for the count. The option keeps the
-                // parameter bound to the pattern.
                 let name = format!("Occurrences{suffix}");
                 let number = self.dimension(&name, i64::from(count), f64::from(count));
                 if matches!(number, Dimension::Parameter(_)) {
@@ -371,15 +353,11 @@ impl Layout<'_> {
         })
     }
 
-    /// The object whose properties hold the values, as its parameters are
-    /// indexed.
     fn holder(&self) -> &FeatureId {
         self.member
             .map_or(self.stating.feature, |member| &member.feature)
     }
 
-    /// The key of the native option that keeps the property `name` of the
-    /// object.
     fn option_key(&self, name: &str) -> Option<CodecName> {
         let codec = cadmpeg_core::codec_id!("fcstd");
         match self.member {
@@ -388,7 +366,6 @@ impl Layout<'_> {
         }
     }
 
-    /// The parameter `name` of the object, where it holds a number.
     fn parameter(&self, name: &str) -> Option<&DesignParameter> {
         self.stating
             .context
@@ -399,7 +376,6 @@ impl Layout<'_> {
             .filter(|parameter| matches!(parameter.value, Some(ParameterValue::Number(_))))
     }
 
-    /// The value the parameter `name` holds, and `value` where there is none.
     fn held<Q>(&self, name: &str, value: Q) -> Dimension<Q> {
         self.parameter(name)
             .map_or(Dimension::Literal(value), |parameter| {
@@ -412,8 +388,6 @@ impl Layout<'_> {
         super::dimension(self.holder(), parameters, name, value, number)
     }
 
-    /// The flips of a run that its flag does not reverse: one where the flag of
-    /// the properties that end with `suffix` has a parameter.
     fn unreversed(&self, suffix: &str) -> Vec<PostStep> {
         let name = format!("Reversed{suffix}");
         let parameters = self.stating.context.parameters;
@@ -423,14 +397,12 @@ impl Layout<'_> {
         }
     }
 
-    /// The true flag that reverses the run whose properties end with `suffix`.
     fn reversal(&self, suffix: &str) -> Dimension<bool> {
         let name = format!("Reversed{suffix}");
         let parameters = self.stating.context.parameters;
         super::flag(self.holder(), parameters, &name, true)
     }
 
-    /// The reference of a run, with `relation` to the line it selects.
     fn reference(&self, reference: &ReadReference, relation: Relation) -> Vec<ConstructionInput> {
         match reference {
             ReadReference::Vector => Vec::new(),

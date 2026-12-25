@@ -10,10 +10,6 @@ use cadmpeg_ir::topology::{BodyKind, Sense};
 use crate::select::Selection;
 use crate::test_support::builders::{measure, value, Builder};
 
-/// The square `[0, 40]²` whose two sides at the corner `(40, 0)` each miss
-/// it by 0.8 of their tolerance, outward and perpendicular to each other:
-/// their ends lie about 1.13 tolerances apart, more than either tolerance
-/// and within their sum. Each shifted side adds `40 × miss` of area.
 #[test]
 fn edges_missing_a_vertex_within_their_summed_tolerances_close_the_loop() {
     let tolerance = 0.01;
@@ -74,9 +70,6 @@ fn edges_missing_a_vertex_within_their_summed_tolerances_close_the_loop() {
     assert!((area - expected).abs() <= miss * miss, "{area}");
 }
 
-/// A triangular hole of area 1 in the square `[0, 4]²`. The first vertex of
-/// its loop lies on a side of the square, so that vertex does not show which
-/// loop is the outer one.
 #[test]
 fn a_hole_that_starts_on_the_outer_loop_is_a_hole() {
     let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];

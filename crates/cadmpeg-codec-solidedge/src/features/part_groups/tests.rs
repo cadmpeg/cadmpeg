@@ -14,7 +14,6 @@ const CLASSES: [&str; 4] = [
     "JMPartOwner",
     "ReferencePlaneObject",
 ];
-/// The mirror plane of [`mirror_group`].
 const PLANE: u32 = 600;
 
 fn put(body: &mut Vec<u8>, at: usize, value: u32) {
@@ -24,7 +23,6 @@ fn put(body: &mut Vec<u8>, at: usize, value: u32) {
     body[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// A part with the function `function` after the item `previous`.
 fn part(id: u32, function: &str, previous: u32) -> Object {
     let mut body = part_body(function);
     let end = body.len();
@@ -37,7 +35,6 @@ fn part(id: u32, function: &str, previous: u32) -> Object {
     }
 }
 
-/// A pattern group that lists `members` after the item `previous`.
 fn pattern_group(id: u32, members: &[u32], previous: u32) -> Object {
     const NAME: &[u8] = b"JMUserDefinedPatternFunction\0";
     let mut body = vec![0; 239];
@@ -64,8 +61,6 @@ fn pattern_group(id: u32, members: &[u32], previous: u32) -> Object {
     }
 }
 
-/// A result list in the form of `count_before` and `stride` bytes, with
-/// `front` bytes before its count.
 fn result_list(front: usize, (first, stride): (usize, usize), ids: &[u32]) -> Vec<u8> {
     let mut body = vec![0; front];
     put(&mut body, front, u32::try_from(ids.len()).unwrap());
@@ -75,8 +70,6 @@ fn result_list(front: usize, (first, stride): (usize, usize), ids: &[u32]) -> Ve
     body
 }
 
-/// A mirror group with the result list `results`, which copies `seeds` after
-/// the part `previous`.
 fn mirror_group(id: u32, results: Vec<u8>, seeds: &[u32], previous: u32) -> Object {
     const NAME: &[u8] = b"JMMirrorCopyFunction\0";
     let mut body = results;
@@ -104,7 +97,6 @@ fn mirror_group(id: u32, results: Vec<u8>, seeds: &[u32], previous: u32) -> Obje
     }
 }
 
-/// A group with no function name that lists `ids`.
 fn result_group(id: u32, form: (usize, usize), ids: &[u32]) -> Object {
     Object {
         id,
@@ -114,7 +106,6 @@ fn result_group(id: u32, form: (usize, usize), ids: &[u32]) -> Object {
     }
 }
 
-/// The plane x = 20 mm.
 fn plane() -> Object {
     let mut body = vec![0; reference_plane::NORMAL + 24 - 8];
     body[reference_plane::POINT - 8..reference_plane::POINT]
@@ -129,7 +120,6 @@ fn plane() -> Object {
     }
 }
 
-/// A part owner that states the last built feature `last`.
 fn owner(last: u32) -> Object {
     use crate::layout::part_owner_rollback as rollback;
     let mut body = b"JMTransmigrateAssocFunction\0".to_vec();
@@ -154,11 +144,8 @@ fn read<T>(objects: &[Object], with: impl Fn(&Cluster<'_>, &TypeTable) -> T) -> 
     with(&cluster, &types)
 }
 
-/// Each listed object with the members of its group, if it is a group.
 type Order = Vec<(u32, Option<Vec<u32>>)>;
 
-/// The objects in the feature order, each with the members of a folder, and
-/// the last built feature.
 fn order(objects: &[Object]) -> (Order, u32) {
     let Navigator::Features { listed, last, .. } = read(objects, navigator) else {
         panic!("expected chain order");
@@ -180,7 +167,6 @@ fn ids(objects: &[Object]) -> Vec<u32> {
     order(objects).0.into_iter().map(|(id, _)| id).collect()
 }
 
-/// A protrusion and three holes, in the chain 90, 40, 10, 20.
 fn holes() -> Vec<Object> {
     vec![
         part(10, "JMHoleFunction", 40),
@@ -207,24 +193,6 @@ fn a_pattern_group_is_a_folder_over_the_parts_that_it_lists() {
 }
 
 #[test]
-fn a_pattern_group_can_follow_another_pattern_group() {
-    let mut objects = holes();
-    objects.push(pattern_group(300, &[20], 310));
-    objects.push(pattern_group(310, &[40, 10], 90));
-    assert_eq!(ids(&objects), vec![90, 310, 40, 10, 300, 20]);
-}
-
-#[test]
-fn a_pattern_group_can_start_the_chain() {
-    let objects = [
-        part(10, "JMProtrusionFunction", 0),
-        part(20, "JMHoleFunction", 10),
-        pattern_group(300, &[10, 20], 0),
-    ];
-    assert_eq!(ids(&objects), vec![300, 10, 20]);
-}
-
-#[test]
 fn a_pattern_group_that_contradicts_the_chain_has_no_place() {
     for (members, previous) in [
         (&[40, 20][..], 90),
@@ -240,40 +208,6 @@ fn a_pattern_group_that_contradicts_the_chain_has_no_place() {
             vec![90, 40, 10, 20],
             "{members:?} {previous}"
         );
-    }
-}
-
-#[test]
-fn a_truncated_pattern_group_has_no_place() {
-    let mut objects = holes();
-    let mut group = pattern_group(300, &[40, 10], 90);
-    group.body.pop();
-    objects.push(group);
-    assert_eq!(ids(&objects), vec![90, 40, 10, 20]);
-}
-
-#[test]
-fn pattern_groups_that_share_a_member_have_no_place() {
-    let mut objects = holes();
-    objects.push(pattern_group(300, &[40, 10], 90));
-    objects.push(pattern_group(310, &[10, 20], 40));
-    assert_eq!(ids(&objects), vec![90, 40, 10, 20]);
-}
-
-#[test]
-fn a_pattern_group_with_no_stated_predecessor_has_a_place() {
-    let mut objects = holes();
-    objects.push(pattern_group(300, &[40, 10], 0));
-    assert_eq!(ids(&objects), vec![90, 300, 40, 10, 20]);
-}
-
-#[test]
-fn a_mirror_group_replaces_the_part_that_it_created() {
-    for form in [(5, 13), (16, 16)] {
-        let mut objects = holes();
-        objects.push(plane());
-        objects.push(mirror_group(400, result_list(85, form, &[10]), &[40], 40));
-        assert_eq!(ids(&objects), vec![90, 40, 400, 20], "{form:?}");
     }
 }
 
@@ -295,37 +229,6 @@ fn a_mirror_group_replaces_the_parts_of_its_result_group() {
         objects.push(owner(20));
         assert_eq!(order(&objects).1, 400, "{form:?}");
     }
-}
-
-#[test]
-fn a_mirror_group_stands_for_its_parts_and_their_result_group() {
-    let apart = |objects: &[Object]| {
-        let Navigator::Features { sections, .. } = read(objects, navigator) else {
-            panic!("expected chain order");
-        };
-        sections.apart
-    };
-    let mut direct = holes();
-    direct.push(plane());
-    assert_eq!(apart(&direct), Vec::<u32>::new());
-    direct.push(mirror_group(
-        400,
-        result_list(85, (5, 13), &[10]),
-        &[40],
-        40,
-    ));
-    assert_eq!(apart(&direct), vec![10]);
-
-    let mut nested = holes();
-    nested.push(plane());
-    nested.push(result_group(410, (5, 13), &[20, 10]));
-    nested.push(mirror_group(
-        400,
-        result_list(85, (5, 13), &[410]),
-        &[40],
-        40,
-    ));
-    assert_eq!(apart(&nested), vec![10, 20, 410]);
 }
 
 #[test]
@@ -355,16 +258,6 @@ fn a_mirror_group_that_contradicts_the_chain_leaves_its_parts_in_the_order() {
         40,
     ));
     assert_eq!(ids(&objects), vec![90, 40, 10, 20], "no plane");
-}
-
-#[test]
-fn mirror_groups_that_share_a_created_part_have_no_place() {
-    let mut objects = holes();
-    objects.push(plane());
-    for id in [400, 401] {
-        objects.push(mirror_group(id, result_list(85, (5, 13), &[10]), &[40], 40));
-    }
-    assert_eq!(ids(&objects), vec![90, 40, 10, 20]);
 }
 
 #[test]

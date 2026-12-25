@@ -15,11 +15,9 @@ use crate::design::body::{
     BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
     GENERATED_BODY_MAP_ZERO_PREFIX_LEN,
 };
-use crate::records::entity_header::DESIGN_MODULE_BODY;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
 
-/// One model blob: its archive basename, its bytes, and the selector of the
-/// body the Design body map binds.
 pub(crate) struct ModelBlob<'a> {
     pub(crate) basename: &'a str,
     pub(crate) smbh: &'a [u8],
@@ -29,10 +27,6 @@ pub(crate) struct ModelBlob<'a> {
 const FIRST_CARRIER: u32 = 899;
 const FIRST_ENTITY_SUFFIX: u64 = 985;
 
-/// A Design stream of body-map carriers, one per blob, and its `MetaStream`.
-/// The carrier type is the `MetaStream`'s first type, so its class tag is 256.
-/// `zero_pair_basename` adds a first carrier with zero pairs that names that
-/// basename.
 fn body_map_design(
     blobs: &[ModelBlob<'_>],
     zero_pair_basename: Option<&str>,
@@ -78,8 +72,6 @@ fn body_map_design(
     (bulk, meta)
 }
 
-/// An archive of `blobs`, each a model BREP that one Design body-map carrier
-/// classifies.
 pub(crate) fn f3d_with_model_breps(blobs: &[ModelBlob<'_>]) -> Vec<u8> {
     let (bulk, meta) = body_map_design(blobs, None);
     let breps: Vec<_> = blobs
@@ -89,9 +81,6 @@ pub(crate) fn f3d_with_model_breps(blobs: &[ModelBlob<'_>]) -> Vec<u8> {
     f3d_with_breps_and_design(&breps, &bulk, &meta)
 }
 
-/// [`f3d_with_model_breps`] with one more body-map carrier that stores zero
-/// pairs and names `basename`. `extra_breps` are archive entries beside the
-/// model blobs.
 pub(crate) fn f3d_with_model_breps_and_zero_pair_carrier(
     blobs: &[ModelBlob<'_>],
     basename: &str,
@@ -106,7 +95,6 @@ pub(crate) fn f3d_with_model_breps_and_zero_pair_carrier(
     f3d_with_breps_and_design(&breps, &bulk, &meta)
 }
 
-/// An archive of `(basename, smbh)` BREP blobs and one Design segment.
 pub(crate) fn f3d_with_breps_and_design(
     breps: &[(&str, &[u8])],
     bulk: &[u8],
@@ -115,8 +103,6 @@ pub(crate) fn f3d_with_breps_and_design(
     f3d_with_breps_design_and_assets(breps, bulk, meta, &[])
 }
 
-/// [`f3d_with_breps_and_design`] with `(name, payload)` asset entries ahead
-/// of the BREP blobs.
 pub(crate) fn f3d_with_breps_design_and_assets(
     breps: &[(&str, &[u8])],
     bulk: &[u8],
@@ -147,14 +133,10 @@ pub(crate) fn f3d_with_breps_design_and_assets(
     zip.finish().unwrap().into_inner()
 }
 
-/// An empty modern model map and a named, zero-pair snapshot map.
 pub(crate) fn f3d_with_empty_model_maps(snapshot: &[u8], targets: &[(&str, &str)]) -> Vec<u8> {
     empty_model_maps_archive(snapshot, targets, None)
 }
 
-/// The archive of [`f3d_with_empty_model_maps`] whose Design stream also holds
-/// one parameter scope of a native feature name, with an owned parameter, its
-/// owner and its companion, and nothing else.
 pub(crate) fn f3d_with_empty_model_maps_and_parameters(
     snapshot: &[u8],
     targets: &[(&str, &str)],
@@ -162,14 +144,10 @@ pub(crate) fn f3d_with_empty_model_maps_and_parameters(
     empty_model_maps_archive(snapshot, targets, Some(&[1, 1, 0]))
 }
 
-/// [`f3d_with_empty_model_maps_and_parameters`] whose parameter owner sets the
-/// final byte of its compact trailer.
 pub(crate) fn f3d_with_a_flagged_parameter_owner(snapshot: &[u8]) -> Vec<u8> {
     empty_model_maps_archive(snapshot, &[], Some(&[0, 1]))
 }
 
-/// `owner_trailer` holds the bytes between the scope and companion references
-/// of the owner of the one parameter, or is `None` for no parameter.
 fn empty_model_maps_archive(
     snapshot: &[u8],
     targets: &[(&str, &str)],
@@ -217,7 +195,7 @@ fn empty_model_maps_archive(
             &[21],
         ),
         (
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
             "",
             0,
             DESIGN_MODULE_BODY,
@@ -226,7 +204,6 @@ fn empty_model_maps_archive(
     ];
     let mut records = vec![(10, 0), (20, snapshot_offset)];
     if let Some(owner_trailer) = owner_trailer {
-        // Type-table rows 4 to 7 give the class tags 260 to 263.
         let scope_record = 1_100_u32;
         super::streams_fixture::append_parameter_scope(
             &mut bulk,
@@ -261,7 +238,7 @@ fn empty_model_maps_archive(
             "00000000-0000-0000-0000-000000001100",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1100],
         ));
         types.push((
@@ -296,22 +273,21 @@ fn empty_model_maps_archive(
     zip.finish().unwrap().into_inner()
 }
 
-/// A body binding of `entity_suffix` that resolved to `body`.
 pub(crate) fn resolved_body_binding(
     stream: &str,
     asm_key_offset: u64,
     entity_suffix: u64,
     blob_name: &str,
     body: &str,
-) -> crate::records::bodies::DesignBodyBinding {
-    crate::records::bodies::DesignBodyBinding::try_from(
-        crate::records::bodies::DesignBodyBindingWire {
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
+    cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
+        cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
             selector_ordinal: false,
             consumers: Vec::new(),
-            id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
+            id: cadmpeg_f3d_native::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),
             pair_count: 1,
             pair_ordinal: 0,

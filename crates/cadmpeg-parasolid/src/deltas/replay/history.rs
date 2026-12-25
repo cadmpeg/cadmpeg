@@ -42,7 +42,6 @@ impl std::error::Error for HistoryError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MarkOrdinal(usize);
 
-/// A `MEMBER_OF_GROUP` node's image at the mark whose change creates it.
 #[derive(Debug, Clone, Copy)]
 struct Membership {
     created: MarkOrdinal,
@@ -55,12 +54,10 @@ struct Membership {
 pub struct PartitionHistory {
     created: BTreeMap<u32, MarkOrdinal>,
     memberships: BTreeMap<u32, Membership>,
-    /// The surface of each FACE of the partition.
     surfaces: BTreeMap<u32, u32>,
     redundant: BTreeSet<u32>,
 }
 
-/// Whether a state that holds a node of type `kind` holds topology.
 const fn is_topology(kind: u16) -> bool {
     matches!(kind, BODY | FACE | EDGE | VERTEX)
 }
@@ -120,7 +117,6 @@ impl PartitionHistory {
                 out.redundant.insert(delta.mark.xmt());
             }
             for entry in &delta.content.removed {
-                // An index that a step frees can name another node before it.
                 let xmt = entry.index();
                 if !current.remove(&xmt) {
                     continue;
@@ -134,8 +130,6 @@ impl PartitionHistory {
                     .nodes
                     .get(&xmt)
                     .and_then(super::StateNode::pointer_targets);
-                // The GROUP and the owner are the first two pointer fields of
-                // every field list of the type.
                 if let Some(&[group, owner, ..]) = targets.as_deref() {
                     out.memberships.insert(
                         xmt,

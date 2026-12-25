@@ -5,15 +5,17 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 
 use super::{scope, timeline, STREAM};
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly::{
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
     DesignParameterSource,
 };
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const JOINT: u32 = 10;
 pub(in crate::design_v11) const ORIGIN: u32 = 20;
@@ -26,17 +28,16 @@ pub(in crate::design_v11) fn joint() -> DesignParameterScope {
         transform_offset: 0,
     });
     let form = DesignAssemblyAlignmentForm::Frames { frames };
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{JOINT}"),
         DesignScopePayload::Assemble(Some(
             DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form)).unwrap(),
         )),
         JOINT,
     )
+    .unwrap()
 }
 
-/// The parameter record `record` of `role` and the owner record after it,
-/// which `list` lists at `ordinal`.
 fn owned(
     record: u32,
     role: &str,
@@ -46,7 +47,6 @@ fn owned(
     zero(record, role, "0.00 mm", list, ordinal)
 }
 
-/// As [`owned`], with the value zero of `expression`.
 pub(in crate::design_v11) fn zero(
     record: u32,
     role: &str,
@@ -64,7 +64,7 @@ pub(in crate::design_v11) fn zero(
         expression: expression.into(),
         expression_offset: 40,
         source_kind_offset: 60,
-        unit: Some(crate::records::identity::RecordedValue {
+        unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: "mm".to_owned(),
             offset: 70,
         }),
@@ -93,9 +93,6 @@ pub(in crate::design_v11) fn zero(
     (parameter, owner)
 }
 
-/// The design states the parameters of the joint and those of its operand as
-/// parameters of the joint feature, and omits none. The projection adds no
-/// finding of the native validation.
 #[test]
 fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     let mut scopes = [
@@ -115,9 +112,7 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     let mut losses = Vec::new();
     let stored = crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        native
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, native, &scopes).unwrap();
         native
             .set_arena(ctx, "design_parameters", &parameters)
             .unwrap();

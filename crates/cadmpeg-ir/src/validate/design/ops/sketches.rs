@@ -17,13 +17,13 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextAlign, TextLayout,
-    TextVerticalBox,
+    SketchPlane, SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
 };
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use crate::math::Vector3;
 use crate::report::check::Finding;
 
+use super::super::names::sketch_layout_coordinates;
 use super::super::records::{DesignRecords, MemberKey};
 use super::super::sketch_shape::{stated_shape, Shape, Shaped};
 
@@ -120,11 +120,8 @@ impl Space for Spatial {
     }
 }
 
-/// The entities of one space, by id.
 struct Entities<'a, S: Space> {
     by_id: BTreeMap<&'a str, &'a SketchEntity<S>>,
-    /// Each (of, role) pair, by the role's spelling, with the role and the
-    /// entities that hold it.
     roles: BTreeMap<(&'a str, String), (&'a DefiningRole, Vec<&'a str>)>,
 }
 
@@ -145,7 +142,6 @@ impl<'a, S: Space> Entities<'a, S> {
         Self { by_id, roles }
     }
 
-    /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
         stated_shape(&self.by_id.get(id)?.definition)
     }
@@ -157,15 +153,10 @@ impl<'a, S: Space> Entities<'a, S> {
         }
     }
 
-    /// Whether the entity is a point entity: its curve is a point, or it is
-    /// derived with no solved curve. An entity whose curve is not stated
-    /// otherwise counts as one.
     fn point(&self, id: &str) -> bool {
         self.shape(id).is_none_or(|shape| shape == Shape::Point)
     }
 
-    /// Whether the entity is a curve: it is no point, no text, and no block
-    /// instance. An entity whose curve is not stated otherwise counts as one.
     fn curve(&self, id: &str) -> bool {
         self.shape(id) != Some(Shape::Point)
             && !matches!(
@@ -174,7 +165,6 @@ impl<'a, S: Space> Entities<'a, S> {
             )
     }
 
-    /// Whether the shape is known and `test` refuses it.
     fn refuses(&self, id: &str, test: impl Fn(Shape) -> bool) -> bool {
         self.shape(id).is_some_and(|shape| !test(shape))
     }
@@ -205,8 +195,6 @@ fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Sh
     stated_shape(&S::entity_by_id(index, id)?.definition)
 }
 
-/// The stated shape of the sketch entity a pick targets. `None` where the
-/// pick targets no sketch entity, or the entity states no curve.
 fn picked_shape(index: &DesignRecords<'_>, target: &PickTarget) -> Option<Shape> {
     match target {
         PickTarget::SketchEntity(id) => shape_in::<Planar>(index, id.as_str()),
@@ -215,23 +203,18 @@ fn picked_shape(index: &DesignRecords<'_>, target: &PickTarget) -> Option<Shape>
     }
 }
 
-/// Whether a pick targets a sketch entity whose stated curve is a point.
 pub(super) fn picks_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     picked_shape(index, target) == Some(Shape::Point)
 }
 
-/// Whether a pick targets a sketch entity whose stated curve is no point.
 pub(super) fn picks_no_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     picked_shape(index, target).is_some_and(|shape| shape != Shape::Point)
 }
 
-/// Whether a pick targets a sketch entity whose stated curve is no circle
-/// or arc.
 pub(super) fn picks_no_circle(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     picked_shape(index, target).is_some_and(|shape| !shape.circular())
 }
 
-/// The sketches of the design, both spaces.
 struct Sketches<'a> {
     planar: BTreeMap<&'a str, &'a crate::design::ops::sketch::Sketch>,
     spatial: BTreeMap<&'a str, &'a crate::design::ops::sketch::SpatialSketch>,
@@ -266,7 +249,6 @@ impl<'a> Sketches<'a> {
         }
     }
 
-    /// The scope of a sketch's owner.
     fn owner_scope<'b>(&self, index: &DesignRecords<'b>, sketch: &str) -> Option<&'b str> {
         let owner = self
             .planar
@@ -309,8 +291,6 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
     }
 }
 
-/// Each sketch's owner exists and owns it by its operation, its overrides,
-/// or its definition; a `Block` sketch is owned by a `Sketch` feature.
 fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &index.ir.design;
     let mut overridden: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -445,8 +425,6 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Whether a feature's definition, or a definition override of it, names
-/// the sketch.
 fn names_sketch<'a>(
     feature: &'a Feature,
     override_defs: &BTreeMap<&'a str, Vec<&'a crate::design::feature::FeatureDefinition>>,
@@ -870,7 +848,6 @@ fn check_role<S: Space>(
     }
 }
 
-/// The `Fit` indices of one spline are 0 to n−1 without gaps.
 fn check_fit_indices<S: Space>(entities: &Entities<'_, S>, findings: &mut Vec<Finding>) {
     let mut fits: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for ((of, _), (role, _)) in &entities.roles {
@@ -896,7 +873,6 @@ fn check_fit_indices<S: Space>(entities: &Entities<'_, S>, findings: &mut Vec<Fi
     }
 }
 
-/// Constraint operands of one sketch, and the classes of entity they name.
 struct Operands<'a, 'b, S: Space> {
     entities: &'b Entities<'a, S>,
     sketch: &'b str,
@@ -970,8 +946,6 @@ impl<S: Space> Operands<'_, '_, S> {
         }
     }
 
-    /// The operand's shape where it names an entity whose curve is stated;
-    /// a frame axis is a line and the frame origin a point.
     fn shape(&self, operand: &Operand<S>) -> Option<Shape> {
         match operand {
             Operand::Entity(entity) => self.entities.shape(S::entity(entity)),
@@ -1477,14 +1451,15 @@ fn check_pattern<S: Space>(
                 );
             }
             for axis in directions {
-                body::check_spacing(
+                body::check_sided_spacing(
                     site,
                     "a sketch pattern direction",
-                    &axis.spacing,
+                    (&axis.spacing, axis.sides.as_ref()),
                     RunKind {
                         fit: false,
                         up_to: false,
                     },
+                    false,
                     findings,
                 );
                 match &axis.direction {
@@ -1497,45 +1472,33 @@ fn check_pattern<S: Space>(
             }
         }
         SketchPatternLayout::Circular {
-            center, spacing, ..
+            center,
+            spacing,
+            sides,
         } => {
             ops.operand(center, findings);
-            body::check_spacing(
+            body::check_sided_spacing(
                 site,
                 "a circular sketch pattern",
-                spacing,
+                (spacing, sides.as_ref()),
                 RunKind {
                     fit: true,
                     up_to: false,
                 },
+                false,
                 findings,
             );
         }
         SketchPatternLayout::Native(_) => {}
     }
+    body::check_indices(
+        site,
+        sketch_layout_coordinates(&pattern.layout).as_ref(),
+        pattern.instances.iter().map(|instance| &instance.index),
+        findings,
+    );
     let mut placed = BTreeSet::new();
-    let mut indices = BTreeSet::new();
     for instance in &pattern.instances {
-        if !indices.insert(&instance.index.0) {
-            ops.refuse(
-                findings,
-                crate::rule!(
-                    "design.sketch-pattern-instance-index-repeats",
-                    "sketch pattern instance index {:?} repeats",
-                    instance.index.0
-                ),
-            );
-        }
-        if instance_in_counts(&pattern.layout, &instance.index) == Some(false) {
-            ops.refuse(
-                findings,
-                crate::rule!(
-                    "design.sketch-pattern-instance-index-lies-outside",
-                    "sketch pattern instance index {:?} lies outside its layout's runs",
-                    instance.index.0
-                ),
-            );
-        }
         let suppressed = instance.suppressed == Some(true);
         if !suppressed && instance.entities.len() != pattern.seeds.len() {
             ops.refuse(
@@ -1564,33 +1527,6 @@ fn check_pattern<S: Space>(
     }
 }
 
-/// Whether a sketch pattern instance index has one coordinate per run of the
-/// layout, each in its run's coordinate range (§6.5, Coordinate range), the
-/// seed first. `None` for a `Native` layout, which states no runs.
-fn instance_in_counts<S: SketchSpace>(
-    layout: &SketchPatternLayout<S>,
-    index: &crate::design::names::InstanceIndex,
-) -> Option<bool> {
-    use super::super::names::seed_first_run_admits;
-    let coordinates = &index.0;
-    match layout {
-        SketchPatternLayout::Linear { directions } => Some(
-            coordinates.len() == directions.len()
-                && coordinates.iter().zip(directions).all(|(value, axis)| {
-                    seed_first_run_admits(&axis.spacing, axis.sides.as_ref(), i64::from(*value))
-                }),
-        ),
-        SketchPatternLayout::Circular { spacing, sides, .. } => {
-            Some(match coordinates.as_slice() {
-                [value] => seed_first_run_admits(spacing, sides.as_ref(), i64::from(*value)),
-                _ => false,
-            })
-        }
-        SketchPatternLayout::Native(_) => None,
-    }
-}
-
-/// Block instancing forms no cycle.
 fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut places: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entity in &index.ir.design.sketch_entities {
@@ -1615,10 +1551,6 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// A pick of a region of a sketch: a `SketchRegion` has nonempty boundaries
-/// of non-construction curves of its sketch, and fragments below their
-/// counts; each index of a `SketchLoopRegion` names a loop of the sketch's
-/// loop inventory, and no index occurs twice.
 pub(in crate::validate::design) fn check_region_pick(
     index: &DesignRecords<'_>,
     target: &PickTarget,
@@ -1723,9 +1655,6 @@ fn check_loop_region(
     }
 }
 
-/// Every loop of a sketch's loop inventory: a stated boundary is nonempty,
-/// names non-construction curves of the sketch, and has fragments below
-/// their counts.
 fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Finding>) {
     let at = sketch.id.as_str();
     for (position, profile) in sketch.loops.iter().enumerate() {
@@ -1766,7 +1695,6 @@ fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Fi
     }
 }
 
-/// Whether a boundary use names a non-construction curve of `sketch`.
 fn names_region_curve(
     index: &DesignRecords<'_>,
     sketch: &SketchId,
@@ -1782,8 +1710,6 @@ fn names_region_curve(
         })
 }
 
-/// Whether a boundary use's fragment, where it states one, has an index
-/// below its count.
 fn fragment_below_count(boundary: &BoundaryUse) -> bool {
     boundary
         .fragment

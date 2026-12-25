@@ -11,22 +11,17 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::brep_source::{historical_brep_source, sole_history};
 use crate::design::decode::scope_tables::PersistentIdentities;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::StateLookup;
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::StateLookup;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// The states of one history in chain order, oldest first.
 struct Ages {
-    /// The place of each state id in the chain.
     states: FastMap<i64, usize>,
-    /// The place of the oldest state whose tags store each identity.
     identities: FastMap<u64, usize>,
 }
 
 impl Ages {
-    /// `None` where the chain of `history` or the rows of one of its states
-    /// are not read.
     fn of(history: &AsmHistory) -> Option<Self> {
         let mut out = Self {
             states: FastMap::default(),
@@ -53,8 +48,6 @@ impl Ages {
         Some(out)
     }
 
-    /// Whether one of `identities` first occurs after the state `previous`
-    /// and not after the state `state`.
     fn commits(&self, identities: &[u64], previous: i64, state: i64) -> bool {
         let (Some(previous), Some(state)) = (self.states.get(&previous), self.states.get(&state))
         else {
@@ -67,14 +60,6 @@ impl Ages {
     }
 }
 
-/// Give each of `scopes` whose state several of `histories` store the one of
-/// them that its persistent identities select. `identities` holds the scope of
-/// each identity, by Design stream.
-///
-/// A body that a later feature copies into another history takes its tags
-/// along, so the identities of a scope can select several histories. A
-/// history whose state another scope of the document selects alone is then no
-/// history of this scope.
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     identities: &HashMap<String, PersistentIdentities>,
@@ -94,11 +79,10 @@ pub(crate) fn bind(
     }
     let lookup = StateLookup::new(histories);
     let mut ages = histories.iter().map(|_| None).collect::<Vec<_>>();
-    // The scope, its state and the histories that its identities select.
     let mut open = Vec::<(usize, i64, Vec<usize>)>::new();
     for (index, scope) in scopes.iter().enumerate() {
         let (Some(stream), Some(state)) = (
-            crate::ids::native_stream(&scope.id),
+            cadmpeg_f3d_native::ids::native_stream(&scope.id),
             scope.history_state_id(),
         ) else {
             continue;
@@ -106,11 +90,13 @@ pub(crate) fn bind(
         let Some(identities) = owned.get(&(stream, scope.record_index)) else {
             continue;
         };
-        let document = crate::ids::document_prefix(&scope.id);
+        let document = cadmpeg_f3d_native::ids::document_prefix(&scope.id);
         let candidates = lookup
             .candidates(state, scope.previous_history_state_id())
             .into_iter()
-            .filter(|&history| crate::ids::document_prefix(&histories[history].id) == document)
+            .filter(|&history| {
+                cadmpeg_f3d_native::ids::document_prefix(&histories[history].id) == document
+            })
             .collect::<Vec<_>>();
         if candidates.len() < 2 {
             continue;
@@ -159,18 +145,16 @@ pub(crate) fn bind(
     }
 }
 
-/// The one of `histories` of the document of `scope` that its persistent
-/// identities select.
 pub(crate) fn history<'h>(
     scope: &DesignParameterScope,
     histories: impl IntoIterator<Item = &'h AsmHistory>,
 ) -> Option<&'h AsmHistory> {
     let source = scope.identity_history.as_deref()?;
-    let document = crate::ids::document_prefix(&scope.id);
+    let document = cadmpeg_f3d_native::ids::document_prefix(&scope.id);
     sole_history(
         histories
             .into_iter()
-            .filter(|history| crate::ids::document_prefix(&history.id) == document),
+            .filter(|history| cadmpeg_f3d_native::ids::document_prefix(&history.id) == document),
         |held| held == source,
     )
 }

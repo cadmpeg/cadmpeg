@@ -10,8 +10,6 @@ use crate::test_support::design_facts::{
 };
 use crate::F3dCodec;
 
-/// The stored role and the expression of each parameter of the one
-/// `MeshTessellate`.
 fn tessellate_parameters(bytes: &'static [u8]) -> Vec<(String, String)> {
     let result = super::corpus_decode(bytes);
     let ir = wire(result.ir());
@@ -56,8 +54,6 @@ const ROLES: [&str; 4] = [
     "Aspect Ratio",
 ];
 
-/// The Fusion readback states the model parameter of each owner role, in
-/// `ROLES` order.
 #[test]
 fn a_tessellate_scope_states_the_parameter_of_each_role() {
     let default = ["0.005[mm]", "15", "34.641[mm]", "21.5"];
@@ -88,9 +84,6 @@ fn a_tessellate_scope_states_the_parameter_of_each_role() {
     }
 }
 
-/// A Tessellate replaces each source solid with a mesh body, and a Convert
-/// Mesh makes one new solid. The Fusion readback lists no solid after the
-/// Tessellate.
 #[test]
 fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
     for (bytes, sources, current) in [
@@ -113,8 +106,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         let result = super::corpus_decode(bytes);
         let ir = wire(result.ir());
         assert_eq!(rows(&ir["geometry"]["bodies"]).len(), current);
-        // The record of the consumed solid names its Body container, and that
-        // container names the root component.
         let codes = result
             .report()
             .losses
@@ -128,8 +119,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         ] {
             assert!(!codes.contains(&inferred), "{codes:?}");
         }
-        // The current mesh bodies carry the geometry of a design whose solids
-        // are all consumed.
         for untransferred in ["geometry.not-transferred", "topology.not-transferred"] {
             assert!(!codes.contains(&untransferred), "{codes:?}");
         }
@@ -141,7 +130,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         assert!(!codes.contains(&"history.states-unread"), "{codes:?}");
         for evaluation in rows(&ir["design"]["evaluations"]) {
             let owners = &evaluation["content"]["delta"]["owners"];
-            // A null entry removes the body from the owners of the base state.
             assert!(
                 owners
                     .as_object()
@@ -157,8 +145,6 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
     }
 }
 
-/// A Convert Mesh of the one produced body leaves the collection listing no
-/// body, an empty `ParaMesh` registry.
 #[test]
 fn a_converted_produced_body_leaves_an_empty_collection() {
     let result = super::corpus_decode(include_bytes!(
@@ -182,14 +168,14 @@ fn a_converted_produced_body_leaves_an_empty_collection() {
 
 fn tessellation(
     bytes: &'static [u8],
-) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+) -> cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation {
     let result = super::corpus_decode(bytes);
     tessellation_record(result.ir())
 }
 
 fn tessellation_record(
     ir: &cadmpeg_ir::CadIr,
-) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+) -> cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation {
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
         .design_parameter_scopes
@@ -200,9 +186,6 @@ fn tessellation_record(
     held
 }
 
-/// The Fusion readback states one input body per produced mesh body, the
-/// refinement selector, and the model parameter of each owner role, in
-/// `WIRE_ROLES` order.
 #[test]
 fn a_tessellate_scope_counts_one_operand_per_source_body() {
     for (bytes, bodies, refinement) in [
@@ -245,8 +228,6 @@ fn a_tessellate_scope_counts_one_operand_per_source_body() {
     }
 }
 
-/// The later Mesh Reduce and Convert Mesh take the mesh body that the
-/// Tessellate produces as their source.
 #[test]
 fn a_later_mesh_operation_takes_the_produced_body() {
     for (bytes, tag) in [
@@ -293,8 +274,8 @@ fn a_later_mesh_operation_takes_the_produced_body() {
             let later = candidates.next().expect("later mesh operation");
             assert!(candidates.next().is_none());
             assert_eq!(
-                crate::ids::native_stream(&producer.id),
-                crate::ids::native_stream(&later.id)
+                cadmpeg_f3d_native::ids::native_stream(&producer.id),
+                cadmpeg_f3d_native::ids::native_stream(&later.id)
             );
             let [source] = later.mesh_sources.as_slice() else {
                 panic!("one mesh source: {tag}");
@@ -338,7 +319,6 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
     }
 }
 
-/// The save converts the mesh facet by facet.
 #[test]
 fn a_conversion_states_its_method_and_the_body_that_the_tessellate_makes() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..];
@@ -357,7 +337,6 @@ fn a_conversion_states_its_method_and_the_body_that_the_tessellate_makes() {
     assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
-/// The save reduces the mesh to half its faces.
 #[test]
 fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
@@ -378,8 +357,6 @@ fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
-/// The native operation states the refinement selector, the operand count and
-/// each operand of the tessellation.
 #[test]
 fn a_tessellate_operation_states_its_selector_and_operands() {
     for (bytes, bodies, refinement) in [
@@ -427,8 +404,6 @@ fn a_tessellate_operation_states_its_selector_and_operands() {
     }
 }
 
-/// Fusion states 596 triangles, 520 of them in 260 quads. The last triangle of
-/// the mesh is in no quad.
 #[test]
 fn a_mesh_with_quads_states_its_triangles_and_quad_numbers() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_quads.f3d")[..];

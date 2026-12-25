@@ -53,7 +53,7 @@ use crate::decode::sketch_ids::{
     sketch_feature_id,
 };
 use crate::decode::uniqueness::exactly_one;
-use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::CreoLossCode;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -62,8 +62,6 @@ const SKETCH_CENTER: IdentityNamespace =
 const SKETCH_END: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_end");
 
-/// A point entity agrees with a curve end it is joined to within this
-/// distance, in millimetres.
 const END_AGREEMENT: f64 = 1e-6;
 
 /// Which feature owns each section the decoder reads (§6.1): the sketch
@@ -73,15 +71,10 @@ const END_AGREEMENT: f64 = 1e-6;
 /// of its own (§5.2).
 pub(super) struct Owners<'a> {
     sketches: BTreeMap<&'a SketchId, FeatureId>,
-    /// The section each feature's operation names.
     profiles: BTreeMap<&'a FeatureId, &'a SketchId>,
-    /// The sketch of each listed sketch feature.
     listed: BTreeMap<FeatureId, &'a SketchId>,
-    /// The section each feature owns whose role in its operation is not read.
     held: BTreeMap<FeatureId, &'a SketchId>,
     outside: Vec<&'a Section>,
-    /// The owner of each section that no row holds, by the sketch feature
-    /// identity its parameters state.
     unlisted: BTreeMap<FeatureId, FeatureId>,
 }
 
@@ -163,33 +156,26 @@ impl<'a> Owners<'a> {
         Ok(owners)
     }
 
-    /// The feature that owns `sketch`.
     pub(super) fn owner(&self, sketch: &SketchId) -> Option<&FeatureId> {
         self.sketches.get(sketch)
     }
 
-    /// The section the operation of `feature` names.
     pub(super) fn profile(&self, feature: &FeatureId) -> Option<&'a SketchId> {
         self.profiles.get(feature).copied()
     }
 
-    /// The sketch of the sketch feature `feature` of the timeline.
     pub(super) fn listed_sketch(&self, feature: &FeatureId) -> Option<&'a SketchId> {
         self.listed.get(feature).copied()
     }
 
-    /// The section `feature` owns whose role in its operation is not read.
     pub(super) fn held(&self, feature: &FeatureId) -> Option<&'a SketchId> {
         self.held.get(feature).copied()
     }
 
-    /// The feature of the design that owns the parameters of `feature`.
     pub(super) fn stated<'b>(&'b self, feature: &'b FeatureId) -> &'b FeatureId {
         self.unlisted.get(feature).unwrap_or(feature)
     }
 
-    /// The sections no feature of the timeline owns, each with its sketch
-    /// feature.
     pub(super) fn outside(&self) -> impl Iterator<Item = (&'a Section, &FeatureId)> {
         self.outside
             .iter()
@@ -197,7 +183,6 @@ impl<'a> Owners<'a> {
     }
 }
 
-/// The section an operation names as its profile.
 fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Section> {
     let (sketch, native) = match operation {
         Operation::Extrude(Extrude { profile, .. })
@@ -216,12 +201,8 @@ fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Sec
     }))
 }
 
-/// The features a section's definition record joins it to.
 struct Join {
-    /// The feature whose row holds the definition, or the sketch feature of a
-    /// section no row holds.
     row: FeatureId,
-    /// The feature the definition names.
     definition: Option<FeatureId>,
 }
 
@@ -247,7 +228,6 @@ fn joins(scan: &ContainerScan) -> Result<BTreeMap<SketchId, Join>, CodecError> {
     Ok(joins)
 }
 
-/// The relations that the design does not state as their rows do.
 #[derive(Default)]
 struct Dropped {
     single_point: Vec<String>,
@@ -274,15 +254,11 @@ impl Dropped {
                 "Section relations name a parameter that states no quantity; they state the value that the relation stores, or no value",
             ),
         ] {
-            losses.extend(
-                ids.chunks(NAMED_INSTANCES_PER_NOTE)
-                    .map(|ids| code.note(format!("{text}: {}", ids.join(", ")))),
-            );
+            losses.extend(code.notes_naming(text, &ids));
         }
     }
 }
 
-/// States every section, and adds to `losses` what their relations drop.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sections: &[Section],
@@ -376,8 +352,6 @@ pub(super) fn project(
     Ok(())
 }
 
-/// The native record an entity names: a saved entity is a part of its
-/// section's record, which is the record the document holds.
 fn record(section: &Section, native_ref: Option<&String>) -> Option<String> {
     let native_ref = native_ref?;
     match &section.native_ref {
@@ -439,8 +413,6 @@ fn project_sketch(
     }
 }
 
-/// A native kind in the Creo namespace; a kind the decoder already names
-/// there keeps its name.
 fn creo_kind(kind: &str) -> String {
     if kind.starts_with("creo:") {
         kind.to_owned()
@@ -486,16 +458,11 @@ fn agree(a: FinitePoint2, b: FinitePoint2) -> bool {
     (a.get().u - b.get().u).portable_hypot(a.get().v - b.get().v) <= END_AGREEMENT
 }
 
-/// A point that a curve has.
 enum Standing {
     At(FinitePoint2),
-    /// The decoder does not evaluate the curve there.
     Unread,
 }
 
-/// The point entities of one sketch: its point records, the curve ends
-/// joined to them, and the centres its constraints name. A point of a curve
-/// whose geometry the decoder does not read has no position.
 struct Points {
     sketch: SketchId,
     native_ref: Option<String>,
@@ -503,7 +470,6 @@ struct Points {
     curves: BTreeMap<SketchEntityId, Option<PlanarCurve>>,
     unread: BTreeMap<SketchEntityId, String>,
     point_entities: BTreeSet<SketchEntityId>,
-    /// The point entity at each point of a curve.
     standing: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     minted: BTreeMap<SketchEntityId, SketchEntity<Planar>>,
     roles: BTreeMap<SketchEntityId, Vec<EntityRole<Planar>>>,
@@ -610,7 +576,6 @@ impl Points {
         );
     }
 
-    /// Puts `entity` at `point` of `curve`.
     fn stand(&mut self, entity: SketchEntityId, curve: &SketchEntityId, point: CurvePoint) {
         self.roles
             .entry(entity.clone())
@@ -622,8 +587,6 @@ impl Points {
         self.standing.insert((curve.clone(), point), entity);
     }
 
-    /// The position of `point` of `curve`, `None` where the curve has no such
-    /// point.
     fn position_on(&self, curve: &SketchEntityId, point: CurvePoint) -> Option<Standing> {
         let geometry = self.curves.get(curve)?.as_ref();
         let unread = self.unread.get(curve).map(String::as_str);
@@ -648,8 +611,6 @@ impl Points {
         }
     }
 
-    /// The point entity at `point` of `curve`: the one that its endpoint
-    /// record names, else one minted there.
     fn at(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<SketchEntityId> {
         if let Some(entity) = self.standing.get(&(curve.clone(), point)) {
             return Some(entity.clone());
@@ -722,8 +683,6 @@ impl SketchPlaces<Planar> for Points {
     }
 }
 
-/// The point entity id of an endpoint record the sketch stores no point
-/// entity for.
 fn minted_point(record: &str) -> Option<SketchEntityId> {
     let key = record
         .strip_prefix("creo:featdefs:sketch#")?
@@ -731,18 +690,12 @@ fn minted_point(record: &str) -> Option<SketchEntityId> {
     crate::identity::compose_checked::<SketchEntityId>(&SKETCH_POINT, key).ok()
 }
 
-/// What a relation row states.
 struct Stated {
     statement: Statement<Planar>,
-    /// Whether the row names a point that its curve does not have.
     unplaced: bool,
-    /// Whether the row names a parameter that states no quantity.
     unread: bool,
 }
 
-/// What a relation row states. A row that states no relation of the
-/// vocabulary, or whose operands or value do not allow it, is a native
-/// relation of its own kind.
 fn relation(
     kind: &SectionRelationKind,
     points: &mut Points,
@@ -780,8 +733,6 @@ fn relation(
     })
 }
 
-/// The values of `kind`: `bound` where its parameter has a quantity, else the
-/// value that the row stores, and then its further values.
 fn values(kind: &SectionRelationKind, bound: Option<ScalarDimension>) -> Vec<ScalarDimension> {
     let length = |value: &Length| ScalarDimension::Length(Dimension::Literal(*value));
     let angle = |value: Angle| ScalarDimension::Angle(Dimension::Literal(value));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch dimension constraints (`CLSID_JDim`, `docs/formats/solidedge.md` §5.5).
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -9,9 +9,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, PlanarCurve, RadialMeasure, SketchRelation,
 };
+use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::{constraint_id, make_constraint, MemberOutcome, PointKind, RelationCtx};
+use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
 use crate::extents::MM_PER_M;
 use crate::layout::{sketch_dim_header, sketch_dim_operand};
 use crate::psm::Object;
@@ -20,10 +21,8 @@ const DIM_CLASS: &str = "CLSID_JDim";
 
 /// Candidate offsets of the operand count across document releases (§5.5).
 const OPERAND_BASES: [usize; 6] = [144, 140, 136, 124, 120, 104];
-/// Maximum operand entries accepted in one profile dimension.
 // resource-cap: MAX_OPERANDS = 1
 const MAX_OPERANDS: usize = 4;
-/// Bytes from the operand list header to the end of the block before the value.
 const VALUE_HEADER_BYTES: usize = 20;
 
 const KIND_LINEAR: u8 = 1;
@@ -148,14 +147,23 @@ pub(super) fn project_member(
     Ok(Some(outcome))
 }
 
-fn line_dir(curve: &PlanarCurve) -> Option<(f64, f64)> {
-    let PlanarCurve::Line { start, end } = curve else {
-        return None;
-    };
-    let (a, b) = (start.get(), end.get());
-    let (dx, dy) = (b.u - a.u, b.v - a.v);
-    let len = dx.hypot(dy);
-    (len > EPS_DIM_MM).then_some((dx / len, dy / len))
+fn saved_line(curve: &PlanarCurve) -> Option<Straight> {
+    match Shape::of_planar(curve)? {
+        Shape::Line(line) if line.length > Some(EPS_DIM_MM) => Some(line),
+        _ => None,
+    }
+}
+
+pub(super) struct SavedGeometry;
+
+impl Tolerance for SavedGeometry {
+    fn length(&self, _: f64) -> f64 {
+        EPS_DIM_MM
+    }
+
+    fn angle(&self, _: f64) -> f64 {
+        EPS_ANG_RAD
+    }
 }
 
 fn project_linear(
@@ -194,11 +202,9 @@ fn project_linear(
         };
         let a_id = rctx.keypoints.realize(rctx.ctx, p0, rctx.out)?;
         let b_id = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-        rctx.ctx
-            .charge_entities(1, "project Solid Edge sketch linear dimension")?;
-        rctx.out.constraints.push(make_constraint(
+        rctx.emit(
             constraint_id(rctx.source_profile, member),
-            rctx.sketch.sketch.clone(),
+            "project Solid Edge sketch linear dimension",
             SketchRelation::Distance {
                 a: Operand::Entity(a_id),
                 b: Operand::Entity(b_id),
@@ -206,7 +212,7 @@ fn project_linear(
                 doubled: None,
                 value: Dimension::Literal(length),
             },
-        ));
+        )?;
         return Ok(MemberOutcome::Emitted);
     }
     if dim.operands.len() != 2 {
@@ -222,33 +228,21 @@ fn project_linear(
     ) else {
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
-    if let (
-        PlanarCurve::Line { start: s0, .. },
-        PlanarCurve::Line { start: s1, .. },
-        Some(d0),
-        Some(d1),
-    ) = (c0, c1, line_dir(c0), line_dir(c1))
-    {
-        if (d0.0 * d1.1 - d0.1 * d1.0).abs() <= EPS_PARALLEL {
-            let (p0, p1) = (s0.get(), s1.get());
-            let perp = ((p1.u - p0.u) * -d0.1 + (p1.v - p0.v) * d0.0).abs();
-            if (perp - v_mm).abs() <= EPS_DIM_MM {
-                let (id0, id1) = (id0.clone(), id1.clone());
-                rctx.ctx
-                    .charge_entities(1, "project Solid Edge sketch parallel-line dimension")?;
-                rctx.out.constraints.push(make_constraint(
-                    constraint_id(rctx.source_profile, member),
-                    rctx.sketch.sketch.clone(),
-                    SketchRelation::Distance {
-                        a: Operand::Entity(id0),
-                        b: Operand::Entity(id1),
-                        along: Some(DistanceAxis::Aligned),
-                        doubled: None,
-                        value: Dimension::Literal(length),
-                    },
-                ));
-                return Ok(MemberOutcome::Emitted);
-            }
+    if let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) {
+        if l0.sine(l1) <= EPS_PARALLEL && (l0.distance(l1.through) - v_mm).abs() <= EPS_DIM_MM {
+            let relation = SketchRelation::Distance {
+                a: Operand::Entity(id0.clone()),
+                b: Operand::Entity(id1.clone()),
+                along: Some(DistanceAxis::Aligned),
+                doubled: None,
+                value: Dimension::Literal(length),
+            };
+            rctx.emit(
+                constraint_id(rctx.source_profile, member),
+                "project Solid Edge sketch parallel-line dimension",
+                relation,
+            )?;
+            return Ok(MemberOutcome::Emitted);
         }
     }
     let (Some(plan0), Some(plan1)) = (
@@ -311,11 +305,9 @@ fn project_linear(
     let e0 = rctx.keypoints.realize(rctx.ctx, plan0, rctx.out)?;
     let e1 = rctx.keypoints.realize(rctx.ctx, plan1, rctx.out)?;
     let (a_id, b_id) = if swap { (e1, e0) } else { (e0, e1) };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch keypoint distance dimension")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, member),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch keypoint distance dimension",
         SketchRelation::Distance {
             a: Operand::Entity(a_id),
             b: Operand::Entity(b_id),
@@ -323,7 +315,7 @@ fn project_linear(
             doubled: None,
             value: Dimension::Literal(length),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -382,17 +374,15 @@ fn project_radial(
     let Some(length) = Length::new(target_mm) else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch radial dimension")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch radial dimension",
         SketchRelation::Radial {
             of: id,
             measure,
             value: Dimension::Literal(length),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -414,15 +404,10 @@ fn project_angle(
     ) else {
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
-    let (Some(d0), Some(d1)) = (line_dir(c0), line_dir(c1)) else {
+    let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) else {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     };
-    let dot = (d0.0 * d1.0 + d0.1 * d1.1).clamp(-1.0, 1.0);
-    let ang = dot.acos();
-    let matches = [ang, PI - ang, TAU - ang, PI + ang]
-        .into_iter()
-        .any(|candidate| (dim.value - candidate).abs() <= EPS_ANG_RAD);
-    if !matches {
+    if !l0.at_angle(l1, dim.value, &SavedGeometry).holds() {
         return Ok(MemberOutcome::Disagrees(
             "stored angle disagrees with line angle",
         ));
@@ -431,16 +416,14 @@ fn project_angle(
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
     let (id0, id1) = (id0.clone(), id1.clone());
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch angular dimension")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, member),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch angular dimension",
         SketchRelation::Angle {
             between: AngleOperands::Between([Operand::Entity(id0), Operand::Entity(id1)]),
             sector: None,
             value: Dimension::Literal(angle),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }

@@ -8,12 +8,9 @@ use cadmpeg_ir::math::portable::Portable;
 use crate::schema::{attribute, Issues};
 use crate::stage::{Prim, Stage};
 
-/// Longest chain of connections followed from a shader input to its
-/// texture, its coordinates, or a value.
 // resource-cap: MAX_NETWORK_HOPS = 4
 const MAX_NETWORK_HOPS: usize = 16;
 
-/// What a texture slot receives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlotKind {
     Color,
@@ -46,10 +43,6 @@ impl Transform2d {
         ]
     }
 
-    /// The map that applies `inner` and then `self`, and whether it is exact.
-    /// A rotation between two scales shears the image unless it is a whole
-    /// number of quarter turns or the outer scale has one size. The result
-    /// then keeps the image of the first axis and the area.
     fn after(&self, inner: &Self) -> (Self, bool) {
         if *self == Self::IDENTITY {
             return (*inner, true);
@@ -73,7 +66,6 @@ impl Transform2d {
                 true,
             )
         } else if outer[0] == -outer[1] {
-            // A reflection turns the inner rotation around.
             (
                 self.rotation - inner.rotation,
                 [outer[0] * scale[0], outer[1] * scale[1]],
@@ -108,25 +100,15 @@ impl Transform2d {
     }
 }
 
-/// An image texture that drives one surface input.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Texture {
-    /// The node that reads the image: `UsdUVTexture`, a `MaterialX` node
-    /// id, or the `OmniPBR` subidentifier.
     pub(crate) node: String,
-    /// The authored image asset path.
     pub(crate) file: String,
-    /// The layer that authored the asset path.
     pub(crate) layer: Option<usize>,
-    /// The channel a scalar input reads: `r`, `g`, `b`, or `a`.
     pub(crate) channel: Option<char>,
-    /// The texture-coordinate primvar, without the `primvars:` namespace.
     pub(crate) coordinates: Option<String>,
     pub(crate) transform: Transform2d,
-    /// Whether `transform` and `coordinates` state all that the coordinate
-    /// network does.
     pub(crate) mapped: bool,
-    /// Whether the image repeats along `u` and along `v`.
     pub(crate) repeat: [bool; 2],
 }
 
@@ -145,13 +127,10 @@ impl Texture {
     }
 }
 
-/// The `info:id` of a shader prim.
 fn shader_id(prim: &Prim<'_>, issues: &mut Issues) -> Option<String> {
     crate::schema::token(prim, "info:id", issues)
 }
 
-/// The output that input `name` of `prim` connects to: the shader prim and
-/// the output name, after connections to interface inputs.
 fn source<'s, 'l>(
     stage: &'s Stage<'l>,
     prim: &'s Prim<'l>,
@@ -169,8 +148,6 @@ fn source<'s, 'l>(
     None
 }
 
-/// The value of input `name` of `prim`, or of the interface input it
-/// connects to, with the layer of the value.
 fn value(
     stage: &Stage<'_>,
     prim: &Prim<'_>,
@@ -219,12 +196,10 @@ fn reals<const N: usize>(
     value.numbers()?.try_into().ok()
 }
 
-/// Whether a wrap mode token repeats the image.
 fn repeats(mode: Option<&str>) -> bool {
     !matches!(mode, Some("clamp" | "black" | "constant"))
 }
 
-/// The channel an output name reads, for an output of one channel.
 fn channel(output: &str) -> Option<char> {
     match output.strip_prefix("outputs:")? {
         "r" => Some('r'),
@@ -235,8 +210,6 @@ fn channel(output: &str) -> Option<char> {
     }
 }
 
-/// The texture that drives input `name` of `shader`, or `None` when the
-/// input does not connect to an image.
 pub(crate) fn connected(
     stage: &Stage<'_>,
     shader: &Prim<'_>,
@@ -295,9 +268,6 @@ pub(crate) fn connected(
     None
 }
 
-/// The connected input of a node that adds or multiplies two vectors, with
-/// the value of the other input, or `unauthored` where the node does not state
-/// that input.
 fn operand(
     stage: &Stage<'_>,
     node: &Prim<'_>,
@@ -315,8 +285,6 @@ fn operand(
     Some((connected, reals(stage, node, stated, issues)?))
 }
 
-/// The transform of a node of a coordinate network and the input that it
-/// transforms, or `None` for another node.
 fn transform(
     stage: &Stage<'_>,
     node: &Prim<'_>,
@@ -358,8 +326,6 @@ fn transform(
     Some((transform, input))
 }
 
-/// Reads the coordinate network of input `name` of image node `node` into
-/// `texture`: transform nodes, then a primvar reader.
 fn coordinates(
     stage: &Stage<'_>,
     node: &Prim<'_>,
@@ -409,8 +375,6 @@ fn coordinates(
     texture.mapped = false;
 }
 
-/// The texture of `OmniPBR` input `name`, an asset input, with the
-/// material's texture transform.
 pub(crate) fn omni_pbr(
     stage: &Stage<'_>,
     shader: &Prim<'_>,

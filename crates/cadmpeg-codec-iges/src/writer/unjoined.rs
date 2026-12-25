@@ -10,8 +10,6 @@ use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The infix of the id of each body, region, shell, and edge that a
-/// restatement adds, between the id it restates and its ordinal.
 const RESTATED: &str = ":unjoined.";
 
 /// The document with each sheet body of more than one face, and each solid
@@ -209,23 +207,13 @@ pub(super) fn unjoined_open_shells(
     Some((unjoined, losses, sources))
 }
 
-/// The body that owns each face loop.
 fn owning_bodies(ir: &CadIr) -> BTreeMap<&str, &str> {
     let geometry = &ir.geometry;
-    let region_body = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<BTreeMap<_, _>>();
-    let shell_body = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((shell.id.as_str(), *region_body.get(shell.region.as_str())?)))
-        .collect::<BTreeMap<_, _>>();
+    let owners = geometry.body_owners();
     geometry
         .faces
         .iter()
-        .filter_map(|face| Some((face, *shell_body.get(face.shell.as_str())?)))
+        .filter_map(|face| Some((face, owners.of_face(face)?.as_str())))
         .flat_map(|(face, body)| face.loops.stated().map(move |loop_| (loop_.as_str(), body)))
         .collect()
 }

@@ -10,47 +10,26 @@ use crate::placement::{Role, SceneRecord};
 use crate::shape_contents::{ObjectKind, SceneObject};
 use crate::tree::Assembly;
 
-/// One part result record of the tree.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ResultSpan {
-    /// The offset where the node before the record starts.
     pub(crate) child_start: usize,
-    /// The offset where the record ends.
     pub(crate) end: usize,
-    /// The tree assembly that holds the pair.
     pub(crate) assembly: Option<usize>,
 }
 
-/// What one record places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Place {
-    /// The body of the part result record at this index, in the assembly
-    /// of its pair.
     Part(usize),
-    /// The tree assembly at this index.
     Assembly(usize),
 }
 
-/// How the records of a scene bind.
 #[derive(Debug, Default)]
 pub(crate) struct Binding {
-    /// What each record places, by record index.
     pub(crate) places: Vec<Option<Place>>,
-    /// Records that repeat an object that an earlier record binds: members
-    /// of an assembly copy, which the copy places.
     pub(crate) repeats: Vec<bool>,
-    /// Records whose place comes from a copy path whose assembly identifiers
-    /// match no result record of the source identifier.
     pub(crate) unmatched_paths: Vec<bool>,
 }
 
-/// Binds each record to its scene object, and each object to a part result
-/// record or a tree assembly by its `end`.
-///
-/// A record matches an unused object of the kind its role prefers, of its
-/// name, and of its identifier; when no object of that kind, name, and
-/// identifier exists, it matches by name alone. Among several candidates the
-/// first after the last match is taken, else the first.
 pub(crate) fn bind(
     records: &[SceneRecord],
     objects: &[SceneObject],
@@ -165,18 +144,14 @@ pub(crate) fn bind(
     binding
 }
 
-/// The scene objects by name and by identifier, in stored order.
 #[derive(Default)]
 struct Index<'a> {
     by_name: HashMap<&'a str, Vec<usize>>,
     by_id: HashMap<u32, Vec<usize>>,
 }
 
-/// The result of a search for the object of one record.
 enum Match {
     Found(usize),
-    /// Objects of the record's kind, name, and identifier exist and are all
-    /// bound.
     Repeat,
     None,
 }
@@ -230,7 +205,6 @@ fn candidate(
     pick(&of_kind).map_or(Match::None, Match::Found)
 }
 
-/// The part result record whose end is `end`.
 fn result_at(results: &[ResultSpan], end: u64) -> Option<usize> {
     let at = results.partition_point(|span| u64_from_index(span.end) < end);
     results
@@ -239,9 +213,6 @@ fn result_at(results: &[ResultSpan], end: u64) -> Option<usize> {
         .map(|_| at)
 }
 
-/// The identifiers of the assembly objects that hold a pair in tree
-/// assembly `tree`, from the root down. Assembly nodes that end at one offset
-/// take the assembly objects with that end in the order the nodes end.
 fn ancestry(tree: Option<usize>, tree_ids: &[Option<u32>], assemblies: &[Assembly]) -> Vec<u32> {
     let mut ids = Vec::new();
     let mut at = tree;
@@ -253,11 +224,6 @@ fn ancestry(tree: Option<usize>, tree_ids: &[Option<u32>], assemblies: &[Assembl
     ids
 }
 
-/// The place of a record bound to a body object: the result record that ends
-/// at the object's end, else the result record of the body object that the
-/// first resolvable copy path names. The flag is set when no source result
-/// lies in the assemblies that the path names, and the place falls back to a
-/// source of the object's name or to the first source.
 fn part(
     record: &SceneRecord,
     object: &SceneObject,

@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::eval::decode::pcurve_uv;
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint2;
 use serde::{Deserialize, Serialize};
 
 use super::stored_curve::{stored_curve, width, StoredCurve};
@@ -25,9 +26,6 @@ use crate::reader::Cursor;
 
 const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
-/// Largest per-axis difference, in internal centimetres, between a spline end
-/// pole and the point record the point-order list selects for that end. It
-/// equals the kernel linear tolerance.
 const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
 /// The first word of a type-2 list, read as one little-endian u32.
 const LIST_MARKER_WORD: u32 = 0x3000_0002;
@@ -80,9 +78,6 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
     Ok(curve)
 }
 
-/// The curve tail: one reference list, or a gate pair whose gate `1, 0`
-/// stores two reference lists. The form is read from the bytes: a list starts
-/// with the type-2 marker word, a gate with its count word.
 fn spline_tail(cursor: &mut Cursor<'_>) -> Result<SplineTail, CodecError> {
     if cursor.peek_u32("spline tail marker")? == LIST_MARKER_WORD {
         return Ok(SplineTail::List {
@@ -230,8 +225,6 @@ impl SplineRecord {
         curve.clamped_curve(true)
     }
 
-    /// The end point references the point-order list selects, in curve order:
-    /// the reference at the first order entry, then the reference at the last.
     pub(crate) fn ordered_end_references(&self) -> Vec<PmDcReference> {
         let order = self.point_values.values();
         let references = self.points.references();
@@ -250,13 +243,6 @@ impl SplineRecord {
         }
     }
 
-    /// The stored curve of a record outside the two settled forms: the primary
-    /// block, which equals the secondary block, when it is a clamped polynomial
-    /// B-spline over its whole knot domain and the point-order list selects the
-    /// listed points that equal its end poles. The order list gives the order
-    /// of the listed points along the curve; its first and last entries select
-    /// the end points, which lie at the end poles within the kernel linear
-    /// tolerance. One point at both ends requires equal end poles.
     fn stored_curve(
         &self,
         entity: &PmDcSketchEntity,
@@ -285,44 +271,58 @@ impl SplineRecord {
             *self.primary.poles.first().ok_or(CurveRefusal::Controls)?,
             *self.primary.poles.last().ok_or(CurveRefusal::Controls)?,
         ];
-        for (index, pole) in [(first, poles[0]), (last, poles[1])] {
-            let reference = &references[index];
-            let ordinal = reference
-                .record_ordinal()
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            let endpoint = entities
-                .get(&(entity.identity.segment_token.as_str(), ordinal))
-                .and_then(Option::as_ref)
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            if endpoint.identity.type_id
-                != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
-                || endpoint.sketch.index() != entity.sketch.index()
-                || endpoint.save_version_major != entity.save_version_major
-            {
-                return Err(CurveRefusal::EndpointJoin);
-            }
-            let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-                return Err(CurveRefusal::EndpointJoin);
-            };
-            if !position
-                .iter()
-                .zip(pole.iter())
-                .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
-            {
-                return Err(CurveRefusal::EndpointPosition);
-            }
-        }
+        verify_endpoint_points(
+            entity,
+            [references[first], references[last]],
+            poles,
+            curve.periodic(),
+            entities,
+        )?;
         Ok(curve)
     }
 }
 
+pub(super) fn verify_endpoint_points(
+    entity: &PmDcSketchEntity,
+    ends: [PmDcReference; 2],
+    poles: [[FiniteReal; 2]; 2],
+    periodic: bool,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Result<(), CurveRefusal> {
+    if ends[0] == ends[1] && !periodic {
+        return Err(CurveRefusal::EndpointJoin);
+    }
+    for (reference, pole) in ends.into_iter().zip(poles) {
+        let ordinal = reference
+            .record_ordinal()
+            .ok_or(CurveRefusal::EndpointJoin)?;
+        let endpoint = entities
+            .get(&(entity.identity.segment_token.as_str(), ordinal))
+            .and_then(Option::as_ref)
+            .ok_or(CurveRefusal::EndpointJoin)?;
+        if endpoint.identity.type_id
+            != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
+            || endpoint.sketch.index() != entity.sketch.index()
+            || endpoint.save_version_major != entity.save_version_major
+        {
+            return Err(CurveRefusal::EndpointJoin);
+        }
+        let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
+            return Err(CurveRefusal::EndpointJoin);
+        };
+        if !position
+            .iter()
+            .zip(pole.iter())
+            .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
+        {
+            return Err(CurveRefusal::EndpointPosition);
+        }
+    }
+    Ok(())
+}
+
 impl SplineCurve {
-    /// The stored curve over its whole knot domain: a clamped polynomial
-    /// B-spline whose knot vector is the full nondecreasing vector of
-    /// `pole_count + degree + 1` knots, whose end knots repeat `degree + 1`
-    /// times, and whose interval is that domain. The curve is periodic when
-    /// its first and last poles are equal.
-    fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
+    pub(super) fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
         let curve = self;
         let degree = usize::try_from(curve.degree).map_err(|_| CurveRefusal::Controls)?;
         let poles = curve.poles.len();
@@ -408,7 +408,7 @@ impl SplineCurve {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum CurveRefusal {
+pub(super) enum CurveRefusal {
     SourceType,
     UnequalArrays,
     Controls,
@@ -500,212 +500,31 @@ pub(super) fn native_reason(
         .map(CurveRefusal::message)
 }
 
-/// Kernel linear tolerance on a projected sketch curve. Stored coordinates
-/// are centimetres and the projection multiplies them by ten, so `1e-6` cm
-/// is `1e-5` mm.
-const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
-/// Fraction of the knot-domain width used as the finite-difference step.
-const SPLINE_POINT_DIFFERENCE_FRACTION: f64 = 1.0e-6;
-/// Smallest finite-difference step on the spline parameter.
-const SPLINE_POINT_DIFFERENCE_FLOOR: f64 = 1.0e-9;
+pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
 
-/// Whether `point` lies on the polynomial spline `curve` within the kernel
-/// linear tolerance. A rational curve has no answer here.
-pub(super) fn point_lies_on_polynomial_spline(curve: &PcurveNurbs, point: Point2) -> bool {
-    if curve.weights().is_some() {
-        return false;
+pub(super) fn point_matches_polynomial_at(
+    ctx: &DecodeContext<'_>,
+    curve: &PcurveNurbs,
+    parameter: f64,
+    point: Point2,
+) -> Result<bool, ResourceLimit> {
+    let domain =
+        nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_rows().count());
+    if curve.weights().is_some()
+        || !domain.is_some_and(|domain| {
+            let [start, end] = domain.endpoints();
+            (start..=end).contains(&parameter)
+        })
+    {
+        return Ok(false);
     }
-    polynomial_distance(curve, point)
-        .is_some_and(|distance| distance <= EPS_SPLINE_POINT_ON_CURVE_MM)
-}
-
-/// Minimum distance from `point` to an evaluated point of `curve`, in the
-/// curve's length unit. Each nonempty span is projected on its own. The
-/// value is never smaller than the true minimum.
-fn polynomial_distance(curve: &PcurveNurbs, point: Point2) -> Option<f64> {
-    let degree = usize::try_from(curve.degree()).ok()?;
-    if degree == 0 {
-        return None;
-    }
-    let knots = curve.knots().as_slice();
-    let poles = curve
-        .control_points()
-        .into_iter()
-        .map(FinitePoint2::get)
-        .collect::<Vec<_>>();
-    let upper = knots.len().checked_sub(degree)?.checked_sub(2)?;
-    if upper < degree || poles.is_empty() {
-        return None;
-    }
-    let lo = *knots.get(degree)?;
-    let hi = *knots.get(upper + 1)?;
-    if !lo.is_finite() || !hi.is_finite() || hi < lo {
-        return None;
-    }
-    let mut best = f64::INFINITY;
-    let mut saw_span = false;
-    for span in degree..=upper {
-        let start = knots[span];
-        let end = knots[span + 1];
-        if end <= start {
-            continue;
-        }
-        saw_span = true;
-        let mut seed = start;
-        let mut seed_distance = f64::INFINITY;
-        for step in 0..=15 {
-            let t = start + (end - start) * f64::from(step) / 15.0;
-            let Some(at) = polynomial_at(degree, knots, &poles, t) else {
-                continue;
-            };
-            let distance = (at.u - point.u).hypot(at.v - point.v);
-            if distance < seed_distance {
-                seed_distance = distance;
-                seed = t;
-            }
-        }
-        if !seed_distance.is_finite() {
-            continue;
-        }
-        let distance = if seed_distance <= EPS_SPLINE_POINT_ON_CURVE_MM {
-            seed_distance
-        } else {
-            refine_distance(degree, knots, &poles, seed, point, (start, end, false))
-                .map_or(seed_distance, |refined| refined.min(seed_distance))
-        };
-        if distance < best {
-            best = distance;
-        }
-    }
-    if !saw_span {
-        let at = polynomial_at(degree, knots, &poles, lo)?;
-        return Some((at.u - point.u).hypot(at.v - point.v));
-    }
-    best.is_finite().then_some(best)
-}
-
-fn polynomial_at(degree: usize, knots: &[f64], points: &[Point2], t: f64) -> Option<Point2> {
-    let upper = knots.len().checked_sub(degree)?.checked_sub(2)?;
-    if upper < degree {
-        return None;
-    }
-    let span = if t >= knots[degree] && t < knots[upper + 1] {
-        degree + knots[degree + 1..=upper].partition_point(|&knot| knot <= t)
-    } else {
-        upper
+    let curve = PcurveGeometry::Nurbs {
+        nurbs: curve.clone(),
     };
-    let mut window = Vec::with_capacity(degree + 1);
-    for index in span - degree..=span {
-        window.push(*points.get(index)?);
-    }
-    for level in 1..=degree {
-        for index in (level..=degree).rev() {
-            let left = *knots.get(span - degree + index)?;
-            let right = *knots.get(span + 1 + index - level)?;
-            let width = right - left;
-            let alpha = if width == 0.0 {
-                0.0
-            } else {
-                (t - left) / width
-            };
-            let previous = window[index - 1];
-            let current = window[index];
-            window[index] = Point2::new(
-                (1.0 - alpha) * previous.u + alpha * current.u,
-                (1.0 - alpha) * previous.v + alpha * current.v,
-            );
-        }
-    }
-    let at = window[degree];
-    (at.u.is_finite() && at.v.is_finite()).then_some(at)
+    let at = finite_or_refusal(pcurve_uv(ctx, &curve, parameter))?;
+    Ok(at.is_some_and(|at| (at.u - point.u).hypot(at.v - point.v) <= EPS_SPLINE_POINT_ON_CURVE_MM))
 }
 
-fn refine_distance(
-    degree: usize,
-    knots: &[f64],
-    points: &[Point2],
-    seed: f64,
-    target: Point2,
-    domain: (f64, f64, bool),
-) -> Option<f64> {
-    let (lo, hi, periodic) = domain;
-    let width = hi - lo;
-    if width <= 0.0 {
-        let at = polynomial_at(degree, knots, points, lo)?;
-        return Some((at.u - target.u).hypot(at.v - target.v));
-    }
-    let step = (width * SPLINE_POINT_DIFFERENCE_FRACTION).max(SPLINE_POINT_DIFFERENCE_FLOOR);
-    let mut t = seed;
-    let mut best = None;
-    for _ in 0..10 {
-        let Some(at) = polynomial_at(degree, knots, points, wrap_parameter(t, lo, hi, periodic))
-        else {
-            break;
-        };
-        let distance = (at.u - target.u).hypot(at.v - target.v);
-        best = Some(best.map_or(distance, |prior: f64| prior.min(distance)));
-        let Some(ahead) = polynomial_at(
-            degree,
-            knots,
-            points,
-            wrap_parameter(t + step, lo, hi, periodic),
-        ) else {
-            break;
-        };
-        let Some(behind) = polynomial_at(
-            degree,
-            knots,
-            points,
-            wrap_parameter(t - step, lo, hi, periodic),
-        ) else {
-            break;
-        };
-        let derivative = (
-            (ahead.u - behind.u) / (2.0 * step),
-            (ahead.v - behind.v) / (2.0 * step),
-        );
-        let second = (
-            (ahead.u - 2.0 * at.u + behind.u) / (step * step),
-            (ahead.v - 2.0 * at.v + behind.v) / (step * step),
-        );
-        let residual = (at.u - target.u) * derivative.0 + (at.v - target.v) * derivative.1;
-        let slope = derivative.0 * derivative.0
-            + derivative.1 * derivative.1
-            + (at.u - target.u) * second.0
-            + (at.v - target.v) * second.1;
-        if slope.abs() < 1.0e-18 {
-            break;
-        }
-        let delta = residual / slope;
-        if !delta.is_finite() {
-            break;
-        }
-        if delta.abs() < step {
-            t = wrap_parameter(t - delta, lo, hi, periodic);
-            if let Some(at) = polynomial_at(degree, knots, points, t) {
-                let distance = (at.u - target.u).hypot(at.v - target.v);
-                best = Some(best.map_or(distance, |prior| prior.min(distance)));
-            }
-            break;
-        }
-        t = wrap_parameter(t - delta, lo, hi, periodic);
-    }
-    best
-}
-
-fn wrap_parameter(t: f64, lo: f64, hi: f64, periodic: bool) -> f64 {
-    if !periodic {
-        return t.clamp(lo, hi);
-    }
-    let width = hi - lo;
-    if width <= 0.0 {
-        return lo;
-    }
-    lo + (t - lo).rem_euclid(width)
-}
-
-/// The loss for spline-point relations that remain. `count` is the number
-/// whose operands resolve and whose point does not lie on the polynomial curve.
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::InventorLossCode::SketchSplinePointNative.note(format!(
         "Retained {count} Inventor spline-point relation(s): the spline has no resolved polynomial curve, or the point does not lie on it, so the locus and the curve parameter stay unresolved."

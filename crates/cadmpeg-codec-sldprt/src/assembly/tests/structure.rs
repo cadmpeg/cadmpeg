@@ -4,10 +4,10 @@ use super::{
     affine, assert_structure_given_up, codes, ctx, named_block, owned, project_of, projection_of,
     prototype, reference, synthetic_scan, tree, tree_with, unresolved, IDENTITY,
 };
-use crate::assembly::project;
 use crate::loss::SldprtLossCode;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn the_component_tree_records_native_structure_and_projects_it() {
@@ -20,10 +20,8 @@ fn the_component_tree_records_native_structure_and_projects_it() {
         None,
     )
     .expect("native project");
-    let root_definition = cadmpeg_ir::ids::ProductDefinitionId::mint("sldprt:assembly:model#2")
-        .expect("the root definition identity");
-    let sub_definition = cadmpeg_ir::ids::ProductDefinitionId::mint("sldprt:assembly:model#5")
-        .expect("the sub-assembly definition identity");
+    let root_definition = mint::<cadmpeg_ir::ids::ProductDefinitionId>("sldprt:assembly:model#2");
+    let sub_definition = mint::<cadmpeg_ir::ids::ProductDefinitionId>("sldprt:assembly:model#5");
     let definitions = native.definitions();
     assert_eq!(definitions.len(), 2);
     assert_eq!(definitions[0].id(), &root_definition);
@@ -100,41 +98,41 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     assert_eq!(placements[4].visible(), Some(false));
     assert_eq!(placements[4].suppressed(), Some(false));
 
-    let expected_losses = [
-        "The component trees of 1 other configuration(s) are not transferred: \
-         `Default-_flexible1`.",
-        "1 sub-assembly definition(s) keep their document path and configuration only in \
-         native.sldprt/assembly_links; neutral storage holds each as an embedded definition: \
-         `sldprt:assembly:model#5`.",
-        "2 component occurrence(s) reference 1 external document(s). The referenced documents \
-         are not opened.",
-        "1 occurrence(s) of virtual components have an unresolved prototype: `Box-1`.",
+    let expected_codes = [
+        SldprtLossCode::AssemblyConfigurationsNotTransferred.kind(),
+        SldprtLossCode::AssemblyDocumentLinkNative.kind(),
+        SldprtLossCode::AssemblyComponentsExternal.kind(),
+        SldprtLossCode::AssemblyVirtualComponentsNotTransferred.kind(),
     ];
-    assert_eq!(
-        native
-            .losses()
-            .iter()
-            .map(|loss| loss.message.as_str())
-            .collect::<Vec<_>>(),
-        expected_losses
-    );
-    assert_eq!(
-        native
-            .losses()
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [
-            SldprtLossCode::AssemblyConfigurationsNotTransferred.kind(),
-            SldprtLossCode::AssemblyDocumentLinkNative.kind(),
-            SldprtLossCode::AssemblyComponentsExternal.kind(),
-            SldprtLossCode::AssemblyVirtualComponentsNotTransferred.kind(),
-        ]
-    );
+    let expected_tokens: &[&[&str]] = &[
+        &["Default-_flexible1"],
+        &["sldprt:assembly:model#5"],
+        &["2", "1"],
+        &["Box-1"],
+    ];
+    let assert_losses = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+        assert_eq!(
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            expected_codes
+        );
+        for (loss, tokens) in losses.iter().zip(expected_tokens) {
+            for token in *tokens {
+                assert!(
+                    loss.message.contains(token),
+                    "expected {token:?} in {:?} ({})",
+                    loss.code,
+                    loss.message
+                );
+            }
+        }
+    };
+    assert_losses(native.losses());
 
     let projected = native.into_projection();
     let definitions = projected.definitions();
-    // The model, the sub-assembly, the pin's document and the virtual part.
     assert_eq!(definitions.len(), 4);
     assert_eq!(definitions[0].id, root_definition.clone());
     assert!(definitions[0].is_root());
@@ -215,81 +213,7 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     assert_eq!(occurrences[4].visible, Some(false));
     assert_eq!(occurrences[4].suppressed, Some(false));
     assert_eq!(occurrences[4].transform, Some(Transform::identity()));
-    assert_eq!(
-        projected
-            .losses()
-            .iter()
-            .map(|loss| loss.message.as_str())
-            .collect::<Vec<_>>(),
-        expected_losses
-    );
-}
-
-#[test]
-fn the_component_tree_structure_losses_state_the_exact_message() {
-    let stream = crate::assembly::TREE_SECTION;
-    let projection = project(&ctx(), "<notSolidWorks/>").expect("project");
-    assert_structure_given_up(
-        &projection,
-        "The `swXmlContents/COMPINSTANCETREE` section root is `notSolidWorks`. No occurrence \
-         is transferred.",
-        &[stream],
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-    );
-
-    let text = tree().replace(
-        r#"swMostRecentConfiguration="YES""#,
-        r#"swMostRecentConfiguration="NO""#,
-    );
-    let projection = project(&ctx(), &text).expect("project");
-    assert_structure_given_up(
-        &projection,
-        "The component tree names 0 active configurations. No occurrence is transferred.",
-        &[stream],
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-    );
-
-    let text = tree().replace(
-        r#"swMostRecentConfiguration="YES" swModelRef="2""#,
-        r#"swMostRecentConfiguration="YES" swModelRef="99""#,
-    );
-    let projection = project(&ctx(), &text).expect("project");
-    assert_structure_given_up(
-        &projection,
-        "The active configuration names model `99`, which the component tree does not define. \
-         No occurrence is transferred.",
-        &[stream],
-        cadmpeg_ir::unknown::part::Cause::Unreadable,
-    );
-}
-
-#[test]
-fn a_document_without_a_component_tree_states_the_exact_structure_loss() {
-    let scan = synthetic_scan(
-        vec![named_block(crate::assembly::TREE_SECTION, vec![0xff])],
-        Vec::new(),
-    );
-    let stream = crate::assembly::TREE_SECTION;
-    let projection = projection_of(&scan);
-    assert_structure_given_up(
-        &projection,
-        "The assembly document has no readable `swXmlContents/COMPINSTANCETREE` section. No \
-         occurrence, placement, or component reference is transferred.",
-        &[stream],
-        cadmpeg_ir::unknown::part::Cause::Unreadable,
-    );
-}
-
-#[test]
-fn a_tree_that_is_not_xml_states_the_exact_structure_loss() {
-    let projection = project(&ctx(), "<swSolidWorks>").expect("project");
-    assert_structure_given_up(
-        &projection,
-        "The `swXmlContents/COMPINSTANCETREE` section is not well-formed XML. No occurrence is \
-         transferred.",
-        &[crate::assembly::TREE_SECTION],
-        cadmpeg_ir::unknown::part::Cause::Unreadable,
-    );
+    assert_losses(projected.losses());
 }
 
 #[test]

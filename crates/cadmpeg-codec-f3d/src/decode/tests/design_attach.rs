@@ -9,18 +9,12 @@ use cadmpeg_ir::CadIr;
 
 use crate::design::test_support::component_naming_space;
 use crate::loss::F3dLossCode;
-use crate::records::configuration::{
+use crate::test_support::configuration_table::{bool_cell, object_target, table_document};
+use cadmpeg_f3d_native::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::test_support::configuration_table::{bool_cell, object_target, table_document};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// Components named at records 10 and 30 hold Extrude scope 40, which
-/// stores history state 8 after state 7 and no suppression: feature
-/// projection infers its feature active. The body history binds the feature
-/// a body that no product definition holds, and active row `a` suppresses
-/// it. The owner pass drops that output link. The feature produces a body,
-/// so it keeps its state and the row contradicts it.
 #[test]
 fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressing_row() {
     let mut table = DesignConfiguration::try_new(
@@ -45,11 +39,12 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             row_id: "a".into(),
         })
         .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#40",
         DesignFeatureKind::Extrude,
         40,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(8);
@@ -58,7 +53,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
         })
         .unwrap();
     scope.output_bodies = vec![BodyId::mint("test:model:body#unowned").unwrap()];
-    let mut native = crate::native::F3dNative {
+    let mut native = cadmpeg_f3d_native::native::F3dNative {
         design_component_naming_spaces: vec![
             component_naming_space(10, "11111111-1111-1111-1111-111111111111"),
             component_naming_space(30, "22222222-2222-2222-2222-222222222222"),
@@ -68,7 +63,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
         ),
         design_parameter_scopes: vec![scope.clone()],
         design_configurations: vec![table],
-        ..crate::native::F3dNative::default()
+        ..cadmpeg_f3d_native::native::F3dNative::default()
     };
     let mut ir = CadIr::empty();
     for space in &native.design_component_naming_spaces {
@@ -120,15 +115,15 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
 #[test]
 fn non_history_intent_keeps_embedded_canvas_and_decal_assets() {
     use crate::design::decode::{canvas, decal};
-    use crate::records::decal::DesignDecalScopeLayout;
     use crate::test_support::{body_map_fixture, reverse_normal, streams_fixture, zip_fixture};
+    use cadmpeg_f3d_native::records::decal::DesignDecalScopeLayout;
 
     let (mut mark, offset) = decal::tests::fixture(DesignDecalScopeLayout::Compact, 0x60);
-    // The synthetic Decal scope starts at byte zero.
     mark.rotate_left(offset);
     crate::test_support::indexed_header(&mut mark, *b"303", 24);
     let (plane, canvas) = canvas::tests::fixture();
-    let stream = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let stream =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     for (bulk, mut scope, name) in [
         (mark, decal::tests::scope(), "mark.png"),
         (plane, canvas, "a.png"),

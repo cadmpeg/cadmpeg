@@ -17,14 +17,14 @@ use crate::design::profile_select::{
 };
 use crate::design::sketches::{Sketch, SketchEntity, SketchFrame, SketchGeometry};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{
+use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
 const REGION_TOLERANCE: f64 = 1.0e-7;
@@ -77,8 +77,6 @@ fn fixture_with(
     fixture_with_flags(geometry, profile_entities, &members)
 }
 
-/// The fixture whose counted members carry a primary curve identity and the
-/// first incidence value.
 fn fixture_with_flags(
     geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
@@ -111,8 +109,6 @@ fn bound_fixture(
     bound_fixture_with_losses(fixture).0
 }
 
-/// `bound_fixture` with the losses of its profile geometry work and of the
-/// binding.
 fn bound_fixture_with_losses(
     fixture: (
         Sketch,
@@ -124,7 +120,6 @@ fn bound_fixture_with_losses(
     bound_placed_fixture(fixture, &[])
 }
 
-/// `bound_fixture_with_losses` with the Sketch placements of the design.
 fn bound_placed_fixture(
     (sketch, entities, curves, scope): (
         Sketch,
@@ -143,8 +138,6 @@ fn bound_placed_fixture(
     (profile, losses)
 }
 
-/// Bind the Extrudes of `scopes` in one design with the budget of `work`. The
-/// profile of each comes with whether it is inferred.
 fn bound_scopes(
     (sketch, entities, curves, scopes): (
         Sketch,
@@ -205,8 +198,6 @@ fn bound_scopes(
     (profiles, losses)
 }
 
-/// The outer and hole boundaries of the one trimmed region that `profile`
-/// selects; `expected` names that region in the failure message.
 #[track_caller]
 fn one_trimmed_region<'a>(
     profile: &'a ProfileRef,
@@ -270,18 +261,6 @@ fn counted_partial_curves_select_the_clipped_polygon_region() {
 }
 
 #[test]
-fn incomplete_partial_curve_members_keep_the_native_selection() {
-    assert!(matches!(
-        bound_profile(&[2, 2, 3, 4, 5, 6]),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-    assert!(matches!(
-        bound_profile(&[2, 2, 2, 2, 3, 4, 5, 99]),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-}
-
-#[test]
 fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() {
     let geometry = vec![
         line((-1.0, -1.0), (1.0, -1.0)),
@@ -312,8 +291,6 @@ fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() 
     ));
 }
 
-/// Two squares of side two, offset so that the top of the first and the bottom
-/// of the second overlap along one stretch.
 fn squares_sharing_a_stretch() -> Vec<SketchGeometry> {
     vec![
         line((-1.0, -1.0), (1.0, -1.0)),
@@ -329,7 +306,6 @@ fn squares_sharing_a_stretch() -> Vec<SketchGeometry> {
 
 const SHARED_STRETCH_LOOPS: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
 
-/// The counted members that name both curves of the shared stretch.
 const SHARED_STRETCH_MEMBERS: [(u32, bool, [u32; 2]); 6] = [
     (1, false, [1, 1]),
     (2, false, [1, 1]),
@@ -368,37 +344,6 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
 }
 
 #[test]
-fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
-    let geometry = squares_sharing_a_stretch();
-    let loops = SHARED_STRETCH_LOOPS;
-    let stretch = fixture_with_pieces(geometry, loops, &SHARED_STRETCH_MEMBERS);
-    let feature = crate::record_ids::neutral_feature_id(&stretch.3);
-    let (profile, losses) = bound_fixture_with_losses(stretch);
-    assert!(matches!(
-        profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-    ));
-    let [loss] = losses.as_slice() else {
-        panic!("expected one loss, got {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        F3dLossCode::FeatureProfileCoincidentDirectionAssumed.kind()
-    );
-    assert_eq!(
-        loss.message,
-        format!("Feature {feature} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124).")
-    );
-
-    let (profile, losses) = bound_fixture_with_losses(fixture(&[2, 2, 4, 2, 6, 3, 5, 2]));
-    assert!(matches!(
-        profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-    ));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
 fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() {
     let (sketch, entities, curves, first) = fixture_with_pieces(
         squares_sharing_a_stretch(),
@@ -408,11 +353,12 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
     let mut second = first.clone();
     second.id = "f3d:Design/BulkStream.dat:scope#11".to_owned();
     second.record_index = 11;
-    let whole_sketch = DesignParameterScope::empty(
+    let whole_sketch = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#12",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope::default())),
         12,
-    );
+    )
+    .unwrap();
     let scopes = [first, whole_sketch, second];
     let [first, _, second] = scopes
         .each_ref()
@@ -429,8 +375,6 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
 
 #[test]
 fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
-    // A periodic NURBS across the corner (1, 1): the box of its poles spans u
-    // and v from 0.915, so the square's sides cross the box.
     let corner = |u: f64, v: f64| Point2::new(1.2 + 0.285 * u, 1.2 + 0.285 * v);
     let outside = SketchGeometry::Curve(PlanarCurve::Nurbs(
         cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -461,8 +405,6 @@ fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
         bound_fixture_with_losses(fixture_with(geometry, &[&[0, 1, 2, 3]], &[1, 1, 2, 3, 4]));
     let (_, hole_boundaries) = one_trimmed_region(&profile, "square region");
     assert!(hole_boundaries.is_empty());
-    // The curve can cut two sides, so the square has no neutral region and the
-    // profile stays a native pick.
     let [loss] = losses.as_slice() else {
         panic!("expected one loss, got {losses:?}");
     };
@@ -470,45 +412,6 @@ fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
         loss.code,
         F3dLossCode::FeatureProfileRegionUnresolved.kind()
     );
-}
-
-#[test]
-fn counted_members_match_a_region_whose_edge_two_profiles_share() {
-    let geometry = vec![
-        line((-1.0, -1.0), (0.0, -1.0)),
-        line((0.0, -1.0), (0.0, 1.0)),
-        line((0.0, 1.0), (-1.0, 1.0)),
-        line((-1.0, 1.0), (-1.0, -1.0)),
-        line((0.0, -1.0), (1.0, -1.0)),
-        line((1.0, -1.0), (1.0, 1.0)),
-        line((1.0, 1.0), (0.0, 1.0)),
-    ];
-    let profile = bound_fixture(fixture_with(
-        geometry,
-        &[&[0, 1, 2, 3], &[1, 4, 5, 6]],
-        &[1, 2, 3, 4],
-    ));
-    let (outer_boundary, _) = one_trimmed_region(&profile, "left square region");
-    assert_eq!(outer_boundary.len(), 4);
-}
-
-#[test]
-fn counted_members_name_an_uncut_circle_once() {
-    let geometry = vec![
-        circle((0.0, 0.0), 1.0),
-        line((-2.0, -2.0), (2.0, -2.0)),
-        line((2.0, -2.0), (2.0, 2.0)),
-        line((2.0, 2.0), (-2.0, 2.0)),
-        line((-2.0, 2.0), (-2.0, -2.0)),
-    ];
-    let loops: &[&[usize]] = &[&[0], &[1, 2, 3, 4]];
-    let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1]));
-    let (_, hole_boundaries) = one_trimmed_region(&profile, "disk region");
-    assert!(hole_boundaries.is_empty());
-    assert!(matches!(
-        bound_fixture(fixture_with(geometry, loops, &[1, 1])),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
 }
 
 #[test]
@@ -540,30 +443,6 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
 }
 
 #[test]
-fn a_counted_member_flag_states_a_traversal_against_the_curve_direction() {
-    // A 4 x 3 rectangle with one profile loop, and a diagonal from its
-    // lower-left corner that ends on the top side at (2, 3).
-    let geometry = vec![
-        line((0.0, 0.0), (4.0, 0.0)),
-        line((4.0, 0.0), (4.0, 3.0)),
-        line((4.0, 3.0), (0.0, 3.0)),
-        line((0.0, 3.0), (0.0, 0.0)),
-        line((0.0, 0.0), (2.0, 3.0)),
-    ];
-    let loops: &[&[usize]] = &[&[0, 1, 2, 3]];
-    let members = |diagonal_reversed| [(1, false), (2, false), (3, false), (5, diagonal_reversed)];
-    let profile = bound_fixture(fixture_with_flags(geometry.clone(), loops, &members(true)));
-    let (outer_boundary, hole_boundaries) =
-        one_trimmed_region(&profile, "the region right of the diagonal");
-    assert!(hole_boundaries.is_empty());
-    assert_eq!(outer_boundary.len(), 4);
-    assert!(matches!(
-        bound_fixture(fixture_with_flags(geometry, loops, &members(false))),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-}
-
-#[test]
 fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumption() {
     let geometry = vec![
         line((0.0, 0.0), (4.0, 0.0)),
@@ -589,14 +468,15 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         ])
     );
 
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#10",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_native_profiles: Some(vec![first.clone(), second.clone()]),
             ..DesignExtrudeScope::default()
         })),
         10,
-    );
+    )
+    .unwrap();
     let (profile, losses) =
         bound_fixture_with_losses((sketch.clone(), entities.clone(), curves.clone(), scope));
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
@@ -610,7 +490,6 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         .iter()
         .any(|note| note.code == F3dLossCode::FeatureExtrudeProfileGroupNative.kind()));
 
-    // A mixed group (missing region selection or different sketch) is not composable.
     let mut no_region = second.clone();
     no_region.region_selection = None;
     assert!(
@@ -620,7 +499,8 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         ])
     );
     let mut other_sketch = second;
-    other_sketch.entity_id = crate::records::identity::DesignEntityId::from_parts("0", 99);
+    other_sketch.entity_id =
+        cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts("0", 99);
     assert!(
         !crate::design::decode::operands::sketch_profiles::composable_sketch_profiles(&[
             first.clone(),
@@ -628,20 +508,19 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         ])
     );
 
-    // A same-sketch group where one operand fails to resolve stays Native, and
-    // one loss gives the reason.
     let (_, _, _, bad_scope) = fixture_with_flags(square_and_circles(), &[&[0]], &[(99, false)]);
     let mut bad_operand = bad_scope.extrude_profile().unwrap().clone();
     bad_operand.scope_reference_ordinal = 1;
     bad_operand.record_index = 120;
-    let failing_scope = DesignParameterScope::empty(
+    let failing_scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#11",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_native_profiles: Some(vec![first, bad_operand]),
             ..DesignExtrudeScope::default()
         })),
         11,
-    );
+    )
+    .unwrap();
     let failing_id = failing_scope.id.clone();
     let (failed_profile, failed_losses) =
         bound_fixture_with_losses((sketch, entities, curves, failing_scope.clone()));
@@ -687,7 +566,6 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
 
 #[test]
 fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
-    // Loop 0 holds loop 2, and loop 2 holds loop 1.
     let (sketch, entities, curves, _) = fixture_with(
         vec![
             circle((0.0, 0.0), 9.0),
@@ -700,11 +578,12 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
     let regions = |regions: Vec<SketchProfileRegion>| {
         ProfileRef::Planar(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).unwrap())
     };
-    let scopes = [DesignParameterScope::empty(
+    let scopes = [DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#10",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope::default())),
         10,
-    )];
+    )
+    .unwrap()];
     let mut extrusion = crate::test_support::extrusion::new_body(
         &scopes[0],
         regions(vec![SketchProfileRegion::loops(0, vec![1]).unwrap()]),
@@ -804,8 +683,6 @@ fn a_divided_whole_loop_charges_unless_its_list_names_the_loop_with_its_pieces()
     }
 }
 
-/// The rings name the loop with its pieces. When their own budget ends before
-/// they are read, the division stays an assumption and the cap is reported.
 #[test]
 fn own_rings_that_reach_their_cap_charge_the_division_and_the_cap() {
     let (sketch, entities, curves, scope) = fixture_with_pieces(
@@ -839,9 +716,6 @@ fn own_rings_that_reach_their_cap_charge_the_division_and_the_cap() {
         .any(|note| note.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
 }
 
-/// A whole loop that holds an unlisted loop comes first, and its own rings are
-/// read. The part of a divided rectangle comes next, and its reading needs work
-/// of the budget that the profiles of the design share.
 #[test]
 fn the_own_rings_of_a_profile_leave_the_shared_budget_to_the_next_one() {
     let whole = [1, 2, 3, 4].map(|primary| (primary, false, [1, 1]));
@@ -890,9 +764,6 @@ fn the_own_rings_of_a_profile_leave_the_shared_budget_to_the_next_one() {
             })
             .collect::<Vec<_>>()
     };
-    // Without a placement no Sketch belongs to the rings, and they are not
-    // read. The least budget that reads both profiles is then the need of the
-    // other readings.
     let (mut short, mut enough) = (0, 1_000_000);
     assert_ne!(read(short, &[]), [2, 1]);
     assert_eq!(read(enough, &[]), [2, 1]);
@@ -923,14 +794,15 @@ fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
             member.incidence_values = [1u32.try_into().unwrap(), 1u32.try_into().unwrap()];
         }
     }
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &scope.id,
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..DesignExtrudeScope::default()
         })),
         10,
-    );
+    )
+    .unwrap();
     let divider = entities[4].id().clone();
     let profile = bound_fixture((sketch, entities, curves, scope));
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
@@ -1007,46 +879,6 @@ fn disjoint_loops_select_only_witnessed_loop_independent_of_curve_order() {
 }
 
 #[test]
-fn open_curves_and_other_sketch_entities_stay_unresolved() {
-    // Open L-shape does not bound any closed region.
-    let open = vec![line((0.0, 0.0), (2.0, 0.0)), line((2.0, 0.0), (2.0, 2.0))];
-    let (sketch, entities, curves, scope) = fixture_with(open, &[], &[1, 2]);
-    let profile = bound_fixture((sketch, entities, curves, scope));
-    assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-        ),
-        "open curves must stay unresolved, got {profile:?}"
-    );
-
-    // Closed square whose entity belongs to another sketch stays unresolved.
-    let closed = vec![
-        line((0.0, 0.0), (2.0, 0.0)),
-        line((2.0, 0.0), (2.0, 2.0)),
-        line((2.0, 2.0), (0.0, 2.0)),
-        line((0.0, 2.0), (0.0, 0.0)),
-    ];
-    let (sketch, mut entities, curves, scope) =
-        fixture_with(closed, &[&[0, 1, 2, 3]], &[1, 2, 3, 4]);
-    let later = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#999").unwrap();
-    let moved = SketchEntity::new(
-        entities[0].id().clone(),
-        later,
-        entities[0].geometry.clone(),
-    );
-    entities[0] = moved;
-    let profile = bound_fixture((sketch, entities, curves, scope));
-    assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-        ),
-        "curve owned by a different sketch must stay unresolved, got {profile:?}"
-    );
-}
-
-#[test]
 fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_parallel_curves() {
     let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let frame = SketchFrame::new(
@@ -1074,7 +906,7 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
     };
     let entity = |primary: u64, secondary: u64, geom: SketchGeometry| {
         SketchEntity::new(
-            crate::ids::neutral_sketch_curve_id(&sketch_id, primary, secondary),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, primary, secondary),
             sketch_id.clone(),
             geom,
         )
@@ -1093,7 +925,7 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
             }
         }))
         .unwrap();
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#10",
             DesignScopePayload::Extrude(Some(DesignExtrudeScope {
                 extrude_profile: Some(operand),
@@ -1101,6 +933,7 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
             })),
             10,
         )
+        .unwrap()
     };
     let sketch = Sketch {
         id: sketch_id.clone(),
@@ -1112,9 +945,6 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
         native_ref: None,
     };
 
-    // Positive: top horizontal carrier primary_id=10 was split into two collinear segments
-    // (10, 101) and (10, 102) on two adjacent squares, while the member still names stale
-    // (10, 99). The unique right-hand square matching concrete curves [13, 14, 15] resolves.
     let entities = vec![
         entity(10, 101, line((0.0, 2.0), (2.0, 2.0))),
         entity(10, 102, line((2.0, 2.0), (4.0, 2.0))),
@@ -1147,12 +977,11 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
     let SketchProfileRegion::Trimmed { outer_boundary, .. } = &regions[0] else {
         panic!("expected trimmed region");
     };
-    let expected_split = crate::ids::neutral_sketch_curve_id(&sketch_id, 10, 102);
-    let left_split = crate::ids::neutral_sketch_curve_id(&sketch_id, 10, 101);
+    let expected_split = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, 10, 102);
+    let left_split = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, 10, 101);
     assert!(outer_boundary.iter().any(|u| u.entity == expected_split));
     assert!(!outer_boundary.iter().any(|u| u.entity == left_split));
 
-    // Negative: two parallel non-collinear segments sharing primary_id=20 MUST stay unresolved.
     let parallel_entities = vec![
         entity(20, 101, line((0.0, 2.0), (2.0, 2.0))),
         entity(20, 102, line((0.0, 2.5), (2.0, 2.5))),

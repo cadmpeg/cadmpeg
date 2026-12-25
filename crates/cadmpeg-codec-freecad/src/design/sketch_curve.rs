@@ -14,8 +14,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-/// The geometry of one sketch element, or the class name where the element
-/// stores none the decoder reads.
 #[derive(Debug, Clone)]
 pub(super) enum SketchCurve {
     Point {
@@ -45,7 +43,6 @@ pub(super) enum SketchCurve {
         major_radius: Length,
         minor_radius: Length,
         bounds: Option<[Angle; 2]>,
-        /// The element stores the smaller radius as its major radius.
         turned: bool,
     },
     Hyperbola {
@@ -64,21 +61,17 @@ pub(super) enum SketchCurve {
     Nurbs {
         curve: PcurveNurbs,
     },
-    /// The element's class, where it stores no curve the decoder reads.
     Native {
         native_kind: NonBlankString,
     },
 }
 
 impl SketchCurve {
-    /// The planar curve, where the stored numbers admit one.
     pub(super) fn planar(&self) -> Option<PlanarCurve> {
         stated_curve(self)
     }
 }
 
-/// The planar curve of `curve`, where it is a point, a line, a circle, an
-/// arc, a conic, or a NURBS curve whose directions have a length.
 pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
     let point = |position: Point2| FinitePoint2::new(position);
     let positive = |length: Length| PositiveLength::new(length.get());
@@ -167,7 +160,6 @@ pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
     })
 }
 
-/// The kind of an element, named `fcstd:<class>`.
 pub(super) fn stated_kind(curve: &SketchCurve) -> NonBlankString {
     let name = match curve {
         SketchCurve::Native { native_kind } => native_kind.as_str(),
@@ -184,19 +176,16 @@ pub(super) fn stated_kind(curve: &SketchCurve) -> NonBlankString {
     codec_kind(name)
 }
 
-/// A class name prefixed `fcstd:`, left unchanged when it already is.
 pub(super) fn codec_kind(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("fcstd").qualify(name)
 }
 
-/// One geometry element as read.
 #[derive(Debug)]
 pub(crate) struct ReadEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: ReadGeometry,
     pub(super) construction: bool,
     pub(super) native_ref: Option<String>,
-    /// The planar curve, where the stored numbers admit one.
     pub(super) planar: Option<PlanarCurve>,
 }
 
@@ -216,7 +205,6 @@ impl ReadEntity {
         }
     }
 
-    /// The element's class, named `fcstd:<class>`.
     pub(super) fn kind(&self) -> NonBlankString {
         match &self.geometry {
             ReadGeometry::Curve(curve) => stated_kind(curve),
@@ -225,7 +213,6 @@ impl ReadEntity {
     }
 }
 
-/// A parsed curve, or an external reference the geometry list does not store.
 #[derive(Debug)]
 pub(crate) enum ReadGeometry {
     Curve(SketchCurve),
@@ -248,20 +235,10 @@ impl ReadGeometry {
         matches!(self, Self::Curve(SketchCurve::Circle { .. }))
     }
 
-    /// Whether it is an ellipse that the element stores with the smaller
-    /// radius first.
     pub(super) fn is_turned_ellipse(&self) -> bool {
         matches!(self, Self::Curve(SketchCurve::Ellipse { turned: true, .. }))
     }
 
-    /// The index in the neutral knot vector of the knot `stored`, where the
-    /// element is a spline.
-    ///
-    /// An internal alignment counts the distinct knots that the element
-    /// stores. The neutral vector repeats each knot by its multiplicity, and
-    /// extends a periodic curve past both ends of its domain. The index is
-    /// that of the first entry with the value of the knot. `None` where the
-    /// spline stores no such knot.
     pub(super) fn knot_index(&self, stored: u32) -> Option<u32> {
         let Self::Curve(SketchCurve::Nurbs { curve }) = self else {
             return Some(stored);
@@ -289,12 +266,6 @@ impl ReadGeometry {
         u32::try_from(index).ok()
     }
 
-    /// The index `stored` of a pole, where the element is no spline or a
-    /// spline that stores such a pole.
-    ///
-    /// The neutral curve repeats the first poles of a periodic spline at its
-    /// end, as many as it has knots before the start of its domain. Those are
-    /// no stored poles.
     pub(super) fn pole_index(&self, stored: u32) -> Option<u32> {
         let Self::Curve(SketchCurve::Nurbs { curve }) = self else {
             return Some(stored);
@@ -310,7 +281,6 @@ impl ReadGeometry {
         (usize::try_from(stored).ok()? < poles).then_some(stored)
     }
 
-    /// A center locus the neutral symmetry constraint accepts.
     pub(super) fn admits_center(&self) -> bool {
         matches!(
             self,

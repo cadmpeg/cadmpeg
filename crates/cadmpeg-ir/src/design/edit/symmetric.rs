@@ -38,11 +38,7 @@ use cadmpeg_core::decode::ResourceLimits;
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<K> = HashSet<K, FastBuildHasher>;
 
-/// Minimum linear cap-plane match tolerance (mm) used even when document
-/// tolerances are narrower.
 const MIN_CAP_LINEAR_TOLERANCE_MM: f64 = 1.0e-6;
-/// Minimum sine-of-angle tolerance used to classify cap planes as parallel to
-/// the extrusion axis under finite affine transforms.
 const MIN_CAP_ANGULAR_SIN_TOLERANCE: f64 = 1.0e-9;
 
 fn cap_match_tolerances(ir: &CadIr) -> (f64, f64) {
@@ -131,8 +127,6 @@ impl CadIr {
         resolve_batch(self, requests, limits)
     }
 
-    /// Reads a dimension of a feature in `feature_scope`. A parameter of another
-    /// scope takes its active value when the configuration does not state one.
     fn eval_dimension_in<T: Clone + DeserializeOwned>(
         &self,
         dim: &Dimension<T>,
@@ -331,8 +325,6 @@ fn same_plane(
         .is_some_and(|distance| distance.abs() <= linear_tol)
 }
 
-/// The signed distance from `plane` to `other` along the normal of `plane`,
-/// or `None` where the planes are not parallel.
 fn signed_plane_offset(
     plane: (FinitePoint3, UnitVector3),
     other: (FinitePoint3, UnitVector3),
@@ -364,15 +356,11 @@ fn leaf_plane(mut sg: &SolvedSurfaceGeometry) -> Option<(&PlaneSurface, Option<T
     }
 }
 
-/// The place of a scope in the design and of a current state in the scope.
 type CurrentPlace = (usize, usize);
 
-/// Where a stored state comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum StateSource {
-    /// A current state, or the empty state.
     Root(Option<CurrentPlace>),
-    /// The evaluation at this place in the design.
     Eval(usize),
 }
 
@@ -705,8 +693,6 @@ enum ChainDirection {
     Backward,
 }
 
-/// A symmetric extrusion that states no measure, with the states on its two
-/// sides.
 struct SymmetricQuery<'a> {
     scope: &'a DesignScope,
     configuration: Option<&'a ConfigurationId>,
@@ -716,11 +702,9 @@ struct SymmetricQuery<'a> {
     after: StateSource,
 }
 
-/// A query whose two states are on one base chain.
 struct ChainedQuery<'a> {
     req_idx: usize,
     query: SymmetricQuery<'a>,
-    /// The state that the chain starts from.
     root: Option<CurrentPlace>,
     direction: ChainDirection,
     origin_axis: Option<(FinitePoint3, UnitVector3)>,
@@ -732,16 +716,11 @@ enum StateSourceLookup {
     Invalid,
 }
 
-/// The stored states of a design by position, and the places of its features.
 struct StateSources<'a> {
     ir: &'a CadIr,
     limits: &'a ResourceLimits,
-    /// The timeline of each scope.
     timelines: Vec<ScopeTimeline<'a>>,
-    /// The scope and the place in its timeline of each feature. `None` for a
-    /// feature with more than one place.
     places: FastMap<&'a str, Option<(usize, usize)>>,
-    /// The evaluation of each state. `None` for a state with more than one.
     evaluations: FastMap<(&'a str, Option<&'a str>, &'a Position), Option<usize>>,
     chains: StateChains<'a, CurrentPlace>,
 }
@@ -805,9 +784,6 @@ impl<'a> StateSources<'a> {
         }
     }
 
-    /// The query of an extrusion of `amount` to each side or in total. `None`
-    /// where the design states no order around the feature, does not build
-    /// it, or stores no single up-to-date state on one of its sides.
     fn query(
         &mut self,
         feature: &FeatureId,
@@ -816,7 +792,6 @@ impl<'a> StateSources<'a> {
         amount: &Dimension<crate::scalar::Length>,
         start_policy: SymmetricStartPolicy,
     ) -> Option<SymmetricQuery<'a>> {
-        // Stateless / suppressed features do not have meaningful geometric cap proofs.
         if self.ir.is_stateless(feature, configuration).ok()? {
             return None;
         }
@@ -855,8 +830,6 @@ impl<'a> StateSources<'a> {
         })
     }
 
-    /// The stored state at `position`: its one evaluation, or the current
-    /// state of the active configuration.
     fn at(
         &mut self,
         scope_idx: usize,
@@ -896,8 +869,6 @@ impl<'a> StateSources<'a> {
         }
     }
 
-    /// The state that enters a feature whose containers are all ordered: the
-    /// last stored state before it, over members that change no state.
     fn entering(
         &mut self,
         scope_idx: usize,
@@ -946,7 +917,6 @@ impl<'a> StateSources<'a> {
         }
     }
 
-    /// The state that the base chain of `source` starts from.
     fn root(&mut self, source: StateSource) -> Option<CurrentPlace> {
         match source {
             StateSource::Root(root) => root,
@@ -954,7 +924,6 @@ impl<'a> StateSources<'a> {
         }
     }
 
-    /// Whether `state` is on the base chain of `later`.
     fn is_ancestor(&mut self, state: StateSource, later: StateSource) -> bool {
         match (state, later) {
             (StateSource::Root(root), _) => self.root(later) == root,
@@ -977,7 +946,6 @@ impl<'a> StateSources<'a> {
         }
     }
 
-    /// The records of the state of `source`.
     fn records(&self, source: StateSource) -> Option<Cow<'a, Topology>> {
         let ir = self.ir;
         match source {
@@ -997,7 +965,6 @@ impl<'a> StateSources<'a> {
         }
     }
 
-    /// The measure that the records of the two states of `query` give.
     fn measure(&self, query: &SymmetricQuery<'a>) -> Option<SymmetricMeasure> {
         let after_topo = self.records(query.after)?;
         let before_topo = self.records(query.before)?;
@@ -1292,19 +1259,14 @@ fn resolve_batch<'a>(
     results
 }
 
-/// The span of a symmetric extrusion.
 enum SymmetricSpan<'a> {
-    /// It states its measure.
     Stated(SymmetricMeasure),
-    /// It states an amount without a measure and without a limit.
     Unmeasured {
         extrude: &'a Extrude,
         amount: &'a Dimension<crate::scalar::Length>,
     },
 }
 
-/// The span of `feature` in `configuration`, where it is a symmetric
-/// extrusion.
 fn symmetric_span<'a>(
     ir: &'a CadIr,
     feature: &FeatureId,
@@ -1328,7 +1290,6 @@ fn symmetric_span<'a>(
     }
 }
 
-/// Measures on their records the queries whose chain starts from `root`.
 fn measure_under_root(
     states: &StateSources<'_>,
     queries: &[ChainedQuery<'_>],
@@ -1496,7 +1457,6 @@ fn evaluate_before_on_backward_incremental<'a>(
         return None;
     }
 
-    // Temporarily roll back to `after_topo` to evaluate `new_caps`, then restore `before_topo`.
     for idx in (0..undo_slice.len()).rev() {
         let undo = std::mem::take(&mut undo_slice[idx]);
         state.rollback(undo);

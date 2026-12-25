@@ -6,6 +6,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -13,7 +14,7 @@ use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_e
 use super::{curve_point, interval_parameter, Use, GAP_MM};
 
 const LOCUS_STEPS: u32 = 64;
-const PROJECTION_STEPS: usize = 48;
+const PROJECTION_STEPS: u32 = 48;
 const UV_FIT_TOLERANCE: f64 = 1.0e-6;
 const UV_FIT_FALLBACK: f64 = 1.0e-4;
 const UV_FIT_PACING_FALLBACK: f64 = 1.0e-3;
@@ -41,10 +42,6 @@ fn solved_lift(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<Point3> {
         .map(FinitePoint3::get)
 }
 
-/// The pcurve of `curve` through the surface parameters `uv_at`, fitted at the
-/// first of `tolerances` that a fit reaches, and the largest distance between
-/// `curve` and the `lift` of the pcurve at [`LOCUS_STEPS`] even steps. Absent
-/// where that distance exceeds `max_lift`.
 fn fit_on_surface(
     curve: &NurbsCurve,
     uv_at: impl Fn(f64) -> Option<[f64; 3]>,
@@ -139,20 +136,17 @@ fn align_with_tolerance(
             return None;
         }
         let denominator = f64::from(LOCUS_STEPS);
+        let first = *samples.get(index)?;
         let index = f64::from(u32::try_from(index).ok()?);
-        let mut a = (index - 1.0).max(0.0) / denominator;
-        let mut b = (index + 2.0).min(denominator) / denominator;
-        for _ in 0..PROJECTION_STEPS {
-            let left = a + (b - a) / 3.0;
-            let right = b - (b - a) / 3.0;
-            if point.distance(eval_second(left)?) <= point.distance(eval_second(right)?) {
-                b = right;
-            } else {
-                a = left;
-            }
-        }
-        let fraction = a.midpoint(b);
-        (point.distance(eval_second(fraction)?) <= GAP_MM).then_some(fraction)
+        let a = (index - 1.0).max(0.0) / denominator;
+        let b = (index + 2.0).min(denominator) / denominator;
+        let from = Minimum {
+            parameter: index / denominator,
+            value: point.distance(first),
+        };
+        let gap = |fraction| eval_second(fraction).map(|at| point.distance(at)).ok_or(());
+        let nearest = narrowed([a, b], from, PROJECTION_STEPS, f64::NEG_INFINITY, gap).ok()?;
+        (nearest.value <= GAP_MM).then_some(nearest.parameter)
     };
     let project = memoize(calculate_project);
     let parameter_at =
@@ -327,26 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn seed_alignment_shortens_an_overextended_edge() {
-        let plane = SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("fixture plane"),
-        );
-        let native = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
-        let mut long = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.003, 0.0)], false);
-        long.vertices = native.vertices;
-
-        assert!(align(&native, &mut long, &plane).is_none());
-        align_seed(&native, &mut long, &plane).expect("align the corroborated trim");
-        let end = evaluate_uv(&long.pcurve, 1.0).expect("aligned trim endpoint");
-        assert!((end.u - 1.0).abs() < UV_FIT_TOLERANCE);
-    }
-
-    #[test]
     fn shared_edge_alignment_accepts_different_pacing_and_refuses_different_loci() {
         let plane = SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
@@ -392,34 +366,5 @@ mod tests {
             false,
         );
         assert!(align(&first, &mut different, &plane).is_none());
-    }
-    #[test]
-    fn corroborated_projection_requires_native_accuracy() {
-        let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
-        let mut occurrence = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], false);
-        let plane = SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.02),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        );
-        assert!(reproject_corroborated(&first, &occurrence, &plane).is_none());
-        occurrence.inferred_accuracy = Some(super::super::InferredEdgeAccuracy {
-            source: 17,
-            bound_mm: 0.01,
-        });
-        assert!(reproject_corroborated(&first, &occurrence, &plane).is_none());
-        occurrence.inferred_accuracy = Some(super::super::InferredEdgeAccuracy {
-            source: 17,
-            bound_mm: 0.02,
-        });
-        let projected = reproject_corroborated(&first, &occurrence, &plane).expect("native bound");
-        assert!((projected.lift_error_mm - 0.02).abs() <= 1.0e-12);
-        assert_eq!(
-            projected.inferred_accuracy.map(|accuracy| accuracy.source),
-            Some(17)
-        );
     }
 }

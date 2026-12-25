@@ -44,6 +44,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
@@ -61,15 +62,10 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The class of the object that lists the relations.
-/// Operand slots of one relation group: the offset of its first occurrence
-/// reference, the offset of its first pick identifier, and the slot count.
 type OperandGroup = (usize, Option<usize>, usize);
 
 const COLLECTION_CLASS: &str = "Constraints Collection Object";
-/// The class of a pick object.
 const PICK_CLASS: &str = "CLSID_JMembassy";
-/// The class of an assembly reference-plane pick.
 const REF_PLANE_CLASS: &str = "CLSID_JAsmRefPlane";
 const GROUND_CLASS: &str = "CLSID_JAsmGroundConstraint";
 const PLANAR_CLASS: &str = "CLSID_JAsmPlanarConstraint";
@@ -105,7 +101,6 @@ fn same_class(class: Option<&str>, canonical: &str) -> bool {
     class.is_some_and(|class| class == canonical || Some(class) == canonical.strip_prefix("CLSID_"))
 }
 
-/// The `u32` words of a relation object that the specification states as `1`.
 const ONE: u32 = 1;
 /// Allowed values of the trailing word of the 56-byte axial relation (§9.7).
 const AXIAL_COMPACT_TAILS: [u32; 3] = [0, 1, 3];
@@ -115,25 +110,22 @@ const TANGENT_TAIL: u32 = 4;
 const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
+/// Bit of a planar relation's flags that marks a free (floating) offset (§9.7).
+const FREE_OFFSET_FLAG: u32 = 0x4;
 /// High byte of a point relation's flags, the byte a range limit changes (§9.9).
 const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
-/// Largest deviation of a ground relation's placement from the occurrence's.
 const EPS_SAME_PLACEMENT: f64 = 1e-9;
 /// Axis-pick tag bytes that carry both a local point and unit direction (§9.7).
 const AXIS_TAGS: [u8; 2] = [3, 23];
-/// Largest deviation of a stored unit pick vector's norm from `1`.
 const EPS_UNIT_VEC: f64 = 1e-4;
-/// Largest sine of the angle between parallel placed normals or axes: that of
-/// the angle whose cosine is `1 - 1e-4`.
 const EPS_PARALLEL_SINE: f64 = 1.414_178_206_592_083e-2;
-/// Largest distance in millimetres for verified coplanarity or collinearity.
 const EPS_COINCIDENT_MM: f64 = 1e-3;
-/// Largest offset in millimetres treated as zero.
 const EPS_ZERO_OFFSET_MM: f64 = 1e-6;
 
-/// The state of an occurrence the relations name.
 pub(super) struct Placed {
     pub(super) occurrence: OccurrenceId,
+    /// The `CLSID_JSite` object identifier of the referenced document (§9.2).
+    pub(super) site: u32,
     /// The placement of §9.2, or why it does not read.
     pub(super) transform: Result<Transform, String>,
     /// Whether the state word of §9.2 says the occurrence is grounded, or
@@ -141,8 +133,6 @@ pub(super) struct Placed {
     pub(super) grounded: Option<bool>,
 }
 
-/// The occurrences of a document by the object identifier of their
-/// `CLSID_JAsmReference` object.
 pub(super) type Placements = BTreeMap<u32, Placed>;
 
 #[derive(Serialize)]
@@ -168,7 +158,6 @@ fn vec3_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
     View::finite_f64s_le_at::<3>(bytes, at)
 }
 
-/// The unit direction that a pick stores. `None` where its length is not one.
 fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
     let direction = Vector3::from(direction);
     ((direction.norm() - 1.0).abs() <= EPS_UNIT_VEC)
@@ -204,14 +193,12 @@ fn axis_pick(bytes: &[u8]) -> Option<LocalPick> {
     Some((point, stored_unit(direction)?))
 }
 
-/// The point of a pick and its unit normal or direction, in the frame of its
-/// occurrence and in millimetres.
 type LocalPick = (FinitePoint3, UnitVector3);
 
-/// Geometrically verified planar or axial relation eligible for a typed joint.
 enum TypedRelation {
     Planar {
         opposed: bool,
+        offset_mm: Option<f64>,
         occurrences: [OccurrenceId; 2],
         planes: [LocalPick; 2],
     },
@@ -221,12 +208,12 @@ enum TypedRelation {
     },
 }
 
-/// Reason a non-ground relation stays native-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum UntypedReason {
     Suppressed,
     UnreadControls,
     RefPlane,
+    FreeOffset,
     NonZeroOffset,
     UnknownState,
     VerificationFailed(&'static str),
@@ -261,6 +248,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
     match typed {
         TypedRelation::Planar {
             opposed,
+            offset_mm,
             occurrences,
             planes,
         } => {
@@ -279,9 +267,15 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             let [first, second] = connectors
                 .try_into()
                 .map_err(|_| CodecError::malformed("expected two planar connectors"))?;
+            let offset = match offset_mm {
+                Some(mm) => Some(Dimension::Literal(
+                    Length::new(*mm).ok_or_else(|| CodecError::malformed("non-finite offset"))?,
+                )),
+                None => None,
+            };
             Ok(Joint {
                 connectors: [first, second],
-                kind: JointKind::Coincident { offset: None },
+                kind: JointKind::Coincident { offset },
                 alignment: Some(if *opposed {
                     Alignment::Opposed
                 } else {
@@ -314,7 +308,6 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
     }
 }
 
-/// `pick` of `operand` in the frame of the assembly.
 fn placed_pick(
     placements: &Placements,
     operand: &OperandRecord,
@@ -337,6 +330,7 @@ fn verify_planar(
     placements: &Placements,
     operands: &[OperandRecord],
     opposed: bool,
+    offset_mm: f64,
 ) -> Result<TypedRelation, &'static str> {
     let [first, second] = operands else {
         return Err("operand count is not two");
@@ -363,11 +357,17 @@ fn verify_planar(
     let (_, distance) = parallel::planes(placed1, placed2, EPS_PARALLEL_SINE)
         .filter(|(sense, _)| *sense == stated)
         .ok_or("plane normal sense mismatch")?;
-    if distance.abs() > EPS_COINCIDENT_MM {
-        return Err("non-coplanar planes");
+    if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
+        return Err(if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
+            "non-coplanar planes"
+        } else {
+            "plane offset mismatch"
+        });
     }
+    let typed_offset = (offset_mm.abs() > EPS_ZERO_OFFSET_MM).then_some(offset_mm);
     Ok(TypedRelation::Planar {
         opposed,
+        offset_mm: typed_offset,
         occurrences: [occ1.clone(), occ2.clone()],
         planes,
     })
@@ -443,20 +443,13 @@ struct RelationRecord {
     range: Option<bool>,
 }
 
-/// A relation read from its object.
 struct Relation {
     record: RelationRecord,
-    /// The occurrence a ground relation grounds.
     grounded: Option<u32>,
-    /// The placement a ground relation states, where it is a rigid placement.
     frame: Option<Transform>,
-    /// Geometrically verified planar or axial relation for a typed joint.
     typed: Option<TypedRelation>,
-    /// Why a non-ground relation stays native-only.
     untyped_reason: Option<UntypedReason>,
-    /// Whether a ground relation states another placement than its occurrence.
     mismatch: bool,
-    /// Constant words that hold another value than the specification states.
     notes: Vec<String>,
 }
 
@@ -474,7 +467,6 @@ fn real(bytes: &[u8], at: usize) -> Result<f64, String> {
         .ok_or_else(|| format!("the real at offset {at} is not finite"))
 }
 
-/// Check a constant word. Another value is noted and the relation is kept.
 fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> Result<(), String> {
     let found = word(bytes, at)?;
     if found != want {
@@ -503,8 +495,6 @@ fn list_frame(bytes: &[u8], count: usize) -> (Option<usize>, usize, bool) {
     }
 }
 
-/// The identifiers the relation list names. An entry that does not read is
-/// skipped and noted; the entries have a fixed size.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
     let Some(object) = cluster
         .objects()
@@ -592,14 +582,12 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
     ids
 }
 
-/// The occurrence an operand word names.
 fn operand(placements: &Placements, id: u32) -> Result<&Placed, String> {
     placements
         .get(&id)
         .ok_or_else(|| format!("the object {id:#x} is not an occurrence of the document"))
 }
 
-/// The pick object an operand word names.
 fn pick(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<u32, String> {
     let object = cluster
         .object(id)
@@ -682,7 +670,6 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
     })
 }
 
-/// The two operands of a planar, axial or tangent relation.
 fn pair(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -914,10 +901,10 @@ fn placement(
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
                 untyped_reason = Some(UntypedReason::UnknownState);
-            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
-                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else if flags & FREE_OFFSET_FLAG != 0 {
+                untyped_reason = Some(UntypedReason::FreeOffset);
             } else {
-                match verify_planar(placements, &record.operands, opposed) {
+                match verify_planar(placements, &record.operands, opposed, offset_mm) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1017,7 +1004,6 @@ fn relation_suppressed(
     Ok(Some(state == 0x8000_0200))
 }
 
-/// One operand group of an angular relation at `at`.
 fn angular_group(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1122,14 +1108,11 @@ fn read_relation(
     }
 }
 
-/// State the relations of an assembly: a native record per relation, and the
-/// grounding and the placement that an occurrence takes from its ground
-/// relation.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     (cluster, types): (&Cluster<'_>, &TypeTable),
-    placements: &Placements,
+    (placements, mirrored_copies): (&Placements, &BTreeSet<u32>),
     root: &cadmpeg_ir::ids::ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -1234,6 +1217,7 @@ pub(super) fn project(
         let frame = frames.get(reference);
         match (placed.grounded, frame.is_some()) {
             (Some(true), true) | (Some(false), false) => {}
+            (Some(true), false) if mirrored_copies.contains(reference) => {}
             (Some(grounded), listed) => {
                 losses.push(SolidEdgeLossCode::AssemblyGroundDisagrees.note(format!(
                     "occurrence object {reference:#x} {} ground relation and its state word says \
@@ -1300,6 +1284,7 @@ pub(super) fn project(
                 UntypedReason::Suppressed => format!("{count} suppressed"),
                 UntypedReason::UnreadControls => format!("{count} with unread control bytes"),
                 UntypedReason::RefPlane => format!("{count} using a reference plane"),
+                UntypedReason::FreeOffset => format!("{count} with free offset"),
                 UntypedReason::NonZeroOffset => format!("{count} with non-zero offset"),
                 UntypedReason::UnknownState => format!("{count} with unknown relation state"),
                 UntypedReason::VerificationFailed(check) => {

@@ -9,29 +9,32 @@ use super::sketch_profiles::{composable_sketch_profiles, parse_sketch_profile};
 use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignProfileCurveSelection,
-};
-use crate::records::topology::extrude_selection::{DesignExtrudeOperandRole, DesignOperandRole};
-use crate::records::topology::face::DesignFaceOperand;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignProfileCurveSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeOperandRole, DesignOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The losses that give the reason of a native profile.
 const REASONS: [F3dLossCode; 7] = [
     F3dLossCode::FeatureProfileRegionUnresolved,
     F3dLossCode::FeatureExtrudeProfileSketchAbsent,
@@ -42,7 +45,6 @@ const REASONS: [F3dLossCode; 7] = [
     F3dLossCode::FeatureExtrudeSketchTextSkipped,
 ];
 
-/// The records that the members of a profile group name.
 pub(crate) struct MemberRecords<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
@@ -53,31 +55,18 @@ pub(crate) struct MemberRecords<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
 }
 
-/// The members of the profile groups of one feature, by what they select.
 #[derive(Debug, Default, PartialEq)]
 struct Members {
-    /// Members that select a face.
     faces: Vec<u32>,
-    /// Members whose face names occur on no preceding face.
     absent: Vec<u32>,
-    /// Members whose face names occur there and select no one face.
     open: Vec<u32>,
-    /// Members that select Sketch curves.
     curves: Vec<u32>,
-    /// Members that select entities of another kind.
     entities: Vec<u32>,
-    /// Members that select edges by a recipe.
     edges: Vec<u32>,
-    /// Members that select a whole body.
     bodies: Vec<u32>,
-    /// Members of a record form that no reader takes.
     unread: Vec<u32>,
 }
 
-/// Give each Extrude whose profile is a native pick a loss with its feature
-/// and the reason. A loss of `losses` that gives the reason of its profile
-/// group takes the feature. Without such a loss,
-/// `feature.profile-region-unresolved` gives the reason.
 pub(crate) fn charge_native_profiles(
     extrusions: &[Extrusion<'_>],
     records: &MemberRecords<'_>,
@@ -91,7 +80,6 @@ pub(crate) fn charge_native_profiles(
     for extrusion in extrusions {
         let native = match &extrusion.profile {
             ProfileRef::Planar(PlanarProfileRef::Native(native)) => Some(native),
-            // The design layer states no face of the current model.
             ProfileRef::Planar(PlanarProfileRef::Faces(_)) => None,
             _ => continue,
         };
@@ -99,7 +87,6 @@ pub(crate) fn charge_native_profiles(
             continue;
         };
         let owner = format!("Feature {}", extrusion.feature);
-        // The group of a surface Extrude has another role.
         let groups = records.groups_of(extrusion.scope, stream, |group| {
             group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
                 || native == Some(&group.id)
@@ -151,16 +138,12 @@ pub(crate) fn charge_native_profiles(
     losses.extend(unstated);
 }
 
-/// The records that tell a Sketch operand from a member of an unread form.
 pub(crate) struct SketchOperands<'a, 's> {
     pub(crate) scan: &'a ContainerScan<'s>,
     pub(crate) headers: &'a [DesignRecordHeader],
     pub(crate) entities: &'a [DesignEntityHeader],
 }
 
-/// One `feature.profile-region-unresolved` note for each Sweep whose section is
-/// a native pick outside a Sketch. A member that selects an entity has no note:
-/// the entity can be the section.
 pub(crate) fn unstated_sweep_profile_losses(
     scopes: &[DesignParameterScope],
     records: &MemberRecords<'_>,
@@ -215,8 +198,6 @@ pub(crate) fn unstated_sweep_profile_losses(
 }
 
 impl SketchOperands<'_, '_> {
-    /// Takes the Sketch operands of `group` out of its members `unread` and
-    /// gives their causes.
     fn take(
         &self,
         group: &DesignConstructionOperandGroup,
@@ -267,10 +248,6 @@ impl SketchOperands<'_, '_> {
     }
 }
 
-/// Give each Extrude of `features` with a profile pick that names no entity
-/// `feature.profile-region-unresolved`, unless a loss of `losses` gives the
-/// reason. The records bind the faces of such a profile, and the stored states
-/// do not hold them. The picks are resolved in all states before this.
 pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<LossNote>) {
     let mut unheld = Vec::new();
     for feature in features {
@@ -309,7 +286,6 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
     losses.extend(unheld);
 }
 
-/// The picks of `profile` that name no entity and no owner.
 fn native_picks(profile: &OrderedSelection) -> Vec<&Picked> {
     let native = |pick: &&Picked| {
         pick.target == (PickTarget::Native { within: None })
@@ -331,7 +307,6 @@ fn native_picks(profile: &OrderedSelection) -> Vec<&Picked> {
     }
 }
 
-/// Whether `message` holds the name `owner` in full.
 fn names(message: &str, owner: &str) -> bool {
     message
         .split_once(owner)
@@ -339,7 +314,6 @@ fn names(message: &str, owner: &str) -> bool {
 }
 
 impl<'a> MemberRecords<'a> {
-    /// The groups of `scope` in `stream` that `is_profile` takes.
     fn groups_of(
         &self,
         scope: &DesignParameterScope,
@@ -356,7 +330,6 @@ impl<'a> MemberRecords<'a> {
             .collect()
     }
 
-    /// The reason of `operand` where its Sketch has no placement in `stream`.
     fn unplaced_sketch(
         &self,
         stream: &str,
@@ -374,7 +347,6 @@ impl<'a> MemberRecords<'a> {
     }
 }
 
-/// The members of the profile groups `groups` of `scope`.
 fn members(
     scope: &DesignParameterScope,
     stream: &str,
@@ -439,7 +411,6 @@ fn members(
     members
 }
 
-/// Whether a name of the recipe of `operand` occurs on a preceding face.
 fn names_a_face(operand: &DesignFaceOperand) -> bool {
     operand.recipe_references.iter().any(|reference| {
         !reference.candidate_faces.is_empty() || !reference.alternate_selector_faces.is_empty()

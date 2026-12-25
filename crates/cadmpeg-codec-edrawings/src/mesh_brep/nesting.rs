@@ -18,52 +18,37 @@ use super::{
 };
 use cadmpeg_ir::math::array::cross;
 
-/// Ray directions of the parity test; a majority of the hits decides.
 const RAY_DIRECTIONS: [V3; 3] = [
     [0.371_5, 0.516_3, 0.770_1],
     [-0.618_3, 0.279_1, 0.735_7],
     [0.145_7, -0.884_3, 0.442_9],
 ];
 
-/// Edge-connected triangles.
 pub(super) struct Component {
-    /// A triangle of the component.
     pub(super) first: u32,
-    /// Every half-edge has a twin.
     pub(super) closed: bool,
-    /// Signed volume in cubic millimetres.
     pub(super) volume: f64,
-    /// Surface area in square millimetres.
     area: f64,
     bbox: [V3; 2],
-    /// Number of closed components that contain this one.
     pub(super) depth: usize,
-    /// The innermost closed component that contains this one.
     pub(super) parent: Option<usize>,
 }
 
 impl Component {
-    /// A closed component whose volume is too small to give it an orientation.
     pub(super) fn zero_volume(&self) -> bool {
         self.closed && self.volume.abs() < MIN_REVERSAL_VOLUME_MM3
     }
 
-    /// A void whose volume is below what merging its triangles into planes of
-    /// `PLANE_DISTANCE_TOLERANCE_MM` can move on both sides of its surface; the
-    /// merged faces then give the void no reliable volume sign, so reversal is
-    /// skipped while keeping the geometry.
     fn thin_void(&self) -> bool {
         self.closed
             && !self.depth.is_multiple_of(2)
             && self.volume.abs() < THIN_COMPONENT_FACTOR * PLANE_DISTANCE_TOLERANCE_MM * self.area
     }
 
-    /// A closed component that takes part in containment.
     fn solid(&self) -> bool {
         self.closed && !self.zero_volume()
     }
 
-    /// The sign of the volume that the depth requires.
     fn wrong_sign(&self) -> bool {
         self.solid() && !self.thin_void() && (self.volume > 0.0) != self.depth.is_multiple_of(2)
     }
@@ -74,11 +59,8 @@ pub(super) struct Nesting {
     pub(super) components: Vec<Component>,
 }
 
-/// The triangles after deduplicating double-sided zero-volume components and
-/// reversing components of the wrong sign.
 pub(super) struct Rewrite {
     pub(super) tris: Vec<[u32; 3]>,
-    /// Old triangle index of every new triangle.
     pub(super) old_of_new: Vec<u32>,
     pub(super) deduped_double_sided: usize,
     pub(super) reversed_components: usize,
@@ -98,8 +80,6 @@ fn find(parent: &mut [u32], item: u32) -> Result<u32, MeshBrepError> {
     Ok(root)
 }
 
-/// Split the triangles into components joined by twin half-edges and measure
-/// each one.
 pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepError> {
     let count = mesh.tris.len();
     let mut parent: Vec<u32> = (0..count).map(to_u32).collect::<Result<_, _>>()?;
@@ -171,7 +151,6 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
     })
 }
 
-/// Canonical vertex triple (sorted ascending) and whether its winding is even.
 fn canonical_tri([mut a, mut b, mut c]: [u32; 3]) -> ([u32; 3], bool) {
     let mut even = true;
     if a > b {
@@ -189,7 +168,6 @@ fn canonical_tri([mut a, mut b, mut c]: [u32; 3]) -> ([u32; 3], bool) {
     ([a, b, c], even)
 }
 
-/// Whether the ray `origin + s * direction`, `s > 0`, crosses the triangle.
 fn ray_hits(origin: V3, direction: V3, tri: [V3; 3]) -> bool {
     let [p0, p1, p2] = tri;
     let (edge1, edge2) = (sub(p1, p0), sub(p2, p0));
@@ -211,7 +189,6 @@ fn ray_hits(origin: V3, direction: V3, tri: [V3; 3]) -> bool {
     dot(edge2, side) / det > 0.0
 }
 
-/// Whether `inner` lies within `outer`, within the slack.
 fn box_within(inner: [V3; 2], outer: [V3; 2]) -> bool {
     let [inner_low, inner_high] = inner;
     let [outer_low, outer_high] = outer;
@@ -225,14 +202,10 @@ fn box_within(inner: [V3; 2], outer: [V3; 2]) -> bool {
             .all(|(i, o)| *i <= o + NESTING_BBOX_SLACK_MM)
 }
 
-/// The most components in a leaf of a component [`BoxTree`].
 const BOX_TREE_LEAF: usize = 4;
-/// Triangle count above which ray parity tests build a [`BoxTree`].
 const TRI_TREE_THRESHOLD: usize = 128;
-/// Most triangles in a leaf of a triangle [`BoxTree`].
 const TRI_TREE_LEAF: usize = 8;
 
-/// Computes the union bounding box of `items`.
 fn union_box(items: &[(usize, [V3; 2])]) -> [V3; 2] {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -247,17 +220,13 @@ fn union_box(items: &[(usize, [V3; 2])]) -> [V3; 2] {
     [lo, hi]
 }
 
-/// Bounding-volume hierarchy over `(id, bbox)` entries, split at the median
-/// of the longest axis.
 struct BoxTree {
     order: Vec<usize>,
     nodes: Vec<BoxNode>,
 }
 
 struct BoxNode {
-    /// The union of the boxes of the node.
     bbox: [V3; 2],
-    /// The entries of the node, in `BoxTree::order`.
     members: std::ops::Range<usize>,
     children: Option<[usize; 2]>,
 }
@@ -341,7 +310,6 @@ impl BoxTree {
         Self::new(items, TRI_TREE_LEAF)
     }
 
-    /// Replaces `found` with the components whose box contains `bbox`.
     fn containing(
         &self,
         components: &[Component],
@@ -368,9 +336,6 @@ impl BoxTree {
         Ok(())
     }
 
-    /// Counts ray crossings against the indexed triangles, stopping and
-    /// returning `None` if `budget` runs out of visited nodes or triangle
-    /// tests.
     fn crossings(
         &self,
         mesh: &Mesh,
@@ -414,7 +379,6 @@ impl BoxTree {
     }
 }
 
-/// Whether the ray `origin + s * direction`, `s > 0`, hits `bbox`.
 fn ray_hits_box(origin: V3, inv_dir: V3, bbox: [V3; 2]) -> bool {
     let [lo, hi] = bbox;
     let mut tmin = 0.0_f64;
@@ -433,8 +397,6 @@ fn ray_hits_box(origin: V3, inv_dir: V3, bbox: [V3; 2]) -> bool {
 }
 
 impl Nesting {
-    /// Whether a point of `inner` lies inside the closed component `outer`.
-    /// Returns `None` when `budget` runs out.
     fn inside(
         mesh: &Mesh,
         probe: V3,
@@ -482,12 +444,6 @@ impl Nesting {
         Ok(Some(votes * 2 > RAY_DIRECTIONS.len()))
     }
 
-    /// Fill in depth and parent of every closed component with usable volume.
-    ///
-    /// A component is inside another when its bounding box lies within the
-    /// other's and a point of its largest triangle has an odd number of ray
-    /// crossings with the other. Past `MAX_NESTING_RAY_TESTS` visited nodes and
-    /// triangle tests the bounding box and a larger volume decide instead.
     pub(super) fn nest(&mut self, mesh: &Mesh) -> Result<(), MeshBrepError> {
         self.nest_with_budget(mesh, MAX_NESTING_RAY_TESTS)
     }
@@ -507,7 +463,6 @@ impl Nesting {
         for (pos, &id) in solids.iter().enumerate() {
             *solid_slot.slot_mut(id)? = to_u32(pos)?;
         }
-        // Build flat CSR triangle lists only for solid components.
         let mut counts: Vec<u32> = (0..solids.len()).map(|_| 0).collect();
         let mut largest: Vec<u32> = (0..solids.len()).map(|_| NONE).collect();
         for (t, &component) in self.component_of.iter().enumerate() {
@@ -599,9 +554,6 @@ impl Nesting {
         Ok(())
     }
 
-    /// Triangles after deduplicating exact opposite-winding pairs in
-    /// zero-volume components and reversing components whose volume sign
-    /// contradicts their depth; `None` when nothing changes.
     pub(super) fn rewrite(&self, mesh: &Mesh) -> Result<Option<Rewrite>, MeshBrepError> {
         let has_zero = self
             .components
@@ -646,8 +598,6 @@ impl Nesting {
                 if !c.closed && !all_paired {
                     continue;
                 }
-                // Keep one side of each exact opposite-winding pair so the
-                // double-sided surface survives once as an open sheet.
                 for (&t_even, &t_odd) in evens.iter().zip(odds.iter()) {
                     let dropped = t_even.max(t_odd);
                     *drop_tri.slot_mut(dropped)? = true;
@@ -678,15 +628,11 @@ impl Nesting {
         Ok(Some(rewrite))
     }
 
-    /// Whether any component is closed with zero volume (and therefore cannot
-    /// be classified as a solid region).
     pub(super) fn has_zero_volume(&self) -> bool {
         self.components.iter().any(Component::zero_volume)
     }
 }
 
-/// For every component of `current`, the component of `current` that holds it
-/// as a void; `None` for an outer component.
 pub(super) fn void_parents(
     old: &Nesting,
     current: &Nesting,

@@ -3,13 +3,13 @@
 
 use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
-use crate::decode::{native::annotate, source_carriers::SourceUnitCarriers};
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     document::CadIr,
-    geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry},
+    geometry::{SolvedSurfaceGeometry, SurfaceGeometry},
     math::{Point3, Vector3},
-    AnnotationBuilder, Exactness, SourceObjectAssociation,
+    AnnotationBuilder,
 };
 
 pub(in crate::decode) fn transfer_active_boundary_planes(
@@ -58,30 +58,17 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             Vector3::from(reference),
         )
         .map_err(CodecError::malformed)?;
-        annotate(
-            annotations,
-            &id,
-            "ActDatums",
-            cadmpeg_core::decode::u64_from_index(plane.row.offset),
-            "active_boundary_plane_chart",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "ActDatums:{}",
-                        plane.row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
+            SurfaceRecord {
+                section: "ActDatums",
+                offset: plane.row.offset,
+                tag: "active_boundary_plane_chart",
+                object: format_args!("ActDatums:{}", plane.row.id),
             },
         )?;
     }

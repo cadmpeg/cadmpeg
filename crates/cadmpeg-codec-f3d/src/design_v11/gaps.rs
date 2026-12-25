@@ -14,8 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::records::Records;
 use crate::design::features::Feature;
 use crate::design::parameters::expression_identifiers;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::native_stream;
 
 pub(super) fn report(
     records: &Records,
@@ -132,9 +132,6 @@ pub(super) fn report(
     }
 }
 
-/// The `feature.definition-incomplete` note of `design`, where a feature is
-/// incomplete when it is marked unstated, its operation is native or
-/// unresolved, or `unread` holds it.
 fn definition_incomplete(
     records: &Records,
     design: &Design,
@@ -184,8 +181,6 @@ fn definition_incomplete(
     None
 }
 
-/// Restate the `feature.definition-incomplete` note in `losses` after pick
-/// resolution left `unread` as the set of incomplete features.
 pub(super) fn restate_definition_incomplete(
     records: &Records,
     design: &Design,
@@ -212,17 +207,21 @@ mod tests {
 
     #[test]
     fn feature_counts_follow_design_and_positioned_scope_records() {
-        use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-        let scope = DesignParameterScope::empty(
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignParameterScope,
+        };
+        let scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#1",
             DesignFeatureKind::Extrude,
             1,
-        );
-        let missing = DesignParameterScope::empty(
+        )
+        .unwrap();
+        let missing = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
             DesignFeatureKind::Extrude,
             2,
-        );
+        )
+        .unwrap();
         let stored = [&scope, &missing].map(|scope| Feature {
             scope,
             id: crate::record_ids::neutral_feature_id(scope),

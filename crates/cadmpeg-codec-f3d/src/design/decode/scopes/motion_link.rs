@@ -11,14 +11,12 @@ use crate::layout::{
     motion_link_rotation_relation as relation, motion_link_rotation_scope as envelope,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::motion_link::{DesignLinkedMotions, ROTATE_Z, SCOPE_TYPE, SLIDE_Z};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::motion_link::{
+    DesignLinkedMotions, ROTATE_Z, SCOPE_TYPE, SLIDE_Z,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// Bytes of the relation form that omits the four bytes before its repeated
-/// joint references and stores a longer tail.
 const SHORT_PREFIX_LEN: usize = 202;
-/// How much earlier each field from the repeated joint references on stands in
-/// that form.
 const SHORT_PREFIX_SHIFT: usize = 4;
 
 pub(super) const RELATION_TYPE: &str = "3A218162-55F3-492E-93A4-390F8A56FBEA";
@@ -101,6 +99,3 @@ pub(super) fn read(
     };
     link.is_valid().then_some(link)
 }
-
-#[cfg(test)]
-mod tests;

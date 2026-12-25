@@ -24,20 +24,16 @@ use crate::native::material::{
 };
 use crate::native::{CatiaCatalog, CatiaNative};
 
-/// The records of the part's object graph.
 pub(crate) struct Part<'n> {
     catalog: Option<&'n CatiaCatalog>,
     entities: BTreeMap<u32, &'n CatiaEntityRecord>,
     containers: BTreeMap<u32, &'n CatiaFeatureContainer>,
-    /// The container that lists each member.
     parents: BTreeMap<u32, u32>,
     root: Option<u32>,
     display: Option<&'n BlockDisplay<'n>>,
 }
 
 impl<'n> Part<'n> {
-    /// The part of the modeling scope. `None` where the scope selects no
-    /// graph.
     pub(crate) fn read(
         native: &'n CatiaNative,
         displays: &'n [BlockDisplay<'n>],
@@ -91,7 +87,6 @@ impl<'n> Part<'n> {
         })
     }
 
-    /// The display properties of the part's records.
     pub(crate) fn display(&self) -> Option<&'n BlockDisplay<'n>> {
         self.display
     }
@@ -106,8 +101,6 @@ impl<'n> Part<'n> {
         display_name(self.entities.get(&entity)?, self.catalog?)
     }
 
-    /// `entity` and the containers that enclose it below the part root,
-    /// innermost first.
     fn enclosing(&self, entity: u32) -> Vec<u32> {
         let mut records = Vec::new();
         let mut entered = BTreeSet::new();
@@ -122,8 +115,6 @@ impl<'n> Part<'n> {
         records
     }
 
-    /// Whether `entity` or a container that encloses it is hidden. `None`
-    /// where the display properties of the graph are unread.
     fn hidden(&self, entity: u32) -> Option<bool> {
         let display = self.display.filter(|display| display.names_entities())?;
         Some(self.enclosing(entity).into_iter().any(|record| {
@@ -134,26 +125,13 @@ impl<'n> Part<'n> {
     }
 }
 
-/// Where one transferred body stands in the scene tree and in the part.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Place {
-    /// The scene nodes above the body's face rows, root first. Empty where
-    /// the body has no face rows or the tree is unread.
     pub(crate) chain: Vec<SceneNode>,
-    /// The body, the set or the feature that the scene tree gives for the
-    /// body.
     pub(crate) owner: Option<u32>,
-    /// The body or the set that the transferred body is.
     set: Option<u32>,
 }
 
-/// The place of each transferred body, in body order.
-///
-/// `face_starts` holds the start of the face rows of each standard
-/// population in `MainDataStream`. A solid or a sheet outside the populations
-/// is in the one body or set that the scene tree displays. The one solid of a
-/// part that has no owner is the body that the design gives it to, where the
-/// scene tree displays no other body or set.
 pub(crate) fn places(
     ir: &CadIr,
     tree: Option<&SceneTree>,
@@ -226,7 +204,6 @@ pub(crate) fn places(
         .collect()
 }
 
-/// The deepest body or set of a chain.
 fn set_of_chain(part: &Part<'_>, chain: &[SceneNode]) -> Option<u32> {
     chain
         .iter()
@@ -235,7 +212,6 @@ fn set_of_chain(part: &Part<'_>, chain: &[SceneNode]) -> Option<u32> {
         .find(|entity| part.is_set(*entity))
 }
 
-/// Whether the body is a solid or a sheet that no standard population holds.
 fn is_outside_populations(body: &Body) -> bool {
     !body.id.as_str().starts_with("catia:standard:")
         && matches!(body.kind, BodyKind::Solid | BodyKind::Sheet)
@@ -253,7 +229,6 @@ fn standard_population_index(id: &str) -> Option<usize> {
     }
 }
 
-/// State the name and the visibility of each transferred body.
 pub(crate) fn state_bodies(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -279,9 +254,6 @@ pub(crate) fn state_bodies(
     Ok(())
 }
 
-/// The name of a body: the name of the body or set that it is, or else of an
-/// imported solid in that set. A body in no set has the name of the first
-/// named record above it.
 fn body_name<'n>(part: &Part<'n>, place: &Place) -> Option<&'n str> {
     let mut records = place
         .chain
@@ -305,8 +277,6 @@ fn body_name<'n>(part: &Part<'n>, place: &Place) -> Option<&'n str> {
     }
 }
 
-/// Whether a body is shown: each scene node above it shows its children, or,
-/// for a body that has no scene node, no record that holds it is hidden.
 fn body_visible(part: &Part<'_>, place: &Place) -> Option<bool> {
     if place.chain.is_empty() {
         part.hidden(place.set?).map(|hidden| !hidden)
@@ -315,8 +285,6 @@ fn body_visible(part: &Part<'_>, place: &Place) -> Option<bool> {
     }
 }
 
-/// The color of the surfaces of each body and the record that stores it: the
-/// innermost record above the body that stores one.
 pub(crate) fn body_colors(part: &Part<'_>, places: &[Place]) -> Vec<Option<(u32, [u8; 4])>> {
     let Some(display) = part.display else {
         return vec![None; places.len()];
@@ -342,18 +310,13 @@ pub(crate) fn body_colors(part: &Part<'_>, places: &[Place]) -> Vec<Option<(u32,
         .collect()
 }
 
-/// The materials that the part names, by the target that has each.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Materials<'n> {
-    /// The material of the part.
     pub(crate) part: Option<&'n str>,
-    /// The material of each body, by body position.
     pub(crate) bodies: BTreeMap<usize, &'n str>,
-    /// Stored material names that no target has.
     pub(crate) untransferred: usize,
 }
 
-/// Select the target of each stored material name.
 pub(crate) fn materials<'n>(part: &Part<'n>, places: &[Place]) -> Materials<'n> {
     let Some(catalog) = part.catalog else {
         return Materials::default();
@@ -389,22 +352,14 @@ pub(crate) fn materials<'n>(part: &Part<'n>, places: &[Place]) -> Materials<'n> 
     materials
 }
 
-/// The stated materials that lack a part of their stored description.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lacking {
     pub(crate) density: usize,
     pub(crate) rendering: usize,
-    /// Materials whose rendering stores a value without a reading beside the
-    /// values that transfer.
     pub(crate) values: usize,
-    /// Materials whose rendering names a texture image.
     pub(crate) texture: usize,
 }
 
-/// State each named material, its rendering, and the bodies or the definition
-/// that have it.
-///
-/// `described` holds the description of each material that the file describes.
 pub(crate) fn state_materials(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

@@ -7,30 +7,29 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
-use crate::ids::design_segment;
 use crate::layout::fixed_pipe_operation_prefix as compact;
 use crate::layout::legacy_pipe_operation_prefix as legacy;
 use crate::layout::pipe_section_frame as section_frame;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::path_features::pipe::{self, PipeIndex};
-use crate::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
-};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::feature::work_geometry::DesignWorkPointConstruction;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::design_segment;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::{self, PipeIndex};
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::{HashMap, HashSet};
 
-/// Native records a Pipe binding joins.
 pub(crate) struct PipeSources<'a> {
     pub(crate) types: &'a [SegmentType],
     pub(crate) headers: &'a [DesignRecordHeader],
@@ -38,22 +37,15 @@ pub(crate) struct PipeSources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
 }
 
-/// What reads of one Pipe scope.
 #[derive(Debug)]
 struct PipeReading {
     prefix: Option<PipePrefix>,
-    /// Marked references between the prefix and the reference table, with the
-    /// offsets of their targets.
     prefix_references: Vec<(u32, u64)>,
     points: Vec<DesignWorkPointConstruction>,
     section: Option<DesignPipeSection>,
-    /// The construction of a scope that holds every rule of the source framing
-    /// and of the native relation.
     construction: Option<DesignPipeConstruction>,
 }
 
-/// Walk one Pipe scope and its records. A record that fails a rule leaves the
-/// scope without a construction and the other parts in the reading.
 fn read_scope(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -177,14 +169,11 @@ fn read_scope(
     Some(reading)
 }
 
-/// The construction that a reading with every record in place states.
 fn construction(reading: &PipeReading, record_indexes: [u32; 4]) -> Option<DesignPipeConstruction> {
     let mut construction = reading.prefix.as_ref()?.construction()?;
     construction.record_indexes = record_indexes;
     construction.section = reading.section;
     if let Some(point_data) = reading.points.first() {
-        // Exactly one marked reference between the prefix and the reference
-        // table names the point-data record.
         let mut named = reading
             .prefix_references
             .iter()
@@ -201,8 +190,6 @@ fn construction(reading: &PipeReading, record_indexes: [u32; 4]) -> Option<Desig
     Some(construction)
 }
 
-/// The ordinal of scalar record `id` and the parameter owner that states the
-/// same value in the same frame.
 fn scalar_owner<'a>(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -226,7 +213,6 @@ fn scalar_owner<'a>(
         .then_some((scalar.ordinal, owner))
 }
 
-/// The point data that record `id` stores in its primary frame.
 fn point_data(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -248,8 +234,6 @@ fn point_data(
     })
 }
 
-/// Bind every Pipe scope whose source framing and complete native relation
-/// are exact. Other Pipe scopes keep no construction.
 pub(crate) fn bind_constructions(
     scan: &ContainerScan,
     sources: &PipeSources<'_>,
@@ -274,7 +258,7 @@ pub(crate) fn bind_constructions(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
@@ -282,7 +266,6 @@ pub(crate) fn bind_constructions(
         let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
-        // A record repeated in the primary index has no unique frame.
         let mut indexed = HashMap::new();
         for frame in &frames {
             indexed
@@ -293,7 +276,7 @@ pub(crate) fn bind_constructions(
         let records = scan.design_record_offsets(&entry.name)?;
         for (ordinal, scope) in scopes.iter().enumerate().filter(|(_, scope)| {
             scope.kind() == DesignFeatureKind::Pipe
-                && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                && cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
         }) {
             let Some(reading) = read_scope(bytes, scope, &indexed, &records, &index) else {
                 continue;
@@ -341,7 +324,8 @@ pub(crate) fn bind_constructions(
 
 #[derive(Debug, Clone)]
 pub(crate) struct PipePrefix {
-    pub(crate) operation: Option<crate::records::feature::extrude::DesignExtrudeOperation>,
+    pub(crate) operation:
+        Option<cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation>,
     pub(crate) operation_value: Option<u32>,
     pub(crate) operation_offset: u64,
     pub(crate) is_hollow_value: Option<u8>,
@@ -387,8 +371,6 @@ pub(crate) fn pipe_prefix(bytes: &[u8], start: usize) -> Option<PipePrefix> {
 }
 
 impl PipePrefix {
-    /// The construction of a prefix whose controls all have a known value,
-    /// without the records that the scope references.
     fn construction(&self) -> Option<DesignPipeConstruction> {
         let is_hollow = match self.is_hollow_value? {
             0 => false,
@@ -409,8 +391,6 @@ impl PipePrefix {
     }
 }
 
-/// Read the section shape when the section frame after the prefix names
-/// exactly the scalar owners and settings record, then the path group.
 fn section_frame_shape(
     bytes: &[u8],
     table: usize,

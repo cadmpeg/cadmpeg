@@ -18,7 +18,7 @@
 
 ## Provenance declaration (decoder or format-spec changes only)
 
-<!-- Required verbatim for changes under crates/cadmpeg-codec-* or docs/formats/.
+<!-- Required verbatim for changes under crates/cadmpeg-codec-*, crates/cadmpeg-f3d-native/, or docs/formats/.
      See LEGAL.md for what sources are allowed.
      Delete this section for tooling/IR/exporter/test/docs-only PRs. -->
 

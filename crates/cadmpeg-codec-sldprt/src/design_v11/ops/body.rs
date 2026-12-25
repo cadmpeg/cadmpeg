@@ -33,7 +33,6 @@ use crate::history::project::modify::body_retention_mode;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
 
 impl Reader<'_> {
-    /// The body that the body path `path` names.
     fn body<O: MemberOrder>(&mut self, path: &str) -> Option<Selection<O>> {
         let resolved = crate::resolved_features::terminations::combine_path(
             path,
@@ -72,8 +71,6 @@ impl Reader<'_> {
         Some(selection)
     }
 
-    /// `bodies`, which the object of the record names, with the text `stored`
-    /// of the bodies that the record also stores as its native text.
     pub(super) fn beside<O: MemberOrder>(
         &mut self,
         mut bodies: Selection<O>,
@@ -89,7 +86,6 @@ impl Reader<'_> {
         bodies
     }
 
-    /// The body selection the record stores, where its lanes hold one.
     fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
         let mut selections = self
             .context
@@ -102,7 +98,6 @@ impl Reader<'_> {
         selections.next().is_none().then_some(selection)
     }
 
-    /// The bodies of `selection`, each by its feature-local identifier.
     fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {
         let picks = selection.map(|selection| {
             selection
@@ -126,7 +121,6 @@ impl Reader<'_> {
     }
 }
 
-/// The text of the feature-local body identifiers `ids`.
 pub(super) fn local_ids(ids: &[u32]) -> String {
     let ids = ids.iter().map(u32::to_string).collect::<Vec<_>>();
     format!("sldprt:feature-input:local-body-ids:{}", ids.join(","))
@@ -175,21 +169,20 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The operands in the object of a body split.
 struct BodySplit<'a> {
     tools: &'a [Option<WalkedEntity>],
     targets: &'a [Option<WalkedEntity>],
 }
 
 impl<'a> BodySplit<'a> {
-    /// The operands of the object that holds `lists`: its tools, the bodies
-    /// that they cut, and a list of bodies after the pieces.
     fn of(lists: &'a [ReferenceList]) -> Option<Self> {
         let [tools, targets, bodies] = lists else {
             return None;
         };
         let targets = targets.items.as_deref()?;
-        let body = |item: &Option<WalkedEntity>| matches!(item, Some(WalkedEntity::Body(_)));
+        let body = |item: &Option<WalkedEntity>| {
+            matches!(item, Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_)))
+        };
         let shaped = targets.iter().chain(bodies.items.as_deref()?).all(body);
         let tools = tools.items.as_deref()?;
         shaped.then_some(Self { tools, targets })
@@ -357,10 +350,22 @@ pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The faces that a deletion names: all face components of its object, which
+/// holds one list for each group of them.
+fn deleted_faces(reader: &mut Reader<'_>) -> SetSelection {
+    let walked = reader.context.read.deleted_faces(reader.record);
+    let walked = walked.filter(|faces| !faces.is_empty());
+    let faces = walked.map(|faces| faces.into_iter().map(|face| reader.entity(face)));
+    match faces.and_then(named) {
+        Some(faces) => reader.selection(faces),
+        None => reader.stored_faces("the deleted faces"),
+    }
+}
+
 pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("how a face deletion closes the gap");
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: reader.stored_faces("the deleted faces"),
+        faces: deleted_faces(&mut reader),
         heal: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -376,8 +381,6 @@ pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// A move of faces: a translation along the direction the record stores, or
-/// a rotation where its dimension is an angle.
 pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
     let direction = reader
         .context
@@ -413,16 +416,12 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The direction of an unread reference that the record stores as `value`.
 fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction<kinds::Direction> {
     let mut direction = reader.unread_construction("the direction reference of a face move");
     direction.resolved = value;
     direction
 }
 
-/// The factors of a scale that the archive walk stored in the record's
-/// `ScaleFactors` property: one factor when the three are equal, else one per
-/// axis.
 fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
     let text = record.properties.get("ScaleFactors")?;
     let mut parts = text.split(',').map(|part| part.parse::<f64>().ok());
@@ -442,9 +441,6 @@ fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
     })
 }
 
-/// The center of a scale that the archive walk stored in the record's
-/// `ScaleCenter` property: the centroid of the scaled bodies or the model
-/// origin.
 fn scale_center(record: &records::Feature) -> Option<Locus> {
     let text = record.properties.get("ScaleCenter")?;
     let center = [ScaleCenter::Centroid, ScaleCenter::Origin]

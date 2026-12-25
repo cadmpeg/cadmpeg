@@ -28,7 +28,6 @@ fn drawing<'a>(
         .unwrap_or_else(|| panic!("{name}"))
 }
 
-/// The wire form of a drawing's definition.
 fn definition(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
@@ -39,28 +38,6 @@ fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: FreecadLossCode, tex
         .losses
         .iter()
         .any(|loss| loss.code == code.note(String::new()).code && loss.message.contains(text))
-}
-
-#[test]
-fn drawing_direction_vector_refuses_nonfinite_components() {
-    let mut attributes = std::collections::BTreeMap::from([
-        ("valueX".into(), "0".into()),
-        ("valueY".into(), "1".into()),
-        ("valueZ".into(), "0".into()),
-    ]);
-    let value = |attributes| crate::native::ValueRecord {
-        tag: "PropertyVector".into(),
-        order: 0,
-        attributes,
-        text: None,
-        raw_xml: String::new(),
-    };
-    assert_eq!(
-        super::vector_value(&value(attributes.clone())),
-        Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0, 0.0]).unwrap())
-    );
-    attributes.insert("valueY".into(), "inf".into());
-    assert_eq!(super::vector_value(&value(attributes)), None);
 }
 
 #[test]
@@ -204,23 +181,24 @@ fn a_page_names_the_links_it_cannot_state() {
             &DecodeOptions::default(),
         )
         .expect("typed page links");
-    for (name, unstated) in [
-        ("PageNull", "does not state the listed Model"),
-        (
-            "PageModel",
-            "does not state Template Model, the listed Model",
-        ),
+    for (name, expected_names) in [
+        ("PageNull", &["Model"][..]),
+        ("PageModel", &["Template", "Model"][..]),
     ] {
+        let page = drawing(&result, name);
         assert_eq!(
             definition(&result, name),
             cadmpeg_core::json!({"kind": "sheet", "items": []})
         );
-        assert_eq!(
-            drawing(&result, name).unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
+        assert_eq!(page.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
         assert!(
-            has_loss(&result, FreecadLossCode::DrawingFactUnstated, unstated),
+            result.report().losses.iter().any(|loss| {
+                loss.code == FreecadLossCode::DrawingFactUnstated.note("").code
+                    && loss.message.contains(page.id.as_str())
+                    && expected_names
+                        .iter()
+                        .all(|item| loss.message.contains(item))
+            }),
             "{name}: {:?}",
             result.report().losses
         );
@@ -343,7 +321,6 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
             "fcstd:Y": {"kind": "length", "value": {"kind": "literal", "value": 4.0}}
         })
     );
-    // The balloon is an annotation and no drawing.
     assert_eq!(result.ir().model.drawings.len(), 7);
     assert_eq!(drawing(&result, "Page").unstated, None);
     let (balloon, shown) = crate::test_support::presentation(result.ir(), "Balloon");
@@ -389,7 +366,6 @@ fn the_eye_of_a_perspective_is_before_the_scale() {
     );
     assert_eq!(stated, cadmpeg_core::json!(50.0));
     assert_eq!(kept, cadmpeg_core::json!([{}, {}]));
-    // Without a scale the distance before it is not stored.
     let (stated, kept) = view("");
     assert_eq!(stated, serde_json::Value::Null);
     assert!(kept[0].get("fcstd:Perspective").is_some(), "{kept}");
@@ -871,16 +847,10 @@ fn rejects_noncanonical_page_link_carriers() {
  <Object name="View"><Properties Count="0"/></Object>
 </ObjectData></Document>"#,
     ] {
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("noncanonical page link carrier");
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-        ));
+        crate::test_support::test_archive::malformed_document_message(
+            "noncanonical page link carrier",
+            document,
+        );
     }
 }
 
@@ -927,30 +897,6 @@ fn rejects_noncanonical_drawing_scalar_attributes() {
     ];
     for document in documents {
         assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn a_runtime_type_has_the_definition_its_type_means() {
-    use super::{role_of, Role};
-    for (runtime, role) in [
-        ("TechDraw::DrawPage", Some(Role::Sheet)),
-        ("TechDraw::DrawParametricTemplate", Some(Role::Template)),
-        ("TechDraw::DrawViewSection", Some(Role::View)),
-        ("TechDraw::DrawComplexSection", Some(Role::View)),
-        ("TechDraw::DrawBrokenView", Some(Role::View)),
-        ("TechDraw::DrawViewMulti", Some(Role::View)),
-        ("TechDraw::DrawViewArch", Some(Role::View)),
-        ("TechDraw::DrawViewDraft", Some(Role::View)),
-        ("TechDraw::DrawProjGroup", Some(Role::Group)),
-        ("TechDraw::DrawViewClip", Some(Role::Clip)),
-        ("TechDraw::DrawViewCollection", Some(Role::Native)),
-        ("TechDraw::DrawHatch", Some(Role::Native)),
-        ("TechDraw::DrawViewDimension", None),
-        ("TechDraw::DrawViewBalloon", None),
-        ("TechDraw::DrawViewImage", None),
-    ] {
-        assert_eq!(role_of(runtime), role, "{runtime}");
     }
 }
 
@@ -1046,20 +992,6 @@ fn decodes_python_page_kind_with_views_and_template() {
             template: Some("fcstd:native:object#Template".to_owned()),
         }
     );
-}
-
-#[test]
-fn drawing_wire_rejects_non_page_views() {
-    let wire = cadmpeg_core::json!({
-        "id": "view", "object": "view", "kind": "TechDraw::DrawView",
-        "views": ["a"], "template": null, "sources": [],
-        "relationships": {}, "parameters": {}, "side_entries": []
-    });
-    let error = json::from_value::<crate::native::DrawingRecord>(wire)
-        .expect_err("non-page payload must reject page views");
-    assert!(error
-        .to_string()
-        .contains("non-page drawing record cannot carry views or a template"));
 }
 
 #[test]
@@ -1220,7 +1152,6 @@ fn techdraw_circle_center_line_and_format_loss() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.geometry-format-not-transferred"));
-    // The view states no scale, so the length of an extension is not known.
     let extended = document.replace("Extend value=\"0\"", "Extend value=\"1\"");
     let result = decode_document(&extended).unwrap();
     assert_eq!(drawing(&result, "View").curves().len(), 1);

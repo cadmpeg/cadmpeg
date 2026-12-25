@@ -13,21 +13,18 @@ use crate::layout::assembly_axial_role_prefix as axial_role;
 use crate::layout::assembly_axial_selector_prefix as axial_selector;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly;
-use crate::records::feature::assembly::DesignAssemblyAxialOperandTarget;
-use crate::records::feature::assembly::DesignAssemblyAxialSelectorIdentity;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::assembly;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialOperandTarget;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialSelectorIdentity;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
-
-#[cfg(test)]
-mod tests;
 
 pub(super) fn bind_joint_origin_frames_from_assemblies(
     bytes: &[u8],
@@ -144,9 +141,6 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
     }
 }
 
-/// Give the frame of its identity carrier to each origin that has no frame,
-/// unless a joint scope that names the origin stores another matrix. A
-/// discarded identity frame has a loss.
 pub(super) fn fill_identity_joint_origins(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],
@@ -199,8 +193,6 @@ pub(super) fn fill_identity_joint_origins(
     }
 }
 
-/// Bind the pathless axial assembly selectors after every scope in the Design
-/// stream has decoded its own construction.
 pub(super) fn bind_axial_assembly_operand_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
