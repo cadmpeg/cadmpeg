@@ -176,6 +176,8 @@ pub(crate) struct ExactProfiles {
     /// The references of points that the walk of each lane read.
     point_references: HashMap<String, Vec<crate::carchive::reader::WalkedPoint>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
+    /// The fill patterns that the walk of each lane read.
+    fills: HashMap<String, Vec<crate::carchive::reader::WalkedFill>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     edge_radii: HashMap<String, Vec<crate::carchive::reader::WalkedRadius>>,
@@ -783,6 +785,24 @@ impl ExactProfiles {
     ) -> Option<&crate::carchive::reader::WalkedPoint> {
         let points = self.point_references.get(lane)?.iter();
         sole::sole(points.filter(|point| span.contains(&point.end)))
+    }
+
+    pub(crate) fn insert_fills(
+        &mut self,
+        lane: &str,
+        fills: Vec<crate::carchive::reader::WalkedFill>,
+    ) {
+        self.fills.insert(lane.to_owned(), fills);
+    }
+
+    /// The one fill pattern whose object stands in `span` of the lane `lane`.
+    pub(crate) fn fill(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        let fills = self.fills.get(lane)?.iter();
+        sole::sole(fills.filter(|fill| span.contains(&fill.at)))
     }
 
     pub(crate) fn insert_mirrors(

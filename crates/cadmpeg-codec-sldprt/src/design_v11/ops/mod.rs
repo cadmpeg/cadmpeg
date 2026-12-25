@@ -97,6 +97,8 @@ pub(super) struct Out {
     free_positions: Vec<FeatureId>,
     face_named_seeds: Vec<FeatureId>,
     copied_seeds: Vec<FeatureId>,
+    /// The fill patterns.
+    fill_patterns: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -558,6 +560,15 @@ impl Out {
                 _ => continue,
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
+        }
+        if !self.fill_patterns.is_empty() {
+            let features = self.fill_patterns.iter();
+            notes.push(SldprtLossCode::DesignPatternLayoutNative.note(format!(
+                "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
+                 native options: {}",
+                self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
         }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
