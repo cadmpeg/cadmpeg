@@ -488,11 +488,8 @@ impl MillimeterScale {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UnitBinding {
-    /// The source declares a finite positive scale to millimetres.
     Millimeters(MillimeterScale),
-    /// The source intentionally keeps coordinates in native units.
     Native,
-    /// The source does not provide a usable coordinate scale.
     Unavailable,
 }
 
@@ -689,7 +686,6 @@ pub(crate) struct LayerPerViewportSettings {
     pub(crate) persistent_visibility: Option<LayerVisibility>,
 }
 
-/// A nonnegative per-viewport plot weight or the source's exact unset sentinel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LayerPlotWeight {
     Unset,
@@ -767,9 +763,7 @@ impl LayerPerViewportSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EmbeddedDescriptor {
-    /// Complete object chunk range.
     source: SourceRange,
-    /// Direct object payload version.
     version: (i32, i32),
 }
 

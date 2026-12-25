@@ -32,7 +32,6 @@ pub struct ArrayWrite {
     pub values: Vec<f64>,
 }
 
-/// Offsets of a compact tag-zero value array.
 pub(crate) mod compact_arr {
     pub(crate) const COUNT: usize = 1;
     pub(crate) const ATTR: usize = 2;
@@ -97,11 +96,7 @@ struct CurveDescriptor {
     degree: u32,
     control_count: usize,
     dimension: usize,
-    /// The descriptor's `rational` logical, which tells a rational
-    /// two-dimensional curve (`dimension` 3: `u·w v·w w`) from a polynomial
-    /// model-space one with the same `dimension`.
     rational: bool,
-    /// The declared count of distinct knots.
     knot_count: usize,
     control_attr: u32,
     multiplicity_attr: u32,
@@ -157,9 +152,6 @@ fn parse_surface_descriptor_at(bytes: &[u8], payload: usize) -> Option<SurfaceDe
     let v_degree_usize = usize::try_from(v_degree).ok()?;
     let u_count = usize::try_from(View::u32_be_at(bytes, p + surf_desc::U_POLE_COUNT)?).ok()?;
     let v_count = usize::try_from(View::u32_be_at(bytes, p + surf_desc::V_POLE_COUNT)?).ok()?;
-    // Knot-type bytes, closure flags, and surface form have no IR fields, but
-    // their positions are part of the fixed descriptor and are consumed here
-    // so the following count and reference fields cannot slide into them.
     let _u_knot_type = *bytes.get(p + surf_desc::U_KNOT_TYPE)?;
     let _v_knot_type = *bytes.get(p + surf_desc::V_KNOT_TYPE)?;
     let u_knot_count = usize::try_from(View::u32_be_at(
@@ -660,11 +652,6 @@ fn declared_multiplicities(multiplicities: &[u16], declared_count: usize) -> Opt
         .then_some(declared)
 }
 
-/// The descriptor attribute the record at `attr_at` links, with the end of
-/// the link. A tripled or bare `B_CURVE` links the descriptor its `nurbs`
-/// pointer names, or none. A record that neither form frames links the first
-/// descriptor pointer between the node identifier and the end of the short
-/// record.
 fn curve_descriptor_link(
     bytes: &[u8],
     attr_at: usize,

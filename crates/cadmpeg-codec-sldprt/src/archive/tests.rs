@@ -122,9 +122,6 @@ fn a_held_class_tag_can_open_a_nested_object() {
     assert_eq!(end_count(&stream, Some(11)), 11);
 }
 
-/// `moColour_c`'s body opens with a small word and has a `CString` at body
-/// offset 4, its anchor. A tag whose next word is data opens an object only
-/// when a `CString` lies at that anchor.
 #[test]
 fn a_data_led_body_opens_an_object_at_its_anchor() {
     let mut stream = declaration("moPart_c");
@@ -234,8 +231,6 @@ fn a_map_with_two_classes_one_index_apart_does_not_reconcile() {
         .reconciles(12));
 }
 
-/// A `ResolvedFeatures` stream: a map count, a u16, and one object for each entry, a class
-/// tag and the object's opening.
 fn features_with(objects: &[(u16, [u8; 6])]) -> Vec<u8> {
     let mut stream = 0_u32.to_le_bytes().to_vec();
     stream.extend_from_slice(&[0, 0]);

@@ -133,7 +133,6 @@ fn every_flag_starts_a_frame_where_a_frame_can_start() {
     assert!(ids(&frame(0xb5, 0x23)).is_empty());
 }
 
-/// The two header forms of a B5 record differ in a word before the payload.
 #[test]
 fn an_identity_names_one_record_in_any_header_form() {
     let mut plain = Vec::new();

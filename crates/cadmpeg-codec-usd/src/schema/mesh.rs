@@ -13,17 +13,13 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::schema::{attribute, index, integers, reals, token, vectors3, Issues};
 use crate::stage::{Prim, Stage};
 
-/// Most vertices of a concave face that is cut by its shape.
 // resource-cap: MAX_CLIPPED_FACE = 4
 const MAX_CLIPPED_FACE: usize = 8192;
 
-/// Shading normals of a triangle list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Normals {
     None,
-    /// One normal per point.
     Vertex(Vec<[f64; 3]>),
-    /// One normal per triangle corner.
     Corner(Vec<[f64; 3]>),
 }
 
@@ -51,7 +47,6 @@ pub(crate) struct MeshData {
     pub(crate) normals: Normals,
     pub(crate) subdivision: Option<String>,
     pub(crate) rejected_faces: usize,
-    /// Faces whose triangles cover area outside their outline.
     pub(crate) approximated_faces: usize,
     pub(crate) subsets: Vec<Subset>,
     pub(crate) dropped_subsets: Vec<String>,
@@ -261,9 +256,7 @@ pub(crate) fn texture_coordinate_primvars<'p>(prim: &Prim<'p>) -> Vec<&'p str> {
 }
 
 enum Mapped<const N: usize> {
-    /// One value per point.
     Vertex(Vec<[f64; N]>),
-    /// One value per triangle corner.
     Corner(Vec<[f64; N]>),
 }
 

@@ -451,12 +451,8 @@ const OWNED_STATES_SHARE: u64 = 8;
 const OWNED_STATES_RESERVE: u64 = 8 << 20;
 
 struct Attempt {
-    /// The charges of the walk, or why it states no state.
     outcome: Result<DecodeTrace, String>,
-    /// The retained bytes that the decode can still afford after the walk.
     left: u64,
-    /// The entities charged after the walk are at most one part in
-    /// [`OWNED_STATES_SHARE`] of their limit.
     spare: bool,
     projection: PreparedScopeProjection,
 }
@@ -659,30 +655,18 @@ struct Part {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
-    /// The item stores no state id.
     NoState,
-    /// The state `state` of history `history`, whose state before the item
-    /// is `previous`.
     Bound {
         history: usize,
         state: i64,
         previous: Option<i64>,
     },
-    /// The item makes several components, and the state after it lies in
-    /// the history of each: `parts`, one for each history. `open` is why the
-    /// state of another component is not placed.
     Owned {
         parts: Vec<Part>,
         open: Option<String>,
     },
-    /// The item's parameter scope stores no tail.
     Tailless,
-    /// The state id is not placed in one history, for this reason.
     Unresolved(String),
-    /// The histories `stored` store the state id `state` and can hold the
-    /// item, and the parameter scope binds none of them, or binds the history
-    /// `contested` whose state `state` the parameter scope of another item
-    /// also binds. `previous` is the preceding state id of the scope tail.
     Ambiguous {
         state: i64,
         stored: Vec<usize>,
@@ -725,33 +709,14 @@ impl Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Role {
-    /// The geometry, or what it changes is not known.
     Geometry,
-    /// Nothing: a joint origin, a grounding, a rigid group, a motion link, a
-    /// reference image, or a decal.
     Inert,
-    /// Nothing where the item stores no state id, and what that state changes
-    /// where it stores one: a coordinate system.
     Frame,
-    /// The poses, existence, or owners of occurrences: a joint, an insert,
-    /// a new component, a paste, a component transfer, a capture position,
-    /// or a component pattern or mirror. Its ASM history state is null.
     Assembly,
-    /// The bodies that it moves, or the occurrences where it stores no
-    /// state id.
     Move,
-    /// The existence of an occurrence: the `Remove` of a component. Its ASM
-    /// history state is null.
     Removal,
-    /// Neither an ASM history nor an occurrence, where the item stores no
-    /// state id: a mesh import.
     Outside,
-    /// Nothing where the tail of the item links no scope, and what the linked
-    /// scope changes where it links one: the context of a derive.
     Context,
-    /// The bodies that it deletes: a `RemoveBody`. Its scope tail can store
-    /// no state id although the history of the deleted bodies stores the
-    /// state after it.
     Delete,
 }
 
@@ -895,27 +860,16 @@ struct Entry<'a> {
     feature: &'a FeatureId,
     stream: &'a str,
     record: u64,
-    /// The index of its member in the timeline.
     position: usize,
     /// The item changes no state: its feature is stateless (§5.4), or its
     /// role is inert.
     stateless: bool,
-    /// What the item does to occurrences.
     moves: Moves,
-    /// What the operation of the item changes.
     role: Role,
-    /// The state after the item is the current state: it is at or after the
-    /// current position.
     current: bool,
-    /// The history whose bodies the item deletes, where its parameter scope
-    /// binds one and the item stores no state id.
     deleted_in: Option<usize>,
-    /// Why no state of the components that the item makes is placed, where
-    /// the item owns scopes and stores no tail, or why the state of a scope
-    /// that another item leaves to this one is not placed ([`left_open`]).
     open: Option<String>,
     kind: Kind,
-    /// Whose state `kind` gives.
     state_of: StateOf,
     /// The item does no more to occurrences than to create those that it
     /// places (§6.7, Existence): a state before it holds none of them. An item
@@ -925,25 +879,15 @@ struct Entry<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StateOf {
-    /// The timeline item.
     Item,
-    /// One scope of an item of several scopes, whose own entry is a later
-    /// one: the state advances its history and has no evaluation.
     Scope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Moves {
-    /// It stores a history state, or changes no occurrence.
     No,
-    /// It moves, creates, or re-owns occurrences, and stores no history
-    /// state of that change.
     Yes,
-    /// As `Yes`, for an item with no state id, in a scope with histories: it leaves
-    /// each history at the state the walk stands at.
     Holds,
-    /// It changes no occurrence. It removes bodies, stores no state id, and
-    /// leaves each history at the state the walk stands at.
     Removes,
 }
 
@@ -980,7 +924,6 @@ impl Entry<'_> {
     }
 }
 
-/// The item to which the document links each other of the `items`.
 fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
@@ -1000,11 +943,6 @@ fn linking_items<'t>(
     linking
 }
 
-/// The one of the item `item` of `stream` and the features that `linking` gives
-/// it that holds the linked scope `record`, a part of the item: the last one
-/// that changes the history of the scope from a state below that of the scope,
-/// or the first one that changes this history. The item holds a scope whose
-/// history none of them changes, and each scope where it stores no state.
 fn part_holder(
     tails: &Tails<'_>,
     linking: &HashMap<(&str, u64), u64>,
@@ -1045,8 +983,6 @@ fn part_holder(
         .map_or(item, |(.., holder)| *holder)
 }
 
-/// The one of the `items` that holds each scope that the document links to an
-/// item and that is none of them ([`part_holder`]).
 fn part_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
@@ -1069,13 +1005,6 @@ fn part_items<'t>(
     parts
 }
 
-/// The state of each scope that the document links to the item `entry`,
-/// which is none of the `items` of the timeline, and that changes its
-/// history, by record, or why they are not placed: one of those states does
-/// not lie in one of `histories`, or the item takes none. Where `linking`
-/// gives other items that the document links to the same item, one of them can
-/// hold a scope ([`part_holder`]). A state that the step of `entry` holds, as the step
-/// of a hole holds that of its thread, is none of its own.
 fn linked(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
@@ -1138,9 +1067,6 @@ fn linked(
     Ok(out)
 }
 
-/// Why `found`, the states of the linked scopes of `entry` ([`linked`]),
-/// leaves out one of a scope that an item of `owned` leaves to `entry` and that
-/// is none of the `items`.
 fn left_open(
     owned: &owned::Items<'_>,
     tails: &Tails<'_>,
@@ -1835,40 +1761,21 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
-    /// The owner proven by the body's `BodyPresentation` terminal Body-container
-    /// back-reference chain.
     Container,
-    /// The owner that its entity cluster gives it, as for a live body with no
-    /// Body-container owner.
     Cluster,
-    /// The one owner of the current bodies of its history, which the file
-    /// does not state for it.
     Assumed,
 }
 
 #[derive(Default)]
 struct Consumed {
-    /// The timeline index of the first consumer of each body, by body-map
-    /// key, or `None` where no timeline item consumes it.
     placed: BTreeMap<u64, Option<usize>>,
-    /// The timeline index of each consumer of a body, with the key of the body
-    /// and the entity suffix of the body browser node that the consumer names.
     nodes: BTreeSet<(usize, u64, u64)>,
-    /// The Design stream and record index of the consuming scopes that select
-    /// each body, by key.
     scopes: BTreeMap<u64, BTreeSet<(String, u64)>>,
-    /// The owner of each placed body, and how it takes it, by key.
     owners: BTreeMap<u64, (ProductDefinitionId, Rule)>,
-    /// The keys of the consumed bodies whose owner is not known.
     unowned: BTreeSet<u64>,
-    /// The ids of the body-map pairs of each key.
     pairs: BTreeMap<u64, BTreeSet<String>>,
-    /// The keys are zero-based body ordinals of the history's blob.
     ordinal_keys: bool,
-    /// A body of the head that stores a null key can be a body of the Design
-    /// ([`design_null_keys`]).
     null_keys: bool,
-    /// A scope that is no timeline item selects one of the bodies.
     unlisted_scope: bool,
 }
 
@@ -1923,15 +1830,6 @@ fn design_null_keys(
     out
 }
 
-/// For each of the histories whose blobs have the basenames `names`, by
-/// index, the histories that share a body with it: an item of `entries` whose
-/// state lies in one consumes a body of the other, or one entity suffix
-/// occurs in the body maps of both. `prefix` is that of the document of the
-/// scope. A scope of `parts` with no entry of its own consumes for the item
-/// that holds it.
-///
-/// The cluster peers of a body-map pair give its body an owner from the
-/// current state and join no states, so they link no histories.
 fn history_links(
     bindings: &[DesignBodyBinding],
     prefix: &str,
@@ -2356,7 +2254,6 @@ fn tails_assumed(
 }
 
 struct Start {
-    /// The index of the item in the entries.
     entry: usize,
     history: usize,
     state: i64,
@@ -2416,10 +2313,7 @@ fn unstated_starts(
 }
 
 struct EarlierStates<'a> {
-    /// The features before that item whose evaluation, of the state after the
-    /// feature, holds one of `bodies`.
     features: BTreeSet<&'a str>,
-    /// The bodies of the history that these states hold.
     bodies: BTreeSet<&'a str>,
 }
 
@@ -2667,8 +2561,6 @@ fn ended_unheld(
     )
 }
 
-/// The loss, for `reason`, of those of `bodies` that no state of `evaluations`
-/// holds, if any.
 fn omitted_from_head<'b>(
     (definition, stream): (&ProductDefinitionId, &str),
     bodies: impl Iterator<Item = &'b BodyId>,
@@ -2860,12 +2752,8 @@ impl HistoryBlob<'_> {
 
 struct History<'s> {
     blob: HistoryBlob<'s>,
-    /// The basename of the blob.
     name: &'s str,
-    /// The prefix of the record ids of the blob.
     space: String,
-    /// The native id of each stored state, by state id. The head has the
-    /// highest key.
     states: BTreeMap<i64, String>,
 }
 
@@ -2876,9 +2764,7 @@ struct Chain<'c, 'e> {
     histories: &'c [History<'c>],
     heads: &'c [Option<i64>],
 
-    /// The current bodies of each history.
     held: &'c [BTreeSet<BodyId>],
-    /// The one owner of the current bodies of each history, if any.
     owners: &'c [Option<ProductDefinitionId>],
     consumed: &'c [Consumed],
     current: &'c ResolvedStateView<'c>,
@@ -2909,21 +2795,14 @@ struct Reader<'r, 'c> {
     fidelity: &'r SourceFidelity,
     scope: &'r Scope,
     tails: &'r Tails<'r>,
-    /// The states of the scopes that the timeline items own.
     owned: &'r owned::Items<'r>,
-    /// Why a history that owned states bind is not read, by index.
     unread: &'r mut BTreeMap<usize, String>,
-    /// The owner that the component-ownership rule gives each history-only
-    /// body-map pair, by pair id.
     pairs: &'r HashMap<String, HistoryPairOwner>,
     bindings: &'r [DesignBodyBinding],
-    /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
     shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
-    /// Unique `(blob_name, asm_body_key)` to qualified `BodyId` resolved from
-    /// history heads.
     head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
 }
 
@@ -3354,13 +3233,6 @@ impl<'r> Reader<'r, '_> {
         }))
     }
 
-    /// The consumed bodies of the head of each of `histories`: the
-    /// history-only bodies of the root document's body maps that name its
-    /// blob, with their owners in `current`, where `owners` holds the one
-    /// owner of the current bodies of each history. A scope of `parts` consumes
-    /// at the item that holds it. The model states a root
-    /// component that holds no current body as the root definition of the
-    /// scope, which then owns the bodies of that component.
     fn consumed(
         &self,
         histories: &[History<'_>],
@@ -3661,8 +3533,6 @@ impl<'r> Reader<'r, '_> {
             let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
 
             if use_heavy_first {
-                // Run heavy histories first while `out` holds no accumulated normal walks,
-                // then drain normal waves and commit everything in canonical `0..parallel` order.
                 let heavy_work = reader.work.remaining();
                 let heavy_revisions = revision_work.remaining();
                 let heavy_state_pool = Arc::new(AtomicWorkPool::new(heavy_work, workers));
@@ -4384,7 +4254,6 @@ impl<'r> Reader<'r, '_> {
 struct Carrying<'r, 'c> {
     ir: &'r CadIr,
     carried: &'c mut Vec<UnknownRecord>,
-    /// The position in `carried` of the first record with each id.
     positions: FastMap<String, usize>,
     shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
@@ -4643,7 +4512,6 @@ struct CarryStop<'r, 'c, 'task> {
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
     shared_ids: &'r SharedDocumentIds,
-    /// The first record with each id that an earlier step carries.
     carried: FastMap<String, UnknownRecord>,
     digests: DigestCache,
 }
@@ -4788,14 +4656,9 @@ fn same_bytes(retained: &RetainedSourceRecord, unknown: &UnknownRecord) -> bool 
 }
 
 enum CarryChoice {
-    /// An identical record is already present under `id`.
     Reuse,
-    /// `id` is free; carry `unknown` unchanged.
     Keep,
-    /// Carry `unknown` under a content-qualified id (adding it only when the
-    /// boolean is `true`) and rewrite references inside `delta.records`.
     Rewrite(cadmpeg_ir::ids::UnknownId, bool),
-    /// The conflict cannot be resolved without losing record identity or bytes.
     Conflict(String),
 }
 
@@ -4857,7 +4720,6 @@ fn content_qualified_id(id: &str, digest: &str, len: usize) -> Option<cadmpeg_ir
     cadmpeg_ir::ids::UnknownId::mint(format!("{id}.s{}", &digest[..len])).ok()
 }
 
-/// The one of `candidates` that the parameter scope of `tail` binds.
 fn scope_history(
     histories: &[History<'_>],
     tail: &Tail<'_>,
@@ -4867,8 +4729,6 @@ fn scope_history(
     candidates.find(|index| is_history_of_blob(bound, histories[*index].name))
 }
 
-/// Where the state `state` after the item with scope tail `tail` lies among
-/// `histories`.
 fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let stored = histories
         .iter()

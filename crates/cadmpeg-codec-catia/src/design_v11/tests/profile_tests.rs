@@ -123,9 +123,6 @@ fn profile_list_stating(member: u8, identity: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// A part whose main body lists `members`, among them entity 5 of compact
-/// class tag `solid`; entity 9 is a decoded sketch with `roster` as the
-/// payload of its owner record. `records` are added to the graph.
 fn profile_part(
     members: &[u8],
     solid: u8,

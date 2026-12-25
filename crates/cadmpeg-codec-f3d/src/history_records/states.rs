@@ -258,11 +258,8 @@ pub(crate) struct PlacedState {
 #[derive(Clone, Copy)]
 pub(crate) enum PreviousState {
     Linked(i64, PredecessorSource),
-    /// No history holds the history state.
     Unheld,
-    /// The histories that hold the history state link it to no state.
     Unnamed,
-    /// The histories link the history state to more than one state.
     Conflicting(StateConflict),
 }
 
@@ -275,12 +272,8 @@ pub(crate) enum PredecessorSource {
 
 #[derive(Clone, Copy)]
 pub(crate) enum StateConflict {
-    /// Two histories link the state to these two states.
     Histories(i64, i64),
-    /// One history links the state to the first state by its transition and
-    /// to the second by its header.
     TransitionAndHeader(i64, i64),
-    /// One history holds the state twice.
     HeldTwice,
 }
 

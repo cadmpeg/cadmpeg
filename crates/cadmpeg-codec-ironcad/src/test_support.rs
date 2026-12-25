@@ -86,9 +86,7 @@ pub(crate) fn corpus(name: &str) -> Vec<u8> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Sab {
-    /// A record name token that defines the next name id.
     Name(&'static str),
-    /// A sub-identifier name token that defines the next name id.
     SubName(&'static str),
     Ref(i32),
     Long(i32),
@@ -170,8 +168,6 @@ pub(crate) fn face_body(surface: &'static str) -> Vec<u8> {
     face_body_on(surface, 4)
 }
 
-/// The solid of [`plane_face_body`], whose extended entity prefixes store
-/// `extension` in place of the constant.
 pub(crate) fn plane_face_body_with_extension(extension: i32) -> Vec<u8> {
     face_body_with("plane", 4, extension)
 }

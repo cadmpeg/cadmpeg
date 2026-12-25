@@ -85,8 +85,6 @@ impl FiniteLawFormula {
 
 pub(super) const LAW_FORMULA_NOT_FINITE: &str = "law formula constants must be finite";
 
-/// Recursion bound of the law-expression walk. An expression nested deeper than
-/// this is refused.
 pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
 
 /// Complete recursive construction stored by a native law spline surface.

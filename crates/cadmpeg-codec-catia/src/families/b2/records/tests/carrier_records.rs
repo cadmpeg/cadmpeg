@@ -144,9 +144,6 @@ fn b2_cone_parser_accepts_and_canonicalizes_an_apex_origin() {
     assert!(crate::families::b2::records::b2_cones(&stream).is_empty());
 }
 
-/// The slant coordinate runs along the rulings from the circle of the reference
-/// radius, in each handedness of the stored frame. The neutral surface and the
-/// native chart give one point.
 #[test]
 fn a_cone_starts_at_the_circle_of_its_reference_radius() {
     let right_handed = b2_cone_stream();

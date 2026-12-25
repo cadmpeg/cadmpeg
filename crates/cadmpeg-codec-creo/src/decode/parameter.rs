@@ -15,22 +15,18 @@ pub(super) enum ParameterReading {
     Angle(Angle),
     Real(FiniteReal),
     Text(String),
-    /// A relation value of a quantity that is no length, angle or real.
     Quantity(CurveExpressionQuantity),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ParameterSource {
-    /// A row of a section's dimension table.
     Dimension {
         definition: u32,
         row: usize,
         dimension: FeatureDimension,
     },
-    /// An assignment of a curve relation.
     Assignment {
         assignment: CurveExpressionAssignment,
-        /// The names the text reads that close a cycle of the relation.
         cyclic: Vec<String>,
     },
 }

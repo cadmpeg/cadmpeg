@@ -44,9 +44,7 @@ pub(super) fn offset_point(
 }
 
 struct Division<const V: usize> {
-    /// Interpolates the points of one row at equal steps.
     v_poles: fn([[f64; 3]; V]) -> [[f64; 3]; V],
-    /// The spans along `u` before the first refinement.
     first_spans: usize,
     cells: usize,
     refinements: usize,

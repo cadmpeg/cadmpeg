@@ -99,7 +99,6 @@ fn a_symmetry_acts_by_the_kind_of_its_reference() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// A transform of the solid of its own body moves that body.
 #[test]
 fn a_transform_of_the_solid_of_its_body_moves_the_body() {
     let result = admit(&named_part(
@@ -123,8 +122,6 @@ fn a_transform_of_the_solid_of_its_body_moves_the_body() {
     assert_eq!(losses(&result), [false, true, true]);
 }
 
-/// `Orientation` 1 keeps the side that the normal of the tool points to.
-/// Tools with different numbers state no common side.
 #[test]
 fn a_surface_split_keeps_the_side_of_its_orientation() {
     for (orientation, tools, against) in [
@@ -178,8 +175,6 @@ fn a_trim_keeps_the_side_of_each_element() {
     }
 }
 
-/// An extract of the complement of its selection has no source, and keeps its
-/// element, its mode, and the switch.
 #[test]
 fn an_extract_of_a_complement_keeps_its_fields_as_options() {
     let result = after_surfaces(
@@ -201,9 +196,6 @@ fn an_extract_of_a_complement_keeps_its_fields_as_options() {
     assert_eq!(complement["value"]["value"], 1);
 }
 
-/// The label of a record names the operand of a surface feature, and the
-/// element of an option. A field that holds no curve keeps the record, and the
-/// sketch that has the curve.
 #[test]
 fn a_surface_feature_names_what_its_records_select() {
     let of_edge = |user: NamedEntity| {
@@ -246,8 +238,6 @@ fn a_surface_feature_names_what_its_records_select() {
     assert!(target["value"]["within"].is_object(), "{target}");
 }
 
-/// An extract and a trim select an element one time that two of their records
-/// select.
 #[test]
 fn an_element_that_two_records_select_is_one_element() {
     for (user, record, list) in [
@@ -319,9 +309,6 @@ fn a_blank_field_name_states_no_option() {
     assert_eq!(names, ["catia:Axis"]);
 }
 
-/// Each input of a user feature is the element at the first place that uses
-/// its key. The number of a place is one for the first element of a list, and
-/// zero for a field of one element.
 #[test]
 fn a_user_feature_states_its_inputs_and_its_parameters() {
     let result = after_surfaces(

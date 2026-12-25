@@ -403,8 +403,6 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     assert_eq!(read.design.scopes, ir.design.scopes);
 }
 
-/// A Base that holds the current state names its result body only where the
-/// active state is the state of its history body.
 #[test]
 fn a_base_whose_state_is_not_the_active_state_names_no_result() {
     for active in [
@@ -451,7 +449,6 @@ fn assert_unnamed(losses: &[LossNote], cut: &str) {
     );
 }
 
-/// A decoded state whose surface names spline record 20.
 fn spline_state() -> StateRecords {
     let mut state = state(vec![body(9)]);
     state.geometry.surfaces = vec![json::from_value(cadmpeg_core::json!({
@@ -627,8 +624,6 @@ fn an_undecoded_record_that_a_later_state_holds_with_other_bytes_is_charged() {
     );
 }
 
-/// Two states chain back: the earlier is based on the later, and the later
-/// on the current state.
 #[test]
 fn earlier_states_are_based_on_later_ones() {
     let bodies = [

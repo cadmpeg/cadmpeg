@@ -5,8 +5,6 @@
 use crate::history::face_recipe::FaceRecipeIndex;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{four_face_bounded_operand, tetrahedron_topology};
-/// The test operand whose last three prefix operands name feature 7 and bind
-/// no tagged face, as the side lanes of a profile drawn on that feature do.
 fn feature_side_operand() -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     for reference in &mut operand.recipe_references[1..] {

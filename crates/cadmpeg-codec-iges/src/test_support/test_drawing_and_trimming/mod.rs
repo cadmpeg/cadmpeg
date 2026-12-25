@@ -16,7 +16,6 @@ pub(crate) fn dimension_forms_file() -> Vec<u8> {
     dimension_forms_file_with_note_form(0)
 }
 
-/// Dimensions whose note is a general note of `form` with one string.
 pub(crate) fn dimension_forms_file_with_note_form(form: i64) -> Vec<u8> {
     owned_spec(&format!(
         "\

@@ -1304,7 +1304,6 @@ fn sketch_arrangement_faces_skips_the_arrangement_when_local_work_runs_out() {
     );
 }
 
-/// `count` edges of one entity that close into a ring.
 fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
     let boundary = forward_boundary_use(entity, [0.0, 1.0]);

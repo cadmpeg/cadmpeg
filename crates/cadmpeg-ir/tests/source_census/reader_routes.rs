@@ -63,7 +63,6 @@ struct SourceIndex {
     macro_types: BTreeSet<MacroType>,
     imports: Vec<ImportBinding>,
     symbols: Vec<SymbolKey>,
-    /// Where a crate root can name another item than its real crate.
     shadows: RootShadows,
     lookups: OnceCell<Lookups>,
 }

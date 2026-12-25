@@ -53,9 +53,7 @@ pub(crate) fn is_empty_form(name: &str, bytes: &[u8]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocumentKind {
-    /// A part: the `SAB_DATA` and `STEP_DATA` streams.
     Part,
-    /// An assembly: the `CONSTITUENTS` and `STEP_DATA` streams and no `SAB_DATA`.
     Assembly,
 }
 
@@ -72,7 +70,6 @@ pub(crate) fn document_kind(has: impl Fn(&str) -> bool) -> Option<DocumentKind> 
     }
 }
 
-/// One parsed Alibre compound container.
 pub(crate) struct AlibreContainer<'a> {
     snapshot: CompoundSnapshot<'a>,
     kind: DocumentKind,

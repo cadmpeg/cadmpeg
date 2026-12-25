@@ -22,18 +22,33 @@ use crate::application::refusal::ApplicationError;
 use super::document::reject_non_cadir;
 use super::read_input;
 
+/// Native-decode selection for a query view that accepts a CAD file.
+///
+/// These flags select a native decode. A JSON artifact keeps the query
+/// reader's own limits.
 #[derive(Debug, Clone, Copy, clap::Args)]
 pub(super) struct QueryDecodeArgs {
+    /// Treat a native CAD file as this format.
+    ///
+    /// `-` reads a JSON artifact from standard input. Without this flag,
+    /// native format detection runs first. An unrecognized JSON object is
+    /// a JSON artifact.
     #[arg(
         long,
         visible_alias = "from",
         value_parser = crate::input_format::input_format_parser()
     )]
     pub(super) input_format: Option<ForcedInput>,
+    /// Fail a native decode if required content cannot be decoded. Salvage
+    /// is off.
     #[arg(long)]
     pub(super) no_salvage: bool,
+    /// Resource-limit profile for a native decode: `desktop` (generous, the
+    /// default) or `service` (tight ceilings for unattended use).
     #[arg(long, value_enum, default_value_t = crate::LimitProfile::Desktop)]
     pub(super) limits: crate::LimitProfile,
+    /// Override the profile's maximum number of physical input bytes for a
+    /// native decode.
     #[arg(long)]
     pub(super) max_input_bytes: Option<u64>,
 }
@@ -59,9 +74,7 @@ impl QueryDecodeArgs {
 }
 
 pub(super) enum QueryInput {
-    /// A command report, CADIR JSON document, or decode sidecar.
     Json(Vec<u8>),
-    /// A native CAD file decoded at design depth.
     Native(Box<LoadedDocument>),
 }
 

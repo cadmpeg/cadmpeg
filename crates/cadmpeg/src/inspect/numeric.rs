@@ -30,6 +30,7 @@ pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
     u64::from_str_radix(&cleaned, radix).map_err(|_| format!("{trimmed}: does not fit in 64 bits"))
 }
 
+/// Byte order applied to a multi-byte scalar read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum Endian {
     /// Least significant byte first.
@@ -90,6 +91,7 @@ impl clap::builder::TypedValueParser for ScalarTypeParser {
     }
 }
 
+/// A fixed-width scalar that a decoder reads out of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum ScalarType {
     /// Unsigned 8-bit.

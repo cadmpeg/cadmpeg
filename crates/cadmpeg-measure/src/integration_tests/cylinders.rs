@@ -234,9 +234,6 @@ fn a_patch_across_the_reference_direction_sweeps_one_interval() {
     );
 }
 
-/// A quarter patch of the cylinder `r = 10` from `z = 0` to `z = height`
-/// whose lower arc lies `off` outside the surface, within the tolerance of
-/// its edge.
 fn patch_with_an_arc_off_the_surface(height: f64, off: f64) -> CadIr {
     let mut builder = Builder::new();
     let arc_radius = RADIUS + off;

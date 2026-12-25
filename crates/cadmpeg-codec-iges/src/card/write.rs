@@ -9,14 +9,12 @@ pub(crate) const CARD_DATA_WIDTH: usize = 72;
 pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
 
 pub(crate) struct CardWriter {
-    /// The Start, Global and Directory cards.
     leading: Vec<u8>,
     parameters: Vec<u8>,
     start_count: u32,
     global_count: u32,
     directory_count: u32,
     parameter_count: u32,
-    /// The error of a value that its columns cannot hold.
     fault: fn(&'static str) -> CodecError,
 }
 

@@ -191,7 +191,6 @@ fn a_direct_unestablished_base_is_reported_once() {
     );
 }
 
-/// The base-schema fields of one ASSEMBLY node.
 fn assembly_fields() -> Vec<crate::test_support::sequence::F> {
     use crate::test_support::sequence::F;
     vec![
@@ -273,7 +272,6 @@ fn a_consumed_sequence_reports_no_unread_family() {
     assert!(sequence_family_facts(&bytes).is_empty());
 }
 
-/// The base-schema fields of one LIST node.
 fn list_fields() -> Vec<F> {
     use F::{I, L, P};
     vec![

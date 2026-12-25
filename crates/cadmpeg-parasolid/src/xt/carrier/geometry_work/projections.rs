@@ -22,8 +22,6 @@ struct Query {
     point: [u64; 3],
     seed: Option<[u64; 2]>,
     tolerance: u64,
-    /// A search that exhausts its slice answers only for that allowance.
-    /// A completed search answers for any slice that can pay its work.
     allowance: Option<usize>,
 }
 

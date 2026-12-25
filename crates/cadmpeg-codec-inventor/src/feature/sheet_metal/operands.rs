@@ -96,7 +96,6 @@ pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> 
     }
 }
 
-/// Whether the record is the plate profile selection with value 0.
 fn profile_selection(property: Option<&PmDcFeatureProperty>) -> bool {
     property.is_some_and(|selection| {
         selection.identity.type_id.as_str()
@@ -128,7 +127,6 @@ pub(crate) fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool
     )
 }
 
-/// Whether the record is the plate scalar 0.
 fn plate_control(property: Option<&PmDcFeatureProperty>) -> bool {
     matches!(
         property.and_then(sheet),
@@ -155,7 +153,6 @@ pub(crate) fn plate_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
     }
 }
 
-/// Whether the record is the part-operation enumeration `(5, value)`.
 pub(crate) fn part_operation(property: Option<&PmDcFeatureProperty>, value: u16) -> bool {
     matches!(
         property.map(|p| &p.kind),
@@ -167,7 +164,6 @@ pub(crate) fn part_operation(property: Option<&PmDcFeatureProperty>, value: u16)
     )
 }
 
-/// The records that a plate with an attachment control states in one way.
 pub(crate) struct Controls<'a> {
     pub(crate) attachment: &'a Attachment,
     pub(crate) relief: BendRelief,
@@ -347,8 +343,6 @@ pub(crate) fn plate<'a>(
     })
 }
 
-/// Whether an attachment extension is the state-10 record that names the
-/// record of `attachment` and repeats its lengths and options.
 fn extension_repeats(
     extension: Option<&PmDcFeatureProperty>,
     record: PmDcReference,
@@ -379,11 +373,6 @@ fn extension_repeats(
     .all(|&(stated, own)| same(stated, own))
 }
 
-/// The bend relief of a plate: a relief record whose width and minimum
-/// remnant repeat the attachment references `[width, minimum_remnant]`, or whose
-/// seam gap takes the place of the width there, and
-/// whose form has the enumeration type of the document-style bend-relief form.
-/// A different value is admitted; `relief_form_losses` charges the assumption.
 fn relief<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
@@ -430,8 +419,6 @@ fn relief<'a>(
     })
 }
 
-/// The transition of a plate: a transition record with a true control and
-/// the document-style transition form.
 fn transition<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
@@ -647,7 +634,6 @@ pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
     }
 }
 
-/// The edge collections of an attachment selection list, in list order.
 pub(crate) fn attachment_list<'a>(
     selection: &PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -671,9 +657,6 @@ pub(crate) fn attachment_list<'a>(
         .collect()
 }
 
-/// The edge-selector source indexes that the attachment selection of a plate
-/// lists, in item order, when every item of its edge collections has source
-/// indexes and none repeats. An empty collection selects no edge.
 pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,

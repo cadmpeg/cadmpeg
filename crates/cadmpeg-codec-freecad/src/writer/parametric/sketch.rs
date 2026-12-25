@@ -55,11 +55,8 @@ pub(super) struct SketchPlan {
     constraints: Vec<Constraint>,
 }
 
-/// Millimetres from the stated point of an infinite line to each written end.
 const INFINITE_LINE_REACH_MM: f64 = 50.0;
 
-/// The ends of the segment that `FreeCAD` gets for the infinite line through
-/// `through` along `direction`: a sketch there has no line without ends.
 fn segment_of(through: FinitePoint2, direction: UnitVector2) -> Option<[FinitePoint2; 2]> {
     let (at, [du, dv]) = (through.get(), direction.get());
     let end = |reach: f64| {
@@ -282,7 +279,6 @@ pub(super) fn lower(
                 "FCStd export writes the infinite sketch line {id} as a construction line; the source states no length for it"
             )));
         }
-        // An infinite line bounds no profile.
         let construction = entity.construction == Some(true) || segment.is_some();
         let item = match segment.as_ref().unwrap_or(curve) {
             PlanarCurve::Line { start, end } if start != end => Curve::Line {

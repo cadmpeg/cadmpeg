@@ -68,10 +68,8 @@ pub(crate) struct InputFace {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FaceRead {
-    /// The record stores the operand and it selects no face.
     Empty,
     Native(String),
-    /// Joined input faces, and the face items that did not join.
     Historical {
         faces: Vec<InputFace>,
         unresolved: Vec<String>,
@@ -115,23 +113,17 @@ pub(crate) enum UnreadChamfer {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ChamferSize {
     Distance(PositiveLength),
-    /// The two-distance form with one value in both slots.
     Equal(PositiveLength),
-    /// Two distances, the first on the support face.
     TwoDistances {
         first: PositiveLength,
         second: PositiveLength,
         support: InputFace,
     },
-    /// A distance on the support face and the angle from that face to the cut
-    /// face.
     DistanceAngle {
         distance: PositiveLength,
         angle: InteriorAngle,
         support: InputFace,
     },
-    /// The faces of the support collection, named by its record id, do not
-    /// read.
     Unread {
         values: UnreadChamfer,
         support: String,

@@ -134,8 +134,6 @@ fn chart_beyond_reach_of_a_support_is_not_refined() {
     ctx.finish_session().expect("session");
 }
 
-/// Two planes through the origin whose normals differ by `angle` radians, and
-/// a straight chart of three segments `offset` from their intersection line.
 fn tilted_planes(angle: f64) -> [SolvedSurfaceGeometry; 2] {
     let tilted = SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(

@@ -96,7 +96,6 @@ fn two_sections_are_a_loft_in_stored_order() {
     assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
 
-/// A guide on the plane y = 0 (normal +Y).
 fn guide_frame() -> ProfileFrame {
     ProfileFrame {
         origin: [0.0, 0.0, 0.0],

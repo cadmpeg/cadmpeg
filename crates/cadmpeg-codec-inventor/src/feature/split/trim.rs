@@ -13,11 +13,6 @@ use crate::{
     pmdc::PmDcReference,
 };
 
-/// The operation of a split that trims one body by a surface, a work plane or
-/// sketch curves.
-///
-/// The three forms store the same slots. The slot of the tool is qualified, and
-/// the slots of the other tools are null.
 pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -59,7 +54,6 @@ pub(super) fn definition<'a>(
             targets: BodyOperand::one(target),
             native,
             curves,
-            // A set of sketch curves states no oriented normal to name a side by.
             keep: TrimSide::Unread,
         });
     }

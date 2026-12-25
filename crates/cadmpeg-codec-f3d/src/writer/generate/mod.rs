@@ -207,18 +207,11 @@ fn encode_brep(
 }
 
 struct AttemptForm<'a> {
-    /// Whether the native Design records are written.
     write_design: bool,
-    /// Whether the design scope is written, in the form `missing_states`
-    /// names.
     write_neutral: bool,
     missing_states: MissingStateForm,
-    /// The parts of the design scope's form dropped after a failure.
     fallback: &'a design::Fallback,
-    /// The keys of the dropped records, which no written record names.
     dropped: &'a DroppedRecords,
-    /// The parameters whose own expression and value the document takes
-    /// from the active configuration of their scope.
     rebased: Option<&'a Rebased>,
     configuration_source: &'a design::configurations::Source,
 }
@@ -704,11 +697,8 @@ const ENTRY_NAME_LIMIT: usize = ZIP_U16_FIELD_MAX - 1 - ZIP_LOCAL_HEADER_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum EntryNameFault {
-    /// The name is longer than a ZIP local header holds.
     ContainerWidth,
-    /// The name is outside the folder of the written design asset.
     OutsideDesign,
-    /// An earlier configuration document has the same name.
     Repeated,
 }
 
@@ -793,8 +783,6 @@ fn entry_name_fault(name: &str) -> Option<EntryNameFault> {
 }
 
 enum ArchiveEntries<'a> {
-    /// The generic form: the history stream, the configurations, one Design
-    /// segment and one Protein package per appearance.
     Generated {
         smbh: &'a [u8],
         configurations: &'a [(String, Vec<u8>)],
@@ -802,8 +790,9 @@ enum ArchiveEntries<'a> {
         meta_stream: Option<&'a [u8]>,
         proteins: &'a [Vec<u8>],
     },
-    /// A Base Feature design: the members of the design folder.
-    BaseFeature { members: &'a [(String, Vec<u8>)] },
+    BaseFeature {
+        members: &'a [(String, Vec<u8>)],
+    },
 }
 
 fn write_archive<W: Write + Seek>(

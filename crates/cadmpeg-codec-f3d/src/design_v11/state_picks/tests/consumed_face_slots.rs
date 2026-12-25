@@ -51,7 +51,6 @@ fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -
 struct Outcome {
     resolved: Option<Vec<EntityRef>>,
     exactness: Option<Exactness>,
-    /// The messages of `feature.consumed-body-slot-assumed`.
     assumed: Vec<String>,
 }
 

@@ -55,9 +55,6 @@ fn assignment(visual: &str, preset: &str) -> DesignMaterialAssignment {
     }
 }
 
-/// One appearance has the token in every letter case. Of several, the one with
-/// the letter case of the token holds, and then the first one when all show
-/// the same.
 #[test]
 fn the_letter_case_selects_among_several_appearances() {
     let one = [appearance("lower", BASE, 1.0)];
@@ -83,7 +80,6 @@ fn the_letter_case_selects_among_several_appearances() {
     }
 }
 
-/// The preset selects when no appearance has the token.
 #[test]
 fn a_preset_selects_one_appearance_or_the_first_of_equal_ones() {
     for (red, expected) in [(1.0, true), (0.5, false)] {

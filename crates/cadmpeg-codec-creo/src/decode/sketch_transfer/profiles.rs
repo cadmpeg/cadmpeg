@@ -349,9 +349,7 @@ fn section_incidence_curve_family_evidence_without_type35(
 
 #[derive(Clone, Copy)]
 enum SolverRoles {
-    /// Unary, endpoint, center, line-pair and radius-equality roles.
     Strict,
-    /// The strict roles and the type-zero point role.
     WithoutType35Target,
     /// The strict roles, the type-zero point role and the type-35 target
     /// line-or-arc role.

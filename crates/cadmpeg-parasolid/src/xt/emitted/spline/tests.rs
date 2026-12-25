@@ -86,9 +86,6 @@ fn a_b_curve_without_a_sense_byte_never_reads_its_node_identifier() {
     assert_eq!(link(&fields).map(|(attr, _)| attr), Some(40));
 }
 
-/// A rational pole whose coordinate times its weight overflows declines
-/// the patch, where its homogeneous coordinate was written as an
-/// infinity.
 #[test]
 fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
     let point = FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0)).unwrap();
@@ -118,8 +115,6 @@ fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
     );
 }
 
-/// A second array with the pole attribute of the curve comes first and holds
-/// the poles of another curve.
 #[test]
 fn a_curve_patch_goes_into_the_pole_array_that_holds_the_curve() {
     let curve = |height: f64, end: f64| {

@@ -48,15 +48,10 @@ pub(super) struct Entering {
 }
 
 enum Effect<'a> {
-    /// It makes, removes, and reshapes no sheet-metal body.
     Keeps,
-    /// It can reshape, copy, or split a body and makes no sheet-metal body.
     Reshapes,
-    /// It removes bodies.
     Deletes(&'a DeleteBodies),
-    /// It is a sheet-metal feature, with the literal thicknesses it states.
     Sheet(Option<Vec<f64>>),
-    /// Its effect is not read.
     Unknown,
 }
 

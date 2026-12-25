@@ -1108,8 +1108,6 @@ fn what_a_view_shows_takes_the_one_spelling() {
     );
 }
 
-/// `placed()` where the root's active configuration `swap` replaces the
-/// prototype of occurrence `other` with `prototype`.
 fn other_replaced_by(prototype: &str) -> CadIr {
     let mut ir = placed();
     root_configured(

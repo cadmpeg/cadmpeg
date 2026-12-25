@@ -22,7 +22,6 @@ fn a_manufacturing_file_takes_the_name_of_its_one_model() {
     assert_eq!(name_of("PART", one), None);
 }
 
-/// A legacy body whose one visible curve stores `samples` as its `crv_pnt_arr`.
 fn legacy_curve_fixture(samples: &[[i32; 4]]) -> Vec<u8> {
     let words = samples
         .iter()

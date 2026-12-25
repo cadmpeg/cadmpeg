@@ -39,11 +39,8 @@ const fn typed(entry: FaceEntry) -> FaceEntry {
 
 #[derive(Debug, PartialEq)]
 enum Reading {
-    /// The face takes the appearance and its colour.
     Shown,
-    /// As `Shown`, with a loss that names the assumption.
     Assumed,
-    /// The face states nothing, and a loss says so.
     Unread,
 }
 
@@ -181,8 +178,6 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
     }
 }
 
-/// Copied bodies share the GUIDs of their faces, and each record gives the
-/// appearance of the faces of its body.
 #[test]
 fn a_face_takes_the_entry_in_the_record_of_its_body() {
     const OTHER: &str = "22222222-2222-3333-4444-555555555555";

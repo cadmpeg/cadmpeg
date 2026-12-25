@@ -19,8 +19,6 @@ fn cut_string(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// A cut-list item whose lead is u32 `1` and `zeros` zero bytes alone, then `properties`
-/// properties and a component declaration.
 fn cut_item_with_last_word_lead(zeros: usize, properties: u32) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     bytes.resize(4 + zeros, 0);

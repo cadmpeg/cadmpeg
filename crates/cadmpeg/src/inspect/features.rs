@@ -26,10 +26,12 @@ use super::FileArg;
 use crate::query::cell;
 use crate::LimitProfile;
 
+/// Arguments for `cadmpeg inspect features`.
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
     #[command(flatten)]
     pub(super) file: FileArg,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(super) json: bool,
     /// Resource-limit profile of the read and of the scan.

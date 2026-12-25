@@ -75,7 +75,6 @@ fn inline(program: &str) -> Vec<Token> {
 
 const NATIVE: &[u8] = b"native";
 
-/// The decode of one face on `spline`.
 fn decode_face_on(mut spline: Record) -> AsmBrep {
     spline.index = 1;
     spline.len = NATIVE.len();
@@ -134,7 +133,6 @@ fn decode_face_on(mut spline: Record) -> AsmBrep {
     .expect("an unreadable construction omits only itself")
 }
 
-/// The face stays, its construction is untyped, and the record is retained.
 fn assert_untyped(out: &AsmBrep, form_has_no_cache: bool) {
     assert_eq!(out.bodies.len(), 1);
     assert_eq!(out.regions.len(), 1);

@@ -197,7 +197,6 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
 pub(super) enum ExtensionTail {
     /// A LONG zero terminates the extension fields (save format 225 and later).
     LongZero,
-    /// The record boundary ends the extension fields (save formats 218 to 224).
     RecordEnd,
 }
 
@@ -317,8 +316,6 @@ pub(super) fn tolerant_coedge_extension(
     }
 }
 
-/// Whether a record of `name` marks the end of the solved records, so that it
-/// states nothing about the model.
 pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
@@ -963,10 +960,6 @@ fn point_sum_difference(first: Point3, second: Point3, subtract: Point3) -> Poin
     )
 }
 
-/// Snap edge parameter ranges that overshoot their B-spline carrier's knot
-/// domain by floating-point noise back onto the domain boundary. Native edge
-/// ranges and cache knot vectors are stored independently and can disagree in
-/// their last few bits; a genuine domain violation is left for validation.
 pub(super) fn clamp_edge_ranges_to_carrier_domains(
     out: &mut AsmBrep,
 ) -> Result<(), cadmpeg_core::CodecError> {

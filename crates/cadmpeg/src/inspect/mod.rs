@@ -41,18 +41,23 @@ pub(crate) enum InspectArgs {
     Bytes(ByteCommand),
 }
 
+/// Arguments for a codec-aware container summary.
 #[derive(Debug, Args)]
 pub(crate) struct SummaryArgs {
     #[command(flatten)]
     pub(crate) file: FileArg,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(crate) json: bool,
     #[command(flatten)]
     pub(crate) report: ReportFile,
+    /// Resource-limit profile applied during inspection.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     pub(crate) limits: LimitProfile,
+    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     pub(crate) max_input_bytes: Option<u64>,
+    /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     pub(crate) input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
 }
@@ -92,6 +97,12 @@ impl clap::FromArgMatches for InspectArgs {
     }
 }
 
+/// Byte-level subcommands of `cadmpeg inspect`.
+///
+/// The tools run directly, as `cadmpeg inspect hex FILE`. The hidden `bytes`
+/// group accepts the same tools one level deeper, as `cadmpeg inspect bytes hex
+/// FILE`, so the guessed spelling reaches the tool and its `--help` instead of
+/// a subcommand-conflict error.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteCommand {
     /// List native features under the scan budget.
@@ -122,6 +133,7 @@ pub(crate) enum ByteCommand {
     },
 }
 
+/// One format-agnostic byte tool.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteTool {
     /// Dump bytes as hex.
@@ -232,6 +244,7 @@ impl clap::FromArgMatches for FileArg {
     }
 }
 
+/// Arguments for `cadmpeg inspect hex`.
 #[derive(Debug, Args)]
 pub(crate) struct HexArgs {
     #[command(flatten)]
@@ -260,6 +273,7 @@ fn parse_limit(text: &str) -> Result<CountLimit, std::num::ParseIntError> {
     text.parse::<usize>().map(NonZeroUsize::new)
 }
 
+/// Arguments for `cadmpeg inspect read`.
 #[derive(Debug, Args)]
 pub(crate) struct ReadArgs {
     #[command(flatten)]
@@ -283,6 +297,7 @@ pub(crate) struct ReadArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
+/// Arguments for `cadmpeg inspect find`.
 #[derive(Debug, Args)]
 pub(crate) struct FindArgs {
     #[command(flatten)]
@@ -379,6 +394,7 @@ impl clap::FromArgMatches for FindInput {
     }
 }
 
+/// Encoding of a search pattern.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum FindEncoding {
     /// Hexadecimal bytes with optional `??` wildcards.
@@ -389,6 +405,7 @@ enum FindEncoding {
     Utf16le,
 }
 
+/// Arguments for `cadmpeg inspect strings`.
 #[derive(Debug, Args)]
 pub(crate) struct StringsArgs {
     #[command(flatten)]
@@ -408,6 +425,7 @@ pub(crate) struct StringsArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
+/// Arguments for `cadmpeg inspect struct`.
 #[derive(Debug, Args)]
 pub(crate) struct StructArgs {
     #[command(flatten)]
@@ -425,6 +443,7 @@ pub(crate) struct StructArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
+/// Arguments for `cadmpeg inspect container`.
 #[derive(Debug, Args)]
 pub(crate) struct ContainerArgs {
     #[command(flatten)]
@@ -440,6 +459,7 @@ pub(crate) struct ContainerArgs {
     max_input_bytes: Option<u64>,
 }
 
+/// Arguments for `cadmpeg inspect extract`.
 #[derive(Debug, Args)]
 pub(crate) struct ExtractArgs {
     /// ZIP or CFB file to read.
@@ -456,6 +476,7 @@ pub(crate) struct ExtractArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
+/// Arguments for `cadmpeg inspect cmp`.
 #[derive(Debug, Args)]
 pub(crate) struct CmpArgs {
     /// First file.

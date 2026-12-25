@@ -37,6 +37,7 @@ const HEADER: &[&str] = &[
     "status",
 ];
 
+/// Arguments for `query features`.
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
