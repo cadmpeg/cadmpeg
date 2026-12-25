@@ -114,7 +114,7 @@ const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
 const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
 /// A point record's coordinate masks that write three coordinates.
-const SPATIAL_POINT_MASKS: [u16; 2] = [0x0e, 0x0f];
+pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
 /// Where the u16 point type follows the two coordinates of a point record.
 const PLANAR_POINT_TYPE: usize = 18;
 /// Where the u16 point type follows the three coordinates of a point record.
@@ -303,7 +303,7 @@ pub(super) fn record_role(payload: &[u8], offset: usize) -> Option<u16> {
 }
 
 /// Where the three coordinates of the spatial point record at `offset` start:
-/// after its mask `0e 00` or `0f 00` at +64 past the eight zero bytes of a
+/// after its mask `06 00`, `0e 00` or `0f 00` at +64 past the eight zero bytes of a
 /// 64-byte head, or at +48 or +42 after a shorter head.
 pub(super) fn spatial_coordinates_at(payload: &[u8], offset: usize) -> Option<usize> {
     let fields = field_starts(payload, offset)[0]?;
@@ -942,6 +942,40 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
         });
     }
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
+}
+
+/// Where a curve record's chain identifier stands before its head.
+const CHAIN_IDENTIFIER: usize = 8;
+
+/// The chain identifier of the curve record at `offset`, by which a
+/// `moSketchChain_c` names it. `None` for a record that is no curve.
+pub(crate) fn chain_identifier(payload: &[u8], offset: u64) -> Option<u32> {
+    let offset = usize::try_from(offset).ok()?;
+    curve_fields(payload, offset)?;
+    View::u32_le_at(payload, offset.checked_sub(CHAIN_IDENTIFIER)?)
+}
+
+/// The point records that an arc record of a spatial sketch names: its start,
+/// its end, its center and the point one radius from the center along its
+/// normal, and whether it turns clockwise about that normal. The last index
+/// stands in place of the i32 `-2` of a planar arc.
+pub(super) fn spatial_arc(payload: &[u8], offset: usize) -> Option<([usize; 4], bool)> {
+    let fields = curve_fields(payload, offset)?;
+    if record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0 {
+        return None;
+    }
+    let sense = sense_word(payload, offset, fields)?;
+    if sense != COUNTERCLOCKWISE && sense != CLOCKWISE {
+        return None;
+    }
+    let index = |at: usize| {
+        Some(usize::from(View::u16_le_at(
+            payload,
+            fields.checked_add(at)?,
+        )?))
+    };
+    let points = [index(0)?, index(2)?, index(CENTER)?, index(CENTER + 2)?];
+    Some((points, sense == CLOCKWISE))
 }
 
 /// Why a curve handle states no curve: its slot holds no curve record.
@@ -1818,26 +1852,12 @@ fn read_listed_entity(
     let Some(arc) = arc_geometry(center_m, start_m, end_m, sweep, project) else {
         return Some(Err(ChordConflict::NoArc));
     };
-    let SketchGeometryDefinition::Arc {
-        center,
-        radius,
-        start_angle,
-        end_angle,
-    } = *arc.definition()
-    else {
+    let Some([first, last]) = arc.ends() else {
         return Some(Err(ChordConflict::NoArc));
-    };
-    let (center, radius) = (center.get(), radius.get());
-    let at = |angle: f64| {
-        Point2::new(
-            center.u + radius * angle.cos(),
-            center.v + radius * angle.sin(),
-        )
     };
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).hypot(left.v - right.v) <= LINEAR_RESOLUTION_MM
     };
-    let (first, last) = (at(start_angle.get()), at(end_angle.get()));
     let endpoints = if near(first, start_ir) && near(last, end_ir) {
         [start_at, end_at]
     } else if near(first, end_ir) && near(last, start_ir) {

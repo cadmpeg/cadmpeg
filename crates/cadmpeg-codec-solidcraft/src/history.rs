@@ -30,7 +30,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -978,22 +978,13 @@ impl Walk<'_, '_> {
             });
             roots.push(timeline);
         }
+        self.ir.design.features.extend(features);
         if !joints.is_empty() {
             let group = make::container_id("joints")
                 .ok_or_else(|| malformed("the joint group has no identity"))?;
-            self.ir.design.containers.push(Container::Unordered {
-                id: group.clone(),
-                name: None,
-                kind: UnorderedKind::Group,
-                members: joints
-                    .iter()
-                    .map(|joint| Member::Feature(joint.id.clone()))
-                    .collect(),
-            });
+            self.ir.design.add_feature_group(group.clone(), joints);
             roots.push(group);
         }
-        self.ir.design.features.extend(features);
-        self.ir.design.features.extend(joints);
         self.ir.design.names = NameTable::from(names);
         let mut scope = DesignScope {
             roots,

@@ -9,23 +9,21 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::{
-    changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole,
-    transitions_between,
-};
+use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::history::body_closures::stable_ref;
+use crate::history::brep_source::historical_brep_source;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use crate::history::face_resolution::{effective_faces, historical_brep_source};
+use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
+use crate::history::feature_states::{last_state_in, FeatureStates};
 use crate::history::recipe_index::RecipeTopologyCache;
-use crate::history_records::states::unique_history_state;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
@@ -60,9 +58,6 @@ pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 /// By operand, the one face of the state before the Extrude that the operand
 /// selected in the occurrence of the Extrude.
 pub(crate) type Withdrawn = HashMap<String, i64>;
-
-/// The authored position of each scope, by its stream and record.
-type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
 
 /// Whether `group` selects in another occurrence of the component that the
 /// Extrude works in. A face that its recipe names in the history of the Extrude
@@ -132,7 +127,13 @@ pub(crate) fn bind(
     if inputs.places.is_empty() {
         return Ok(found);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
+    let order = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let features = FeatureStates::new(
+        inputs.scopes,
+        &order.positions,
+        inputs.histories,
+        inputs.scope_histories,
+    );
     for extrusion in extrusions {
         let ends = match &extrusion.travel.sides {
             TravelSides::One(end) => [Some(end), None],
@@ -155,7 +156,7 @@ pub(crate) fn bind(
             let Some(operand) = sole(members) else {
                 continue;
             };
-            let face = inputs.face(extrusion, (group, places, *offset), operand, &ordinals)?;
+            let face = inputs.face(extrusion, (group, places, *offset), operand, &features)?;
             if face.is_some() || places.same_component() {
                 clear(operand);
             }
@@ -185,7 +186,7 @@ impl Inputs<'_> {
         extrusion: &Extrusion<'_>,
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, Option<f64>),
         operand: &DesignFaceOperand,
-        ordinals: &Ordinals<'_>,
+        features: &FeatureStates<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         let names_own_face = operand
             .recipe_references
@@ -214,11 +215,10 @@ impl Inputs<'_> {
             self.naming_spaces,
         )
         .and_then(|component| component.history(document_prefix(&group.id), self.histories))
-        .and_then(|history| {
-            Some((
-                history,
-                self.entered_state(extrusion.scope, history, ordinals)?,
-            ))
+        .and_then(|position| {
+            let (_, state) = last_state_in(features.before(extrusion.scope), position)?;
+            let history = &self.histories[position];
+            Some((history, history.states().get(state)?))
         });
         match entered {
             Some(entered) => {
@@ -317,54 +317,6 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The state of `history` before `scope`: that of the last scope before it
-    /// in the timeline that commits to the history. A scope that can commit to
-    /// several histories leaves the state open.
-    fn entered_state<'h>(
-        &self,
-        scope: &DesignParameterScope,
-        history: &'h AsmHistory,
-        ordinals: &Ordinals<'_>,
-    ) -> Option<&'h AsmDeltaState> {
-        let stream = native_stream(&scope.id)?;
-        let position = *ordinals.get(&(stream, scope.record_index))?;
-        let mut last: Option<(u64, bool, i64)> = None;
-        for other in self.scopes {
-            if native_stream(&other.id) != Some(stream) {
-                continue;
-            }
-            let Some((&at, state_id)) = ordinals
-                .get(&(stream, other.record_index))
-                .zip(other.history_state_id())
-            else {
-                continue;
-            };
-            let stored = history
-                .states()
-                .iter()
-                .any(|state| state.state_id == state_id);
-            if !stored || at >= position || last.is_some_and(|(held, ..)| held >= at) {
-                continue;
-            }
-            let commits = match self.scope_histories.get(&other.id) {
-                Some(bound) if *bound != history.id => continue,
-                Some(_) => true,
-                None => unique_history_state(self.histories, state_id).is_some(),
-            };
-            last = Some((at, commits, state_id));
-        }
-        let (_, commits, state_id) = last?;
-        if !commits {
-            return None;
-        }
-        sole(
-            history
-                .states()
-                .iter()
-                .filter(|state| state.state_id == state_id),
-        )
-    }
-
     /// The planes of the end caps of `extrusion`, in the frame of its component:
     /// the faces that it makes or changes across its travel and away from its
     /// start. A plane in which it changes or removes a face of the state before
@@ -373,28 +325,27 @@ impl Inputs<'_> {
     fn caps(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
-            let sweep = frame.normal.get().unit()?;
-            let start = match extrusion.travel.start {
-                TravelStart::ProfilePlane => frame.origin.get(),
-                TravelStart::Offset(offset) => {
-                    frame.origin.get().translated(frame.normal.get(), offset)
-                }
-                TravelStart::Faces { .. } | TravelStart::Unread => return None,
-            };
+            let normal = frame.normal.get();
+            let sweep = normal.unit()?;
+            let start = frame
+                .origin
+                .get()
+                .translated(normal, extrusion.travel.start_height()?);
             let state =
                 extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
             let history = &self.histories[state.history];
             let current = &history.states()[state.state];
             let previous = &history.states()[state.previous];
             let (before, after) = history.topology(previous).zip(history.topology(current))?;
-            let earlier = transitions_between(self.histories, history, current, previous)?
-                .into_iter()
+            let earlier = history
+                .interval(current, previous.state_id)?
+                .transitions()
                 .map(|transition| &transition.topology.faces)
                 .flat_map(|faces| faces.updated.iter().chain(&faces.deleted))
                 .filter_map(|slot| exact_plane(&before, *slot))
                 .collect::<Vec<_>>();
             let tolerances = (self.linear_tolerance, self.angular_tolerance);
-            let caps = changed_faces(self.histories, history, current, previous)?
+            let caps = changed_faces(history, current, previous)?
                 .into_iter()
                 .filter_map(|slot| exact_plane(&after, slot))
                 .filter(|cap| crosses_travel(cap, start, sweep, tolerances))

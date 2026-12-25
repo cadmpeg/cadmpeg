@@ -96,6 +96,23 @@ pub fn instance_bodies<'ir>(
     })
 }
 
+/// The part of `path` that decides the state of its last instance and of each
+/// instance below it: from the outermost occurrence with an override that
+/// leads through the last instance, else the last occurrence alone.
+#[must_use]
+pub fn decisive_path<'a, 'ir>(path: &'a [&'ir Occurrence]) -> &'a [&'ir Occurrence] {
+    let Some(last) = path.len().checked_sub(1) else {
+        return path;
+    };
+    let from = path.iter().enumerate().position(|(at, holder)| {
+        holder
+            .overrides
+            .iter()
+            .any(|nested| nested.path.past(ids(&path[at + 1..])).is_some())
+    });
+    &path[from.unwrap_or(last)..]
+}
+
 fn ids<'a>(path: &'a [&Occurrence]) -> impl Iterator<Item = &'a OccurrenceId> {
     path.iter().map(|occurrence| &occurrence.id)
 }

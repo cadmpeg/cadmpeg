@@ -16,8 +16,8 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
-    bounded_face_member, changed_boundary_operand, face_name_tag, history_scope,
-    operand_group_wire, tetrahedron_topology, two_scope_timeline,
+    authored_timeline, bounded_face_member, changed_boundary_operand, face_name_tag, history_scope,
+    operand_group_wire, tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -220,7 +220,7 @@ fn run_withdrawn(
             withdrawn,
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
-            timelines: &[two_scope_timeline(STREAM, order.map(u64::from))],
+            timelines: &[authored_timeline(STREAM, &order.map(u64::from))],
             histories,
             scope_histories: &HashMap::from([(source, history_id("a")), (scope, history_id("b"))]),
             linear_tolerance: 1.0e-8,
@@ -447,6 +447,7 @@ fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
         let (targets, losses) = crate::history::extrude_target::bind(
             &[extrusion(&scope, profile, travel)],
             &[sketch],
+            &HashMap::new(),
             &mut crate::history::extrude_target::Inputs {
                 groups: &groups,
                 places: &places,

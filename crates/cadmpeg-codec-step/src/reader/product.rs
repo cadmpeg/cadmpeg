@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::graph::{Descent, Refusal};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
@@ -34,12 +34,12 @@ mod bodies;
 /// at the limit and reports one loss.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(super) const MAX_OCCURRENCES: usize = 100_000;
-const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION_FORMATION",
     "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE",
     "FINAL_SOLUTION",
 ];
-const PRODUCT_DEFINITION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION",
     "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS",
     "DUCTING_SYSTEM",
@@ -157,8 +157,8 @@ pub(super) fn decode(
         }
     }
     let mut shape_bindings = shape_bindings(exchange, &definitions, topology, ctx)?;
-    // An assembly's shape representation places its components and holds
-    // no body of its own.
+    // ISO 10303-44 names the relating definition of a usage the assembly. Its
+    // shape representation places its components and holds no body of its own.
     let mut assemblies = HashSet::new();
     for (_, record) in exchange.entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE") {
         if let Some(parent) = named_parameter(record, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 3)
@@ -285,10 +285,8 @@ pub(super) fn decode(
                     "{owner} omitted uncommitted shape body reference(s): {missing}"
                 )));
             }
-            if has_shape_binding
-                && bodies.is_empty()
-                && !definition.is_some_and(|definition| assemblies.contains(&definition))
-            {
+            let is_assembly = definition.is_some_and(|definition| assemblies.contains(&definition));
+            if has_shape_binding && bodies.is_empty() && !is_assembly {
                 losses.push(StepLossCode::DecodeWarning.note(format!(
                     "{owner} has a shape representation with no committed topology body"
                 )));
@@ -298,7 +296,11 @@ pub(super) fn decode(
                 definition.and_then(|definition| definition_units.get(&definition).cloned());
             ir.model.product_definitions.push(ProductDefinition {
                 id: product_definition_id.clone(),
-                kind: Some(ProductDefinitionKind::Part),
+                kind: Some(if is_assembly {
+                    ProductDefinitionKind::Assembly
+                } else {
+                    ProductDefinitionKind::Part
+                }),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
@@ -601,6 +603,29 @@ pub(super) fn decode(
                  product definition levels"
             ),
         );
+    }
+    let tops = definitions
+        .keys()
+        .copied()
+        .filter(|definition| !child_definitions.contains(definition));
+    let placed = reached(tops, |definition| {
+        children(definition)
+            .iter()
+            .map(|usage| usages[usage].child_definition)
+    });
+    if had_roots {
+        for (&usage_id, _) in usages
+            .iter()
+            .filter(|(_, usage)| !placed.contains(&usage.parent_definition))
+        {
+            exchange.lost().give_up_for(
+                usage_id,
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
+                    "NAUO #{usage_id} is reached from no root product definition"
+                )),
+            );
+        }
     }
     if !had_roots && !usages.is_empty() {
         losses.push(
@@ -1458,7 +1483,7 @@ fn subtype_parameters<'a>(
         .map(|_| record.partials.first().parameters.as_slice())
 }
 
-fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
+pub(super) fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
     subtype_parameters(record, "PRODUCT_DEFINITION", PRODUCT_DEFINITION_TYPES)
 }
 

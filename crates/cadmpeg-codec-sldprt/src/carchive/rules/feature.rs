@@ -33,6 +33,7 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+pub(crate) mod surface_extension;
 mod sweep_options;
 mod thread;
 
@@ -151,13 +152,11 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
     let mut selectors = Vec::new();
     for index in 0..count {
         bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
-        selectors.push(
-            if bounding_box::body_selector_len(r, index + 1 == count).is_some() {
-                bounding_box::body_selector(r)?
-            } else {
-                V::None
-            },
-        );
+        selectors.push(if bounding_box::body_selector_at(r, index + 1 == count) {
+            bounding_box::body_selector(r)?
+        } else {
+            V::None
+        });
     }
     let count = r.u32()?;
     if count > 4096 {
@@ -638,13 +637,11 @@ fn named_object_start(reader: &Reader<'_>, cursor: usize, declared: bool) -> Res
 /// Whether the named object whose name `CString` starts at `cursor` has an object identifier other than
 /// `0xffffffff`, the identifier of a dimension's parameter object.
 fn named_object_has_id(reader: &Reader<'_>, cursor: usize) -> bool {
-    let Ok(length) = reader.byte(cursor + 3) else {
-        return false;
-    };
-    length != 0xff
-        && reader
-            .pu32(cursor + 4 + 2 * usize::from(length) + NAME_TO_OBJECT_ID)
+    reader.cstring_end(cursor).is_some_and(|end| {
+        reader
+            .pu32(end + NAME_TO_OBJECT_ID)
             .is_ok_and(|id| id != u32::MAX)
+    })
 }
 
 /// The first part of a bend table that starts at `at`: u16 `0`, u8 `1`, three axes, the `CString` of the bend table
@@ -682,7 +679,7 @@ fn bend_table_axes(reader: &Reader<'_>, at: usize) -> Option<(usize, usize)> {
             return None;
         }
     }
-    let end = unicode_cstring_end(reader, cursor)?;
+    let end = reader.cstring_end(cursor)?;
     (reader.eq(
         end + table_axes_end::AXIS_COUNT,
         &table_axes_end::AXIS_COUNT_VALUE.to_le_bytes(),
@@ -1147,24 +1144,6 @@ fn named_object_within(
     Ok(None)
 }
 
-/// The end of the `CString` that starts at `at`, or `None` where none starts there.
-fn unicode_cstring_end(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    if !reader.eq(at, &FFFEFF) {
-        return None;
-    }
-    let length_at = at + FFFEFF.len();
-    let short = reader.byte(length_at).ok()?;
-    let (start, units) = if short == 0xff {
-        (
-            length_at + 1 + U16_LEN,
-            usize::from(reader.pu16(length_at + 1).ok()?),
-        )
-    } else {
-        (length_at + 1, usize::from(short))
-    };
-    start.checked_add(units.checked_mul(U16_LEN)?)
-}
-
 /// The lengths of a zero run in front of a block's fixed bytes that the listed lengths do not cover.
 const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
 
@@ -1290,7 +1269,7 @@ mod tests;
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, WalkedMirror,
-    WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, WalkedThread, WalkedThreadEnd, V,
+    WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -2183,30 +2162,20 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     for value in &mut big_m {
         *value = V::from(reader.u32()?);
     }
+    let made = big_m
+        .iter()
+        .filter_map(|id| u32::try_from(id.as_int()?).ok());
+    let made = made.collect::<Vec<_>>();
+    if let Some(&(_, at)) = reader.open.last().filter(|_| !made.is_empty()) {
+        reader.made_bodies.push((at, made));
+    }
     let kind = reader.u32()?;
     let groups = reader.u32()?;
     if !matches!(kind, 0 | 2 | 3) || !matches!(groups, 0 | 1) {
         return Err(bad(format!("{class} head t={kind} g={groups}")));
     }
     if groups != 0 {
-        let found = reader.u16()?;
-        let mut bodies = Vec::new();
-        for i in 0..found {
-            if i != 0 {
-                let raw = reader.pu32(reader.p)?;
-                let ns = usize::try_from(raw)
-                    .map_err(|_| bad("body selector count exceeds address space"))?;
-                let len = 4 + 4 * ns + 12;
-                if 0 < raw
-                    && raw <= BODY_SELECTOR_IDS
-                    && objat(reader, reader.p + len)
-                    && !objat(reader, reader.p)
-                {
-                    reader.skip(len);
-                }
-            }
-            bodies.push(reader.ptr(None)?);
-        }
+        let bodies = bodies_with_selectors(reader)?;
         let mut head = V::map([
             ("h", V::from(head_)),
             ("n", V::from(count_)),
@@ -3774,20 +3743,43 @@ fn body_ids(r: &mut Reader<'_>) -> Res<u16> {
     r.u16()
 }
 
+/// The bytes of a body selector after its identifiers: three u32 words.
+const BODY_SELECTOR_TAIL: usize = 12;
+
 /// A body's selector after its reference: a little-endian u32 count, that
-/// many u32 identifiers and three u32 (the first i32 `-1` or an identifier).
-pub(crate) fn body_selector(r: &mut Reader<'_>) -> Res<()> {
-    let n = r.u32()?;
-    if n > BODY_SELECTOR_IDS {
+/// many u32 identifiers and three u32 words, the first the i32 `-1`, `0` or an
+/// identifier. Gives the identifiers and the words.
+pub(crate) fn body_selector(r: &mut Reader<'_>) -> Res<(Vec<V>, [V; 3])> {
+    let count = r.u32()?;
+    if count > BODY_SELECTOR_IDS {
         return Err(bad("body selector count"));
     }
-    for _ in 0..n {
-        r.u32()?;
+    let ids = u32s(r, count)?;
+    let mut word = || r.u32().map(V::from);
+    Ok((ids, [word()?, word()?, word()?]))
+}
+
+/// The bytes of the body selector at `at`, where its count is from one to
+/// `most`.
+pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize, most: u32) -> Option<usize> {
+    let count = r.pu32(at).ok().filter(|count| (1..=most).contains(count))?;
+    Some(4 + 4 * usize::try_from(count).ok()? + BODY_SELECTOR_TAIL)
+}
+
+/// A u16 count and that many bodies, with a body selector before a body after
+/// the first where that body follows it.
+pub(crate) fn bodies_with_selectors(r: &mut Reader<'_>) -> Res<Vec<Ptr>> {
+    let count = r.u16()?;
+    let mut bodies = Vec::new();
+    for index in 0..count {
+        if index != 0 && !objat(r, r.p) {
+            let selector =
+                body_selector_len(r, r.p, BODY_SELECTOR_IDS).filter(|len| objat(r, r.p + len));
+            r.skip(selector.unwrap_or(0));
+        }
+        bodies.push(r.ptr(None)?);
     }
-    for _ in 0..3 {
-        r.u32()?;
-    }
-    Ok(())
+    Ok(bodies)
 }
 
 /// The most zero bytes between a solid reference and its body selector.
@@ -3803,7 +3795,8 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
             r.skip(z);
         }
     }
-    body_selector(r)
+    body_selector(r)?;
+    Ok(())
 }
 
 /// The bytes before a feature scope's bodies: eight zero bytes, u32 `1`
@@ -3962,6 +3955,7 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         rev_end::CONDITION - rev_end::ZERO_RUN,
     );
     let condition = r.pu32(start + rev_end::CONDITION)?;
+    r.turn_ends.push((start, condition));
     let face_at = start + rev_end::ZERO_GAP + REVOLVE_FACE_GAP;
     if zero_run && r.zeros(start + rev_end::ZERO_GAP, REVOLVE_FACE_GAP) && objat(r, face_at) {
         // An end at a face: zero bytes and the face reference after the end condition.
@@ -4225,45 +4219,6 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
     Ok(None)
 }
 
-/// Notes the features of the `section` and the `path` and the `options` of the sweep whose feature
-/// head is `head`, where it has a name. The result is its place in the list of the reader.
-fn note_sweep(
-    reader: &mut Reader<'_>,
-    head: &V,
-    section: Option<&Ptr>,
-    path: &Ptr,
-    options: Option<WalkedSweepOptions>,
-) -> Option<usize> {
-    let V::Str(name) = head.get("name") else {
-        return None;
-    };
-    let source = |curve: &Ptr| curve.value().and_then(curve_source);
-    reader.sweeps.push(WalkedSweep {
-        name: name.clone(),
-        section: section.and_then(source),
-        path: source(path),
-        options,
-        curve: WalkedSweepCurve::Unread,
-    });
-    reader.sweeps.len().checked_sub(1)
-}
-
-/// The feature number of the profile or the reference curve that a general curve reference holds
-/// at its first place.
-fn curve_source(value: &V) -> Option<u32> {
-    match value {
-        V::Map(_) => value
-            .get("fid")
-            .as_int()
-            .and_then(|fid| u32::try_from(fid).ok())
-            .filter(|fid| *fid != 0)
-            .or_else(|| curve_source(value.get("entry"))),
-        V::List(values) => curve_source(values.first()?),
-        V::Ptr(pointer) => curve_source(pointer.value()?),
-        _ => None,
-    }
-}
-
 /// The extrusion family (`moExtrusion_c`, `moRevolution_c`, `moSweepCut_c`,
 /// `moSMBaseFlange_c`, ...).
 pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -4364,9 +4319,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let section = reader.ptr(None)?;
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
+        let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = note_sweep(reader, &count, Some(&section), &path, options);
+        let sweep =
+            sweep_options::note_sweep(reader, &count, Some(&section), (&path, path_at), options);
         let mark = reader
             .find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
             .filter(|&mark| {
@@ -4502,9 +4459,10 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     if reader.eq(reader.p, &[1, 0]) && isclass(reader, reader.p + 2, &["moWireContact_c"])? {
         reader.skip(2);
         reader.ptr(Some(&["moWireContact_c"]))?;
+        let path_at = reader.p;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = note_sweep(reader, &count, None, &profile, options);
+        let sweep = sweep_options::note_sweep(reader, &count, None, (&profile, path_at), options);
         let end = if let Some(mark) =
             reader.find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
         {
@@ -4792,7 +4750,7 @@ fn sew_keeper_names_at(r: &Reader<'_>, outputs: &[V]) -> Option<(usize, usize)> 
                 if r.pu32(at).ok()? != id {
                     return None;
                 }
-                at = super::config::cstring_end(r, at + 4).ok()??;
+                at = r.cstring_end(at + 4)?;
             }
             Some((q, n))
         })
@@ -7071,6 +7029,9 @@ pub(crate) fn revolvsurfdata(r: &mut Reader<'_>) -> Res<V> {
     if !r.slice(r.p, REVOLVE_SURFACE_DATA).iter().all(|&b| b <= 1) {
         return Err(bad(format!("revolved surface data at +{}", r.p)));
     }
+    // Its first bytes are laid out as the turn block of a solid revolution.
+    let reverse = r.byte(r.p + turn::REVERSE)?;
+    r.surface_turns.push((r.p, u32::from(reverse)));
     r.skip(REVOLVE_SURFACE_DATA);
     Ok(V::None)
 }
@@ -7253,7 +7214,13 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     let options = contact_at.and_then(|at| sweep_options::after(r, at..end));
     let no_curve = matches!(options, Some((start, _)) if sweep_options::null_curve(r, start, end));
     let options = options.map(|(_, options)| options);
-    let sweep = note_sweep(r, &n, section.copied(), path, options);
+    let sweep = sweep_options::note_sweep(
+        r,
+        &n,
+        section.copied(),
+        (path, contact_at.unwrap_or(end)),
+        options,
+    );
     if no_curve {
         sweep_options::note_curve(r, sweep, &Ptr::Null);
     }
@@ -7944,18 +7911,6 @@ pub(crate) fn extendkeeper(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Bytes(bytes))
 }
 
-/// `moExtendRefSurfaceData_c`: a little-endian u16 count and that many
-/// edges (`moCompEdge_c`), then its bytes up to the next object.
-pub(crate) fn extenddata(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u16()?;
-    let edges = ptrs(r, usize::from(n))?;
-    let bytes = bytes_to_next_object(r, EXTEND_KEEPER_REACH, "extend data")?;
-    Ok(V::map([
-        ("edges", V::from(edges)),
-        ("tail", V::Bytes(bytes)),
-    ]))
-}
-
 /// The f64 values of a planar face geometry: a point and its normal.
 const PLANAR_FACE_VALUES: usize = 6;
 
@@ -8024,16 +7979,10 @@ pub(crate) fn wordarray(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(words))
 }
 
-/// A mirrored body's identifiers: a little-endian u32 count and that many
-/// u32, then three little-endian u32, the first i32 `-1` or an identifier.
+/// A mirrored body's selector.
 fn mirror_body_ids(r: &mut Reader<'_>) -> Res<V> {
-    let c = r.u32()?;
-    if c > 64 {
-        return Err(bad("mirror body id count"));
-    }
-    let ids = u32s(r, c)?;
-    let words = u32s(r, 3)?;
-    Ok(list(vec![list(ids), list(words)]))
+    let (ids, words) = body_selector(r)?;
+    Ok(list(vec![list(ids), list(words.into())]))
 }
 
 /// Array pairs of a matrix index helper.
@@ -8689,7 +8638,7 @@ fn framed_id_map_end(r: &Reader<'_>) -> Option<usize> {
             if r.pu32(q).ok()? != id {
                 return None;
             }
-            q = super::config::cstring_end(r, q + 4).ok()??;
+            q = r.cstring_end(q + 4)?;
         }
         Some(q)
     })
