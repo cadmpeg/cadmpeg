@@ -46763,7 +46763,7 @@ anchor = "the source-placement count follows that reference at offset 36"
 name = "component_pattern_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
 kind = "byte"
-section = "3.1"
+section = "Assembly operands"
 anchor = "The prologue of a rectangular or circular component-pattern scope"
 size = 26
 
@@ -46790,7 +46790,7 @@ anchor = "the u32 step count is at offset 22"
 name = "component_pattern_prefix_flagged"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
 kind = "byte"
-section = "3.1"
+section = "Assembly operands"
 anchor = "The prologue of a rectangular or circular component-pattern scope"
 size = 30
 
@@ -46830,7 +46830,7 @@ anchor = "the u32 step count is at offset 26"
 name = "component_pattern_copy_entry"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
 kind = "byte"
-section = "3.1"
+section = "Assembly operands"
 anchor = "A u32 entry count and the entries follow the component-pattern steps"
 size = 12
 
