@@ -198,6 +198,22 @@ fn ordered_samples_of_equal_ends_go_around_once() {
 }
 
 #[test]
+fn a_small_step_back_beside_the_start_stays_on_the_arc() {
+    const SLACK: f64 = 1.0e-3;
+    let near_start = [1.5 * SLACK, 0.8 * SLACK];
+    let open = [near_start[0], near_start[1], 1.0, 2.0];
+    assert_eq!(
+        sampled_arc_runs_forward([0.0, PI], &open, FRAC_PI_2, SLACK),
+        Some(true)
+    );
+    let turn = [near_start[0], near_start[1], 2.0, 4.0];
+    assert_eq!(
+        sampled_arc_runs_forward([0.0; 2], &turn, TAU, SLACK),
+        Some(true)
+    );
+}
+
+#[test]
 fn a_step_beyond_the_largest_one_leaves_the_arc_open() {
     let runs_forward =
         |end, samples: &[f64]| sampled_arc_runs_forward([0.0, end], samples, FRAC_PI_2, 1.0e-9);

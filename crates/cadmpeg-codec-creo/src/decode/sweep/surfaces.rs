@@ -1349,7 +1349,7 @@ pub(in crate::decode) fn orient_sampled_circle(
             from_start(axis.scale(-1.0))?
         };
     let span = end(&turned)?;
-    Some((CurveGeometry::Solved(turned), [0., span]))
+    (span > EPS_SAMPLE_ANGLE).then_some((CurveGeometry::Solved(turned), [0., span]))
 }
 
 fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {

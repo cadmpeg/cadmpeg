@@ -59,19 +59,30 @@ impl<'curve> DegreeOneSpline<'curve> {
             feet().min_by(|(_, left), (_, right)| left.distance.total_cmp(&right.distance))?;
         let bound = allowance(nearest.distance);
         let mut places = 0_usize;
-        let mut previous_within = false;
+        let mut previous_within = None;
         for (end, foot) in feet() {
-            let within = foot.distance <= bound;
-            let connected = previous_within
-                && self
-                    .pole(end - 1)
-                    .is_some_and(|corner| corner.distance(target) <= CORNER_REACH * bound);
-            if within && !connected {
+            if foot.distance > bound {
+                previous_within = None;
+                continue;
+            }
+            let connected = previous_within.is_some_and(|previous| {
+                self.joins(previous, end - 1)
+                    && self
+                        .pole(end - 1)
+                        .is_some_and(|corner| corner.distance(target) <= CORNER_REACH * bound)
+            });
+            if !connected {
                 places += 1;
             }
-            previous_within = within;
+            previous_within = Some(end);
         }
         (places == 1).then_some(nearest)
+    }
+
+    /// Whether the spline goes from the pole `first` to the pole `last`, which
+    /// has the same parameter, without a jump.
+    fn joins(self, first: usize, last: usize) -> bool {
+        (first..last).all(|index| self.pole(index) == self.pole(index + 1))
     }
 
     fn pole(self, index: usize) -> Option<Point3> {
@@ -188,6 +199,24 @@ mod tests {
         let folded = spline(&[[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]], None);
         assert_eq!(place(&folded, [0.0; 3], 1e-9), None);
         assert_eq!(place(&folded, [1.0, 0.0, 0.0], 1e-9), Some(1.0));
+    }
+
+    #[test]
+    fn a_jump_at_a_double_knot_parts_two_places() {
+        let double_knot = |poles: [[f64; 3]; 4]| {
+            let points = poles.map(|[x, y, z]| Point3::new(x, y, z)).to_vec();
+            NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0], points, None, false)
+                .expect("degree-one spline")
+        };
+        let (near, far) = ([0.0; 3], [1.0, 0.0, 0.0]);
+        // Both chords start at the target, at the parameters 0 and 1.
+        assert_eq!(
+            place(&double_knot([near, far, near, far]), near, 0.01),
+            None
+        );
+        // The repeated pole joins the chords at the parameter 1.
+        let joined = double_knot([near, far, far, [1.0, 1.0, 0.0]]);
+        assert_eq!(place(&joined, far, 0.01), Some(1.0));
     }
 
     #[test]

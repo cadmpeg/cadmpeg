@@ -210,10 +210,11 @@ pub fn sampled_arc_runs_forward(
         for &sample in samples {
             let mut current = offset(sample);
             // A sample at the start angle is at the start before the row
-            // leaves it, and one turn on after that.
+            // leaves it. After that it is one turn on, where the arc goes
+            // that far and the sample is no step back within `slack`.
             if previous <= slack && TAU - current <= slack {
                 current = 0.0;
-            } else if previous > slack && current <= slack {
+            } else if current <= slack && previous - current > slack && sweep + slack >= TAU {
                 current = TAU;
             }
             if !(-slack..=largest_step + slack).contains(&(current - previous))
