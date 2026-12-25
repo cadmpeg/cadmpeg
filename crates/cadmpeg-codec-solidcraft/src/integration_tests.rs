@@ -1667,4 +1667,5 @@ mod live_chain;
 mod operation_sizes;
 mod patterns;
 mod sketch_constructs;
+mod sketch_points;
 pub(crate) mod sketch_writer;

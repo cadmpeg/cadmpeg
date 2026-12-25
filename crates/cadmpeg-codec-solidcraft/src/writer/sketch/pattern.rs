@@ -376,7 +376,7 @@ pub(super) fn lower(
             }
             let seed = &ctx.curves[a];
             let result = &ctx.curves[b];
-            if ["type", "construction", "centerline"]
+            if ["type", "construction", "centerline", "infinite"]
                 .iter()
                 .any(|&key| seed[key] != result[key])
             {

@@ -491,6 +491,9 @@ impl Walk<'_, '_> {
         let mut typed = BTreeSet::new();
         // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
+        // The points that place each infinite line. The line has no ends, so
+        // they hold no role on it.
+        let mut placing = Vec::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
                 .get("id")
@@ -507,6 +510,14 @@ impl Walk<'_, '_> {
                     of: entity_id.clone(),
                     role,
                 });
+            }
+            if sketch::infinite_line(curve) {
+                loci.endless.insert(index);
+                placing.extend(
+                    ["a", "b"]
+                        .iter()
+                        .filter_map(|field| Some((index, curve.get(*field)?.as_u64()?))),
+                );
             }
             loci.curves.insert(index, entity_id.clone());
             typed.insert(curve_id.to_owned());
@@ -529,12 +540,26 @@ impl Walk<'_, '_> {
                         && constraint.get("p").and_then(Value::as_u64) == Some(0)
                 })
             });
+        let constrained = constraints::point_operands(body);
+        let only_placing: BTreeSet<u64> = placing
+            .iter()
+            .map(|&(_, point)| point)
+            .filter(|point| !roles.contains_key(point) && !constrained.contains(point))
+            .collect();
+        let has_origin = points
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|point| point.id == "origin");
+        placing.retain(|(_, point)| !only_placing.contains(point) || (*point == 0 && has_origin));
         let mut origin = None;
         for (index, point) in (0_u64..).zip(&points) {
             let Some(point) = point else {
                 continue;
             };
             let is_origin = point.id == "origin";
+            if !is_origin && only_placing.contains(&index) {
+                continue;
+            }
             let held = roles.remove(&index).unwrap_or_default();
             if is_origin && held.is_empty() && !origin_named {
                 continue;
@@ -563,7 +588,7 @@ impl Walk<'_, '_> {
             loci: &loci,
             scope: &self.scope,
         }
-        .relations(body, origin.as_ref());
+        .relations(body, origin.as_ref(), &placing);
         self.ir
             .design
             .sketch_constraints
@@ -614,6 +639,7 @@ fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     };
     let centre = || index("c").map(|point| (point, DefiningRole::Center));
     match curve.get("type").and_then(Value::as_str) {
+        Some("line") if sketch::infinite_line(curve) => Vec::new(),
         Some("line" | "conic") => ends(index("a"), index("b")),
         Some("arc") => ends(index("a"), index("b"))
             .into_iter()

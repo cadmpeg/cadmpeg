@@ -95,12 +95,31 @@ impl Points {
     }
 }
 
+/// The two points that place a line record: the ends of a line, or two points
+/// that an infinite line passes through.
+pub(super) fn line_points(geometry: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
+    match geometry {
+        PlanarCurve::Line { start, end } => Some([position(*start), position(*end)]),
+        PlanarCurve::InfiniteLine { through, direction } => {
+            let [u, v] = position(*through);
+            let [du, dv] = direction.get();
+            Some([[u, v], [u + du, v + dv]])
+        }
+        _ => None,
+    }
+}
+
 fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecError> {
+    if let Some(ends) = line_points(geometry) {
+        let [a, b] = ends.map(|end| points.add(end));
+        let mut line = json!({"type": "line", "a": a, "b": b});
+        if matches!(geometry, PlanarCurve::InfiniteLine { .. }) {
+            line["infinite"] = json!(true);
+        }
+        return Ok(line);
+    }
     Ok(match geometry {
         PlanarCurve::Point(p) => json!({"point": points.add(position(*p))}),
-        PlanarCurve::Line { start, end } => {
-            json!({"type": "line", "a": points.add(position(*start)), "b": points.add(position(*end))})
-        }
         PlanarCurve::Circle { center, radius } => {
             json!({"type": "circle", "c": points.add(position(*center)), "r": radius.get()})
         }
@@ -512,12 +531,11 @@ fn dist_end(
         return None;
     };
     let index = map.curve(operand)?;
-    match planar_of(ir, map, id)? {
-        PlanarCurve::Line { start, end } => Some(DistEnd::Line {
-            index,
-            a: position(*start),
-            b: position(*end),
-        }),
+    let geometry = planar_of(ir, map, id)?;
+    if let Some([a, b]) = line_points(geometry) {
+        return Some(DistEnd::Line { index, a, b });
+    }
+    match geometry {
         PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
             Some(DistEnd::Round {
                 index,
@@ -1628,7 +1646,9 @@ pub(super) fn record(
         };
         item["id"] = json!(indices.curve_id);
         entities.0.insert(entity.id.clone(), indices);
-        item["construction"] = json!(entity.construction.unwrap_or(false));
+        // An infinite line bounds no profile.
+        item["construction"] =
+            json!(entity.construction.unwrap_or(false) || item["infinite"] == true);
         item["centerline"] = json!(entity.centerline.unwrap_or(false));
         curves.push(item);
     }
