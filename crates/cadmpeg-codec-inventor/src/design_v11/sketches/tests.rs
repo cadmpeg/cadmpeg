@@ -230,7 +230,12 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     }
     let constraint = crate::sketch::read::design_constraint(
         &crate::sketch::read::PendingConstraint {
-            decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
+            decision: crate::sketch::read::RelationDecision::Typed(
+                cadmpeg_ir::design::ops::sketch::SketchRelation::Horizontal {
+                    a: cadmpeg_ir::design::ops::sketch::Operand::Entity(entity_id("a")),
+                    b: None,
+                },
+            ),
             orientation: None,
             id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                 "inventor:design:sketch-constraint#horizontal",
