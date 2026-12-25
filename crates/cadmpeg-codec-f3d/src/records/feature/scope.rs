@@ -26,6 +26,8 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
+use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
     DesignExtrudeTargetWords, DesignExtrudeWalls,
@@ -2339,6 +2341,8 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
+                && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_profile_places.is_empty()
         }
     }
 }
@@ -2431,6 +2435,12 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_join_consumed_bodies"
     )]
     pub(crate) join_consumed_bodies: Option<Vec<DesignCombineBodyNode>>,
+    /// The faces of other components that end sides of the Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The components of each profile group that selects in another component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -5233,6 +5243,18 @@ impl DesignParameterScope {
     pub(crate) fn extrude_target_words(&self) -> Option<DesignExtrudeTargetWords> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_target_words)
+    }
+
+    /// The faces of other components that end sides of the Extrude.
+    pub(crate) fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    /// The components of each profile group that selects in another component.
+    pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())
     }
 
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {

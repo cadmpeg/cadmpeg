@@ -946,7 +946,7 @@ fn distinct_tied_seam_pcurve_candidates_are_reported_not_guessed() {
     assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
     assert_eq!(
         losses[0].message,
-        "curve #57 associates 2 pcurves with surface #28; Part 42 provides no non-seam selector, so the coedge has no pcurve"
+        "curve #57 associates 2 pcurves with surface #28 and the loop does not select one; the coedge has no pcurve"
     );
 }
 

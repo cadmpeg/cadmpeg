@@ -46,7 +46,7 @@ use cadmpeg_ir::CadIr;
 use crate::decode::withheld_part;
 use crate::kernel::{decode_kernel_carrier, select_assembly_carrier, ActiveCarrierState};
 use crate::loss::InventorLossCode;
-use crate::pmdc::Cursor;
+use crate::reader::Cursor;
 use crate::records::RseRecordTable;
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 
@@ -322,19 +322,10 @@ pub(crate) fn participant_body(
     // The body list: marker 6, then one entry of a word and a body node
     // reference per changed body. Only the participant entry form, whose
     // leading word is 2, joins.
-    let marker = [
-        cursor.u16("body list marker 0")?,
-        cursor.u16("body list marker 1")?,
-    ];
-    if marker != [6, 0x3000] {
+    if cursor.peek_u32("body list marker")? != 0x3000_0006 {
         return Ok(None);
     }
-    let count = usize::try_from(cursor.u32("body list count")?)
-        .map_err(|_| CodecError::malformed("Inventor body list count exceeds target range"))?;
-    if count > 0 {
-        cursor.u32("body list metadata")?;
-        cursor.u32("body list metadata")?;
-    }
+    let (count, _) = cursor.list_head(6, 8, "body list", Cursor::u32_array::<2>)?;
     let mut references = Vec::new();
     let mut unknown = 0usize;
     for _ in 0..count {

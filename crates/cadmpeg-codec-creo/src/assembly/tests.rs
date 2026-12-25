@@ -175,7 +175,14 @@ fn table_rows_decode_in_source_order() {
     let rows = table
         .members
         .iter()
-        .map(|member| (member.id, member.kind, member.name.as_str(), member.frame))
+        .map(|member| {
+            (
+                member.id,
+                member.kind,
+                member.name.as_str(),
+                member.frame.expect("placed"),
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         rows,
@@ -322,12 +329,12 @@ fn saved_rows_without_tha_ref_or_element_repeat_read() {
     assert_eq!(parsed.stop, None);
     assert_eq!(parsed.members.len(), 2);
     assert_eq!(
-        parsed.members[0].frame,
+        parsed.members[0].frame.expect("placed"),
         [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
     );
     assert_eq!(parsed.members[1].id, 0x0a0f);
     assert_eq!(
-        parsed.members[1].frame,
+        parsed.members[1].frame.expect("placed"),
         [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 340.0, 408.0, 1.0]
     );
 }
