@@ -118,6 +118,7 @@ pub(super) fn output_document(
         ir.clone()
     } else {
         super::without_faces_and_bodies(
+            ctx,
             ir,
             &BTreeSet::new(),
             &removed.iter().map(|body| body.as_str()).collect(),

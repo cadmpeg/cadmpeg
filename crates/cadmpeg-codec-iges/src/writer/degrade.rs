@@ -106,6 +106,7 @@ pub(super) fn synthesize_dropping(
             continue;
         }
         let smaller = without_faces_and_bodies(
+            ctx,
             &document,
             &culprits.faces.iter().map(String::as_str).collect(),
             &culprits.bodies.iter().map(String::as_str).collect(),

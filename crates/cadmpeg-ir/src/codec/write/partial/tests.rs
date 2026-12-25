@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 use crate::topology::{BodyKind, FaceLoops, RegionUnstated};
 
+use cadmpeg_core::decode::test_support::service_decode_context as context;
+
 use super::{without_faces_and_bodies, without_partial_topology};
 
 fn cube_with_partial_face() -> (crate::CadIr, String) {
@@ -23,7 +25,7 @@ fn messages(losses: &[crate::report::loss::LossNote]) -> Vec<&str> {
 #[test]
 fn complete_topology_needs_no_other_form() {
     let ir = crate::examples::unit_cube().unwrap();
-    assert!(without_partial_topology(&ir, "TEST", "shells")
+    assert!(without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .is_none());
 }
@@ -31,7 +33,7 @@ fn complete_topology_needs_no_other_form() {
 #[test]
 fn a_partial_face_is_left_out_and_its_solid_is_written_as_a_valid_sheet() {
     let (ir, partial) = cube_with_partial_face();
-    let (written, losses) = without_partial_topology(&ir, "TEST", "shells")
+    let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .unwrap();
     let geometry = &written.geometry;
@@ -60,7 +62,7 @@ fn a_marked_region_lists_its_shells_and_keeps_every_face() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     ir.geometry.regions[0].unstated = Some(RegionUnstated::Voids);
-    let (written, losses) = without_partial_topology(&ir, "TEST", "shells")
+    let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .unwrap();
     let geometry = &written.geometry;
@@ -81,9 +83,13 @@ fn a_dropped_face_opens_its_solid_into_a_valid_sheet() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     let dropped = ir.geometry.faces[0].id.as_str().to_owned();
-    let written =
-        without_faces_and_bodies(&ir, &BTreeSet::from([dropped.as_str()]), &BTreeSet::new())
-            .unwrap();
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+    )
+    .unwrap();
     let geometry = &written.geometry;
     assert_eq!(geometry.faces.len(), ir.geometry.faces.len() - 1);
     assert!(geometry
@@ -110,7 +116,7 @@ fn dropping_every_face_leaves_out_the_shell_region_body_and_carriers() {
         .iter()
         .map(|face| face.id.as_str())
         .collect::<BTreeSet<_>>();
-    let written = without_faces_and_bodies(&ir, &faces, &BTreeSet::new()).unwrap();
+    let written = without_faces_and_bodies(&context(), &ir, &faces, &BTreeSet::new()).unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -127,8 +133,13 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
-    let written =
-        without_faces_and_bodies(&ir, &BTreeSet::new(), &BTreeSet::from([body.as_str()])).unwrap();
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::new(),
+        &BTreeSet::from([body.as_str()]),
+    )
+    .unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -138,4 +149,25 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
     assert!(geometry.coedges.is_empty());
     assert!(geometry.edges.is_empty());
     assert!(geometry.points.is_empty());
+}
+
+#[test]
+fn a_name_that_spells_an_identity_does_not_keep_a_carrier() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped = ir.geometry.faces[0].id.as_str().to_owned();
+    let surface = ir.geometry.faces[0].surface.clone();
+    ir.geometry.faces[1].name = Some(surface.as_str().to_owned());
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    assert!(written
+        .geometry
+        .surfaces
+        .iter()
+        .all(|row| row.id != surface));
 }

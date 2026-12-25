@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -187,14 +188,22 @@ fn has_brep_topology(ir: &CadIr) -> bool {
 ///
 /// Returns [`CodecError::NotImplemented`] when the model holds bodies and no
 /// B-Rep topology, or a carrier family has no transmit writer.
-pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+pub(crate) fn encode(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
     let source = input.ir;
     let absent = Presence::new(source).absent_parts().bodies;
     let present = if absent.is_empty() {
         Cow::Borrowed(source)
     } else {
         let absent = absent.iter().map(|body| body.as_str()).collect();
-        Cow::Owned(without_faces_and_bodies(source, &BTreeSet::new(), &absent)?)
+        Cow::Owned(without_faces_and_bodies(
+            ctx,
+            source,
+            &BTreeSet::new(),
+            &absent,
+        )?)
     };
     let MeshBodies {
         ir: meshed,
