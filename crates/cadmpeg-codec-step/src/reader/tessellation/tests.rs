@@ -117,6 +117,21 @@ fn mesh_by_id<'a>(
         .unwrap_or_else(|| panic!("missing tessellation {id}"))
 }
 
+#[track_caller]
+fn mesh_by_id_for_case<'a>(
+    case: &str,
+    decoded: &'a cadmpeg_ir::codec::DecodeResult,
+    id: &str,
+) -> &'a cadmpeg_ir::tessellation::Tessellation {
+    decoded
+        .ir()
+        .model
+        .tessellations
+        .iter()
+        .find(|mesh| mesh.id.as_str() == id)
+        .unwrap_or_else(|| panic!("{case}: missing tessellation {id}"))
+}
+
 #[test]
 fn tessellation_normal_rows_are_validated_and_omitted_when_empty_or_invalid() {
     for (case, from, to, mesh_id, warning, expect_warning) in [
@@ -138,7 +153,7 @@ fn tessellation_normal_rows_are_validated_and_omitted_when_empty_or_invalid() {
         ),
     ] {
         let decoded = decode_tessellation(&[(from, to)], "");
-        let mesh = mesh_by_id(&decoded, mesh_id);
+        let mesh = mesh_by_id_for_case(case, &decoded, mesh_id);
         assert!(mesh.vertex_normals().is_empty(), "{case}");
         assert_eq!(
             has_loss(
@@ -307,7 +322,7 @@ fn product_tessellation_admission_follows_relationship_kind() {
         ),
     ] {
         let decoded = decode_tessellation(edits, &format!("{PRODUCT_RECORDS}\n{link}"));
-        let mesh = mesh_by_id(&decoded, "step:tessellation:mesh#7");
+        let mesh = mesh_by_id_for_case(case, &decoded, "step:tessellation:mesh#7");
         assert!(mesh.of.body().is_none(), "{case}");
         if check_source_object {
             assert_eq!(
@@ -616,7 +631,7 @@ fn tessellated_exact_body_ownership_links_resolve() {
 
     for (case, edits, extra, mesh_id, forbidden_losses) in cases {
         let decoded = decode_tessellation(edits, extra);
-        let mesh = mesh_by_id(&decoded, mesh_id);
+        let mesh = mesh_by_id_for_case(case, &decoded, mesh_id);
         assert_eq!(
             mesh.of.body().map(cadmpeg_ir::ids::BodyId::as_str),
             Some("step:data:body#38"),

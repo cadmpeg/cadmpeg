@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::assert_case_no_groups;
+use super::assert_case_sole_boundary;
 use super::assert_case_sole_groups;
 use super::assert_case_wrong_and_truncated;
-use super::assert_sole_boundary;
 use super::boundary_entries;
 use super::by_sequence;
 use super::dir_entries;
@@ -96,7 +96,12 @@ fn type212_and_213_note_boundaries_and_recovery() {
         format!("{p213}, 1, 9, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A', 1, 3, 1, 5"),
         format!("{p213}, 1, 1, 1, 1, 1, 0, 'bad', 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A', 1, 3, 1, 5"),
     ] {
-        assert_sole_boundary(&parsed_record(7, &spec), &directory, 33);
+        assert_case_sole_boundary(
+            "type213_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover",
+            &parsed_record(7, &spec),
+            &directory,
+            33,
+        );
     }
     let mut malformed = vec![
         parse_tokens(&format!("{p213}, 1.5, 1, 3, 1, 5")),
@@ -232,7 +237,10 @@ fn entity_table_forms_boundaries_precede_valid_generic_alternatives() {
         ]);
         let directory = by_sequence(&entries);
         let record = parsed_record(9, spec);
-        assert!(generic_starts(&record).iter().any(|s| *s != start));
+        assert!(
+            generic_starts(&record).iter().any(|s| *s != start),
+            "type416_entity_table_boundary_precedes_valid_generic_alternative (form {form})"
+        );
         assert_case_sole_groups(
             "type416_entity_table_boundary_precedes_valid_generic_alternative",
             &record,

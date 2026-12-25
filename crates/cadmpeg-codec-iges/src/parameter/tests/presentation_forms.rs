@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::assert_case_no_groups;
+use super::assert_case_sole_boundary;
 use super::assert_case_sole_groups;
-use super::assert_sole_boundary;
 use super::by_sequence;
 use super::dir_entries;
 use super::generic_starts;
@@ -280,8 +280,7 @@ fn type406_entity_table_boundaries_follow_declared_fields() {
         let entries = dir_entries(dir);
         let directory = by_sequence(&entries);
         let record = parsed_record(seq, spec);
-        let groups = assert_sole_boundary(&record, &directory, expected_start);
-        assert_eq!(groups.token_start, expected_start, "{name}");
+        assert_case_sole_boundary(name, &record, &directory, expected_start);
     }
 }
 

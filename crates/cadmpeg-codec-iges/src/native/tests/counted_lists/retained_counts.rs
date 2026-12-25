@@ -428,11 +428,22 @@ fn decode_overdeclared_sectioned_area_charges_the_loss_and_reads_no_island() {
     );
 }
 
+#[track_caller]
 fn assert_no_count_loss(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(
         code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
         0,
         "{:#?}",
+        result.report().losses
+    );
+}
+
+#[track_caller]
+fn assert_no_count_loss_case(case: &str, result: &cadmpeg_ir::codec::DecodeResult) {
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
+        0,
+        "{case}: {:#?}",
         result.report().losses
     );
 }
@@ -469,7 +480,7 @@ fn decode_counted_lists_retain_negative_declared_counts() {
         let fields = first_fields(&result, arena);
         assert_eq!(fields[count_field], -1, "{name}");
         assert!(fields[list_field].as_array().unwrap().is_empty(), "{name}");
-        assert_no_count_loss(&result);
+        assert_no_count_loss_case(name, &result);
     }
 }
 
@@ -567,7 +578,7 @@ fn decode_counted_lists_read_a_final_entry_present_in_part() {
             assert_eq!(list[1][0], first, "{name}");
             assert!(list[1][1].is_null(), "{name}");
         }
-        assert_no_count_loss(&result);
+        assert_no_count_loss_case(name, &result);
     }
 }
 

@@ -151,16 +151,32 @@ fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRe
     }
 }
 
-/// Parses a comma-separated parameter token list: empty -> `Omitted`, `'...'` -> `String`,
-/// `i64::MAX` -> `Integer(i64::MAX)`, `FRAC_PI_2` -> `real(FRAC_PI_2)`, decimal -> `real`,
-/// otherwise -> `Integer`.
+/// Parses a comma-separated parameter token list: empty slot between commas -> `Omitted`,
+/// `'...'` -> `String` (strings may not contain `,` or `'`), `i64::MAX` -> `Integer(i64::MAX)`,
+/// `FRAC_PI_2` -> `real(FRAC_PI_2)`, decimal -> `real`, otherwise -> `Integer`.
+/// Panics on an empty string, a leading or trailing comma, or an unbalanced quote.
 pub(super) fn parse_tokens(spec: &str) -> Vec<TokenValue> {
-    spec.split(',')
+    let trimmed = spec.trim();
+    assert!(!trimmed.is_empty(), "empty token fixture");
+    assert!(
+        !trimmed.starts_with(',') && !trimmed.ends_with(','),
+        "leading or trailing comma in token fixture: {spec:?}"
+    );
+    trimmed
+        .split(',')
         .map(|raw| {
             let item = raw.trim();
             if item.is_empty() {
                 TokenValue::Omitted
-            } else if let Some(text) = item.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            } else if item.starts_with('\'') || item.ends_with('\'') {
+                let text = item
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .unwrap_or_else(|| panic!("unbalanced quote in token fixture: {item:?}"));
+                assert!(
+                    !text.contains('\''),
+                    "unbalanced quote in token fixture: {item:?}"
+                );
                 TokenValue::String(text.as_bytes().to_vec().into())
             } else if item == "i64::MAX" {
                 TokenValue::Integer(i64::MAX)
@@ -173,6 +189,24 @@ pub(super) fn parse_tokens(spec: &str) -> Vec<TokenValue> {
             }
         })
         .collect()
+}
+
+#[test]
+fn parse_tokens_rejects_empty_trailing_comma_and_unbalanced_quotes() {
+    for bad in [
+        "",
+        "   ",
+        "1, 2,",
+        ",1, 2",
+        "'unclosed",
+        "unopened'",
+        "'a'b'",
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| parse_tokens(bad)).is_err(),
+            "expected panic for {bad:?}"
+        );
+    }
 }
 
 pub(super) fn parsed_record(sequence: u32, spec: &str) -> ParameterRecord {
@@ -188,6 +222,17 @@ pub(super) fn dir_entries(specs: &[(u32, i64, i64)]) -> Vec<DirectoryEntry> {
         .collect()
 }
 
+/// Case-tagged wrapper over [`assert_sole_boundary`] for table-driven boundary tests.
+#[track_caller]
+pub(super) fn assert_case_sole_boundary(
+    case: &str,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+) -> TrailingPointerGroups {
+    assert_sole_boundary_for(Some(case), record, directory, token_start)
+}
+
 /// Case-tagged wrapper over [`assert_sole_groups`] for table-driven boundary tests.
 #[track_caller]
 pub(super) fn assert_case_sole_groups(
@@ -198,7 +243,7 @@ pub(super) fn assert_case_sole_groups(
     associations: &[u32],
     properties: &[u32],
 ) {
-    let groups = assert_sole_boundary(record, directory, token_start);
+    let groups = assert_case_sole_boundary(case, record, directory, token_start);
     assert_eq!(
         groups.associations().copied().collect::<Vec<_>>(),
         associations,
@@ -220,24 +265,7 @@ pub(super) fn assert_case_no_groups(
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
 ) {
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        record,
-        directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    let primary_end = entity_primary_end(record, directory);
-    assert_eq!(
-        analysis.candidate_count(record, primary_end),
-        0,
-        "{case}: {}",
-        boundary_case(record, directory)
-    );
-    assert_eq!(
-        analysis.valid_candidate_count(),
-        0,
-        "{case}: {}",
-        boundary_case(record, directory)
-    );
+    let analysis = analyzed_boundaries_for(Some(case), record, directory, 0);
     assert!(
         analysis.groups().is_none(),
         "{case}: {}",
@@ -245,7 +273,7 @@ pub(super) fn assert_case_no_groups(
     );
 }
 
-/// Case-tagged wrapper over `assert_sole_boundary` and `assert_case_no_groups`
+/// Case-tagged wrapper over [`assert_case_sole_boundary`] and [`assert_case_no_groups`]
 /// for string-encoded wrong-field and truncated records.
 #[track_caller]
 pub(super) fn assert_case_wrong_and_truncated(
@@ -257,16 +285,7 @@ pub(super) fn assert_case_wrong_and_truncated(
     truncated_records: &[&str],
 ) {
     for &spec in wrong_records {
-        let record = parsed_record(sequence, spec);
-        let Some(groups) = analyzed_boundaries(&record, directory, 1).groups() else {
-            panic!("{case}: no groups: {}", boundary_case(&record, directory));
-        };
-        assert_eq!(
-            groups.token_start,
-            token_start,
-            "{case}: {}",
-            boundary_case(&record, directory)
-        );
+        assert_case_sole_boundary(case, &parsed_record(sequence, spec), directory, token_start);
     }
     for &spec in truncated_records {
         assert_case_no_groups(case, &parsed_record(sequence, spec), directory);
@@ -287,8 +306,29 @@ fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryE
     )
 }
 
+fn boundary_case_for(
+    case: Option<&str>,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+) -> String {
+    match case {
+        Some(case) => format!("{case}: {}", boundary_case(record, directory)),
+        None => boundary_case(record, directory),
+    }
+}
+
 #[track_caller]
 fn analyzed_boundaries(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    count: usize,
+) -> TrailingPointerAnalysis {
+    analyzed_boundaries_for(None, record, directory, count)
+}
+
+#[track_caller]
+fn analyzed_boundaries_for(
+    case: Option<&str>,
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
     count: usize,
@@ -299,7 +339,7 @@ fn analyzed_boundaries(
         crate::global::GlobalTable::V5Later,
     );
     let primary_end = entity_primary_end(record, directory);
-    assert_candidate_counts(&analysis, record, directory, primary_end, count);
+    assert_candidate_counts_for(case, &analysis, record, directory, primary_end, count);
     analysis
 }
 
@@ -311,17 +351,29 @@ fn assert_candidate_counts(
     primary_end: Option<usize>,
     count: usize,
 ) {
+    assert_candidate_counts_for(None, analysis, record, directory, primary_end, count);
+}
+
+#[track_caller]
+fn assert_candidate_counts_for(
+    case: Option<&str>,
+    analysis: &TrailingPointerAnalysis,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    primary_end: Option<usize>,
+    count: usize,
+) {
     assert_eq!(
         analysis.candidate_count(record, primary_end),
         count,
         "{}",
-        boundary_case(record, directory)
+        boundary_case_for(case, record, directory)
     );
     assert_eq!(
         analysis.valid_candidate_count(),
         count,
         "{}",
-        boundary_case(record, directory)
+        boundary_case_for(case, record, directory)
     );
 }
 
@@ -336,21 +388,31 @@ fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &Directo
 }
 
 #[track_caller]
-fn assert_sole_boundary(
+fn assert_sole_boundary_for(
+    case: Option<&str>,
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
     token_start: usize,
 ) -> TrailingPointerGroups {
-    let Some(groups) = analyzed_boundaries(record, directory, 1).groups() else {
-        panic!("no groups: {}", boundary_case(record, directory));
+    let Some(groups) = analyzed_boundaries_for(case, record, directory, 1).groups() else {
+        panic!("no groups: {}", boundary_case_for(case, record, directory));
     };
     assert_eq!(
         groups.token_start,
         token_start,
         "{}",
-        boundary_case(record, directory)
+        boundary_case_for(case, record, directory)
     );
     groups
+}
+
+#[track_caller]
+fn assert_sole_boundary(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+) -> TrailingPointerGroups {
+    assert_sole_boundary_for(None, record, directory, token_start)
 }
 
 #[track_caller]
@@ -398,15 +460,16 @@ fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
 
 #[track_caller]
 fn assert_unambiguous_association(
+    case: &str,
     result: &cadmpeg_ir::codec::DecodeResult,
     id: &str,
     association: &str,
 ) {
-    assert!(!reports_ambiguous_boundary(result));
+    assert!(!reports_ambiguous_boundary(result), "{case}: {id}");
     assert_eq!(
         association_links(result, id),
         cadmpeg_core::json!([association]),
-        "{id}"
+        "{case}: {id}"
     );
 }
 

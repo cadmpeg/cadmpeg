@@ -317,7 +317,7 @@ fn decode_uses_curve_entity_boundaries_for_form7_associations() {
     ] {
         let result = decode(owned_test_file(&entities));
         assert!(!reports_ambiguous_boundary(&result), "{name}");
-        assert_unambiguous_association(&result, source_id, assoc_id);
+        assert_unambiguous_association(name, &result, source_id, assoc_id);
     }
 }
 

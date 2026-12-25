@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::assert_case_sole_boundary;
 use super::assert_case_sole_groups;
 use super::assert_case_wrong_and_truncated;
-use super::assert_sole_boundary;
 use super::by_sequence;
 use super::dir_entries;
 use super::directory_target_with_form;
@@ -233,7 +233,7 @@ fn legacy_entity_table_boundaries_precede_valid_generic_alternatives() {
                 assert_case_sole_groups(name, &record, &directory, start, assocs, props);
             }
             None => {
-                assert_sole_boundary(&record, &directory, start);
+                assert_case_sole_boundary(name, &record, &directory, start);
             }
         }
     }

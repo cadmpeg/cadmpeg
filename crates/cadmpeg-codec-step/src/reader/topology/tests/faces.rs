@@ -15,7 +15,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_sheet, decode_source, export, written_step};
-use crate::test_support::{assert_valid, reports_loss};
+use crate::test_support::{assert_valid, assert_valid_case, reports_loss};
 use crate::StepSchema;
 
 #[track_caller]
@@ -415,7 +415,7 @@ fn oriented_face_subtypes_compose_orientation() {
                 .all(|coedge| coedge.sense == expected_sense),
             "{case}"
         );
-        assert_valid(decoded.ir());
+        assert_valid_case(case, decoded.ir());
     }
 }
 

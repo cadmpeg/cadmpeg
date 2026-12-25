@@ -8,7 +8,7 @@ use crate::test_support::exchange::{
     decode_patched, decode_sheet, decode_source, equivalent_seam_source, AP214_SHEET,
 };
 use crate::test_support::has_loss;
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{assert_valid, assert_valid_case, reports_loss, retains_record};
 
 #[test]
 fn base_edges_without_curve_carriers_remain_topological_edges() {
@@ -212,7 +212,7 @@ fn seam_edge_rejects_unlisted_or_foreign_pcurve_references() {
                 "{case}"
             );
         }
-        assert_valid(decoded.ir());
+        assert_valid_case(case, decoded.ir());
     }
 }
 
