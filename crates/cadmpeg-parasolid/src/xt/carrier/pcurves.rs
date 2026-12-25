@@ -489,7 +489,6 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches(
 ) {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
     complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
-        ctx,
         ir,
         serialized,
         annotations,
@@ -499,14 +498,12 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches(
 
 #[cfg(test)]
 fn complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     serialized: &BTreeSet<(CurveId, SurfaceId, PcurveId)>,
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) {
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-        ctx,
         ir,
         serialized,
         0,
@@ -519,7 +516,6 @@ fn complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
 
 /// Complete tolerant intersection pcurves from serialized branches of one stream.
 pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     serialized: &BTreeSet<(CurveId, SurfaceId, PcurveId)>,
     coedge_start: usize,
@@ -1090,7 +1086,7 @@ fn edge_vertex_repair_sides(
                     .filter(|surface| is_blend_surface(index, surface))
             })
         },
-        |probe, budget| edge_vertex_repair_side(index, probe, budget),
+        |probe, budget| Ok(edge_vertex_repair_side(index, probe, budget)?),
     )
 }
 

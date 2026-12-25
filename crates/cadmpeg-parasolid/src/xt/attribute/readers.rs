@@ -20,7 +20,6 @@ use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::stream::{self, DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
 
 use super::attribute_action::AttributeAction;
-use super::attribute_field::AttributeField;
 use super::attribute_nodes;
 use super::entity_references::EntityReferences;
 use super::name_references::NameReferences;

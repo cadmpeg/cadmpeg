@@ -5067,13 +5067,13 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 ]
             },
             |((_, surface), pcurve), budget| {
-                pcurve_surface_endpoints_with_index_and_budget(
+                Ok(pcurve_surface_endpoints_with_index_and_budget(
                     &model_index,
                     surface,
                     pcurve,
                     None,
                     budget,
-                )
+                )?)
             },
         )?;
         for ((key, _), endpoints) in endpoint_tasks.iter().zip(endpoints) {

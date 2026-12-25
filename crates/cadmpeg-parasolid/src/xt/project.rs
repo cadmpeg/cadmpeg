@@ -2432,7 +2432,6 @@ pub(crate) fn emit_topology(
     )?;
     intersection_index.complete_from_stream(ir, intersection_starts);
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-        ctx,
         ir,
         &serialized_branch_pcurves,
         intersection_starts.coedges,
