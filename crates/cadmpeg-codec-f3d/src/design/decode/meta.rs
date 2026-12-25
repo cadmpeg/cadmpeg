@@ -1622,20 +1622,6 @@ pub(crate) fn is_construction_plane_entity(
     stream: &str,
     identity: u64,
 ) -> bool {
-    is_listed_as(types, stream, identity, OriginRole::Plane)
-}
-
-/// Return whether the Design type table lists `identity` under the
-/// construction-axis type and under no other type.
-pub(crate) fn is_construction_axis_entity(
-    types: &[SegmentType],
-    stream: &str,
-    identity: u64,
-) -> bool {
-    is_listed_as(types, stream, identity, OriginRole::Axis)
-}
-
-fn is_listed_as(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
     let Some(entry) = stream
         .strip_prefix("f3d:")
         .and_then(crate::ids::decode_identity_key_component)
@@ -1643,7 +1629,7 @@ fn is_listed_as(types: &[SegmentType], stream: &str, identity: u64, role: Origin
         return false;
     };
     with_origin_summary(types, &entry, |summary| {
-        summary.roles.get(&identity) == Some(&role)
+        summary.roles.get(&identity) == Some(&OriginRole::Plane)
     })
 }
 
