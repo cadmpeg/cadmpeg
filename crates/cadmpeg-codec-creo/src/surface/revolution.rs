@@ -627,7 +627,7 @@ mod tests {
         scalar(&mut body, -5.0);
         scalar(&mut body, 3.0);
         scalar(&mut body, 5.0);
-        push_fields(body, "18 e3 18 e4 0f 18 0f 18 10 18 e4 18 18 18");
+        push_fields(&mut body, "18 e3 18 e4 0f 18 0f 18 10 18 e4 18 18 18");
         let mut compact = body.clone();
         compact.extend_from_slice(&[0x2f, 0x14, 0x00]);
         let last_radius = compact.len();
@@ -686,7 +686,7 @@ mod tests {
             scalar(&mut body, -5.0);
             scalar(&mut body, 3.0);
             scalar(&mut body, 5.0);
-            push_fields(body, "18 e3 18 e4 0f 18 0f 18 10 18 e4 18 18 18");
+            push_fields(&mut body, "18 e3 18 e4 0f 18 0f 18 10 18 e4 18 18 18");
             body
         };
         for trailer in [&[0xe1, 0xe3][..], &[0xe1, 0xf7, 0x17, 0xe3][..]] {

@@ -1357,7 +1357,7 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
 
     let push_sketch = |payload: &mut Vec<u8>, planar: bool| -> (usize, usize) {
         let start = payload.len();
-        push_fields(&mut payload, "u32:3 u16:0 00*4 u32:1");
+        push_fields(payload, "u32:3 u16:0 00*4 u32:1");
         if planar {
             payload.extend(planar_point_record([0.0, 0.0], 2));
             payload.extend(planar_point_record([0.01, 0.0], 3));

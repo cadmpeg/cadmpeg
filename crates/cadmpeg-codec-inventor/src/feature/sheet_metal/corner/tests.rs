@@ -2,7 +2,6 @@
 use super::*;
 use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::test_support::sheet_metal::{feature, list, property, reference};
-use cadmpeg_test_support::bytes::set_fields;
 
 fn fixture() -> (PmDcFeature, PmDcFeature, Vec<PmDcFeatureProperty>) {
     let mut plate_slots = [0; 17];
@@ -676,7 +675,9 @@ fn seam_controls_use_the_separate_feature_slots() {
     use cadmpeg_ir::design::options::NativeOption;
     let (_, _, properties) = fixture();
     let mut slots = [0; 20];
-    set_fields(&mut slots, "0d 0a @13 0c");
+    slots[0] = 13;
+    slots[1] = 10;
+    slots[13] = 12;
     let source = feature(80, &slots);
     let operation = Operation::CornerSeam {
         edges: EdgeRead::Native("synthetic".into()),

@@ -740,7 +740,7 @@ fn component_vector_cell_count_includes_interleaved_path_slots() {
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0, 0]);
     for index in 0..4u32 {
-        push_fields(&mut payload, "u16:0x803e 00 00 34 80 37 00");
+        push_fields(payload, "u16:0x803e 00 00 34 80 37 00");
         payload.extend((37 + index).to_le_bytes());
         payload.extend(0x4ad9_837au32.wrapping_add(index).to_le_bytes());
         payload.extend((index + 1).to_le_bytes());
@@ -796,7 +796,7 @@ fn planar_surface_candidates_keep_only_defining_type_two_vectors() {
         payload.extend(COMPACT_EDGE_VECTOR_MARKER);
         payload.extend([0, 0]);
         for index in 0..4u32 {
-            push_fields(&mut payload, "u16:0x803e 00 00 34 80 37 00");
+            push_fields(payload, "u16:0x803e 00 00 34 80 37 00");
             payload.extend((source + index).to_le_bytes());
             payload.extend(0x4ad9_837a_u32.wrapping_add(index).to_le_bytes());
             payload.extend(if index == 3 { terminal } else { index + 1 }.to_le_bytes());

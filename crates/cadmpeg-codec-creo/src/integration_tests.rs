@@ -633,7 +633,7 @@ fn rotation_cylinder_pipeline_requires_the_stored_envelope_and_radius() {
             &[0x2f, 0x08, 0x00]
         });
         push_fields(
-            bytes,
+            &mut bytes,
             "e3 08 22 04 01 00 00 18*10 e3 0f 18 e5 0f 18 e5 0f 18 e5 e1 f7 25 e3",
         );
         bytes.extend_from_slice(b"crv_array\0\xf3\xf8\0");
