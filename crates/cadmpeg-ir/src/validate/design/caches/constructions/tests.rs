@@ -138,6 +138,37 @@ fn an_offset_plane_lies_at_its_distance_from_its_reference() {
 }
 
 #[test]
+fn a_plane_perpendicular_to_a_line_has_its_normal_along_the_line() {
+    let perpendicular = |entity: PrincipalEntity, normal: [f64; 3]| {
+        datum(DatumElement::Plane(construction(
+            vec![input(
+                Subject::Whole,
+                Relation::Perpendicular,
+                Some(principal(entity)),
+                None,
+            )],
+            Some(plane_at(5.0, normal)),
+        )))
+    };
+    let (along, against) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
+    let (tilted, across) = ([0.0, 0.6, 0.8], [0.0, 1.0, 0.0]);
+    for normal in [along, against] {
+        assert!(warnings(&perpendicular(PrincipalEntity::ZAxis, normal)).is_empty());
+    }
+    for normal in [tilted, across] {
+        assert_eq!(
+            warnings(&perpendicular(PrincipalEntity::ZAxis, normal)).len(),
+            1
+        );
+    }
+    assert!(warnings(&perpendicular(PrincipalEntity::XyPlane, across)).is_empty());
+    assert_eq!(
+        warnings(&perpendicular(PrincipalEntity::XyPlane, along)).len(),
+        1
+    );
+}
+
+#[test]
 fn a_point_coincides_with_its_built_reference() {
     let at = |z: f64| FinitePoint3::new(Point3::new(1.0, 2.0, z)).unwrap();
     let coincident = |z: f64| {

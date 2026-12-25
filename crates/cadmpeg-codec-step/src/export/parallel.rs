@@ -401,6 +401,7 @@ impl<'a> Builder<'a> {
         for (id, r) in chunk.curve_refs {
             self.curve_refs.insert(id, map_ref(r));
         }
+        self.consumed_curves.extend(chunk.consumed_curves);
         for (id, mut refs) in chunk.edge_refs {
             for r in &mut refs {
                 *r = map_ref(*r);
@@ -1337,6 +1338,7 @@ struct RegionChunk<'a> {
     emitter: ChunkEmitter,
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
@@ -1404,6 +1406,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 emitter: ChunkEmitter::new(tables.schema),
                 surface_refs: FastMap::default(),
                 curve_refs: FastMap::default(),
+                consumed_curves: BTreeSet::new(),
                 edge_refs: FastMap::default(),
                 edge_occurrence_refs: FastMap::default(),
                 edge_midpoints: FastMap::default(),
@@ -1505,6 +1508,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
         self.chunk.curve_refs.insert(id, r);
+    }
+
+    fn note_consumed_curve(&mut self, id: &'a str) {
+        self.chunk.consumed_curves.insert(id);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
