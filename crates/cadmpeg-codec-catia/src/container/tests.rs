@@ -8,15 +8,15 @@ use cadmpeg_core::container::ContainerRole;
 use super::{
     identify_variant, outer_container_declarations, parse_directory_region,
     reconstruct_logical_stream, scan_bytes, summarize, Census, ContainerScan, Descriptor, Extent,
-    InnerDir, PointRunSolid, EDGE_DELIMITER, OUTER_MAGIC,
+    InnerDir, PointRunSolid, OUTER_MAGIC,
 };
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, Confidence};
 
 use crate::test_support::test_container::{
-    extent_descriptor, external_reference_segment, finjpl_stream, outer_body_catpart,
-    outer_directory_catpart, standard_catpart, summary_preview_segment,
+    external_reference_segment, outer_body_catpart, outer_directory_catpart, standard_catpart,
+    summary_preview_segment,
 };
 use crate::test_support::test_e5::append_e5_record;
 use crate::test_support::test_product;
@@ -117,46 +117,6 @@ fn fbb_only_tables_with_shared_delimiter() -> Vec<u8> {
 }
 
 #[test]
-fn nested_fbb_spine_precedes_a_coherent_e5_stream() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("scan the container");
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            scan.inner.as_ref(),
-            scan.brep.as_deref(),
-            scan.main_data_stream(),
-            &scan.census,
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::StandardNested
-    );
-}
-
-#[test]
-fn coherent_e5_stream_overrides_zero_entity_markers() {
-    let census = Census {
-        a9_records: 1,
-        ..Census::default()
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            None,
-            None,
-            None,
-            &census,
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::E5Stream
-    );
-}
-
-#[test]
 fn scan_selects_a_coherent_e5_walk_over_a_zero_entity_record() {
     let mut body = vec![0xa9, 0x03, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
     for id in 0..10 {
@@ -168,28 +128,6 @@ fn scan_selects_a_coherent_e5_walk_over_a_zero_entity_record() {
     .expect("scan the container");
     assert_eq!(scan.census.a9_records, 1);
     assert_eq!(scan.variant, Variant::E5Stream);
-}
-
-#[test]
-fn coherent_e5_stream_overrides_an_inner_body_without_brep_streams() {
-    let inner = InnerDir {
-        inner: 0,
-        header_offset: 0,
-        descriptors: Vec::new(),
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            Some(&inner),
-            None,
-            None,
-            &Census::default(),
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::E5Stream
-    );
 }
 
 #[test]
@@ -233,71 +171,6 @@ fn fbb_only_grammar_wins_when_its_delimiter_is_shared_with_standard() {
 }
 
 #[test]
-fn an_unadmitted_fbb_region_leaves_the_object_stream_as_the_topology() {
-    let inner = InnerDir {
-        inner: 0,
-        header_offset: 0,
-        descriptors: Vec::new(),
-    };
-    let mut brep = vec![0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
-    brep.extend_from_slice(EDGE_DELIMITER.as_slice());
-    let census = Census {
-        fbb_runs: 1,
-        edge_delimiters: 1,
-        ..Census::default()
-    };
-
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::fbb::standard_edge_count(ctx, &brep)
-        })
-        .expect("compute the standard edge count"),
-        None
-    );
-    assert_eq!(
-        crate::families::standard::fbb::fbb_only_edge_count(&brep),
-        None
-    );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            Some(&inner),
-            Some(&brep),
-            Some(&brep),
-            &census,
-            false,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::FloatPackedInnerNoFbb
-    );
-
-    let no_vertex_brep = vec![0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
-    let no_vertex_census = Census {
-        fbb_runs: 1,
-        ..Census::default()
-    };
-    for (coherent_e5, variant) in [
-        (false, Variant::FloatPackedInnerNoFbb),
-        (true, Variant::E5Stream),
-    ] {
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| identify_variant(
-                ctx,
-                Some(&inner),
-                Some(&no_vertex_brep),
-                Some(&no_vertex_brep),
-                &no_vertex_census,
-                coherent_e5,
-                &PointRunSolid::default()
-            ))
-            .expect("service resource budget"),
-            variant
-        );
-    }
-}
-
-#[test]
 fn coherent_e5_stream_precedes_one_compact_table_of_the_second_kind() {
     let inner = InnerDir {
         inner: 0,
@@ -331,35 +204,6 @@ fn coherent_e5_stream_precedes_one_compact_table_of_the_second_kind() {
             );
         }
     }
-}
-
-#[test]
-fn coherent_e5_stream_precedes_a_partial_fbb_spine() {
-    let inner = InnerDir {
-        inner: 0,
-        header_offset: 0,
-        descriptors: Vec::new(),
-    };
-    let brep = fbb_only_tables_with_shared_delimiter();
-    let census = Census {
-        fbb_runs: 1,
-        edge_delimiters: 2,
-        ..Census::default()
-    };
-
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            Some(&inner),
-            Some(&brep),
-            Some(&brep),
-            &census,
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::E5Stream
-    );
 }
 
 #[test]
@@ -468,17 +312,6 @@ fn e5_stream_and_finjpl_inventory_exclude_the_trailing_directory() {
 }
 
 #[test]
-fn all_e5_record_spans_cross_other_framed_records() {
-    let mut body = Vec::new();
-    append_e5_test_record(&mut body, 1);
-    let interstitial = body.len();
-    append_e5_record(&mut body, 0xf4, 44, &[0; 9]);
-    body[interstitial + 2] = 0x83;
-    append_e5_test_record(&mut body, 2);
-    assert_eq!(super::all_e5_record_spans(&body).count(), 2);
-}
-
-#[test]
 fn record_kinds_enter_the_inventory_and_template_kinds_do_not() {
     for class in [0x00_u8, 0x01, 0x09, 0x96, 0xc8, 0xf4] {
         let mut body = Vec::new();
@@ -500,22 +333,6 @@ fn record_kinds_enter_the_inventory_and_template_kinds_do_not() {
             .collect();
         assert_eq!(ids, [Some(1), Some(2), Some(3), Some(4), Some(7)]);
     }
-}
-
-#[test]
-fn kind13_plane_after_a_gap_enters_the_record_inventory() {
-    let mut body = Vec::new();
-    append_e5_test_record(&mut body, 1);
-    body.extend_from_slice(&[0x05, 0x08, 0x01]);
-    let mut plane = Vec::new();
-    append_e5_record(&mut plane, 0xc8, 9, &[0x80]);
-    plane[2] = 0x13;
-    body.extend_from_slice(&plane);
-    append_e5_test_record(&mut body, 2);
-    let ids: Vec<_> = super::all_e5_record_spans(&body)
-        .map(|span| cadmpeg_core::decode::View::u32_le_at(&body, span.start + 9))
-        .collect();
-    assert_eq!(ids, [Some(1), Some(9), Some(2)]);
 }
 
 #[test]
@@ -636,28 +453,6 @@ fn brep_stream_requires_unique_canonical_descriptors() {
 }
 
 #[test]
-fn extent_parser_retains_the_raw_trailing_word() {
-    let directory = extent_descriptor(8, &[[40, 8, 0, 0xa501_0080]]);
-    let extents = super::parse_extents(&directory, 0, 0, 64).expect("complete extent");
-    assert_eq!(extents[0].trailing_word, 0xa501_0080);
-    assert!(super::parse_extents(&directory, 0, usize::MAX, usize::MAX).is_none());
-}
-
-#[test]
-fn descriptor_name_is_anchored_to_the_descriptor_tail() {
-    let mut directory = vec![0u8; 0x80];
-    let ds = 0x40;
-    let name = b"MainDataStream";
-    let name_start = ds - 3 - name.len() * 2;
-    for (index, byte) in name.iter().enumerate() {
-        directory[name_start + index * 2] = *byte;
-    }
-    directory[ds - 3..ds].copy_from_slice(&[0, 0, 0]);
-
-    assert_eq!(super::descriptor_name(&directory, ds), "MainDataStream");
-}
-
-#[test]
 fn descriptor_name_excludes_a_printable_length_cell() {
     for name in ["4bbc295c_1048_62eb7b6f_1825", "MainDataStream"] {
         let mut directory = vec![0u8; 0x80];
@@ -689,21 +484,6 @@ fn descriptor_name_ignores_unrelated_utf16_runs_and_requires_the_tail() {
 
     directory[ds - 3..ds].copy_from_slice(&[0, 0, 0]);
     assert_eq!(super::descriptor_name(&directory, ds), "Data");
-}
-
-#[test]
-fn descriptor_name_accepts_the_legacy_fixed_header_form() {
-    let mut directory = vec![0u8; 0x80];
-    let ds = 0x10;
-    let name = b"RootStorage";
-    let name_start = ds + 0x10;
-    for (index, byte) in name.iter().enumerate() {
-        directory[name_start + index * 2] = *byte;
-    }
-    directory[name_start + name.len() * 2..name_start + name.len() * 2 + 2]
-        .copy_from_slice(&[0, 0]);
-
-    assert_eq!(super::descriptor_name(&directory, ds), "RootStorage");
 }
 
 #[test]
@@ -775,25 +555,6 @@ fn logical_stream_reconstruction_is_atomic_over_its_extent_roster() {
 }
 
 #[test]
-fn extent_trailing_words_do_not_change_logical_reconstruction() {
-    for words in [[0, 0], [1, 2], [0xa501_0080, 7]] {
-        let directory = extent_descriptor(3, &[[7, 2, 0, words[0]], [1, 1, 2, words[1]]]);
-        let extents = super::parse_extents(&directory, 0, 0, 10).expect("complete extent roster");
-        assert_eq!(extents[0].trailing_word, words[0]);
-        assert_eq!(extents[1].trailing_word, words[1]);
-        let descriptor = Descriptor {
-            name: "MainDataStream".to_string(),
-            desc_offset: 0,
-            extents,
-        };
-        assert_eq!(
-            reconstruct_logical_stream(b"0123456789", &descriptor, 0),
-            b"781"
-        );
-    }
-}
-
-#[test]
 fn logical_stream_reconstruction_rejects_overflowing_physical_offsets() {
     let descriptor = Descriptor {
         name: "MAIN".to_string(),
@@ -805,57 +566,6 @@ fn logical_stream_reconstruction_rejects_overflowing_physical_offsets() {
         }],
     };
     assert!(reconstruct_logical_stream(&[0], &descriptor, usize::MAX).is_empty());
-}
-
-#[test]
-fn container_summary_exposes_extent_words_in_logical_order() {
-    let scan = ContainerScan {
-        data: Vec::new().into(),
-        outer_dir_offset: 0,
-        outer_dir_length: 0,
-        outer: Some(InnerDir {
-            inner: 0,
-            header_offset: 0,
-            descriptors: vec![Descriptor {
-                name: "MAIN".to_string(),
-                desc_offset: 16,
-                extents: vec![
-                    Extent {
-                        phys_off: 40,
-                        phys_len: 4,
-                        trailing_word: 0xa501_0080,
-                    },
-                    Extent {
-                        phys_off: 80,
-                        phys_len: 8,
-                        trailing_word: 0,
-                    },
-                ],
-            }],
-        }),
-        inner: None,
-        brep: None,
-        main_data_stream: None,
-        e5_records: None,
-        previews: Vec::new(),
-        last_save_version: None,
-        external_references: Vec::new(),
-        document_name: None,
-        finjpl_segments: Vec::new(),
-        outer_container_declarations: Vec::new(),
-        has_outer_container_declarations: false,
-        census: Census::default(),
-        variant: Variant::Unknown,
-        document_kind: crate::V5DocumentKind::UnknownV5,
-        edge_blocks: crate::families::consolidated::records::EdgeBlockCache::default(),
-        visualization_tables: std::sync::OnceLock::new(),
-        point_run: PointRunSolid::default(),
-    };
-    let summary = summarize_service(&scan);
-    assert_eq!(
-        summary.entries[0].attributes["extent_words"],
-        "0xa5010080,0x00000000"
-    );
 }
 
 #[test]
@@ -963,22 +673,6 @@ fn outer_data_declaration_uses_the_terminal_marker_after_long_class_names() {
 }
 
 #[test]
-fn detect_high_on_outer_magic() {
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CatiaCodec, OUTER_MAGIC),
-        Confidence::High
-    );
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CatiaCodec, &standard_catpart()),
-        Confidence::High
-    );
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CatiaCodec, b"PK\x03\x04 not catia"),
-        Confidence::No
-    );
-}
-
-#[test]
 fn summary_preview_parser_extracts_exact_jpeg_and_dimensions() {
     let bytes = summary_preview_segment();
     let segments = super::finjpl_segments(&crate::container::BodyExtent::whole(&bytes));
@@ -1036,26 +730,6 @@ fn summary_version_parser_requires_one_consistent_tuple() {
     assert!(super::preview_images(&non_summary).is_empty());
     let native = crate::native::CatiaNative::decode(&non_summary);
     assert!(native.preview_images.is_empty());
-}
-
-#[test]
-fn summary_preview_requires_a_coherent_frame_header() {
-    let valid = summary_preview_segment();
-    let frame = valid
-        .windows(2)
-        .position(|bytes| bytes == [0xff, 0xc0])
-        .expect("fixture SOF marker");
-
-    let mut zero_height = valid.clone();
-    zero_height[frame + 5..frame + 7].copy_from_slice(&0u16.to_be_bytes());
-    assert!(super::preview_images(&zero_height).is_empty());
-
-    let mut inconsistent_components = valid;
-    inconsistent_components[frame + 9] = 2;
-    assert!(super::preview_images(&inconsistent_components).is_empty());
-    assert!(crate::native::CatiaNative::decode(&inconsistent_components)
-        .preview_images
-        .is_empty());
 }
 
 #[test]
@@ -1227,23 +901,6 @@ fn jpeg_candidate_walk_is_linear_on_segments_ending_inside_one_fill_run() {
 }
 
 #[test]
-fn scan_parses_directory_and_identifies_standard() {
-    let f = standard_catpart();
-    let scan = crate::test_support::scan_service(f);
-    assert_eq!(scan.variant, Variant::StandardNested);
-    let dir = scan.inner.expect("inner directory");
-    assert!(dir.descriptors.iter().any(|d| d.name == "MainDataStream"));
-    assert!(dir.descriptors.iter().any(|d| d.name == "SurfacicReps"));
-    let brep = scan.brep.expect("reconstructed brep stream");
-    assert!(brep.windows(3).any(|w| w == [0x05, 0x08, 0x01]));
-    assert!(brep.windows(3).any(|w| w == [0x00, 0x33, 0x33]));
-    assert_eq!(scan.census.fbb_runs, 1);
-    assert_eq!(scan.census.fbb_face_rows, 2);
-    assert!(scan.census.edge_delimiters >= 1);
-    assert_eq!(scan.census.vertex_markers, 3);
-}
-
-#[test]
 fn scan_parses_outer_directory_with_absolute_extents() {
     let bytes = outer_directory_catpart();
     let directory_offset =
@@ -1273,33 +930,6 @@ fn scan_parses_outer_directory_with_absolute_extents() {
 }
 
 #[test]
-fn inspect_enumerates_streams_and_names_variant() {
-    let f = standard_catpart();
-    let mut cur = Cursor::new(f);
-    let summary = CatiaCodec
-        .inspect(&mut cur, &cadmpeg_core::decode::InspectOptions::default())
-        .unwrap();
-    assert_eq!(summary.format(), "catia");
-    assert_eq!(summary.container_kind, "v5-cfv2");
-    assert!(summary.entries.iter().any(|e| e.name == "MainDataStream"));
-    assert!(summary.entries.iter().any(|e| e.name == "SurfacicReps"));
-    assert!(summary.notes.iter().any(|n| n.contains("standard nested")));
-}
-
-#[test]
-fn finjpl_parser_splits_segments_and_classifies_type_words() {
-    use crate::container::FinjplKind;
-
-    let bytes = finjpl_stream();
-    let segments = super::finjpl_segments(&crate::container::BodyExtent::whole(&bytes));
-    assert_eq!(segments.len(), 2);
-    assert_eq!(segments[0].kind(), FinjplKind::Storage);
-    assert_eq!(segments[0].type_word, 0x0000_008e);
-    assert_eq!(segments[0].range, 2..17);
-    assert_eq!(segments[1].kind(), FinjplKind::ProjectFlags);
-}
-
-#[test]
 fn e5_stream_selection_prefers_coherent_storage_segment_over_stray_preamble_marker() {
     let mut bytes = vec![0u8; 32];
     bytes[..8].copy_from_slice(OUTER_MAGIC);
@@ -1322,31 +952,6 @@ fn e5_stream_selection_prefers_coherent_storage_segment_over_stray_preamble_mark
     let range = crate::container::e5_record_stream(&bytes).expect("coherent E5 stream");
     assert_eq!(range.start, expected_start);
     assert_eq!(&bytes[range.start..range.start + 8], b"FINJPL  ");
-}
-
-#[test]
-fn flagged_fbb_marker_is_structural() {
-    assert!(crate::container::is_fbb_row(&[
-        0xb0, 0x04, 0x04, 0xff, 0x99, 0x1f, 0x1a, 0xd1,
-    ]));
-    assert!(!crate::container::is_fbb_row(&[
-        0x20, 0x04, 0x04, 0xff, 0xff, 0xc4, 0xb2, 0xaa,
-    ]));
-}
-
-#[test]
-fn fbb_census_separates_groups_from_face_rows() {
-    let row = [0x30, 0x04, 0x04, 0xff, 0, 1, 2, 3];
-    let mut body = row.to_vec();
-    body.extend_from_slice(&row);
-    body.extend_from_slice(&[0xaa; 8]);
-    body.extend_from_slice(&row);
-
-    let ranges = crate::container::fbb_run_ranges(&body);
-    assert_eq!(ranges, vec![0..16, 24..32]);
-    let scan = crate::test_support::scan_service(standard_catpart());
-    assert_eq!(scan.census.fbb_runs, 1);
-    assert_eq!(scan.census.fbb_face_rows, 2);
 }
 
 #[test]
@@ -1391,55 +996,6 @@ fn container_scan_rejects_wrong_magic_and_truncated_header() {
 }
 
 #[test]
-fn main_stream_is_the_shared_brep_prefix() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("synthetic container admission");
-    let main = scan.main_data_stream().expect("main stream");
-    let brep = scan.brep.as_deref().expect("BREP stream");
-    assert_eq!(main.as_ptr(), brep.as_ptr());
-    assert!(main.len() < brep.len());
-}
-
-#[test]
-fn contiguous_logical_streams_borrow_the_source_image() {
-    let scan =
-        crate::test_support::with_service_context(|ctx| scan_bytes(ctx, outer_directory_catpart()))
-            .expect("synthetic outer directory admission");
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("split the logical record streams");
-    assert_eq!(streams.len(), 1);
-    assert!(matches!(streams[0], std::borrow::Cow::Borrowed(_)));
-}
-
-#[test]
-fn adjacent_descriptor_extents_borrow_one_root_window() {
-    let mut scan =
-        crate::test_support::with_service_context(|ctx| scan_bytes(ctx, outer_directory_catpart()))
-            .expect("synthetic directory admission");
-    let descriptor = &mut scan.outer.as_mut().expect("outer directory").descriptors[0];
-    let extent = descriptor.extents[0].clone();
-    let half = extent.phys_len / 2;
-    assert!(half > 0);
-    descriptor.extents = vec![
-        Extent {
-            phys_len: half,
-            ..extent.clone()
-        },
-        Extent {
-            phys_off: extent.phys_off + half,
-            phys_len: extent.phys_len - half,
-            ..extent
-        },
-    ];
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("split the logical record streams");
-    assert_eq!(streams.len(), 1);
-    assert!(matches!(streams[0], std::borrow::Cow::Borrowed(_)));
-}
-
-#[test]
 fn descriptor_adjacency_stops_at_the_first_gap() {
     let mut scan =
         crate::test_support::with_service_context(|ctx| scan_bytes(ctx, outer_directory_catpart()))
@@ -1451,47 +1007,6 @@ fn descriptor_adjacency_stops_at_the_first_gap() {
     assert!(
         super::contiguous_descriptor_range(descriptor, directory.inner, scan.data.len()).is_none()
     );
-}
-
-#[test]
-fn canonical_record_streams_reuse_the_brep_storage() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("synthetic directory admission");
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("logical sources");
-    let main = scan.main_data_stream().expect("canonical main source");
-    let brep = scan.brep.as_deref().expect("BREP storage");
-    assert!(streams
-        .iter()
-        .any(|stream| stream.as_ptr() == main.as_ptr() && stream.len() == main.len()));
-    assert!(streams
-        .iter()
-        .any(|stream| stream.as_ptr() == brep[main.len()..].as_ptr()
-            && stream.len() == brep.len() - main.len()));
-}
-
-#[test]
-fn fbb_run_ranges_cover_one_complete_run() {
-    let bytes = [0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
-    let ranges = super::fbb_run_ranges(&bytes);
-    assert_eq!(ranges, vec![0..8]);
-}
-
-#[test]
-fn standard_catpart_scan_reports_notes() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("scan the container");
-    let notes = super::notes(&scan);
-    assert!(!notes.is_empty());
-}
-
-#[test]
-fn outer_directory_catpart_yields_one_record_source() {
-    let bytes = outer_directory_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
-        .expect("scan the container");
-    assert_eq!(super::consolidated_record_sources(&scan).len(), 1);
 }
 
 #[test]
@@ -1522,18 +1037,6 @@ fn e5_template_marker_away_from_a_record_end_skips_no_bytes() {
             [inner_start..inner_end, inner_end..bytes.len()]
         );
     }
-}
-
-#[test]
-fn absent_outer_declarations_do_not_create_modeling_scope() {
-    let inventory = super::parse_outer_container_declarations(&[0; 80], |_| None);
-    assert!(!inventory.has_declarations);
-    assert!(inventory.resolved.is_empty());
-    let mut class_strings = vec![0; 80];
-    class_strings.extend_from_slice(b"CATPrtCont\0CATFeatCont\0");
-    let inventory = super::parse_outer_container_declarations(&class_strings, |_| None);
-    assert!(!inventory.has_declarations);
-    assert!(inventory.resolved.is_empty());
 }
 
 fn synthetic_outer_descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {

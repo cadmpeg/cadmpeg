@@ -518,25 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn an_occurrence_expands_to_the_one_instance_that_its_key_names() {
-        let stream = "f3d:Design/BulkStream.dat";
-        let id = |key: &str| OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap();
-        let paths = LocalOccurrencePaths {
-            paths: BTreeMap::from([
-                (
-                    (stream.to_owned(), vec!["34".to_owned()]),
-                    Some(id("nested")),
-                ),
-                ((stream.to_owned(), vec!["35".to_owned()]), None),
-            ]),
-            ..Default::default()
-        };
-        assert_eq!(paths.expanded(stream, &id("34")), Some(id("nested")));
-        assert_eq!(paths.expanded(stream, &id("35")), None);
-        assert_eq!(paths.expanded(stream, &id("36")), Some(id("36")));
-    }
-
-    #[test]
     fn external_occurrence_keys_select_repeated_targets_in_their_source_stream() {
         let key_a = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         let key_b = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";

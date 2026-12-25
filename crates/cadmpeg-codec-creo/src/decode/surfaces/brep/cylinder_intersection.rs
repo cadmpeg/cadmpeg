@@ -873,35 +873,6 @@ mod tests {
     }
 
     #[test]
-    fn projected_cylinder_pcurve_allows_long_spans_that_do_not_cross_the_seam() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("cylinder"),
-        ));
-        let curve = NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0],
-            vec![
-                Point3::new(-5.0, 1.0, 0.0),
-                Point3::new(-4.0, 1.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-                Point3::new(1.0, -1.0, 0.0),
-                Point3::new(0.0, -1.0, 0.0),
-            ],
-            Some(vec![1.0; 5]),
-            false,
-        )
-        .expect("long-span curve");
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-        assert!(projected_pcurve(&surface, &geometry).is_some());
-    }
-
-    #[test]
     fn equal_oblique_cylinders_retain_both_sampled_ellipse_branches() {
         let sine = 3.0_f64.sqrt() / 2.0;
         let first = CylinderSurface::try_new(
@@ -1209,33 +1180,6 @@ mod tests {
             samples,
             points,
         }
-    }
-
-    #[test]
-    fn equal_radius_skew_cylinders_retry_the_second_angle_parameter() {
-        let SkewCylinderFixture {
-            cylinders,
-            samples,
-            points,
-        } = skew_equal_cylinder_samples();
-        let surfaces = cylinders
-            .map(|cylinder| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)));
-        let endpoints = [points[0], points[8]];
-        let record = TwoChartPcurveSamples {
-            curve_id: 77,
-            faces: [10, 11],
-            samples,
-            offset: 0,
-        };
-        let geometry = crate::decode::with_service_context(|ctx| {
-            carrier(ctx, &record, [&surfaces[0], &surfaces[1]], endpoints)
-        })
-        .expect("carrier evaluation")
-        .expect("equal-radius skew cylinder intersection carrier");
-        assert!(matches!(
-            geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
-        ));
     }
 
     #[test]

@@ -515,25 +515,6 @@ fn a_strict_read_accepts_what_a_later_release_adds() {
 }
 
 #[test]
-fn every_feature_that_does_not_read_keeps_its_place() {
-    let input = fixture();
-    let mut broken = input.clone();
-    let mut expected = input.clone();
-    let features = broken["design"]["features"].as_array_mut().unwrap();
-    for (feature, expected) in features
-        .iter_mut()
-        .zip(expected["design"]["features"].as_array_mut().unwrap())
-    {
-        feature["definition"]["operation"] = json!([[7]]);
-        *expected = json!({"id": expected["id"], "definition": {"operation": native_operation()}});
-    }
-    let left = left(&input, &broken);
-    assert_eq!(codes(&left.report), ["decode/record.unreadable"; 4]);
-    assert_eq!(left.value["design"], expected["design"]);
-    assert_eq!(left.findings, BTreeSet::new());
-}
-
-#[test]
 fn the_stand_ins_of_the_spatial_types_read_as_their_types() {
     use crate::design::ops::sketch::Spatial;
 

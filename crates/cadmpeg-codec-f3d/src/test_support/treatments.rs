@@ -75,7 +75,6 @@ impl EdgeSelection {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RadiusSpec {
     Constant { radius: PositiveLength },
-    Chordal { chord_length: PositiveLength },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,10 +212,8 @@ pub(crate) fn sets<'a>(
         Definition::Fillet { groups } => groups
             .iter()
             .map(|group| {
-                let size = match group.radius {
-                    RadiusSpec::Constant { radius } => TreatmentSize::Radius(radius.get()),
-                    RadiusSpec::Chordal { .. } => TreatmentSize::Other,
-                };
+                let RadiusSpec::Constant { radius } = group.radius;
+                let size = TreatmentSize::Radius(radius.get());
                 set(&group.edges, size)
             })
             .collect(),

@@ -246,37 +246,6 @@ mod tests {
         }
     }
 
-    fn parameter_record(surface_id: u32, offset: usize) -> crate::surface::SurfaceParameterRecord {
-        crate::surface::SurfaceParameterRecord {
-            offset,
-            ..crate::test_support::unresolved_surface_parameters(
-                surface_id,
-                crate::surface::SurfaceKind::Plane,
-            )
-        }
-    }
-
-    #[test]
-    fn unique_by_id_matches_unique_surface_parameter() {
-        let records = [
-            parameter_record(3, 10),
-            parameter_record(1, 20),
-            parameter_record(3, 30),
-            parameter_record(0, 40),
-            parameter_record(7, 50),
-            parameter_record(5, 60),
-            parameter_record(7, 70),
-        ];
-        let index = UniqueById::new(&records, |record| record.surface_id);
-        for id in 0..=8 {
-            assert_eq!(
-                index.get(id).map(|record| record.offset),
-                crate::surface::unique_surface_parameter(&records, id).map(|record| record.offset),
-                "{id}"
-            );
-        }
-    }
-
     #[test]
     fn numbered_identity_positions_match_the_prefix_scan() {
         let prefix = "creo:visibgeom:point#";

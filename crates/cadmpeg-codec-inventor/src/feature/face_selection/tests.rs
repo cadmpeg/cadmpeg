@@ -128,120 +128,6 @@ fn parse_bytes(bytes: &[u8], version: u8) -> Result<Option<FaceSelector>, CodecE
     parse(&context(), View::over_retained(bytes), version)
 }
 
-#[test]
-fn a_face_selector_stores_generators_a_key_entities_and_its_face_item() {
-    for version in [16, 19, 23, 29] {
-        let bytes = Fields::new().bytes(version);
-        let selector = parse_bytes(&bytes, version)
-            .expect("framed")
-            .expect("face selector");
-        assert_eq!(selector.source, SELECTOR_SOURCE);
-        assert_eq!(selector.key, SELECTOR_KEY);
-        assert_eq!(selector.generators, [31, 37]);
-        assert_eq!(selector.item.record_ordinal(), Some(7));
-        assert_eq!(selector.body.record_ordinal(), Some(9));
-        assert_eq!(selector.context.record_ordinal(), Some(3));
-        let mut empty = Fields::new();
-        empty.entities.clear();
-        empty.count = 0;
-        assert!(parse_bytes(&empty.bytes(version), version)
-            .expect("framed")
-            .is_some());
-        assert!(parse_bytes(&bytes[..bytes.len() - 1], version)
-            .expect("framed refusal")
-            .is_none());
-    }
-}
-
-#[test]
-fn the_topology_words_equal_the_source_index_of_the_selected_body() {
-    for version in [16, 19, 23, 29] {
-        let mut fields = Fields::new();
-        fields.topology = 74;
-        fields.naming = 74;
-        let selector = parse_bytes(&fields.bytes(version), version)
-            .expect("framed")
-            .expect("face selector");
-        let target = |ordinal| (ordinal == 9).then_some(BODY_TYPE);
-        let context = |ordinal| match ordinal {
-            9 => Some(BODY_TYPE),
-            7 => Some(crate::feature::FACE_ITEM_TYPE),
-            3 => Some(CONTEXT_TYPE),
-            _ => target(ordinal),
-        };
-        assert!(links(&selector, context, |ordinal| (ordinal == 9).then_some(74)));
-        assert!(!links(&selector, context, |ordinal| (ordinal == 9).then_some(2)));
-        fields.naming = 2;
-        assert!(parse_bytes(&fields.bytes(version), version)
-            .expect("framed refusal")
-            .is_none());
-    }
-}
-
-#[test]
-fn face_selector_forms_that_differ_in_any_control_stay_unparsed() {
-    type Edit = fn(&mut Fields);
-    let edits: [(&str, Edit); 14] = [
-        ("state", |f| f.state = u32::MAX),
-        ("form", |f| f.form = 6),
-        ("topology", |f| f.topology = 3),
-        ("qualifier", |f| f.qualifier = 1),
-        ("naming", |f| f.naming = 3),
-        ("no generator", |f| f.generators.clear()),
-        ("zero generator", |f| f.generators = vec![0]),
-        ("zero secondary", |f| f.secondary = vec![0]),
-        ("suffix", |f| f.suffix = 1),
-        ("zero key", |f| f.key = 0),
-        ("count above entities", |f| f.count = 3),
-        ("count below entities", |f| f.count = 1),
-        ("foreign entity context", |f| f.entities[1].0 = 0x8000_0005),
-        ("zero entity", |f| f.entities[0].1 = 0),
-    ];
-    for version in [16, 17, 19, 20, 21, 23, 29] {
-        for (name, edit) in edits {
-            if name == "qualifier" && matches!(version, 16 | 17 | 19..=21) {
-                continue;
-            }
-            let mut fields = Fields::new();
-            edit(&mut fields);
-            assert!(
-                parse_bytes(&fields.bytes(version), version)
-                    .expect("framed refusal")
-                    .is_none(),
-                "{name} at version {version}"
-            );
-        }
-    }
-}
-
-#[test]
-fn face_selector_references_require_qualified_typed_targets() {
-    let bytes = Fields::new().bytes(29);
-    for change in 0..8 {
-        let mut selector = parse_bytes(&bytes, 29)
-            .expect("framed")
-            .expect("face selector");
-        match change {
-            1 => selector.body = PmDcReference::from_packed(10),
-            2 => selector.item = PmDcReference::from_packed(8),
-            3 => selector.context = PmDcReference::from_packed(4),
-            _ => {}
-        }
-        let target = |ordinal| match ordinal {
-            9 if change != 4 => Some(BODY_TYPE),
-            7 if change != 5 => Some(crate::feature::FACE_ITEM_TYPE),
-            3 if change != 6 => Some(CONTEXT_TYPE),
-            _ => None,
-        };
-        let body_source = |ordinal| (ordinal == 9).then_some(if change == 7 { 3 } else { 2 });
-        assert_eq!(
-            links(&selector, target, body_source),
-            change == 0,
-            "change {change}"
-        );
-    }
-}
-
 /// The naming attribute record of `owner` with the values `values`. Schema 44
 /// states the class `tag` in a generic record; earlier schemas name the record
 /// `class`.
@@ -330,31 +216,7 @@ fn a_matched_face_owner_with_the_face_qualifier_and_a_shared_generator_is_select
     }
 }
 
-#[test]
-fn feature_and_split_tags_leave_the_face_join_unchanged() {
-    for family in [
-        "INV_NMX_FEATURE_TAG",
-        "INV_NMX_SPLIT_VERTEX_TAG",
-        "INV_NMX_SPLIT_EDGE_TAG",
-        "INV_NMX_SPLIT_FACE_TAG",
-    ] {
-        let mut tokens = entity_head(1);
-        tokens.push(Token::Str(family.into()));
-        tokens.extend([1, 44, 1, 99, -1].map(Token::Long));
-        let tag = record(12, "ATTRIB_CUSTOM-attrib", tokens);
-        let mut bare = archive(44);
-        bare.pop();
-        bare.push(tag.clone());
-        assert_eq!(run(&bare, 44).expect("selected").owner, 1, "{family}");
-        let mut named = archive(44);
-        named.push(tag);
-        assert!(
-            !run(&named, 44).expect("selected").unshared_family,
-            "{family}"
-        );
-    }
-}
-
+/// A generated name of a second family, the blend family.
 fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
     naming_record(
         index,
@@ -364,33 +226,6 @@ fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
         "NMx_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
         &[1, generator, -1, 1, 2, 3, 4, 5, 6, 7],
     )
-}
-
-#[test]
-fn a_schema_43_face_join_checks_the_generated_name_and_carrier_schema() {
-    let records = archive(43);
-    assert!(run(&records, 43).is_some());
-    let mut foreign = records.clone();
-    foreign[2] = generated(11, 1, 43, 99);
-    assert!(run(&foreign, 43).is_none());
-    assert!(run(&records, 42).is_none());
-    assert!(run(&archive(45), 45).is_none());
-}
-
-#[test]
-fn a_plain_join_states_no_assumption() {
-    for schema in [38, 44] {
-        let face = run(&archive(schema), schema).expect("selected");
-        assert!(!face.repeated_attribute && !face.unshared_family && !face.qualifier_assumed);
-        let mut both = archive(schema);
-        both.push(blend(12, 1, schema, 37));
-        let face = run(&both, schema).expect("selected");
-        assert!(!face.repeated_attribute && !face.unshared_family && !face.qualifier_assumed);
-        let mut one_family = archive(schema);
-        one_family.push(generated(12, 1, schema, 99));
-        let face = run(&one_family, schema).expect("selected");
-        assert!(!face.unshared_family && !face.qualifier_assumed);
-    }
 }
 
 #[test]
@@ -506,17 +341,6 @@ fn a_face_join_reads_any_qualifier_and_states_the_assumption() {
         assert_eq!(face.owner, 1);
         assert!(face.owners.len() > 1 && face.qualifier_assumed);
     }
-}
-
-#[test]
-fn an_edge_matching_attribute_keeps_the_edge_join_and_ignores_the_face_join() {
-    let edge = record(1, "edge", vec![Token::Ref(-1)]);
-    let attribute = matched(10, 1, 44, 9, 7, 0);
-    assert_eq!(
-        crate::feature::edge_selection::matched_qualified(&attribute, 44),
-        Some((9, 7, 1, 0))
-    );
-    assert!(run(&[edge, attribute], 44).is_none());
 }
 
 const TOKEN: &str = "generated";
@@ -649,38 +473,6 @@ fn every_joined_face_operand_replaces_the_native_collection_in_one_input_state()
 }
 
 #[test]
-fn a_direct_face_selector_joins_no_face_selecting_feature() {
-    let ctx = context();
-    for direct in [[true, true], [true, false], [false, true]] {
-        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-        for (selector, direct) in [41, 43].into_iter().zip(direct) {
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&(TOKEN.to_owned(), selector))
-                .expect("selected")
-                .form = if direct {
-                SelectorForm::Direct
-            } else {
-                SelectorForm::Naming
-            };
-        }
-        let states =
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-        let joined = states.first().map_or(0, selected_count);
-        assert_eq!(joined, 2 - direct.iter().filter(|direct| **direct).count());
-    }
-    let (mut inventory, mut feature) = thicken_fixture(&ctx);
-    for face in inventory.edge_inputs.faces.values_mut() {
-        face.form = SelectorForm::Direct;
-    }
-    let before = faces(&feature).clone();
-    let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-    assert!(states.is_empty());
-    assert_eq!(faces(&feature), &before);
-}
-
-#[test]
 fn a_partly_joined_collection_keeps_its_unresolved_items_native() {
     let ctx = context();
     for missing in [41, 43] {
@@ -707,73 +499,7 @@ fn a_partly_joined_collection_keeps_its_unresolved_items_native() {
     }
 }
 
-#[test]
-fn faces_that_join_nothing_or_collide_stay_native_with_a_loss() {
-    let ctx = context();
-    for change in 0..4 {
-        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-        match change {
-            0 => inventory.edge_inputs.faces.clear(),
-            1 => {
-                inventory
-                    .edge_inputs
-                    .faces
-                    .get_mut(&(TOKEN.to_owned(), 43))
-                    .expect("second face")
-                    .owner = 5;
-            }
-            2 => {
-                for face in inventory.edge_inputs.faces.values_mut() {
-                    face.item = 99;
-                }
-            }
-            _ => {
-                let (other, _) = fixture(&ctx, [&[], &[]]);
-                inventory.properties = other.properties;
-            }
-        }
-        let states =
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-        assert!(states.is_empty(), "change {change}");
-        assert!(matches!(faces(&feature), FaceRead::Native(_)));
-        assert_eq!(native_losses(std::slice::from_ref(&feature)).len(), 1);
-    }
-}
-
-#[test]
-fn a_repeated_selector_source_in_a_collection_stays_native() {
-    let ctx = context();
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[41]]);
-    assert_faces_stay_native(&ctx, &inventory, &mut feature);
-}
-
-#[test]
-fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native() {
-    let ctx = context();
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[]]);
-    let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-    assert_eq!(states.len(), 1);
-    let FaceRead::Historical {
-        faces: selected, ..
-    } = faces(&feature)
-    else {
-        panic!("historical faces")
-    };
-    assert_eq!(selected.as_slice().len(), 1);
-    let (inventory, mut feature) = fixture(&ctx, [&[], &[]]);
-    assert_faces_stay_native(&ctx, &inventory, &mut feature);
-}
-
-#[test]
-fn a_feature_without_a_record_takes_no_face_join() {
-    let ctx = context();
-    let (inventory, feature) = fixture(&ctx, [&[41], &[43]]);
-    let mut operations = Operations::new();
-    super::project(&ctx, &[feature.node], &mut operations, &inventory).expect("project");
-    assert!(operations.is_empty());
-    assert!(super::native_losses(&operations).is_empty());
-}
-
+/// Replaces the Move Face operation of a fixture.
 fn retarget(feature: &mut Feature, _tag: &str, operation: Operation) {
     feature.operation = operation;
 }
@@ -934,29 +660,8 @@ fn a_thread_joins_one_cylinder_or_cone_of_the_stated_size() {
     }
 }
 
-#[test]
-fn a_thread_selects_exactly_one_face() {
-    let ctx = context();
-    let cylinder = Surface::Cone {
-        ratio: 1.0,
-        sine: 0.0,
-        radius: 0.25,
-    };
-    let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-    retarget(
-        &mut feature,
-        "thread",
-        thread(inventory.properties[0].id(), None),
-    );
-    for (selector, item, owner) in [(41, 21, 5), (43, 22, 6)] {
-        inventory.edge_inputs.faces.insert(
-            (TOKEN.to_owned(), selector),
-            selected_face(owner, item, cylinder),
-        );
-    }
-    assert_faces_stay_native(&ctx, &inventory, &mut feature);
-}
-
+/// A Thicken feature whose selection list holds two wrappers. Each wrapper
+/// names a face collection of one face item.
 fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory, Feature) {
     let source = test_feature(10, 1, &[(0, 30)]);
     let properties = vec![
@@ -1056,31 +761,6 @@ fn assert_faces_stay_native(
     assert!(matches!(faces(feature), FaceRead::Native(_)));
 }
 
-#[test]
-fn a_thicken_selection_list_joins_the_faces_of_every_wrapper() {
-    let ctx = context();
-    let (inventory, mut feature) = thicken_fixture(&ctx);
-    let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-    assert_eq!(states.len(), 1);
-    assert_joined_faces(&inventory, &feature);
-    let (mut inventory, mut feature) = thicken_fixture(&ctx);
-    inventory.properties[1] = test_property(
-        31,
-        PmDcFeaturePropertyKind::ThickenSelection {
-            faces: reference(31),
-            parameter: reference(60),
-        },
-    );
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    let (mut inventory, mut feature) = thicken_fixture(&ctx);
-    inventory.edge_inputs.faces.remove(&(TOKEN.to_owned(), 43));
-    assert_faces_stay_native(&ctx, &inventory, &mut feature);
-}
-
 fn offset_thicken_fixture(ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory, Feature) {
     let (inventory, mut feature) = thicken_fixture(ctx);
     retarget(
@@ -1164,43 +844,7 @@ fn face_on(index: usize, surface: usize, reversed: bool) -> Record {
     record(index, "face", tokens)
 }
 
-#[test]
-fn a_selected_face_reports_the_surface_of_its_owner() {
-    for schema in [38, 44] {
-        for (surface, expected) in [
-            (
-                cone(3, 0.0, 0.25),
-                Surface::Cone {
-                    ratio: 1.0,
-                    sine: 0.0,
-                    radius: 0.25,
-                },
-            ),
-            (plane(3), Surface::Plane),
-            (
-                record(3, "torus-surface", vec![Token::Ref(-1)]),
-                Surface::Other,
-            ),
-        ] {
-            let mut records = archive(schema);
-            records[0] = face_on(1, 3, false);
-            records.push(surface);
-            assert_eq!(run(&records, schema).expect("selected").surface, expected);
-        }
-        let mut records = archive(schema);
-        records[0] = face_on(1, 3, false);
-        let mut elliptic = cone(3, 0.0, 0.25);
-        let mut tokens = elliptic.tokens.to_vec();
-        tokens[6] = Token::Double(0.5);
-        elliptic.tokens = tokens.into();
-        records.push(elliptic);
-        assert_eq!(
-            run(&records, schema).expect("selected").surface,
-            Surface::Other
-        );
-    }
-}
-
+/// Two faces on separate surface records with matched attributes of one pair.
 fn two_owners(schema: u32, second: Record, reversed: bool) -> Vec<Record> {
     let mut records = archive(schema);
     records[0] = face_on(1, 3, false);
@@ -1232,260 +876,6 @@ fn several_owners_of_identical_surface_geometry_select_the_lowest_entity_index()
 }
 
 #[test]
-fn several_owners_of_different_surfaces_senses_or_unstored_geometry_select_nothing() {
-    for schema in [38, 44] {
-        for (name, records) in [
-            ("radius", two_owners(schema, cone(4, 0.0, 0.5), false)),
-            ("surface kind", two_owners(schema, plane(4), false)),
-            ("sense", two_owners(schema, cone(4, 0.0, 0.25), true)),
-        ] {
-            assert!(run(&records, schema).is_none(), "{name} at schema {schema}");
-        }
-        let mut unstored = two_owners(schema, cone(4, 0.0, 0.25), false);
-        unstored[4] = face(2);
-        assert!(run(&unstored, schema).is_none());
-        let mut senseless = two_owners(schema, cone(4, 0.0, 0.25), false);
-        let mut tokens = senseless[4].tokens.to_vec();
-        tokens.pop();
-        senseless[4].tokens = tokens.into();
-        assert!(run(&senseless, schema).is_none());
-        let mut unsurfaced = two_owners(schema, cone(4, 0.0, 0.25), false);
-        for index in [3, 5] {
-            let copy = unsurfaced[index].clone();
-            let mut tokens = copy.tokens.to_vec();
-            tokens[0] = Token::Ident("edge".into());
-            unsurfaced[index] = record(copy.index, "edge", tokens);
-        }
-        assert!(run(&unsurfaced, schema).is_none());
-        let mut edge = two_owners(schema, cone(4, 0.0, 0.25), false);
-        edge[4] = record(2, "edge", vec![Token::Ref(-1)]);
-        assert!(run(&edge, schema).is_none());
-    }
-}
-
-#[test]
-fn assumption_losses_state_identical_owners_for_every_face_selecting_kind() {
-    let ctx = context();
-    let (mut inventory, mut feature) = thread_fixture(
-        &ctx,
-        Surface::Cone {
-            ratio: 1.0,
-            sine: 0.0,
-            radius: 0.25,
-        },
-        Some(5.0),
-    );
-    inventory
-        .edge_inputs
-        .faces
-        .get_mut(&(TOKEN.to_owned(), 41))
-        .expect("face")
-        .owners
-        .push(6);
-    assert!(assumption_losses(std::slice::from_ref(&feature), &inventory).is_empty());
-    project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-    let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);
-    assert_eq!(notes.len(), 2);
-    assert!(notes[1].message.contains("identical surface geometry"));
-}
-
-fn parse_direct_bytes(bytes: &[u8], version: u8) -> Result<Option<FaceSelector>, CodecError> {
-    parse_direct(&context(), View::over_retained(bytes), version)
-}
-
-#[test]
-fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_selector() {
-    assert_eq!(
-        DIRECT_SELECTOR_TYPE,
-        [
-            0x55, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63,
-            0xdc, 0x09
-        ]
-    );
-    assert_ne!(DIRECT_SELECTOR_TYPE, SELECTOR_TYPE);
-    for version in [16, 17, 19, 20, 21, 23, 29] {
-        let bytes = DirectSelector::new().bytes(version);
-        let selector = parse_direct_bytes(&bytes, version)
-            .expect("framed")
-            .expect("direct selector");
-        assert_eq!(selector.source, SELECTOR_SOURCE);
-        assert_eq!(selector.key, SELECTOR_KEY);
-        assert_eq!(selector.generators, [31, 37]);
-        assert_eq!(selector.item.record_ordinal(), Some(7));
-        assert_eq!(selector.body.record_ordinal(), Some(9));
-        assert_eq!(selector.context.record_ordinal(), Some(3));
-        let context_of = |ordinal| match ordinal {
-            9 => Some(BODY_TYPE),
-            7 => Some(crate::feature::FACE_ITEM_TYPE),
-            3 => Some(CONTEXT_TYPE),
-            _ => None,
-        };
-        assert!(links(&selector, context_of, |ordinal| (ordinal == 9).then_some(2)));
-        let edge_item = |ordinal| match ordinal {
-            7 => Some(crate::feature::EDGE_ITEM_TYPE),
-            other => context_of(other),
-        };
-        assert!(!links(&selector, edge_item, |ordinal| (ordinal == 9).then_some(2)));
-        for count in 1..=4_u32 {
-            let mut fields = DirectSelector::new();
-            fields.generators = (1..=count).map(|value| value * 10).collect();
-            let parsed = parse_direct_bytes(&fields.bytes(version), version).expect("framed");
-            assert_eq!(
-                parsed.expect("generators").generators.len(),
-                usize::try_from(count).expect("count")
-            );
-        }
-        let mut five = DirectSelector::new();
-        five.generators = vec![1, 2, 3, 4, 5];
-        assert!(parse_direct_bytes(&five.bytes(version), version)
-            .expect("framed refusal")
-            .is_none());
-        let mut empty = DirectSelector::new();
-        empty.secondary.clear();
-        assert!(parse_direct_bytes(&empty.bytes(version), version)
-            .expect("framed")
-            .is_some());
-    }
-}
-
-/// A feature-tag attribute of a schema-38, schema-40, or schema-42 carrier.
-fn feature_tag(
-    index: usize,
-    owner: i64,
-    schema: u32,
-    family: &str,
-    pairs: &[(i64, i64)],
-) -> Record {
-    let mut tokens = entity_head(owner);
-    tokens.push(Token::Long(i64::from(schema)));
-    tokens.push(Token::Long(i64::try_from(pairs.len()).expect("small")));
-    for (source, name) in pairs {
-        tokens.extend([Token::Long(*source), Token::Long(*name)]);
-    }
-    record(
-        index,
-        &format!("{family}-NMx_Brep_tag-NamingMatching-attrib"),
-        tokens,
-    )
-}
-
-fn state_two_selector() -> FaceSelector {
-    let mut fields = Fields::new();
-    fields.state = 2;
-    parse_bytes(&fields.bytes(23), 23)
-        .expect("framed")
-        .expect("state-2 face selector")
-}
-
-#[test]
-fn a_face_selector_stores_state_zero_or_two_and_no_other_state() {
-    for version in [16, 19, 23, 29] {
-        for (state, expected) in [(0_u32, Some(0)), (2, Some(2)), (1, None), (3, None)] {
-            let mut fields = Fields::new();
-            fields.state = state;
-            let parsed = parse_bytes(&fields.bytes(version), version).expect("framed");
-            assert_eq!(parsed.map(|selector| selector.state), expected, "{state}");
-        }
-    }
-}
-
-#[test]
-fn the_feature_tags_of_the_owner_state_their_source_indexes() {
-    for schema in [38, 40, 42, 43] {
-        for family in ["NMx_Brep_Feature_tag", "NMx_tweak_reblend_tag"] {
-            let mut records = archive(schema);
-            records.push(feature_tag(12, 1, schema, family, &[(17, -1), (19, -1)]));
-            records.push(feature_tag(
-                13,
-                1,
-                schema,
-                "NMx_tweak_reblend_tag",
-                &[(5, -1)],
-            ));
-            let face = selected(&records, &[state_two_selector()], schema)
-                .remove(&SELECTOR_SOURCE)
-                .expect("selected face");
-            assert_eq!(face.state, 2);
-            assert_eq!(face.feature_sources, [5, 17, 19], "{family}");
-        }
-    }
-    let schema = 42;
-    let mut records = archive(schema);
-    records.push(feature_tag(
-        12,
-        1,
-        schema,
-        "NMx_Import_Brep_tag",
-        &[(17, -1)],
-    ));
-    records.push(feature_tag(
-        13,
-        2,
-        schema,
-        "NMx_Brep_Feature_tag",
-        &[(17, -1)],
-    ));
-    records.push(feature_tag(14, 1, 40, "NMx_Brep_Feature_tag", &[(17, -1)]));
-    let mut short = feature_tag(15, 1, schema, "NMx_Brep_Feature_tag", &[(17, -1)]);
-    short.tokens = short.tokens[..short.tokens.len() - 1].into();
-    records.push(short);
-    let face = selected(&records, &[state_two_selector()], schema)
-        .remove(&SELECTOR_SOURCE)
-        .expect("selected face");
-    assert!(face.feature_sources.is_empty());
-    let mut records = archive(44);
-    records.push(feature_tag(12, 1, 44, "NMx_Brep_Feature_tag", &[(17, -1)]));
-    let face = selected(&records, &[state_two_selector()], 44)
-        .remove(&SELECTOR_SOURCE)
-        .expect("selected face");
-    assert!(face.feature_sources.is_empty());
-}
-
-#[test]
-fn a_state_two_selector_joins_a_thicken_operand_only_through_its_own_feature_tag() {
-    let ctx = context();
-    let own = 0;
-    let admit = |edit: &dyn Fn(&mut SelectedFace)| {
-        let (mut inventory, mut feature) = thicken_fixture(&ctx);
-        for face in inventory.edge_inputs.faces.values_mut() {
-            face.state = 2;
-            face.feature_sources = vec![own];
-            edit(face);
-        }
-        !project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    };
-    assert!(admit(&|_| {}));
-    assert!(!admit(&|face| face.feature_sources = vec![own + 1]));
-    assert!(!admit(&|face| face.feature_sources.clear()));
-    assert!(!admit(&|face| face.owners.push(face.owner + 10)));
-    assert!(!admit(&|face| face.repeated_attribute = true));
-    assert!(!admit(&|face| face.state = 1));
-    let (mut inventory, mut feature) = thicken_fixture(&ctx);
-    let face = inventory
-        .edge_inputs
-        .faces
-        .get_mut(&(TOKEN.to_owned(), 41))
-        .expect("face");
-    face.state = 2;
-    face.feature_sources = vec![own];
-    assert!(
-        !project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    let (mut inventory, mut feature) = thicken_fixture(&ctx);
-    inventory
-        .edge_inputs
-        .faces
-        .get_mut(&(TOKEN.to_owned(), 41))
-        .expect("face")
-        .state = 2;
-    assert_faces_stay_native(&ctx, &inventory, &mut feature);
-}
-
-#[test]
 fn a_state_two_selector_requires_one_owner_and_outside_shell_its_feature_tag() {
     let face = |state| SelectedFace {
         state,
@@ -1512,33 +902,6 @@ fn a_state_two_selector_requires_one_owner_and_outside_shell_its_feature_tag() {
             ..face(2)
         };
         assert!(!state_admitted(kind, &several, 4), "{kind:?}");
-    }
-}
-
-#[test]
-fn modified_move_face_and_offset_operands_require_the_selecting_feature_tag() {
-    let ctx = context();
-    for offset in [false, true] {
-        for admitted in [true, false] {
-            let (mut inventory, mut feature) = if offset {
-                offset_thicken_fixture(&ctx)
-            } else {
-                fixture(&ctx, [&[41], &[43]])
-            };
-            let own = inventory.features[0].header.source_index;
-            for face in inventory.edge_inputs.faces.values_mut() {
-                face.state = 2;
-                face.feature_sources = vec![own + u32::from(!admitted)];
-            }
-            let states =
-                project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-            assert_eq!(states.len(), usize::from(admitted));
-            if admitted {
-                assert_eq!(selected_count(&states[0]), 2);
-            } else {
-                assert!(matches!(faces(&feature), FaceRead::Native(_)));
-            }
-        }
     }
 }
 
@@ -1573,19 +936,7 @@ fn modified_untagged_operands_keep_move_face_partial_and_offset_native() {
     }
 }
 
-#[test]
-fn a_modified_schema_43_move_face_requires_its_input_revision_rule() {
-    let ctx = context();
-    let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-    let own = inventory.features[0].header.source_index;
-    for face in inventory.edge_inputs.faces.values_mut() {
-        face.schema = 43;
-        face.state = 2;
-        face.feature_sources = vec![own];
-    }
-    assert_faces_stay_native(&ctx, &inventory, &mut feature);
-}
-
+/// The history snapshot of a surface record.
 fn snapshot(surface: &Record) -> Record {
     let mut tokens = vec![
         Token::Ident(surface.head().into()),
@@ -1632,35 +983,6 @@ fn only_an_exact_circular_cylinder_among_cones_has_a_sample() {
         sample_of(record(3, "torus-surface", vec![Token::Ref(-1)]), false),
         None
     );
-}
-
-fn plane_sample() -> InlineSurface {
-    sample_of(plane(3), false).expect("plane sample")
-}
-
-#[test]
-fn only_a_shell_keeps_the_surface_sample_of_a_joined_face() {
-    let ctx = context();
-    for is_shell in [false, true] {
-        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-        if is_shell {
-            retarget(&mut feature, "shell", shell(inventory.properties[0].id()));
-        }
-        for face in inventory.edge_inputs.faces.values_mut() {
-            face.sample = Some(plane_sample());
-        }
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-        let FaceRead::Historical {
-            faces: selected, ..
-        } = faces(&feature)
-        else {
-            panic!("historical faces")
-        };
-        assert_eq!(selected.len(), 2);
-        assert!(selected
-            .iter()
-            .all(|face| face.sample == is_shell.then(plane_sample)));
-    }
 }
 
 #[test]

@@ -373,68 +373,6 @@ fn surface_of_revolution_selects_profile_parameter_pcurve() {
 }
 
 #[test]
-fn reversed_step_ellipse_axes_are_canonicalized() {
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-
-    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
-        .replace("#10=ELLIPSE('',#6,6.,2.);", "#10=ELLIPSE('',#6,2.,6.);");
-    let result = decode_source(source.as_bytes());
-    let ellipse = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#10")
-        .expect("ellipse carrier");
-    assert!(
-        matches!(ellipse.geometry.solved(), Some(SolvedCurveGeometry::Ellipse(ellipse_curve))
-                if {
-                    let major_radius = ellipse_curve.major_radius().get();
-        let minor_radius = ellipse_curve.minor_radius().get();
-                    major_radius == 6.0 && minor_radius == 2.0
-                })
-    );
-}
-
-#[test]
-fn reversed_step_ellipse_trim_preserves_source_parameterization() {
-    let result = decode_inline(
-        "#1=CARTESIAN_POINT('',(0.,0.,0.));
-#2=DIRECTION('',(0.,0.,1.));
-#3=DIRECTION('',(1.,0.,0.));
-#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);
-#5=ELLIPSE('',#4,2.,6.);
-#6=TRIMMED_CURVE('',#5,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.5707963267948966)),.T.,.PARAMETER.);
-#7=GEOMETRIC_CURVE_SET('',(#6));
-#8=SHAPE_REPRESENTATION('',(#7),$);",
-    );
-    let index = ModelIndex::build(result.ir());
-    let start = model_curve_point_by_id(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &index,
-        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
-        0.0,
-    )
-    .expect("trimmed ellipse start");
-    let end = model_curve_point_by_id(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &index,
-        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
-        std::f64::consts::FRAC_PI_2,
-    )
-    .expect("trimmed ellipse end");
-    assert!((start.x - 2.0).abs() < 1.0e-12);
-    assert!(start.y.abs() < 1.0e-12);
-    assert!(end.x.abs() < 1.0e-12);
-    assert!((end.y - 6.0).abs() < 1.0e-12);
-    assert!(result.ir().geometry.procedural_curves.iter().any(|curve| {
-        match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((&matched_payload.parameter_range().endpoints(),), ([start, end],) if curve.id.as_str() == "step:construction:trimmed_curve#6"
-                && (*start + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
-                && end.abs() < 1.0e-12), _ => false }
-    }));
-}
-
-#[test]
 fn ellipse_witness_preserves_source_axes_through_canonical_carriers() {
     let decoded = decode_source(include_bytes!("data/pc07_ellipse_canonicalization.p21"));
 
@@ -703,30 +641,6 @@ fn complex_geometry_instances_decode_named_partials() {
         &decoded.ir().geometry.pcurves[0].geometry,
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(_)
     ));
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn complex_points_and_directions_decode_named_partials() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-            "#3=(CARTESIAN_POINT('',(0.,0.,0.)) GEOMETRIC_REPRESENTATION_ITEM() POINT(''));",
-        )
-        .replace(
-            "#9=DIRECTION('',(0.,0.,1.));",
-            "#9=(DIRECTION('',(0.,0.,1.)) GEOMETRIC_REPRESENTATION_ITEM());",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.vertices.len(), 3);
-    assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
-        surface.id.as_str() == "step:data:surface#28"
-            && matches!(
-                surface.geometry.solved(),
-                Some(SolvedSurfaceGeometry::Plane(_))
-            )
-    }));
     assert_valid(decoded.ir());
 }
 
@@ -1022,4 +936,66 @@ fn tessellated_curve_set_with_invalid_indices_stays_source_native() {
             .is_some_and(|source| source.object_id == "#2")
     }));
     assert!(retains_record_number(decoded.ir(), 2));
+}
+
+#[test]
+fn reversed_step_ellipse_axes_are_canonicalized() {
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+
+    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
+        .replace("#10=ELLIPSE('',#6,6.,2.);", "#10=ELLIPSE('',#6,2.,6.);");
+    let result = decode_source(source.as_bytes());
+    let ellipse = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "step:data:curve#10")
+        .expect("ellipse carrier");
+    assert!(
+        matches!(ellipse.geometry.solved(), Some(SolvedCurveGeometry::Ellipse(ellipse_curve))
+                if {
+                    let major_radius = ellipse_curve.major_radius().get();
+        let minor_radius = ellipse_curve.minor_radius().get();
+                    major_radius == 6.0 && minor_radius == 2.0
+                })
+    );
+}
+
+#[test]
+fn reversed_step_ellipse_trim_preserves_source_parameterization() {
+    let result = decode_inline(
+        "#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=DIRECTION('',(0.,0.,1.));
+#3=DIRECTION('',(1.,0.,0.));
+#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5=ELLIPSE('',#4,2.,6.);
+#6=TRIMMED_CURVE('',#5,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.5707963267948966)),.T.,.PARAMETER.);
+#7=GEOMETRIC_CURVE_SET('',(#6));
+#8=SHAPE_REPRESENTATION('',(#7),$);",
+    );
+    let index = ModelIndex::build(result.ir());
+    let start = model_curve_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &index,
+        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
+        0.0,
+    )
+    .expect("trimmed ellipse start");
+    let end = model_curve_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &index,
+        &CurveId::mint("step:data:curve#6").expect("identity grammar"),
+        std::f64::consts::FRAC_PI_2,
+    )
+    .expect("trimmed ellipse end");
+    assert!((start.x - 2.0).abs() < 1.0e-12);
+    assert!(start.y.abs() < 1.0e-12);
+    assert!(end.x.abs() < 1.0e-12);
+    assert!((end.y - 6.0).abs() < 1.0e-12);
+    assert!(result.ir().geometry.procedural_curves.iter().any(|curve| {
+        match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((&matched_payload.parameter_range().endpoints(),), ([start, end],) if curve.id.as_str() == "step:construction:trimmed_curve#6"
+                && (*start + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
+                && end.abs() < 1.0e-12), _ => false }
+    }));
 }

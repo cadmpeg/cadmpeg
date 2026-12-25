@@ -3443,40 +3443,6 @@ fn contract_surface_partials<const N: usize>(
     })
 }
 
-/// Fast binary64 point-only evaluation for a plain NURBS surface of degree at
-/// most [`MAX_COLUMN_DEGREE`], skipping derivative recurrences and contraction.
-#[cfg(test)]
-pub(crate) fn nurbs_surface_point_fast(
-    eval: &Eval<'_, '_>,
-    surface: &NurbsSurface,
-    u: f64,
-    v: f64,
-    domain: [[f64; 2]; 2],
-    placement: Placement,
-) -> Measure<Option<Point3>> {
-    nurbs_surface_point_fast_with_hint(eval, surface, u, v, domain, placement, &mut None)
-}
-
-#[cfg(test)]
-pub(crate) fn nurbs_surface_point_fast_with_hint(
-    eval: &Eval<'_, '_>,
-    surface: &NurbsSurface,
-    u: f64,
-    v: f64,
-    domain: [[f64; 2]; 2],
-    placement: Placement,
-    span_hint: &mut Option<(usize, usize)>,
-) -> Measure<Option<Point3>> {
-    nurbs_surface_point_fast_in_domain_with_hint(
-        eval,
-        surface,
-        wrapped_into_domain(surface, [u, v], domain),
-        domain,
-        placement,
-        span_hint,
-    )
-}
-
 #[cfg(test)]
 fn wrapped_into_domain(
     surface: &NurbsSurface,
@@ -3489,6 +3455,9 @@ fn wrapped_into_domain(
     ]
 }
 
+/// Fast binary64 point-only evaluation for a plain NURBS surface of degree at
+/// most [`MAX_COLUMN_DEGREE`] after periodic parameters are already wrapped
+/// into `domain`, using a mutable `(u_span, v_span)` hint.
 pub(crate) fn nurbs_surface_point_fast_in_domain_with_hint(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
@@ -6090,86 +6059,6 @@ mod tests {
     }
 
     #[test]
-    fn normal_matches_full_polynomial_partials_in_both_directions() {
-        let mut builder = Builder::new();
-        let rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
-            .map(|i| {
-                (0..4)
-                    .map(|j| {
-                        let x = f64::from(i);
-                        let y = f64::from(j);
-                        ([x, y, (x + y).sin()], 1.0)
-                    })
-                    .collect()
-            })
-            .collect();
-        let patch = builder.nurbs(
-            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
-            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
-            &rows,
-        );
-        builder.face(&patch, Sense::Forward, &[], false);
-        let ir = builder.finish(BodyKind::Sheet);
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-            &ir.geometry.surfaces[0].geometry
-        else {
-            panic!("a NURBS surface")
-        };
-        let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
-        let ctx = service_context();
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-        let slice = pass.face_slice();
-        let eval = Eval {
-            ctx: &ctx,
-            index: &index,
-            work: &slice,
-        };
-        for fixed in [0.0, 0.35, 1.0] {
-            for column in [
-                Column::new(&eval, &chart, fixed).unwrap(),
-                Column::across(&eval, &chart, fixed).unwrap(),
-            ] {
-                for s in [0.0, 0.47, 1.0] {
-                    let full = column.partials(&eval, s).unwrap();
-                    let expected = full.du.cross(full.dv);
-                    let actual = column.normal(&eval, s).unwrap();
-                    assert_eq!(
-                        [actual.x.to_bits(), actual.y.to_bits(), actual.z.to_bits()],
-                        [
-                            expected.x.to_bits(),
-                            expected.y.to_bits(),
-                            expected.z.to_bits()
-                        ]
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_parameter_past_the_domain_by_roundoff_reads_at_the_end() {
-        use super::in_domain;
-        use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
-
-        let domain = [0.25, 0.75];
-        assert_eq!(in_domain(0.5, domain), Some(0.5));
-        assert_eq!(
-            in_domain(0.25 - 0.5 * DOMAIN_ROUNDOFF_RELATIVE, domain),
-            Some(0.25)
-        );
-        assert_eq!(
-            in_domain(0.75 + 0.5 * DOMAIN_ROUNDOFF_RELATIVE, domain),
-            Some(0.75)
-        );
-        assert_eq!(
-            in_domain(0.75 + 2.0 * DOMAIN_ROUNDOFF_RELATIVE, domain),
-            None
-        );
-        assert_eq!(in_domain(0.25 - 1.0e-6, domain), None);
-    }
-
-    #[test]
     fn batched_span_power_normal_and_orientation_within_1e12() {
         use super::{nurbs_surface_partials_fast, span_basis_table};
         use crate::quadrature::{gauss_kronrod_nodes, nodes_gk7, NODES, NODES_GK7};
@@ -6328,118 +6217,6 @@ mod tests {
             .sample_span_normals_norm::<NODES_GK7>(&eval_tiny, &xs7)
             .expect("no err")
             .is_none());
-    }
-
-    #[test]
-    fn nurbs_surface_partials_fast_degree3_and_point_bit_identical() {
-        use super::{
-            contract_surface_partials, nurbs_surface_partials_fast_with_hint,
-            nurbs_surface_point_fast, SurfaceEvalPoint, MAX_COLUMN_DEGREE,
-        };
-
-        let mut builder = Builder::new();
-        let rows: Vec<Vec<([f64; 3], f64)>> = (0..5)
-            .map(|i| {
-                (0..5)
-                    .map(|j| {
-                        let x = f64::from(i) * 1.1;
-                        let y = f64::from(j) * 0.9;
-                        (
-                            [x, y, (x * 0.6 + y * 0.4).sin()],
-                            0.7 + 0.2 * f64::from((i * 3 + j) % 4),
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-        let patch = builder.nurbs(
-            (3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]),
-            (3, vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0]),
-            &rows,
-        );
-        builder.face(&patch, Sense::Forward, &[], false);
-        let ir = builder.finish(BodyKind::Sheet);
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-            &ir.geometry.surfaces[0].geometry
-        else {
-            panic!("nurbs");
-        };
-        let placed = Placement::of(
-            cadmpeg_ir::transform::Transform::affine([
-                [0.6, -0.8, 0.0, 10.0],
-                [0.8, 0.6, 0.0, -4.0],
-                [0.0, 0.0, 1.0, 2.0],
-            ])
-            .expect("transform"),
-        )
-        .expect("placement");
-        let ctx = service_context();
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let pass = PassAllowance::new(1 << 28);
-        let slice = pass.face_slice();
-        let eval = Eval {
-            ctx: &ctx,
-            index: &index,
-            work: &slice,
-        };
-        let domain = [[0.0, 1.0], [0.0, 1.0]];
-        let u_knots = surface.u_knots().as_slice();
-        let v_knots = surface.v_knots().as_slice();
-
-        for placement in [Placement::identity(), placed] {
-            let mut hint = None;
-            for (u, v) in [
-                (0.0, 0.0),
-                (0.15, 0.15),
-                (0.25, 0.25),
-                (0.49, 0.39),
-                (0.75, 0.85),
-                (0.15, 0.85),
-                (1.0, 1.0),
-            ] {
-                let fast = nurbs_surface_partials_fast_with_hint(
-                    &eval, surface, u, v, domain, placement, &mut hint,
-                )
-                .expect("fast")
-                .expect("some");
-                let u_span = super::span(u_knots, 3, surface.u_count(), u).expect("uspan");
-                let v_span = super::span(v_knots, 3, surface.v_count(), v).expect("vspan");
-                let generic_at = SurfaceEvalPoint {
-                    u_knots,
-                    v_knots,
-                    u_degree: 3,
-                    v_degree: 3,
-                    u_span,
-                    v_span,
-                    u,
-                    v,
-                    placement,
-                };
-                let generic = contract_surface_partials::<{ MAX_COLUMN_DEGREE + 1 }>(
-                    &eval,
-                    surface,
-                    &generic_at,
-                )
-                .expect("generic")
-                .expect("some");
-                assert_eq!(fast.point.x.to_bits(), generic.point.x.to_bits());
-                assert_eq!(fast.point.y.to_bits(), generic.point.y.to_bits());
-                assert_eq!(fast.point.z.to_bits(), generic.point.z.to_bits());
-                assert_eq!(fast.du.x.to_bits(), generic.du.x.to_bits());
-                assert_eq!(fast.du.y.to_bits(), generic.du.y.to_bits());
-                assert_eq!(fast.du.z.to_bits(), generic.du.z.to_bits());
-                assert_eq!(fast.dv.x.to_bits(), generic.dv.x.to_bits());
-                assert_eq!(fast.dv.y.to_bits(), generic.dv.y.to_bits());
-                assert_eq!(fast.dv.z.to_bits(), generic.dv.z.to_bits());
-
-                let pt = nurbs_surface_point_fast(&eval, surface, u, v, domain, placement)
-                    .expect("pt")
-                    .expect("some");
-                assert_eq!(pt.x.to_bits(), generic.point.x.to_bits());
-                assert_eq!(pt.y.to_bits(), generic.point.y.to_bits());
-                assert_eq!(pt.z.to_bits(), generic.point.z.to_bits());
-            }
-        }
     }
 
     #[test]

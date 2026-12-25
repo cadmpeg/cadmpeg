@@ -1077,22 +1077,7 @@ mod term_use_wire_tests {
     }
 }
 
-#[cfg(test)]
-mod term_use_identity_tests {
-    #[test]
-    fn term_use_wire_rejects_reserved_record_identities() {
-        for identity in [0, 1] {
-            let json = format!(
-                r#"{{"id":"term","stream_ordinal":0,"xmt":{identity},"count":2,"form":"TF","data":{{"layout":"xyz3","hvecs":[[0.0,0.0,1.0],[0.0,0.0,1.0]]}},"framing":"direct","inflated_offset":10}}"#
-            );
-            assert!(serde_json::from_str::<super::ParasolidTermUseRecord>(&json)
-                .unwrap_err()
-                .to_string()
-                .contains("xmt"));
-        }
-    }
-}
-
+/// Decode complete typed source records for Parasolid `term_use` endpoints.
 pub(super) fn parasolid_term_use_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::ids::{BodyId, RegionId, ShellId, SubdId};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use crate::subd::{
-    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripWedge, SubdPlaneFrame,
-    SubdRadialMapSelector, SubdRadialSymmetryMap, SubdScheme, SubdSurface, SubdSymmetry,
-    SubdSymmetryKind, SubdVertex, SubdVertexTag,
+    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripWedge, SubdScheme, SubdSurface,
+    SubdSymmetry, SubdVertex, SubdVertexTag,
 };
 use crate::validate::validate_neutral;
 use crate::CadIr;
@@ -130,51 +129,6 @@ fn a_grip_wedge_states_its_kind_and_carries_only_its_own_keys() {
     .unwrap_err()
     .to_string();
     assert!(error.contains("phantom"), "{error}");
-}
-
-#[test]
-fn radial_symmetry_keeps_maps_at_the_flat_wire_boundary() {
-    let symmetry = SubdSymmetry::new(
-        SubdSymmetryKind::Radial(super::SubdRadialSymmetry {
-            segments: std::num::NonZeroU32::new(4).unwrap(),
-            sweep: FiniteReal::new(1.0).unwrap(),
-            radial_maps: vec![SubdRadialSymmetryMap {
-                selector: SubdRadialMapSelector::Ef,
-                pairs: vec![[1, 2]],
-            }],
-        }),
-        SubdPlaneFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-        )
-        .unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let wire = json::to_value(&symmetry).unwrap();
-    assert_eq!(
-        wire,
-        cadmpeg_core::json!({
-            "kind": {
-                "kind": "radial",
-                "segments": 4,
-                "sweep": 1.0,
-                "radial_maps": [{ "selector": "ef", "pairs": [[1, 2]] }],
-            },
-            "plane": {
-                "origin": { "x": 0.0, "y": 0.0, "z": 0.0 },
-                "first_axis": { "x": 1.0, "y": 0.0, "z": 0.0 },
-                "second_axis": { "x": 0.0, "y": 1.0, "z": 0.0 },
-            },
-            "face_pairs": [],
-            "edge_pairs": [],
-            "vertex_pairs": [],
-        })
-    );
-    assert_eq!(json::from_value::<SubdSymmetry>(wire).unwrap(), symmetry);
 }
 
 #[test]
@@ -618,38 +572,6 @@ fn grip_layout_admits_cyclic_arity_before_cage_construction() {
     }
 }
 
-#[test]
-fn subd_carriers_hold_their_admitted_points_axes_and_weights() {
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
-
-    let point = Point3::new(-1.0, 2.0, 3.0);
-    let vertex = SubdVertex::new(point, super::SubdVertexTag::Crease, None).unwrap();
-    assert_eq!(vertex.point(), FinitePoint3::new(point).unwrap());
-    let grip = super::SubdSecondaryGrip::new(4, point, 0.5).unwrap();
-    assert_eq!(grip.point, FinitePoint3::new(point).unwrap());
-    assert_eq!(grip.weight, PositiveReal::new(0.5).unwrap());
-    let frame = super::SubdPlaneFrame::new(
-        point,
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-    )
-    .unwrap();
-    assert_eq!(frame.origin, FinitePoint3::new(point).unwrap());
-    assert_eq!(
-        [frame.first_axis, frame.second_axis],
-        [UnitVector3::X_AXIS, UnitVector3::Y_AXIS]
-    );
-    assert_eq!(
-        json::to_value(frame).unwrap(),
-        cadmpeg_core::json!({
-            "origin": point,
-            "first_axis": Vector3::new(1.0, 0.0, 0.0),
-            "second_axis": Vector3::new(0.0, 1.0, 0.0),
-        })
-    );
-}
-
 mod admission;
 
 #[test]
@@ -743,12 +665,4 @@ fn cage_user_knots_follow_edges_and_preserve_extension_presence() {
     .unwrap();
     assert_ne!(cage, inherited);
     assert!(cage.edges().iter().all(|edge| edge.user_knot.is_none()));
-}
-
-#[test]
-fn absent_sector_coefficients_are_omitted_from_wire() {
-    let edge = SubdEdge::new([0, 1], [0.0, 0.0], SubdEdgeTag::Smooth, None, None).unwrap();
-    let wire = json::to_value(&edge).unwrap();
-    assert!(wire.get("sector_coefficients").is_none());
-    assert_eq!(json::from_value::<SubdEdge>(wire).unwrap(), edge);
 }

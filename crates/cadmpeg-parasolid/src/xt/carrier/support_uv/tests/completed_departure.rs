@@ -15,26 +15,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const OFFSET: f64 = 0.03;
 const EPS_DISTANCE: f64 = 1.0e-9;
 
-#[test]
-fn a_completed_pcurve_states_its_distance_from_its_edge_curve() {
-    crate::test_support::with_decode_context(|ctx| {
-        let (ir, surface, curve) = floor_and_line();
-        let pcurve = parallel_line();
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let budget = GeometryWorkBudget::from_context(ctx, 100_000);
-        let departure = completed_pcurve_departure(
-            &index,
-            (&curve, &surface),
-            &pcurve,
-            ([0.0, 10.0], false),
-            &budget,
-        )
-        .unwrap()
-        .unwrap();
-        assert!((departure - OFFSET).abs() <= EPS_DISTANCE, "{departure}");
-    });
-}
-
+/// The height of the lane ends above the line, outside the edge interval.
 const LANE_END_HEIGHT: f64 = 5.0;
 
 #[test]

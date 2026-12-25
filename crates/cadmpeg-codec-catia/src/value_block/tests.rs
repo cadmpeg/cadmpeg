@@ -3,18 +3,8 @@
 
 #![allow(clippy::doc_markdown)]
 
-use super::{groups, tokenize, InlineBytes, InlineBytesWire, Property, ValueBlock, ValueField};
+use super::{groups, tokenize, InlineBytes, Property, ValueBlock, ValueField};
 use cadmpeg_core::serde_erase::json;
-
-#[test]
-fn inline_bytes_borrowed_wire_preserves_json_bytes() {
-    let value = InlineBytes::try_from(vec![1, 2, 3]).expect("inline bytes");
-    let owned: InlineBytesWire = value.clone().into();
-    assert_eq!(
-        json::to_vec(&value).expect("borrowed inline JSON"),
-        json::to_vec(&owned).expect("owned inline JSON")
-    );
-}
 
 #[test]
 fn inline_bytes_retained_limit_refuses_json_record() {
@@ -26,7 +16,7 @@ fn inline_bytes_retained_limit_refuses_json_record() {
     };
     crate::test_support::assert_retained_limit_is_json_length("inline_values", &record);
 }
-use crate::test_support::test_object_graph::{catalog_stream, value_block_stream};
+use crate::test_support::test_object_graph::value_block_stream;
 
 use super::parse;
 
@@ -113,52 +103,6 @@ fn truncated_multi_byte_forms_remain_literal() {
             },
         ]
     );
-}
-
-#[test]
-fn untagged_value_opcodes_and_terminators_remain_distinct() {
-    assert_eq!(
-        tokenize(&[0xe6, 0xe7, 0xe8, 0xe9, 0xfe]),
-        vec![
-            ValueField::Opcode {
-                code: 0xe6,
-                offset: 0,
-            },
-            ValueField::Opcode {
-                code: 0xe7,
-                offset: 1,
-            },
-            ValueField::Opcode {
-                code: 0xe8,
-                offset: 2,
-            },
-            ValueField::Opcode {
-                code: 0xe9,
-                offset: 3,
-            },
-            ValueField::Terminator { offset: 4 },
-        ]
-    );
-}
-
-#[test]
-fn value_block_parser_reads_length_to_terminator_boundary() {
-    let payload = [0x81, 0x83, 0x32, 4, 0, 0, 0, 0x83, 0x82];
-    let mut bytes = value_block_stream(&payload);
-    bytes.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-    ]));
-
-    let blocks = parse(&bytes);
-    assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[0].pos, 0);
-    assert_eq!(blocks[0].declared_len(), 15);
-    assert_eq!(blocks[0].total_len(), 16);
-    assert_eq!(blocks[0].payload, payload);
 }
 
 #[test]

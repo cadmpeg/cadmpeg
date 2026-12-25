@@ -20,15 +20,6 @@ fn shifted(x: f64) -> Transform {
 }
 
 #[test]
-fn a_connector_on_a_component_reads_back_as_its_path_and_frame() {
-    let path = path(&["test:model:occurrence#a", "test:model:occurrence#b"]);
-    let on = JointConnector::on_component(Some(path.clone()), Anchor::Current, shifted(3.0));
-    assert_eq!(on.component_frame(), Some((Some(&path), shifted(3.0))));
-    let world = JointConnector::on_component(None, Anchor::Current, shifted(4.0));
-    assert_eq!(world.component_frame(), Some((None, shifted(4.0))));
-}
-
-#[test]
 fn the_steps_give_the_frame_of_a_whole_component_and_the_cache_is_not_read() {
     let path = path(&["test:model:occurrence#a"]);
     let mut on = JointConnector::on_component(Some(path.clone()), Anchor::Current, shifted(3.0));

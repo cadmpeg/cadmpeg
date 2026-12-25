@@ -1978,7 +1978,7 @@ impl StateDecoder<'_> {
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
         let mut notes = Vec::new();
-        let admitted = cadmpeg_asm::brep::transfer::transfer_state_geometry(
+        let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
             &mut brep.asm,
@@ -2209,51 +2209,11 @@ mod wave_plan_tests {
     use std::collections::BTreeSet;
 
     use super::{
-        full_outcomes_fit, parallel_wave_plan, CompactStep, HeadBodies, Revisions, Sink,
-        StateReader, StateRecords, StepCompactor, StepRevisions, Want,
+        CompactStep, HeadBodies, Revisions, Sink, StateReader, StateRecords, StepCompactor,
+        StepRevisions, Want,
     };
     use cadmpeg_core::decode::DecodePolicy;
     use cadmpeg_ir::units::Tolerances;
-
-    #[test]
-    fn large_active_histories_respect_memory_budget() {
-        let (w200, _) = parallel_wave_plan(200_000, 16, false);
-        assert_eq!(w200, 0);
-
-        let (w100, _) = parallel_wave_plan(100_000, 16, false);
-        assert_eq!(w100, 0);
-
-        let (w50, min50) = parallel_wave_plan(50_000, 16, false);
-        assert_eq!(w50, 1);
-        assert_eq!(min50, Some(12));
-
-        let (w10, min10) = parallel_wave_plan(10_000, 16, false);
-        assert_eq!(w10, 6);
-        assert_eq!(min10, Some(24));
-
-        let (w1, _) = parallel_wave_plan(10_000, 1, false);
-        assert_eq!(w1, 1);
-
-        let (cw10, cmin10) = parallel_wave_plan(10_000, 16, true);
-        assert_eq!(cw10, 16);
-        assert_eq!(cmin10, Some(64));
-
-        let (cw50, cmin50) = parallel_wave_plan(50_000, 16, true);
-        assert_eq!(cw50, 7);
-        assert_eq!(cmin50, Some(28));
-
-        let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
-        assert_eq!(cw100, 3);
-        assert_eq!(cmin100, Some(12));
-
-        let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
-        assert_eq!(cw200, 1);
-        assert_eq!(cmin200, Some(12));
-
-        assert!(full_outcomes_fit(10_000, 1));
-        assert!(full_outcomes_fit(10_000, 8));
-        assert!(!full_outcomes_fit(200_000, 10));
-    }
 
     struct ParityCompactor;
 

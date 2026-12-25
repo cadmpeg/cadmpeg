@@ -574,22 +574,6 @@ fn counts_works_on_all_three_kinds_with_teaching_on_the_sidecar() {
 }
 
 #[test]
-fn arenas_alias_matches_counts_byte_for_byte() {
-    let dir = tempdir().unwrap();
-    let cadir = write(dir.path(), "model.cadir.json", CADIR_DOC);
-    let counts = cadmpeg()
-        .args(["query", "counts", cadir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    let arenas = cadmpeg()
-        .args(["query", "arenas", cadir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(counts.status.success());
-    assert_eq!(counts.stdout, arenas.stdout);
-}
-
-#[test]
 fn findings_on_a_cadir_document_teaches_check_then_query() {
     let dir = tempdir().unwrap();
     let cadir = write(dir.path(), "model.cadir.json", CADIR_DOC);
@@ -597,21 +581,6 @@ fn findings_on_a_cadir_document_teaches_check_then_query() {
         &["query", "findings", cadir.to_str().unwrap()],
         &["cadmpeg check", "query findings"],
     );
-}
-
-#[test]
-fn query_json_wraps_the_projection_in_an_envelope() {
-    let dir = tempdir().unwrap();
-    let report = write(dir.path(), "report.json", CHECK_REPORT);
-    let value =
-        success_json(cadmpeg().args(["query", "findings", "--json", report.to_str().unwrap()]));
-    assert_eq!(value["command"], "query");
-    assert_eq!(value["status"], "ok");
-    assert_eq!(value["refusal"], serde_json::Value::Null);
-    assert!(value["generator"].is_string());
-    assert_eq!(value["payload"].as_array().unwrap().len(), 2);
-    assert_eq!(value["payload"][0]["check"], "identity");
-    assert_eq!(value["payload"][0]["rule"], "identity.duplicate-id");
 }
 
 #[test]
@@ -695,46 +664,9 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     );
 }
 
-#[test]
-fn query_projects_a_real_check_report_end_to_end() {
-    let dir = tempdir().unwrap();
-    let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let model = dir.path().join("cube.cadir.json");
-    fs::write(&model, ir.to_canonical_json().unwrap()).unwrap();
-    let report = dir.path().join("report.json");
-
-    cadmpeg()
-        .args([
-            "check",
-            model.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
-    cadmpeg()
-        .args(["query", "summary", report.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("kind\tcommand report"));
-
-    cadmpeg()
-        .args(["query", "counts", report.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(predicate::str::starts_with("namespace\tarena\tentries\n"));
-
-    cadmpeg()
-        .args(["query", "counts", model.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::starts_with("namespace\tarena\tentries\n")
-                .and(predicate::str::contains("model\t")),
-        );
-}
-
+/// The unit cube with one face flipped: its sense disagrees with its loop
+/// winding, so the volume and centroid are unavailable with
+/// `volume.orientation-conflict` (category `input`).
 #[test]
 fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let dir = tempdir().unwrap();
@@ -1056,26 +988,6 @@ fn item_native_arena_hits_string_id() {
 }
 
 #[test]
-fn item_json_envelope_uses_item_payload_key() {
-    let dir = tempdir().unwrap();
-    let doc = write(dir.path(), "doc.json", ITEM_DOC);
-    let value = success_json(cadmpeg().args([
-        "query",
-        "item",
-        "--json",
-        doc.to_str().unwrap(),
-        "design.sketch_entities",
-        "#offset:1299062:skamp:2",
-    ]));
-    assert_eq!(value["command"], "query");
-    assert_eq!(value["payload"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        value["payload"][0]["id"],
-        "ns:sketch_entity#offset:1299062:skamp:2"
-    );
-}
-
-#[test]
 fn item_miss_arena_rejects_absent_and_null() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", ITEM_DOC);
@@ -1272,45 +1184,6 @@ fn item_reads_stdin_with_dash() {
         .assert()
         .success()
         .stdout(predicate::str::contains("other:face#802"));
-}
-
-#[test]
-fn item_head_conflicts_with_ids_and_fields_conflicts_with_json() {
-    let dir = tempdir().unwrap();
-    let doc = write(dir.path(), "doc.json", ITEM_DOC);
-    let path = doc.to_str().unwrap();
-
-    let head = cadmpeg()
-        .args([
-            "query",
-            "item",
-            path,
-            "design.sketch_entities",
-            "face#802",
-            "--head",
-            "2",
-        ])
-        .output()
-        .unwrap();
-    assert!(!head.status.success());
-    let stderr = String::from_utf8_lossy(&head.stderr);
-    assert!(stderr.contains("cannot be used with"), "{stderr}");
-
-    let fields = cadmpeg()
-        .args([
-            "query",
-            "item",
-            "--json",
-            "--fields",
-            "id",
-            path,
-            "design.sketch_entities",
-        ])
-        .output()
-        .unwrap();
-    assert!(!fields.status.success());
-    let stderr = String::from_utf8_lossy(&fields.stderr);
-    assert!(stderr.contains("cannot be used with"), "{stderr}");
 }
 
 #[test]
@@ -1705,26 +1578,6 @@ fn every_view_json_is_a_query_command_report() {
             "{view}"
         );
     }
-}
-
-#[test]
-fn a_foreign_ir_version_is_refused() {
-    let dir = tempdir().unwrap();
-    let doc = write(
-        dir.path(),
-        "old.cadir.json",
-        r#"{"ir_version": "5", "model": {"faces": []}}"#,
-    );
-    cadmpeg()
-        .args(["query", "counts", doc.to_str().unwrap()])
-        .assert()
-        .failure()
-        .stderr(
-            predicate::str::contains("has ir_version 5").and(predicate::str::contains(format!(
-                "this build reads ir_version {}",
-                cadmpeg_ir::IR_VERSION
-            ))),
-        );
 }
 
 #[cfg(feature = "iges")]

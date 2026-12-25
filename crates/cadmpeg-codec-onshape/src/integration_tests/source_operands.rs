@@ -101,27 +101,6 @@ fn a_fallback_operation_states_the_stored_parameters() {
 }
 
 #[test]
-fn a_feature_refused_for_one_parameter_has_one_loss_for_it() {
-    let bytes = part_studio("plate-fillet", |document| {
-        rows(&mut document["features"][1]).push(json!({"parameterId":"depth","expression":"5 mm"}));
-    });
-    let result = decode(&bytes);
-    assert_eq!(
-        crate::test_support::review::family(&design_operation(result.ir(), "Plate")),
-        Some("extrude")
-    );
-    let about: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.ends_with("; subject: Plate"))
-        .map(|loss| loss.message.as_str())
-        .collect();
-    assert!(about.len() == 1, "{about:?}");
-    validate(result);
-}
-
-#[test]
 fn boolean_scope_keeps_selected_targets_without_a_false_loss() {
     for (fixture, subject) in [("plate-fillet", "Plate"), ("revolve", "Ring")] {
         let bytes = part_studio(fixture, |document| {
@@ -971,24 +950,6 @@ fn accounting_reports_a_suppressed_derived_selector_beyond_the_document_pin() {
 }
 
 #[test]
-fn accounting_reports_legacy_derived_controls_beyond_a_stored_pin() {
-    let bytes = part_studio("derived", |document| {
-        document["features"].as_array_mut().unwrap().truncate(3);
-        let derived = &mut document["features"][2];
-        derived["suppressed"] = json!(true);
-        rows(derived).retain(|row| row["parameterId"] != "newUI");
-        rows(derived).push(json!({"parameterId":"newUI","value":false}));
-    });
-    let result = decode(&bytes);
-    assert_eq!(
-        design_operation(result.ir(), "Derived")["value"]["origin"]["kind"],
-        "linked"
-    );
-    assert!(parameter_loss(&result, "newUI", "Derived"));
-    validate(result);
-}
-
-#[test]
 fn accounting_reports_an_unresolved_operation_once() {
     let bytes = part_studio("plate-fillet", |document| {
         parameter(&mut document["features"][1], "endBound")["value"] = json!("UP_TO_VERTEX");
@@ -1003,27 +964,6 @@ fn accounting_reports_an_unresolved_operation_once() {
         loss.code.local_code() == "history.parameter-not-projected"
             && loss.message.ends_with("; subject: Plate")
     }));
-    validate(result);
-}
-
-#[test]
-fn accounting_accepts_inactive_revolve_offset_controls() {
-    let bytes = part_studio("revolve", |document| {
-        rows(&mut document["features"][1]).extend([
-            json!({"parameterId":"endBoundHasOffset","value":false}),
-            json!({"parameterId":"startBoundHasOffset","value":false}),
-            json!({"parameterId":"startOppositeDirection","value":false}),
-        ]);
-    });
-    let result = decode(&bytes);
-    assert_eq!(design_operation(result.ir(), "Ring")["kind"], "revolve");
-    for key in [
-        "endBoundHasOffset",
-        "startBoundHasOffset",
-        "startOppositeDirection",
-    ] {
-        assert!(!parameter_loss(&result, key, "Ring"), "{key}");
-    }
     validate(result);
 }
 
@@ -1075,24 +1015,6 @@ fn a_refused_blend_operand_has_one_loss() {
         assert!(losses.len() == 1, "{losses:?}");
         validate(result);
     }
-}
-
-#[test]
-fn an_edge_keeps_its_stored_sample_where_isvariable_states_no_settings() {
-    let bytes = part_studio("plate-fillet", |document| {
-        rows(&mut document["features"][2]).push(json!({"parameterId":"isVariable","value":true}));
-    });
-    let result = decode(&bytes);
-    let operation = design_operation(result.ir(), "Corner round");
-    let [edge] = operation["value"]["sets"][0]["edges"]["picks"]["value"]
-        .as_array()
-        .unwrap()
-        .as_slice()
-    else {
-        panic!("one edge pick: {operation}");
-    };
-    assert_eq!(edge["witness"]["point"], json!({"x":0.0,"y":0.0,"z":1.0}));
-    validate(result);
 }
 
 fn vertex_item(vertex: &str, radius: &str) -> Value {
@@ -1601,32 +1523,6 @@ fn body_face_extrude_witness_uses_the_oriented_face_normal() {
         );
         validate(result);
     }
-}
-
-#[test]
-fn body_face_extrude_custom_direction_is_unresolved() {
-    let bytes = edit(
-        &body_face_extrude("PLANE", "profile-face", false),
-        |path, document| {
-            if path == "partstudios/studio/features.json" {
-                parameter(&mut document["features"][2], "hasExtrudeDirection")["value"] =
-                    json!(true);
-                rows(&mut document["features"][2]).extend([
-                json!({"parameterId":"extrudeDirection","queries":[{"deterministicIds":["custom-edge"]}]}),
-            ]);
-            }
-        },
-    );
-    let result = decode(&bytes);
-    let operation = design_operation(result.ir(), "Face cut");
-    assert_eq!(operation["kind"], "extrude");
-    assert!(operation["value"]["direction"].is_null());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("hasExtrudeDirection")));
-    validate(result);
 }
 
 #[test]

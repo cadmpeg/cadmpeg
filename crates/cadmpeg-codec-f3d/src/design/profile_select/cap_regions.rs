@@ -632,15 +632,6 @@ fn carrier_pieces_contain(pieces: &[Piece], point: Point2, tolerance: f64) -> bo
     crossings % 2 == 1
 }
 
-#[cfg(test)]
-fn refine_carrier_samples(
-    sampled: &mut [Sampled<'_>],
-    entities: &[crate::design::sketches::SketchEntity],
-    tolerance: f64,
-) -> Option<()> {
-    refine_carrier_samples_indexed(sampled, entities, None, tolerance)
-}
-
 fn refine_carrier_samples_indexed(
     sampled: &mut [Sampled<'_>],
     entities: &[crate::design::sketches::SketchEntity],

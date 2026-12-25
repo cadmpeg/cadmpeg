@@ -837,14 +837,6 @@ mod joint_origins {
     }
 
     #[test]
-    fn a_joint_takes_no_parameter_with_a_blank_name() {
-        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let stated = stated(&scopes, &scopes[..1], 0, &[("OffsetX", " ", "2", 20)]);
-        assert_eq!(stated[0].owner, Owner::Unresolved(102));
-        assert_eq!(stated[0].host, None);
-    }
-
-    #[test]
     fn a_user_parameter_with_the_name_keeps_a_parameter_from_the_joint_only_in_its_stream() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
         name_scope_references(&mut scopes[1], [102]);

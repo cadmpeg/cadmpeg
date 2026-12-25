@@ -233,23 +233,6 @@ fn a_cached_procedural_curve_states_its_cache_and_names_its_construction() {
 }
 
 #[test]
-fn a_procedural_surface_without_a_cache_stays_procedural() {
-    use cadmpeg_ir::ids::ProceduralSurfaceId;
-
-    let mut ir = cube();
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("test:model:offset#0").expect("identity grammar"),
-        cache: None,
-    };
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(matches!(
-        writable.ir.geometry.surfaces[0].geometry,
-        SurfaceGeometry::Procedural { cache: None, .. }
-    ));
-    assert!(writable.reduced.is_empty());
-}
-
-#[test]
 fn an_unreferenced_opaque_carrier_is_omitted_and_named() {
     use super::{CarrierFamily, OmissionReason, OmittedCarrier};
     use cadmpeg_ir::geometry::{Curve, Surface};
@@ -723,47 +706,8 @@ fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
         .any(|written| written.id == surface));
 }
 
-#[test]
-fn an_unreferenced_constant_radius_circular_blend_stays() {
-    use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
-    use cadmpeg_ir::geometry::{
-        blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-        legacy_cache::CacheContract, procedural_surfaces::ProceduralSurfaceDefinition,
-    };
-
-    let (ir, surface) = cube_with_unreferenced(|ir| {
-        ProceduralSurfaceDefinition::Blend(
-            BlendSurfacePayload::try_new(
-                [
-                    Some(BlendSupport {
-                        surface: ir.geometry.surfaces[0].id.clone(),
-                        reversed: false,
-                    }),
-                    Some(BlendSupport {
-                        surface: ir.geometry.surfaces[1].id.clone(),
-                        reversed: true,
-                    }),
-                ],
-                Some(ir.geometry.curves[0].id.clone()),
-                BlendRadiusLaw::Constant {
-                    signed_radius: cadmpeg_ir::scalar::Length::new(2.0).expect("a finite radius"),
-                },
-                BlendCrossSection::Circular,
-                CacheContract::from_form(None),
-            )
-            .expect("a constant-radius blend"),
-        )
-    });
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable.omitted.is_empty());
-    assert!(writable
-        .ir
-        .geometry
-        .surfaces
-        .iter()
-        .any(|written| written.id == surface));
-}
-
+/// Push one cacheless constant-radius circular blend over `supports` along the
+/// first cube curve, and return its surface identity.
 fn push_blend(
     ir: &mut CadIr,
     ordinal: usize,

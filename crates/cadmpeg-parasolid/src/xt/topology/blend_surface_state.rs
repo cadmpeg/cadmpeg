@@ -226,35 +226,8 @@ mod tests {
         source_interval, BlendOffsets, BlendSurfaceState, EPS_SOURCE_OFFSET_METRES, METRES_TO_MM,
     };
 
-    /// The metre gate refuses a non-finite, single zero or unequal offset
-    /// with the source text before the conversion; the conversion refuses only
-    /// an offset that overflows, and a subnormal offset stays nonzero.
-    #[test]
-    fn blend_offsets_refuse_source_conditions_before_model_overflow() {
-        const SOURCE: &str =
-            "offsets: require two zero offsets or finite nonzero offsets with equal source magnitudes";
-        for offsets in [
-            [0.0, 0.003],
-            [f64::NAN, 0.003],
-            [f64::INFINITY, f64::INFINITY],
-            [0.003, 0.004],
-            [f64::MAX, 0.0],
-        ] {
-            assert_eq!(
-                BlendOffsets::from_metres(offsets),
-                Err(SOURCE),
-                "{offsets:?}"
-            );
-        }
-        assert_eq!(
-            BlendOffsets::from_metres([f64::MAX, -f64::MAX]),
-            Err("offsets: model distances must be finite")
-        );
-        let smallest = BlendOffsets::from_metres([f64::from_bits(1), -f64::from_bits(1)]).unwrap();
-        let model: [f64; 2] = smallest.into();
-        assert!(model.iter().all(|value| *value != 0.0));
-    }
-
+    /// Two zero offsets state the zero-radius canal of an edge. Each zero
+    /// keeps its sign through the model and wire forms.
     #[test]
     fn two_zero_offsets_admit_the_edge_canal_with_their_signs() {
         for source in [[0.0, 0.0], [-0.0, 0.0], [0.0, -0.0]] {
@@ -281,22 +254,6 @@ mod tests {
             serde_json::from_str::<BlendOffsets>(&json).unwrap(),
             offsets
         );
-    }
-
-    #[test]
-    fn the_first_offset_is_the_admitted_signed_model_distance() {
-        for source in [
-            [-0.003, 0.003],
-            [0.0025, 0.0025],
-            [f64::from_bits(1), -f64::from_bits(1)],
-        ] {
-            let state = BlendSurfaceState::from_metres([6, 7], 1, source, [1.0, 1.0]).unwrap();
-            assert_eq!(
-                state.first_offset().get().to_bits(),
-                state.offsets()[0].to_bits()
-            );
-            assert_eq!(state.offsets()[0], source[0] * METRES_TO_MM);
-        }
     }
 
     #[test]

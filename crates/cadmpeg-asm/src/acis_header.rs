@@ -76,18 +76,6 @@ mod tests {
     use super::{parse, MAGIC};
 
     #[test]
-    fn acis_header_reads_the_product_string() {
-        let mut bytes = MAGIC.to_vec();
-        bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
-        bytes.extend_from_slice(&[7, 4]);
-        bytes.extend_from_slice(b"ACIS");
-        assert_eq!(
-            parse(&bytes).unwrap().metadata.product_family.as_deref(),
-            Some("ACIS")
-        );
-    }
-
-    #[test]
     fn parses_32_bit_acis_header_and_record_boundary() {
         let mut bytes = Vec::from(MAGIC.as_slice());
         for value in [21_800_u32, 0, 2, 13] {

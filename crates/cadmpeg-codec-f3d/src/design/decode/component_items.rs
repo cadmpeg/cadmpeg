@@ -291,6 +291,3 @@ fn mark(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

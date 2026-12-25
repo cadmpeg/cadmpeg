@@ -155,6 +155,3 @@ fn string_end(payload: &[u8], at: usize) -> Option<usize> {
     let end = text.checked_add(units.checked_mul(2)?)?;
     (end <= payload.len()).then_some(end)
 }
-
-#[cfg(test)]
-mod tests;

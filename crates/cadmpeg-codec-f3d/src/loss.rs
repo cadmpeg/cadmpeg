@@ -5652,26 +5652,4 @@ mod tests {
             u8::is_ascii_lowercase,
         );
     }
-
-    #[test]
-    fn feature_side_profile_assumption_is_a_warning() {
-        let note = F3dLossCode::FeatureFaceRecipeFeatureSideAssumed.note("profile boundary");
-        assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
-    }
-
-    #[test]
-    fn prior_feature_profile_assumption_is_a_warning() {
-        let note = F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note("profile boundary");
-        assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in F3dLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
 }

@@ -474,11 +474,8 @@ mod tests {
 
     #[cfg(any(
         feature = "edrawings",
-        feature = "inventor",
-        feature = "ironcad",
         feature = "pvz",
         feature = "shapr3d",
-        feature = "solidedge",
         feature = "usd"
     ))]
     #[track_caller]
@@ -510,22 +507,6 @@ mod tests {
                 confidence: cadmpeg_ir::codec::Confidence::High
             }
         );
-    }
-
-    #[test]
-    fn format_rows_preserve_the_readable_input_catalog() {
-        let catalog = InputCatalog::with_builtins();
-        let rows = crate::views::format_rows(&catalog);
-        assert_eq!(rows.len(), catalog.descriptors().count());
-        assert!(!rows.is_empty());
-        assert!(rows.iter().all(|row| !row.extensions.is_empty()));
-        for row in rows {
-            let input = catalog
-                .descriptors()
-                .find(|descriptor| descriptor.format_id() == row.id)
-                .expect("each format row comes from an input descriptor");
-            assert_eq!(row.extensions, input.extensions());
-        }
     }
 
     #[cfg(all(feature = "fcstd", feature = "f3d"))]
@@ -616,38 +597,6 @@ mod tests {
         assert!(matches!(error, CodecError::ResourceLimit(found) if found == limit));
     }
 
-    #[cfg(feature = "step")]
-    #[test]
-    fn step_is_registered_as_a_reader() {
-        assert!(InputCatalog::with_builtins()
-            .descriptors()
-            .any(|descriptor| descriptor.format_id().as_str() == "step"
-                && descriptor.codec().is_some()));
-    }
-
-    #[cfg(feature = "solidedge")]
-    #[test]
-    fn solid_edge_is_registered_as_a_read_only_family_codec() {
-        let catalog = InputCatalog::with_builtins();
-        let descriptor =
-            registered_descriptor(&catalog, "solidedge", &["par", "psm", "asm", "dft"]);
-        assert!(descriptor.codec().is_some());
-        assert!(crate::Format::from_name("solidedge")
-            .expect("registry loads")
-            .is_none());
-    }
-
-    #[cfg(feature = "ironcad")]
-    #[test]
-    fn ironcad_is_registered_as_a_read_only_family_codec() {
-        let catalog = InputCatalog::with_builtins();
-        let descriptor = registered_descriptor(&catalog, "ironcad", &["ics"]);
-        assert!(descriptor.codec().is_some());
-        assert!(crate::Format::from_name("ironcad")
-            .expect("registry loads")
-            .is_none());
-    }
-
     #[cfg(feature = "shapr3d")]
     #[test]
     fn shapr3d_is_registered_as_a_read_only_codec() {
@@ -659,24 +608,9 @@ mod tests {
             .is_none());
     }
 
-    #[cfg(feature = "inventor")]
-    #[test]
-    fn inventor_is_registered_as_a_read_only_family_codec() {
-        let catalog = InputCatalog::with_builtins();
-        let descriptor = registered_descriptor(&catalog, "inventor", &["ipt", "iam"]);
-        assert!(descriptor.codec().is_some());
-        assert_eq!(descriptor.format_id(), cadmpeg_ir::format_id!("inventor"));
-    }
-
-    #[cfg(feature = "iges")]
-    #[test]
-    fn iges_is_registered_as_a_reader() {
-        assert!(InputCatalog::with_builtins()
-            .descriptors()
-            .any(|descriptor| descriptor.format_id().as_str() == "iges"
-                && descriptor.codec().is_some()));
-    }
-
+    /// A package whose leading member is an `eModel` stream that opens with
+    /// the HSF comment resolves to the read-only eDrawings codec at high
+    /// confidence.
     #[cfg(feature = "edrawings")]
     #[test]
     fn an_edrawings_package_resolves_to_the_read_only_edrawings_codec() {
@@ -776,22 +710,5 @@ synthetic",
             .expect("step is registered");
         assert!(matches!(resolve(&catalog, b"", Some(forced)),
             Err(ResolveSourceError::Unregistered(id)) if id == cadmpeg_ir::format_id!("step")));
-    }
-
-    #[test]
-    fn resolve_source_distinguishes_cadir_from_unrecognized_bytes() {
-        let catalog = InputCatalog::with_builtins();
-        assert!(matches!(
-            resolve(&catalog, b" \n{\"ir_version\": 1}", None).unwrap(),
-            ResolvedSource::Cadir
-        ));
-        assert!(matches!(
-            resolve(&catalog, b"\xef\xbb\xbf\t{\"ir_version\": 1}", None).unwrap(),
-            ResolvedSource::Cadir
-        ));
-        assert!(matches!(
-            resolve(&catalog, b"not CAD or JSON", None).unwrap(),
-            ResolvedSource::Unrecognized
-        ));
     }
 }

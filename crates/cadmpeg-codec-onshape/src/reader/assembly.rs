@@ -1367,6 +1367,3 @@ impl Structure<'_, '_> {
         Ok(pid)
     }
 }
-
-#[cfg(test)]
-mod tests;

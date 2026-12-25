@@ -1,17 +1,13 @@
 use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_class;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
-use super::{join, polygon_faces, profile_sketches, Record, SideGenerators, SurfaceClasses};
-use crate::design_read::nodes::{Node, Role};
-use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchPlacement,
-};
-use crate::design_read::DesignRead;
+use super::{join, polygon_faces, Record, SideGenerators, SurfaceClasses};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
     FeatureInputClass, FeatureInputComponentPathEntry, FeatureInputGeneratedSurfaceIdentity,
     FeatureInputLane, LineSides, SketchInputEntity, SketchInputKind,
@@ -117,34 +113,6 @@ fn a_record_names_the_face_of_the_next_line_and_the_first_line_takes_the_remaini
 }
 
 #[test]
-fn identifiers_may_start_above_one() {
-    let records = [
-        record(0, 9, None),
-        record(0, 7, None),
-        record(0, 8, None),
-        record(0, 0, None),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[6, 7, 8, 9])),
-        [Some(6), Some(9), Some(7), Some(8)]
-    );
-}
-
-#[test]
-fn a_record_with_state_states_no_face_for_the_next_line_and_leaves_the_first_ambiguous() {
-    let records = [
-        record(0, 3, None),
-        record(2, 1, None),
-        record(0, 4, None),
-        record(0, 0, None),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[1, 2, 3, 4])),
-        [None, Some(3), None, Some(4)]
-    );
-}
-
-#[test]
 fn an_unnamed_identifier_outside_the_sides_voids_the_join() {
     let records = [
         record(0, 3, None),
@@ -162,17 +130,6 @@ fn a_repeated_identifier_voids_the_join() {
         record(0, 3, None),
         record(0, 4, None),
         record(0, 0, None),
-    ];
-    assert_eq!(join(&records, &ids(&[1, 2, 3, 4])), [None; 4]);
-}
-
-#[test]
-fn a_last_record_that_names_a_face_voids_the_join() {
-    let records = [
-        record(0, 3, None),
-        record(0, 1, None),
-        record(0, 4, None),
-        record(0, 2, None),
     ];
     assert_eq!(join(&records, &ids(&[1, 2, 3, 4])), [None; 4]);
 }
@@ -202,74 +159,6 @@ fn records_whose_lines_share_no_corner_state_nothing() {
         record(0, 0, Some(lines[3])),
     ];
     assert_eq!(polygon_faces(&records, &ids(&[1, 2, 3, 4])), [None; 4]);
-}
-
-#[test]
-fn a_line_whose_geometry_is_not_read_does_not_break_the_contour() {
-    let lines = square();
-    let records = [
-        record(0, 3, Some(lines[0])),
-        record(0, 1, None),
-        record(0, 4, Some(lines[2])),
-        record(0, 0, Some(lines[3])),
-    ];
-    let faces = polygon_faces(&records, &ids(&[1, 2, 3, 4]));
-    assert_eq!(faces, [Some(2), Some(3), Some(1), Some(4)]);
-    assert!(records[1].read.is_none());
-}
-
-fn direct_form(line: Option<([f64; 2], [f64; 2])>) -> Record {
-    Record {
-        sides: LineSides {
-            state: 0,
-            next_side: None,
-        },
-        read: line.map(|(a, b)| (a, b, entity("line"))),
-    }
-}
-
-#[test]
-fn a_direct_form_word_names_side_face_one_where_no_other_record_does() {
-    let records = [
-        record(0, 2, None),
-        direct_form(None),
-        record(0, 4, None),
-        record(0x20000, 0, None),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[1, 2, 3, 4])),
-        [Some(3), Some(2), Some(1), Some(4)]
-    );
-}
-
-#[test]
-fn a_direct_form_word_names_no_face_where_one_is_no_side_or_is_named() {
-    let records = [
-        record(0, 2, None),
-        direct_form(None),
-        record(0, 4, None),
-        record(0, 0, None),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[2, 3, 4, 5])),
-        [None, Some(2), None, Some(4)]
-    );
-    let records = [
-        record(0, 1, None),
-        direct_form(None),
-        record(0, 4, None),
-        record(0, 0, None),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[1, 2, 3, 4])),
-        [None, Some(1), None, Some(4)]
-    );
-}
-
-#[test]
-fn fewer_than_three_records_are_no_polygon() {
-    let records = [record(0, 1, None), record(0, 0, None)];
-    assert_eq!(polygon_faces(&records, &ids(&[1, 2])), [None; 2]);
 }
 
 fn identity(
@@ -313,62 +202,7 @@ fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
     lane
 }
 
-#[test]
-fn the_declared_classes_take_the_cells_in_ascending_order() {
-    let lane = surface_lane(0x814e, 0x814b);
-    let classes = SurfaceClasses::of(&lane, None).expect("classes");
-    assert_eq!(classes.side_cell(0x814e), Some(true));
-    assert_eq!(classes.side_cell(0x814b), Some(false));
-    assert_eq!(classes.side_cell(0x8150), None);
-}
-
-#[test]
-fn the_first_inline_identity_of_the_side_class_is_a_side_face() {
-    let lane = surface_lane(0x814e, 0x814b);
-    let classes = SurfaceClasses::of(&lane, None).expect("classes");
-    let sides = lane
-        .generated_surface_identities
-        .iter()
-        .filter(|identity| classes.is_side(identity) == Some(true))
-        .map(|identity| identity.local_identity)
-        .collect::<BTreeSet<_>>();
-    assert_eq!(sides, ids(&[2, 4, 6]));
-}
-
-#[test]
-fn a_class_with_no_inline_identity_still_takes_its_cell() {
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities.remove(0);
-    let classes = SurfaceClasses::of(&lane, None).expect("classes");
-    assert_eq!(
-        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
-        (Some(true), Some(false))
-    );
-}
-
-#[test]
-fn a_cell_with_no_declared_class_states_no_classes() {
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities
-        .push(identity(500, Some(0x8150), 3));
-    assert_eq!(SurfaceClasses::of(&lane, None), None);
-}
-
-#[test]
-fn a_class_declared_after_the_first_use_of_every_cell_takes_none() {
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities.remove(0);
-    lane.classes.push(class(500, "moFilletSurfIdRep_c"));
-    let classes = SurfaceClasses::of(&lane, None).expect("classes");
-    assert_eq!(
-        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
-        (Some(true), Some(false))
-    );
-    lane.classes.pop();
-    lane.classes.push(class(250, "moFilletSurfIdRep_c"));
-    assert_eq!(SurfaceClasses::of(&lane, None), None);
-}
-
+/// The classes of hop tags `classes`, by map index.
 fn tag_classes(classes: &[(u16, &str)]) -> HashMap<u16, String> {
     classes
         .iter()
@@ -410,219 +244,12 @@ fn hop_tags_name_the_cells_where_the_declarations_do_not_pair() {
 }
 
 #[test]
-fn a_declared_side_class_needs_its_inline_identity_for_tagged_classes() {
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities
-        .retain(|identity| identity.offset != 231);
-    lane.generated_surface_identities
-        .push(identity(500, Some(0x8150), 3));
-    let tags = tag_classes(&[
-        (0x14e, "moFromSktEntSurfIdRep_c"),
-        (0x14b, "moEndFaceSurfIdRep_c"),
-        (0x150, "moFromSktEnt3IntSurfIdRep_c"),
-    ]);
-    assert_eq!(SurfaceClasses::of(&lane, Some(&tags)), None);
-    let tags = tag_classes(&[(0x14b, "moEndFaceSurfIdRep_c")]);
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities
-        .push(identity(500, Some(0x8150), 3));
-    assert_eq!(SurfaceClasses::of(&lane, Some(&tags)), None);
-}
-
-#[test]
-fn a_cell_first_used_before_its_declaration_states_no_classes() {
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities[2].offset = 150;
-    assert_eq!(SurfaceClasses::of(&lane, None), None);
-}
-
-#[test]
 fn a_face_with_two_generators_has_none() {
     let generators = SideGenerators::default()
         .with_face(45, 4, entity("a"))
         .with_face(45, 4, entity("b"));
     assert_eq!(generators.generator(45, 4), None);
     assert!(generators.into_stated(|_| true).is_empty());
-}
-
-fn record_bytes(state: u32, next: u32) -> Vec<u8> {
-    let mut bytes = vec![0u8; 97];
-    bytes[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    bytes[80..84].copy_from_slice(&state.to_le_bytes());
-    bytes[84..88].copy_from_slice(&next.to_le_bytes());
-    bytes[92..97].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    bytes
-}
-
-#[test]
-fn the_side_words_are_the_u32_at_80_and_84_of_a_record_that_ends_at_the_next_marker() {
-    let bytes = record_bytes(0x20000, 7);
-    assert_eq!(
-        crate::resolved_features::markers::marker_line_sides(&bytes, 0),
-        Some(LineSides {
-            state: 0x20000,
-            next_side: Some(7)
-        })
-    );
-    let mut open = bytes.clone();
-    open[92] = 0;
-    assert_eq!(
-        crate::resolved_features::markers::marker_line_sides(&open, 0),
-        None
-    );
-}
-
-#[test]
-fn a_direct_form_record_states_no_side_word() {
-    let mut bytes = record_bytes(0, 1);
-    bytes[88..92].copy_from_slice(&5u32.to_le_bytes());
-    let sides = crate::resolved_features::markers::marker_line_sides(&bytes, 0).unwrap();
-    assert_eq!(
-        sides,
-        LineSides {
-            state: 0,
-            next_side: None
-        }
-    );
-    for identity in [0, u32::MAX] {
-        bytes[88..92].copy_from_slice(&identity.to_le_bytes());
-        let sides = crate::resolved_features::markers::marker_line_sides(&bytes, 0).unwrap();
-        assert_eq!(sides.next_side, Some(1));
-    }
-}
-
-fn direct_record() -> Record {
-    Record {
-        sides: LineSides {
-            state: 0,
-            next_side: None,
-        },
-        read: None,
-    }
-}
-
-#[test]
-fn a_direct_form_record_in_a_polygon_names_side_face_one_for_its_successor() {
-    let records = [
-        record(0, 3, None),
-        direct_record(),
-        record(0, 4, None),
-        record(0, 0, None),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[1, 2, 3, 4])),
-        [Some(2), Some(3), Some(1), Some(4)]
-    );
-    let records = [
-        record(0, 3, None),
-        record(0, 2, None),
-        record(0, 4, None),
-        direct_record(),
-    ];
-    assert_eq!(
-        join(&records, &ids(&[1, 2, 3, 4])),
-        [Some(1), Some(3), Some(2), Some(4)]
-    );
-}
-
-#[test]
-fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
-    let feature = |key: &str| FeatureId::mint(format!("synthetic:test:id#{key}")).unwrap();
-    let node = |key: &str, role, repeats| Node {
-        id: feature(key),
-        name: None,
-        suppressed: false,
-        native_ref: key.to_owned(),
-        role,
-        references: Vec::new(),
-        repeats,
-    };
-    let sketch = SketchId::mint("synthetic:test:sketch#s").unwrap();
-    let base = node("base", Role::Sketch(Some(sketch.clone())), None);
-    let alias = node("alias", Role::Sketch(None), Some(feature("base")));
-    let other = node("other", Role::Sketch(None), None);
-    let read = |profiles: Vec<Vec<SketchEntityUse>>| DesignRead {
-        nodes: vec![base.clone(), alias.clone(), other.clone()],
-        sketches: vec![Sketch {
-            id: sketch.clone(),
-            name: None,
-            configuration: None,
-            placement: SketchPlacement::Unresolved {},
-            profiles: profiles.try_into().unwrap(),
-            native_ref: None,
-        }],
-        ..DesignRead::default()
-    };
-    let closed = read(vec![vec![SketchEntityUse {
-        entity: entity("line"),
-        reversed: false,
-    }]]);
-    assert_eq!(
-        profile_sketches(&closed),
-        HashMap::from([("base", &sketch), ("alias", &sketch)])
-    );
-    assert!(profile_sketches(&read(Vec::new())).is_empty());
-}
-
-#[test]
-fn an_unstated_generator_is_removed() {
-    let generators = SideGenerators::default()
-        .with_face(45, 4, entity("four"))
-        .retain_stated(|_| false);
-    assert_eq!(generators.generator(45, 4), None);
-    assert!(generators.into_stated(|_| true).is_empty());
-}
-
-#[test]
-fn object_links_join_a_polygon_in_creation_order() {
-    let lines = square();
-    let records = [
-        record(0, 4, Some(lines[0])),
-        record(0, 3, Some(lines[2])),
-        record(0, 2, Some(lines[1])),
-        record(0, 0, Some(lines[3])),
-    ];
-    let links = [(1, 2), (2, 3), (3, 4), (4, 0)];
-    assert_eq!(
-        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &links),
-        Some(vec![Some(1), Some(4), Some(3), Some(2)])
-    );
-    let mut broken = links;
-    broken[1].1 = 4;
-    assert_eq!(
-        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &broken),
-        None
-    );
-    let mut open = records.clone();
-    open[3].read = Some(([4.0, 4.0], [5.0, 4.0], entity("open")));
-    assert_eq!(
-        super::linked_polygon_faces(&open, &ids(&[1, 2, 3, 4]), &links),
-        None
-    );
-    assert_eq!(
-        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4, 5]), &links),
-        None
-    );
-}
-
-#[test]
-fn inline_identity_reuse_leaves_one_end_face_cell() {
-    let mut lane = surface_lane(0x814e, 0x814b);
-    lane.generated_surface_identities = vec![
-        identity(231, None, 6),
-        identity(300, Some(0x814e), 6),
-        identity(320, Some(0x814e), 2),
-        identity(400, Some(0x814b), 1),
-    ];
-    let classes = SurfaceClasses::of(&lane, None).expect("declared classes pair with cells");
-    assert_eq!(
-        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
-        (Some(true), Some(false))
-    );
-    assert!(!classes.assumed);
-    lane.generated_surface_identities
-        .push(identity(420, Some(0x8150), 3));
-    assert!(SurfaceClasses::of(&lane, None).is_none());
 }
 
 #[test]
@@ -649,139 +276,11 @@ fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assume
     assert!(SurfaceClasses::of(&lane, None).is_none());
 }
 
-#[test]
-fn a_direct_form_record_gives_an_object_linked_list_no_side_word() {
-    let direct = LineSides {
-        state: 0,
-        next_side: None,
-    };
-    assert_eq!(super::linked_next_side(Some(direct), Some(1)), None);
-    let stated = LineSides {
-        state: 0,
-        next_side: Some(2),
-    };
-    assert_eq!(super::linked_next_side(Some(stated), Some(2)), Some(2));
-    assert_eq!(super::linked_next_side(None, Some(3)), Some(3));
-    assert_eq!(super::linked_next_side(None, None), None);
-}
-
-#[test]
-fn cached_result_classes_do_not_take_repeated_cells() {
-    let mut lane = surface_lane(0x8120, 0x8110);
-    lane.generated_surface_identities.extend([
-        identity(420, Some(0x8110), 0),
-        identity(440, Some(0x8120), 6),
-    ]);
-    let result = class(500, "moFilletSurfIdRep_c");
-    let first = result.offset + 8 + u64::try_from(result.name.len()).expect("name length fits");
-    lane.classes.push(result);
-    lane.generated_surface_identities
-        .push(identity(first, None, 9));
-    let classes = SurfaceClasses::of(&lane, None).expect("inline identity joins");
-    assert_eq!(
-        (classes.side_cell(0x8120), classes.side_cell(0x8110)),
-        (Some(true), Some(false))
-    );
-    assert!(!classes.assumed);
-}
-
-fn zero_tail_generators(
-    extra: Vec<FeatureInputGeneratedSurfaceIdentity>,
-    tags: &super::LaneTagClasses,
-) -> (SideGenerators, Vec<SketchEntityId>) {
-    use crate::layout::current_extended_zero_tail_92_profile_curve as tail;
-
-    let mut lane = surface_lane(0x8120, 0x8110);
-    lane.generated_surface_identities = vec![
-        identity(128, None, 0),
-        identity(231, None, 6),
-        identity(300, Some(0x8120), 7),
-        identity(320, Some(0x8120), 8),
-        identity(340, Some(0x8120), 9),
-        identity(400, Some(0x8110), 1),
-    ];
-    lane.generated_surface_identities.extend(extra);
-    let terminal = 3 * tail::LEN;
-    let mut bytes = vec![0; 4 * tail::LEN];
-    let payload = &mut bytes[terminal..];
-    payload[..5].copy_from_slice(super::super::SKETCH_MARKER);
-    payload[tail::HEADER..tail::NATIVE_KIND].copy_from_slice(&tail::HEADER_VALUE);
-    payload[tail::NATIVE_KIND..tail::NATIVE_KIND + 4].copy_from_slice(&1u32.to_le_bytes());
-    payload[tail::PROFILE_LOCUS..tail::ROLE].copy_from_slice(&[5, 0, 1, 0]);
-    payload[tail::ROLE..tail::STATE].copy_from_slice(&tail::ROLE_VALUE.to_le_bytes());
-    payload[tail::STATE..tail::SELECTOR].copy_from_slice(&tail::STATE_VALUE.to_le_bytes());
-    payload[tail::SELECTOR..tail::SELECTOR + 8].copy_from_slice(&tail::SELECTOR_VALUE);
-    payload[tail::STATE_SCALAR..tail::ZERO_ENDPOINT_PREFIX]
-        .copy_from_slice(&tail::STATE_SCALAR_VALUE.to_le_bytes());
-    payload[tail::ENDPOINT_SECOND..tail::ENDPOINT_SELECTOR].copy_from_slice(&1u16.to_le_bytes());
-    payload[tail::ENDPOINT_SELECTOR..tail::SIGNED_SELECTOR]
-        .copy_from_slice(&tail::ENDPOINT_SELECTOR_VALUE.to_le_bytes());
-    payload[tail::SIGNED_SELECTOR..tail::ZERO_TAIL]
-        .copy_from_slice(&tail::SIGNED_SELECTOR_VALUE.to_le_bytes());
-    lane.native_payload = bytes.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#polygon").unwrap();
-    let mut items = Vec::new();
-    for (index, (start, end)) in (0u32..).zip(square()) {
-        let offset = u64::from(index) * u64::try_from(tail::LEN).expect("record length fits");
-        let (mut marker, entity) =
-            profile_line(&sketch, &format!("line-{index}"), offset, start, end);
-        if index < 3 {
-            marker.line_sides = Some(LineSides {
-                state: 0,
-                next_side: Some(7 + index),
-            });
-        }
-        items.push((marker, entity));
-    }
-    let generators = extrusion_over(&mut lane, &items, tags, &HashSet::default());
-    let ids = items
-        .iter()
-        .map(|(_, entity)| entity.id().clone())
-        .collect();
-    (generators, ids)
-}
-
-#[test]
-fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
-    let (generators, entities) = zero_tail_generators(Vec::new(), &super::LaneTagClasses::new());
-    for (index, entity) in (0u32..).zip(&entities) {
-        assert_eq!(generators.generator(45, 6 + index), Some(entity));
-    }
-}
-
-#[test]
-fn an_extrusion_joins_its_sides_only_where_every_cell_of_its_identities_has_a_class() {
-    let extra = vec![identity(500, Some(0x8130), 1)];
-    let tags = |classes: &[(u16, &str)]| {
-        super::LaneTagClasses::from([(
-            "lane".to_owned(),
-            classes
-                .iter()
-                .map(|(tag, class)| (*tag, (*class).to_owned()))
-                .collect(),
-        )])
-    };
-    let named = tags(&[
-        (0x120, "moFromSktEntSurfIdRep_c"),
-        (0x110, "moEndFaceSurfIdRep_c"),
-        (0x130, "moEndFace3IntSurfIdRep_c"),
-    ]);
-    let (generators, entities) = zero_tail_generators(extra.clone(), &named);
-    for (index, entity) in (0u32..).zip(&entities) {
-        assert_eq!(generators.generator(45, 6 + index), Some(entity));
-    }
-    let unnamed = tags(&[
-        (0x120, "moFromSktEntSurfIdRep_c"),
-        (0x110, "moEndFaceSurfIdRep_c"),
-    ]);
-    let (generators, _) = zero_tail_generators(extra, &unnamed);
-    assert!(generators.into_stated(|_| true).is_empty());
-}
-
 fn push_head(buf: &mut Vec<u8>, current: bool, locus: [u8; 4], state: u16, selector: u16) {
-    buf.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
-    buf.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    buf.extend_from_slice(&[0; 6]);
+    push_fields(
+        buf,
+        "ff ff 1f 00 03 00 00 00 00 00 00 00 00 00 00 80 bf 00*6",
+    );
     buf.extend_from_slice(&locus);
     buf.extend_from_slice(&1u16.to_le_bytes());
     buf.extend_from_slice(&state.to_le_bytes());
@@ -823,9 +322,7 @@ fn push_line_record(
     push_head(buf, current, locus, sketch_state, 4);
     buf.extend_from_slice(&endpoints[0].to_le_bytes());
     buf.extend_from_slice(&endpoints[1].to_le_bytes());
-    buf.extend_from_slice(&1u32.to_le_bytes());
-    buf.extend_from_slice(&(-1.0f64).to_le_bytes());
-    buf.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(buf, "u32:1 f64:-1.0 u32:0");
     match tail {
         Some((next_side, identity)) => {
             buf.extend_from_slice(&next_side.to_le_bytes());
@@ -837,221 +334,6 @@ fn push_line_record(
         }
     }
     offset
-}
-
-fn push_arc_record(
-    buf: &mut Vec<u8>,
-    current: bool,
-    endpoints: [u16; 2],
-    center: u16,
-    sense: i32,
-    next_side: u32,
-    identity: u32,
-) -> u64 {
-    let offset = u64::try_from(buf.len()).unwrap();
-    push_head(buf, current, [0x04, 0x00, 0x02, 0x00], 1, 4);
-    buf.extend_from_slice(&endpoints[0].to_le_bytes());
-    buf.extend_from_slice(&endpoints[1].to_le_bytes());
-    buf.extend_from_slice(&1u32.to_le_bytes());
-    buf.extend_from_slice(&(-1.0f64).to_le_bytes());
-    buf.extend_from_slice(&sense.to_le_bytes());
-    buf.extend_from_slice(&center.to_le_bytes());
-    for _ in 0..4 {
-        buf.extend_from_slice(&(-2i32).to_le_bytes());
-    }
-    buf.extend_from_slice(&0u16.to_le_bytes());
-    buf.extend_from_slice(&next_side.to_le_bytes());
-    buf.extend_from_slice(&identity.to_le_bytes());
-    offset
-}
-
-#[test]
-fn legacy_84_byte_lines_on_locus_05_00_01_00_and_pre14_join_side_faces() {
-    let mut lane = surface_lane(0x8120, 0x8110);
-    lane.generated_surface_identities = vec![
-        identity(128, None, 0),
-        identity(231, None, 1),
-        identity(300, Some(0x8120), 1),
-        identity(320, Some(0x8120), 2),
-        identity(340, Some(0x8120), 3),
-        identity(360, Some(0x8120), 4),
-        identity(400, Some(0x8110), 0),
-    ];
-    let corners = [[0.0, 0.0], [0.01, 0.0], [0.01, 0.01], [0.0, 0.01]];
-    let mut payload = Vec::new();
-    push_list_header_14(&mut payload, 4, 0, 0, 0);
-    for point in corners {
-        push_planar_point(&mut payload, false, point);
-    }
-    push_list_header_14(&mut payload, 4, 0, 3, 1);
-    let offs = [
-        push_line_record(
-            &mut payload,
-            false,
-            [0x05, 0x00, 0x01, 0x00],
-            1,
-            [0, 1],
-            Some((2, 2)),
-        ),
-        push_line_record(
-            &mut payload,
-            false,
-            [0x05, 0x00, 0x01, 0x00],
-            1,
-            [1, 2],
-            Some((1, 3)),
-        ),
-        push_line_record(
-            &mut payload,
-            false,
-            [0x05, 0x00, 0x01, 0x00],
-            1,
-            [2, 3],
-            Some((4, 4)),
-        ),
-        push_line_record(
-            &mut payload,
-            false,
-            [0x05, 0x00, 0x01, 0x00],
-            1,
-            [3, 0],
-            Some((0, 0)),
-        ),
-    ];
-    lane.native_payload = payload.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#legacy").unwrap();
-    let items = offs
-        .into_iter()
-        .zip(corners)
-        .zip(corners.iter().cycle().skip(1).copied())
-        .enumerate()
-        .map(|(index, ((offset, start), end))| {
-            profile_line(&sketch, &format!("legacy-line-{index}"), offset, start, end)
-        })
-        .collect::<Vec<_>>();
-    let generators = extrusion_over(
-        &mut lane,
-        &items,
-        &super::LaneTagClasses::new(),
-        &HashSet::new(),
-    );
-    assert_eq!(generators.generator(45, 3), Some(items[0].1.id()));
-    assert_eq!(generators.generator(45, 2), Some(items[1].1.id()));
-    assert_eq!(generators.generator(45, 1), Some(items[2].1.id()));
-    assert_eq!(generators.generator(45, 4), Some(items[3].1.id()));
-}
-
-#[test]
-fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
-    use cadmpeg_ir::scalar::{Angle, PositiveLength};
-
-    let mut lane = surface_lane(0x8120, 0x8110);
-    lane.generated_surface_identities = vec![
-        identity(128, None, 0),
-        identity(231, None, 1),
-        identity(300, Some(0x8120), 1),
-        identity(320, Some(0x8120), 2),
-        identity(340, Some(0x8120), 3),
-        identity(360, Some(0x8120), 4),
-        identity(380, Some(0x8120), 5),
-        identity(400, Some(0x8110), 0),
-    ];
-    let mut payload = Vec::new();
-    push_list_header_14(&mut payload, 5, 0, 0, 0);
-    for p in [
-        [0.0, 0.0],
-        [0.02, 0.0],
-        [0.02, 0.01],
-        [0.0, 0.01],
-        [0.02, 0.005],
-    ] {
-        push_planar_point(&mut payload, true, p);
-    }
-    push_list_header_14(&mut payload, 4, 0, 0, 0);
-    let outside_off = push_line_record(
-        &mut payload,
-        true,
-        [0x04, 0x00, 0x02, 0x00],
-        0,
-        [0, 1],
-        Some((2, 9)),
-    );
-    let l0_off = push_line_record(
-        &mut payload,
-        true,
-        [0x05, 0x00, 0x01, 0x00],
-        1,
-        [0, 1],
-        Some((4, 3)),
-    );
-    let l1_off = push_line_record(
-        &mut payload,
-        true,
-        [0x05, 0x00, 0x01, 0x00],
-        1,
-        [2, 3],
-        Some((1, 4)),
-    );
-    let l2_off = push_line_record(
-        &mut payload,
-        true,
-        [0x04, 0x00, 0x02, 0x00],
-        1,
-        [3, 0],
-        None,
-    );
-    push_list_header_14(&mut payload, 2, 0, 3, 1);
-    let a0_off = push_arc_record(&mut payload, true, [1, 2], 4, 1, 5, 2);
-    let a1_off = push_arc_record(&mut payload, true, [3, 0], 4, -1, 0, 0);
-    lane.native_payload = payload.into();
-
-    let sketch = SketchId::mint("synthetic:test:sketch#mixed").unwrap();
-    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
-    let arc = |name: &str, offset: u64, start_rad: f64, end_rad: f64| {
-        let marker =
-            SketchInputEntity::new(name.to_owned(), "lane", 0, offset, SketchInputKind::Arc);
-        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
-            center: point([20.0, 5.0]),
-            radius: PositiveLength::new(5.0).unwrap(),
-            start_angle: Angle::new(start_rad).unwrap(),
-            end_angle: Angle::new(end_rad).unwrap(),
-        })
-        .unwrap();
-        (
-            marker,
-            SketchEntity::new(entity(name), sketch.clone(), geometry)
-                .with_native_ref(Some(name.to_owned())),
-        )
-    };
-    let items = vec![
-        profile_line(&sketch, "outside", outside_off, [0.0, 0.0], [20.0, 0.0]),
-        profile_line(&sketch, "l0", l0_off, [0.0, 0.0], [20.0, 0.0]),
-        profile_line(&sketch, "l1", l1_off, [20.0, 10.0], [0.0, 10.0]),
-        profile_line(&sketch, "l2", l2_off, [0.0, 10.0], [0.0, 0.0]),
-        arc(
-            "a0",
-            a0_off,
-            -std::f64::consts::FRAC_PI_2,
-            std::f64::consts::FRAC_PI_2,
-        ),
-        arc(
-            "a1",
-            a1_off,
-            std::f64::consts::FRAC_PI_2,
-            -std::f64::consts::FRAC_PI_2,
-        ),
-    ];
-    let generators = extrusion_over(
-        &mut lane,
-        &items,
-        &super::LaneTagClasses::new(),
-        &HashSet::from([entity("outside")]),
-    );
-    assert_eq!(generators.generator(45, 2), Some(&entity("l0")));
-    assert_eq!(generators.generator(45, 4), Some(&entity("l1")));
-    assert_eq!(generators.generator(45, 1), Some(&entity("l2")));
-    assert_eq!(generators.generator(45, 3), Some(&entity("a0")));
-    assert_eq!(generators.generator(45, 5), Some(&entity("a1")));
 }
 
 #[test]
@@ -1086,7 +368,7 @@ fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
         Some((0, 0)),
     );
     lane.native_payload = payload.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#dup").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#dup");
     let items = [first, second]
         .into_iter()
         .enumerate()

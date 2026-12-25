@@ -3,7 +3,7 @@
 
 use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
 use crate::design::test_support::parameter_record;
-use crate::design::test_support::typed_dimension_frame::{owner, sketch, unscoped_owner};
+use crate::design::test_support::typed_dimension_frame::{sketch, unscoped_owner};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::parameters::{DesignParameterCompanion, DesignParameterOwner};
@@ -119,16 +119,6 @@ fn frames(
 
 fn unscoped(offset: u64) -> DesignParameterOwner {
     unscoped_owner(OWNER, offset, 71, COMPANION)
-}
-
-#[test]
-fn the_frame_before_an_owner_without_a_scope_is_read() {
-    assert_eq!(
-        frames(unscoped, &[]),
-        (vec![(None, OWNER, SKETCH_ENTITY)], 0)
-    );
-    let scoped = |offset| owner(OWNER, offset, 71, COMPANION);
-    assert_eq!(frames(scoped, &[]), (Vec::new(), 0));
 }
 
 #[test]

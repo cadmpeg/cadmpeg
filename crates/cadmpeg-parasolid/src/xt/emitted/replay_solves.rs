@@ -746,11 +746,6 @@ impl ReplaySolves {
         FitWorkers(self.blend_workers(requested))
     }
 
-    #[cfg(test)]
-    pub(super) fn fit_workers_within(&self, requested: usize, limit: usize) -> FitWorkers<'_> {
-        FitWorkers(self.blend_workers_within(requested, limit))
-    }
-
     /// Reserve `requested` active state-decode threads against the shared worker budget.
     #[must_use]
     pub fn reserve_state_workers(&self, requested: usize) -> StateWorkers<'_> {
