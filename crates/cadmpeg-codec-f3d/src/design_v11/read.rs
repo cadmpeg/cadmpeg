@@ -2440,25 +2440,38 @@ impl<'a> Read<'a> {
         record: u32,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let stream = native_stream(&scope.id)?;
         let selection = self
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
-        let identity = selection.primary_identity;
+        let (entity @ OriginEntity::Plane(_), context) =
+            self.origin_elsewhere(scope, selection.primary_identity, component)?
+        else {
+            return None;
+        };
+        Some(Picked {
+            context: Some(context),
+            ..origin_pick(record, entity)
+        })
+    }
+
+    /// The entity `identity` of the origin of another component in the stream of
+    /// `scope`, with the context of its pick by a feature of `component` or of
+    /// the definition of the scope.
+    pub(super) fn origin_elsewhere(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<(OriginEntity, PickContext)> {
+        let stream = native_stream(&scope.id)?;
         let (uuid, entity) = self
             .index
             .component_origins
             .get(stream)?
             .iter()
             .find_map(|(uuid, entities)| Some((uuid, *entities.get(&identity)?)))?;
-        let OriginEntity::Plane(_) = entity else {
-            return None;
-        };
         let home = self.component_definition(stream, uuid)?;
-        Some(Picked {
-            context: Some(self.component_context(home, component)?),
-            ..origin_pick(record, entity)
-        })
+        Some((entity, self.component_context(home, component)?))
     }
 
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
