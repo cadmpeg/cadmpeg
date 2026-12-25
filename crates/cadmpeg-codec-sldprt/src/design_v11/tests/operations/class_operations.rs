@@ -688,3 +688,89 @@ fn a_hole_cuts_the_bodies_that_its_scope_names() {
         assert_eq!(ids, named.then(|| vec![text]));
     }
 }
+
+/// A sweep of a circle takes its diameter from the dimension that holds it, and
+/// a thin one its wall from its options. A sweep that names no guide curve
+/// follows its path, by assumption where its section is a profile.
+#[test]
+fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
+    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve as Curve, WalkedSweepOptions};
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::swept::{SectionShape, SweepOrientation, SweepSection};
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Helix1" id="7"/><Feature Name="Sweep1" id="9"><Dimension Name="D1">1mm</Dimension><Dimension Name="D3">7mm</Dimension></Feature></Keywords>"#,
+        &[("moHelix_c", "Helix1", 7), ("moSweep_c", "Sweep1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let law = "the orientation and the twist of a sweep";
+    let free = "a dimension that no operand holds";
+    let helix = || Curve::Class("moHelix_c".to_owned());
+    for (options, curve, path, follows, assumed) in [
+        (Some((Some(0.007), Some(1))), Curve::None, None, true, false),
+        (Some((Some(0.006), None)), Curve::None, None, true, false),
+        (Some((None, None)), Curve::None, None, true, true),
+        (Some((None, None)), helix(), Some(7), true, true),
+        (Some((None, None)), helix(), None, false, false),
+        (Some((None, None)), Curve::Unread, None, false, false),
+        (None, Curve::Unread, None, false, false),
+    ] {
+        let (diameter_m, thin) = options.unwrap_or_default();
+        let mut exact = ExactProfiles::default();
+        let sweep = WalkedSweep {
+            name: "Sweep1".to_owned(),
+            section: None,
+            path,
+            options: options.map(|(diameter_m, thin)| WalkedSweepOptions { thin, diameter_m }),
+            curve,
+        };
+        exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Sweep1");
+        let Operation::Sweep(sweep) = &feature.definition.operation else {
+            panic!("expected sweep")
+        };
+        let along = matches!(
+            sweep.controls.orientation,
+            Some(SweepOrientation::FollowPath)
+        );
+        assert_eq!((along, sweep.controls.twist.is_some()), (follows, follows));
+        let noted =
+            |code: SldprtLossCode| typed.operations.iter().any(|note| note.code == code.kind());
+        assert_eq!(noted(SldprtLossCode::DesignSweepLawAssumed), assumed);
+        let unread = |clause: &str| {
+            typed
+                .operations
+                .iter()
+                .any(|note| note.message.contains(clause))
+        };
+        assert_eq!(unread(law), !follows);
+        assert_eq!(unread("a thin wall were not read"), options.is_none());
+        assert_eq!(unread(free), diameter_m != Some(0.007));
+        let bound = matches!(
+            &sweep.section,
+            SweepSection::Generated {
+                shape: SectionShape::Circle {
+                    diameter: Some(Dimension::Parameter(_)),
+                    ..
+                },
+                ..
+            }
+        );
+        assert_eq!(bound, diameter_m == Some(0.007));
+        let wall = matches!(&sweep.output.body, Some(BodyForm::Thin(wall)) if matches!(
+            &wall.thickness,
+            Thickness::OneSide { value: Some(Dimension::Parameter(_)), side: Some(WallSide::Inside) }
+        ));
+        assert_eq!(wall, thin.is_some());
+    }
+}
