@@ -25,7 +25,7 @@ pub(crate) fn redactions(
             .map(|(scope, _)| scope)
         {
             let (key, local) = qualifier(scope);
-            if let Some(raw) = crate::ids::decode_identity_key_component(local) {
+            if let Some(raw) = cadmpeg_f3d_native::ids::decode_identity_key_component(local) {
                 remember_scope(key, &raw, &mut components, &mut replacements);
             }
         }
@@ -73,8 +73,8 @@ fn remember_scope(
 ) {
     let anonymous = anonymous_path(raw, components);
     replacements.insert(raw.into(), anonymous.clone());
-    let encoded = crate::ids::identity_key_component(raw);
-    let anonymous_encoded = crate::ids::identity_key_component(&anonymous);
+    let encoded = cadmpeg_f3d_native::ids::identity_key_component(raw);
+    let anonymous_encoded = cadmpeg_f3d_native::ids::identity_key_component(&anonymous);
     let (scope, anonymous_scope) = match key {
         Some(key) => {
             let anonymous_key = anonymous_path(key, components);

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bound construction-history fixtures.
 
-use crate::history_records::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalEntityDelta,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
     AsmHistoricalRowsDelta, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
     AsmHistoricalTransition, AsmHistory, AsmPreamble, AsmStateSnapshot,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
 
@@ -52,8 +52,8 @@ pub(crate) fn edge_sample(
     edge: i64,
     interior: cadmpeg_ir::math::Point3,
     tangent: Option<cadmpeg_ir::math::Vector3>,
-) -> crate::history_records::AsmHistoricalEdgeSample {
-    crate::history_records::AsmHistoricalEdgeSample::compact(edge, interior, tangent)
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample {
+    cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample::compact(edge, interior, tangent)
 }
 
 pub(crate) type State = (
@@ -234,8 +234,8 @@ pub(crate) fn unlocated_recipe_reference(
     token: &str,
     design_reference: i64,
     faces: &[i64],
-) -> crate::records::dimensions::DesignRecipeReference {
-    crate::records::dimensions::DesignRecipeReference {
+) -> cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
+    cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         selector,
         selector_offset: 0,
         token: token.into(),
@@ -246,7 +246,7 @@ pub(crate) fn unlocated_recipe_reference(
         design_reference_offset: 0,
         candidate_faces: faces
             .iter()
-            .map(|face| crate::ids::brep_face_id(*face))
+            .map(|face| cadmpeg_f3d_native::ids::brep_face_id(*face))
             .collect(),
         candidate_edges: Vec::new(),
         alternate_selector_faces: Vec::new(),
@@ -260,8 +260,8 @@ pub(crate) fn recipe_operand_reference(
     token: &str,
     design_reference: i64,
     faces: &[i64],
-) -> crate::records::dimensions::DesignRecipeReference {
-    crate::records::dimensions::DesignRecipeReference {
+) -> cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
+    cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         token_offset: 10,
         operand_offset: Some(100 * operand),
         ..unlocated_recipe_reference(1, token, design_reference, faces)
@@ -272,7 +272,7 @@ pub(crate) fn bounded_face_member(
     group_record_index: u32,
     record_index: u32,
     ordinal: u32,
-) -> crate::records::topology::face::DesignFaceOperand {
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     crate::design::test_support::bounded_face_operand_with(
         &format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}"),
         42,
@@ -288,8 +288,8 @@ pub(crate) fn bounded_face_member(
 }
 
 pub(crate) fn bounded_face_operand(
-    references: Vec<crate::records::dimensions::DesignRecipeReference>,
-) -> crate::records::topology::face::DesignFaceOperand {
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = bounded_face_member(100, 110, 0);
     operand.recipe_references = references;
     operand
@@ -328,7 +328,7 @@ pub(crate) fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistori
         });
         topology
             .surface_planes
-            .push(crate::history_records::AsmHistoricalPlane {
+            .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
                 surface,
                 origin: Point3::new(0.0, 0.0, *height),
                 normal: Vector3::new(0.0, 0.0, 1.0),
@@ -404,7 +404,7 @@ pub(crate) fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistori
 pub(crate) fn face_operand_21(
     scope_reference_ordinal: u32,
     recipe_program: &[i64],
-) -> crate::records::topology::face::DesignFaceOperand {
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:face-operand#21", "scope_record_index": 10,
         "scope_reference_ordinal": scope_reference_ordinal, "group_record_index": 20,
@@ -420,18 +420,19 @@ pub(crate) fn face_operand_21(
     .unwrap()
 }
 
-pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::DesignFaceOperand {
+pub(crate) fn four_face_bounded_operand(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = face_operand_21(1, &[0, -1, 3]);
     for ordinal in 0..4 {
         let number = i64::try_from(ordinal).unwrap();
-        operand
-            .recipe_references
-            .push(crate::records::dimensions::DesignRecipeReference {
+        operand.recipe_references.push(
+            cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
                 selector_offset: ordinal,
                 token_offset: ordinal,
                 design_reference_offset: ordinal,
                 ..unlocated_recipe_reference(1, &format!("face{ordinal}"), number, &[100 + number])
-            });
+            },
+        );
     }
     for (other, fans) in [
         (1, [[0, 1, 3], [0, 1, 2]]),
@@ -450,19 +451,20 @@ pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::Des
         let mut program = vec![-1, -1, 2];
         program.extend(fields);
         operand.recipe_program.extend(&program);
-        operand
-            .recipe_nodes
-            .push(crate::records::topology::face::DesignFaceRecipeNode {
+        operand.recipe_nodes.push(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode {
                 byte_offset: 0,
                 end_byte_offset: 12,
                 program,
                 recipe_structure: Some(structure),
-            });
+            },
+        );
     }
     operand
 }
 
-pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::DesignFaceOperand {
+pub(crate) fn standard_prefix_operand(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     let mut prefix = vec![0; 10];
     for value in [1u32, 3, 4] {
@@ -472,7 +474,8 @@ pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::Desig
     operand
 }
 
-pub(crate) fn changed_boundary_operand() -> crate::records::topology::face::DesignFaceOperand {
+pub(crate) fn changed_boundary_operand(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = standard_prefix_operand();
     operand.recipe_references[2].token = "gone".into();
     operand.recipe_references[2].candidate_faces.clear();
@@ -483,9 +486,10 @@ pub(crate) fn face_name_tag(
     face: i64,
     token: &str,
     references: &[i64],
-) -> crate::history_records::AsmHistoricalPersistentSubentityTag {
-    crate::history_records::AsmHistoricalPersistentSubentityTag {
-        entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+    cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind:
+            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
         entity_ref: face,
         selector: 1,
         token: token.into(),
@@ -574,7 +578,7 @@ pub(crate) fn history_scope(
     current: Option<i64>,
     previous: Option<i64>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(id, kind, record_index);
+    let mut scope = DesignParameterScope::try_empty(id, kind, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = current;
@@ -674,7 +678,7 @@ pub(crate) fn referencing_history_scope(
     previous: i64,
     members: Vec<u32>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(id, kind, record_index);
+    let mut scope = DesignParameterScope::try_empty(id, kind, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(current);
@@ -682,12 +686,13 @@ pub(crate) fn referencing_history_scope(
             let offsets = (0..members.len())
                 .map(|ordinal| 14 + 11 * cadmpeg_core::decode::u64_from_index(ordinal))
                 .collect();
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                members,
-                offsets,
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    members,
+                    offsets,
+                    "reference_members",
+                )
+                .unwrap();
             draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
             draft.layout_fixture_frame();
         })
@@ -792,7 +797,7 @@ pub(crate) fn topology_from_loops(
     edge_vertices: &[(i64, i64, i64)],
     vertex_point: (i64, i64, cadmpeg_ir::math::Point3),
 ) -> AsmHistoricalTopology {
-    use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPoint};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPoint};
 
     let mut coedges = Vec::new();
     let mut coedge_topology = Vec::new();
@@ -918,7 +923,7 @@ pub(crate) fn three_face_history(
 pub(crate) fn authored_timeline(
     stream: &str,
     records: &[u64],
-) -> crate::records::entity_header::DesignFeatureTimeline {
+) -> cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline {
     crate::design::test_support::timeline_with(stream, 0, 1, 0, 1, records)
 }
 

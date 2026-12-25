@@ -2,9 +2,9 @@
 use super::*;
 use crate::design::test_support::design_type;
 use crate::metastream::RecordIndexEntry;
-use crate::records::entity_header::BaseTypeGuid;
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::entity_header::BaseTypeGuid;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn row(guid: &str, base: &str, version: u32, entity: u64) -> SegmentTypeData {
     design_type(guid, Some(base), version, "EntityTracking", vec![entity])

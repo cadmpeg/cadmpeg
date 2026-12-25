@@ -73,7 +73,7 @@ fn decode_history(ctx: &DecodeContext<'_>, bytes: &[u8], width: RefWidth) -> Asm
     )
     .unwrap()
     .unwrap();
-    history.retain_state_headers();
+    history.retain_state_headers(crate::history::entity_change);
     history
 }
 fn run_wants(
@@ -235,7 +235,7 @@ fn subtype_references_follow_archive_byte_order_across_revisions() {
             tokens: tokens.into(),
         }
     }
-    let archive = crate::history_records::archive::HistoricalRecordArchive::from([
+    let archive = cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::from([
         (20, definition(9, 100, 0.0)),
         (10, definition(1, 200, 1.0)),
     ]);

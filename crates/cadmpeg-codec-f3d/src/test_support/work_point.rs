@@ -2,11 +2,11 @@
 //! A work point at a vertex that a recipe names, after the features before it.
 
 use super::history::{authored_timeline, set_history_state};
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignVertexRecipe, DesignWorkPointConstruction, DesignWorkPointInput,
     DesignWorkPointInputCarrier, DesignWorkPointRule, DesignWorkPointRuleForm,
 };
@@ -38,7 +38,7 @@ pub(crate) fn bound_work_point(
 ) -> (DesignParameterScope, Vec<LossNote>) {
     let scope = |record: u32, kind| {
         let id = format!("{stream}:design-parameter-scope#{record}");
-        DesignParameterScope::empty(&id, kind, record)
+        DesignParameterScope::try_empty(&id, kind, record).unwrap()
     };
     let mut scope_histories = HashMap::new();
     let mut scopes = Vec::new();

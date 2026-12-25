@@ -549,7 +549,9 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
     let (current, wanted) = head_bodies_and_states(&bytes);
     let current = current
         .iter()
-        .map(|body| crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, "source", body))
+        .map(|body| {
+            crate::brep::Brep::qualified_body(cadmpeg_f3d_native::ids::ID_FORMAT, "source", body)
+        })
         .collect::<Result<BTreeSet<_>, _>>()
         .expect("qualified body ids");
     let states = crate::test_support::with_decode_context(|ctx| {
@@ -739,9 +741,11 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         let current = current
             .iter()
             .map(|body| match namespace {
-                Some(namespace) => {
-                    crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)
-                }
+                Some(namespace) => crate::brep::Brep::qualified_body(
+                    cadmpeg_f3d_native::ids::ID_FORMAT,
+                    namespace,
+                    body,
+                ),
                 None => Ok(body.clone()),
             })
             .collect::<Result<BTreeSet<_>, _>>()
@@ -1419,7 +1423,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             linear: None,
             angular: None,
         };
-        let archive = crate::history_records::archive::HistoricalRecordArchive::new();
+        let archive = cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::new();
         let budget = cadmpeg_core::decode::WorkBudget::new(MAX_STATE_WORK);
         let tolerances = Tolerances::default();
         let b = blob(&[]);
@@ -1576,7 +1580,7 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
     let body_keys =
         [(0, 1), (1, 5), (2, 9)].map(|(ordinal, key)| cadmpeg_asm::brep::records::BodyNativeKey {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             body: cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep:entity#{ordinal}"))
                 .expect("identity grammar"),

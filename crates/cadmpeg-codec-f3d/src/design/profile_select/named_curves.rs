@@ -6,8 +6,8 @@ use super::{
     SketchProfileResolution,
 };
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 pub(crate) fn named_curves(

@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::records::feature::scope::DesignFeatureKind;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
 };
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference, with_decode_context};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 const LINK: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const IDENTITIES: u32 = 50;
@@ -153,14 +153,15 @@ fn attached(tables: Tables) -> Attached {
                 entry.name.ends_with("BulkStream.dat")
                     && scan.is_design_stream(entry, ContainerRole::Bulkstream)
             })
-            .map(|entry| crate::ids::native_scope(&entry.name))
+            .map(|entry| cadmpeg_f3d_native::ids::native_scope(&entry.name))
             .expect("a Design stream");
         let mut scopes = [10, 11, 12].map(|record| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#{record}"),
                 DesignFeatureKind::Extrude,
                 record,
             )
+            .unwrap()
         });
         let mut identities = with_decode_context(|ctx| attach(ctx, scan, &mut scopes)).unwrap();
         (

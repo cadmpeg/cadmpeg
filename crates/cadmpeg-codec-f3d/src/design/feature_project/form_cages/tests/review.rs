@@ -234,7 +234,7 @@ fn body_reference_partial_reads_retain_later_surface_and_scene_candidates() {
                     None,
                 );
                 if sparse {
-                    run[1] = Some(crate::bytes::Reference::Null);
+                    run[1] = Some(cadmpeg_f3d_native::bytes::Reference::Null);
                 }
                 run
             }]
@@ -560,9 +560,12 @@ fn form_native_endpoint_width_is_independent_of_indexed_frame_lookup() {
     body.extend_from_slice(&indexed_frame(b"258", 300, 15));
     let bytes = [serializer, body].concat();
     let mut meta = two_body_form_meta();
-    meta.types[0].entities = crate::records::identity::ReferenceRun::unlocated(vec![300]);
-    meta.types[1].entities = crate::records::identity::ReferenceRun::unlocated(vec![299]);
-    meta.types[2].entities = crate::records::identity::ReferenceRun::unlocated(vec![wide]);
+    meta.types[0].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![300]);
+    meta.types[1].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![299]);
+    meta.types[2].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![wide]);
     let cages = [neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID)];
     let construction = body_construction(&bytes, &meta, &form_scope(201, vec![]), &cages);
     assert!(construction.membership_is_complete());
@@ -579,7 +582,8 @@ fn form_native_endpoint_width_is_independent_of_indexed_frame_lookup() {
                 == "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#4294967297"
         })
     }));
-    meta.types[0].entities = crate::records::identity::ReferenceRun::unlocated(vec![300, wide]);
+    meta.types[0].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![300, wide]);
     let construction = body_construction(&bytes, &meta, &form_scope(201, vec![]), &cages);
     assert!(!construction.membership_is_complete());
     assert_eq!(construction.committed_cages().count(), 0);

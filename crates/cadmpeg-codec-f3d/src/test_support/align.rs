@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
-use crate::records::feature::align::DesignAlignForm;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::align::DesignAlignForm;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignParameterScope) {
     let length = match form {
@@ -30,11 +30,12 @@ pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignPar
     let mut identity = Vec::new();
     super::lp_utf16(&mut identity, "00000000-0000-0000-0000-000000000000");
     bytes[compact::IDENTITY_LENGTH + shift..compact::TAIL_ZERO + shift].copy_from_slice(&identity);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
         DesignFeatureKind::Align,
         800,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_count_offset = u64_from_index(length);

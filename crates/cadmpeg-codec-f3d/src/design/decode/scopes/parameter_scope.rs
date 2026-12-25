@@ -3,13 +3,15 @@
 
 pub(crate) mod family;
 
-pub(crate) fn scan_kind(guid: &str) -> Option<crate::records::feature::scope::DesignFeatureKind> {
+pub(crate) fn scan_kind(
+    guid: &str,
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind> {
     family::from_type_guid(guid)
 }
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
@@ -83,8 +85,6 @@ use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
     ScopePlacementFrame,
 };
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
@@ -93,8 +93,6 @@ use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::text::design_record_id;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids;
-use crate::ids::native_stream;
 use crate::layout::canvas_scope_tail_98 as canvas_tail;
 use crate::layout::canvas_scope_typed_tail as typed_canvas_tail;
 use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
@@ -102,15 +100,21 @@ use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope_layout::{
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::ids;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
     RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
-use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::{
+    assembly, coil, direct_face, scope, scope::DesignParameterScope,
+};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -123,15 +127,16 @@ pub(crate) enum PrereqMode {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ParameterScopeSources<'a> {
-    pub(crate) entities: &'a [crate::records::entity_header::DesignEntityHeader],
-    pub(crate) types: &'a [crate::records::entity_header::SegmentType],
-    pub(crate) parameters: &'a [crate::records::parameters::DesignParameter],
-    pub(crate) parameter_owners: &'a [crate::records::parameters::DesignParameterOwner],
+    pub(crate) entities: &'a [cadmpeg_f3d_native::records::entity_header::DesignEntityHeader],
+    pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
+    pub(crate) parameters: &'a [cadmpeg_f3d_native::records::parameters::DesignParameter],
+    pub(crate) parameter_owners:
+        &'a [cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
     pub(crate) component_occurrences:
-        &'a [crate::records::feature::assembly_features::DesignComponentOccurrence],
-    pub(crate) recipes: &'a [crate::records::recipes::ConstructionRecipe],
+        &'a [cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence],
+    pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) sheet_metal_settings:
-        &'a [crate::records::sheet_metal_settings::DesignSheetMetalSettings],
+        &'a [cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings],
 }
 
 #[derive(Debug, Default)]
@@ -247,7 +252,7 @@ struct StreamScopeContext<'a> {
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
     stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
-    class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
+    class_types: &'a HashMap<u32, &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
     chamfer_versions: ChamferVersions,
@@ -256,7 +261,7 @@ struct StreamScopeContext<'a> {
     paste_nodes: &'a super::base_feature::PasteNodes,
     mesh_scope_ranges: &'a HashMap<u64, (usize, usize)>,
     placement_owners:
-        &'a std::sync::OnceLock<Vec<crate::records::parameters::DesignParameterOwner>>,
+        &'a std::sync::OnceLock<Vec<cadmpeg_f3d_native::records::parameters::DesignParameterOwner>>,
     joint_claims: &'a std::sync::OnceLock<super::assembly_v3::separate_joint::JointClaims>,
     sources: &'a ParameterScopeSources<'a>,
     mode: PrereqMode,
@@ -296,12 +301,12 @@ fn read_streams(
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
         let bytes = stream_view.window();
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let owner_targets = if mode == PrereqMode::NonHistoryDesign {
             parameter_owners
                 .iter()
                 .filter(|owner| native_stream(owner.id()) == Some(stream.as_str()))
-                .map(crate::records::parameters::DesignParameterOwner::scope_record_index)
+                .map(cadmpeg_f3d_native::records::parameters::DesignParameterOwner::scope_record_index)
                 .collect::<HashSet<_>>()
         } else {
             HashSet::new()
@@ -328,8 +333,8 @@ fn read_streams(
             && (needs_browser_metadata
                 || class_types.values().any(|row| {
                     row.type_guid.as_str().eq_ignore_ascii_case(
-                        crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
-                    )
+                    cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+                )
                 })) {
             crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)
                 .ok()
@@ -384,7 +389,7 @@ fn read_streams(
         if full_history_payloads
             && class_types.values().any(|info| {
                 !info.entities.is_empty()
-                    && crate::records::feature::mesh_face_groups::SCOPE_TYPES
+                    && cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                         .iter()
                         .any(|(guid, _, _)| info.type_guid.as_str().eq_ignore_ascii_case(guid))
             })
@@ -396,7 +401,7 @@ fn read_streams(
                     if stream_types
                         .get(frame.entity_id)
                         .is_some_and(|(registered, _)| {
-                            crate::records::feature::mesh_face_groups::SCOPE_TYPES
+                            cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                                 .iter()
                                 .any(|(guid, _, _)| registered.eq_ignore_ascii_case(guid))
                         })
@@ -939,7 +944,7 @@ fn decode_header_chunk(
         }
         if let Some(construction) =
             super::sphere::decode(bytes, records, &scope, parameter_owners, parameters)
-                .map(crate::records::feature::primitives::DesignSolidPrimitive::Sphere)
+                .map(cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Sphere)
                 .or_else(|| {
                     exact_solid_primitive(bytes, records, &scope, parameter_owners, parameters)
                 })
@@ -947,19 +952,19 @@ fn decode_header_chunk(
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::SpherePrimitive(slot),
-                    crate::records::feature::primitives::DesignSolidPrimitive::Sphere(value),
+                    cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Sphere(value),
                 ) => *slot = Some(value),
                 (
                     scope::DesignScopePayloadMut::TorusPrimitive(slot),
-                    crate::records::feature::primitives::DesignSolidPrimitive::Torus(value),
+                    cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Torus(value),
                 ) => *slot = Some(value),
                 (
                     scope::DesignScopePayloadMut::BoxPrimitive(slot),
-                    crate::records::feature::primitives::DesignSolidPrimitive::Box(value),
+                    cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Box(value),
                 ) => *slot = Some(value),
                 (
                     scope::DesignScopePayloadMut::CylinderPrimitive(slot),
-                    crate::records::feature::primitives::DesignSolidPrimitive::Cylinder(value),
+                    cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Cylinder(value),
                 ) => *slot = Some(value),
                 _ => {
                     return Err(CodecError::NotImplemented(
@@ -1145,9 +1150,9 @@ fn decode_header_chunk(
             if let scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() {
                 *slot = match full_rounds {
                     Some(list) => {
-                        crate::records::feature::fillet_set::DesignFilletScope::full_rounds(list)
+                        cadmpeg_f3d_native::records::feature::fillet_set::DesignFilletScope::full_rounds(list)
                     }
-                    None => crate::records::feature::fillet_set::DesignFilletScope::admit(
+                    None => cadmpeg_f3d_native::records::feature::fillet_set::DesignFilletScope::admit(
                         construction,
                         sets,
                     ),
@@ -1165,7 +1170,7 @@ fn decode_header_chunk(
                 None
             };
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
-                *slot = crate::records::feature::chamfer_set::DesignChamferScope {
+                *slot = cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
                     sets,
                     specification,
@@ -1175,7 +1180,7 @@ fn decode_header_chunk(
         if let Some(construction) =
             exact_path_feature_construction(bytes, records, &scope, parameter_owners)
         {
-            if let crate::records::feature::path_features::DesignPathFeatureConstruction::Loft(
+            if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Loft(
                 value,
             ) = &construction
             {
@@ -1187,7 +1192,7 @@ fn decode_header_chunk(
                 losses.extend(loft_merge_flag_loss(&scope, value, type_version));
                 losses.extend(loft_end_condition_loss(&scope, value, type_version));
             }
-            if let crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
+            if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
                 value,
             ) = &construction
             {
@@ -1196,7 +1201,7 @@ fn decode_header_chunk(
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::Revolve(slot),
-                    crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
+                    cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
                         value,
                     ),
                 ) => {
@@ -1209,13 +1214,13 @@ fn decode_header_chunk(
                 }
                 (
                     scope::DesignScopePayloadMut::Loft(slot),
-                    crate::records::feature::path_features::DesignPathFeatureConstruction::Loft(
+                    cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Loft(
                         value,
                     ),
                 ) => *slot = Some(value),
                 (
                     scope::DesignScopePayloadMut::Sweep(slot),
-                    crate::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
+                    cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
                         value,
                     ),
                 ) => {
@@ -1301,7 +1306,7 @@ fn decode_header_chunk(
             if let Some(stored) = &construction {
                 let linked = matches!(
                     stored.axis,
-                    crate::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
+                    cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
                 ) && records
                     .frames(stored.axis_record_index)
                     .any(|(start, end)| {
@@ -1596,9 +1601,12 @@ fn sketch_scope_entity<'a>(
     frame: &[u8],
     scope_record_index: u32,
     stream: &str,
-    entities: &'a [crate::records::entity_header::DesignEntityHeader],
+    entities: &'a [cadmpeg_f3d_native::records::entity_header::DesignEntityHeader],
     records: &IndexedRecordOffsets,
-) -> Option<(&'a crate::records::entity_header::DesignEntityHeader, usize)> {
+) -> Option<(
+    &'a cadmpeg_f3d_native::records::entity_header::DesignEntityHeader,
+    usize,
+)> {
     let first_at = first_marked_reference_offsets(frame);
     let candidates = entities
         .iter()
@@ -1635,7 +1643,7 @@ fn sketch_scope_entity<'a>(
     }
     let mut plain = candidates.into_iter().filter_map(|(entity, _)| {
         let at = memchr::memchr_iter(1, frame).find(|at| {
-            crate::bytes::local_reference_target(frame, *at, false).map(u64::from)
+            cadmpeg_f3d_native::bytes::local_reference_target(frame, *at, false).map(u64::from)
                 == Some(entity.entity_id.suffix())
         })?;
         Some((entity, at))
@@ -1649,8 +1657,8 @@ fn sketch_scope_entity<'a>(
 fn first_marked_reference_offsets(frame: &[u8]) -> HashMap<u32, usize> {
     let mut first_at = HashMap::new();
     for at in memchr::memchr_iter(1, frame) {
-        if let Some(suffix) = crate::bytes::local_reference_target(frame, at, false)
-            .or_else(|| crate::bytes::typed_local_reference_target(frame, at))
+        if let Some(suffix) = cadmpeg_f3d_native::bytes::local_reference_target(frame, at, false)
+            .or_else(|| cadmpeg_f3d_native::bytes::typed_local_reference_target(frame, at))
         {
             first_at.entry(suffix).or_insert(at);
         }
@@ -1670,7 +1678,7 @@ pub(crate) fn design_primary_frame_offsets(
         else {
             continue;
         };
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         for frame in crate::metastream::primary_record_frames(&meta, bytes.len())? {
             out.insert((scope.clone(), u64_from_index(frame.start)));
         }
@@ -1689,7 +1697,7 @@ pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool 
 pub(crate) fn admit_history_bound_scope_variants(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &mut Vec<DesignParameterScope>,
-    histories: &[crate::history_records::AsmHistory],
+    histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
     primary_frames: &std::collections::HashSet<(String, u64)>,
 ) -> Result<SupersededScopeEnvelopes, CodecError> {
     let mut admitted = vec![true; scopes.len()];
@@ -1745,13 +1753,13 @@ pub(crate) fn admit_history_bound_scope_variants(
                 continue;
             };
             let Some(previous_state_id) =
-                crate::history_records::states::header_scope_previous_history_state_id(
+                cadmpeg_f3d_native::history_records::states::header_scope_previous_history_state_id(
                     scope, histories,
                 )
             else {
                 continue;
             };
-            if crate::history_records::states::unique_header_history_state_pair(
+            if cadmpeg_f3d_native::history_records::states::unique_header_history_state_pair(
                 histories,
                 state_id,
                 previous_state_id,
@@ -1994,14 +2002,14 @@ fn envelopes_differing_from(
     scopes: &[DesignParameterScope],
     indices: &[usize],
     keep: usize,
-    histories: Option<&[crate::history_records::AsmHistory]>,
+    histories: Option<&[cadmpeg_f3d_native::history_records::AsmHistory]>,
 ) -> Result<usize, CodecError> {
     let states = |index: usize| {
         let scope = &scopes[index];
         histories.map(|histories| {
             (
                 scope.history_state_id(),
-                crate::history_records::states::header_scope_previous_history_state_id(
+                cadmpeg_f3d_native::history_records::states::header_scope_previous_history_state_id(
                     scope, histories,
                 ),
             )
@@ -2239,7 +2247,7 @@ fn unparsed_rigid_group_frame(
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
     }
-    let prologue_shift = if crate::bytes::local_reference_target(
+    let prologue_shift = if cadmpeg_f3d_native::bytes::local_reference_target(
         bytes,
         start.checked_add(ordinary::PATHLESS_LOCATOR_REFERENCE)?,
         false,
@@ -2247,7 +2255,7 @@ fn unparsed_rigid_group_frame(
     .is_some()
     {
         0
-    } else if crate::bytes::local_reference_target(
+    } else if cadmpeg_f3d_native::bytes::local_reference_target(
         bytes,
         start.checked_add(alternate::PATHLESS_LOCATOR_REFERENCE)?,
         false,
@@ -2280,8 +2288,10 @@ fn unparsed_rigid_group_frame(
     if kind != "As-built" || View::u32_le_at(bytes, kind_end)? == 0 {
         return None;
     }
-    let target =
-        |at| crate::bytes::local_reference_target(bytes, at, false).is_some_and(|value| value != 0);
+    let target = |at| {
+        cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false)
+            .is_some_and(|value| value != 0)
+    };
     let table = start
         .checked_add(ordinary::REFERENCE_COUNT)?
         .checked_add(shift)?;
@@ -2339,11 +2349,12 @@ fn typed_scope_tail(
     extended: bool,
     label_units: usize,
 ) -> Option<TailStateAt> {
-    use crate::bytes::typed_local_reference_target as target;
+    use cadmpeg_f3d_native::bytes::typed_local_reference_target as target;
     let tail = bytes.get(kind_end..paired_at)?;
     let label = label_units.checked_mul(2)?;
     let first = typed_tail::FIRST_REFERENCE.checked_add(label)?;
-    let shift = label + usize::from(extended) * crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+    let shift =
+        label + usize::from(extended) * cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
     let counts = if label_units == 0 {
         tail.get(typed_tail::ZERO_WORD..typed_tail::STATE_BYTES)? == [0; 12]
     } else {
@@ -2377,14 +2388,14 @@ fn typed_scope_tail(
 }
 
 const SCOPE_NAME_SCAN_LEN: usize =
-    typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 2 * 256 + 4 + 2 * 256;
+    typed_tail::LEN + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN + 2 * 256 + 4 + 2 * 256;
 
 #[cfg(test)]
 pub(crate) fn parse_parameter_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     byte_offset: u64,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
     parse_parameter_scope_with_type_guid(bytes, records, record_index, class_tag, byte_offset, None)
@@ -2394,7 +2405,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     byte_offset: u64,
     type_guid: Option<&str>,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
@@ -2413,7 +2424,7 @@ pub(super) fn parse_registered_parameter_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     byte_offset: u64,
     type_guid: Option<&str>,
     operation_base: Option<u32>,
@@ -2446,20 +2457,19 @@ pub(super) fn parse_registered_parameter_scope(
         let move_face_frame = type_family.as_ref().map_or_else(
             || {
                 kind_offsets.clone().any(|at| {
-                    crate::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256).is_some_and(
-                        |(kind_view, _)| {
+                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
+                        .is_some_and(|(kind_view, _)| {
                             let kind = kind_view.to_owned_string();
                             scope_feature_kind(&kind, None)
                                 == Some(scope::DesignFeatureKind::MoveFace)
-                        },
-                    )
+                        })
                 })
             },
             |family| *family == scope::DesignFeatureKind::MoveFace,
         );
         for at in kind_offsets {
             let Some((kind_view, kind_end)) =
-                crate::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
+                cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
             else {
                 continue;
             };
@@ -2484,7 +2494,7 @@ pub(super) fn parse_registered_parameter_scope(
                         View::u32_le_at(bytes, count_at)
                             .and_then(|count| usize::try_from(count).ok())
                             .is_some_and(|count| {
-                                [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN]
+                                [11, cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN]
                                     .into_iter()
                                     .any(|stride| {
                                         scope_reference_table_ends_at(
@@ -2523,8 +2533,8 @@ pub(super) fn parse_registered_parameter_scope(
             if kind != "Canvas"
                 && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
             {
-                let extended =
-                    unlabeled_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+                let extended = unlabeled_length
+                    == typed_tail::LEN + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
                 let form = if extended {
                     ScopeTailForm::TypedExtended
                 } else {
@@ -2592,7 +2602,7 @@ pub(super) fn parse_registered_parameter_scope(
         let label_bytes = label_units.checked_mul(2)?;
         let label = if label_units > 0 {
             let (value, _) = tail_label(bytes.get(..paired_at)?, kind_end)?;
-            Some(crate::records::identity::Located {
+            Some(cadmpeg_f3d_native::records::identity::Located {
                 value,
                 offset: u64::try_from(kind_end.checked_add(named_tail::LABEL_LENGTH + 4)?).ok()?,
             })
@@ -2616,7 +2626,7 @@ pub(super) fn parse_registered_parameter_scope(
             ScopeTailForm::TypedFixed | ScopeTailForm::TypedExtended
         ) || typed_canvas;
         let stride = if typed_references {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             11
         };
@@ -2658,7 +2668,7 @@ pub(super) fn parse_registered_parameter_scope(
                         None
                     }
                 } else if typed_references {
-                    crate::bytes::typed_local_reference_target(bytes, marker)
+                    cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, marker)
                 } else if bytes.get(marker) == Some(&1)
                     && bytes.get(marker + 5..marker + 11)? == [0; 6]
                 {
@@ -2686,12 +2696,13 @@ pub(super) fn parse_registered_parameter_scope(
             let guid_padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
             let frame_length = u64::try_from(paired_at.checked_sub(start)?).ok()?;
             let layout = RigidGroupLayout::new(frame_length, u64::try_from(tail_length).ok()?)?;
-            let typed = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+            let typed = layout.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
             if !typed && OrdinaryRigidGroupTail::read(bytes.get(kind_end..paired_at)?).is_none() {
                 return None;
             }
             let target = |at| {
-                crate::bytes::local_reference_target(bytes, at, typed).filter(|target| *target != 0)
+                cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)
+                    .filter(|target| *target != 0)
             };
             let pathless_at = start.checked_add(layout.pathless_reference)?;
             let count_at = start.checked_add(layout.empty_table)?;
@@ -2918,7 +2929,7 @@ pub(super) fn parse_registered_parameter_scope(
         let coil = if family == Some(DesignFeatureFamily::Coil) {
             Some(coil::DesignCoilScope {
                 operation: coil_discriminators.as_ref().map(|fields| {
-                    crate::records::identity::RecordedValue {
+                    cadmpeg_f3d_native::records::identity::RecordedValue {
                         value: fields.operation,
                         offset: fields.operation_offset,
                     }
@@ -2929,32 +2940,54 @@ pub(super) fn parse_registered_parameter_scope(
                 section: coil_discriminators.as_ref().and_then(|fields| {
                     let value = fields.section?;
                     Some(match fields.section_offset {
-                        Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue { value, offset },
-                        ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                        Some(offset) => {
+                            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Located(
+                                cadmpeg_f3d_native::records::identity::RecordedValue {
+                                    value,
+                                    offset,
+                                },
+                            )
+                        }
+                        None => {
+                            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(
+                                value,
+                            )
+                        }
                     })
                 }),
                 section_placement: coil_discriminators.as_ref().and_then(|fields| {
                     let value = fields.section_placement?;
                     Some(match fields.section_placement_offset {
-                        Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue { value, offset },
-                        ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                        Some(offset) => {
+                            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Located(
+                                cadmpeg_f3d_native::records::identity::RecordedValue {
+                                    value,
+                                    offset,
+                                },
+                            )
+                        }
+                        None => {
+                            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(
+                                value,
+                            )
+                        }
                     })
                 }),
                 clockwise: coil_discriminators.as_ref().map(|fields| {
                     match fields.clockwise_offset {
-                        Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.clockwise,
-                                offset,
-                            },
-                        ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(
-                            fields.clockwise,
-                        ),
+                        Some(offset) => {
+                            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Located(
+                                cadmpeg_f3d_native::records::identity::RecordedValue {
+                                    value: fields.clockwise,
+                                    offset,
+                                },
+                            )
+                        }
+                        None => {
+                            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(
+                                fields.clockwise,
+                            )
+                        }
                     }
                 }),
                 placement: None,
@@ -2970,7 +3003,12 @@ pub(super) fn parse_registered_parameter_scope(
                 .iter()
                 .copied()
                 .zip(reference_member_offsets.iter().copied())
-                .map(|(value, offset)| crate::records::identity::Located { value, offset }),
+                .map(
+                    |(value, offset)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset,
+                    },
+                ),
         );
         let mut scope = DesignParameterScope::try_new(scope::DesignParameterScopeDraft {
             id: String::new(),
@@ -2989,7 +3027,9 @@ pub(super) fn parse_registered_parameter_scope(
                 .and_then(|offset| u64::try_from(offset).ok())
                 .filter(|&offset| offset != 0),
             reference_count_offset: u64::try_from(*reference_count_at).ok()?,
-            reference_members: crate::records::identity::ReferenceRun::located(located_references),
+            reference_members: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                located_references,
+            ),
             payload: match kind {
                 scope::DesignFeatureKind::SurfaceStitch => {
                     scope::DesignScopePayload::SurfaceStitch(surface_stitch_operation?)
@@ -2998,13 +3038,13 @@ pub(super) fn parse_registered_parameter_scope(
                     scope::DesignScopePayload::SurfaceRuled(ruled_surface_operation?)
                 }
                 scope::DesignFeatureKind::Combine => scope::DesignScopePayload::Combine(
-                    crate::records::feature::combine::DesignCombineScope {
+                    cadmpeg_f3d_native::records::feature::combine::DesignCombineScope {
                         operation: None,
                         named_tail: named_references,
                     },
                 ),
                 scope::DesignFeatureKind::BoundaryFill => scope::DesignScopePayload::BoundaryFill(
-                    crate::records::feature::boundary_fill::DesignBoundaryFillScope {
+                    cadmpeg_f3d_native::records::feature::boundary_fill::DesignBoundaryFillScope {
                         prefix: None,
                         named_tail: named_references.filter(|_| registered_boundary_fill),
                     },
@@ -3021,14 +3061,14 @@ pub(super) fn parse_registered_parameter_scope(
         scope.source_kind = source_kind;
         scope.tail_flags = tail_flags;
         if let Some(companion) = thread_companion {
-            scope.companion_suppressed = Some(crate::records::identity::Located {
+            scope.companion_suppressed = Some(cadmpeg_f3d_native::records::identity::Located {
                 value: companion.suppressed,
                 offset: u64_from_index(kind_end.checked_add(companion.flag)?),
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
             let threaded = scope.reciprocal_hole_member_count() == Some(2);
-            scope.companion_suppressed = Some(crate::records::identity::Located {
+            scope.companion_suppressed = Some(cadmpeg_f3d_native::records::identity::Located {
                 value: first == 1 || (!threaded && second == 1),
                 offset: if !threaded && first == 0 && second == 1 {
                     second_at
@@ -3262,10 +3302,11 @@ fn bind_reciprocal_hole_thread_suppression(
                         + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
                     let marked_at = scope.feature_ordinal_offset()
                         + u64_from_index(super::thread::MARKED_ACTIVE_FLAG);
-                    scope.companion_suppressed = Some(crate::records::identity::Located {
-                        value: false,
-                        offset: marked_at,
-                    });
+                    scope.companion_suppressed =
+                        Some(cadmpeg_f3d_native::records::identity::Located {
+                            value: false,
+                            offset: marked_at,
+                        });
                     losses.push(crate::loss::F3dLossCode::FeatureThreadFlagMarkedFormAssumed.note(format!(
                         "Thread scope {} stores flag bytes 01 00 00 at byte {first_at} and names Hole record {named}, and the marked reciprocal tail of Hole scope {hole} names the Thread and stores Thread flag 0 at byte {flag_at}. Read the Thread as active by its marked-form flag at byte {marked_at}.",
                         scope.id,
@@ -3274,7 +3315,7 @@ fn bind_reciprocal_hole_thread_suppression(
             }
             match scope.stored_suppression() {
                 None => {
-                    scope.companion_suppressed = Some(crate::records::identity::Located {
+                    scope.companion_suppressed = Some(cadmpeg_f3d_native::records::identity::Located {
                         value: suppressed,
                         offset: flag_at,
                     });
@@ -3395,11 +3436,11 @@ fn exact_canvas_scope_tail(tail: &[u8], record_index: u32) -> bool {
 
 enum NamedScopeReference {
     Null,
-    Local(crate::records::identity::Located<u32>),
+    Local(cadmpeg_f3d_native::records::identity::Located<u32>),
 }
 
 impl NamedScopeReference {
-    fn into_local(self) -> Option<crate::records::identity::Located<u32>> {
+    fn into_local(self) -> Option<cadmpeg_f3d_native::records::identity::Located<u32>> {
         match self {
             Self::Null => None,
             Self::Local(reference) => Some(reference),
@@ -3409,15 +3450,15 @@ impl NamedScopeReference {
 
 fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeReference> {
     let start = *cursor;
-    match crate::bytes::take_reference(bytes, cursor)? {
-        crate::bytes::Reference::Null => Some(NamedScopeReference::Null),
-        crate::bytes::Reference::Local {
+    match cadmpeg_f3d_native::bytes::take_reference(bytes, cursor)? {
+        cadmpeg_f3d_native::bytes::Reference::Null => Some(NamedScopeReference::Null),
+        cadmpeg_f3d_native::bytes::Reference::Local {
             target,
             inline_type_guid: None,
         } if cursor.checked_sub(start) == Some(11) => {
             let value = u32::try_from(target).ok().filter(|value| *value != 0)?;
             Some(NamedScopeReference::Local(
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64_from_index(start.checked_add(1)?),
                 },
@@ -3510,7 +3551,7 @@ fn plain_scope_tail(
 
 struct PlainScopeTailHead<'a> {
     labeled: bool,
-    associated: Vec<crate::records::identity::Located<u32>>,
+    associated: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
     state_at: usize,
     state: &'a [u8],
     slot_at: usize,
@@ -3720,13 +3761,15 @@ fn extrude_extent_native_loss(
 
 fn rectangular_construction_or_native(
     construction: Result<
-        Option<crate::records::feature::patterns::DesignRectangularPatternConstruction>,
+        Option<
+            cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction,
+        >,
         CodecError,
     >,
     scope: &str,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
-    Option<crate::records::feature::patterns::DesignRectangularPatternConstruction>,
+    Option<cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction>,
     CodecError,
 > {
     match construction {

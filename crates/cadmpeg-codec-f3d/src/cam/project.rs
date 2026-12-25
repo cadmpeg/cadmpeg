@@ -14,7 +14,7 @@ use cadmpeg_core::json;
 use cadmpeg_ir::native::{NativeConvertError, NativeToken};
 use serde_json::Value;
 
-use crate::records::cam::{Manufacturing, ManufacturingParameter};
+use cadmpeg_f3d_native::records::cam::{Manufacturing, ManufacturingParameter};
 
 fn native_error(error: NativeConvertError) -> CodecError {
     CodecError::from(error)
@@ -52,15 +52,11 @@ pub(crate) fn retained_for_decode(
         return Ok(Manufacturing::default());
     };
     let mut cam = Manufacturing {
-        setups: namespace
-            .arena_as_for_decode(ctx, "cam_setups")
+        setups: cadmpeg_f3d_native::native::load_cam_setups(ctx, namespace)
             .map_err(native_error)?,
-        operations: namespace
-            .arena_as_for_decode(ctx, "cam_operations")
+        operations: cadmpeg_f3d_native::native::load_cam_operations(ctx, namespace)
             .map_err(native_error)?,
-        tools: namespace
-            .arena_as_for_decode(ctx, "cam_tools")
-            .map_err(native_error)?,
+        tools: cadmpeg_f3d_native::native::load_cam_tools(ctx, namespace).map_err(native_error)?,
     };
     cam.setups.sort_by(|left, right| {
         (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
@@ -163,10 +159,11 @@ impl Projection {
 pub(crate) fn projection(ir: &CadIr) -> Projection {
     let ns = ir.native.namespace_any("f3d").unwrap();
     Projection {
-        setups: ns.arena_as("cam_setup_definitions").unwrap(),
-        operations: ns.arena_as("cam_operation_definitions").unwrap(),
-        tools: ns.arena_as("cam_tool_definitions").unwrap(),
-        parameters: ns.arena_as("cam_parameters").unwrap(),
+        setups: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_setup_definitions").unwrap(),
+        operations: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_operation_definitions")
+            .unwrap(),
+        tools: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_tool_definitions").unwrap(),
+        parameters: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_parameters").unwrap(),
     }
 }
 
@@ -536,7 +533,7 @@ fn project(
     let setups: std::collections::BTreeSet<&NativeId> =
         cam.setups.iter().map(|setup| &setup.id).collect();
     for operation in &cam.operations {
-        use crate::records::cam::ManufacturingStrategy;
+        use cadmpeg_f3d_native::records::cam::ManufacturingStrategy;
         if !setups.contains(&operation.setup) {
             losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
                 "CAM operation {} names undefined setup {}; operation omitted",

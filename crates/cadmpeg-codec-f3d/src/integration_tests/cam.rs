@@ -89,7 +89,10 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
     assert_eq!(op.order, 0);
     assert_eq!(op.name.as_deref(), Some("Facing"));
     assert_eq!(op.strategy, "face");
-    assert_eq!(op.family, crate::records::cam::ManufacturingStrategy::Face);
+    assert_eq!(
+        op.family,
+        cadmpeg_f3d_native::records::cam::ManufacturingStrategy::Face
+    );
     assert_eq!(op.tool.as_ref(), Some(&cam.tools[0].id));
     assert!(op.computed_path_present);
     assert_eq!(op.computed_path_valid, Some(true));
@@ -240,7 +243,7 @@ fn cam_native_archive_replay_preserves_source_bytes() {
     assert_eq!(written, part);
 }
 
-fn manufacturing(ir: &cadmpeg_ir::CadIr) -> crate::records::cam::Manufacturing {
+fn manufacturing(ir: &cadmpeg_ir::CadIr) -> cadmpeg_f3d_native::records::cam::Manufacturing {
     crate::cam::project::retained(ir).unwrap()
 }
 
@@ -424,7 +427,8 @@ fn cam_tool_document_preserves_xml_bytes() {
         xml,
     ));
     let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
-    let records: Vec<serde_json::Value> = namespace.arena_as("cam_tool_documents").unwrap();
+    let records: Vec<serde_json::Value> =
+        cadmpeg_f3d_native::native::arena_json_values(namespace, "cam_tool_documents").unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0]["bytes"],
@@ -439,7 +443,7 @@ fn cam_tool_document_preserves_xml_bytes() {
     );
     assert_eq!(
         records[0]["id"],
-        crate::ids::native_scoped_id(
+        cadmpeg_f3d_native::ids::native_scoped_id(
             "Toolpath[Active]/Iron.Document/theIronDoc.irondoc",
             "cam-tool-document",
             0
@@ -489,16 +493,14 @@ fn cam_member_documents_keep_occurrence_identities() {
         ],
     );
     let decoded = crate::test_support::native_fixture::decode_full(&archive);
-    let records: Vec<crate::records::cam::CamToolDocument> = decoded
-        .ir()
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as("cam_tool_documents")
+    let records: Vec<cadmpeg_f3d_native::records::cam::CamToolDocument> =
+        cadmpeg_f3d_native::native::load_cam_tool_documents_raw(
+            decoded.ir().native.namespace_any("f3d").unwrap(),
+        )
         .unwrap();
     assert_eq!(records.len(), 2);
     assert_ne!(records[0].id, records[1].id);
-    let local = crate::ids::native_scoped_id(path, "cam-tool-document", 0);
+    let local = cadmpeg_f3d_native::ids::native_scoped_id(path, "cam-tool-document", 0);
     for record in records {
         assert_ne!(record.id, local);
         assert!(record.id.ends_with(local.strip_prefix("f3d:").unwrap()));

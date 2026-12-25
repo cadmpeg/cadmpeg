@@ -117,7 +117,7 @@ fn decode_reports_frames_that_name_a_parameter_collection_and_match_no_grammar()
     let names: Vec<_> = decoded
         .parameters
         .iter()
-        .map(crate::records::parameters::DesignParameter::name)
+        .map(cadmpeg_f3d_native::records::parameters::DesignParameter::name)
         .collect();
     assert_eq!(names, ["d1", "d3"]);
     let [unparsed] = decoded.unparsed.as_slice() else {

@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::bind_datum_face_history;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::RecordedValue;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use cadmpeg_ir::ids::FaceId;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const REFERENCE: i32 = 301;
 
 fn face(slot: i64) -> FaceId {
-    FaceId::mint(crate::ids::brep_entity_id(slot)).expect("identity grammar")
+    FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(slot)).expect("identity grammar")
 }
 
 fn scope(kind: DesignFeatureKind, record: u32, state: Option<i64>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         kind,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = state)
         .unwrap();

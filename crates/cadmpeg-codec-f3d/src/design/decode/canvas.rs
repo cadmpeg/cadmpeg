@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse exact image-plane bindings owned by Design `Canvas` scopes.
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::lp_utf16_bounded;
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
 use crate::metastream::next_indexed_record_offset_with_index;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
-use crate::ids;
-use crate::records::{
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids;
+use cadmpeg_f3d_native::records::{
     canvas::{
         geometry_layout::DesignCanvasGeometryLayout, DesignCanvasAsset, DesignCanvasBounds,
         DesignCanvasGeometry, DesignCanvasGeometryPayload, DesignCanvasImage, DesignCanvasPrologue,
     },
     feature::scope::DesignParameterScope,
 };
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::math::Point2;
 
@@ -28,7 +28,7 @@ pub(crate) fn decode_canvas_images(
     super::image::decode_scoped_images(
         scan,
         scopes,
-        &crate::records::feature::scope::DesignFeatureKind::Canvas,
+        &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas,
         |bytes, stream, scope| Ok(parse_canvas_image(bytes, stream, scope)),
         |image| image.id.as_str(),
     )
@@ -44,7 +44,8 @@ pub(crate) fn project_canvas_images(
     for image in images {
         let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
-                && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&image.id)
+                && cadmpeg_f3d_native::ids::native_stream(&scope.id)
+                    == cadmpeg_f3d_native::ids::native_stream(&image.id)
         }) else {
             continue;
         };
@@ -312,7 +313,7 @@ pub(crate) mod tests {
     }
     pub(crate) fn fixture() -> (
         Vec<u8>,
-        crate::records::feature::scope::DesignParameterScope,
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     ) {
         let mut bytes = vec![0; 320];
         header(&mut bytes, 0, *b"300", 10);
@@ -348,27 +349,28 @@ pub(crate) mod tests {
             bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
         }
         reference(&mut bytes, 305, 10);
-        let scope = json::from_value(cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:scope#30",
-            "byte_offset": 284,
-            "class_tag": "303",
-            "record_index": 30,
-            "frame_length": 216,
-            "kind": "Canvas",
-            "kind_offset": 316,
-            "feature_ordinal": 1,
-            "feature_ordinal_offset": 428,
-            "history_state_id": 8,
-            "history_state_id_offset": 308,
-            "previous_history_state_id": 7,
-            "previous_history_state_id_offset": 458,
-            "reference_count_offset": 293,
-            "reference_members": [10],
-            "reference_member_offsets": [298],
-            "paired_class_tag": "304",
-            "paired_byte_offset": 500
-        }))
-        .unwrap();
+        let scope =
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+                "id": "f3d:Design/BulkStream.dat:scope#30",
+                "byte_offset": 284,
+                "class_tag": "303",
+                "record_index": 30,
+                "frame_length": 216,
+                "kind": "Canvas",
+                "kind_offset": 316,
+                "feature_ordinal": 1,
+                "feature_ordinal_offset": 428,
+                "history_state_id": 8,
+                "history_state_id_offset": 308,
+                "previous_history_state_id": 7,
+                "previous_history_state_id_offset": 458,
+                "reference_count_offset": 293,
+                "reference_members": [10],
+                "reference_member_offsets": [298],
+                "paired_class_tag": "304",
+                "paired_byte_offset": 500
+            }))
+            .unwrap();
         (bytes, scope)
     }
     #[test]
@@ -438,7 +440,8 @@ pub(crate) mod tests {
             bytes[label..label + 6].copy_from_slice(&modern[213..219]);
             bytes[asset + 21..scope_at].copy_from_slice(&modern[270..284]);
             reference(&mut bytes, scope_at + 21, 10);
-            let mut scope_wire = json::to_value(&scope).unwrap();
+            let mut scope_wire =
+                cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
             for (field, value) in scope_wire.as_object_mut().unwrap() {
                 if field.ends_with("_offset") && value.is_u64() {
                     *value = cadmpeg_core::json!(
@@ -452,7 +455,8 @@ pub(crate) mod tests {
                     }
                 }
             }
-            let scope = json::from_value(scope_wire).unwrap();
+            let scope =
+                cadmpeg_f3d_native::native::parameter_scope_from_json_value(scope_wire).unwrap();
             let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
             assert_eq!(image.asset_name(), "a.png");
             assert!(image.geometry().prologue.visible());
@@ -467,14 +471,16 @@ pub(crate) mod tests {
                 assert_eq!(wire["plane_reference_offset"], plane + 1);
             }
             assert!(!image.geometry().flag_assumed());
-            let roundtrip: crate::records::canvas::DesignCanvasImage =
+            let roundtrip: cadmpeg_f3d_native::records::canvas::DesignCanvasImage =
                 json::from_value(wire.clone()).unwrap();
             assert_eq!(image, roundtrip);
             let mut inconsistent = wire;
             inconsistent["geometry_frame_length"] = cadmpeg_core::json!(paired + 1);
             assert!(
-                json::from_value::<crate::records::canvas::DesignCanvasImage>(inconsistent)
-                    .is_err()
+                json::from_value::<cadmpeg_f3d_native::records::canvas::DesignCanvasImage>(
+                    inconsistent
+                )
+                .is_err()
             );
             let plane_mutation = if planeless { plane } else { plane + 5 };
             for offset in [

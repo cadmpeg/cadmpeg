@@ -9,21 +9,21 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
-use crate::history_records::{
+use crate::loss::F3dLossCode;
+use crate::test_support::extrusion::{distance, extrusion, shifted_prologue, travel};
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
     AsmHistory,
 };
-use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
-use crate::records::topology::{
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
-use crate::test_support::extrusion::{distance, extrusion, shifted_prologue, travel};
 
 use super::{
     bind_extrude_face_profile_sets, bind_one, cap_profile_faces, deleted_profile_faces, CapReading,

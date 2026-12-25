@@ -35,17 +35,17 @@ use crate::design::configurations::{table_at, CellValue, Configuration, OwnFeatu
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design_v11::configurations::{agree, restate, ActiveRows, RestatedRows};
 use crate::design_v11::parameters::formula::Vocabulary;
-use crate::ids::neutral_configuration_id;
-use crate::native::F3dNative;
-use crate::records::configuration::table::{
+use crate::writer::patch::parameters::Written as WrittenParameter;
+use crate::writer::primitives::{differences, evaluation, projects, same_row, Bases, Difference};
+use cadmpeg_f3d_native::ids::neutral_configuration_id;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::{
     bind_column_target, new_document, new_row, property_component, push_column,
     push_property_column, push_row, remove_row, rewrite_expressions, set_cell, set_row_name,
     set_row_order, write_test_rows, AdmittedTables, CellData, ColumnTarget, ConfigurationColumn,
     ConfigurationRow, ConfigurationTable, ConfiguredValue, RowGuids, TableNames, TestRowTarget,
 };
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
-use crate::writer::patch::parameters::Written as WrittenParameter;
-use crate::writer::primitives::{differences, evaluation, projects, same_row, Bases, Difference};
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 
 pub(super) struct Written<'a, 'f> {
     pub(super) documents: Cow<'a, [DesignConfiguration]>,

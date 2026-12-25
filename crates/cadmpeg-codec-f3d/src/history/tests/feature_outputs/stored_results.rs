@@ -34,14 +34,16 @@ fn feature_outputs_keep_complete_stored_body_selection() {
 
 #[test]
 fn feature_outputs_keep_the_copies_of_a_base_feature_copy() {
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     for kind in [DesignFeatureKind::BaseFeature, DesignFeatureKind::Move] {
         let (mut feature, base_scope, history, body) = native_base_feature();
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-            &base_scope.id,
-            kind.clone(),
-            1,
-        );
+        let mut scope =
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                &base_scope.id,
+                kind.clone(),
+                1,
+            )
+            .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = base_scope.history_state_id();
@@ -134,7 +136,7 @@ fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
 fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
     let (_, scope, _, mut body) = native_base_feature();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/selected.smbh/brep:entity#1").unwrap();
-    let binding: crate::records::bodies::DesignBodyBinding =
+    let binding: cadmpeg_f3d_native::records::bodies::DesignBodyBinding =
         cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:design-body-binding#0",
             "stream": "Design/BulkStream.dat", "pair_count": 1, "pair_ordinal": 0,
@@ -145,7 +147,7 @@ fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
     let keys = [cadmpeg_asm::brep::records::BodyNativeKey {
         record_index: 1,
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
         ),
         body: body.id.clone(),
         body_ordinal: 0,

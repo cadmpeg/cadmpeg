@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::history::profile_face_groups::bind_profile_face_group_cardinality;
-use crate::history_records::AsmDeltaState;
-use crate::history_records::AsmHistoricalCarrierBinding;
-use crate::history_records::AsmHistoricalTopology;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::AsmDeltaState;
+use cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use std::collections::HashMap;
 
 #[test]
 fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     use crate::design::profiles::PlanarProfileRef;
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         feature::scope::DesignParameterScope,
         topology::{construction::DesignConstructionOperandGroup, face::DesignFaceOperand},
     };
@@ -101,11 +101,12 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         operand
     };
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#42",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -115,7 +116,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
                 let reference_offsets = (0..reference_values.len())
                     .map(|ordinal| 14 + 11 * u64_from_index(ordinal))
                     .collect();
-                crate::records::identity::ReferenceRun::from_columns(
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
                     reference_values,
                     reference_offsets,
                     "reference_members",
@@ -134,12 +135,12 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     let mut operands = vec![face_operand(111, 110, 1), face_operand(121, 120, 3)];
     operands[0].candidate_faces =
         vec![
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(10))
+            cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(10))
                 .expect("identity grammar"),
         ];
     operands[1].unreferenced_candidate_faces =
         vec![
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(11))
+            cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(11))
                 .expect("identity grammar"),
         ];
 
@@ -170,7 +171,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         .members()
         .iter()
         .copied()
-        .chain([crate::records::identity::Located {
+        .chain([cadmpeg_f3d_native::records::identity::Located {
             value: 110,
             offset: repeated_child[0].members().last().unwrap().offset + 11,
         }])

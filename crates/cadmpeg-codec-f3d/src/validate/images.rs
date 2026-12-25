@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{ids, records};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 
 pub(super) fn validate_canvas_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -56,7 +56,7 @@ pub(super) fn validate_canvas_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findi
             .scopes_by_index
             .get(&(native_stream, image.scope_record_index));
         let scope_valid = scope.is_some_and(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Canvas
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas
         });
         let scope_unique = if scope_valid {
             scope_bindings.insert((native_stream, image.scope_record_index))
@@ -115,7 +115,7 @@ pub(super) fn validate_decal_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findin
             .operand_groups_by_index
             .get(&(native_stream, image.target_group_record_index));
         let scope_valid = scope.is_some_and(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Decal
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
         });
         let scope_unique = if scope_valid {
             scope_bindings.insert((native_stream, image.scope_record_index()))

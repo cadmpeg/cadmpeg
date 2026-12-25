@@ -8,9 +8,9 @@ use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::DesignDimensionPresentationFrame;
-use crate::records::parameters::DesignCompanionPayload;
 use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame;
+use cadmpeg_f3d_native::records::parameters::DesignCompanionPayload;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;

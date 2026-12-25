@@ -189,7 +189,7 @@ fn compose_with_workers(
     inline_given_up_parts(ctx, &mut fidelity, &model_root)?;
     fidelity.decode_digest = Sha256Digest::digest(scan.source_image);
     let root_untyped = fidelity
-        .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .map(|image| image.untyped().clone())
         .unwrap_or_default();
     fidelity.retain_unknown_records(
@@ -202,7 +202,10 @@ fn compose_with_workers(
         root_untyped
     };
     if !archive_untyped.is_empty() {
-        fidelity.mark_untyped(crate::ids::FILE_SOURCE_IMAGE_ID, archive_untyped)?;
+        fidelity.mark_untyped(
+            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
+            archive_untyped,
+        )?;
     }
     crate::decode::commit_parts(
         ctx,
@@ -258,7 +261,7 @@ fn compose_with_workers(
     )?;
     if merged > 0 {
         inline_given_up_parts(ctx, &mut fidelity, "")?;
-        fidelity.remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID);
+        fidelity.remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID);
         report.notes.push(format!(
             "{merged} resolved external occurrence(s) retain shared member definitions, native records, and source bytes"
         ));
@@ -298,7 +301,7 @@ fn inline_given_up_parts(
     stream: &str,
 ) -> Result<(), CodecError> {
     let Some(image) = fidelity
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .and_then(cadmpeg_ir::source_fidelity::RetainedSourceRecord::data)
     else {
         return Ok(());
@@ -370,7 +373,9 @@ fn finalize_result(
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
     let mut scopes = match ir.native.own(token) {
-        Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
+        Some(namespace) => {
+            cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?
+        }
         None => Vec::new(),
     };
     let crate::tree::Owned { losses, folded } = crate::tree::own_once(

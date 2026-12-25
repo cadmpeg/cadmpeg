@@ -35,18 +35,20 @@ fn fixture() -> (
     bytes.extend_from_slice(&1331u64.to_le_bytes());
     bytes.extend_from_slice(&183u64.to_le_bytes());
     indexed_header(&mut bytes, *b"311", 104);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::CoilPrimitive,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 431;
             draft.paired_byte_offset = draft.byte_offset + 431;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                100, 41, 300, 301, 302, 303, 304, 305,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 41, 300, 301, 302, 303, 304, 305,
+                ]);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
@@ -130,7 +132,8 @@ fn version_twelve(
         .try_edit(|draft| {
             draft.frame_length = frame_length;
             draft.paired_byte_offset = draft.byte_offset + frame_length;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(references);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
@@ -138,8 +141,9 @@ fn version_twelve(
     if ten {
         if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
             slot.get_or_insert_with(Default::default).operation =
-                Some(crate::records::identity::RecordedValue {
-                    value: crate::records::feature::extrude::DesignExtrudeOperation::Join,
+                Some(cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value:
+                        cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join,
                     offset: 26,
                 });
         }
@@ -239,8 +243,8 @@ fn version_four_placement() -> DesignPlacementConstruction {
 
 #[test]
 fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
-    use crate::records::feature::coil::DesignCoilExtent;
-    use crate::records::identity::RecordedValue;
+    use cadmpeg_f3d_native::records::feature::coil::DesignCoilExtent;
+    use cadmpeg_f3d_native::records::identity::RecordedValue;
 
     let (_, scope, _, _) = fixture();
     let placement = version_four_placement();
