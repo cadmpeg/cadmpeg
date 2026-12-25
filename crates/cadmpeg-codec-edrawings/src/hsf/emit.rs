@@ -1626,6 +1626,7 @@ fn finish(ctx: &DecodeContext<'_>, ir: &mut CadIr, admitted: &mut u64) -> Result
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_core::convert::f32_from_f64;
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
@@ -1637,7 +1638,7 @@ mod tests {
     #[test]
     fn an_occurrence_with_a_rounded_rotation_is_rigid_and_a_mirrored_one_stays_as_stored() {
         let (sine, cosine) = std::f64::consts::FRAC_PI_6.sin_cos();
-        let [sine, cosine] = [sine as f32, cosine as f32];
+        let [sine, cosine] = [sine, cosine].map(|value| f32_from_f64(value).unwrap());
         let turned = [
             cosine, sine, 0.0, -sine, cosine, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0,
         ];

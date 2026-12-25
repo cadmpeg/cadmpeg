@@ -1202,7 +1202,7 @@ fn turned_matrix(scale: f64) -> [f32; 12] {
         0.0,
         0.0,
     ]
-    .map(|value| value as f32)
+    .map(|value| cadmpeg_core::convert::f32_from_f64(value).unwrap())
 }
 
 fn only_presentation(ir: &CadIr) -> &cadmpeg_ir::pmi::Presentation {
