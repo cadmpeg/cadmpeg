@@ -13,9 +13,7 @@ const TEXT_TYPE: [u8; 2] = [0xc0, 0x12];
 pub(crate) enum Field<'a> {
     Entity(u8),
     List(&'a [u8]),
-    /// An entity of another document, whose number there is the byte.
     Linked(u8),
-    /// A list of one entity of another document.
     LinkedList(u8),
 }
 
@@ -24,7 +22,6 @@ const DESCRIPTOR: [u8; 8] = [0xe5, 3, 0, 0, 0, 7, 8, 9];
 pub(crate) enum Stored<'a> {
     Text(&'a str),
     Texts(&'a [&'a str]),
-    /// A number from 0 through 79.
     Integer(u8),
     Reals(&'a [f64]),
 }
@@ -159,18 +156,6 @@ impl FormulaStream {
         }
         table.push(0xfe);
         table
-    }
-
-    pub(crate) fn unread_string(&mut self, name: &str) {
-        let class = self.field("String");
-        let second = self.field(name);
-        self.push(
-            2,
-            (class, second),
-            &[0xfe],
-            &[0x85, 0x93, 0x82, 0xfe],
-            &[0xfe],
-        );
     }
 
     pub(crate) fn string(&mut self, name: &str, text: &str, properties: &[(&str, Stored<'_>)]) {
@@ -310,16 +295,6 @@ pub(crate) fn standard_catpart_with_relation_expression(source: &str, signature:
     stream.finish()
 }
 
-pub(crate) fn standard_catpart_with_named_value(
-    value_type: &str,
-    name: &str,
-    value: Option<f64>,
-) -> Vec<u8> {
-    let mut stream = FormulaStream::new();
-    stream.parameter(value_type, name, value, &[0xfe]);
-    stream.finish()
-}
-
 pub(crate) fn standard_catpart_with_formula_relation(
     output_entity_id: u8,
     duplicate_input: bool,
@@ -433,7 +408,6 @@ pub(crate) fn standard_catpart_with_alternative_formulas(active: [bool; 2]) -> V
 pub(crate) enum FormulaChainCase {
     Linear,
     Cyclic,
-    /// `Cyclic`, and the length `Reader` with a formula of `Intermediate`.
     ReadCycle,
     DuplicateTerminal,
     DuplicateIntermediate,

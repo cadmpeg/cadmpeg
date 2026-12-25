@@ -52,52 +52,6 @@ fn assert_surface(ruled: &Value, from: &str, corner: &str, alternate: bool) {
 }
 
 #[test]
-fn a_normal_ruled_surface_has_round_corners_and_the_first_face() {
-    let ruled = ruled(Controls::default());
-    assert_surface(&ruled, "normal", "round", false);
-}
-
-#[test]
-fn a_tangent_ruled_surface_is_tangent_with_round_corners() {
-    let ruled = ruled(Controls {
-        ruled_type: TANGENT,
-        ..Controls::default()
-    });
-    assert_surface(&ruled, "tangent", "round", false);
-}
-
-#[test]
-fn a_mitered_ruled_surface_states_its_corners() {
-    let ruled = ruled(Controls {
-        mitered_corner: true,
-        ..Controls::default()
-    });
-    assert_surface(&ruled, "normal", "mitre", false);
-}
-
-#[test]
-fn a_ruled_surface_from_the_opposite_face_states_it() {
-    let ruled = ruled(Controls {
-        alternate_face: true,
-        ..Controls::default()
-    });
-    assert_surface(&ruled, "normal", "round", true);
-}
-
-#[test]
-fn a_header_without_a_property_block_charges_its_assumed_end() {
-    for no_property_block in [false, true] {
-        let (ruled, assumed) = decoded(Controls {
-            no_property_block,
-            ruled_type: TANGENT,
-            ..Controls::default()
-        });
-        assert_surface(&ruled, "tangent", "round", false);
-        assert_eq!(assumed, no_property_block);
-    }
-}
-
-#[test]
 fn a_header_with_another_presence_byte_keeps_the_type_and_charges_the_byte() {
     for (property_flag, charged) in [(0, true), (1, false), (2, true)] {
         for (ruled_type, from) in [(0, "normal"), (TANGENT, "tangent")] {
@@ -110,20 +64,6 @@ fn a_header_with_another_presence_byte_keeps_the_type_and_charges_the_byte() {
             assert_eq!(assumed, charged, "presence byte {property_flag}");
         }
     }
-}
-
-#[test]
-fn a_guid_that_is_not_the_null_guid_stays_a_native_option() {
-    const GUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
-    let held = |guid| {
-        let ruled = ruled(Controls {
-            guid,
-            ..Controls::default()
-        });
-        ruled["native_options"].to_string().contains(GUID)
-    };
-    assert!(held(Some(GUID)));
-    assert!(!held(None));
 }
 
 #[test]

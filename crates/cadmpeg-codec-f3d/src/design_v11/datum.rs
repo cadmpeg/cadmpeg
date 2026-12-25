@@ -280,8 +280,6 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
         .and_then(evaluated)
 }
 
-/// The entity `identity` of the origin of the plane's component, or else of the
-/// root component with the context of its pick.
 fn parent_origin_entity(
     source: &Source<'_>,
     identity: u64,
@@ -758,14 +756,8 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
 }
 
 struct AngleInputs {
-    /// The two inputs, each with the origin entity it selects, or `None` for
-    /// a recipe selection.
     inputs: [(u32, Option<crate::design::decode::meta::OriginEntity>); 2],
-    /// The `RotateAngle` parameter and its evaluated value.
     angle: (cadmpeg_ir::design::ids::ParameterId, f64),
-    /// The ordinals of the origin axis, of the origin plane, and of the axis
-    /// that is the origin plane's normal, when both inputs select origin
-    /// entities.
     ordinals: Option<(usize, usize, usize)>,
 }
 
@@ -904,11 +896,7 @@ enum Turn {
     /// plane's normal turned by the signed value about the axis, by the
     /// right-hand rule.
     Signed,
-    /// The frame holds the axis and meets the origin plane at the value or
-    /// its supplement, with another normal.
     Unsigned,
-    /// The frame does not hold the axis, or does not meet the origin plane at
-    /// the value or its supplement.
     Contradicted,
 }
 

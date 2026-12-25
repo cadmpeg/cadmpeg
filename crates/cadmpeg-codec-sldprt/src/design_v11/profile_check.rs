@@ -26,24 +26,12 @@ mod tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Difference {
-    /// The pick extrudes a region outside the stored profile.
     Extra,
-    /// A curve of the stored profile closes no region of the sketch, so the
-    /// pick leaves out a region of the stored profile.
     Missing,
-    /// The pick leaves out a region of the stored profile, as a loop inside
-    /// the profile cuts a hole there.
     Hole,
-    /// Curves outside the stored loops only split a region of the stored
-    /// profile that the pick extrudes: the same solid with internal edges.
     InternalEdge,
-    /// A curve outside the stored loops lies along a curve of them.
     Duplicate,
-    /// Curves outside the stored loops, or parts of them past a contact,
-    /// close no region, so the pick leaves them out.
     Dangling,
-    /// Curves outside the stored loops close regions with loops that meet,
-    /// so which of them the pick extrudes is not established.
     LoopsMeet,
 }
 
@@ -63,18 +51,11 @@ impl Difference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unchecked {
-    /// The sketch holds no curve other than points and construction curves,
-    /// so the pick takes no region.
     NoProfileCurve,
-    /// The decoder resolved no profile loop for the sketch.
     NoStoredLoop,
-    /// A curve is no line, arc or circle.
     CurveKind,
-    /// A curve states no solved form, or an arc has no sweep.
     Unplaced,
-    /// A block instance has no stated copies to compare.
     BlockInstance,
-    /// The sketch holds more curves than the check tests.
     Budget,
 }
 

@@ -14,7 +14,6 @@ use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 use super::{instance_name, placement, Model, Walk, METRES_TO_MILLIMETRES};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
-/// Classes whose object body starts with an instance path.
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
 const CLASS_REFERENCE_BIT: u16 = 0x8000;
 const EPS_SAME_TRANSLATION_MM: f64 = 1e-6;
@@ -102,9 +101,6 @@ fn instance_path(text: &str) -> Option<InstancePath> {
         .collect()
 }
 
-/// The placement after the path string: a `u8` rotation flag, nine `f64`
-/// rotation coefficients when the flag is `1`, three `f64` translation
-/// components in metres, and an `f64` scale of `1`.
 fn record_placement(view: &mut View<'_>) -> Option<Transform> {
     let mut rows = [[0.0_f64; 4]; 3];
     match view.u8()? {
@@ -165,11 +161,7 @@ impl SolvedInstance {
 
 #[derive(Clone, Copy)]
 enum Frame<'p> {
-    /// Outside each flexible instance: the product of the `swTransform`
-    /// values from the root.
     Saved(Transform),
-    /// In the flexible instance that `flexible` names: the placement that the
-    /// display data holds.
     Solved {
         parent: Transform,
         flexible: &'p str,
@@ -211,9 +203,7 @@ struct Solver<'s, 'w, 'a> {
     ctx: &'s DecodeContext<'s>,
     walk: &'s Walk<'w, 'a>,
     display: &'s DisplayPlacements,
-    /// Whether each visited model reaches a flexible instance.
     holds_flexible: BTreeMap<&'a str, bool>,
-    /// The models on the current path.
     models: BTreeSet<&'a str>,
     path: InstancePath,
     unsolved: BTreeSet<String>,

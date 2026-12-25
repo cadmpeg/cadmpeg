@@ -77,8 +77,6 @@ pub(crate) struct DesignJointMotion {
 pub(crate) enum FreeAxis {
     Rotation(FrameAxis),
     Translation(FrameAxis),
-    /// The pitch, yaw, or roll of a ball joint. The motion record does not
-    /// state its direction.
     Ball,
 }
 
@@ -191,7 +189,6 @@ pub(crate) struct DesignJointLimitLanes {
 }
 
 impl DesignJointLimitLanes {
-    /// Whether a limit flag or the rest flag is set.
     pub(crate) fn is_set(&self) -> bool {
         self.first_flag != 0
             || self.second_flag != 0
@@ -242,8 +239,6 @@ pub(crate) struct DesignJointFreedomWord {
 }
 
 impl DesignJointFreedomWord {
-    /// The value that an expression drives the freedom to, in the freedom's
-    /// internal unit.
     pub(crate) fn driven_value(&self) -> Option<f64> {
         self.value.filter(|_| self.word == DRIVEN_WORD)
     }

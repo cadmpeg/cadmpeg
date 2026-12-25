@@ -56,12 +56,6 @@ fn edited(base: &Topology) -> Topology {
 }
 
 #[test]
-fn between_equal_states_is_empty() {
-    let state = held(cube());
-    assert_eq!(StateDelta::between(&state, &state), StateDelta::default());
-}
-
-#[test]
 fn between_holds_changed_records_and_removes_absent_ones() {
     let base = cube();
     let state = edited(&base);

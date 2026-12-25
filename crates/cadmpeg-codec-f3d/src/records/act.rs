@@ -115,11 +115,6 @@ impl ActStreamResidue {
         Ok(Self { bytes, offset })
     }
 
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
     pub(crate) fn offset(&self) -> u64 {
         self.offset
     }
@@ -341,7 +336,6 @@ impl ActEntity {
     pub(crate) fn entity_id(&self) -> &str {
         &self.entity_id
     }
-    /// The number behind the segment of the entity key.
     pub(crate) fn entity_suffix(&self) -> Option<u64> {
         self.entity_id.split_once('_')?.1.parse().ok()
     }

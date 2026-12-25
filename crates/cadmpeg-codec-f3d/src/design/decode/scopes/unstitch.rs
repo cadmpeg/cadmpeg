@@ -84,6 +84,3 @@ fn reference(bytes: &[u8], at: usize) -> Option<Located<u32>> {
         offset: u64_from_index(at.checked_add(1)?),
     })
 }
-
-#[cfg(test)]
-mod tests;

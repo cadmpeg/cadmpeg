@@ -57,7 +57,6 @@ pub(super) struct Joints {
 struct Placed {
     steps: Vec<OccurrenceId>,
     names: Vec<String>,
-    /// The occurrence's placement in the root definition, in millimetres.
     world: Option<Transform>,
 }
 
@@ -148,10 +147,6 @@ impl Tree {
         found.next().is_none().then_some(first)
     }
 
-    /// The one path whose placement in the root's coordinates is `frame`:
-    /// nine rotation values in the row-vector form of the component tree's
-    /// transforms and a translation in metres, or the translation alone for
-    /// an unrotated component.
     fn placed(&self, frame: &[f64]) -> Option<&Placed> {
         let [r00, r01, r02, r10, r11, r12, r20, r21, r22, tx, ty, tz] = match *frame {
             [tx, ty, tz] => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, tx, ty, tz],
@@ -236,18 +231,12 @@ impl EntityKind {
 }
 
 struct Operand<'t> {
-    /// The occurrence path, `None` for an entity of the assembly itself.
     path: Option<&'t Placed>,
-    /// The stored text that names the entity's component.
     instance: Option<String>,
-    /// The entity's identity text.
     name: Option<String>,
     kind: EntityKind,
-    /// A point of the entity in assembly coordinates, in millimetres.
     origin: Option<[f64; 3]>,
-    /// The entity's axis or normal in assembly coordinates.
     axis: Option<[f64; 3]>,
-    /// Whether the entity's component did not resolve to an occurrence.
     lost: bool,
 }
 
@@ -410,8 +399,6 @@ impl Operand<'_> {
     }
 }
 
-/// A selection of `picks` in order. A pick whose identity key repeats an
-/// earlier pick's names the same entity and is left out.
 fn named(picks: Vec<Picked>) -> OrderedSelection {
     let mut distinct = Vec::<Picked>::new();
     for pick in picks {
@@ -479,11 +466,8 @@ fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
 }
 
 enum Form {
-    /// A width mate: two width faces and a tab.
     Width,
-    /// A symmetric mate: two entities and a symmetry plane.
     Symmetric,
-    /// A mate that relates its first two entities.
     Pairwise(Pairwise),
 }
 

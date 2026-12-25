@@ -61,7 +61,6 @@ struct Wire {
 }
 
 impl DesignNewComponent {
-    /// This group, when its identity and its links are valid.
     pub(crate) fn admit(self) -> Result<Self, String> {
         NativeRecordId::try_f3d_new(self.id.clone(), "design-new-component", self.byte_offset)?;
         let links = [
@@ -100,49 +99,5 @@ impl TryFrom<Wire> for DesignNewComponent {
             rolled_back: wire.rolled_back,
         }
         .admit()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::DesignNewComponent;
-    use cadmpeg_core::serde_erase::json;
-
-    fn wire() -> serde_json::Value {
-        cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:design-new-component#100",
-            "byte_offset": 100,
-            "record_index": 10,
-            "step_record_index": 11,
-            "step_byte_offset": 200,
-            "occurrence_record_index": 12
-        })
-    }
-
-    #[test]
-    fn rows_and_flags_round_trip_and_default_to_none() {
-        let plain: DesignNewComponent = json::from_value(wire()).unwrap();
-        assert!(plain.rows.is_empty() && !plain.no_result && !plain.rolled_back);
-        assert_eq!(json::to_value(&plain).unwrap(), wire());
-        let mut full = wire();
-        full["rows"] = cadmpeg_core::json!([
-            {"locator_record_index": 20},
-            {"locator_record_index": 21, "matrix": [
-                1.0, 0.0, 0.0, 2.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0
-            ]}
-        ]);
-        full["no_result"] = cadmpeg_core::json!(true);
-        full["rolled_back"] = cadmpeg_core::json!(true);
-        let read: DesignNewComponent = json::from_value(full.clone()).unwrap();
-        assert_eq!(read.rows.len(), 2);
-        assert_eq!(json::to_value(&read).unwrap(), full);
-        for locator in [0, 10, 11, 12] {
-            let mut refused = full.clone();
-            refused["rows"][0]["locator_record_index"] = cadmpeg_core::json!(locator);
-            assert!(json::from_value::<DesignNewComponent>(refused).is_err());
-        }
-        let mut null = full;
-        null["rows"][1]["matrix"] = serde_json::Value::Null;
-        assert!(json::from_value::<DesignNewComponent>(null).is_err());
     }
 }

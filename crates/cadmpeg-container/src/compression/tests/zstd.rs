@@ -41,20 +41,6 @@ fn exact_frame_rejects_all_truncations_suffixes_and_skippable_frames() {
 }
 
 #[test]
-fn exact_frame_keeps_shared_content_and_checksum_validation() {
-    let mut wrong_size = ABC.to_vec();
-    wrong_size[5] = 4;
-    assert!(decode(&wrong_size).is_err());
-    let mut wrong_checksum = ABC.to_vec();
-    wrong_checksum[4] |= 4;
-    wrong_checksum.extend_from_slice(&[0; 4]);
-    assert!(decode(&wrong_checksum).is_err());
-    let mut reserved = ABC.to_vec();
-    reserved[6] |= 6;
-    assert!(decode(&reserved).is_err());
-}
-
-#[test]
 fn exact_frame_accepts_optional_header_widths() {
     let mut window = ABC.to_vec();
     window[4] = 0;

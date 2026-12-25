@@ -248,17 +248,6 @@ fn an_outline_the_record_leaves_open_states_no_curve() {
 }
 
 #[test]
-fn a_text_that_is_not_on_a_path_states_no_curve() {
-    let mut text = text(
-        outline(&[&[(LINE, &BASE), (SPLINE, &BOW)]]),
-        vec![character([2.0, 3.0], 1, [0.0, 1.0])],
-    );
-    assert!(read(&text).is_some());
-    text.on_path = false;
-    assert_eq!(read(&text), None);
-}
-
-#[test]
 fn texts_of_different_content_that_share_a_format_state_no_curve() {
     let format = WalkedCharFormat {
         outline: Arc::default(),

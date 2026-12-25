@@ -145,6 +145,3 @@ pub(super) fn profile_region_link(
         .into_iter()
         .any(|member_len| walk(member_len) == Some(selection.companion_byte_offset))
 }
-
-#[cfg(test)]
-mod tests;

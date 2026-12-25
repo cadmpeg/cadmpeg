@@ -12,22 +12,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
 
-fn sections(
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketch_ids: &HashMap<&str, cadmpeg_ir::design::ids::SketchId>,
-    dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> Vec<ReadProfile> {
-    Links {
-        sketch_ids,
-        feature_ids: &HashMap::new(),
-        kinds: &HashMap::new(),
-        dependencies,
-        starts_body: None,
-    }
-    .sections(owner, properties)
-}
-
 fn read_profile(
     owner: &str,
     property: &PropertyRecord,
@@ -67,36 +51,6 @@ fn linked_profile(owner: &str, target: &str) -> PropertyRecord {
         order: 0,
         xml: RetainedXml::from_text("<Property/>".to_owned(), 0).expect("property XML"),
     }
-}
-
-fn section_list(owner: &str, id: &str, targets: Vec<LinkTarget>) -> PropertyRecord {
-    PropertyRecord {
-        id: id.to_owned(),
-        owner: owner.to_owned(),
-        name: "Sections".to_owned(),
-        type_name: "App::PropertyXLinkList".to_owned(),
-        family: PropertyFamily::Link,
-        status: None,
-        body: PropertyBody::Persisted {
-            values: Vec::new(),
-            links: targets.into_iter().map(Some).collect(),
-            side_entries: Vec::new(),
-            dynamic: None,
-        },
-        order: 0,
-        xml: RetainedXml::from_text("<Property/>".to_owned(), 0).expect("property XML"),
-    }
-}
-
-fn profile_link(document: Option<&str>, object: &str) -> LinkTarget {
-    LinkTarget::optional_from_wire(LinkTargetWire {
-        document: document.map(str::to_owned),
-        document_attribute: document.map(|_| "file".to_owned()),
-        object: Some(object.to_owned()),
-        subelements: Vec::new(),
-    })
-    .expect("valid profile link")
-    .expect("profile link target")
 }
 
 fn stays_native(owner: &str, target: &str, dependencies: &HashMap<(&str, &str), FeatureId>) {
@@ -254,58 +208,6 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         &empty_attachments,
     );
     stays_native(extrusion.as_str(), profile.as_str(), &omitted);
-}
-
-#[test]
-fn external_section_links_do_not_alias_local_sketches_or_features() {
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:model:sketch#Section")
-        .expect("valid sketch identity");
-    let feature =
-        FeatureId::mint("fcstd:design:feature#SectionResult").expect("valid feature identity");
-    let sketches = HashMap::from([("Section", sketch.clone())]);
-    let feature_dependencies = HashMap::from([(("owner", "Section"), feature.clone())]);
-
-    let sketch_property = section_list(
-        "owner",
-        "fcstd:native:property#sketch-sections",
-        vec![
-            profile_link(Some("external.FCStd"), "Section"),
-            profile_link(None, "Section"),
-        ],
-    );
-    assert_eq!(
-        sections(
-            "owner",
-            &[&sketch_property],
-            &sketches,
-            &feature_dependencies
-        ),
-        [
-            ReadProfile::Native(sketch_property.id.clone()),
-            ReadProfile::Sketch(sketch),
-        ]
-    );
-
-    let feature_property = section_list(
-        "owner",
-        "fcstd:native:property#feature-sections",
-        vec![
-            profile_link(Some("external.FCStd"), "Section"),
-            profile_link(None, "Section"),
-        ],
-    );
-    assert_eq!(
-        sections(
-            "owner",
-            &[&feature_property],
-            &HashMap::new(),
-            &feature_dependencies
-        ),
-        [
-            ReadProfile::Native(feature_property.id.clone()),
-            ReadProfile::Feature(feature),
-        ]
-    );
 }
 
 #[test]

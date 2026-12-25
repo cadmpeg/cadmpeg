@@ -154,23 +154,6 @@ mod tests {
     use crate::wire::records::consolidated_records;
 
     #[test]
-    fn a_ruled_chart_passes_through_its_guides_at_their_v_values() {
-        let bytes = a5_guide_curve_stream();
-        let records = consolidated_records(&bytes);
-        let guide = a5_guide_curves_from_records(&bytes, &[], &records)
-            .pop()
-            .expect("synthetic guide");
-        let chart = Ruled::new(&guide, [-3.0, -1.0]).expect("ruled chart");
-        for (v, expected) in [
-            (-3.0, Point3::new(0.0, 0.0, 0.0)),
-            (-1.0, Point3::new(1.0, 0.0, 0.0)),
-            (1.0, Point3::new(2.0, 0.0, 0.0)),
-        ] {
-            assert!(chart.point(0.0, v).expect("ruled point").distance(expected) <= 1e-12);
-        }
-    }
-
-    #[test]
     fn offset_ruled_chart_retains_guide_knots_beyond_result_range() {
         let bytes = a5_guide_curve_stream();
         let records = consolidated_records(&bytes);

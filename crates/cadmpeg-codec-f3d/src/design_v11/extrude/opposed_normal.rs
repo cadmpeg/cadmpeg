@@ -10,11 +10,6 @@ use crate::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
 use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 use crate::records::feature::scope::DesignExtrudeScope;
 
-/// The direction that the stored caps give in place of `reversed`, the
-/// direction along the present sketch normal. The caps and the stored normal
-/// decide nothing where the sketch is not known to have their frame, the
-/// component of the extrusion. `offset_start` states that the extrusion starts at
-/// an offset from the profile plane.
 pub(super) fn direction(
     stored: &DesignExtrudeScope,
     reversed: Option<bool>,
@@ -58,10 +53,6 @@ pub(super) fn direction(
     }
 }
 
-/// Whether the two senses of the profile normal give different results that no
-/// target states. The place of a target gives or confirms the direction of its
-/// extent, or `feature.extrude-target-direction-assumed` names the assumption. It
-/// does not give the side of the profile plane on which an offset start lies.
 fn depends_on_normal(prologue: DesignExtrudePrologue, offset_start: bool) -> bool {
     use DesignExtrudeExtent as Form;
     match prologue.extent() {

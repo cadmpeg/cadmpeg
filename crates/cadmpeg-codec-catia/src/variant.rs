@@ -24,9 +24,7 @@ pub(crate) enum Variant {
     /// A nested `V5_CFV2` whose directory catalogues no BREP body. The freeform
     /// route decodes the contiguous inner body before the directory.
     InnerNoDirectory,
-    /// The outer stream declares its containers, and no stream holds geometry.
     NoGeometryStore,
-    /// None of the decodable families' invariants held.
     Unknown,
 }
 

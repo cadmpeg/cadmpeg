@@ -37,8 +37,6 @@ const MAX_SELECTION_CHAIN: u32 = 16;
 
 const EPS_HOLE_DIRECTION_NORM: f64 = 1.0e-12;
 
-/// Longest standard sizing name, in UTF-16 code units, that a Hole extent
-/// block admits.
 // resource-cap: MAX_HOLE_STANDARD_NAME = 2
 const MAX_HOLE_STANDARD_NAME: usize = 256;
 
@@ -47,14 +45,6 @@ pub(in crate::design::decode) struct ExactHole {
     pub(in crate::design::decode) input_loss: Option<LossNote>,
 }
 
-/// Decode the exact point-and-direction carrier owned by a `Hole` scope.
-///
-/// The carrier's versioned base level is distinct from the `WorkPoint` level:
-/// it writes the position, direction, two construction parameters, `refType`,
-/// and a counted input-reference run. Version four inserts tangent-point data
-/// before that run; version one omits it and retains additional class members
-/// before the paired header. The type GUID and version select the layout; the
-/// dynamic class tag does not.
 pub(in crate::design::decode) fn exact_hole_construction(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -181,9 +171,6 @@ pub(in crate::design::decode) fn exact_hole_construction(
     }))
 }
 
-/// Read every point-data record that `scope` references, in reference order.
-/// A record that does not read leaves no location, so a partial run cannot
-/// stand for the Hole's placements.
 fn hole_locations(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -246,13 +233,6 @@ fn hole_locations(
         .unwrap_or_default()
 }
 
-/// Read the reconstructed construction plane that the direct persistent
-/// selection at `selection` owns.
-///
-/// The plane record is the only record of type `8D424E29-...` and version `0`
-/// between the selection and the next direct persistent selection. Its payload
-/// stores two f64 minimum extents, a zero byte, the origin, the u axis, the v
-/// axis, and two f64 maximum extents.
 fn reconstructed_plane(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

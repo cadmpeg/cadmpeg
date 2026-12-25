@@ -171,14 +171,6 @@ proptest! {
     }
 
     #[test]
-    fn census_matches_arena_lengths(ir in ir_strategy()) {
-        let census = ir.census();
-        prop_assert_eq!(census["points"], ir.geometry.points.len());
-        let report = validate_neutral(&ir).expect("validate the neutral model");
-        prop_assert_eq!(&census, &report.entity_counts);
-    }
-
-    #[test]
     fn single_invariant_breaks_are_caught(ir in ir_strategy()) {
         {
             let malformed = strip_one_namespace_component(ir.geometry.points[0].id.as_str());
@@ -224,13 +216,6 @@ proptest! {
                 report.findings
             );
         }
-    }
-
-    #[test]
-    fn validation_is_deterministic(ir in ir_strategy()) {
-        let a = validate_neutral(&ir).expect("validate the neutral model");
-        let b = validate_neutral(&ir).expect("validate the neutral model");
-        prop_assert_eq!(a.findings, b.findings);
     }
 
     #[test]

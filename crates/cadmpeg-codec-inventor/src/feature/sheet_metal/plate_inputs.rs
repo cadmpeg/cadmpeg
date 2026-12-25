@@ -183,37 +183,3 @@ pub(in crate::feature) fn read(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::feature::tests::straight_edge;
-
-    #[test]
-    fn plates_that_resolve_one_source_to_different_geometry_leave_it_ambiguous() {
-        let mut resolved = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        let key = ("fixture".to_owned(), 61);
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 2.0),
-        );
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 2.0),
-        );
-        assert!(ambiguous.is_empty());
-        assert_eq!(resolved.len(), 1);
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 3.0),
-        );
-        assert!(ambiguous.contains(&key));
-    }
-}

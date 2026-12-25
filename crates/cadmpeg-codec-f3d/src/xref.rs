@@ -287,9 +287,7 @@ pub(crate) const MANIFEST_REFERENCES_PART: &str = "manifest-references";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum XrefSource {
-    /// An archive entry.
     Entry(String),
-    /// The reference extension of the top-level `Manifest.dat`.
     ManifestReferences,
 }
 
@@ -560,8 +558,6 @@ pub(crate) fn is_assembly(
     Ok(docstruct(ctx, scan)?.is_none_or(|docstruct| docstruct.doc_type == "assembly-design"))
 }
 
-/// The last component of `path` that is not empty. A separator is `/` or `\`,
-/// or one of `/`, `\` and `:` in percent encoding.
 pub(crate) fn file_name(path: &str) -> Option<&str> {
     let bytes = path.as_bytes();
     let mut last = None;
@@ -993,11 +989,9 @@ fn bind_occurrences(
 struct OccurrenceRecords<'a> {
     bytes: &'a [u8],
     serializer_magic: Option<u32>,
-    /// The component-path carrier records.
     carriers: Vec<IndexedRecord>,
     placements: Vec<OccurrencePlacement>,
     failures: Vec<OccurrencePlacementFailure>,
-    /// Whether the stream has no metastream to frame its typed records.
     metadata_missing: bool,
 }
 
@@ -1063,7 +1057,6 @@ fn retain_unnamed(failures: &mut Vec<OccurrencePlacementFailure>, posed_placemen
 enum CurrentPose {
     None,
     One(crate::records::xref::XrefCurrentPose),
-    /// The carrier records of two or more matching carriers.
     Ambiguous(Vec<u64>),
 }
 
@@ -1255,18 +1248,6 @@ struct IndexedRecord {
 }
 
 #[cfg(test)]
-fn occurrence_transforms(
-    placements: &[OccurrencePlacement],
-    role: &str,
-) -> Vec<Option<[[f64; 4]; 4]>> {
-    placements
-        .iter()
-        .filter(|placement| placement.link_names.iter().any(|name| name == role))
-        .map(|placement| placement.transform)
-        .collect::<Vec<_>>()
-}
-
-#[cfg(test)]
 fn indexed_records(bytes: &[u8]) -> Vec<IndexedRecord> {
     let mut records: Vec<IndexedRecord> = Vec::new();
     for at in bytes
@@ -1306,10 +1287,7 @@ struct OccurrencePlacement {
     occurrence_guid: Option<crate::records::mesh::DesignRelaxedGuidText>,
     carrier_record_index: u64,
     owner: Option<XrefLocalOwner>,
-    /// Cross-document link names carried by the path elements, in path order.
-    /// The role-bearing element is not necessarily the first.
     link_names: Vec<String>,
-    /// `None` is the stored identity form, which carries no matrix.
     transform: Option<[[f64; 4]; 4]>,
 }
 
@@ -1555,7 +1533,6 @@ pub(crate) fn instance_ordinal(reference: &XrefReference) -> Option<u32> {
 
 struct LegacyExternalPlacementDetails<'a> {
     carrier_record_index: u64,
-    /// The one-based number of the occurrence among those of its component.
     ordinal: u32,
     occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
     occurrence_guid_offset: usize,
@@ -1564,12 +1541,8 @@ struct LegacyExternalPlacementDetails<'a> {
     role_offset: usize,
     transform: Option<[[f64; 4]; 4]>,
     transform_offset: Option<usize>,
-    /// Bytes that path elements before the target add to the fixed prefix.
     lead: usize,
-    /// The byte before the ordinal of a compact placement that stores one.
     ordinal_prefix: Option<u8>,
-    /// Whether the occurrence is grounded to its parent component. A compact
-    /// placement states no value.
     grounded_to_parent: Option<bool>,
     leading_null_discriminator_assumed: bool,
     leading_target_differs_assumed: bool,
@@ -2401,10 +2374,8 @@ fn modern_occurrence_placement(
 }
 
 struct ClosedPlacement {
-    /// `None` is the stored identity form.
     transform: Option<[[f64; 4]; 4]>,
     tail_offset: usize,
-    /// Whether both closing references are non-null with a target other than `0`.
     closings_name_records: bool,
 }
 
@@ -2502,7 +2473,6 @@ struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
     closings_name_records: bool,
-    /// The number of occurrence numbers of a run without references.
     numbers: u32,
 }
 
@@ -2587,9 +2557,6 @@ struct TwoElementPath {
     placement_record_index: u64,
     role: String,
     legacy_target: Option<(u64, u64)>,
-    /// The local owners that the closing occurrence chain names before the
-    /// placement, innermost first. `None` when the record closes in another
-    /// form.
     chain_owners: Option<Vec<u64>>,
     transform: Option<[[f64; 4]; 4]>,
 }
@@ -3141,7 +3108,6 @@ pub(crate) struct OwnedPathPose {
     pub(crate) carrier_record_index: u64,
     pub(crate) role: String,
     pub(crate) legacy_identity: Option<u64>,
-    /// The entity of the legacy target element of a two-element path.
     legacy_entity: Option<u64>,
     pub(crate) placement_record_index: u64,
     pub(crate) owner_record_indices: Vec<u64>,
@@ -3744,9 +3710,6 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
     }
     View::u32_le_at(body, at)?;
     at += 4;
-    // The compact envelope ends the path at the instance discriminator and
-    // stores a positive ordinal; the wide envelope stores `u32 1`, the path
-    // terminator, and `u32 1`.
     if !insert && body.get(at) == Some(&0) {
         at += 1;
         if View::u32_le_at(body, at)? == 0 {

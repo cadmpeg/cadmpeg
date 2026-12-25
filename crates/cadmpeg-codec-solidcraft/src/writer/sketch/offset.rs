@@ -103,8 +103,6 @@ enum Support {
     Circle { center: Point2, radius: f64 },
 }
 
-/// Makes the centers of a source and its offset one point, which the offset
-/// states, and gives that point.
 fn join_centers(
     ctx: &Construct<'_>,
     centers: [Option<usize>; 2],

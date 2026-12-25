@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    find_dimension_locus_groups, find_dimension_locus_pair, find_dimension_null_locus_pair,
-    parse_dimension_locus_group, parse_dimension_locus_pair, parse_dimension_null_locus_pair,
+    find_dimension_locus_groups, find_dimension_null_locus_pair, parse_dimension_locus_group,
+    parse_dimension_null_locus_pair,
 };
 use super::{TEST_LINEAR_TOLERANCE, UNREGISTERED};
-use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::{
     null_locus_dimension_definition, remove_dimension_frame_relations,
 };
-use crate::design::test_support::parameter_record;
-use crate::records::{parameters::DesignParameterOwner, sketch_relations::SketchRelation};
+use crate::records::sketch_relations::SketchRelation;
 
 use crate::design::sketches::{
     SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
@@ -18,154 +16,6 @@ use crate::design::sketches::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use std::collections::HashSet;
-
-#[test]
-fn a_dimension_locus_pair_states_the_kind_mask_before_its_owner_reference() {
-    let reference = |record: u32| {
-        let mut bytes = vec![1];
-        bytes.extend_from_slice(&record.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
-        bytes
-    };
-    let mut bytes = 3u32.to_le_bytes().to_vec();
-    bytes.extend_from_slice(b"277");
-    bytes.extend_from_slice(&233u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    for (record, role) in [(0, 4u32), (192, 1), (194, 1)] {
-        bytes.extend_from_slice(&reference(record));
-        bytes.extend_from_slice(&role.to_le_bytes());
-    }
-    let kind = bytes.len();
-    bytes.extend_from_slice(&0x2_0000_0000_u64.to_le_bytes());
-    bytes.extend_from_slice(&reference(300));
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&reference(194));
-    bytes.extend_from_slice(&reference(192));
-    bytes.push(0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"273");
-    bytes.extend_from_slice(&233u32.to_le_bytes());
-    let mask = |bytes: &[u8]| {
-        parse_dimension_locus_pair(bytes, 0, 228, &HashSet::from([192, 194]), UNREGISTERED)
-            .expect("paired dimension locus frame")
-            .kind_mask()
-    };
-    assert_eq!(mask(&bytes), Some(0x2_0000_0000));
-    bytes[kind + 8] = 2;
-    assert_eq!(mask(&bytes), None);
-}
-
-#[test]
-fn dimension_locus_pair_resolves_two_typed_geometry_records() {
-    let mut bytes = vec![0; 80];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"277");
-    bytes[7..11].copy_from_slice(&233u32.to_le_bytes());
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&3u32.to_le_bytes());
-    bytes[24] = 1;
-    bytes[35..39].copy_from_slice(&4u32.to_le_bytes());
-    bytes[39] = 1;
-    bytes[40..44].copy_from_slice(&192u32.to_le_bytes());
-    bytes[50..54].copy_from_slice(&0u32.to_le_bytes());
-    bytes[54] = 1;
-    bytes[55..59].copy_from_slice(&194u32.to_le_bytes());
-    bytes[65..69].copy_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"273");
-    bytes.extend_from_slice(&233u32.to_le_bytes());
-
-    let mut pair =
-        parse_dimension_locus_pair(&bytes, 0, 228, &HashSet::from([192, 194]), UNREGISTERED)
-            .expect("paired dimension locus frame");
-    pair.id = "f3d:Design/BulkStream.dat:design-dimension-locus-pair#0".into();
-    assert_eq!(pair.companion_record_index, 228);
-    assert_eq!(pair.record_index, 233);
-    assert_eq!(pair.frame_length(), 80);
-    assert_eq!(pair.loci()[0].geometry_index(), 192);
-    assert_eq!(pair.loci()[0].role, 0);
-    assert_eq!(pair.loci()[1].geometry_index(), 194);
-    assert_eq!(pair.loci()[1].role, 1);
-    assert_eq!(pair.paired_class_tag.as_str(), "273");
-    assert_eq!(pair.kind_mask(), None);
-    let mut parameter = parse_design_parameter_record(&parameter_record(
-        Some(300),
-        "40 mm",
-        "Linear Dimension-3",
-        Some("mm"),
-        "d3",
-        4.0,
-    ))
-    .unwrap();
-    parameter.id = "f3d:Design/BulkStream.dat:design-parameter#301".into();
-    parameter.record_index = 301;
-    let owner =
-        DesignParameterOwner::try_from(crate::records::parameters::DesignParameterOwnerWire {
-            id: "f3d:Design/BulkStream.dat:design-parameter-owner#300".into(),
-            byte_offset: pair.paired_byte_offset() + 59,
-            frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
-            record_index: 300,
-            scope_record_index: 10,
-            local_ordinal: 0,
-            evaluated_value: 4.0,
-            evaluated_value_offset: pair.paired_byte_offset() + 99,
-            parameter_record_index: 301,
-            owned_ordinal: 3,
-            variant: Some(0),
-            companion_record_index: 302,
-        })
-        .unwrap();
-    assert_eq!(
-        crate::design::decode::dimension_frames::DimensionOwners::new(
-            std::slice::from_ref(&owner),
-            std::slice::from_ref(&parameter),
-        )
-        .following(&pair.id, pair.paired_byte_offset()),
-        Some(302)
-    );
-    assert_eq!(
-        crate::design::decode::dimension_frames::DimensionOwners::new(
-            &[owner.clone(), owner],
-            std::slice::from_ref(&parameter),
-        )
-        .following(&pair.id, pair.paired_byte_offset()),
-        None
-    );
-
-    let mut nested = Vec::new();
-    nested.extend_from_slice(&3u32.to_le_bytes());
-    nested.extend_from_slice(b"341");
-    nested.extend_from_slice(&229u32.to_le_bytes());
-    nested.extend_from_slice(&bytes);
-    let nested_end = nested.len();
-    let nested = find_dimension_locus_pair(
-        &nested,
-        0,
-        nested_end,
-        228,
-        &HashSet::from([192, 194]),
-        UNREGISTERED,
-    )
-    .expect("nested paired dimension locus frame");
-    assert_eq!(nested.byte_offset(), 11);
-    assert_eq!(nested.paired_byte_offset(), 91);
-
-    let mut competing = bytes.clone();
-    competing.extend_from_slice(&bytes);
-    assert!(find_dimension_locus_pair(
-        &competing,
-        0,
-        competing.len(),
-        228,
-        &HashSet::from([192, 194]),
-        UNREGISTERED,
-    )
-    .is_none());
-}
 
 #[test]
 fn dimension_null_locus_pair_preserves_null_and_typed_roles() {

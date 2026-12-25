@@ -2,7 +2,7 @@
 //! Readings of a decoded model's design.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue, InputReference, PlaneValue};
+use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::dimension::RefTarget;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -74,20 +74,6 @@ pub(crate) fn assert_unread_round(feature: &Feature) {
     assert_eq!(size, None);
 }
 
-pub(crate) fn assert_unread_extrude(extrude: &Extrude) {
-    assert!(matches!(extrude.profile.picks, Picks::Unread));
-    assert_eq!(extrude.profile.native, None);
-    assert_eq!(extrude.direction, None);
-    assert_eq!(extrude.span, None);
-}
-
-pub(crate) fn assert_unread_revolve(revolve: &Revolve) {
-    assert!(matches!(revolve.profile.picks, Picks::Unread));
-    assert_eq!(revolve.profile.native, None);
-    assert_eq!(revolve.axis, None);
-    assert_eq!(revolve.span, None);
-}
-
 fn datum(feature: &Feature) -> &DatumElement {
     match &feature.definition.operation {
         FeatureOperation::Datum(datum) => &datum.element,
@@ -99,41 +85,6 @@ pub(crate) fn datum_plane(feature: &Feature) -> Option<&PlaneValue> {
     match datum(feature) {
         DatumElement::Plane(plane) => plane.resolved.as_ref(),
         element => panic!("a datum plane: {element:#?}"),
-    }
-}
-
-pub(crate) fn datum_frame(feature: &Feature) -> Option<&FrameValue> {
-    match datum(feature) {
-        DatumElement::Frame(frame) => frame.resolved.as_ref(),
-        element => panic!("a datum coordinate system: {element:#?}"),
-    }
-}
-
-pub(crate) fn assert_unread_draft(feature: &Feature) {
-    let FeatureOperation::Draft(draft) = &feature.definition.operation else {
-        panic!("a draft: {:#?}", feature.definition.operation);
-    };
-    let [set] = draft.sets.as_slice() else {
-        panic!("one draft set: {:#?}", draft.sets);
-    };
-    assert!(set
-        .faces
-        .as_ref()
-        .is_some_and(|faces| matches!(faces.picks, Picks::Unread)));
-    assert_eq!(set.angle, None);
-    assert_eq!(draft.pull, None);
-    let neutral = draft.neutral.as_ref().expect("neutral plane");
-    assert!(matches!(
-        neutral.inputs.as_slice(),
-        [ConstructionInput { reference: Some(InputReference::Picks(face)), .. }]
-            if matches!(face.picks, Picks::Unread)
-    ));
-}
-
-pub(crate) fn native_kind(feature: &Feature) -> &str {
-    match &feature.definition.operation {
-        FeatureOperation::Native { kind, .. } => kind.as_str(),
-        operation => panic!("a native operation: {operation:#?}"),
     }
 }
 

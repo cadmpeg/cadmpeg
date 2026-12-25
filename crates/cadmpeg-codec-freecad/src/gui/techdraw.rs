@@ -314,7 +314,6 @@ pub(super) fn validate_gui_cosmetic_edge_record(
     Ok(())
 }
 
-/// A `TechDraw` `GeomType` discriminant supported by the GUI validator.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TechDrawGeometryType {
     Circle,
@@ -789,7 +788,6 @@ fn unsupported_geometry_type(property_name: &str) -> CodecError {
     ))
 }
 
-/// The `value` attribute of a field, or an error that says `missing`.
 fn gui_techdraw_value<'a>(
     field: roxmltree::Node<'a, '_>,
     property_name: &str,
@@ -800,8 +798,6 @@ fn gui_techdraw_value<'a>(
         .ok_or_else(|| gui_techdraw_error(property_name, missing))
 }
 
-/// Reads a finite number. The messages are for text that is no number and for
-/// a number that is not finite.
 fn gui_techdraw_finite(
     text: &str,
     property_name: &str,
@@ -816,7 +812,6 @@ fn gui_techdraw_finite(
     Ok(())
 }
 
-/// The child elements of `node`, whose number `count_attribute` states.
 fn counted_elements<'a, 'input: 'a>(
     node: roxmltree::Node<'a, 'input>,
     property_name: &str,

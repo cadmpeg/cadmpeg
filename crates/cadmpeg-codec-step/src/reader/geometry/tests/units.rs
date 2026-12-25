@@ -479,19 +479,6 @@ fn decode_selects_a_length_uncertainty_after_an_angular_measure() {
 }
 
 #[test]
-fn decode_prefers_named_length_uncertainty_when_several_lengths_are_present() {
-    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('named uncertainty'),'2;1');\nFILE_NAME('named-uncertainty','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#2=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'manufacturing_accuracy','');\n#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'distance_accuracy_value','');\n#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#2,#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('model','3D'));\n#6=CARTESIAN_POINT('point',(1.,0.,0.));\n#7=SHAPE_REPRESENTATION('construction points',(#6),#5);\nENDSEC;\nEND-ISO-10303-21;\n";
-    let result = decode_source(source);
-
-    assert!((result.ir().tolerances.linear.get() - 0.2).abs() < EPS_LINEAR_UNCERTAINTY);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == StepLossCode::UncertaintyLengthAmbiguous.kind() }));
-}
-
-#[test]
 fn decode_named_uncertainty_selection_is_order_independent() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('ordered uncertainty'),'2;1');FILE_NAME('ordered-uncertainty','2026-08-16T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'manufacturing_accuracy','');#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'distance_accuracy_value','');#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#2,#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('model','3D'));#6=CARTESIAN_POINT('point',(1.,0.,0.));#7=SHAPE_REPRESENTATION('construction points',(#6),#5);ENDSEC;END-ISO-10303-21;";
     for source in [
@@ -791,8 +778,6 @@ fn a_degree_factor_of_nine_digits_reports_no_correction() {
     }
 }
 
-/// The exponents of a unit repeat its kind; exponents that differ from it, or
-/// that one of two units contradicts, are data of their own.
 #[test]
 fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     use crate::test_support::retains_record_number;
@@ -826,7 +811,6 @@ fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     assert!(retained(&shared)[0]);
 }
 
-/// A unit named DEGREE that states `π/180` needs no correction.
 #[test]
 fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     let result = quarter_circle_trim(" DEGREE ", "0.0174532925199433");

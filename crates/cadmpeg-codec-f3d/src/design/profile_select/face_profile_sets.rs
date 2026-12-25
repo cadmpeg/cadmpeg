@@ -66,13 +66,9 @@ const FAILED_SELECTION: &str = "a selection that can be the profile fails the me
 
 #[derive(Clone, Copy)]
 struct SearchLimits {
-    /// Most preceding faces on one candidate plane.
     pool_faces: usize,
-    /// Most polyline points in the faces one candidate plane selects.
     outline_points: usize,
-    /// Most loop edges of one cap or preceding face.
     face_edges: usize,
-    /// Most inserted cap faces on one candidate plane.
     cap_faces: usize,
 }
 
@@ -99,11 +95,8 @@ struct CapSearch<'a> {
     length: f64,
     members: usize,
     resolved: &'a [i64],
-    /// The faces the transition deletes or updates.
     changed: &'a HashSet<i64>,
-    /// Whether every preceding face could be the profile.
     new_body: bool,
-    /// Whether the travel runs against the profile normal.
     reversed: bool,
     tolerance: f64,
     limits: SearchLimits,
@@ -111,34 +104,18 @@ struct CapSearch<'a> {
 
 #[derive(Debug, PartialEq)]
 enum CapReading {
-    /// One face set, sorted by slot, and the candidates it passes over.
     Selected(Vec<i64>, PassedOver),
-    /// Why no face set holds: a face carrier cannot be read, an inserted
-    /// planar face has no unit normal, a selection that could be the profile
-    /// fails its checks, or a cap over such faces or such a face that reaches
-    /// into a cap is unreadable.
     Disputed(&'static str),
-    /// Two face sets, each of which could be the profile.
     Different,
-    /// No cap selects a preceding face set that could be the profile, and
-    /// the candidates the search passes over.
     Absent(PassedOver),
-    /// The search passed a local work cap.
     Capped,
 }
 
 #[derive(Debug, Default, PartialEq)]
 struct PassedOver {
-    /// Readable faces at the blind length from a cap plane whose interior
-    /// lies outside the caps.
     outside: Vec<i64>,
-    /// Faces at the blind length from a cap plane that cannot be read and
-    /// stay clear of the caps.
     clear: Vec<i64>,
-    /// Faces inside the caps whose outward normal is not the profile normal.
     turned: Vec<i64>,
-    /// Planes and sides at the blind length whose faces or selection no
-    /// member resolves and the transition neither deletes nor updates.
     skipped: usize,
 }
 
@@ -476,20 +453,14 @@ fn member_order(members: &[Option<i64>], faces: &[i64]) -> Option<Vec<i64>> {
 }
 
 enum Carrier<'a> {
-    /// One binding to a surface with one plane row.
     Plane(&'a AsmHistoricalPlane),
-    /// One binding to a surface with a cylinder, axis or radius row and no
-    /// plane row.
     Curved,
-    /// One binding to a surface without any geometry row.
     Unknown,
-    /// Several bindings, no binding, or several plane rows.
     Unreadable,
 }
 
 pub(super) struct FacePlanes<'a> {
     index: HistoricalTopologyIndex<'a>,
-    /// The surfaces with a cylinder, axis or radius row.
     curved: FastSet<i64>,
 }
 
@@ -772,10 +743,6 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     }
 }
 
-/// The deleted faces, sorted by slot, when they are as many as the members,
-/// are preceding faces, hold every resolved face, and all lie on the
-/// resolved faces' plane, with the other preceding faces on that plane that
-/// the transition updates and keeps.
 fn deleted_profile_faces(
     preceding: &AsmHistoricalTopology,
     (deleted, updated): (&[i64], &[i64]),
@@ -845,11 +812,6 @@ fn edge_count(index: &HistoricalTopologyIndex<'_>, face: i64) -> Option<usize> {
         })
 }
 
-/// Whether a face drawn by its rings reaches into a cap: a ring point is not
-/// finite, no ring has three points, a ring point lies inside a cap away from its boundary, a cap
-/// vertex lies inside the rings away from them, or the mean of the largest
-/// ring's points or a point of a grid over the rings' bounds lies inside
-/// both, away from their boundaries.
 fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
     if rings
         .iter()

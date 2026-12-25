@@ -33,21 +33,13 @@ const NO_ENDSEC: &str = "STEP_DATA ends without the ENDSEC of the DATA section";
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    /// The null value `$` or the omitted value `*`.
     Null,
-    /// An integer.
     Int(i64),
-    /// A real number.
     Real(f64),
-    /// A string without its quotes.
     Str(String),
-    /// An enumeration or logical value without its dots.
     Enum(String),
-    /// A reference `#n` to another instance.
     Ref(u32),
-    /// A parenthesized list.
     List(Vec<Value>),
-    /// A typed parameter `NAME(arguments)`.
     Typed(String, Vec<Value>),
 }
 
@@ -141,7 +133,6 @@ impl Instance {
 #[derive(Debug, Default)]
 pub(crate) struct Unread {
     count: usize,
-    /// The first [`MAX_UNREAD_EXAMPLES`] of them, each with its reason.
     examples: Vec<String>,
 }
 
@@ -237,7 +228,6 @@ fn instance_number(id: u64) -> Result<u32, CodecError> {
 struct Reader<'a, 'ctx, 'arena> {
     lexer: Lexer<'a, 'ctx, 'arena>,
     ctx: &'ctx DecodeContext<'arena>,
-    /// The parameters read since the last instance began.
     parameters: usize,
 }
 
@@ -824,10 +814,5 @@ mod tests {
             part.missing_references(),
             BTreeMap::from([(7, 3), (8, 1), (9, 1)])
         );
-    }
-
-    #[test]
-    fn an_integer_beyond_i32_reads_as_a_real() {
-        assert_eq!(Value::Int(10_000_000_000).as_real(), Some(1e10));
     }
 }

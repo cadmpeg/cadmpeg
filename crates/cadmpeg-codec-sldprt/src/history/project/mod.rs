@@ -251,11 +251,6 @@ pub(crate) fn tag_scoped_history_source_ids(histories: &[FeatureHistory]) -> usi
         .sum()
 }
 
-/// Duplicate source identities with the source spans that state them.
-///
-/// Each entry names a restated native `id` and the byte spans of the records
-/// carrying it, as retained on the history properties during decode, so the
-/// diagnostic retains the evidence instead of counting it.
 pub(crate) fn duplicate_history_source_diagnostics(histories: &[FeatureHistory]) -> Vec<String> {
     let mut diagnostics = Vec::new();
     for history in histories {

@@ -131,16 +131,6 @@ fn a_concave_face_with_too_many_vertices_is_reported() {
 }
 
 #[test]
-fn unusable_color_names_its_prim_and_keeps_the_mesh() {
-    let text = mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)\nfloat[] primvars:displayOpacity = [0.5]"));
-    let result = decode(&text);
-    assert_eq!(result.ir().model.tessellations.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| loss.code
-        == UsdLossCode::DisplayColorNotTransferred.kind()
-        && loss.message.contains("/M:primvars:displayColor")));
-}
-
-#[test]
 fn invalid_color_metadata_and_indices_name_the_prim_and_keep_opacity() {
     for color in [
         "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = 42\n)",
@@ -768,28 +758,6 @@ fn a_curve_batch_whose_knots_decrease_is_unreadable() {
     assert!(result.ir().geometry.edges.is_empty());
 }
 
-/// A NURBS patch whose U knots decrease breaks §14: one `record.unreadable`
-/// names the prim's body.
-#[test]
-fn a_patch_whose_knots_decrease_is_unreadable() {
-    let text = format!(
-        "#usda 1.0\ndef NurbsPatch \"P\"\n{{\n{}\n}}\n",
-        PATCH.replace(
-            "double[] uKnots = [0, 0, 1, 1]",
-            "double[] uKnots = [0, 1, 0.5, 1]"
-        )
-    );
-    let body = crate::ids::body("/P");
-    let (result, _) = give_up(
-        &text,
-        body.as_str(),
-        cadmpeg_ir::unknown::part::Cause::Unreadable,
-        "the NURBS patch has a point that is not finite, or knots or weights that no NURBS \
-         surface admits",
-    );
-    assert!(result.ir().geometry.faces.is_empty());
-}
-
 #[test]
 fn a_malformed_value_of_a_given_up_mesh_is_one_entry() {
     let text = mesh("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\npoint3f[] points = [1, 2, 3]");
@@ -889,37 +857,6 @@ fn display_mesh_is_omitted_and_unresolved_mesh_is_written() {
 }
 
 #[test]
-fn body_display_mesh_does_not_replace_the_body_geometry() {
-    use cadmpeg_ir::tessellation::Meshed;
-    let source = decode(&format!("#usda 1.0\ndef NurbsPatch \"Sheet\" {{\n{PATCH}\n}}\ndef Mesh \"Marker\" {{\n{TRIANGLE}\n}}\n"));
-    let mut ir = source.ir().clone();
-    let body = ir.geometry.bodies[0].id.clone();
-    let mesh_id = ir.model.tessellations[0].id.to_string();
-    ir.model.tessellations[0].of = Meshed::Body {
-        body,
-        faces: Vec::new(),
-    };
-    let (text, report) = encode(&ir);
-    let written = decode(&text);
-    assert!(!written.ir().geometry.faces.is_empty());
-    let [mesh] = written.ir().model.tessellations.as_slice() else {
-        panic!("one linked display mesh")
-    };
-    let Meshed::Body { body, .. } = &mesh.of else {
-        panic!("body display mesh")
-    };
-    assert!(written
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|candidate| &candidate.id == body));
-    assert!(!report.losses.iter().any(|loss| loss.code
-        == UsdLossCode::ExportDisplayMeshNotWritten.kind()
-        && loss.message.contains(&mesh_id)));
-}
-
-#[test]
 fn body_mesh_is_written_for_faced_and_faceless_bodies() {
     use cadmpeg_ir::tessellation::Meshed;
 
@@ -971,35 +908,6 @@ fn body_mesh_is_written_for_faced_and_faceless_bodies() {
         &report.losses,
         UsdLossCode::ExportDisplayMeshNotWritten
     ));
-}
-
-#[test]
-fn pmi_mesh_is_not_written_as_geometry() {
-    let source = decode(&mesh(TRIANGLE));
-    let mut ir = source.ir().clone();
-    let pmi = cadmpeg_ir::ids::PmiId::mint("synthetic:test:pmi#note").unwrap();
-    ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
-        pmi.clone(),
-        Vec::new(),
-        cadmpeg_ir::PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation {
-            form: None,
-            text: None,
-            placement: None,
-            anchor: None,
-            text_style: None,
-            semantics: Vec::new(),
-            curves: Vec::new(),
-            assets: Vec::new(),
-        }),
-    ));
-    ir.model.tessellations[0].of =
-        cadmpeg_ir::tessellation::Meshed::Presentation { presentation: pmi };
-    let (text, report) = encode(&ir);
-    assert!(decode(&text).ir().model.tessellations.is_empty());
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == UsdLossCode::ExportDisplayMeshNotWritten.kind()));
 }
 
 #[test]

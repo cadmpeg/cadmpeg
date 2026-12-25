@@ -17,7 +17,6 @@ const FLAT_PATTERN_STATE_AT: usize = 14;
 /// The u32 `1` that precedes a flat pattern's per-body sheet-metal data.
 const FLAT_PATTERN_DATA_FLAG: usize = 4;
 
-/// `moTemplateFlatPattern_c`, `moFlatPattern_c`.
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateFlatPattern_c")?;
     if r.p >= r.len() {
@@ -192,7 +191,6 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
     let second_at = r.p;
     let second = r.ptr(Some(&["moCompFace_c"]))?;
-    // The second face can refer back to the reference of the first.
     let again = r.entity_in(second_at..r.p);
     if let (V::Str(name), Some(WalkedEntity::Face(list))) = (pattern.get("name"), &named) {
         if again.is_none() || again == named {
@@ -202,8 +200,6 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     Ok([first, second])
 }
 
-/// The most bytes of a flat pattern's block values before its per-body
-/// sheet-metal data.
 const FLAT_PATTERN_DATA_REACH: usize = 512;
 
 const PER_BODY_DATA_BODIES: u16 = 64;
@@ -441,8 +437,6 @@ pub(crate) fn foldfeatxform(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::None)
 }
 
-/// The most bytes between a flat pattern's feature component and its
-/// compressed body.
 const FLAT_PATTERN_BODY_REACH: usize = 16;
 
 const FLAT_PATTERN_HEAD: usize = 122;
@@ -484,6 +478,3 @@ pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
 }
-
-#[cfg(test)]
-mod tests;

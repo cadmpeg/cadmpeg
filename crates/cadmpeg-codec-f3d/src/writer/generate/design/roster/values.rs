@@ -18,7 +18,6 @@ use crate::writer::generate::presentation::deterministic_guid;
 const COMPONENT_TIME: u64 = 1_767_225_600_000_000;
 const SCOPE_DELAY: u64 = 1000;
 const RESULT_DELAY: u64 = 7;
-/// Millimetres per centimetre: Design records store lengths in centimetres.
 const MM_PER_CM: f64 = 10.0;
 
 /// The timestamps of the three record-timestamp tables, `t_c ≤ t_s ≤ t_r`
@@ -38,7 +37,6 @@ impl Timestamps {
     };
 }
 
-/// An axis-aligned box in centimetres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct BodyBox {
     pub(super) min: [f64; 3],
@@ -65,16 +63,12 @@ impl BodyBox {
 
 #[derive(Clone, Copy)]
 pub(super) enum UnitFallback {
-    /// The document declares no length unit.
     Undeclared,
-    /// The document's length unit is outside Fusion's five custom unit
-    /// systems.
     Unmodeled(UnitSymbol),
 }
 
 pub(in crate::writer::generate) struct Values {
     pub(in crate::writer::generate) stamps: Timestamps,
-    /// The seed of every fresh GUID of the archive.
     seed: String,
     pub(super) unit_system: u32,
     /// Why the unit system fell back to `MmMKS` (record 67), where it did.
@@ -145,8 +139,6 @@ fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
     })
 }
 
-/// The box of each body's vertex points, in centimetres; `None` for a body
-/// whose vertices span no extent.
 fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
     let geometry = &target.geometry;
     let children = geometry.child_lists();

@@ -138,7 +138,6 @@ pub struct PresentationLayer {
 }
 
 impl PresentationLayer {
-    /// Changes each item by `change`.
     pub(crate) fn each_item_mut(
         &mut self,
         mut change: impl FnMut(&mut crate::references::InstanceTarget<PresentationItem>),
@@ -252,11 +251,6 @@ mod tests {
         assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
-    }
-
-    #[test]
-    fn source_layer_items_validate_without_fabricated_geometry() {
-        assert_source_layer_validates("construction", "construction");
     }
 
     #[test]

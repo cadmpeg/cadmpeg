@@ -38,11 +38,7 @@ use crate::ids::OccurrenceId;
 use crate::CadIr;
 
 pub(super) enum Attempt<K> {
-    /// A reference names a cache that is itself still to be recomputed: the
-    /// first such parameter that the evaluation reads. The attempt has the
-    /// same outcome until that cache is recomputed.
     Blocked(K),
-    /// The recomputed cache, or `None` where it cannot be recomputed.
     Done(Option<ParameterValue>),
 }
 

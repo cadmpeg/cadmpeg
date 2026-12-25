@@ -334,11 +334,8 @@ fn edge_places(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EdgePlace {
-    /// At the fraction of the length from the start of the edge.
     FromStart,
-    /// At the fraction of the length from the end of the edge.
     FromEnd,
-    /// The ends do not show the place.
     Open,
 }
 
@@ -662,8 +659,6 @@ fn through_all(source: &mut Source<'_>) -> bool {
 
 struct BodyFollower {
     record: u32,
-    /// The operand names a face of the whole-body member of the scope's one
-    /// role-0x4 group, else it names no face.
     names_body: bool,
 }
 

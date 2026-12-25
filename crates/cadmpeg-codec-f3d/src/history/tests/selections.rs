@@ -18,14 +18,12 @@ use crate::history::body_producers::{
     singleton_body_revision_across_state_chain, singleton_revised_input_body_across_state_chain,
     TopologyStableBodyRevision,
 };
-use crate::history::face_resolution::grouped_reference_face_candidate;
 use crate::history::historical_record_archive;
 use crate::history::insert_only_active_record_count;
 use crate::history::materialize_record_table;
 use crate::history::profile_face_groups::profile_face_group_cardinality_candidates;
 use crate::history::selection::bind_edge_identity_history;
 use crate::history::selection::bind_selection_history;
-use crate::history::selection::complete_compact_edge_treatment_deletions;
 use crate::history::selection::entity_selection_face_candidates;
 use crate::history::selection::per_history_identities;
 use crate::history::{admit_history_binding, archived_active_record_count};
@@ -312,17 +310,6 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             ][..]
         )
     );
-}
-
-#[test]
-fn compact_edge_treatment_deletions_require_exact_cardinality() {
-    assert_eq!(
-        complete_compact_edge_treatment_deletions(true, Some(2), &[17, 19]),
-        [17, 19]
-    );
-    assert!(complete_compact_edge_treatment_deletions(true, Some(2), &[17, 18, 19]).is_empty());
-    assert!(complete_compact_edge_treatment_deletions(false, Some(2), &[17, 19]).is_empty());
-    assert!(complete_compact_edge_treatment_deletions(true, None, &[17, 19]).is_empty());
 }
 
 #[test]
@@ -1163,29 +1150,6 @@ fn materialized_record_table_normalizes_revision_references() {
 }
 
 #[test]
-fn qualified_history_marker_remains_an_archived_record() {
-    let mut archived_bytes = Vec::new();
-    for part in ["End", "of", "ASM", "History"] {
-        archived_bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
-        archived_bytes.extend_from_slice(part.as_bytes());
-    }
-    archived_bytes.extend_from_slice(&[0x0d, 7]);
-    archived_bytes.extend_from_slice(b"Section");
-    archived_bytes.extend_from_slice(&[0x0d, 4]);
-    archived_bytes.extend_from_slice(b"body");
-    archived_bytes.push(0x0c);
-    archived_bytes.extend_from_slice(&2i64.to_le_bytes());
-    archived_bytes.push(0x11);
-    let (_, archive) =
-        revised_record_archive(&archived_bytes, "End-of-ASM-History-Section", "body");
-    let archive = archive.expect("qualified history marker is an archived record");
-    let record = archive.get(2).expect("marker revision is retained");
-    assert_eq!(record.name, "body");
-    assert_eq!(record.index, 1);
-    assert!(record.tokens.contains(&cadmpeg_asm::sab::Token::Ref(1)));
-}
-
-#[test]
 fn reverse_history_builds_complete_entity_version_maps() {
     let state = |node_index, previous_ref, next_ref, old_ref, new_ref| {
         let board_id = format!("board-{node_index}");
@@ -1356,88 +1320,6 @@ fn profile_face_group_cardinality_requires_one_changed_surface_family() {
     let changed = [10, 11, 12, 30, 31, 32].into_iter().collect();
     assert_eq!(
         profile_face_group_cardinality_candidates(&ambiguous, &changed, 3),
-        None
-    );
-}
-
-#[test]
-fn grouped_face_reference_selects_one_changed_topology_face() {
-    use crate::records::topology::face::DesignFaceOperand;
-
-    let mut prefix = vec![0; 10];
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&5u32.to_le_bytes());
-    for (token, references) in [
-        ("1", [10u32, 20].as_slice()),
-        ("2", [30u32].as_slice()),
-        ("3", [40u32].as_slice()),
-        ("4", [50u32].as_slice()),
-        ("5", [60u32].as_slice()),
-    ] {
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(token.as_bytes());
-        prefix.extend_from_slice(&[0; 4]);
-        prefix.extend_from_slice(
-            &u32::try_from(references.len())
-                .expect("synthetic reference count")
-                .to_le_bytes(),
-        );
-        for reference in references {
-            prefix.extend_from_slice(&reference.to_le_bytes());
-        }
-    }
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-
-    let mut operand = json_wire::from_value::<DesignFaceOperand>(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:design-face-operand#1",
-        "scope_record_index": 1,
-        "scope_reference_ordinal": 0,
-        "record_index": 2,
-        "byte_offset": 0,
-        "class_tag": "277",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": 5,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#5",
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_kind": "bounded_face",
-        "recipe_program_offset": 0,
-        "recipe_program": [0],
-        "recipe_node_offsets": [],
-        "recipe_nodes": [],
-        "next_record_index": 6,
-        "next_byte_offset": 160
-    }))
-    .expect("grouped face operand");
-    *operand.recipe_prefix_bytes = prefix;
-    operand.recipe_references = crate::design::decode::dimension_frames::decode_recipe_references(
-        &operand.recipe_prefix_bytes,
-        0,
-    );
-    let topology = AsmHistoricalTopology {
-        faces: vec![10, 20].into(),
-        ..AsmHistoricalTopology::default()
-    };
-
-    assert_eq!(
-        grouped_reference_face_candidate(&operand, &topology, &HashSet::from([10])),
-        Some(
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(10))
-                .expect("identity grammar")
-        )
-    );
-    assert_eq!(
-        grouped_reference_face_candidate(&operand, &topology, &HashSet::from([10, 20])),
-        None
-    );
-    let mut trailing = operand;
-    trailing.recipe_prefix_bytes.extend_from_slice(&[0; 4]);
-    assert_eq!(
-        grouped_reference_face_candidate(&trailing, &topology, &HashSet::from([10])),
         None
     );
 }

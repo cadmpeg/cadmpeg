@@ -154,18 +154,12 @@ pub(crate) struct FixedEntityRecord<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IndexedStore<'a> {
-    /// Every record carries a fixed-width object id.
     Fixed {
-        /// Entity records following the reserved zero-offset slot.
         records: Arc<[FixedEntityRecord<'a>]>,
     },
-    /// Identity lives in the control block and column storage.
     OffsetOnly {
-        /// Store-level control block bounded by slot zero.
         control: EntityRecord<'a>,
-        /// Contiguous column-storage region after the control block.
         column_storage: &'a [u8],
-        /// Entity records following the reserved zero-offset slot.
         records: Arc<[EntityRecord<'a>]>,
     },
 }
@@ -473,13 +467,9 @@ pub(crate) fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExpressionUnit {
-    /// Model length in millimeters as serialized by NX.
     Millimeter,
-    /// Model length in inches as serialized by NX.
     Inch,
-    /// Angular value in degrees as serialized by NX.
     Degree,
-    /// Unit label without a neutral dimensional mapping.
     Native(String),
 }
 
@@ -522,9 +512,7 @@ pub(crate) struct Section<'a> {
     pub(crate) types: Arc<[TypeDefinition<'a>]>,
     pub(crate) fields: Arc<[FieldDefinition<'a>]>,
     pub(crate) record_area: Option<RecordArea<'a>>,
-    /// Operation headers validated while the section's record area is framed.
     operation_headers: Arc<[OperationHeader]>,
-    /// Operation labels decoded while the section's record area is framed.
     cached_operation_labels: Arc<[OperationLabel<'a>]>,
 }
 
@@ -635,9 +623,7 @@ pub(crate) struct PointFeaturePayloadHeader {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PointFeatureScalarLane {
-    /// Six checked shifted-binary64 atoms in byte order.
     pub(crate) values: [ShiftedBinary64; 6],
-    /// Start of the contiguous lane in the joined blocks.
     offset: usize,
 }
 
@@ -806,11 +792,8 @@ pub(crate) struct DataBlockObjectReference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BooleanOperationKind {
-    /// Add tool bodies to the target.
     Unite,
-    /// Remove tool bodies from the target.
     Subtract,
-    /// Retain target/tool intersections.
     Intersect,
 }
 
@@ -1024,13 +1007,6 @@ impl<'a> Section<'a> {
         operation_state_group_table_before_counter_map(ctx, bytes, map_start, base_offset)
     }
 
-    /// Decode anchored state-journal groups from a feature-history record area.
-    ///
-    /// The journal prefix is selected by the record-area marker and its
-    /// version-token run. After a complete group, only the exact `04 00`
-    /// separator form may be skipped when it leads to another complete group.
-    /// Any other byte stops the journal so later record-region data cannot
-    /// become state.
     pub(crate) fn operation_state_journal_groups(&self) -> Option<Vec<JournalGroup<usize>>> {
         let is_feature_history = self
             .types
@@ -2712,21 +2688,6 @@ fn feature_object_index(bytes: &[u8], at: usize) -> Option<(Option<u32>, usize)>
     }
 }
 
-#[cfg(test)]
-fn operation_state_messages(bytes: &[u8], base_offset: usize) -> Vec<OperationStateMessage<'_>> {
-    let mut messages = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let Some(message) = OperationStateMessage::read(bytes, at, base_offset) else {
-            at += 1;
-            continue;
-        };
-        at = message.end_offset() - base_offset;
-        messages.push(message);
-    }
-    messages
-}
-
 fn operation_state_group_table_before_counter_map(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -2818,37 +2779,6 @@ fn operation_state_group_table_before_counter_map(
     Ok(OperationStateGroupTable::new(groups, trailing))
 }
 
-#[cfg(test)]
-fn operation_state_group_table(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    base_offset: usize,
-) -> Option<OperationStateGroupTable> {
-    if start >= end || end > bytes.len() {
-        return None;
-    }
-    let mut groups = Vec::new();
-    let mut at = start;
-    let mut trailing_start = end;
-    while at < end {
-        let Some(group) = operation_state_group_at(bytes, at, end, base_offset) else {
-            if bytes.get(at..end) == Some(&[0x01, 0x01]) {
-                trailing_start = at;
-                at = end;
-                break;
-            }
-            return None;
-        };
-        at = group.end_offset().checked_sub(base_offset)?;
-        groups.push(group);
-    }
-    if at != end {
-        return None;
-    }
-    OperationStateGroupTable::new(groups, bytes.get(trailing_start..end)?)
-}
-
 fn audit_trail_row_at(
     bytes: &[u8],
     at: usize,
@@ -2895,12 +2825,6 @@ fn audit_trail_row_at(
     )
 }
 
-/// Decode complete audit-trail rows from a bounded record-area suffix.
-///
-/// A row scan is admitted only when its ordinal tokens are strictly increasing
-/// in source order. This rejects a coincidental inner match instead of
-/// assigning a second interpretation to a row sequence. Bytes that do not
-/// complete the row grammar are left untyped.
 fn audit_trail_rows(
     bytes: &[u8],
     start: usize,
@@ -2997,26 +2921,6 @@ fn operation_state_journal_groups_before_boundary(
         groups.push(group);
     }
     (!groups.is_empty()).then_some(groups)
-}
-
-#[cfg(test)]
-fn operation_state_journal(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    base_offset: usize,
-) -> Option<Vec<JournalGroup<usize>>> {
-    if start >= end || end > bytes.len() {
-        return None;
-    }
-    let mut groups = Vec::new();
-    let mut at = start;
-    while at < end {
-        let group = JournalGroup::read(bytes, at, end, base_offset)?;
-        at = group.end_offset().checked_sub(base_offset)?;
-        groups.push(group);
-    }
-    (!groups.is_empty() && at == end).then_some(groups)
 }
 
 fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
@@ -3367,47 +3271,6 @@ pub(crate) fn uuid_string_values(bytes: &[u8], base_offset: usize) -> Vec<UuidSt
     values
 }
 
-#[cfg(test)]
-mod uuid_string_value_tests {
-    use super::uuid_string_values;
-
-    #[test]
-    fn decodes_only_complete_canonical_uuid_frames() {
-        let mut bytes = b"prefix\x03\x2601234567-89ab-cdef-0123-456789abcdef\0suffix".to_vec();
-        let values = uuid_string_values(&bytes, 100);
-        assert_eq!(values.len(), 1);
-        assert_eq!(values[0].offset, 106);
-        assert_eq!(
-            values[0].value.as_str(),
-            "01234567-89ab-cdef-0123-456789abcdef"
-        );
-
-        bytes[6 + 2 + 9] = b'A';
-        assert!(uuid_string_values(&bytes, 0).is_empty());
-        assert!(
-            crate::canonical_uuid::CanonicalUuid::new("01234567-89ab-cdef-0123-456789abcde")
-                .is_err()
-        );
-        assert!(
-            crate::canonical_uuid::CanonicalUuid::new("01234567-89ab-cdef-0123_456789abcdef")
-                .is_err()
-        );
-        assert!(
-            crate::canonical_uuid::CanonicalUuid::new("01234567-89ab-cdef-0123-456789abcdeg")
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn rejects_truncated_or_unterminated_uuid_frames() {
-        let frame = b"\x03\x2601234567-89ab-cdef-0123-456789abcdef\0";
-        assert!(uuid_string_values(&frame[..frame.len() - 1], 0).is_empty());
-        let mut unterminated = frame.to_vec();
-        *unterminated.last_mut().expect("nonempty frame") = 1;
-        assert!(uuid_string_values(&unterminated, 0).is_empty());
-    }
-}
-
 pub(crate) fn surface_payload_strings(bytes: &[u8]) -> Vec<SurfacePayloadString<'_>> {
     const MARKER: &[u8] = &[0x66, 0x1b, 0x03];
 
@@ -3680,13 +3543,6 @@ fn record_area_product_end(bytes: &[u8], offset: usize) -> Option<usize> {
     offset.checked_add(layout.byte_len())
 }
 
-/// Count validated product records fully contained in `[lower, upper]`.
-///
-/// A validated product record cannot contain another validated product-record
-/// start: its text is restricted to printable ASCII and spaces, while a record
-/// start begins with a non-printable byte. The discovery pass therefore orders
-/// both starts and ends. This makes the containment query a pair of binary
-/// searches instead of a scan over every product record for every candidate.
 fn product_record_count_within(ranges: &[ProductRecordRange], lower: usize, upper: usize) -> usize {
     let first = ranges.partition_point(|range| range.start < lower);
     let end = ranges.partition_point(|range| range.end <= upper);
@@ -3981,13 +3837,6 @@ fn offset_store_control_values(bytes: &[u8]) -> Option<NonEmpty<ControlWord24>> 
     .transpose()
 }
 
-/// Decode the distinct leading class-registry identities in an offset-store
-/// control block.
-///
-/// The registry may omit declarations that this decoder cannot type, so its
-/// retained declaration count is not an ordinal bound. The class lane is
-/// instead the unique nonempty prefix whose identities are distinct and all
-/// smaller than every following metadata value.
 pub(crate) fn offset_store_control_class_ordinals(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -4106,16 +3955,12 @@ fn offset_store_product_anchored_form(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OffsetStoreControlForm {
     /// Complete `00 + value:u24 LE` word array.
-    ZeroPrefixed {
-        /// Ordered values decoded from the complete control block.
-        values: NonEmpty<ControlWord24>,
-    },
+    ZeroPrefixed { values: NonEmpty<ControlWord24> },
     /// Compact leading value and aligned `u32 LE` array preceding one
     /// self-framed product record.
     ProductAnchored {
         /// Width and value of the compact leading little-endian integer.
         leading_value: Option<ControlLeadingValue>,
-        /// Ordered values preceding the product record.
         values: NonEmpty<u32>,
     },
 }

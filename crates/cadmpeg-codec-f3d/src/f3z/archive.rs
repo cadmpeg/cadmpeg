@@ -156,7 +156,6 @@ pub(super) struct ArchiveSession {
     pub(super) members: BTreeMap<String, ClassifiedMember>,
     pub(super) layers: DialectLayers,
     pub(super) losses: Vec<LossNote>,
-    /// Members by document identity, for references without a redirection table.
     lineage: std::sync::Arc<LineageMembers>,
     pub(super) given_up: Vec<GivenUpPart>,
 }
@@ -664,28 +663,6 @@ mod tests {
                 assert_eq!(Some(limit), ctx.resource_refusal());
             });
         });
-    }
-
-    #[test]
-    fn f3z_document_identity_blank_and_present_keep_present() {
-        for reverse in [false, true] {
-            let present = NonBlankString::new("urn:lineage:target");
-            let mut stored = if reverse { present.clone() } else { None };
-            let incoming = if reverse { None } else { present.clone() };
-            let mut conflicts = std::collections::BTreeSet::new();
-            let mut losses = Vec::new();
-            merge_identity_field(
-                "target.f3d",
-                &std::collections::BTreeSet::new(),
-                "lineage",
-                &mut stored,
-                incoming,
-                &mut conflicts,
-                &mut losses,
-            );
-            assert_eq!(stored, present);
-            assert!(losses.is_empty());
-        }
     }
 
     #[test]

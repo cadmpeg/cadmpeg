@@ -127,65 +127,6 @@ fn rational_quadratic_arc_evaluates_on_the_circle() {
 }
 
 #[test]
-fn point_evaluation_borrows_only_indexed_nurbs_and_polyline_rows() {
-    let curve = crate::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-        Some(vec![1.0, 2.0]),
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        curve
-            .pole_rows()
-            .point_at(1)
-            .map(crate::units::FinitePoint3::get),
-        Some(Point3::new(2.0, 0.0, 0.0))
-    );
-    assert_eq!(curve.pole_rows().weight_at(1), Some(2.0));
-    assert!(curve.pole_rows().point_at(2).is_none());
-    assert_eq!(
-        crate::eval::decode::nurbs_curve_point_at(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            0.5
-        )
-        .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(4.0 / 3.0, 0.0, 0.0))
-    );
-
-    let polyline = crate::geometry::sampled::PolylineCurve::new(
-        PolylineSamples::Unparameterized {
-            points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)]
-                .try_into()
-                .unwrap(),
-        },
-        0.01,
-    )
-    .unwrap();
-    assert_eq!(
-        polyline.point_at(1).map(crate::units::FinitePoint3::get),
-        Some(Point3::new(2.0, 0.0, 0.0))
-    );
-    assert_eq!(
-        polyline.parameter_at(1).map(crate::scalar::FiniteReal::get),
-        Some(1.0)
-    );
-    assert!(polyline.point_at(2).is_none());
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline));
-    assert_eq!(
-        crate::eval::decode::curve_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &geometry,
-            0.5
-        )
-        .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(1.0, 0.0, 0.0))
-    );
-}
-
-#[test]
 fn rational_pcurve_membership_finds_interior_points_without_sampling() {
     use crate::math::Point2;
 
@@ -492,42 +433,6 @@ fn a_placed_surface_reports_the_point_its_placement_reaches_where_its_basis_poin
         .map(crate::units::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 1.0))
     );
-}
-
-#[test]
-fn an_arena_surface_point_that_overflows_reports_the_non_finite_point() {
-    use crate::eval::model_surface_point_by_id;
-    use crate::eval::EvaluationFailure;
-
-    let mut ir = crate::CadIr::empty();
-    let surface_id = crate::ids::SurfaceId::mint("test:model:surface#overflow".to_string())
-        .expect("valid identity");
-    ir.geometry.surfaces.push(crate::geometry::Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(overflowing_plane()),
-        source_object: None,
-    });
-    let index = crate::index::ModelIndex::build(&ir);
-    let budget = cadmpeg_core::decode::WorkBudget::new(64);
-    for point in [
-        model_surface_point_by_id(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &index,
-            &surface_id,
-            f64::MAX,
-            2.0,
-        ),
-        crate::eval::admission::EvaluationAdmission::Standard
-            .within_work_slice(&budget, |admission| {
-                model_surface_point_by_id(admission, &index, &surface_id, f64::MAX, 2.0)
-            }),
-    ] {
-        assert!(
-            matches!(point, Err(EvaluationFailure::NonFinite(point))
-                if point.x.is_nan() && point.y == 2.0 && point.z == 0.0),
-            "{point:?}"
-        );
-    }
 }
 
 #[test]

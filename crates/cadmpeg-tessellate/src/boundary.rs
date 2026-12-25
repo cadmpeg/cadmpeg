@@ -898,9 +898,6 @@ fn pcurve_trace(
     Ok(None)
 }
 
-/// The parameters of `pcurve` at the samples `points` of an edge with the
-/// parameters `params`, spread over `range`, or `None` where one of them does
-/// not lie at its sample.
 fn pcurve_image(
     sampler: &Sampler<'_, '_>,
     carrier: &Carrier<'_, '_>,

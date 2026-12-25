@@ -39,16 +39,12 @@ fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     }))
 }
 
-/// The instance count of a run. A count that a parameter drives binds that
-/// parameter.
 fn count_dimension(count: u32, parameter: Option<&ParameterId>) -> Dimension<u32> {
     parameter.map_or(Dimension::Literal(count), |parameter| {
         Dimension::Parameter(parameter.clone())
     })
 }
 
-/// One run of a linear pattern. A whole-length run states the distance from its
-/// first instance to its last, so its instances split that distance evenly.
 fn run(
     spacing: cadmpeg_ir::scalar::PositiveLength,
     count: u32,

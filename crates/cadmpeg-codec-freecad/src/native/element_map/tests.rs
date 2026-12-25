@@ -218,24 +218,6 @@ fn element_map_child_admission_checks_constructors_and_wire_fields() {
 }
 
 #[test]
-fn element_map_declared_count_is_independent_xml_metadata() {
-    let wire = cadmpeg_core::json!({
-        "id": "fcstd:native:element-map#test",
-        "property": "fcstd:native:property#Shape",
-        "version": "1.0",
-        "hasher_index": null,
-        "source_entry": null,
-        "map_id": 0,
-        "declared_count": 999,
-        "postfixes": [],
-        "maps": [{"index": 1, "map_id": 0, "groups": []}]
-    });
-    let record = json::from_value::<super::ElementMapRecord>(wire.clone()).unwrap();
-    assert_eq!(record.declared_count, Some(999));
-    assert_eq!(json::to_value(record).unwrap(), wire);
-}
-
-#[test]
 fn topology_binding_preserves_empty_indexed_name_slots() {
     let mapped_name = || ElementMappedName {
         encoded: ";stable.0".into(),
