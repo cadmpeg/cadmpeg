@@ -615,7 +615,7 @@ fn a_settled_definition_has_only_the_form_that_its_rule_states() {
     assert!(!is_assumed("GSMExtremum", maximum(), 1, 0.0));
     assert!(is_assumed(
         "GSMExtremum",
-        extremum(Property::MinusOne),
+        extremum(Property::Integer(0)),
         1,
         0.0
     ));
