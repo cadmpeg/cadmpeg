@@ -690,12 +690,7 @@ mod tests {
             id: "catia:test:bridge-reference#0",
             value: carrier_surface,
         };
-        let arena_name = "bridge_references";
-        let json_len = json::to_vec(&record).expect("reference JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, &record);
-        });
+        crate::test_support::assert_retained_limit_is_json_length("bridge_references", &record);
     }
 
     #[test]
@@ -726,12 +721,7 @@ mod tests {
             id: "catia:test:owner-chart#0",
             value: &chart,
         };
-        let arena_name = "owner_charts";
-        let json_len = json::to_vec(&record).expect("chart JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, &record);
-        });
+        crate::test_support::assert_retained_limit_is_json_length("owner_charts", &record);
     }
 
     #[test]
