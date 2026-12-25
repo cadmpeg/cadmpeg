@@ -679,9 +679,9 @@ fn failed_trim_pcurve_does_not_discard_brep_topology() {
 
 #[test]
 fn disconnected_incidence_produces_deterministic_shell_groups() {
-    let grouping = component_shells(&[1, 0, 1, 0], true);
+    let grouping = component_shells(&[0, 1, 0, 1], true);
     assert!(grouping.fallback);
-    assert_eq!(grouping.face_groups, vec![1, 0, 1, 0]);
+    assert_eq!(grouping.face_groups, vec![0, 1, 0, 1]);
     assert_eq!(
         grouping
             .shells
@@ -696,7 +696,7 @@ fn disconnected_incidence_produces_deterministic_shell_groups() {
             .iter()
             .map(|shell| shell.faces.clone())
             .collect::<Vec<_>>(),
-        vec![vec![1, 3], vec![0, 2]]
+        vec![vec![0, 2], vec![1, 3]]
     );
 }
 

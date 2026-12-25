@@ -428,8 +428,12 @@ fn active_features(
     use crate::decode::uniqueness::exactly_one;
     use cadmpeg_ir::design::names::NameKind;
 
+    let held: BTreeSet<_> = (ir.geometry.bodies.iter())
+        .map(|body| &body.id)
+        .filter(|body| bodies.contains(body))
+        .collect();
     ir.geometry
-        .faces_of_bodies(|body| bodies.contains(body))
+        .faces_of_bodies(|body| held.contains(body))
         .filter_map(|face| {
             let surface =
                 crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;

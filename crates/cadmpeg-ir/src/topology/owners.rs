@@ -9,8 +9,9 @@ use crate::ids::{BodyId, FaceId, RegionId, ShellId};
 use crate::index::FastBuildHasher;
 
 /// The body that holds each shell: the parent of its region. Where two regions
-/// or two shells have one identity, the first counts. The body can lack a
-/// record of its own.
+/// or two shells have one identity, the last counts, as in
+/// [`TopologyRecords`](crate::index::records::TopologyRecords). The body can
+/// lack a record of its own.
 #[derive(Debug, Clone)]
 pub struct BodyOwners<'a> {
     shells: HashMap<&'a ShellId, Option<&'a BodyId>, FastBuildHasher>,
@@ -20,19 +21,16 @@ impl<'a> BodyOwners<'a> {
     /// Indexes `shells` by the bodies of `regions`.
     #[must_use]
     pub fn new(regions: &'a [Region], shells: &'a [Shell]) -> Self {
-        let mut bodies: HashMap<&RegionId, &'a BodyId, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(regions.len(), FastBuildHasher::default());
-        for region in regions {
-            bodies.entry(&region.id).or_insert(&region.body);
+        let bodies: HashMap<&RegionId, &'a BodyId, FastBuildHasher> = regions
+            .iter()
+            .map(|region| (&region.id, &region.body))
+            .collect();
+        Self {
+            shells: shells
+                .iter()
+                .map(|shell| (&shell.id, bodies.get(&shell.region).copied()))
+                .collect(),
         }
-        let mut owners =
-            HashMap::with_capacity_and_hasher(shells.len(), FastBuildHasher::default());
-        for shell in shells {
-            owners
-                .entry(&shell.id)
-                .or_insert_with(|| bodies.get(&shell.region).copied());
-        }
-        Self { shells: owners }
     }
 
     /// The body that holds `shell`.
@@ -54,13 +52,10 @@ impl<'a> BodyOwners<'a> {
         &self,
         faces: &'f [Face],
     ) -> HashMap<&'f FaceId, &'a BodyId, FastBuildHasher> {
-        let mut owners = HashMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
-        for face in faces {
-            if let Some(body) = self.of_face(face) {
-                owners.entry(&face.id).or_insert(body);
-            }
-        }
-        owners
+        faces
+            .iter()
+            .filter_map(|face| Some((&face.id, self.of_face(face)?)))
+            .collect()
     }
 
     /// The shells that a body for which `selects` holds.
@@ -127,17 +122,17 @@ mod tests {
     }
 
     #[test]
-    fn the_first_record_of_an_identity_names_the_body() {
+    fn the_last_record_of_an_identity_names_the_body() {
         let mut both = two_cubes();
         both.regions[1].id = both.regions[0].id.clone();
         both.shells[1].region = both.regions[0].id.clone();
-        let first = &both.bodies[0].id;
+        let last = &both.bodies[1].id;
         for face in &both.faces {
-            assert_eq!(both.body_owners().of_face(face), Some(first));
+            assert_eq!(both.body_owners().of_face(face), Some(last));
         }
         let mut both = two_cubes();
         both.shells[1].id = both.shells[0].id.clone();
-        both.shells[0].region = id("region", "missing");
+        both.shells[1].region = id("region", "missing");
         assert_eq!(both.body_owners().of_shell(&both.shells[1].id), None);
     }
 }
