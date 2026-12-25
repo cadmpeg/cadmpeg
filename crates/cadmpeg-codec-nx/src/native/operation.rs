@@ -15,9 +15,12 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 
 use super::features::FeatureBooleanKind;
+use crate::om::feature_constructions::{
+    FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Operation {
@@ -43,9 +46,7 @@ pub(crate) enum Definition {
     UnreadSphere {
         mode: Option<PrimitiveMode>,
     },
-    Cylinder {
-        mode: Option<PrimitiveMode>,
-    },
+    Cylinder(Cylinder),
     Cone {
         mode: Option<PrimitiveMode>,
     },
@@ -89,7 +90,7 @@ pub(crate) enum Definition {
     Snapshot,
     Sketch(SketchRecord),
     HistoryNode,
-    EdgeBlend,
+    EdgeBlend(EdgeBlend),
     FaceBlend,
     Datum(DatumKind),
     BridgeCurve,
@@ -104,25 +105,25 @@ pub(crate) enum Definition {
         font: Option<NonBlankString>,
     },
     Loft,
-    Revolve,
-    Sweep,
+    Revolve(Revolve),
+    Sweep(Sweep),
     RuledSurface,
     BoundedPlane,
     CurveMesh,
     FreeformSurface,
-    Draft,
+    Draft(DraftRecord),
     FillHole,
     MoveFace,
     MoveObject,
     DeleteFace,
     MirrorFace,
-    MirrorFeature,
+    MirrorFeature(MirrorFeatureRecord),
     Subdivision,
     TopologyOptimization,
     Rib,
-    Shell,
+    Shell(ShellRecord),
     ExtendSheet,
-    Chamfer,
+    Chamfer(ChamferRecord),
     Pattern,
     Hole(Hole),
     Native {
@@ -183,8 +184,69 @@ impl PrimitiveMode {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Extrude {
     pub(crate) profile: Option<String>,
+    pub(crate) sketch: Option<SketchId>,
+    pub(crate) direction: Option<UnitVector3>,
+    pub(crate) limits: Option<ResolvedExtrudeLimits>,
+    pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
     pub(crate) form: Option<ExtrudeForm>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Revolve {
+    pub(crate) sketch: Option<SketchId>,
+    pub(crate) axis: Option<AxisValue>,
+    pub(crate) start_angle_expression: Option<String>,
+    pub(crate) end_angle_expression: Option<String>,
+    pub(crate) boolean: Option<FeatureBooleanMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Sweep {
+    pub(crate) tube: Option<TubeSection>,
+    pub(crate) boolean: Option<FeatureBooleanMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TubeSection {
+    pub(crate) outer_diameter_expression: String,
+    pub(crate) inner_diameter_expression: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct EdgeBlend {
+    pub(crate) radius_expression: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ChamferRecord {
+    pub(crate) size: Option<ResolvedChamfer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ShellRecord {
+    pub(crate) thickness_expression: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct DraftRecord {
+    pub(crate) angle_expression: Option<String>,
+    pub(crate) pull: Option<UnitVector3>,
+    pub(crate) neutral: Option<PlaneValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct MirrorFeatureRecord {
+    pub(crate) plane: Option<PlaneValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Cylinder {
+    pub(crate) mode: Option<PrimitiveMode>,
+    pub(crate) origin: Option<FinitePoint3>,
+    pub(crate) axis: Option<UnitVector3>,
+    pub(crate) diameter_expression: Option<String>,
+    pub(crate) height_expression: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

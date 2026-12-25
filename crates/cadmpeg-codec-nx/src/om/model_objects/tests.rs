@@ -467,11 +467,23 @@ fn sketch_projection_decodes_plane_curves_handles_flipped_arc_and_refuses_off_pl
 #[test]
 fn datum_and_point_feature_reference_extractors_validate_framing() {
     let mut extract = vec![0x11];
-    extract.extend_from_slice(&EXTRACT_DATUM_PREFIX);
+    extract.extend_from_slice(&EXTRACT_DATUM_HEAD);
+    extract.extend_from_slice(&[0x01, 0xff, 0x2e]);
+    extract.extend_from_slice(&[0x00; 8]);
+    extract.extend_from_slice(&[0x03, 0x02, 0x00, 0x00]);
     extract.extend_from_slice(&[0xf0, 0x2a]);
     extract.extend_from_slice(&EXTRACT_DATUM_SUFFIX);
     assert_eq!(extract_datum_reference_index(&extract), Some(0x2a));
     assert_eq!(extract_datum_reference_index(&extract[..30]), None);
+
+    let mut extract_short = vec![0x11];
+    extract_short.extend_from_slice(&EXTRACT_DATUM_HEAD);
+    extract_short.extend_from_slice(&[0x00, 0xff, 0x3b]);
+    extract_short.extend_from_slice(&[0x00; 8]);
+    extract_short.extend_from_slice(&[0x00, 0x00]);
+    extract_short.extend_from_slice(&[0xf1, 0x01, 0x12]);
+    extract_short.extend_from_slice(&EXTRACT_DATUM_SUFFIX);
+    assert_eq!(extract_datum_reference_index(&extract_short), Some(0x0112));
 
     let mut point = vec![0x72];
     point.extend_from_slice(&POINT_FEATURE_PREFIX);
@@ -491,5 +503,132 @@ fn datum_and_point_feature_reference_extractors_validate_framing() {
         common_frame_datum_reference_index(&common_short),
         Some(0x19)
     );
+    let common_alt = [
+        0x01, 0xa1, 0xff, 0xfd, 0x00, 0x00, 0xf0, 0x3a, 0x04, 0xa1, 0xff, 0xfd, 0x01, 0x00, 0x00,
+    ];
+    assert_eq!(common_frame_datum_reference_index(&common_alt), Some(0x3a));
     assert_eq!(common_frame_datum_reference_index(&[0x00; 12]), None);
+}
+
+#[test]
+fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid() {
+    let tolerances = Tolerances::default();
+
+    // UGS::DIRR and UGS::AXIS
+    let mut dir_obj = vec![0x00];
+    dir_obj.extend_from_slice(&DIRECTION_VECTOR_MARKER);
+    dir_obj.extend_from_slice(&[0x40, 0x00, 0x00, 0x01, 0x01, 0x00, 0x03]);
+    for s in [0.0, 0.0, 1.0] {
+        dir_obj.extend_from_slice(&encode_om_f64(s));
+    }
+    let dir = parse_direction_vector(&dir_obj).expect("unit direction");
+    assert!((Vector3::from(dir).z - 1.0).abs() < 1e-12);
+
+    let mut non_unit_dir = vec![0x00];
+    non_unit_dir.extend_from_slice(&DIRECTION_VECTOR_MARKER);
+    non_unit_dir.extend_from_slice(&[0x40, 0x00, 0x00, 0x01, 0x01, 0x00, 0x03]);
+    for s in [2.0, 0.0, 0.0] {
+        non_unit_dir.extend_from_slice(&encode_om_f64(s));
+    }
+    assert!(parse_direction_vector(&non_unit_dir).is_none());
+
+    let mut axis_obj = vec![0x00];
+    axis_obj.extend_from_slice(&AXIS_OBJECT_MARKER);
+    axis_obj.extend_from_slice(&[0x40, 0x00, 0x00, 0x01, 0x01, 0x00, 0x01]);
+    for s in [1.0, 2.0, 3.0, 0.0, 1.0, 0.0] {
+        axis_obj.extend_from_slice(&encode_om_f64(s));
+    }
+    let axis = parse_axis_object(&axis_obj).expect("axis object");
+    assert_eq!(axis.origin.get(), Point3::new(1.0, 2.0, 3.0));
+    assert!((Vector3::from(axis.direction).y - 1.0).abs() < 1e-12);
+
+    // UGS::CSYS (idx 1 -> mat idx 0 via 0x3f)
+    let mat = encode_matrix(&[0x02], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let mut csys = vec![0x06, 0x00];
+    csys.extend_from_slice(&SKETCH_MATRIX_MARKER);
+    csys.push(0x3f);
+    csys.extend_from_slice(&DATUM_CSYS_ORIGIN_MARKER);
+    for s in [10.0, -20.0, 30.0] {
+        csys.extend_from_slice(&encode_om_f64(s));
+    }
+
+    // Polynomial quadratic B-spline on z=0: 3 poles, order 3, 6 knots [0,0,0,1,1,1].
+    let mut spline = vec![0x00];
+    spline.extend_from_slice(&SPLINE_HEADER_MARKER);
+    spline.extend_from_slice(&[0x04, 4, 4, 5]); // num_poles+1=4, order+1=4, form=5
+    spline.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    spline.push(7); // knot_count+1 = 7
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        spline.extend_from_slice(&encode_om_f64(k));
+    }
+    spline.extend_from_slice(&SPLINE_POLES_MARKER);
+    spline.push(13); // 3*4 + 1 = 13
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        spline.extend_from_slice(&encode_om_f64(p));
+    }
+
+    // Rational spline (weight 2.0) must be refused.
+    let mut bad_spline = vec![0x00];
+    bad_spline.extend_from_slice(&SPLINE_HEADER_MARKER);
+    bad_spline.extend_from_slice(&[0x04, 4, 4, 5]);
+    bad_spline.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    bad_spline.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        bad_spline.extend_from_slice(&encode_om_f64(k));
+    }
+    bad_spline.extend_from_slice(&SPLINE_POLES_MARKER);
+    bad_spline.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 2.0, 10.0, 0.0, 0.0, 1.0] {
+        bad_spline.extend_from_slice(&encode_om_f64(p));
+    }
+
+    // Section chain (idx 4): 2 rows (Format 1 referencing idx 2 & 3, Format 2 referencing idx 2).
+    let mut chain = vec![0x00];
+    chain.extend_from_slice(&SECTION_HEADER_MARKER);
+    chain.extend_from_slice(&[0x01, 0x03]); // 2 rows
+                                            // Row 0 (Format 1): rule=0, vtx=0, src1=idx2 (0x80 0x02), src2=idx3 (0x80 0x03), out=0, tail=03 00 00 01 00
+    chain.extend_from_slice(&[
+        0x80, 0x00, 0x80, 0x00, 0x80, 0x02, 0x80, 0x03, 0x80, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00,
+    ]);
+    // Row 1 (Format 2): rule=0, src=idx2 (0x80 0x02), ff, ff, out=0, tail=03 00
+    chain.extend_from_slice(&[0x80, 0x00, 0x80, 0x02, 0xff, 0xff, 0x80, 0x00, 0x03, 0x00]);
+
+    // Section object (idx 5): references chain idx 4 (`0x80 0x04`).
+    let mut section_obj = vec![0x5d];
+    section_obj.extend_from_slice(&SECTION_HEADER_MARKER);
+    section_obj.extend_from_slice(&[0x01, 0x01, 0x03, 0x02]); // 4 om scalars
+    section_obj.extend_from_slice(&[0x01, 0x01, 0x02, 0x80, 0x04]);
+
+    // Smart collector (idx 6): direct owner ref to idx 1 (`0x80 0x01`).
+    let mut collector = vec![0x00];
+    collector.extend_from_slice(&COLLECTOR_SKETCH_OWNER_MARKER);
+    collector.extend_from_slice(&[0x80, 0x01]);
+
+    let bytes = build_model_section(
+        &[
+            (10, mat),
+            (20, csys),
+            (30, spline),
+            (40, bad_spline),
+            (50, chain),
+            (60, section_obj),
+            (70, collector),
+        ],
+        false,
+    );
+    let spans = scan_om_sections(&bytes, 0);
+    let table = ModelObjectTable::parse(spans[0]).expect("model table");
+
+    let frame = parse_datum_csys_object(&table, 1, &tolerances).expect("csys frame");
+    assert_eq!(frame.origin.get(), Point3::new(10.0, -20.0, 30.0));
+    assert!((Vector3::from(frame.z_axis).z - 1.0).abs() < 1e-12);
+
+    let (spline_bytes, _) = table.object(2).unwrap();
+    let parsed_spline = parse_model_spline(spline_bytes).expect("polynomial spline");
+    assert_eq!(parsed_spline.degree, 2);
+    assert_eq!(parsed_spline.poles.len(), 3);
+    assert!(parse_model_spline(table.object(3).unwrap().0).is_none());
+
+    assert_eq!(parse_section_sketch_refs(&table, 5), vec![30, 40, 30]);
+    assert_eq!(parse_section_sketch_refs(&table, 6), vec![20]);
 }
