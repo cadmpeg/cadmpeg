@@ -449,12 +449,18 @@ impl Sink for Stepper<'_, '_> {
             return None;
         }
         let head_want = self.targets.first().and_then(Option::as_ref);
+        // A want that two physical states of the wave store has no one walk
+        // position: a worker steps from the physical state just before each,
+        // while the steps may take either. No worker step crosses it.
         let mut walk_pos = FastMap::with_capacity_and_hasher(
             walk_wants.len(),
             std::hash::BuildHasherDefault::default(),
         );
+        let mut repeated = FastSet::default();
         for (pos, &want) in walk_wants.iter().enumerate() {
-            walk_pos.insert(want, pos);
+            if walk_pos.insert(want, pos).is_some() {
+                repeated.insert(want);
+            }
         }
         let taken = |want: &Want| {
             Some(want) == head_want
@@ -482,6 +488,8 @@ impl Sink for Stepper<'_, '_> {
                 if prev_matches
                     && Some(prev) != head_want
                     && Some(curr) != head_want
+                    && !repeated.contains(prev)
+                    && !repeated.contains(curr)
                     && self.uses.get(prev).copied().unwrap_or(0) >= 1
                 {
                     compactable.insert((prev, curr));

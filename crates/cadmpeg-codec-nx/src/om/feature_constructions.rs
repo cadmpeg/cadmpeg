@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_ir::design::construction::{AxisValue, PlaneValue};
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
@@ -20,14 +20,29 @@ use super::reference_index::PayloadIndexToken;
 use super::scalar::ShiftedBinary64;
 use super::TypeDefinition;
 
+pub(crate) mod holes_patterns;
+pub(crate) use holes_patterns::{
+    parse_hole_construction, parse_pattern_construction, ResolvedHole, ResolvedHoleShape,
+    ResolvedPattern,
+};
+
 const STD_FEATURE_HEADER: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
 const EXTRUDE_LIMITS_MARKER: [u8; 3] = [0x00, 0x03, 0x00];
-const EXTRUDE_LIMIT_END_TAIL: [u8; 3] = [0x00, 0x00, 0x02];
+const EXTRUDE_DIR_ANCHOR: [u8; 3] = [0xa0, 0x3c, 0x01];
 const BOOLEAN_COMPONENT_MARKER: [u8; 5] = [0xe0, 0x7f, 0xff, 0xff, 0xff];
 const BOOLEAN_MODE_SUFFIX: [u8; 8] = [0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x00];
+const BOOLEAN_MODE_SUFFIX_ALT: [u8; 8] = [0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00];
 const BLEND_RADIUS_SUFFIX: [u8; 8] = [0xff, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00];
+const LEGACY_BLEND_TAIL_PREFIX: [u8; 6] = [0x00, 0xff, 0xff, 0x00, 0x01, 0x02];
+const LEGACY_BLEND_TAIL_SUFFIX: [u8; 13] = [
+    0xff, 0xff, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0xff, 0x01, 0x03, 0x01, 0x02,
+];
 const REVOLVE_ANGLES_PREFIX: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+const REVOLVE_ANGLES_PREFIX_NEG: [u8; 4] = [0x81, 0x00, 0x00, 0x00];
 const REVOLVE_AXIS_GAP: [u8; 3] = [0xff, 0xff, 0xff];
+const SPHERE_HEADER_PREFIX: [u8; 11] = [
+    0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00,
+];
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-4;
 
 /// Feature-level Boolean mode decoded from `UGS::ModlUtils::BooleanComponent`.
@@ -152,6 +167,27 @@ pub(crate) struct ResolvedCylinder {
     pub(crate) height_expression: String,
 }
 
+/// Cross-section OM operands resolved for a `SPHERE` operation.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedSphere {
+    pub(crate) center: FinitePoint3,
+    pub(crate) diameter_expression: String,
+}
+
+/// Cross-section OM operands resolved for a `BLOCK` operation.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedBlock {
+    pub(crate) frame: FrameValue,
+    pub(crate) size_expressions: [String; 3],
+}
+
+/// Cross-section OM offset expressions resolved for a `THICKEN_SHEET` operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedThicken {
+    pub(crate) first_offset_expression: String,
+    pub(crate) second_offset_expression: String,
+}
+
 fn class_name<'a>(types: &[TypeDefinition<'a>], ordinal: u8) -> Option<&'a str> {
     let idx = usize::from(ordinal).checked_sub(1)?;
     types.get(idx).map(|def| def.name)
@@ -234,7 +270,7 @@ fn iter_payload_refs(payload: &[u8]) -> Vec<(usize, PayloadIndexToken)> {
 }
 
 /// Decodes the feature Boolean mode from `UGS::ModlUtils::BooleanComponent`
-/// (`e0 7f ff ff ff 01 ... <mode> 01 00 00 01 00 01 01 00`).
+/// (`e0 7f ff ff ff 01 ... <mode> 01 00 00 01 00 (00|01) 01 00`).
 pub(crate) fn parse_boolean_component_mode(payload: &[u8]) -> Option<FeatureBooleanMode> {
     let bp = find(payload, &BOOLEAN_COMPONENT_MARKER)?;
     let after = bp + BOOLEAN_COMPONENT_MARKER.len();
@@ -243,7 +279,8 @@ pub(crate) fn parse_boolean_component_mode(payload: &[u8]) -> Option<FeatureBool
     }
     let window = payload.get(after..payload.len().min(after + 48))?;
     let has_target = matches!(window.get(1..4), Some([0x01 | 0x00, 0x01, 0x02]));
-    let sp = find(window, &BOOLEAN_MODE_SUFFIX)?;
+    let sp =
+        find(window, &BOOLEAN_MODE_SUFFIX).or_else(|| find(window, &BOOLEAN_MODE_SUFFIX_ALT))?;
     if sp < 1 {
         return None;
     }
@@ -254,6 +291,33 @@ pub(crate) fn parse_boolean_component_mode(payload: &[u8]) -> Option<FeatureBool
         0x04 if has_target => Some(FeatureBooleanMode::Intersect),
         _ => None,
     }
+}
+
+fn find_anchored_extrude_direction(
+    payload: &[u8],
+    ext_links: &ExtLinkTable,
+    model_tables: &[ModelObjectTable<'_>],
+) -> Option<UnitVector3> {
+    let mut scan = 0;
+    while scan + EXTRUDE_DIR_ANCHOR.len() + 2 <= payload.len() {
+        let rel = find(&payload[scan..], &EXTRUDE_DIR_ANCHOR)?;
+        let pos = scan + rel;
+        let ref_at = pos + EXTRUDE_DIR_ANCHOR.len();
+        if let Some(tok) = PayloadIndexToken::read(payload.get(ref_at..).unwrap_or(&[])) {
+            if let Some(link) = ext_links.get(tok.value()) {
+                if let Some(dir) =
+                    resolve_unique_model(model_tables, link.object_id, |table, idx| {
+                        let (bytes, _) = table.object(idx)?;
+                        parse_direction_vector(bytes)
+                    })
+                {
+                    return Some(dir);
+                }
+            }
+        }
+        scan = pos + 1;
+    }
+    None
 }
 
 /// Decodes `EXTRUDE` limits, direction vector, owning sketch link, and Boolean
@@ -309,9 +373,12 @@ pub(crate) fn parse_extrude_construction(
             }
         }
     }
-    if directions.len() == 1 {
-        out.direction = directions.into_iter().next();
-    }
+    out.direction =
+        find_anchored_extrude_direction(payload, ext_links, model_tables).or_else(|| {
+            (directions.len() == 1)
+                .then(|| directions.into_iter().next())
+                .flatten()
+        });
     if sketches.len() == 1 {
         out.sketch_label_offset = sketches.into_iter().next();
     }
@@ -365,6 +432,10 @@ fn parse_extrude_limit_item(
     None
 }
 
+fn is_extrude_limit_tail(bytes: Option<&[u8]>) -> bool {
+    matches!(bytes, Some([0x00, 0x00, 0x01 | 0x02]))
+}
+
 fn parse_extrude_limits(
     payload: &[u8],
     types: &[TypeDefinition<'_>],
@@ -375,8 +446,8 @@ fn parse_extrude_limits(
     let (start, after_start) =
         parse_extrude_limit_item(payload, 25, 0x01, types, ext_links, exp_tables)?;
 
-    // Symmetric limit: `<start_distance> 00 00 02`
-    if payload.get(after_start..after_start + 3) == Some(&EXTRUDE_LIMIT_END_TAIL) {
+    // Symmetric limit: `<start_distance> 00 00 (01|02)`
+    if is_extrude_limit_tail(payload.get(after_start..after_start + 3)) {
         if let ResolvedExtrudeLimit::Distance(name) = start {
             if matches!(lim_class, None | Some("UGS::LIMITS_SYMMETRIC")) {
                 return Some(ResolvedExtrudeLimits::SymmetricTotal(name));
@@ -385,14 +456,24 @@ fn parse_extrude_limits(
         return None;
     }
 
-    // Non-symmetric limit: `<start_limit><end_limit> 00 00 02`
+    // Non-symmetric limit: `<start_limit><end_limit> (00 00 (01|02) | <same_lim_cls>)`
     if !matches!(lim_class, None | Some("UGS::LIMITS_NON_SYMMETRIC")) {
         return None;
     }
     let (end, after_end) =
         parse_extrude_limit_item(payload, after_start, 0x00, types, ext_links, exp_tables)?;
-    (payload.get(after_end..after_end + 3) == Some(&EXTRUDE_LIMIT_END_TAIL))
-        .then_some(ResolvedExtrudeLimits::Between { start, end })
+    let has_tail = is_extrude_limit_tail(payload.get(after_end..after_end + 3))
+        || (payload.get(after_end) == payload.get(24)
+            && parse_extrude_limit_item(
+                payload,
+                after_end + 1,
+                0x01,
+                types,
+                ext_links,
+                exp_tables,
+            )
+            .is_some());
+    has_tail.then_some(ResolvedExtrudeLimits::Between { start, end })
 }
 
 /// Decodes a revolved `SWP104` operation (`UGS::SWEEP_revolved_parms_mbf`):
@@ -411,14 +492,19 @@ pub(crate) fn parse_revolve_construction(
     }
     out.boolean = parse_boolean_component_mode(payload);
 
-    // Angle + axis frame: `01 00 00 00 <start_ref> <end_ref> ff ff ff <axis_ref>`
+    // Angle + axis frame: `(01|81) 00 00 00 <start_ref> <end_ref> ff ff ff <axis_ref>`
     let mut scan = 0;
     while scan + 12 <= payload.len() {
-        let Some(rel) = find(&payload[scan..], &REVOLVE_ANGLES_PREFIX) else {
+        let next_pos = find(&payload[scan..], &REVOLVE_ANGLES_PREFIX);
+        let next_neg = find(&payload[scan..], &REVOLVE_ANGLES_PREFIX_NEG);
+        let Some(rel) = (match (next_pos, next_neg) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }) else {
             break;
         };
         let pos = scan + rel;
-        let start_at = pos + REVOLVE_ANGLES_PREFIX.len();
+        let start_at = pos + 4;
         if let Some(start_tok) = PayloadIndexToken::read(&payload[start_at..]) {
             let end_at = start_at + start_tok.raw().len();
             if let Some(end_tok) = PayloadIndexToken::read(payload.get(end_at..).unwrap_or(&[])) {
@@ -546,11 +632,55 @@ pub(crate) fn parse_blend_construction(
         }
         scan = pos + 1;
     }
-    if candidates.len() != 1 {
+    if candidates.len() == 1 {
+        return Some(ResolvedBlend {
+            radius_expression: candidates.into_iter().next()?,
+        });
+    }
+    if !candidates.is_empty() {
+        return None;
+    }
+    // Legacy edge-blend constant-radius frame:
+    // `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`
+    let mut legacy = BTreeSet::new();
+    let mut lscan = 0;
+    while lscan + 28 <= payload.len() {
+        let Some(rel) = find(&payload[lscan..], &[0x00, 0x00, 0x01, 0x02]) else {
+            break;
+        };
+        let pos = lscan + rel;
+        let ref1_at = pos + 4;
+        if let Some(tok1) = PayloadIndexToken::read(payload.get(ref1_at..).unwrap_or(&[])) {
+            let mid = ref1_at + tok1.raw().len();
+            if payload.get(mid..mid + 2) == Some(&[0x01, 0x02]) {
+                if let Some(tok2) = PayloadIndexToken::read(payload.get(mid + 2..).unwrap_or(&[])) {
+                    let tail = mid + 2 + tok2.raw().len();
+                    if payload.get(tail..tail + LEGACY_BLEND_TAIL_PREFIX.len())
+                        == Some(&LEGACY_BLEND_TAIL_PREFIX)
+                        && payload.get(
+                            tail + LEGACY_BLEND_TAIL_PREFIX.len() + 1
+                                ..tail
+                                    + LEGACY_BLEND_TAIL_PREFIX.len()
+                                    + 1
+                                    + LEGACY_BLEND_TAIL_SUFFIX.len(),
+                        ) == Some(&LEGACY_BLEND_TAIL_SUFFIX)
+                    {
+                        if let Some(name) =
+                            resolve_expression_name(tok2.value(), ext_links, exp_tables)
+                        {
+                            legacy.insert(name.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        lscan = pos + 1;
+    }
+    if legacy.len() != 1 {
         return None;
     }
     Some(ResolvedBlend {
-        radius_expression: candidates.into_iter().next()?,
+        radius_expression: legacy.into_iter().next()?,
     })
 }
 
@@ -565,48 +695,87 @@ pub(crate) fn parse_chamfer_construction(
         return None;
     }
     ShiftedBinary64::read(payload.get(5..13)?)?;
-    if payload.get(13..15) != Some(&[0x01, 0x02]) {
-        return None;
-    }
-    let edge_collector = PayloadIndexToken::read(payload.get(15..)?)?;
-    let mut at = 15 + edge_collector.raw().len();
-    if payload.get(at..at + 2) != Some(&[0x01, 0x02]) {
-        return None;
-    }
-    // Skip `01 02 <chain_set_cls>`.
-    at += 3;
-    let slot0 = read_nullable_payload_ref(payload, &mut at)?;
-    let slot1 = read_nullable_payload_ref(payload, &mut at)?;
-    let slot2 = read_nullable_payload_ref(payload, &mut at)?;
-    let exp = |tok: PayloadIndexToken| {
-        resolve_expression_name(tok.value(), ext_links, exp_tables).map(str::to_owned)
-    };
-    match (slot0, slot1, slot2) {
-        (NullablePayloadRef::Ref(t0), NullablePayloadRef::Null, NullablePayloadRef::Null) => {
-            Some(ResolvedChamfer::Symmetric(exp(t0)?))
+    if payload.get(13..15) == Some(&[0x01, 0x02]) {
+        let edge_collector = PayloadIndexToken::read(payload.get(15..)?)?;
+        let mut at = 15 + edge_collector.raw().len();
+        if payload.get(at..at + 2) != Some(&[0x01, 0x02]) {
+            return None;
         }
-        (NullablePayloadRef::Ref(t0), NullablePayloadRef::Ref(t1), NullablePayloadRef::Null) => {
-            Some(ResolvedChamfer::Asymmetric {
+        // Skip `01 02 <chain_set_cls>`.
+        at += 3;
+        let slot0 = read_nullable_payload_ref(payload, &mut at)?;
+        let slot1 = read_nullable_payload_ref(payload, &mut at)?;
+        let slot2 = read_nullable_payload_ref(payload, &mut at)?;
+        let exp = |tok: PayloadIndexToken| {
+            resolve_expression_name(tok.value(), ext_links, exp_tables).map(str::to_owned)
+        };
+        return match (slot0, slot1, slot2) {
+            (NullablePayloadRef::Ref(t0), NullablePayloadRef::Null, NullablePayloadRef::Null) => {
+                Some(ResolvedChamfer::Symmetric(exp(t0)?))
+            }
+            (
+                NullablePayloadRef::Ref(t0),
+                NullablePayloadRef::Ref(t1),
+                NullablePayloadRef::Null,
+            ) => Some(ResolvedChamfer::Asymmetric {
                 first: exp(t0)?,
                 second: exp(t1)?,
-            })
-        }
-        (NullablePayloadRef::Ref(t0), NullablePayloadRef::Null, NullablePayloadRef::Ref(t2)) => {
-            Some(ResolvedChamfer::OffsetAndAngle {
+            }),
+            (
+                NullablePayloadRef::Ref(t0),
+                NullablePayloadRef::Null,
+                NullablePayloadRef::Ref(t2),
+            ) => Some(ResolvedChamfer::OffsetAndAngle {
                 distance: exp(t0)?,
                 angle: exp(t2)?,
-            })
-        }
-        _ => None,
+            }),
+            _ => None,
+        };
     }
+
+    // Legacy chamfer layout: `<cls> 00 00 01 00 <tol:8> 00*15 <d1> <d2> <angle> ff`.
+    if payload.get(13..28) != Some(&[0x00; 15]) {
+        return None;
+    }
+    let mut at = 28;
+    let t0 = PayloadIndexToken::read(payload.get(at..)?)?;
+    at += t0.raw().len();
+    let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
+    at += t1.raw().len();
+    let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
+    at += t2.raw().len();
+    if payload.get(at) != Some(&0xff) {
+        return None;
+    }
+    let first = resolve_expression_name(t0.value(), ext_links, exp_tables)?.to_owned();
+    if let Some(second) = resolve_expression_name(t1.value(), ext_links, exp_tables) {
+        return Some(ResolvedChamfer::Asymmetric {
+            first,
+            second: second.to_owned(),
+        });
+    }
+    if let Some(angle) = resolve_expression_name(t2.value(), ext_links, exp_tables) {
+        return Some(ResolvedChamfer::OffsetAndAngle {
+            distance: first,
+            angle: angle.to_owned(),
+        });
+    }
+    // Symmetric legacy chamfer stores constant scalar fallback for d2 and 45 deg angle.
+    let d2_const = resolve_constant_scalar(t1.value(), ext_links, exp_tables)?;
+    let ang_const = resolve_constant_scalar(t2.value(), ext_links, exp_tables)?;
+    (d2_const > 0.0 && (ang_const - 45.0).abs() <= 1.0e-3)
+        .then_some(ResolvedChamfer::Symmetric(first))
 }
 
-enum NullablePayloadRef {
+pub(super) enum NullablePayloadRef {
     Null,
     Ref(PayloadIndexToken),
 }
 
-fn read_nullable_payload_ref(payload: &[u8], at: &mut usize) -> Option<NullablePayloadRef> {
+pub(super) fn read_nullable_payload_ref(
+    payload: &[u8],
+    at: &mut usize,
+) -> Option<NullablePayloadRef> {
     if payload.get(*at) == Some(&0xff) {
         *at += 1;
         return Some(NullablePayloadRef::Null);
@@ -784,6 +953,134 @@ pub(crate) fn parse_cylinder_construction(
         });
     }
     None
+}
+
+/// Decodes the center (in mm) and diameter expression of a `SPHERE` primitive
+/// (`<cls> 00 00 01 00 01 00 00 01 01 00 00 <cx> <cy> <cz> <dia_exp> ff`).
+pub(crate) fn parse_sphere_construction(
+    payload: &[u8],
+    ext_links: &ExtLinkTable,
+    exp_tables: &[ExpressionObjectTable<'_>],
+    length_scale: f64,
+) -> Option<ResolvedSphere> {
+    if payload.get(1..12) != Some(&SPHERE_HEADER_PREFIX) {
+        return None;
+    }
+    let mut at = 12;
+    let mut coords = [0.0; 3];
+    for dst in &mut coords {
+        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
+        at += tok.raw().len();
+        *dst = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
+    }
+    let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
+    at += dia_tok.raw().len();
+    if payload.get(at) != Some(&0xff) {
+        return None;
+    }
+    let diameter_expression =
+        resolve_expression_name(dia_tok.value(), ext_links, exp_tables)?.to_owned();
+    let center = FinitePoint3::new(Point3::new(
+        coords[0] * length_scale,
+        coords[1] * length_scale,
+        coords[2] * length_scale,
+    ))?;
+    Some(ResolvedSphere {
+        center,
+        diameter_expression,
+    })
+}
+
+/// Decodes the 18-expression `BLOCK` primitive layout
+/// (`<cls> 00 00 01 00 00 <origin:3 const> <size:3 named> <corners:6 const> <x_axis:3 const> <y_axis:3 const>`).
+pub(crate) fn parse_block_construction(
+    payload: &[u8],
+    ext_links: &ExtLinkTable,
+    exp_tables: &[ExpressionObjectTable<'_>],
+    length_scale: f64,
+    tolerances: &Tolerances,
+) -> Option<ResolvedBlock> {
+    if payload.get(1..6) != Some(&[0x00, 0x00, 0x01, 0x00, 0x00]) {
+        return None;
+    }
+    let mut at = 6;
+    let read_const = |cur: &mut usize| -> Option<f64> {
+        let tok = PayloadIndexToken::read(payload.get(*cur..)?)?;
+        *cur += tok.raw().len();
+        resolve_constant_scalar(tok.value(), ext_links, exp_tables)
+    };
+    let origin = [
+        read_const(&mut at)?,
+        read_const(&mut at)?,
+        read_const(&mut at)?,
+    ];
+    let mut size_exps = Vec::with_capacity(3);
+    for _ in 0..3 {
+        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
+        at += tok.raw().len();
+        size_exps.push(resolve_expression_name(tok.value(), ext_links, exp_tables)?.to_owned());
+    }
+    for _ in 0..6 {
+        read_const(&mut at)?;
+    }
+    let u = Vector3::new(
+        read_const(&mut at)?,
+        read_const(&mut at)?,
+        read_const(&mut at)?,
+    );
+    let v = Vector3::new(
+        read_const(&mut at)?,
+        read_const(&mut at)?,
+        read_const(&mut at)?,
+    );
+    let w = u.cross(v);
+    if (u.dot(u).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE
+        || (v.dot(v).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE
+        || u.dot(v).abs() > ORTHONORMAL_TOLERANCE
+    {
+        return None;
+    }
+    let frame = FrameValue {
+        origin: FinitePoint3::new(Point3::new(
+            origin[0] * length_scale,
+            origin[1] * length_scale,
+            origin[2] * length_scale,
+        ))?,
+        x_axis: UnitVector3::normalized(u)?,
+        y_axis: UnitVector3::normalized(v)?,
+        z_axis: UnitVector3::normalized(w)?,
+    };
+    if !frame.is_orthonormal(tolerances) {
+        return None;
+    }
+    let size_expressions: [String; 3] = size_exps.try_into().ok()?;
+    Some(ResolvedBlock {
+        frame,
+        size_expressions,
+    })
+}
+
+/// Decodes the first and second offset expressions of a `THICKEN_SHEET`
+/// operation (`... 00 00 01 00 <om_scalar> <first_ref> <second_ref>`).
+pub(crate) fn parse_thicken_construction(
+    payload: &[u8],
+    ext_links: &ExtLinkTable,
+    exp_tables: &[ExpressionObjectTable<'_>],
+) -> Option<ResolvedThicken> {
+    let hdr = find(payload.get(..payload.len().min(32))?, &STD_FEATURE_HEADER)?;
+    let mut at = hdr + STD_FEATURE_HEADER.len();
+    read_om_scalar(payload, &mut at)?;
+    let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
+    at += t1.raw().len();
+    let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
+    let first_offset_expression =
+        resolve_expression_name(t1.value(), ext_links, exp_tables)?.to_owned();
+    let second_offset_expression =
+        resolve_expression_name(t2.value(), ext_links, exp_tables)?.to_owned();
+    Some(ResolvedThicken {
+        first_offset_expression,
+        second_offset_expression,
+    })
 }
 
 #[cfg(test)]
