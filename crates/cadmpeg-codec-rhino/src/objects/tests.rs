@@ -521,9 +521,13 @@ fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
         &mut warnings,
     )
     .expect("resolve identities");
-    assert_ne!(
-        objects[0].identity().expect("required invariant").source_id,
-        objects[2].identity().expect("required invariant").source_id
+    let identity = |index: usize| objects[index].identity().expect("framed object");
+    assert_eq!(identity(0).key, "record-000000-offset-10");
+    assert_eq!(identity(1).key, identity(1).object_id.to_string());
+    assert_eq!(identity(2).key, "record-000002-offset-30");
+    assert_eq!(
+        identity(2).record_id().as_str(),
+        "rhino:object:record#000002"
     );
     assert!(warnings
         .iter()
