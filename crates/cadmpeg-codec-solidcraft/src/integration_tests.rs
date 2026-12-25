@@ -655,7 +655,9 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
-    assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
+    let split = &split_body["targets"]["picks"];
+    assert_eq!(split["kind"], "named");
+    assert!(split.to_string().contains("solidcraft:design:feature#1"));
     assert_eq!(split_body["tools"]["kind"], "plane");
     assert!(split_body["tools"]["inputs"]
         .to_string()
@@ -665,6 +667,8 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         "unread"
     );
     let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    // After the first split the name stands for one of two pieces.
+    assert_eq!(origin_split["targets"]["picks"]["kind"], "unread");
     assert_eq!(origin_split["tools"]["kind"], "plane");
     assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
     assert!(origin_split["tools"]["inputs"]

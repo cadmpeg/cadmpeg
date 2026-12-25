@@ -29,9 +29,7 @@ use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::feature::{
-    BesideOperation, Feature, FeatureOperation, FuzzyTolerance, TimelineMarker,
-};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, TimelineMarker};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
@@ -750,12 +748,12 @@ impl FeatureWrite<'_> {
     }
 
     /// Whether the record of `item` states an operation of which the target
-    /// makes the result again, and no sketch and no stored bodies.
+    /// makes the result again, and no stored bodies.
     fn makes_result(&self, item: &LoweredFeature) -> bool {
         self.emits_record(item)
             && !matches!(
                 item.feature.definition.operation,
-                FeatureOperation::Sketch(_) | FeatureOperation::Stored { .. }
+                FeatureOperation::Stored { .. }
             )
             && self
                 .independent_result(item)
@@ -845,8 +843,15 @@ fn serialize_features(
                 )));
             }
             if write.makes_result(item) {
+                let operation = &item.feature.definition.operation;
                 for beside in item.feature.beside_operation(&item.feature.definition) {
                     let stated = match beside {
+                        // The record of a sketch holds the part that was read.
+                        BesideOperation::Unstated
+                            if matches!(operation, FeatureOperation::Sketch(_)) =>
+                        {
+                            continue
+                        }
                         BesideOperation::Unstated => "operands that were not read",
                         BesideOperation::Placement => "a placement of its result",
                         BesideOperation::Assembly => "participants in an assembly",
@@ -1279,24 +1284,12 @@ fn serialize_features(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let live = lowered.features.iter().skip(write.start);
-    let cleaned = live.filter(|item| {
-        write.makes_result(item)
-            && item
-                .feature
-                .beside_operation(&item.feature.definition)
-                .any(|beside| match beside {
-                    BesideOperation::Refine(refined) => refined,
-                    BesideOperation::FuzzyTolerance(tolerance) => {
-                        *tolerance != FuzzyTolerance::KernelDefault
-                    }
-                    _ => false,
-                })
-    });
+    let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
     lowered.lineage.losses.get_mut().extend(value_unwritable(
         "SolidCraft",
         "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
          features",
-        cleaned.map(|item| item.feature.id.as_str()),
+        treated.map(|item| item.feature.id.as_str()),
     ));
     Ok(SerializedFeatures {
         records,

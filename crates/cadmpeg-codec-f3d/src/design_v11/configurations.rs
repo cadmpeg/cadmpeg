@@ -1117,6 +1117,18 @@ fn evaluations<'a>(
     parameters: &'a [DesignParameter],
     programs: &'a [ParameterProgram],
 ) -> HashMap<&'a ParameterId, ParameterValue> {
+    let [evaluated, _] = evaluated_and_held(overrides, scoped, parameters, programs);
+    evaluated
+}
+
+/// [`evaluations`], and the value of each parameter of `scoped` that has one:
+/// its expression's, else its cache in the configuration.
+fn evaluated_and_held<'a>(
+    overrides: &'a Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    parameters: &'a [DesignParameter],
+    programs: &'a [ParameterProgram],
+) -> [HashMap<&'a ParameterId, ParameterValue>; 2] {
     let caches = overrides.parameter_caches(parameters, programs);
     let parameters: Vec<_> = scoped.values().copied().collect();
     let formulas = Formulas::new(parameters.iter().copied(), |parameter, _| {
@@ -1130,14 +1142,16 @@ fn evaluations<'a>(
         }
     });
     let mut found = HashMap::new();
-    formulas.settle(|place, evaluated| {
+    let held = formulas.settle(|place, evaluated| {
         let id = &parameters[place].id;
         if let Some(value) = &evaluated {
             found.insert(id, value.clone());
         }
         evaluated.or_else(|| caches.get(id).copied().cloned())
     });
-    found
+    let held = parameters.iter().zip(held);
+    let held = held.filter_map(|(parameter, value)| Some((&parameter.id, value?)));
+    [found, held.collect()]
 }
 
 /// Whether the cache `left` agrees with `right`: a length, an angle or a real

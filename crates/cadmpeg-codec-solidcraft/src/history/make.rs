@@ -179,10 +179,7 @@ pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
 /// `participants` when `targets` is empty. Each name is the feature that
 /// created that body. A star, a blank, or a name with no creator leaves the
 /// whole list unread.
-pub(super) fn output(
-    record: &Value,
-    bodies: &std::collections::BTreeMap<String, u64>,
-) -> SolidOutput {
+pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
         && matches!(
             record["operation"].as_str(),
@@ -206,7 +203,7 @@ pub(super) fn output(
     }
 }
 
-fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>) -> Targets {
+fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
         .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
@@ -224,12 +221,11 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
 /// that makes it. `None` where a name does not say one feature with one body.
 pub(super) fn named_bodies<O: MemberOrder>(
     names: &[Value],
-    bodies: &std::collections::BTreeMap<String, u64>,
+    bodies: &super::bind::BodyNames,
 ) -> Option<Selection<O>> {
     let targets = names.iter().map(|name| {
-        let id = bodies.get(name.as_str()?)?;
-        let alone = bodies.values().filter(|maker| *maker == id).count() == 1;
-        alone.then(|| PickTarget::FeatureResult(feature_id(&id.to_string())))
+        let id = bodies.maker(name.as_str()?)?;
+        Some(PickTarget::FeatureResult(feature_id(&id.to_string())))
     });
     named(targets.collect::<Option<_>>()?)
 }
@@ -285,8 +281,6 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use cadmpeg_core::json;
     use cadmpeg_ir::design::options::BodyForm;
 
@@ -294,7 +288,7 @@ mod tests {
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {
-        let bodies = BTreeMap::new();
+        let bodies = super::super::bind::BodyNames::default();
         let record = json!({
             "type":"extrude", "operation":"new_body", "profiles":{"type":"all"},
             "extent":{"direction":"positive", "distance":"Depth"}

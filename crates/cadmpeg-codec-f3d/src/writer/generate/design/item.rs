@@ -237,8 +237,8 @@ fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
             BesideOperation::Unstated | BesideOperation::Placement | BesideOperation::Assembly => {
                 false
             }
-            // The state that the item holds has both, and the document's
-            // report names the driving feature.
+            // The document's report names the driving feature, and a loss the
+            // other two.
             BesideOperation::DrivenBy
             | BesideOperation::Refine(_)
             | BesideOperation::FuzzyTolerance(_) => true,

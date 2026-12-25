@@ -78,8 +78,8 @@ pub(super) struct Inputs<'i> {
     pub(super) integers: &'i BTreeSet<String>,
     /// Replay class of each feature decoded so far.
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
-    /// The feature that creates each body name.
-    pub(super) bodies: &'i BTreeMap<String, u64>,
+    /// The names of the bodies that the features so far make.
+    pub(super) bodies: &'i super::bind::BodyNames,
 }
 
 /// The selection of picked edges or faces: the picks and their persistent

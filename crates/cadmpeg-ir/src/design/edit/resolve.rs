@@ -341,9 +341,10 @@ impl CadIr {
             None => Vec::new(),
         };
         // A marked scope does not say which arrangements are in force. That
-        // matters only where one of them states something.
+        // matters only where one of them states something or is marked.
         let arranged = self.design.arrangements.iter().any(|arrangement| {
-            &arrangement.scope == scope && arrangement.overrides != Overrides::default()
+            &arrangement.scope == scope
+                && (arrangement.overrides != Overrides::default() || arrangement.unstated.is_some())
         });
         let arrangements = if arranged {
             self.design.arrangements_in_force(scope, resolved_cfg)?

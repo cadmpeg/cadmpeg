@@ -168,6 +168,16 @@ impl Feature {
         .flatten()
     }
 
+    /// Whether the feature asks for a treatment of its result that a kernel
+    /// does not give by itself: the removal of splitter boundaries, or a
+    /// Boolean tolerance of its own.
+    #[must_use]
+    pub fn treats_its_result(&self) -> bool {
+        let tolerance = self.definition.fuzzy_tolerance.as_ref();
+        self.definition.refine == Some(true)
+            || tolerance.is_some_and(|tolerance| *tolerance != FuzzyTolerance::KernelDefault)
+    }
+
     /// Whether the feature states that it is suppressed, as a literal.
     #[must_use]
     pub const fn is_suppressed(&self) -> bool {

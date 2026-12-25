@@ -12,7 +12,7 @@ use crate::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
 use crate::design::dimension::{Dimension, ParameterRef};
-use crate::design::edit::Literal;
+use crate::design::edit::{EditError, Literal};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -296,4 +296,12 @@ fn a_dimension_reads_the_arrangement_in_force_first() {
     configured.active_arrangements = BTreeSet::from([id("arrangement", 2)]);
     document.design.configurations = vec![configured];
     assert_eq!(value(&document), length(-7.0));
+    document.design.arrangements = vec![arrangement(2, BTreeMap::new())];
+    document.design.arrangements[0].unstated = Some(crate::topology::Unstated::Members);
+    let marked = document.design.arrangements[0].id.as_str();
+    let unread = || EditError::Unstated(marked.to_owned());
+    assert_eq!(value(&document), Err(unread()));
+    let scope = &document.design.scopes[0].definition;
+    let parameters = document.configured_parameters(scope, &configuration(1));
+    assert_eq!(parameters.map(|_| ()), Err(unread()));
 }

@@ -130,8 +130,8 @@ struct Walk<'w, 'c> {
     faces: BTreeMap<u64, names::ExtrudeFace>,
     /// Timeline index of each feature id, in document order.
     order: BTreeMap<u64, usize>,
-    /// The feature that creates each source body name.
-    bodies: BTreeMap<String, u64>,
+    /// The names of the bodies that the features so far make.
+    bodies: bind::BodyNames,
     /// Count parameters stored as integers.
     integers: BTreeSet<String>,
     /// The replay class of each decoded feature.
@@ -164,7 +164,6 @@ pub(crate) fn decode(
     let designs = ctx.depth() >= DecodeDepth::Design;
     let scope = Scope::of(params);
     let integers = bind::integer_names(&scope, features);
-    let bodies = bind::body_creators(features);
     let mut walk = Walk {
         ctx,
         scope,
@@ -177,7 +176,7 @@ pub(crate) fn decode(
         features: Vec::new(),
         faces: BTreeMap::new(),
         order: BTreeMap::new(),
-        bodies,
+        bodies: bind::BodyNames::default(),
         integers,
         replays: BTreeMap::new(),
         annotations,
@@ -199,6 +198,7 @@ pub(crate) fn decode(
             )));
         }
         walk.feature(feature_id, record)?;
+        walk.bodies.read(record);
     }
     let mut assembled = walk.assembly(document, components)?;
     outcome.losses.append(&mut assembled.losses);
@@ -1022,7 +1022,7 @@ fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
@@ -1237,7 +1237,7 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1359,7 +1359,7 @@ fn primitive(
     kind: &str,
     record: &Value,
     scope: &Scope,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope

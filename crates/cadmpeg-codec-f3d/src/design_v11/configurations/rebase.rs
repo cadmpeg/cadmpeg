@@ -16,7 +16,7 @@ use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
-use super::{agree, chain, evaluations, resolved, spelled};
+use super::{agree, chain, evaluated_and_held, evaluations, resolved, spelled};
 use crate::design::configurations::{CellValue, OwnParameter};
 
 /// A document whose parameters hold, as their own, the values that the
@@ -346,10 +346,7 @@ fn held<'a>(
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
     design: &'a Design,
 ) -> HashMap<&'a ParameterId, ParameterValue> {
-    let mut held = evaluations(overrides, scoped, &design.parameters, &design.programs);
-    for (id, cache) in overrides.parameter_caches(&design.parameters, &design.programs) {
-        held.entry(id).or_insert_with(|| cache.clone());
-    }
+    let [_, held] = evaluated_and_held(overrides, scoped, &design.parameters, &design.programs);
     held
 }
 
