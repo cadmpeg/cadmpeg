@@ -564,6 +564,12 @@ fn the_operation_families_carry_their_semantics() {
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
         json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
     );
+    // Body1 is the box. The pattern before took the name Body2 for a copy.
+    let body = &operation(10)["target"]["picks"];
+    assert_eq!(body["kind"], "named");
+    assert!(body.to_string().contains("solidcraft:design:feature#1"));
+    assert_eq!(operation(10)["tools"]["picks"]["kind"], "unread");
+    assert_eq!(operation(11)["bodies"]["picks"]["kind"], "unread");
     let mirror = &operation(7)["layout"]["value"]["plane"];
     assert_eq!(
         mirror["resolved"]["origin"],
@@ -642,7 +648,9 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
-    assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
+    let split = &split_body["targets"]["picks"];
+    assert_eq!(split["kind"], "named");
+    assert!(split.to_string().contains("solidcraft:design:feature#1"));
     assert_eq!(split_body["tools"]["kind"], "plane");
     assert!(split_body["tools"]["inputs"]
         .to_string()
@@ -652,6 +660,8 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         "unread"
     );
     let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    // After the first split the name stands for one of two pieces.
+    assert_eq!(origin_split["targets"]["picks"]["kind"], "unread");
     assert_eq!(origin_split["tools"]["kind"], "plane");
     assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
     assert!(origin_split["tools"]["inputs"]

@@ -456,7 +456,7 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
                 color: None,
                 source_range: 0..0,
             }],
-            is_solid: crate::brep::RawSolidFlag::OutOfRange(3),
+            is_solid: crate::brep::RawSolidFlag::Known(crate::brep::SolidState::NotSolid),
             ..crate::brep::RawBrep::default()
         },
     )
@@ -1166,6 +1166,46 @@ fn an_unparsed_reference_is_one_give_up() {
             .any(|loss| loss.message.contains("instance retained")),
         "{losses:#?}"
     );
+}
+
+/// Every value the solid cache defines decodes without a charge; a value
+/// outside them is charged and the topology still states the body kind.
+#[test]
+fn only_a_solid_cache_value_outside_the_format_is_charged() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    for (value, charged) in [(0, 0), (1, 0), (2, 0), (3, 0), (4, 1), (-1, 1)] {
+        let brep = crate::test_support::test_archive::object_record(
+            0x10,
+            crate::test_support::test_archive::BREP_CLASS,
+            &crate::test_support::test_archive::solid_flagged_brep_payload(value),
+        );
+        let result = crate::RhinoCodec
+            .decode(
+                &mut std::io::Cursor::new(crate::test_support::test_archive::archive_writer(
+                    "50",
+                    200_206_170,
+                    &[brep],
+                )),
+                &DecodeOptions::default(),
+            )
+            .expect("synthesized 3DM archive should decode");
+        assert_eq!(
+            result.ir().geometry.bodies[0].kind,
+            BodyKind::Sheet,
+            "{value}"
+        );
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == RhinoLossCode::EnumerationValueDegraded.kind())
+                .count(),
+            charged,
+            "{value}"
+        );
+    }
 }
 
 #[test]

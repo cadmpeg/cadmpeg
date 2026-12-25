@@ -7,8 +7,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsSurface, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    SurfaceGeometry,
+    nurbs::NurbsSurface, parallel, Curve, CurveGeometry, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
@@ -90,7 +90,8 @@ fn resolve_carrier_intersection_curve(
     selected.and_then(|index| candidates.into_iter().nth(index))
 }
 
-const EPS_COPLANAR_NORMAL_CROSS_SQUARED: f64 = 1.0e-18;
+/// Sine of the angle between two plane normals within which they are parallel.
+const EPS_COPLANAR_NORMAL_SINE: f64 = 1.0e-9;
 const EPS_COPLANAR_OFFSET: f64 = 1.0e-9;
 
 fn coplanar_face_edge_line(
@@ -398,20 +399,13 @@ enum SharedCarrier {
 }
 
 fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
-    let normal_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(second.normal)),
-    );
-    if crate::vecmath::dot(normal_cross, normal_cross) > EPS_COPLANAR_NORMAL_CROSS_SQUARED {
-        return false;
-    }
-    let Some(normal) = crate::vecmath::normalize(first.normal) else {
+    let Some((_, offset)) = first
+        .directed()
+        .zip(second.directed())
+        .and_then(|(first, second)| parallel::planes(first, second, EPS_COPLANAR_NORMAL_SINE))
+    else {
         return false;
     };
-    let offset = crate::vecmath::dot(
-        normal,
-        std::array::from_fn(|axis| second.origin[axis] - first.origin[axis]),
-    );
     let scale = first
         .origin
         .into_iter()

@@ -776,6 +776,47 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
         .expect("valid section frame")]
     );
 
+    let mut unselected_plane_definition = oriented_definition.clone();
+    unselected_plane_definition
+        .section_3d
+        .as_mut()
+        .expect("test section")
+        .sketch_plane_entity_id = None;
+    assert_eq!(
+        resolve(&[unselected_plane_definition], &sources, &tables),
+        resolve(&[oriented_definition.clone()], &sources, &tables),
+    );
+
+    let reference_row = FeatureSectionReferencePlane {
+        plane_entity_id: 1,
+        reference_type: Some(5),
+        external_reference_id: None,
+        segment_id: None,
+        sub_index: None,
+        reference_flip: Some(BinaryFlag::Clear),
+    };
+    let mut repeated_reference_definition = oriented_definition.clone();
+    let repeated_reference_section = repeated_reference_definition
+        .section_3d
+        .as_mut()
+        .expect("test section");
+    repeated_reference_section.sketch_plane_entity_id = Some(18);
+    repeated_reference_section.reference_plane_datum_geometry_id = Some(25);
+    repeated_reference_section.reference_planes = ReferencePlanes::Positional(vec![
+        FeatureSectionReferencePlane {
+            plane_entity_id: 25,
+            ..reference_row.clone()
+        },
+        FeatureSectionReferencePlane {
+            plane_entity_id: 25,
+            ..reference_row
+        },
+    ]);
+    assert_eq!(
+        resolve(&[repeated_reference_definition], &sources, &tables),
+        resolve(&[oriented_definition.clone()], &sources, &tables),
+    );
+
     let mut doubly_flipped_definition = oriented_definition;
     doubly_flipped_definition
         .section_3d

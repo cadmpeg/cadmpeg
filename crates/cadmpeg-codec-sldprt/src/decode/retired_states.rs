@@ -22,7 +22,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
@@ -83,7 +82,6 @@ enum Owner {
 }
 
 pub(super) fn drop_unstated(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     configurations: &mut [Configuration],
     annotations: &mut Annotations,
@@ -98,14 +96,7 @@ pub(super) fn drop_unstated(
         .model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| &entry.bodies),
-            )
-        })
+        .flat_map(cadmpeg_ir::products::ProductDefinition::listed_bodies)
         .chain(ir.design.scopes.iter().flat_map(|scope| &scope.unproduced))
         .collect::<HashSet<_>>();
     let stated = ir
@@ -163,7 +154,7 @@ pub(super) fn drop_unstated(
         .iter()
         .map(|(body, _)| body.clone())
         .collect::<Vec<_>>();
-    let gone = unstated_records(ctx, &ir.geometry, &bodies, &kept)?
+    let gone = unstated_records(&ir.geometry, &bodies, &kept)?
         .into_iter()
         .filter_map(|(id, position)| Some((id, leaving.get(position)?.1.clone())))
         .collect::<BTreeMap<_, _>>();
@@ -289,7 +280,7 @@ fn place_targets_in_states<V>(
     retired: &BTreeMap<String, V>,
     configuration: impl Fn(&V) -> Option<&ConfigurationId>,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::refs::StateRef;
+    use cadmpeg_ir::design::refs::{InState, StateRef};
     let states = ir
         .design
         .evaluations
@@ -311,7 +302,10 @@ fn place_targets_in_states<V>(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    ir.place_targets_in_states(|id| states.get(configuration(retired.get(id)?)?))
+    ir.place_targets_in_states(|id| {
+        let state = states.get(configuration(retired.get(id)?)?)?;
+        Some(InState { state, id: None })
+    })
 }
 
 pub(crate) fn stored_state<'a>(

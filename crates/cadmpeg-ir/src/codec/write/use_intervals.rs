@@ -28,6 +28,7 @@ use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::{LoopId, SurfaceId, VertexId};
 use crate::index::{ModelIndex, StandardIndex};
+use crate::math::minimum;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense};
@@ -553,46 +554,14 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
                 .surface_point(surface, geometry, parameter)?
                 .map_or(f64::INFINITY, |at| Point3::distance(at, point)))
         };
-        let samples = f64::from(LINE_VERTEX_SAMPLES);
-        let sample = |index: u16| span[0] + (span[1] - span[0]) * f64::from(index) / samples;
-        let mut nearest: Option<(u16, f64)> = None;
-        for index in 0..=LINE_VERTEX_SAMPLES {
-            let at = distance(sample(index))?;
-            if at.is_finite() && nearest.is_none_or(|(_, best)| at < best) {
-                nearest = Some((index, at));
-            }
-        }
-        let Some((index, _)) = nearest else {
-            return Ok(None);
-        };
-        let mut low = sample(index.checked_sub(1).unwrap_or(index));
-        let mut high = sample(
-            index
-                .checked_add(1)
-                .filter(|next| *next <= LINE_VERTEX_SAMPLES)
-                .unwrap_or(index),
-        );
-        let mut inner = [
-            high - GOLDEN_SECTION_RATIO * (high - low),
-            low + GOLDEN_SECTION_RATIO * (high - low),
-        ];
-        let mut at = [distance(inner[0])?, distance(inner[1])?];
-        for _ in 0..LINE_VERTEX_REFINEMENTS {
-            if at[0] <= at[1] {
-                high = inner[1];
-                inner[1] = inner[0];
-                at[1] = at[0];
-                inner[0] = high - GOLDEN_SECTION_RATIO * (high - low);
-                at[0] = distance(inner[0])?;
-            } else {
-                low = inner[0];
-                inner[0] = inner[1];
-                at[0] = at[1];
-                inner[1] = low + GOLDEN_SECTION_RATIO * (high - low);
-                at[1] = distance(inner[1])?;
-            }
-        }
-        Ok(Some(0.5 * (low + high)))
+        let nearest = minimum::sampled(
+            span,
+            LINE_VERTEX_SAMPLES,
+            LINE_VERTEX_REFINEMENTS,
+            f64::NEG_INFINITY,
+            distance,
+        )?;
+        Ok(nearest.map(|nearest| nearest.parameter))
     }
 }
 
@@ -639,11 +608,9 @@ fn doubled_area(
     Ok(Some(area))
 }
 
-const LINE_VERTEX_SAMPLES: u16 = 64;
+const LINE_VERTEX_SAMPLES: u32 = 64;
 
-const LINE_VERTEX_REFINEMENTS: u16 = 96;
-
-const GOLDEN_SECTION_RATIO: f64 = 0.618_033_988_749_894_8;
+const LINE_VERTEX_REFINEMENTS: u32 = 96;
 
 fn angular_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     match surface.solved() {

@@ -9,7 +9,7 @@ use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
@@ -81,7 +81,7 @@ impl Field {
         use PrincipalEntity::{XAxis, YAxis, ZAxis};
         match pick {
             PickTarget::Entity(name) => {
-                self != Self::SketchCurve && kind(name).is_none_or(|kind| self.admits_kind(kind))
+                self != Self::SketchCurve && name.kind().is_none_or(|kind| self.admits_kind(kind))
             }
             PickTarget::Sketch(_) => {
                 matches!(
@@ -127,26 +127,6 @@ impl Field {
             Self::Body => matches!(kind, NameKind::Body),
             Self::BodyOrFace => matches!(kind, NameKind::Body | NameKind::Face),
         }
-    }
-}
-
-pub(super) fn kind(name: &TopoName) -> Option<NameKind> {
-    match name {
-        TopoName::Generated { kind, .. } => Some(*kind),
-        TopoName::Modified { from: of, .. }
-        | TopoName::Split { from: of, .. }
-        | TopoName::Instance { of, .. } => kind(of),
-        TopoName::Merged { from, .. } => {
-            let mut kinds = from.iter().map(kind);
-            kinds
-                .next()
-                .flatten()
-                .filter(|first| kinds.all(|kind| kind == Some(*first)))
-        }
-        TopoName::Blend { .. } => Some(NameKind::Face),
-        TopoName::Bounded { .. } => Some(NameKind::Edge),
-        TopoName::Meeting { .. } => Some(NameKind::Vertex),
-        TopoName::Root { .. } => Some(NameKind::Body),
     }
 }
 

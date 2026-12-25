@@ -8,8 +8,7 @@
 //! allocation and stays in the native name (§5.7).
 
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::geometry::InlineSurface;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -98,25 +97,26 @@ impl Names {
                 );
             }
         }
+        let surfaces: HashMap<_, _> = ir
+            .geometry
+            .surfaces
+            .iter()
+            .map(|surface| (&surface.id, &surface.geometry))
+            .collect();
         for face in &ir.geometry.faces {
             let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE) else {
                 continue;
             };
-            let Some(surface) = ir.geometry.surfaces.iter().find(|s| s.id == face.surface) else {
+            let Some(surface) = surfaces.get(&face.surface) else {
                 continue;
             };
-            if let Some(carrier) = surface
-                .geometry
-                .solved()
-                .and_then(InlineSurface::from_solved)
-            {
-                self.witnesses.insert(
-                    (NameKind::Face, id),
-                    Witness {
-                        surface: Some(carrier),
-                        ..Witness::default()
-                    },
-                );
+            // The stored carrier does not establish a point of the face.
+            let witness = Witness {
+                point: None,
+                ..Witness::of_face(face, surface)
+            };
+            if witness != Witness::default() {
+                self.witnesses.insert((NameKind::Face, id), witness);
             }
         }
     }
