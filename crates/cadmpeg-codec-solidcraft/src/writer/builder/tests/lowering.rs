@@ -276,16 +276,13 @@ fn clean_parametric_lowering_reports_editable_features() {
 
 #[test]
 fn a_feature_with_unread_operands_is_not_written_live() {
-    let mut ir = freeze_ir();
-    let id = named(&ir, "Extrude").id.clone();
+    let mut ir = rectangle_ir();
+    let id = named(&ir, "Extrude1").id.clone();
     let extrude = ir.design.features.iter_mut().find(|held| held.id == id);
     extrude.unwrap().unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-    let (report, document) = synthesize(&ir);
-    let rows = &report.lowering().unwrap().features;
-    let row = rows.iter().find(|row| row.source_feature == id).unwrap();
-    assert_ne!(row.outcome, LoweringOutcome::Editable);
-    let mut written = document["features"].as_array().unwrap().iter();
-    assert!(written.all(|record| record["name"] != "Extrude"));
+    let error = document(&ir, Encoding::Json, None).unwrap_err().to_string();
+    assert!(error.contains("operands that were not read"), "{error}");
+    assert!(error.contains(id.as_str()), "{error}");
 }
 
 #[test]
