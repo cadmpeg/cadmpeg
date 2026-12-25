@@ -100,6 +100,25 @@ occupy the declared region from offset zero; zero to eleven trailing bytes fill
 the remainder when that offset is not divisible by twelve. Row order and all
 three words are significant.
 
+When its first word is 2, the same region is a counted segment table:
+
+```text
+version:u32 = 2  row_count:u32  next_segment_id:u32
+row_count x (segment_id:u32  segment_type:u32  offset:u64  reference:u32)
+c0 d1 f1 ed
+```
+
+All words are little-endian, and `offset` is relative to the payload. Segment
+type 1 is the model OM section, 16 a partition, and 19 the Deltas stream of a
+partition. Types 10, 12, 13, and 14 are plain cached-body streams. A segment
+extends to the next larger offset. The offset of a body segment addresses its
+stream wrapper.
+
+A body segment with the wrapper marker `40000000` has no stream of its own. It
+shares the stream of another segment. `share_kind:u32 LE` at `+24` is 1 for a
+plain stream and 2 for a partition, and `owner_segment_id:u32 LE` at `+29`
+names the segment that owns the stream.
+
 A segment-index word can point to a compressed-stream wrapper. The common
 prefix is `marker:u32 LE, compressed_byte_len:u32 LE`. The length counts the
 complete zlib member, excluding its wrapper. The member starts after the fixed
@@ -2311,6 +2330,34 @@ Each persistent-handle identity separately counts serialized occurrences in OM/c
 ### 7.2 Partition images and Deltas states
 
 A complex part contains current body images and historical or tool bodies, each with its own partition/deltas pair and stream-local xmt namespace, plus optional plain cached tool bodies. `RMFastLoad` object-ID membership identifies the current body images. Multiple decisively represented images are distinct current bodies. When membership does not distinguish current images from historical or tool bodies, the final body set requires the operand bindings and order encoded by NX OM feature-history records.
+
+The model OM section holds one body record for a body image.
+The record names the segment of the image (§2) and states whether the part
+exports the body:
+
+```text
+47 01 04 01 c0 44 04
+blank:u8  color:token  disposition:token  body_name:token
+01 93 8e  body_kind:u8
+```
+
+A token below `80` is one byte with its own value. A token `80..9f` has a
+second byte, and its value is `((first & 1f) << 8 | second) + 1`. `body_name`
+is the segment ID plus one.
+
+`body_kind` is 2 for a solid, 3 for a sheet, and 4 for a body without faces. A
+part exports a body when `blank` is `00`, `disposition` is a one-byte token,
+and `body_kind` is 2 or 3. It does not export a body when `blank` is `04`, when
+`disposition` is `81 0f`, or when `body_kind` is 4. A body image that no record
+names is a historical or tool body.
+
+The records are decisive only as a complete set. Each record names a body
+segment, no two records name the same segment, every field has one of the
+values above, and at least one body is exported. The bodies of a shared stream
+project as the regions of one body, so the set is also not decisive when the
+part exports only some of them. A decisive set selects the current bodies, and
+`RMFastLoad` membership and feature lineage are not considered. Without a
+decisive set, the rules below select them.
 
 `/Root/part/attrs` is a versioned XML attribute table. Each `Attr` element
 contains its owner token, UTF-8 title and value, schema type, PDM-ownership flag,
