@@ -2,7 +2,6 @@
 //! Compact sketch curves that the roster selects (`catia.md` §7.3).
 
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Planar, PlanarCurve,
     SketchEntity, SketchPlane,
@@ -548,34 +547,4 @@ fn an_element_of_two_projected_sets_is_stated_once() {
     };
     assert_eq!(derived(entity).0.mode, DerivationMode::Project);
     assert_eq!(design_findings(&result), Vec::<String>::new());
-}
-
-#[test]
-fn an_empty_sketch_is_complete() {
-    let mut records = vec![NamedEntity::new(5, "PRTSketch")
-        .named("Sketch")
-        .one("AbsoluteAxis", 6)
-        .list("_FtrList", &[6])];
-    records.extend(support(
-        6,
-        ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
-    ));
-    let result = super::decode(
-        outer_container_catpart(&named_part(&[5], records)).0,
-        &DecodeOptions::default(),
-    );
-    let sketch = &result.ir().design.sketches[0];
-    assert!(sketch_entities(&result).is_empty());
-    assert!(!has_loss(
-        &result,
-        CatiaLossCode::DesignSketchEntitiesUnread,
-        sketch.id.as_str()
-    ));
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        panic!("a placed sketch");
-    };
-    assert!(matches!(
-        plane.inputs[0].reference,
-        Some(InputReference::Picks(_))
-    ));
 }

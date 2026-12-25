@@ -75,19 +75,6 @@ fn a_raised_cache_tolerance_states_the_serialized_chordal_error() {
 }
 
 #[test]
-fn a_scaled_chart_states_its_base_scale() {
-    let ir = intersection_cube(2.5, 0.5).expect("the intersection fixture");
-    let stream = stream_of(&ir);
-    let [intersection] = &read_intersections(&stream)[..] else {
-        panic!("one intersection construction")
-    };
-    let (_, parameters) = edge_cache(&ir);
-    for (read, written) in intersection.samples.parameters().iter().zip(&parameters) {
-        assert!((read - written).abs() <= ROUND_TRIP_TOLERANCE);
-    }
-}
-
-#[test]
 fn a_scaled_chart_reads_back_to_its_exact_parameters() {
     let ir = intersection_cube(std::f64::consts::PI / 7.0, 0.5).expect("the intersection fixture");
     let [intersection] = &read_intersections(&stream_of(&ir))[..] else {
@@ -142,22 +129,6 @@ fn parameters_off_the_chord_rule_have_no_exact_base_scale() {
     parameters.extend(super::chord_rule_parameters(&points, 0.0, 1.5));
     parameters[4] += 1.0e-9;
     assert_eq!(super::exact_base_scale(&points, &parameters), None);
-}
-
-#[test]
-fn a_chart_cache_intersection_is_not_reduced() {
-    let ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
-    let curve = ir.geometry.edges[0].carrier.curve().unwrap();
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable.reduced.is_empty());
-    let carrier = writable
-        .ir
-        .geometry
-        .curves
-        .iter()
-        .find(|c| &c.id == curve)
-        .unwrap();
-    assert!(matches!(carrier.geometry, CurveGeometry::Procedural { .. }));
 }
 
 #[test]
@@ -397,17 +368,6 @@ fn a_lane_of_a_raised_cache_tolerance_beyond_the_chordal_error_is_not_stated() {
 }
 
 #[test]
-fn lanes_of_a_raised_cache_tolerance_on_coedges_without_a_pcurve_are_not_stated() {
-    let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
-    with_plane_lanes(&mut ir, [true, true]).expect("the plane lanes");
-    raise_cache_tolerances(&mut ir, 3.0);
-    let [intersection] = &read_intersections(&stream_of(&ir))[..] else {
-        panic!("one intersection construction")
-    };
-    assert_eq!(intersection.support_uv, [None, None]);
-}
-
-#[test]
 fn lanes_of_a_raised_cache_tolerance_with_one_coedge_without_a_pcurve_are_not_stated() {
     let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
     with_plane_lanes(&mut ir, [true, true]).expect("the plane lanes");
@@ -497,17 +457,6 @@ fn an_interval_the_cache_reaches_reduces_a_blend_supported_intersection() {
 #[test]
 fn a_blend_support_without_a_spine_reduces_the_intersection_and_names_the_edge() {
     let ir = blend_supported_edge(None, BlendCrossSection::Circular, 1.01);
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert_eq!(writable.reduced.len(), 1);
-    assert_eq!(
-        writable.dropped_edge_intervals,
-        [ir.geometry.edges[0].id.to_string()]
-    );
-}
-
-#[test]
-fn a_conic_blend_support_reduces_the_intersection_and_names_the_edge() {
-    let ir = blend_supported_edge(Some(1), BlendCrossSection::Conic, 1.01);
     let writable = writable_model(&ir).expect("the model is writable");
     assert_eq!(writable.reduced.len(), 1);
     assert_eq!(

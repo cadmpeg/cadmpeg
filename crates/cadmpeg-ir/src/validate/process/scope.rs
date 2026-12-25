@@ -50,9 +50,6 @@ pub(super) fn check_scope<'a>(
     });
 }
 
-/// Setups whose operations use one machining feature list the same bodies
-/// at each workpiece index that feature names, where each selection at that
-/// index resolves to bodies (part 7).
 fn check_shared_workpieces<'a>(
     records: &ProcessRecords<'a>,
     record: &Walked<'a>,

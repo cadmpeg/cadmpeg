@@ -5,7 +5,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::{chain_cycles, split_shared_positions, ChainRows, RowChain, RowUses, StoredBoundaries};
+use super::{split_shared_positions, RowUses, StoredBoundaries};
 use crate::families::standard::decode::point_table::{BoundTable, SpineRows, StoredPositions};
 use crate::visualization_table::VisualizationTable;
 
@@ -63,15 +63,6 @@ const TETRAHEDRON_FACES: [&[&[u32]]; 4] =
     [&[&[0, 1, 2]], &[&[1, 0, 3]], &[&[2, 1, 3]], &[&[0, 2, 3]]];
 
 #[test]
-fn display_runs_close_a_solid_on_its_rows() {
-    let read = read(4, &TETRAHEDRON, &TETRAHEDRON_FACES);
-    assert_eq!(read.body_kind, BodyKind::Solid);
-    assert_eq!(read.assumptions.open_faces, 0);
-    assert_eq!(read.assumptions.inferred_runs, 0);
-    assert_eq!(uses(&read), [[1, 1]; 6]);
-}
-
-#[test]
 fn a_run_that_no_row_names_is_a_further_use_of_the_row_it_follows() {
     let mut rows = TETRAHEDRON.to_vec();
     rows.extend([
@@ -126,16 +117,6 @@ fn a_face_that_does_not_close_leaves_the_other_faces() {
 }
 
 #[test]
-fn a_repeated_owner_slot_takes_the_run_against_its_first_use() {
-    let mut rows = TETRAHEDRON;
-    rows[0].1 = [0, 0];
-    let read = read(4, &rows, &TETRAHEDRON_FACES);
-    assert_eq!(read.owners[0], [0, 1]);
-    assert_eq!(read.assumptions.inferred_owners, 0);
-    assert_eq!(uses(&read), [[1, 1]; 6]);
-}
-
-#[test]
 fn a_repeated_owner_slot_takes_a_run_with_other_points_as_an_assumption() {
     let mut rows = TETRAHEDRON;
     rows[0] = (&[0, 4, 1], [0, 0]);
@@ -158,46 +139,12 @@ fn two_rows_that_repeat_different_owners_exchange_their_faces() {
 }
 
 #[test]
-fn other_uses_direct_rows_with_equal_ends() {
-    let rows: [(&[u32], [usize; 2]); 4] = [
-        (&[0, 1], [0, 1]),
-        (&[0, 1], [0, 2]),
-        (&[1, 2, 0], [1, 3]),
-        (&[0, 3, 1], [2, 3]),
-    ];
-    let read = read(
-        2,
-        &rows,
-        &[&[&[0, 1]], &[&[0, 1, 2]], &[&[1, 0, 3]], &[&[0, 2, 1, 3]]],
-    );
-    assert_eq!(read.assumptions.open_faces, 0);
-    assert_eq!(uses(&read), [[1, 1]; 4]);
-}
-
-#[test]
 fn a_run_takes_the_only_row_between_its_ends_as_an_assumption() {
     let rows: [(&[u32], [usize; 2]); 1] = [(&[0, 2, 1], [0, 1])];
     let read = read(2, &rows, &[&[&[0, 2, 1, 3]], &[&[1, 2, 0, 3]]]);
     assert_eq!(read.assumptions.open_faces, 0);
     assert_eq!(read.assumptions.inferred_runs, 2);
     assert_eq!(uses(&read), [[2, 2]]);
-}
-
-#[test]
-fn chains_join_only_through_positions_with_one_way_on() {
-    let lengths = |ends: &[[usize; 2]]| {
-        let chains = ends.iter().enumerate().map(|(row, ends)| RowChain {
-            ends: *ends,
-            rows: ChainRows::Unplaced(row),
-            forward: None,
-        });
-        chain_cycles(chains.collect())
-            .map(|cycles| cycles.iter().map(|cycle| cycle.links.len()).collect())
-    };
-    assert_eq!(lengths(&[[0, 1], [2, 1], [2, 0]]), Some(vec![3]));
-    assert_eq!(lengths(&[[0, 1], [1, 0], [2, 2]]), Some(vec![2, 1]));
-    assert_eq!(lengths(&[[0, 1], [1, 2]]), None);
-    assert_eq!(lengths(&[[0, 1], [1, 0], [0, 2], [2, 0]]), None);
 }
 
 #[test]

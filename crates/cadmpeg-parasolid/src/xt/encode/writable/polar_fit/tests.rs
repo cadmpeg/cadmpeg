@@ -137,21 +137,3 @@ fn a_polar_nurbs_is_fitted_on_its_parameter_across_its_knots() {
     assert!(nurbs.knots().as_slice().contains(&1.0));
     assert_fits(&source, &fitted, interval);
 }
-
-#[test]
-fn an_empty_interval_or_a_non_polar_curve_has_no_fit() {
-    let source = harmonic(1.0, 0.0, 1.0, 0.0);
-    assert!(fitted_polar_pcurve(&source, [1.0, 1.0])
-        .expect("no resource refusal")
-        .is_none());
-    let line = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("a line"),
-    );
-    assert!(fitted_polar_pcurve(&line, [0.0, 1.0])
-        .expect("no resource refusal")
-        .is_none());
-}

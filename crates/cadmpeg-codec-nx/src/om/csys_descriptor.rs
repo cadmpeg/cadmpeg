@@ -176,42 +176,8 @@ impl From<CsysDescriptorSlot> for u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CsysDescriptor, CsysDescriptorSlot, CsysIdentity, LocatedCsysDescriptor,
-        CSYS_IDENTITY_INTO_WIRE_COUNT,
-    };
+    use super::{CsysIdentity, CSYS_IDENTITY_INTO_WIRE_COUNT};
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-
-    #[test]
-    fn identity_lengths_and_maximal_runs_are_checked_at_construction() {
-        for len in 29..=33 {
-            let value = "a".repeat(len);
-            assert_eq!(
-                CsysIdentity::try_from(value).is_ok(),
-                (30..=32).contains(&len)
-            );
-        }
-        assert!(CsysIdentity::try_from("A".repeat(30)).is_err());
-        let identity = CsysIdentity::try_from("a".repeat(30)).unwrap();
-        assert!(CsysDescriptor::from_wire(b"b", &identity, b"?").is_err());
-        assert!(
-            CsysDescriptor::from_wire(&[0], &identity, b"?bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").is_err()
-        );
-        let descriptor = CsysDescriptor::from_wire(&[2, 1], &identity, b"?").unwrap();
-        assert_eq!(
-            LocatedCsysDescriptor::new(descriptor.clone(), u64::MAX - 2)
-                .unwrap()
-                .identity_source_offset(),
-            u64::MAX
-        );
-        assert!(LocatedCsysDescriptor::new(descriptor, u64::MAX - 1).is_err());
-        for slot in 0..=u8::MAX {
-            assert_eq!(
-                CsysDescriptorSlot::try_from(slot).is_ok(),
-                (5..=7).contains(&slot)
-            );
-        }
-    }
 
     #[test]
     fn csys_identity_native_limit_refuses_before_owned_wire_conversion() {

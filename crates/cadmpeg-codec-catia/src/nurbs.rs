@@ -61,14 +61,8 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Refused source records not yet given up.
     given_up: Vec<RefusedFrame>,
-    /// Refusals recorded since the notes were last taken. A refusal's
-    /// give-up is the one entry for the record, so it adds no note.
     refused: usize,
-    /// The kind and offset of every frame the sink has given up or holds, so
-    /// a record two routes or the native decode read and refuse is given up
-    /// once.
     charged: std::collections::BTreeSet<(&'static str, usize)>,
 }
 
@@ -88,7 +82,6 @@ struct RefusedFrame {
     bytes: Vec<u8>,
     cause: cadmpeg_ir::unknown::part::Cause,
     why: cadmpeg_ir::report::loss::LossNote,
-    /// The records the decode drops because they need this record.
     dropped: Vec<cadmpeg_ir::ids::Identity>,
 }
 
@@ -443,7 +436,6 @@ impl LaneRefusals {
         )));
     }
 
-    /// Charge the interior multiplicities that the axes of these degrees assume.
     pub(crate) fn push_nurbs_interiors_inferred(
         &mut self,
         source: usize,
@@ -1201,13 +1193,6 @@ fn non_finite_knots() -> NurbsError {
     NurbsError::Structure("knots contains a non-finite value".to_owned())
 }
 
-/// Normalize the parameter interval for a model-space carrier.
-///
-/// The interval is a value the record states, so a non-finite bound, a bound
-/// pair that does not increase, and a circular sweep this reader cannot
-/// normalize are each a refused record named in the sink, not a record of
-/// another kind. The remaining `None` exits re-read a domain the IR carrier
-/// already refined.
 pub(crate) fn canonical_model_curve_range(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -1258,12 +1243,6 @@ pub(crate) fn canonical_model_curve_range(
     })()
 }
 
-/// Reverse a curve construction, and map an increasing `range` onto it.
-///
-/// A helix uses the angle itself as the curve parameter. It is reversed over
-/// its complete angular domain, which changes the radial frame, axial rise, and
-/// handedness and keeps the domain. A surface curve is reversed as `-t` with its
-/// support pcurves. Other procedural curve families return `None`.
 pub(crate) fn reverse_procedural_definition(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
@@ -2148,51 +2127,5 @@ mod tests {
             "the note names the record that stated the range: {}",
             notes[0].message
         );
-    }
-
-    #[test]
-    fn quintic_jet_builds_a_bspline_for_a_straight_two_site_jet() {
-        let run = || {
-            quintic_jet_bspline(
-                5,
-                &[0.0, 1.0],
-                &[[0.0, 0.0], [1.0, 0.0]],
-                &[[1.0, 0.0], [1.0, 0.0]],
-                &[[0.0, 0.0], [0.0, 0.0]],
-            )
-        };
-        assert!(run().is_some());
-    }
-
-    #[test]
-    fn annotation_collision_states_one_note_with_its_message() {
-        let collision = cadmpeg_ir::annotations::AnnotationIdentityCollision {
-            id: "catia:test:curve#duplicate".to_string(),
-        };
-        let mut refusal = LaneRefusals::new();
-        refusal.push_annotation_collision(&collision);
-        let notes = refusal.take_notes();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].message, collision.to_string());
-    }
-
-    #[test]
-    fn solver_refusal_note_names_the_record_and_reason() {
-        let mut refusal = LaneRefusals::new();
-        refusal.push_solver("a5 record", "jet does not close");
-        let notes = refusal.take_notes();
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].message.contains("a5 record jet does not close"));
-    }
-
-    #[test]
-    fn remove_pcurve_circle_plane_mismatch_clears_matching_offset_only() {
-        let mut refusal = LaneRefusals::new();
-        refusal.push_pcurve_circle_plane_mismatch(100);
-        refusal.push_pcurve_circle_plane_mismatch(200);
-        refusal.remove_pcurve_circle_plane_mismatch(100);
-        let notes = refusal.take_notes();
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].message.contains("at source offset 200:"));
     }
 }

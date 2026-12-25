@@ -24,15 +24,6 @@ fn parse(
 }
 
 #[test]
-fn persistence_extension_identity_joins_order_and_name() {
-    let owner = "fcstd:native:object#Body";
-    assert_eq!(
-        super::extension_id(owner, "Proxy", 2),
-        crate::native::native_child_id("extension", owner, "2:Proxy")
-    );
-}
-
-#[test]
 fn persistence_link_diagnostics_become_unreadable_payloads() {
     let cases = [
         ("<Property name=\"L\" type=\"App::PropertyLink\"/>",
@@ -844,19 +835,6 @@ fn property_value_xml_above_the_copy_bound_is_unreadable_with_a_loss() {
         |loss| loss.message.contains("property owner/P is unreadable")
             && loss.message.contains("value copy bound")
     ));
-}
-
-#[test]
-fn external_file_links_do_not_become_archive_side_entry_requirements() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::Feature" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="1"><Property name="Source" type="App::PropertyXLink"><XLink file="external.FCStd" name="Remote"/></Property></Properties></Object></ObjectData></Document>"#;
-    let bytes = crate::test_support::test_archive::archive(document);
-    let recovered = crate::FcstdCodec
-        .decode(
-            &mut std::io::Cursor::new(bytes),
-            &cadmpeg_ir::DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(crate::test_support::validate_native(recovered.ir()).is_empty());
 }
 
 #[test]

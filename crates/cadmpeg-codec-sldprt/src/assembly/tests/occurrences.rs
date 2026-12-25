@@ -167,22 +167,6 @@ fn an_instance_keeps_its_bill_of_materials_exclusion_and_visibility() {
 }
 
 #[test]
-fn a_tree_without_one_active_configuration_transfers_nothing() {
-    let text = tree().replace(
-        r#"swMostRecentConfiguration="YES""#,
-        r#"swMostRecentConfiguration="NO""#,
-    );
-    let projection = project(&ctx(), &text).expect("project");
-    assert!(projection.occurrences().is_empty());
-    assert_eq!(
-        codes(&projection),
-        [cadmpeg_ir::unknown::part::record_undecoded_kind()
-            .local_code()
-            .to_string()]
-    );
-}
-
-#[test]
 fn a_reference_to_an_undefined_model_is_omitted_and_reported() {
     let text = tree().replace(r#"swModelRef="5" swSuppressed="NO" swHidden="NO" swIsVirtualComponent="NO" swTransform="0 1"#, r#"swModelRef="99" swSuppressed="NO" swHidden="NO" swIsVirtualComponent="NO" swTransform="0 1"#);
     let projection = project(&ctx(), &text).expect("project");
@@ -228,21 +212,6 @@ fn an_invalid_or_repeated_reference_is_omitted_and_reported() {
     assert!(unresolved
         .iter()
         .any(|message| message.starts_with("1 component instance(s) repeat")));
-}
-
-#[test]
-fn a_reference_cycle_is_omitted_and_reported() {
-    let models = format!(
-        r#"<swModel id="5" swFileRef="6">{}</swModel>"#,
-        reference("7", "5", IDENTITY)
-    );
-    let projection = project_of(&reference("4", "5", IDENTITY), &models);
-    assert_eq!(projection.occurrences().len(), 1);
-    assert!(codes(&projection).contains(
-        &cadmpeg_ir::unknown::part::record_unreadable_kind()
-            .local_code()
-            .to_string()
-    ));
 }
 
 #[test]

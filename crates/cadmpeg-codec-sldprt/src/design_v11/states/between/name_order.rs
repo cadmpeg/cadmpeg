@@ -159,11 +159,12 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
     use cadmpeg_ir::ids::FaceId;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn crossing_shared_positions_restates_inherited_names_without_topology() {
-        let producer = FeatureId::mint("sldprt:model:feature#producer").unwrap();
-        let entity = EntityRef::Face(FaceId::mint("sldprt:brep:face#f").unwrap());
+        let producer = mint::<FeatureId>("sldprt:model:feature#producer");
+        let entity = EntityRef::Face(mint::<FaceId>("sldprt:brep:face#f"));
         let timeline = Timeline(HashMap::from([(&producer, 1)]));
         let entry = NameEntry {
             name: Some(TopoName::Generated {

@@ -13,6 +13,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::support_uv::{complete_support_uv, SerializedSupportUv};
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 fn completed_first_side(keep_opposite: bool) -> (Option<PcurveGeometry>, bool) {
@@ -24,8 +25,7 @@ fn completed_first_side(keep_opposite: bool) -> (Option<PcurveGeometry>, bool) {
         let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
         let mut result = EditableDecodeResult::from(result);
         let mut lane: ProceduralCurve = result.ir().geometry.procedural_curves[0].clone();
-        let id = ProceduralCurveId::mint("test:model:entity#synthetic:completion-order")
-            .expect("identity grammar");
+        let id = mint::<ProceduralCurveId>("test:model:entity#synthetic:completion-order");
         lane.id = id.clone();
         lane.edit_definition(|definition| {
             super::edit_support_sides(definition, |sides| {
@@ -49,8 +49,7 @@ fn completed_first_side(keep_opposite: bool) -> (Option<PcurveGeometry>, bool) {
                 .find(|curve| curve.id == owner)
                 .unwrap()
                 .clone();
-            carrier.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#completion-order")
-                .expect("identity grammar");
+            carrier.id = mint::<cadmpeg_ir::ids::CurveId>("test:model:curve#completion-order");
             let cadmpeg_ir::geometry::CurveGeometry::Procedural { construction, .. } =
                 &mut carrier.geometry
             else {

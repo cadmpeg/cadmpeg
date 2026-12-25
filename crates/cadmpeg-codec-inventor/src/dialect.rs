@@ -98,8 +98,6 @@ fn join(values: impl IntoIterator<Item = String>) -> String {
 enum InventorDialect {
     /// `RSeDb` schema 31 and `RSe` Meta Stream version 8, both declared.
     Cfb3Rse31Meta8,
-    /// The mandatory totality row: any other declaration, and
-    /// the absence of one. Admitted and degraded, never refused.
     Unknown,
 }
 
@@ -116,16 +114,10 @@ impl InventorDialect {
 }
 
 pub(crate) struct DialectRecovery {
-    /// CFB major version, as the compound header declared it.
     cfb_major_version: u16,
-    /// Distinct `RSeDb` schema declarations, ascending.
     schemas: Vec<RseSchema>,
-    /// Declared schemas whose bodies did not frame under the schema-31 grammar.
     unframed_schemas: Vec<RseSchema>,
-    /// Distinct `RSe` Meta Stream declarations, ascending.
     meta_streams: Vec<MetaStreamDeclaration>,
-    /// Declared Meta Streams whose bodies did not frame under the version-8
-    /// grammar.
     unframed_meta_streams: Vec<MetaStreamDeclaration>,
 }
 
@@ -325,15 +317,6 @@ pub(crate) fn dialect_loss(matched: &DialectMatch, recovery: &DialectRecovery) -
     }
 }
 
-/// Classifies a kernel layer only when the active carrier provides kernel
-/// evidence.
-///
-/// A selected carrier has an ASM or ACIS signature. Failure to parse its
-/// header therefore maps to the total kernel row. `Unavailable` is a
-/// host-selection state: it does not prove that a kernel stream exists, so
-/// manufacturing `acis:unknown` for it would turn missing carrier evidence
-/// into a false kernel identity. Inspection and decode both call this
-/// function and therefore make the same distinction.
 fn kernel_layer_for_state(state: &ActiveCarrierState<'_>) -> Option<DialectMatch> {
     match state {
         ActiveCarrierState::Selected(carrier) => Some(cadmpeg_asm::dialect::classify(

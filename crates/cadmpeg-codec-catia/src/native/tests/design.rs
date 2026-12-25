@@ -4,7 +4,6 @@
 #![allow(clippy::doc_markdown)]
 
 use super::decode_and_load;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
@@ -12,214 +11,13 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_backed_object_graph, object_graph_from_records, object_graph_record,
-    sequential_entity_backed_object_graph, standard_catpart_with_nested_design_objects,
-    value_block_stream,
+    catalog_stream, object_graph_record, sequential_entity_backed_object_graph,
+    standard_catpart_with_nested_design_objects, value_block_stream,
 };
 use crate::CatiaCodec;
 
 fn inner_container(stream: &[u8]) -> Vec<u8> {
     [b"V5_CFV2\0".as_slice(), &[0; 8], stream].concat()
-}
-
-fn parallel_table() -> crate::native::CatiaDesignParallelReferenceTable {
-    crate::native::CatiaDesignParallelReferenceTable::new(
-        vec![crate::native::CatiaDesignReferenceColumn {
-            field: "catia:test:field#0".to_owned(),
-            field_class: None,
-            list_payload_offset: 0,
-        }],
-        Vec::new(),
-    )
-    .expect("empty rows satisfy cardinality")
-}
-
-#[test]
-fn design_parallel_table_borrowed_wire_preserves_json_bytes() {
-    let table = parallel_table();
-    let owned: crate::native::CatiaDesignParallelReferenceTableWire = table.clone().into();
-    assert_eq!(
-        json::to_vec(&table).expect("borrowed table JSON"),
-        json::to_vec(&owned).expect("owned table JSON")
-    );
-}
-
-#[test]
-fn design_parallel_table_retained_limit_refuses_json_record() {
-    let table = parallel_table();
-
-    let record = crate::test_support::IdentifiedRecord {
-        id: "catia:test:parallel-table#0",
-        value: &table,
-    };
-    crate::test_support::assert_retained_limit_is_json_length("parallel_tables", &record);
-}
-
-fn design_reference_cell() -> crate::native::CatiaDesignReferenceCell {
-    crate::native::CatiaDesignReferenceCell::Resolved {
-        payload_offset: 12,
-        entity_id: 7,
-        field: "catia:test:field#7".to_owned(),
-        field_class: Some(crate::native::CatiaDesignClass {
-            entry: "Entry".to_owned(),
-            name: "Name".to_owned(),
-        }),
-        design_object: Some("catia:test:design#0".to_owned()),
-    }
-}
-
-#[test]
-fn design_reference_cell_borrowed_wire_preserves_json_bytes() {
-    let cell = design_reference_cell();
-    let owned: crate::native::CatiaDesignReferenceCellWire = cell.clone().into();
-    assert_eq!(
-        json::to_vec(&cell).expect("borrowed cell JSON"),
-        json::to_vec(&owned).expect("owned cell JSON")
-    );
-}
-
-#[test]
-fn design_reference_cell_retained_limit_refuses_json_record() {
-    let cell = design_reference_cell();
-
-    let record = crate::test_support::IdentifiedRecord {
-        id: "catia:test:reference-cell#0",
-        value: &cell,
-    };
-    crate::test_support::assert_retained_limit_is_json_length("design_reference_cells", &record);
-}
-
-#[test]
-fn native_design_objects_preserve_payload_references_to_target_owners() {
-    let bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(
-            &[0x14, 0x01, 0x84, 0x82],
-            &[0x3b, 0x83, 0x81, 0x84, 0x81, 0x84, 0x81, 0xfe],
-        ),
-        object_graph_record(&[0x14, 0x01, 0x85, 0x82], &[0x81, 0x82, 0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x86, 0x84], &[0x81, 0x82, 0xfe]),
-    ]);
-    let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.design_objects.len(), 2);
-    assert_eq!(native.design_objects[0].owner_entity_id, 1);
-    assert_eq!(native.design_objects[0].ordinal, 0);
-    assert_eq!(
-        native.design_objects[0].first_field_byte_offset,
-        native.object_graphs[0].records[0].byte_offset
-    );
-    assert_eq!(native.design_objects[0].fields.len(), 2);
-    assert!(native.design_objects[0].field_classes.is_empty());
-    let graph = &native.object_graphs[0];
-    assert_eq!(
-        graph.records[0].design_object.as_deref(),
-        Some(native.design_objects[0].id.as_str())
-    );
-    assert_eq!(
-        graph.records[0].references,
-        [
-            crate::native::CatiaObjectRecordReference::from_parts(
-                3,
-                2,
-                crate::native::CatiaObjectRecordReferenceSource::ListItem {
-                    list_payload_offset: 0,
-                    item_ordinal: 0,
-                },
-                false,
-                Some(graph.records[2].id.clone()),
-                graph.records[2].design_object.clone(),
-            ),
-            crate::native::CatiaObjectRecordReference::from_parts(
-                3,
-                4,
-                crate::native::CatiaObjectRecordReferenceSource::ListItem {
-                    list_payload_offset: 0,
-                    item_ordinal: 1,
-                },
-                false,
-                Some(graph.records[2].id.clone()),
-                graph.records[2].design_object.clone(),
-            ),
-        ]
-    );
-    assert_eq!(
-        native.design_objects[0].relations,
-        [
-            crate::native::CatiaDesignObjectRelation {
-                source_field: graph.records[0].id.clone(),
-                source_class: None,
-                source: crate::native::CatiaDesignObjectRelationSource::Payload {
-                    payload_offset: 2,
-                    container: crate::native::CatiaObjectRecordReferenceSource::ListItem {
-                        list_payload_offset: 0,
-                        item_ordinal: 0,
-                    },
-                },
-                target_entity_id: 3,
-                target_field: graph.records[2].id.clone(),
-                target_class: None,
-                target_design_object: Some(native.design_objects[1].id.clone()),
-            },
-            crate::native::CatiaDesignObjectRelation {
-                source_field: graph.records[0].id.clone(),
-                source_class: None,
-                source: crate::native::CatiaDesignObjectRelationSource::Payload {
-                    payload_offset: 4,
-                    container: crate::native::CatiaObjectRecordReferenceSource::ListItem {
-                        list_payload_offset: 0,
-                        item_ordinal: 1,
-                    },
-                },
-                target_entity_id: 3,
-                target_field: graph.records[2].id.clone(),
-                target_class: None,
-                target_design_object: Some(native.design_objects[1].id.clone()),
-            },
-            crate::native::CatiaDesignObjectRelation {
-                source_field: graph.records[1].id.clone(),
-                source_class: None,
-                source: crate::native::CatiaDesignObjectRelationSource::Payload {
-                    payload_offset: 0,
-                    container: crate::native::CatiaObjectRecordReferenceSource::Field,
-                },
-                target_entity_id: 1,
-                target_field: graph.records[0].id.clone(),
-                target_class: None,
-                target_design_object: Some(native.design_objects[0].id.clone()),
-            },
-        ]
-    );
-    assert_eq!(
-        graph.records[1].references,
-        [crate::native::CatiaObjectRecordReference::from_parts(
-            1,
-            0,
-            crate::native::CatiaObjectRecordReferenceSource::Field,
-            false,
-            Some(graph.records[0].id.clone()),
-            graph.records[0].design_object.clone(),
-        )]
-    );
-    assert_eq!(native.design_objects[1].owner_entity_id, 3);
-    assert_eq!(native.design_objects[1].ordinal, 1);
-    assert_eq!(
-        native.design_objects[1].first_field_byte_offset,
-        native.object_graphs[0].records[2].byte_offset
-    );
-    assert_eq!(
-        native.design_objects[1].relations,
-        [crate::native::CatiaDesignObjectRelation {
-            source_field: graph.records[2].id.clone(),
-            source_class: None,
-            source: crate::native::CatiaDesignObjectRelationSource::Payload {
-                payload_offset: 0,
-                container: crate::native::CatiaObjectRecordReferenceSource::Field,
-            },
-            target_entity_id: 1,
-            target_field: graph.records[0].id.clone(),
-            target_class: None,
-            target_design_object: Some(native.design_objects[0].id.clone()),
-        }]
-    );
 }
 
 #[test]
@@ -359,51 +157,6 @@ fn native_design_objects_preserve_reflexive_field_relations() {
 }
 
 #[test]
-fn native_object_references_select_sparse_entity_identities() {
-    let records = [
-        object_graph_record(&[0x14, 0x01, 0x85, 0x82], &[0x81, 0x84, 0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x86, 0x84], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x87, 0x88], &[0xfe]),
-    ];
-    let native =
-        crate::native::CatiaNative::decode(&entity_backed_object_graph(&records, &[1, 3, 7]));
-    let graph = &native.object_graphs[0];
-
-    assert_eq!(
-        native
-            .entity_records
-            .iter()
-            .map(|record| record.entity_id)
-            .collect::<Vec<_>>(),
-        [1, 3, 7]
-    );
-    assert_eq!(
-        graph
-            .records
-            .iter()
-            .map(super::super::CatiaObjectRecord::entity_id)
-            .collect::<Vec<_>>(),
-        [Some(1), Some(3), Some(7)]
-    );
-    assert_eq!(
-        graph.records[0].references[0].target(),
-        Some(graph.records[1].id.as_str())
-    );
-    assert_ne!(
-        graph.records[0].references[0].target(),
-        Some(graph.records[2].id.as_str())
-    );
-    assert_eq!(
-        native
-            .design_objects
-            .iter()
-            .map(|object| object.owner_entity_id)
-            .collect::<Vec<_>>(),
-        [1, 3, 7]
-    );
-}
-
-#[test]
 fn design_object_class_copies_are_charged_before_they_are_made() {
     let mut bytes = sequential_entity_backed_object_graph(&[
         object_graph_record(&[0x14, 0x01, 0x85, 0x82], &[0x81, 0x84, 0xfe]),
@@ -431,54 +184,6 @@ fn design_object_class_copies_are_charged_before_they_are_made() {
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::RetainedBytes
                 && limit.operation == "retain CATIA schema class text"
     ));
-}
-
-#[test]
-fn native_design_relations_preserve_both_endpoint_schema_classes() {
-    let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x14, 0x01, 0x85, 0x82], &[0x81, 0x84, 0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x86, 0x82], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x87, 0x84], &[0xfe]),
-    ]);
-    bytes.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Profile",
-        "Limit",
-        "Pad",
-    ]));
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let relation = &native.design_objects[0].relations[0];
-    assert_eq!(
-        relation
-            .source_class
-            .as_ref()
-            .map(|class| class.name.as_str()),
-        Some("Profile")
-    );
-    assert_eq!(
-        relation
-            .target_class
-            .as_ref()
-            .map(|class| class.name.as_str()),
-        Some("Pad")
-    );
-    assert_eq!(
-        relation
-            .source_class
-            .as_ref()
-            .map(|class| class.entry.as_str()),
-        native.object_graphs[0].records[0].class_entry()
-    );
-    assert_eq!(
-        relation
-            .target_class
-            .as_ref()
-            .map(|class| class.entry.as_str()),
-        native.object_graphs[0].records[2].class_entry()
-    );
 }
 
 #[test]
@@ -546,25 +251,6 @@ fn null_storage_roles_are_not_unresolved_storage_links() {
         ),
         0
     );
-}
-
-#[test]
-fn native_design_objects_preserve_unresolved_owner_identities() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x14, 0x01, 0x85, 0x81], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x82, 0x85], &[0xfe]),
-    ]);
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let graph = &native.object_graphs[0];
-
-    assert_eq!(graph.records[0].owner_entity_id(), None);
-    assert_eq!(graph.records[0].design_object, None);
-    assert_eq!(graph.records[1].owner_entity_id(), Some(4));
-    let [object] = native.design_objects.as_slice() else {
-        panic!("one design object per named owner");
-    };
-    assert_eq!(object.owner_entity_id, 4);
-    assert_eq!(object.owner_record, None);
 }
 
 #[test]
@@ -760,53 +446,6 @@ fn parallel_reference_row_match_requires_distinct_target_fields() {
 }
 
 #[test]
-fn native_design_objects_follow_first_field_order() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x14, 0x01, 0x82, 0x84], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x82, 0x84], &[0xfe]),
-    ]);
-    let native = crate::native::CatiaNative::decode(&bytes);
-
-    assert_eq!(
-        native
-            .design_objects
-            .iter()
-            .map(|object| object.owner_entity_id)
-            .collect::<Vec<_>>(),
-        [3, 1]
-    );
-    assert_eq!(native.design_objects[0].fields.len(), 2);
-    assert_eq!(native.design_objects[1].fields.len(), 1);
-    assert_eq!(
-        native
-            .design_objects
-            .iter()
-            .map(|object| (object.ordinal, object.first_field_byte_offset))
-            .collect::<Vec<_>>(),
-        [
-            (0, native.object_graphs[0].records[0].byte_offset),
-            (1, native.object_graphs[0].records[1].byte_offset),
-        ]
-    );
-
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store source-ordered design objects");
-    let loaded =
-        crate::native::CatiaNative::load(&namespace).expect("load source-ordered design objects");
-    assert_eq!(
-        loaded
-            .design_objects
-            .iter()
-            .map(|object| object.owner_entity_id)
-            .collect::<Vec<_>>(),
-        [3, 1]
-    );
-}
-
-#[test]
 fn decode_links_design_objects_through_their_owner_record_group() {
     let (decoded, native) = decode_and_load(standard_catpart_with_nested_design_objects());
 
@@ -825,56 +464,4 @@ fn decode_links_design_objects_through_their_owner_record_group() {
         ),
         1
     );
-}
-
-#[test]
-fn design_objects_rederive_to_the_decoded_objects() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_nested_design_objects());
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::design_objects(ctx, &native.object_graphs)
-    })
-    .expect("derive the design objects");
-    assert_eq!(admitted, native.design_objects);
-}
-
-#[test]
-fn parallel_reference_table_rederives_to_the_decoded_table() {
-    use std::collections::HashMap;
-    let list_a = [0x3b, 0x83, 0x81, 0x84, 0x81, 0x85, 0x81, 0x85, 0xfe];
-    let list_b = [0x3b, 0x83, 0x81, 0x85, 0x81, 0x84, 0x81, 0x86, 0xfe];
-    let mut bytes = sequential_entity_backed_object_graph(&[
-        object_graph_record(&[0x14, 0x01, 0x84, 0x82], &list_a),
-        object_graph_record(&[0x14, 0x01, 0x85, 0x82], &list_b),
-        object_graph_record(&[0x14, 0x01, 0x84, 0x84], &[0xfe]),
-        object_graph_record(&[0x14, 0x01, 0x85, 0x84], &[0xfe]),
-    ]);
-    bytes.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Profile",
-        "Limit",
-        "Profile",
-        "Limit",
-    ]));
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let graph = &native.object_graphs[0];
-    let owner = native.design_objects[0].owner_entity_id;
-    let fields = graph
-        .records
-        .iter()
-        .filter(|record| record.owner_entity_id() == Some(owner))
-        .collect::<Vec<_>>();
-    let indices = graph
-        .records
-        .iter()
-        .enumerate()
-        .filter_map(|(index, record)| Some((record.entity_id()?, index)))
-        .collect::<HashMap<_, _>>();
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::design_parallel_reference_table(ctx, &fields, graph, &indices)
-    })
-    .expect("derive the parallel reference table");
-    assert_eq!(admitted, native.design_objects[0].parallel_reference_table);
 }

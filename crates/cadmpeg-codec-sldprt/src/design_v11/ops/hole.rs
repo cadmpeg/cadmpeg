@@ -186,9 +186,6 @@ impl<'a> Reader<'a> {
         [position, profile]
     }
 
-    /// The position sketch, unless an indexed point marker of it names more
-    /// than one of its points. A marker that names none does not leave the
-    /// positions unread.
     fn planar_hole_sketch(
         &self,
         position: &records::Feature,
@@ -982,8 +979,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let named = context.read.objects.hole_targets.get(&reader.record.id);
     let named = named.and_then(|named| reader.body_picks(&named.iter().collect::<Vec<_>>()));
     let targets = if let Some(bodies) = named {
-        // The identifiers are more than the bodies that the hole names, so they do not
-        // name the same selection.
         let mut bodies = bodies;
         let ids = ids.filter(|ids| !ids.is_empty());
         let ids = ids.map(|ids| vec![super::body::local_ids(ids)]);
@@ -1023,11 +1018,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The bodies that a hole cuts, from the records `makers` of the features that
-/// made its body identifiers. Each feature gives the body that it changes an
-/// identifier of its own, so the identifiers of one body run back from the last
-/// feature that changes it to the one that makes it. `None` where a feature
-/// before that one states no Boolean, and where the last one is a cut.
 fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
     use super::swept::{source_boolean, SourceBoolean};
     use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -1037,7 +1027,6 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
     let mut bodies = Vec::new();
     for (index, maker) in makers.iter().enumerate() {
         if makers[..index].contains(maker) {
-            // A feature gives one body one identifier.
             return None;
         }
         let last = index + 1 == makers.len();
@@ -1054,7 +1043,6 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
         let stored = context.read.objects.operations.get(maker).cloned();
         let makes = match source_boolean(record).or(stored.map(SourceBoolean::Apply)) {
             Some(SourceBoolean::NewBody) => true,
-            // A cut makes no body, so the feature that made it is missing.
             Some(SourceBoolean::Apply(BooleanOp::Cut | BooleanOp::Intersect)) if last => {
                 return None;
             }
@@ -1075,18 +1063,9 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
     super::picks::named(bodies.into_iter())
 }
 
-/// What the stored solid shows of the points of a position sketch that it
-/// drills in part. Every point stays a position of the hole, except as
-/// [`Self::Free`] states.
 enum Drilled {
-    /// The solid is the result of the hole, and no face that the hole made
-    /// passes through some points.
     Undrilled,
-    /// The faces that the hole made pass through every point that no curve
-    /// uses, and through no other point: those points are its positions.
     Free(Picks<cadmpeg_ir::design::selection::Ordered>),
-    /// A bore passes through some points, but the faces of the hole or the
-    /// result of the hole are not stored.
     Unsure,
 }
 

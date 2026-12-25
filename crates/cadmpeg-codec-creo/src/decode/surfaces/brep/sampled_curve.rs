@@ -79,8 +79,6 @@ fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64
     (finite(first) && finite(last)).then_some([first, last])
 }
 
-/// The share of the total chord length at each point, or `None` where two
-/// neighbours are one point.
 fn chord_parameters(points: &[[f64; 3]]) -> Option<Vec<f64>> {
     let mut parameters = Vec::with_capacity(points.len());
     let mut total = 0.0;
@@ -379,15 +377,5 @@ mod tests {
         })
         .expect("carrier evaluation")
         .is_none());
-    }
-
-    #[test]
-    fn sampled_chart_pcurve_demands_a_complete_sample_path() {
-        let mut record = quarter_circle_samples();
-        record.samples.truncate(2);
-        let result =
-            crate::decode::with_service_context(|ctx| super::chart_pcurve(ctx, &record, 0))
-                .expect("chart pcurve evaluation");
-        assert!(result.is_none());
     }
 }

@@ -481,9 +481,6 @@ impl FeatureOperation {
         )
     }
 
-    /// The operation's family: the [`OperationFamily`] whose wire name is
-    /// the operation's `kind`. `Unresolved` states its own family; `Native`
-    /// and `Stored` have none.
     pub(crate) fn family(&self) -> Option<OperationFamily> {
         if let Self::Unresolved { family, .. } = self {
             return Some(*family);
@@ -723,13 +720,9 @@ cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 
 enum Built<Output, Field> {
-    /// A solid output, with its form and its `Boolean`.
     Solid(Output),
-    /// A `Boolean` only.
     Joined(Field),
-    /// A result whose output is unstated.
     Unstated,
-    /// No `Boolean`.
     Absent,
 }
 

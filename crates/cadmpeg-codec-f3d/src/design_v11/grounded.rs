@@ -27,12 +27,7 @@ const PINNED_OCCURRENCE: &str = "occurrence";
 
 #[derive(Default)]
 struct Pins {
-    /// The occurrences of the pins' own documents that a pin fixes. An
-    /// occurrence that the root component does not hold has the features of
-    /// its pins.
     fixed: BTreeMap<OccurrenceId, Vec<FeatureId>>,
-    /// The number of pins in each document whose occurrence is not known, by
-    /// document prefix.
     unread: BTreeMap<String, usize>,
 }
 
@@ -265,14 +260,9 @@ fn list(features: &[FeatureId]) -> String {
 }
 
 struct Target<'k> {
-    /// The last occurrence of the model that a key names.
     occurrence: OccurrenceId,
-    /// The path to `occurrence` from the root component of the design. `None`
-    /// where the keys start inside a component that is placed more than once.
     path: Option<OccurrencePath>,
-    /// The keys below `occurrence`, which a linked design holds.
     below: &'k [String],
-    /// Whether the keys name an occurrence inside a linked design.
     linked: bool,
 }
 

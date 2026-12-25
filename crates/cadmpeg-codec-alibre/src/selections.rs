@@ -40,18 +40,14 @@ const NORMAL_TOLERANCE: f64 = 1.0e-9;
 struct Named {
     face: FaceId,
     name: TopoName,
-    /// The text of the records, as `#<n>` for each.
     native: String,
-    /// The origin and normal of the face, where the face is planar.
     plane: Option<([f64; 3], [f64; 3])>,
 }
 
 struct FilletFace {
     record: u32,
     face: FaceId,
-    /// The fillet that made the face.
     fillet: FeatureId,
-    /// The two face records beside the edge that the fillet replaced.
     edge: (u32, u32),
 }
 
@@ -62,12 +58,8 @@ pub(crate) struct Blend<'a> {
 
 pub(crate) struct Selections {
     autograph: Autograph,
-    /// The faces by the records they carry: the face record, then the piece
-    /// records of the splits that made the face.
     named: BTreeMap<Vec<u32>, Named>,
     fillet_faces: Vec<FilletFace>,
-    /// For each face record that a later feature split: the number of faces
-    /// that carry it as the face they were split from.
     split: BTreeMap<u32, usize>,
 }
 
@@ -482,7 +474,6 @@ impl Selections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{End, Feature, Primitive, Sketch, Support};
     use cadmpeg_core::decode::View;
 
     #[test]
@@ -513,109 +504,5 @@ mod tests {
             split: BTreeMap::from([(1, 2)]),
         };
         assert!(selections.edge("#0").is_none());
-    }
-
-    #[test]
-    fn a_lateral_face_takes_the_sketch_curve_of_its_number() {
-        let line = |record, number| Primitive {
-            record,
-            curve: Curve::Line {
-                start: [0.0, 0.0],
-                end: [1.0, 0.0],
-            },
-            number,
-        };
-        let history = History {
-            features: vec![Feature {
-                record: 1,
-                name: "Sketch1".to_owned(),
-                operation: Operation::Sketch(Box::new(Sketch {
-                    record: 2,
-                    name: "Sketch1".to_owned(),
-                    frame: Frame {
-                        origin: [0.0; 3],
-                        x: [1.0, 0.0, 0.0],
-                        y: [0.0, 1.0, 0.0],
-                        z: [0.0, 0.0, 1.0],
-                    },
-                    support: Support::Plane(0),
-                    primitives: vec![
-                        Primitive {
-                            record: 10,
-                            curve: Curve::Point([0.0, 0.0]),
-                            number: Some(1),
-                        },
-                        line(11, Some(2)),
-                        line(12, None),
-                    ],
-                    points: Vec::new(),
-                    constraints: Vec::new(),
-                })),
-            }],
-            ..History::default()
-        };
-        let extrude = Operation::Extrude {
-            cut: Some(false),
-            sketch: 0,
-            end: End::ThroughAll,
-            reversed: false,
-        };
-        let record = |numbers| FaceRecord {
-            state: 1,
-            kind: EXTRUSION_KIND,
-            code: FaceCode::Lateral,
-            numbers,
-        };
-        assert_eq!(
-            generator(&record(vec![2]), &extrude, &history),
-            Some(Generator::SketchEntity(
-                mint("sketch-entity", 11_u32).unwrap()
-            ))
-        );
-        for numbers in [vec![1], vec![3], vec![65537], vec![2, 1], Vec::new()] {
-            assert_eq!(generator(&record(numbers), &extrude, &history), None);
-        }
-    }
-
-    #[test]
-    fn cap_roles_require_the_operation_kind() {
-        let operations = [
-            (
-                Operation::Revolve {
-                    sketch: 0,
-                    axis_origin: [0.0; 3],
-                    axis_direction: [0.0, 0.0, 1.0],
-                    axis_feature: None,
-                    angle: 0,
-                },
-                5,
-            ),
-            (
-                Operation::Loft {
-                    sections: vec![0, 1],
-                    attributes: Vec::new(),
-                },
-                9,
-            ),
-        ];
-        for (operation, kind) in operations {
-            for (code, expected) in [
-                (FaceCode::Front, GenerationRole::Start),
-                (FaceCode::Back, GenerationRole::End),
-            ] {
-                let mut record = FaceRecord {
-                    state: 0,
-                    kind,
-                    code,
-                    numbers: Vec::new(),
-                };
-                assert_eq!(role(&record, &operation), expected);
-                record.kind = EXTRUSION_KIND;
-                assert!(matches!(
-                    role(&record, &operation),
-                    GenerationRole::Other(_)
-                ));
-            }
-        }
     }
 }

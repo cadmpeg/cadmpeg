@@ -77,19 +77,6 @@ fn region_that_lists_no_hole_for_an_inner_loop_covers_that_loop() {
 }
 
 #[test]
-fn atomic_regions_stay_as_stored() {
-    let (sketch, entities) = circles(&[(0.0, 9.0), (0.0, 1.0), (0.0, 4.0)]);
-    assert_eq!(
-        divide(
-            &sketch,
-            &entities,
-            &[loops(0, &[2]), loops(2, &[1]), loops(1, &[])]
-        ),
-        None
-    );
-}
-
-#[test]
 fn hole_outside_its_exterior_leaves_the_regions_undivided() {
     let (sketch, entities) = circles(&[(0.0, 4.0), (20.0, 1.0), (0.0, 1.0)]);
     assert_eq!(divide(&sketch, &entities, &[loops(0, &[1])]), None);

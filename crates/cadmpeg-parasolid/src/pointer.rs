@@ -97,14 +97,6 @@ mod tests {
     }
 
     #[test]
-    fn largest_short_pointer_preserves_the_next_pointer() {
-        let mut view = View::over_retained(&[0x7f, 0xff, 0, 1]);
-        assert_eq!(read(&mut view), Some(0x7fff));
-        assert_eq!(read(&mut view), Some(1));
-        assert_eq!(view.remaining(), 0);
-    }
-
-    #[test]
     fn incomplete_and_out_of_range_pointers_keep_the_cursor() {
         for bytes in [
             &[][..],

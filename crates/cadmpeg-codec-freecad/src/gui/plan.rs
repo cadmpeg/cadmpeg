@@ -41,7 +41,6 @@ pub(super) enum Assignment<T> {
 }
 
 impl AppearancePlan {
-    /// Adds the binding `id` of `appearance` to `target`, as `object_id` states it.
     pub(super) fn bind(
         &mut self,
         id: AppearanceBindingId,

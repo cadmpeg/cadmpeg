@@ -82,11 +82,7 @@ impl Arc {
 }
 
 enum Projection {
-    /// A segment between two of the landmarks, which contains all of them: the
-    /// ends of the edge, and the points where a circle that is perpendicular to
-    /// the plane turns back.
     Segment(Vec<Point3>),
-    /// A circular edge that is parallel to the plane.
     Arc(Arc),
 }
 

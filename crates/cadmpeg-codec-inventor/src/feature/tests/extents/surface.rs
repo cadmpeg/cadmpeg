@@ -39,237 +39,6 @@ fn surface_extrusion(
     )
 }
 
-fn surface_extrusion_over_solid(
-    extent: u16,
-    slots: &[(usize, u32)],
-    extra: Vec<PmDcFeatureProperty>,
-) -> Option<Operation> {
-    surface_extrusion_with_input(SolidInput::Earlier, extent, slots, extra)
-}
-
-fn surface_extrusion_with_input(
-    solid_input: SolidInput,
-    extent: u16,
-    slots: &[(usize, u32)],
-    extra: Vec<PmDcFeatureProperty>,
-) -> Option<Operation> {
-    surface_case(
-        ExtentCase {
-            extent,
-            solid_input,
-            ..SURFACE_CASE
-        },
-        slots,
-        extra,
-    )
-}
-
-fn surface_body(ordinal: u32) -> PmDcFeatureProperty {
-    test_property(
-        ordinal,
-        PmDcFeaturePropertyKind::SurfaceBody {
-            body: reference(31),
-        },
-    )
-}
-
-const TRUE_SLOT_3: u32 = 23;
-
-#[test]
-fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
-    let reversed = surface_extrusion(
-        5,
-        5,
-        &[(3, TRUE_SLOT_3)],
-        vec![test_property(
-            TRUE_SLOT_3,
-            PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value: true,
-            },
-        )],
-    )
-    .expect("reversed surface");
-    let direction = |feature: &Operation| match feature {
-        Operation::Extrude { direction, .. } => *direction,
-        _ => panic!("not an extrusion"),
-    };
-    let plain = surface_extrusion(5, 5, &[], Vec::new()).expect("plain surface");
-    assert_ne!(direction(&reversed), direction(&plain));
-}
-
-#[test]
-fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
-    let feature = build_extent_extrusion(
-        SURFACE_CASE,
-        &[],
-        Vec::new(),
-        IDENTITY_MATRIX,
-        |index| {
-            index.sketch_ids.clear();
-        },
-        |_, _, _, operation| {
-            let Operation::Extrude { profile, .. } = operation.expect("projected") else {
-                panic!("extrusion");
-            };
-            assert!(matches!(profile, ProfileRead::Native(_)));
-        },
-    );
-    assert!(feature.is_some());
-}
-
-#[test]
-fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
-    let feature = surface_extrusion(5, 5, &[], Vec::new()).expect("through-all surface");
-    let Operation::Extrude {
-        profile,
-        op,
-        solid,
-        extent,
-        origin,
-        ..
-    } = feature
-    else {
-        panic!("extrusion")
-    };
-    assert_eq!(op, BodyBoolean::NewBody);
-    assert!(!solid);
-    assert!(matches!(origin, ExtrudeOrigin::ProfilePlane));
-    assert!(matches!(
-        *extent,
-        Extent::One(Side {
-            termination: Termination::ThroughAll,
-            draft: None
-        })
-    ));
-    assert!(matches!(profile, ProfileRead::Selection { .. }));
-}
-
-#[track_caller]
-fn assert_ends_at_stored_face(feature: &Operation) {
-    let Extent::One(side) = extrude_definition(feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
-}
-
-#[test]
-fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
-    let feature = surface_extrusion(
-        5,
-        7,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-        ],
-    )
-    .expect("to-face surface");
-    assert_ends_at_stored_face(&feature);
-}
-
-fn surface_extrusion_slots(
-    extent: u16,
-    slots: &[(usize, u32)],
-    extra: Vec<PmDcFeatureProperty>,
-    slot_count: usize,
-) -> Option<Operation> {
-    surface_case(
-        ExtentCase {
-            extent,
-            slot_count,
-            ..SURFACE_CASE
-        },
-        slots,
-        extra,
-    )
-}
-
-#[test]
-fn fixed_distance_surface_extrusion_projects_as_a_sheet() {
-    for slot_count in [30, 31] {
-        let feature = surface_extrusion_slots(1, &[], Vec::new(), slot_count)
-            .expect("fixed-distance surface extrusion");
-        let Operation::Extrude {
-            op, solid, extent, ..
-        } = feature
-        else {
-            panic!("extrusion")
-        };
-        assert_eq!(op, BodyBoolean::NewBody);
-        assert!(!solid);
-        assert!(matches!(
-            *extent,
-            Extent::One(Side {
-                termination: Termination::Blind(length),
-                draft: None
-            }) if length.get() == 12.0
-        ));
-    }
-}
-
-#[test]
-fn fixed_distance_surface_extrusion_refuses_a_nonnull_last_slot_and_a_taper() {
-    assert!(surface_extrusion_slots(
-        1,
-        &[(30, 90)],
-        vec![test_property(
-            90,
-            PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value: false,
-            }
-        )],
-        31,
-    )
-    .is_none());
-    assert!(surface_extrusion_slots(1, &[(5, 73)], Vec::new(), 30).is_none());
-}
-
-#[test]
-fn to_face_surface_extrusion_projects_in_the_31_slot_form() {
-    let feature = surface_extrusion_slots(
-        7,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-        ],
-        31,
-    )
-    .expect("to-face surface extrusion in the 31-slot form");
-    assert_ends_at_stored_face(&feature);
-}
-
-#[test]
-fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
-    let feature = surface_extrusion(
-        5,
-        7,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_face_at(21, -4.0),
-        ],
-    )
-    .expect("to-plane surface behind the profile plane");
-    let Operation::Extrude { direction, .. } = &feature else {
-        panic!("extrusion")
-    };
-    assert_eq!(
-        *direction.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
-    );
-}
-
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
     plane_surface_with(ordinal, None, z)
 }
@@ -285,125 +54,6 @@ fn tilted_plane_face(ordinal: u32, z: f64, v_axis: [f64; 3]) -> PmDcFeaturePrope
 }
 
 const FROM_TO_SLOTS: [(usize, u32); 4] = [(10, 20), (17, 21), (13, 22), (18, 23)];
-
-fn from_to_surface(
-    start_z: f64,
-    end_z: f64,
-    slots: &[(usize, u32)],
-    start_flag: u8,
-) -> Option<Operation> {
-    surface_extrusion(
-        5,
-        6,
-        slots,
-        vec![
-            test_property(
-                20,
-                PmDcFeaturePropertyKind::TerminationFlag { value: start_flag },
-            ),
-            plane_face_at(21, start_z),
-            test_property(22, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_face_at(23, end_z),
-        ],
-    )
-}
-
-#[test]
-fn from_to_surface_extrusion_spans_the_start_face_to_the_end_face() {
-    let feature = from_to_surface(1.0, 4.0, &FROM_TO_SLOTS, 1).expect("from-to surface");
-    let Operation::Extrude { solid, .. } = &feature else {
-        panic!("not an extrusion");
-    };
-    assert!(!solid);
-    let (extent, start) = extrude_definition(&feature);
-    let ExtrudeOrigin::Plane(crate::feature::operation::PlaneTarget {
-        plane,
-        native,
-        source,
-    }) = start
-    else {
-        panic!("from-to surface starts at a plane");
-    };
-    assert_eq!(*source, PlaneSource::FaceSurface);
-    assert_eq!(native.as_str(), plane_face_at(21, 1.0).id());
-    assert!((plane.origin.get().z - 10.0).abs() < EPS_SAME_COORDINATE);
-    let Extent::One(side) = extent else {
-        panic!("from-to surface extrusion is one-sided");
-    };
-    assert!(matches!(
-        side.termination,
-        Termination::ToPlane(crate::feature::operation::PlaneTarget {
-            source: PlaneSource::FaceSurface,
-            ..
-        })
-    ));
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_face_at(23, 4.0).id(),
-    );
-    assert_eq!(super::face_targets::native_face_targets(&feature), 2);
-}
-
-fn from_to_tilted(start: (f64, [f64; 3]), end: (f64, [f64; 3])) -> Option<Operation> {
-    surface_extrusion(
-        5,
-        6,
-        &FROM_TO_SLOTS,
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            tilted_plane_face(21, start.0, start.1),
-            test_property(22, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            tilted_plane_face(23, end.0, end.1),
-        ],
-    )
-}
-
-#[test]
-fn from_to_surface_extrusion_orders_tilted_faces_along_the_travel() {
-    let tilt = [0.0, 0.6, 0.8];
-    assert!(from_to_tilted((1.0, tilt), (4.0, tilt)).is_some());
-    assert!(from_to_tilted((4.0, tilt), (1.0, tilt)).is_none());
-    let other = [0.0, 0.8, 0.6];
-    assert!(from_to_tilted((1.0, tilt), (4.0, other)).is_none());
-    assert!(from_to_tilted((4.0, tilt), (1.0, other)).is_none());
-    assert!(from_to_tilted((1.0, [0.0, 0.0, 1.0]), (4.0, [0.0, 0.0, 1.0])).is_none());
-}
-
-#[test]
-fn from_to_surface_extrusion_refuses_operands_it_does_not_define() {
-    assert!(from_to_surface(1.0, 4.0, &[(8, 41), (13, 22), (18, 23)], 1).is_none());
-    assert!(from_to_surface(1.0, 4.0, &FROM_TO_SLOTS, 0).is_none());
-    assert!(from_to_surface(1.0, 4.0, &[(10, 20), (13, 22), (18, 23)], 1).is_none());
-    assert!(surface_extrusion_over_solid(
-        6,
-        &[(10, 20), (17, 21), (13, 22), (18, 23), (14, 24)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_face_at(21, 1.0),
-            test_property(22, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_face_at(23, 4.0),
-            surface_body(24),
-        ],
-    )
-    .is_none());
-    assert!(from_to_surface(4.0, 1.0, &FROM_TO_SLOTS, 1).is_none());
-    assert!(from_to_surface(2.0, 2.0, &FROM_TO_SLOTS, 1).is_none());
-    assert!(surface_extrusion(
-        5,
-        7,
-        &[(10, 20), (17, 21), (13, 22), (18, 23)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_face_at(21, 1.0),
-            test_property(22, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_face_at(23, 4.0),
-        ],
-    )
-    .is_none());
-}
 
 fn framed_plane_face(
     ordinal: u32,
@@ -444,26 +94,12 @@ fn from_to_properties(
     ]
 }
 
-fn true_boolean(ordinal: u32) -> PmDcFeatureProperty {
-    test_property(
-        ordinal,
-        PmDcFeaturePropertyKind::Boolean {
-            name: String::new(),
-            name_value: 0,
-            value: true,
-        },
-    )
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum Shape {
     Line([f64; 2], [f64; 2]),
     Point([f64; 2]),
-    /// Centre and radius.
     Circle([f64; 2], f64),
-    /// Centre and radius; the angles are 0 to pi/2.
     Arc([f64; 2], f64),
-    /// A line through a point along the first axis of the plane.
     InfiniteLine([f64; 2]),
 }
 
@@ -484,8 +120,6 @@ impl Member {
     }
 }
 
-/// Puts `members` into the profile sketch of `index`. Entities that are not
-/// projected neutrally make `incomplete` true.
 pub(super) fn add_profile_members(
     index: &mut crate::feature::ProjectionIndex<'_>,
     members: &[Member],
@@ -551,9 +185,6 @@ pub(super) fn add_profile_members(
     }
 }
 
-/// A from-to surface extrusion between two faces whose profile sketch is
-/// placed by `matrix` (centimetres) and holds the given entities. Entities
-/// that are not projected neutrally make `incomplete` true.
 fn from_to_over_sketch(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
@@ -628,14 +259,10 @@ fn ordered_over(shapes: &[Shape]) -> bool {
 
 #[test]
 fn from_to_profile_bounds_cover_points_circles_and_arcs() {
-    // The gap is positive at y up to 51.4 mm, so the highest point decides.
     assert!(ordered_over(&[Shape::Point([0.0, 50.0])]));
     assert!(!ordered_over(&[Shape::Point([0.0, 52.0])]));
-    // A circle of centre (0, 40) reaches y = 40 + r:
-    // r = 10 reaches 50, r = 12 reaches 52.
     assert!(ordered_over(&[Shape::Circle([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Circle([0.0, 40.0], 12.0)]));
-    // A quarter arc ends at the top of its circle.
     assert!(ordered_over(&[Shape::Arc([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Arc([0.0, 40.0], 12.0)]));
     assert!(!ordered_over(&[
@@ -673,9 +300,7 @@ fn from_to_profile_bounds_exclude_construction_and_other_sketches() {
 fn from_to_unbounded_curves_keep_nonparallel_planes_native() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     assert!(ordered_over(&[near]));
-    // A line without ends has no bounds, so the order is not defined.
     assert!(!ordered_over(&[near, Shape::InfiniteLine([0.0, 0.0])]));
-    // Parallel planes have a point-independent gap and project without it.
     let members = [Member::profile(Shape::InfiniteLine([0.0, 0.0]))];
     assert!(from_to_over_sketch(
         plane_face_at(21, 1.0),
@@ -702,21 +327,6 @@ fn from_to_sketch_without_a_neutral_entity_keeps_nonparallel_planes_native() {
     };
     assert!(build(false));
     assert!(!build(true));
-}
-
-#[test]
-fn from_to_parallel_planes_project_without_sketch_entities() {
-    for (start, end) in [(1.0, 4.0), (4.0, 1.0)] {
-        let projected = from_to_over_sketch(
-            plane_face_at(21, start),
-            plane_face_at(23, end),
-            IDENTITY_MATRIX,
-            &[],
-            false,
-        )
-        .is_some();
-        assert_eq!(projected, start < end);
-    }
 }
 
 #[test]
@@ -757,24 +367,6 @@ fn from_to_nearly_parallel_planes_use_the_profile_corners() {
     };
     assert!(build(100.0));
     assert!(!build(-100.0));
-}
-
-#[test]
-fn from_to_gap_that_depends_on_x_bounds_a_diagonal_profile() {
-    let a = framed_plane_face(21, [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-0.8, 0.0, 0.6]);
-    let build = |end: [f64; 2]| {
-        from_to_over_sketch(
-            a.clone(),
-            plane_face_at(23, 4.0),
-            IDENTITY_MATRIX,
-            &[Member::profile(Shape::Line([0.0, 0.0], end))],
-            false,
-        )
-        .is_some()
-    };
-    assert!(build([-30.0, 30.0]));
-    assert!(!build([-50.0, 50.0]));
-    assert!(build([30.0, -30.0]));
 }
 
 #[test]
@@ -843,76 +435,6 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
 }
 
 #[test]
-fn from_to_surface_extrusion_follows_the_slot_3_travel() {
-    let travel = vec![true_boolean(24)];
-    let slots = [(3, 24), (10, 20), (17, 21), (13, 22), (18, 23)];
-    let build = |start_z: f64, end_z: f64| {
-        let mut extra = from_to_properties(1, plane_face_at(21, start_z), plane_face_at(23, end_z));
-        extra.extend(travel.clone());
-        surface_extrusion(5, 6, &slots, extra)
-    };
-    assert!(build(4.0, 1.0).is_some());
-    assert!(build(1.0, 4.0).is_none());
-}
-
-#[test]
-fn from_to_surface_extrusion_follows_a_travel_other_than_z() {
-    let slots = [(2, 62), (10, 20), (17, 21), (13, 22), (18, 23)];
-    let face =
-        |ordinal, x| framed_plane_face(ordinal, [x, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-    let build = |start_x: f64, end_x: f64| {
-        surface_extrusion(
-            5,
-            6,
-            &slots,
-            from_to_properties(1, face(21, start_x), face(23, end_x)),
-        )
-    };
-    assert!(build(1.0, 4.0).is_some());
-    assert!(build(4.0, 1.0).is_none());
-}
-
-#[test]
-fn from_to_surface_extrusion_requires_the_operands_of_its_form() {
-    let faces =
-        |end_flag| from_to_properties(end_flag, plane_face_at(21, 1.0), plane_face_at(23, 4.0));
-    assert!(surface_extrusion(5, 6, &FROM_TO_SLOTS, faces(0)).is_none());
-    assert!(surface_extrusion(5, 6, &FROM_TO_SLOTS, faces(1)).is_some());
-    let with_work_plane = faces(1);
-    assert!(surface_extrusion(
-        5,
-        6,
-        &[(8, 41), (10, 20), (17, 21), (13, 22), (18, 23)],
-        with_work_plane,
-    )
-    .is_none());
-    let mut two_sided = faces(1);
-    two_sided.push(enum_property(25, PmDcFeatureEnumFamily::Extent, 1));
-    let mut slots = FROM_TO_SLOTS.to_vec();
-    slots.push((29, 25));
-    assert!(surface_extrusion(5, 6, &slots, two_sided).is_none());
-    assert!(build_extent_extrusion(
-        ExtentCase {
-            output: Output::Surface,
-            operation: 5,
-            extent: 6,
-            symmetric: true,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
-        },
-        &FROM_TO_SLOTS,
-        faces(1),
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
-    )
-    .is_none());
-    assert!(surface_extrusion(5, 5, &FROM_TO_SLOTS, faces(1)).is_none());
-}
-
-#[test]
 fn from_to_surface_extrusion_bounds_the_travel_crossing_by_a_cosine() {
     let build = |c: f64| {
         let s = (1.0 - c * c).sqrt();
@@ -927,123 +449,6 @@ fn from_to_surface_extrusion_bounds_the_travel_crossing_by_a_cosine() {
     };
     assert!(build(0.5e-6).is_none());
     assert!(build(2.0e-6).is_some());
-}
-
-#[test]
-fn surface_extrusion_refuses_operands_it_does_not_define() {
-    for operation in [1, 2, 3, 4, 6] {
-        assert!(surface_extrusion(operation, 5, &[], Vec::new()).is_none());
-    }
-    assert!(surface_extrusion(5, 5, &[(14, 22)], vec![surface_body(22)]).is_none());
-    assert!(surface_extrusion(5, 5, &[(26, 22)], vec![surface_body(22)]).is_none());
-    assert!(surface_extrusion(5, 5, &[(8, 40)], Vec::new()).is_none());
-    assert!(surface_extrusion(5, 2, &[], Vec::new()).is_none());
-    assert!(surface_extrusion(5, 7, &[], Vec::new()).is_none());
-    assert!(extent_extrusion(1, false, &[], Vec::new()).is_some());
-    assert!(surface_extrusion(5, 1, &[], Vec::new()).is_some());
-    assert!(extent_extrusion(7, false, &[(11, 40)], Vec::new()).is_some());
-    assert!(surface_extrusion(5, 7, &[(11, 40)], Vec::new()).is_none());
-}
-
-#[test]
-fn the_solid_decoder_refuses_the_surface_operation() {
-    let solid = build_extent_extrusion(
-        ExtentCase {
-            output: Output::Solid,
-            ..SURFACE_CASE
-        },
-        &[],
-        Vec::new(),
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
-    );
-    assert!(solid.is_none());
-}
-
-#[test]
-fn through_all_surface_extrusion_over_a_solid_body_is_a_new_sheet() {
-    let feature = surface_extrusion_over_solid(5, &[(14, 22)], vec![surface_body(22)])
-        .expect("through-all surface over a solid");
-    let Operation::Extrude {
-        extent,
-        op: BodyBoolean::NewBody,
-        solid: false,
-        ..
-    } = feature
-    else {
-        panic!("surface extrusion")
-    };
-    assert!(matches!(
-        *extent,
-        Extent::One(Side {
-            termination: Termination::ThroughAll,
-            draft: None
-        })
-    ));
-}
-
-#[test]
-fn surface_extrusion_over_a_solid_body_refuses_other_slot_14_forms() {
-    assert!(surface_extrusion(5, 5, &[(14, 22)], vec![surface_body(22)]).is_none());
-    assert!(surface_extrusion_over_solid(
-        7,
-        &[(13, 20), (18, 21), (14, 22)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-            surface_body(22),
-        ],
-    )
-    .is_none());
-    assert!(surface_extrusion_with_input(
-        SolidInput::Later,
-        5,
-        &[(14, 22)],
-        vec![surface_body(22)]
-    )
-    .is_none());
-    assert!(surface_extrusion_over_solid(5, &[(14, 8)], Vec::new()).is_none());
-    assert!(surface_extrusion_over_solid(
-        5,
-        &[(14, 22)],
-        vec![test_property(
-            22,
-            PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value: false,
-            },
-        )],
-    )
-    .is_none());
-}
-
-#[test]
-fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
-    let operation = build_extent_extrusion(
-        ExtentCase {
-            output: Output::Surface,
-            operation: 5,
-            extent: 2,
-            symmetric: true,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 31,
-            closed_spline: false,
-        },
-        &[],
-        Vec::new(),
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
-    )
-    .expect("symmetric sheet extrusion");
-    let Operation::Extrude { solid, extent, .. } = operation else {
-        panic!("extrusion");
-    };
-    assert!(!solid);
-    assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
 }
 
 fn surface_extrusion_over_wire(

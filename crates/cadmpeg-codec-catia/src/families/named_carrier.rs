@@ -22,7 +22,6 @@ const RECORD_KIND: u8 = 0x03;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum NamedCarrier {
-    /// The normal is the cross product of the stored axes.
     Plane(PlaneSurface),
     Line {
         origin: FinitePoint3,

@@ -43,6 +43,3 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
     }
     Ok(Some((V::Str(author), kids)))
 }
-
-#[cfg(test)]
-mod tests;

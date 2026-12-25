@@ -47,16 +47,3 @@ pub(crate) fn storing(stored: PlaneFrame) -> Plane {
         ..Plane::default()
     }
 }
-
-pub(crate) fn component_record(fields: [f64; 12]) -> Vec<u8> {
-    let mut payload = vec![0; 138];
-    payload[..4].copy_from_slice(&89u32.to_le_bytes());
-    payload[14] = 1;
-    for (index, value) in fields.into_iter().chain([1.0]).enumerate() {
-        let offset = 15 + index * 8;
-        payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    payload[122..126].copy_from_slice(&4u32.to_le_bytes());
-    payload[126..130].copy_from_slice(&[0xff; 4]);
-    payload
-}

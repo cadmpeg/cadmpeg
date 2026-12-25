@@ -104,30 +104,14 @@ pub(crate) const HAND_WRITTEN_KEYS: &[HandWrittenKey] = &[HandWrittenKey {
 
 pub(crate) struct WireIndex {
     pub(crate) declarations: Declarations,
-    /// Per declaration that derives `Serialize`, the `None` spelling of each
-    /// named field. A key one type writes two ways is absent here and present
-    /// in `split_keys`.
     written_keys: BTreeMap<Declaration, BTreeMap<String, WriteSpelling>>,
     written_variants: BTreeMap<Declaration, BTreeMap<String, FieldSpellings>>,
-    /// The `(type, key)` pairs one declaration writes two ways.
     split_keys: BTreeSet<(Declaration, String)>,
-    /// The `(type, key)` pairs whose optionality the census cannot read,
-    /// with the reason.
     unread_keys: BTreeMap<(Declaration, String), String>,
-    /// Declarations that derive `Serialize`.
     writes_own_keys: BTreeSet<Declaration>,
-    /// Declaration -> the type its container `into` or `remote` names, or
-    /// why that name resolves to no one declaration.
     writes_through: BTreeMap<Declaration, Result<Declaration, String>>,
-    /// Wire declaration -> every type whose container `try_from` or `from`
-    /// routes a read through it.
     read_routers: BTreeMap<Declaration, BTreeSet<Declaration>>,
-    /// Per last path segment, each type whose `try_from` or `from` names a
-    /// wire that resolves to no one declaration: any wire of that name may be
-    /// the one it reads through.
     unresolved_routes: BTreeMap<String, BTreeSet<Declaration>>,
-    /// Declarations stated twice in one module, which makes their path no
-    /// address.
     twice_declared: BTreeSet<Declaration>,
 }
 

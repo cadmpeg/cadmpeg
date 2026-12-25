@@ -23,9 +23,7 @@ pub(super) struct Key<'a> {
     depth: usize,
     skip_value: bool,
     raw: bool,
-    /// Whether a zero of either sign is written as one value.
     unsigned_zero: bool,
-    /// The strings the map held no image for, where the key records them.
     missed: Option<Vec<String>>,
 }
 

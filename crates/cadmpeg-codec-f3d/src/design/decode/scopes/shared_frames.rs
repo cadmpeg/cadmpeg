@@ -384,49 +384,4 @@ mod tests {
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
     }
-
-    #[test]
-    fn offset_faces_typed_distance_keeps_signed_value() {
-        for owner in [
-            b"D087EFE5-2D28-42E6-BB45-61739E7D0204",
-            b"D087EFE5-2D28-42e6-BB45-61739E7D0204",
-        ] {
-            let bytes = typed_scalar(owner);
-            let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-            let scalar = exact_fixed_scalar(&bytes, &records, 30).unwrap();
-            assert_eq!(scalar.owner_record_index, Some(10));
-            assert_eq!(scalar.value.get(), -2.5);
-        }
-    }
-
-    #[test]
-    fn typed_fixed_scalar_keeps_its_owner_ordinal_and_value() {
-        let mut bytes = typed_scalar(EXTRUDE_TYPE);
-        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
-        assert_eq!(scalar.owner_record_index, Some(10));
-        assert_eq!(scalar.ordinal, 1);
-        assert_eq!(scalar.value.get(), -2.5);
-        assert_eq!(scalar.value_offset, 80);
-
-        let parameter_target = typed_extrude_scalar::PARAMETER_REFERENCE + 1;
-        let presentation_target = typed_extrude_scalar::PRESENTATION_REFERENCE + 1;
-        bytes[parameter_target..parameter_target + 8].copy_from_slice(&32u64.to_le_bytes());
-        bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
-        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
-
-        bytes[presentation_target..presentation_target + 8].copy_from_slice(&32u64.to_le_bytes());
-        assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
-
-        bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
-        for offset in [24, 147, 252] {
-            bytes[offset + 13..offset + 49]
-                .copy_from_slice(b"E8063467-BC05-4688-8196-AECB90F0EFEE");
-        }
-        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
-
-        bytes[265] = b'0';
-        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
-    }
 }

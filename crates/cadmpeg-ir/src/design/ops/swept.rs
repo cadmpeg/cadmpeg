@@ -31,8 +31,6 @@ use crate::scalar::{
 use crate::topology::Sense;
 use crate::units::UnitVector3;
 
-/// The largest sine of the angle between a stated direction and the profile
-/// normal that are one line. Its cosine is `1.0e-9` below one.
 const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
 /// An extrude: a profile swept along a direction over a span measured from

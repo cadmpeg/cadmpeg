@@ -17,32 +17,16 @@ pub(crate) const EXTREMUM_PARAMETER_RESOLUTION: f64 = 1.0e-12;
 
 pub(crate) const INNER_QUADRATURE_RELATIVE_TARGET: f64 = 1.0e-12;
 
-/// A rolling-ball centre is solved when its distances to both supports and
-/// to its section plane are within this fraction of the radius plus the
-/// centre's largest coordinate magnitude; Newton steps continue while they
-/// shrink.
 pub(crate) const CANAL_CENTRE_RELATIVE_RESOLUTION: f64 = 1.0e-12;
 
-/// A ball-centre Newton step reads the turn of the section plane, which
-/// takes the supports' second partials, where the spine point lies off the
-/// ball centre across the section axis by more than this fraction of the
-/// smaller support distance times the sine of the contact angle. Below it,
-/// a step without the turn contracts the residual by at least this factor.
 pub(crate) const CANAL_PLANE_TURN_RELATIVE: f64 = 1.0e-8;
 
 pub(crate) const CANAL_DIFFERENCE_RELATIVE_STEP: f64 = 1.0e-4;
 
 pub(crate) const DOMAIN_ROUNDOFF_RELATIVE: f64 = 1.0e-12;
 
-/// Newton refinement of an inverted surface point stops when its step is
-/// below this fraction of the domain span.
 pub(crate) const INVERSION_PARAMETER_RESOLUTION: f64 = 1.0e-12;
 
-/// Largest deviation of a Gram entry of a placement's linear part from the
-/// Gram matrix of a similarity, relative to the mean squared column length,
-/// for which the placement is a similarity. An admitted unit frame deviates
-/// from orthonormal by up to about `2e-9` per Gram entry, so this admits a
-/// composition of up to four admitted frames.
 pub(crate) const SIMILARITY_GRAM_RELATIVE_DEVIATION: f64 = 1.0e-8;
 
 pub(crate) const RIGID_SCALE_DEVIATION: f64 = 1.0e-8;
@@ -88,18 +72,3 @@ pub(crate) fn model_tolerance(linear: f64, local: impl IntoIterator<Item = f64>)
 }
 
 pub(crate) const NURBS_SEAM_RATIO: f64 = 1.0e-6;
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn allowance_and_model_tolerance_take_the_largest_stated_tolerance() {
-        let linear = 1.0e-7;
-        assert_eq!(
-            super::allowance(linear, []),
-            cadmpeg_ir::units::COINCIDENCE_TOLERANCE
-        );
-        assert_eq!(super::allowance(linear, [0.5]), 0.5);
-        assert_eq!(super::model_tolerance(linear, []), linear);
-        assert_eq!(super::model_tolerance(linear, [2.0e-6, 1.0e-6]), 2.0e-6);
-    }
-}

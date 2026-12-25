@@ -52,13 +52,10 @@ enum ToObjectPrologue {
     Unmarked,
 }
 
-/// Field offsets of the prologue of a `Revolve` scope that stores one angle for
-/// each side.
 struct TwoAnglePrologue {
     operation: usize,
     extent_kind: usize,
     direction_kind: usize,
-    /// `None` where the prologue has no Project Axis flag.
     project_axis: Option<usize>,
     solid: usize,
     symmetric: usize,
@@ -103,16 +100,10 @@ const UNMARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
     angle_reference: unmarked_symmetric::ANGLE_REFERENCE,
 };
 
-/// Token-independent frame length of an unmarked Symmetric `Revolve` scope
-/// whose fixed tail stores a second reference.
 const UNMARKED_SYMMETRIC_LENGTH: u64 = 400;
 
-/// Token-independent frame length of an unmarked Symmetric `Revolve` scope
-/// whose fixed tail stores a null byte in place of the second reference.
 const UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH: u64 = 390;
 
-/// The prologue form of a `Revolve` scope whose frame has the length and the
-/// reference count of a form that stores two angles.
 fn two_angle_prologue(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -205,7 +196,6 @@ fn two_sided_revolve_construction(
     let full_turn = prologue.project_axis.is_none()
         && opposite.evaluated_value().get() == 0.0
         && (travel.get() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE;
-    // Symmetric mirrors one angle; both owners then hold the same value.
     if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
@@ -245,8 +235,6 @@ fn two_sided_revolve_construction(
 
 const FULL_TURN_TOLERANCE: f64 = 1e-9;
 
-/// Length of the fixed scope tail that carries a second marked reference. A
-/// custom label before the reference makes the tail longer by its text.
 const SECOND_REFERENCE_TAIL: u64 = 88;
 
 const SECOND_REFERENCE_PREVIOUS_STATE: u64 = 41;
@@ -347,7 +335,6 @@ pub(super) fn referenced_revolve_reference_loss(
     )))
 }
 
-/// The number of UTF-16 code units of the null GUID in a scope frame.
 const NULL_GUID_UNITS: u32 = 36;
 
 fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
@@ -833,14 +820,12 @@ pub(super) fn loft_end_condition_loss(
 struct LoftBody {
     sections: Vec<u32>,
     rails: Vec<u32>,
-    /// Offset of the six bytes after the rail list.
     trailer: usize,
     first_condition: Option<path_features::DesignLoftEndCondition>,
     last_condition: Option<path_features::DesignLoftEndCondition>,
 }
 
 struct LoftEnd {
-    /// The condition, in a body form that has the condition word.
     condition: Option<path_features::DesignLoftEndCondition>,
 }
 
@@ -1477,7 +1462,6 @@ fn sweep_chain_selection(
     })
 }
 
-/// Offset of the solid flag in `bytes` of a Sweep scope body of `form` whose
 /// result-operation u32 starts at `op_offset`. In the six-lane form the
 /// chain-selection flag, lead word, and zero pair must stand before it.
 fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> Option<usize> {

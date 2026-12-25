@@ -9,19 +9,6 @@ use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history_records::AsmHistoricalTopology;
 
-/// The one edge of `topology` that every face named by the first side of a
-/// standard edge recipe bounds and that the recipe's candidate faces bound.
-///
-/// Each nonzero first-side value is a one-based prefix-reference ordinal;
-/// every persistent name of a counted operand supplies that ordinal's faces.
-/// Each operand must stand for exactly one face of the topology with complete
-/// loops, and at least two distinct faces must be named. The edge is proven
-/// when the intersection of their boundary edges with
-/// `candidate_boundary_edges` holds one edge. When that intersection is empty
-/// and the named faces share exactly one edge, that edge is also proven when
-/// the recipe has two sides under root `2`, the names are not disjoint, and
-/// the operation's transition deletes the edge (`transition_deleted_edges`).
-/// Otherwise it is the best reading and is returned as inferred.
 pub(super) fn side_one_reference_face_edge<'a>(
     structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
     references: &[crate::records::dimensions::DesignRecipeReference],

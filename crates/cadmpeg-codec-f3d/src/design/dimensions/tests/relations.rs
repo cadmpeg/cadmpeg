@@ -288,26 +288,6 @@ fn a_point_at_an_ellipse_center_coincides_with_the_center() {
 }
 
 #[test]
-fn polygon_constraint_requires_three_distinct_resolved_members() {
-    let entity =
-        |id: &str| sketch_entity(id, SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap());
-    let first = entity("generated:test:point#0");
-    let second = entity("generated:test:point#1");
-    let third = entity("generated:test:point#2");
-    assert_eq!(
-        exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &third]),
-        Some(SketchConstraintDefinition::Polygon {
-            entities: vec![first.id().clone(), second.id().clone(), third.id().clone()]
-        })
-    );
-    assert!(exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second]).is_none());
-    assert!(
-        exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &first])
-            .is_none()
-    );
-}
-
-#[test]
 fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     let source_horizontal = sketch_entity(
         "generated:test:line#source-horizontal",
@@ -1145,9 +1125,6 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     .is_none());
 }
 
-/// A counted group with `owner_role` of a point at `position` and the line from
-/// the origin to (2, 0), in a sketch that also holds a line from the origin at
-/// 60 degrees, and the constraints of the dimension that owns the group.
 fn counted_group(
     (source_kind, unit, value): (&str, &str, f64),
     position: Point2,

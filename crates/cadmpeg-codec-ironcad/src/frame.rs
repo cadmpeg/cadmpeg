@@ -62,7 +62,6 @@ fn block_count(length: usize, block_bytes: usize) -> Result<usize, CodecError> {
     Ok(length.div_ceil(block_bytes).max(1))
 }
 
-/// Inflates the block of `compressed_length` zlib bytes at `cursor`.
 fn block<'a>(
     ctx: &DecodeContext<'a>,
     cursor: &mut View<'_>,

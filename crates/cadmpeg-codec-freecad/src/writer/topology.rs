@@ -233,7 +233,6 @@ impl Shapes<'_> {
                 .geometry
                 .solved()
                 .ok_or_else(|| unsupported("surface family"))?;
-            // The kernel refuses a negative radius and has no reversed torus.
             let (geometry, chart) = solved.unsigned();
             let sense = if chart.is_some_and(UnsignedChart::reverses_normal) {
                 face.sense.reversed()

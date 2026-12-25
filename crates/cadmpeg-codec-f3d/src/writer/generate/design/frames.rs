@@ -17,26 +17,16 @@ pub(in crate::writer::generate) struct DesignRecords {
 
 #[derive(Clone, Copy)]
 pub(in crate::writer::generate) enum Bind<'a> {
-    /// A paired indexed header of the ancestor class, with the record's
-    /// index.
     Paired(&'a DesignClassTag),
-    /// A same-segment reference.
     Ref(u32),
-    /// A cross-segment reference to `target` of segment `segment`.
-    Cross {
-        target: u32,
-        segment: u32,
-    },
+    Cross { target: u32, segment: u32 },
     U32(u32),
     U64(u64),
     F32s(&'a [f32]),
     F64(f64),
     F64s(&'a [f64]),
-    /// UTF-16LE code units with no length prefix.
     Units(&'a str),
-    /// An LP-UTF16 string.
     Utf16(&'a str),
-    /// Bytes written as they are.
     Bytes(&'a [u8]),
 }
 

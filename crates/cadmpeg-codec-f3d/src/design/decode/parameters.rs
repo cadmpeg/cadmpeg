@@ -51,10 +51,6 @@ macro_rules! parameter_text {
     };
 }
 
-/// Decode every parametric construction-recipe record (`body_recipe_data`,
-/// `face_recipe_data`, `bounded_face_recipe_data`, `edge_recipe_data`,
-/// `vertex_recipe_data`) from each design `BulkStream` entry in `scan`.
-/// `recipe_index` is assigned per `(kind, design_id)` group in stream order.
 pub(crate) fn decode_recipes(scan: &ContainerScan) -> Result<Vec<ConstructionRecipe>, CodecError> {
     let mut out = Vec::new();
     for entry in scan
@@ -92,11 +88,6 @@ pub(crate) struct DecodedParameters {
     pub(crate) header_flags: Vec<StreamParameterCount>,
 }
 
-/// Decode every indexed parameter record in each Design `BulkStream`.
-///
-/// A frame whose tail names the stream's parameter collection and that matches
-/// no parameter grammar is listed per stream so the caller reports it instead
-/// of dropping it silently.
 pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameters, CodecError> {
     let mut out = Vec::new();
     let mut unparsed = Vec::new();
@@ -255,7 +246,6 @@ pub(in crate::design) struct ParsedDesignParameter {
     document: Option<bool>,
     owner_record_index: Option<u32>,
     family_discriminator: Option<crate::records::parameters::DesignParameterDiscriminator>,
-    /// Frame-relative offset of the family discriminator.
     discriminator_offset: u64,
     expression: String,
     expression_offset: FrameRelative,
@@ -268,9 +258,7 @@ pub(in crate::design) struct ParsedDesignParameter {
     comment: Option<ParsedParameterUnit>,
     flags: crate::records::parameters::DesignParameterFlags,
     text_value: Option<ParsedParameterUnit>,
-    /// The expression-trailer flags the frame sets.
     trailer_flags: TrailerFlagNotes,
-    /// Whether the frame is the compact null-owner form.
     compact_null_owner: bool,
     /// The header flag at offset 21 of the discriminated form.
     header_flag: bool,
@@ -283,8 +271,6 @@ struct TrailerFlagNotes {
     /// nine-byte, ten-byte or wide trailer that the `uninterpreted` field of
     /// `DiscriminatedTrailer` or `WideTrailerFlags` names.
     uninterpreted: bool,
-    /// Whether the fourth flag is set, which states that no record holds the
-    /// parameter.
     detached: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
     assumed_driven: bool,
@@ -490,9 +476,7 @@ pub(in crate::design) fn parse_design_parameter(
 
 #[derive(Clone, Copy)]
 enum DiscriminatedTrailerLength {
-    /// Four zero bytes and five flag bytes.
     Nine,
-    /// The text flag, four zero bytes, and five flag bytes.
     Ten,
 }
 
@@ -505,10 +489,7 @@ const DETACHED_FLAG: usize = 3;
 struct DiscriminatedTrailer {
     len: usize,
     text: bool,
-    /// The driven flag of a parameter that is not a document parameter.
     record: crate::records::parameters::DesignParameterFlags,
-    /// The other flags. The driven flag of a document parameter is not
-    /// interpreted.
     notes: TrailerFlagNotes,
     document: bool,
 }
@@ -983,9 +964,7 @@ fn parse_compact_null_owner_design_parameter(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompactTrailers {
-    /// Three zero bytes, the compact flag, and a zero byte.
     Feature,
-    /// The feature trailer, or four zero bytes and the document flag `1`.
     FeatureOrDocument,
 }
 
@@ -1077,9 +1056,7 @@ const CLASS_287_EXPRESSION_TRAILER_LEN: usize = 5;
 const PARAMETER_TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 
 struct ParameterTailTargets {
-    /// Records registered to the parameter-collection type.
     collections: HashSet<u64>,
-    /// Records registered to every other type.
     others: HashSet<u64>,
 }
 
@@ -1200,10 +1177,6 @@ fn parse_typed_design_parameter(
     }
 }
 
-/// Parse the typed legacy parameter form: fourteen zero bytes, the source
-/// ordinal, a typed owner reference, the expression and its five zero bytes,
-/// the source kind, the unit token, the name, and the evaluated scalar that
-/// ends where the typed parameter tail begins.
 fn parse_typed_legacy_design_parameter(
     payload: &[u8],
     class_tag: crate::records::references::DesignClassTag,
@@ -1268,11 +1241,6 @@ fn parse_typed_legacy_design_parameter(
     parsed.transpose()
 }
 
-/// Parse the typed compact parameter form.
-///
-/// The owner field is a reference: a typed local reference for an owned
-/// parameter or the null reference for a document parameter. The evaluated
-/// scalar ends exactly where the typed parameter tail begins.
 fn parse_typed_compact_design_parameter(
     payload: &[u8],
     class_tag: crate::records::references::DesignClassTag,
@@ -1567,9 +1535,6 @@ pub(crate) fn decode_parameter_owners(
             .and_then(|headers| headers.get(&owner_index))
             .copied()
         else {
-            // A parameter can retain a source owner reference after Fusion has
-            // omitted that owner's primary frame. Keep the parameter native;
-            // projection reports the unresolved binding as a loss.
             continue;
         };
         let (entry, records, owner_typed) = streams
@@ -1764,7 +1729,6 @@ pub(crate) struct ParsedParameterOwner {
     pub(super) owned_ordinal: u32,
     variant: Option<u8>,
     pub(super) companion_record_index: u32,
-    /// Text of a text parameter's owner and the offset of its code units.
     text_value: Option<(String, FrameRelative)>,
     pub(super) trailer_flag: bool,
 }
@@ -1810,8 +1774,6 @@ pub(crate) fn parse_parameter_owner(frame: &[u8]) -> Option<ParsedParameterOwner
     )
 }
 
-/// Parse the owner of a text parameter, whose scalar envelope is `00` +
-/// LP-UTF16 `text` and whose evaluated scalar is the parameter's.
 fn parse_text_parameter_owner(
     frame: &[u8],
     text: &str,
@@ -1829,7 +1791,6 @@ fn parse_text_parameter_owner(
 
 #[derive(Clone, Copy)]
 enum OwnerScalar<'a> {
-    /// One of the numeric envelopes.
     Numeric,
     /// `00` + LP-UTF16 `text`. The text and its length select this envelope:
     /// a two-code-unit text has the length of `00 + f64`.
@@ -1842,9 +1803,7 @@ enum OwnerScalar<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnerReferenceForm {
-    /// `01 + u64 target + 00 00`: eleven bytes.
     Plain,
-    /// `01 + u64 target + LP-ASCII 36 type GUID + 00 00`: 51 bytes.
     Typed,
 }
 
@@ -1877,10 +1836,6 @@ const _: () = {
     assert!(owner_prefix::LEN == owner_prefix::LOCAL_ORDINAL + 4);
 };
 
-/// Parse the ordinary parameter-owner grammar with one reference spelling.
-///
-/// Every reference field has the same width within one frame, so the fixed
-/// suffix is parsed backward from the exact paired-header boundary.
 fn parse_parameter_owner_with(
     frame: &[u8],
     form: OwnerReferenceForm,
@@ -2029,10 +1984,6 @@ fn parse_parameter_owner_with(
     })
 }
 
-/// Parse the legacy owner envelope whose scope and scalar lanes are absent.
-///
-/// The class admission is intentional. A short frame is not enough to select
-/// this grammar because older class tags also occur on modern owner records.
 #[cfg(test)]
 fn parse_legacy_parameter_owner_68(
     frame: &[u8],
@@ -2262,9 +2213,6 @@ fn parse_parameter_companion(frame: &[u8]) -> Option<ParsedParameterCompanion> {
         .or_else(|| parse_typed_parameter_companion(frame.get(..typed_companion::LEN)?))
 }
 
-/// Parse the typed-reference companion prefix: the indexed header, twenty
-/// zero bytes, a typed owner reference, the nonzero timestamp, and eight
-/// zero bytes.
 fn parse_typed_parameter_companion(prefix: &[u8]) -> Option<ParsedParameterCompanion> {
     let (class_tag, after_tag) = lp_ascii_filtered_view(prefix, 0, 0..=2000, u8::is_ascii_graphic)?;
     let class_tag = crate::design::decode::text::class_tag_from_view(class_tag).ok()?;
@@ -2326,9 +2274,6 @@ pub(crate) struct ParameterCompanionInputs<'a, S: std::hash::BuildHasher> {
     pub(crate) stream_lengths: &'a HashMap<String, usize, S>,
 }
 
-/// Bind each companion to its exact owned byte interval and the construction
-/// recipes nested in that interval. A companion whose payload cannot be
-/// resolved is returned unbound.
 pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
     companions: Vec<DesignParameterCompanion>,
     inputs: &ParameterCompanionInputs<'_, S>,
@@ -2352,10 +2297,6 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
     bound
 }
 
-/// End the payload of each companion at its first Position scope without
-/// ordered references when none of `followers`, the id and the byte offset of
-/// each construction recipe and typed dimension frame, starts between that
-/// scope and the end of the payload.
 pub(crate) fn end_payloads_at_a_position<'f>(
     companions: Vec<DesignParameterCompanion>,
     bounds: &CompanionBounds<'_>,
@@ -2434,13 +2375,8 @@ fn payload_interval(companion: &DesignParameterCompanion) -> Option<std::ops::Ra
 }
 
 struct CompanionOwnedRecords<'a> {
-    /// Entity headers of each stream as (byte offset, entity suffix), sorted
-    /// by offset.
     entities: HashMap<&'a str, Vec<(u64, u64)>>,
-    /// The greatest byte offset of a scope bound to a sketch entity, by
-    /// stream and entity suffix.
     last_sketch_scope: HashMap<(&'a str, u64), u64>,
-    /// Construction recipes of each stream in a stable sort by offset.
     recipes: HashMap<&'a str, Vec<&'a ConstructionRecipe>>,
 }
 

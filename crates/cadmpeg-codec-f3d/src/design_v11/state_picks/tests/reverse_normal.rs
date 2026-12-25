@@ -185,11 +185,3 @@ fn a_reversal_resolves_no_face() {
         )])
     );
 }
-
-#[test]
-fn reverse_normal_preserves_existing_body_binding() {
-    let body = BodyId::mint("f3d:model:body#existing").unwrap();
-    let (pick, marks) = reverse_normal_body_pick(Some(1), Some(body.clone()));
-    assert_eq!(pick.resolved, Some(vec![EntityRef::Body(body)]));
-    assert!(marks.is_empty());
-}

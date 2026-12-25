@@ -7,18 +7,13 @@ use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
 
-/// The ids of the two pcurves of the seam that the shapes share: at the start
-/// and at the end of the period of the surface.
 const LOW: &str = "step:data:pcurve#30";
 const HIGH: &str = "step:data:pcurve#40";
 
 const TURN: &str = "6.283185307179586";
 
-/// An oriented edge: the edge number and its orientation.
 type Use = (u64, bool);
 
-/// The pcurve `#id` on surface `#20` with the line from `origin` in
-/// `direction`.
 fn line_pcurve(id: u64, origin: [&str; 2], direction: &str) -> String {
     format!(
         "#{id}=PCURVE('',#20,#{def});\n\
@@ -37,7 +32,6 @@ fn line_pcurve(id: u64, origin: [&str; 2], direction: &str) -> String {
     )
 }
 
-/// A face on `surface` with one loop of `uses`, over the `shape` records.
 fn face(surface: &str, shape: &str, uses: &[Use]) -> String {
     let oriented: Vec<_> = (200_u64..)
         .zip(uses)
@@ -77,8 +71,6 @@ const BOTTOM: u64 = 100;
 const TOP: u64 = 110;
 const SEAM: u64 = 120;
 
-/// A cylinder of radius 5 and height 10, with a circle at each end and the
-/// seam edge `#120` from the bottom to the top.
 fn tube() -> String {
     format!(
         "#50=CARTESIAN_POINT('',(5.,0.,0.));\n\
@@ -107,8 +99,6 @@ fn tube() -> String {
 
 const CYLINDER: &str = "CYLINDRICAL_SURFACE('',#8,5.)";
 
-/// The pcurve of each use in the order of the loop, the number of uses that
-/// are reported as ambiguous, and whether an unproved relation is reported.
 fn associated(source: &str) -> (Vec<Option<String>>, usize, bool) {
     let result = decode_inline(source);
     let ir: &CadIr = result.ir();
@@ -139,8 +129,6 @@ fn associated(source: &str) -> (Vec<Option<String>>, usize, bool) {
     )
 }
 
-/// Fail unless the uses at `positions` have `expected` and nothing is
-/// reported.
 #[track_caller]
 fn assert_seam(source: &str, positions: &[usize], expected: &[&str]) {
     let (pcurves, ambiguous, unproved) = associated(source);
@@ -160,7 +148,6 @@ fn the_turn_of_a_loop_gives_each_use_of_a_seam_its_image() {
     let source = face(CYLINDER, &tube(), &outward);
     assert_seam(&source, &[1, 3], &[HIGH, LOW]);
 
-    // The other sense of the loop.
     let inward = [(SEAM, true), (TOP, true), (SEAM, false), (BOTTOM, false)];
     let source = face(CYLINDER, &tube(), &inward);
     assert_seam(&source, &[0, 2], &[LOW, HIGH]);
@@ -180,8 +167,6 @@ fn neither_the_list_order_nor_the_bound_orientation_selects_the_image() {
     assert_seam(&source, &[1, 3], &[HIGH, LOW]);
 }
 
-/// The steps along a circle this small are shorter than the coincidence
-/// tolerance.
 #[test]
 fn a_small_circle_states_its_turn() {
     let outward = [(BOTTOM, true), (SEAM, true), (TOP, false), (SEAM, false)];
@@ -241,7 +226,6 @@ fn a_loop_whose_two_sides_disagree_leaves_the_seam_detached() {
     assert_eq!(ambiguous, 2);
 }
 
-/// Each circle is listed at the end of the seam that it does not meet.
 #[test]
 fn a_loop_whose_uses_do_not_meet_leaves_the_seam_detached() {
     let apart = [(TOP, true), (SEAM, true), (BOTTOM, false), (SEAM, false)];
@@ -255,7 +239,6 @@ fn a_loop_whose_uses_do_not_meet_leaves_the_seam_detached() {
     );
 }
 
-/// Half a cylinder: the seam bounds it once.
 #[test]
 fn one_use_of_a_seam_leaves_it_detached() {
     let half = "#80=CARTESIAN_POINT('',(-5.,0.,0.));\n\
@@ -273,7 +256,6 @@ fn one_use_of_a_seam_leaves_it_detached() {
     assert_eq!(ambiguous, 1);
 }
 
-/// A torus has a seam in each parameter, and its loop uses each of them twice.
 #[test]
 fn a_torus_loop_tells_both_seams_apart() {
     let shape = format!(
@@ -302,8 +284,6 @@ fn a_torus_loop_tells_both_seams_apart() {
     );
 }
 
-/// The meridian edge `#120` of a sphere of radius 5 from the vertex at `start`
-/// to the pole.
 fn meridian(start: &str) -> String {
     format!(
         "#50=CARTESIAN_POINT('',{start});\n\
@@ -326,7 +306,6 @@ fn meridian(start: &str) -> String {
 
 const SPHERE: &str = "SPHERICAL_SURFACE('',#8,5.)";
 
-/// The joint at the pole states nothing; the turn at the equator does.
 #[test]
 fn a_dome_takes_the_images_from_the_side_without_the_pole() {
     let uses = [(BOTTOM, true), (SEAM, true), (SEAM, false)];

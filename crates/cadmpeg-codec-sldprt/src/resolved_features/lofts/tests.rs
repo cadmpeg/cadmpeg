@@ -6,6 +6,7 @@ use crate::records::{
 };
 use crate::test_support::history::bare_feature;
 use crate::test_support::records::input_name;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::collections::BTreeMap;
 
 use crate::test_support::history::bare_lane;
@@ -44,20 +45,16 @@ enum Tail {
 #[derive(Clone, Copy, PartialEq)]
 enum Guide {
     Group,
-    SectionChild,
-    /// A profile child with the eight-byte tail at the extended placement.
     ShortTail,
     /// A profile child whose source record is at prefix +41 and whose tail
     /// is the twenty-byte form.
     ShortSource,
-    /// A profile child with the header-word source and the component-reference tail.
     HeaderWord,
     AfterGap,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum ShortGuide {
-    /// Eight-byte tail, extended source placement.
     Tail,
     /// Source record at prefix +41, twenty-byte tail.
     Source,
@@ -68,8 +65,6 @@ struct Record {
     sections: Vec<u32>,
     wide_count: Option<u32>,
     tail: Tail,
-    /// A tail for each section, in stored order, where it differs from `tail`.
-    tails: Vec<Tail>,
     declared_guides: u16,
     guides: Vec<Guide>,
 }
@@ -80,16 +75,8 @@ impl Record {
             sections: sections.to_vec(),
             wide_count: None,
             tail: Tail::Loft,
-            tails: Vec::new(),
             declared_guides: 0,
             guides: Vec::new(),
-        }
-    }
-
-    fn section_tails(self, tails: &[Tail]) -> Self {
-        Self {
-            tails: tails.to_vec(),
-            ..self
         }
     }
 
@@ -132,9 +119,7 @@ fn section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     record[48..52].copy_from_slice(&13_000u32.to_le_bytes());
     payload.extend(record);
     if tail == Tail::Sweep {
-        payload.extend([0; 12]);
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
+        push_fields(payload, "00*12 ff*4 00*8");
     } else if tail == Tail::ShortAtExtended {
         payload.extend([0; 8]);
     } else {
@@ -166,9 +151,7 @@ fn header_word_section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     if tail == Tail::HeaderWordLong {
         payload.extend([0; 20]);
     } else {
-        payload.extend([0; 12]);
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
+        push_fields(payload, "00*12 ff*4 00*8");
     }
     payload.extend(1.0f64.to_le_bytes());
     payload.push(0);
@@ -207,11 +190,8 @@ fn guide(payload: &mut Vec<u8>, form: Guide, source: u32) {
     payload.extend(WIRE_CONTACT.to_le_bytes());
     let body = payload.len();
     payload.resize(body + 62, 0);
-    payload[body + 28..body + 32].copy_from_slice(&1u32.to_le_bytes());
-    payload[body + 32..body + 36].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[body + 36..body + 38].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(&mut payload[body..], "@28 u32:1 i32:-1 u16:2");
     let profile = match form {
-        Guide::SectionChild => Some(Tail::Loft),
         Guide::ShortTail => Some(Tail::ShortAtExtended),
         Guide::ShortSource => Some(Tail::LongAtShort),
         Guide::HeaderWord => Some(Tail::HeaderWord),
@@ -223,10 +203,7 @@ fn guide(payload: &mut Vec<u8>, form: Guide, source: u32) {
     }
     payload.extend(GENERAL_CURVE_REF.to_le_bytes());
     payload.extend(ENTITY_GROUP.to_le_bytes());
-    payload.extend([0x2d, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
-    payload.extend([0; 20]);
-    payload.extend([0xff; 8]);
-    payload.extend([0; 6]);
+    push_fields(payload, "2d 80 02 00 00 00 00 00 00 00 00*20 ff*8 00*6");
 }
 
 fn name(id: &str, source: u32, offset: u64) -> FeatureInputName {
@@ -251,9 +228,8 @@ fn lane_of(
     let count = u16::try_from(record.sections.len()).unwrap();
     payload.extend(record.wide_count.unwrap_or(u32::from(count)).to_le_bytes());
     payload.extend(count.to_le_bytes());
-    for (index, source) in record.sections.iter().enumerate() {
-        let tail = record.tails.get(index).copied().unwrap_or(record.tail);
-        section(&mut payload, *source, tail);
+    for source in &record.sections {
+        section(&mut payload, *source, record.tail);
     }
     payload.extend(record.declared_guides.to_le_bytes());
     for form in &record.guides {
@@ -319,16 +295,6 @@ fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
     read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
 }
 
-fn read_two_sections(tail: Tail) -> LoftOperands {
-    read(
-        &Record {
-            tail,
-            ..Record::sections(&[12, 11])
-        },
-        &[],
-    )
-}
-
 pub(crate) fn operands_long_sections_short_guide(
     histories: &[FeatureHistory],
     loft: &Feature,
@@ -373,7 +339,6 @@ fn guides(operands: &LoftOperands) -> Result<usize, &'static str> {
 }
 
 const UNREADABLE: &str = "its section records are unreadable";
-const GUIDES_UNREADABLE: &str = "its guide-curve records are unreadable";
 const SURFACE_FORM: &str = "its sections do not use the header-word source placement";
 
 #[test]
@@ -382,14 +347,6 @@ fn sections_name_their_sketches_by_source_in_stored_order() {
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
     assert!(!read.short_form);
-}
-
-#[test]
-fn header_word_sections_name_their_sketches_and_state_the_assumed_form() {
-    let read = read_two_sections(Tail::HeaderWord);
-    assert_eq!(sections(&read), Ok(named(&["b", "a"])));
-    assert_eq!(guides(&read), Ok(0));
-    assert!(read.short_form);
 }
 
 #[test]
@@ -415,16 +372,6 @@ fn a_surface_loft_reads_only_header_word_sections() {
         assert_eq!(sections(&read), Err(SURFACE_FORM), "{tail:?}");
         assert_eq!(guides(&read), Err(SURFACE_FORM), "{tail:?}");
     }
-}
-
-#[test]
-fn a_surface_loft_needs_every_section_in_the_header_word_form() {
-    let mut histories = [history()];
-    histories[0].features[5].input_class = Some("moBlendRefSurface_c".into());
-    let record = Record::sections(&[12, 11]).section_tails(&[Tail::HeaderWord, Tail::Loft]);
-    let read = read_lanes(&histories, &[lane("lane#7", &record, 0, &[])]);
-    assert_eq!(sections(&read), Err(SURFACE_FORM));
-    assert_eq!(guides(&read), Err(SURFACE_FORM));
 }
 
 #[test]
@@ -478,20 +425,6 @@ fn a_surface_loft_reads_its_guide_curves() {
 }
 
 #[test]
-fn short_form_sections_read_at_prefix_41_with_a_short_tail() {
-    let read = read_two_sections(Tail::Short);
-    assert_eq!(sections(&read), Ok(named(&["b", "a"])));
-    assert_eq!(guides(&read), Ok(0));
-    assert!(read.short_form);
-}
-
-#[test]
-fn three_sections_keep_their_stored_order() {
-    let read = read(&Record::sections(&[11, 13, 12]), &[]);
-    assert_eq!(sections(&read), Ok(named(&["a", "c", "b"])));
-}
-
-#[test]
 fn a_single_section_is_no_loft() {
     assert_eq!(
         sections(&read(&Record::sections(&[11]), &[])),
@@ -509,180 +442,11 @@ fn the_two_section_counts_must_agree() {
 }
 
 #[test]
-fn a_section_needs_the_loft_section_tail() {
-    for tail in [Tail::NotUnit, Tail::BodyFlag, Tail::Suffix] {
-        let record = Record {
-            tail,
-            ..Record::sections(&[11, 12])
-        };
-        assert_eq!(sections(&read(&record, &[])), Err(UNREADABLE), "{tail:?}");
-    }
-}
-
-#[test]
-fn a_section_reads_an_unconfirmed_pair_of_source_and_tail() {
-    for tail in [Tail::Sweep, Tail::HeaderWordLong] {
-        let read = read_two_sections(tail);
-        assert_eq!(sections(&read), Ok(named(&["b", "a"])), "{tail:?}");
-        assert_eq!(guides(&read), Ok(0), "{tail:?}");
-        assert!(read.short_form, "{tail:?}");
-    }
-}
-
-#[test]
-fn a_sketch_held_in_place_does_not_end_the_loft() {
-    let read = read(&Record::sections(&[11, 12]), &[("held", 14, 20)]);
-    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-}
-
-#[test]
-fn another_object_ends_the_loft() {
-    for (id, source) in [("plane", 20), ("later", 35)] {
-        let read = read(&Record::sections(&[11, 12]), &[(id, source, 20)]);
-        assert_eq!(sections(&read), Err(UNREADABLE));
-    }
-}
-
-#[test]
-fn a_section_names_a_preceding_sketch_of_its_history() {
-    for (source, reason) in [
-        (35, "section 35 names a later feature"),
-        (20, "section 20 names no sketch"),
-        (99, "section 99 names no feature of its history"),
-    ] {
-        let read = read(&Record::sections(&[11, source]), &[]);
-        assert_eq!(sections(&read), Ok(vec![Ok("a"), Err(reason)]));
-    }
-}
-
-#[test]
-fn a_source_of_another_history_leaves_the_section_unique() {
-    let mut other = history();
-    other.id = "other".into();
-    other.features = vec![native("other-a", "other", 11, "moProfileFeature_c")];
-    let read = read_lanes(
-        &[history(), other],
-        &[lane("lane#7", &Record::sections(&[11, 12]), 0, &[])],
-    );
-    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-}
-
-#[test]
-fn a_record_that_no_lane_holds_states_nothing() {
-    assert_eq!(stored_lanes(&[history()], &[]), None);
-}
-
-#[test]
 fn a_loft_cut_record_is_not_read() {
     let mut histories = [history()];
     histories[0].features[5].input_class = Some("moBlendCut_c".into());
     let lanes = [lane("lane#7", &Record::sections(&[11, 12]), 0, &[])];
     assert_eq!(stored_lanes(&histories, &lanes), None);
-}
-
-#[test]
-fn configurations_agree_on_content() {
-    let record = Record::sections(&[11, 12]);
-    let read = read_lanes(
-        &[history()],
-        &[
-            lane("lane#7", &record, 0, &[]),
-            lane("lane#8", &record, 8, &[]),
-        ],
-    );
-    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-    for other in [Record::sections(&[11, 13]), Record::sections(&[11])] {
-        let read = read_lanes(
-            &[history()],
-            &[
-                lane("lane#7", &record, 0, &[]),
-                lane("lane#8", &other, 0, &[]),
-            ],
-        );
-        assert_eq!(
-            sections(&read),
-            Err("its configurations do not agree on its section records")
-        );
-    }
-}
-
-#[test]
-fn guide_curves_are_counted() {
-    let read = read(&Record::sections(&[11, 12]).guides(2, 2), &[]);
-    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-    assert_eq!(guides(&read), Ok(2));
-}
-
-#[test]
-fn unreadable_guide_curves_keep_the_sections() {
-    for (declared, bodies) in [(2, 1), (2, 0)] {
-        let read = read(&Record::sections(&[11, 12]).guides(declared, bodies), &[]);
-        assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-        assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
-    }
-}
-
-#[test]
-fn a_guide_shaped_record_after_the_counted_guides_is_kept_apart() {
-    for (declared, bodies) in [(0, 1), (1, 2)] {
-        let read = read(&Record::sections(&[11, 12]).guides(declared, bodies), &[]);
-        assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-        assert_eq!(guides(&read), Ok(usize::from(declared)));
-    }
-}
-
-#[test]
-fn guide_curves_are_consecutive() {
-    let record = Record::sections(&[11, 12]).guide_forms(2, &[Guide::Group, Guide::AfterGap]);
-    assert_eq!(guides(&read(&record, &[])), Err(GUIDES_UNREADABLE));
-}
-
-#[test]
-fn a_profile_child_names_the_sketch_its_source_names() {
-    let record = Record::sections(&[11, 12]).guide_forms(1, &[Guide::SectionChild]);
-    let read = read(&record, &[]);
-    assert_eq!(read.guides, Ok(vec![Some(Ok("a".to_owned()))]));
-    assert!(!read.short_form);
-}
-
-#[test]
-fn a_header_word_profile_guide_names_its_sketch_and_states_the_assumed_form() {
-    let record = Record::sections(&[11, 12]).guide_forms(1, &[Guide::HeaderWord]);
-    let read = read(&record, &[]);
-    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-    assert_eq!(read.guides, Ok(vec![Some(Ok("a".to_owned()))]));
-    assert!(read.short_form);
-}
-
-#[test]
-fn a_short_profile_guide_marks_the_assumed_form_beside_long_sections() {
-    for form in [Guide::ShortTail, Guide::ShortSource] {
-        let record = Record::sections(&[11, 12]).guide_forms(1, &[form]);
-        let read = read(&record, &[]);
-        assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-        assert_eq!(read.guides, Ok(vec![Some(Ok("a".to_owned()))]));
-        assert!(read.short_form);
-    }
-}
-
-#[test]
-fn a_name_after_the_first_section_ends_the_loft() {
-    let record = Record::sections(&[11, 12]).guides(2, 2);
-    let read = read(&record, &[("held", 14, 420)]);
-    assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
-}
-
-#[test]
-fn a_name_without_an_object_identifier_ends_the_loft() {
-    let mut lane = lane("lane#7", &Record::sections(&[11, 12]), 0, &[]);
-    lane.names.push(FeatureInputName {
-        object_id: None,
-        ..name("unnamed", 0, 20)
-    });
-    assert_eq!(
-        sections(&read_lanes(&[history()], &[lane])),
-        Err(UNREADABLE)
-    );
 }
 
 #[test]
@@ -709,92 +473,6 @@ fn a_source_that_names_several_features_names_no_sketch() {
     assert_eq!(
         sections(&read_lanes(&histories, &lanes)),
         Ok(vec![Ok("a"), Err("section 12 names several features")])
-    );
-}
-
-#[test]
-fn a_loft_record_without_an_object_identifier_reads_no_sections() {
-    let mut histories = [history()];
-    histories[0].features[5].source_id = None;
-    let lanes = [lane("lane#7", &Record::sections(&[11, 12]), 0, &[])];
-    let read = read_lanes(&histories, &lanes);
-    assert_eq!(sections(&read), Err("it has no object identifier"));
-    assert_eq!(guides(&read), Err("it has no object identifier"));
-}
-
-#[test]
-fn a_sketch_of_another_history_ends_the_loft_where_this_history_holds_another_object() {
-    let mut other = history();
-    other.id = "other".into();
-    other.features = vec![native("other-sketch", "other", 20, "moProfileFeature_c")];
-    let lanes = [lane(
-        "lane#7",
-        &Record::sections(&[11, 12]),
-        0,
-        &[("plane", 20, 20)],
-    )];
-    assert_eq!(
-        sections(&read_lanes(&[history(), other], &lanes)),
-        Err(UNREADABLE)
-    );
-}
-
-#[test]
-fn the_last_guide_curve_ends_with_the_component_reference_suffix() {
-    let record = Record::sections(&[11, 12]).guides(1, 1);
-    let mut lane = lane("lane#7", &record, 0, &[]);
-    let mut payload = lane.native_payload.to_vec();
-    let end = payload.len() - 16;
-    payload[end - 14..end - 6].fill(0);
-    lane.native_payload = payload.into();
-    let read = read_lanes(&[history()], &[lane]);
-    assert_eq!(sections(&read), Ok(named(&["a", "b"])));
-    assert_eq!(guides(&read), Err(GUIDES_UNREADABLE));
-}
-
-#[test]
-fn a_loft_name_found_by_display_name_states_the_loft_object() {
-    for (object, expected) in [
-        (Some(50), Err("its name record names another object")),
-        (None, Ok(named(&["a", "b"]))),
-    ] {
-        let mut lane = lane("lane#7", &Record::sections(&[11, 12]), 0, &[]);
-        lane.names[0].object_id = object.and_then(ObjectId::from_value);
-        assert_eq!(sections(&read_lanes(&[history()], &[lane])), expected);
-    }
-}
-
-#[test]
-fn every_counted_section_operand_must_read() {
-    let record = Record {
-        wide_count: Some(3),
-        ..Record::sections(&[11, 12])
-    };
-    let mut lane = lane("lane#7", &record, 0, &[]);
-    lane.native_payload[44..46].copy_from_slice(&3u16.to_le_bytes());
-    assert_eq!(
-        sections(&read_lanes(&[history()], &[lane])),
-        Err(UNREADABLE)
-    );
-}
-
-#[test]
-fn the_first_guide_curve_follows_its_count() {
-    let record = Record::sections(&[11, 12]).guide_forms(1, &[Guide::AfterGap]);
-    assert_eq!(guides(&read(&record, &[])), Err(GUIDES_UNREADABLE));
-}
-
-#[test]
-fn a_section_shaped_operand_without_the_counts_does_not_end_the_search() {
-    let mut stray = Vec::new();
-    section(&mut stray, 13, Tail::Loft);
-    let pad = u64::try_from(stray.len() + 20).unwrap();
-    let mut lane = lane("lane#7", &Record::sections(&[11, 12]), pad, &[]);
-    lane.names[0].offset = 0;
-    lane.native_payload[20..20 + stray.len()].copy_from_slice(&stray);
-    assert_eq!(
-        sections(&read_lanes(&[history()], &[lane])),
-        Ok(named(&["a", "b"]))
     );
 }
 

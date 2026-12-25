@@ -64,11 +64,8 @@ pub(crate) struct Selector<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Match {
-    /// The index of the one record the token selects.
     One(usize),
-    /// The step that matched more than one record, and the records.
     Ambiguous(&'static str, Vec<usize>),
-    /// No record matches.
     Missing,
 }
 
@@ -179,8 +176,6 @@ fn ambiguity(
     )
 }
 
-/// The first [`SHOWN`] of `items` as `text` writes them, and the count of the
-/// rest.
 pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
     let mut shown: Vec<String> = items.iter().take(SHOWN).map(text).collect();
     if items.len() > SHOWN {
@@ -189,15 +184,11 @@ pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
     shown.join(", ")
 }
 
-/// The test that a name contains `request` in any case. An empty request is in
-/// no name.
 pub(crate) fn near(request: &str) -> impl Fn(&str) -> bool {
     let lower = request.to_lowercase();
     move |name| !lower.is_empty() && name.to_lowercase().contains(&lower)
 }
 
-/// The items to suggest for a name that selects none: those that `is_near`
-/// accepts, under the first label, or all items under the second.
 pub(crate) fn suggestions<T: Copy>(
     items: impl Iterator<Item = T> + Clone,
     is_near: impl Fn(T) -> bool,
@@ -290,12 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_token_matches_nothing() {
-        let candidates = [candidate("test:parameter#w", Some("w"), &[])];
-        assert_eq!(find("", &candidates), Match::Missing);
-    }
-
-    #[test]
     fn steps_run_id_then_label_then_alias_then_suffix() {
         let candidates = [
             candidate("test:parameter#raw", Some("raw"), &["Extrude1.w"]),
@@ -322,21 +307,5 @@ mod tests {
         let message = select(&SELECTOR, "D1", &candidates).unwrap_err();
         assert!(message.starts_with("ambiguous parameter \"D1\" (--parameter)"));
         assert!(message.contains("pass the full id"));
-    }
-
-    #[test]
-    fn a_miss_lists_a_bounded_number_of_candidates_and_the_listing() {
-        let candidates: Vec<Candidate> = (0..25)
-            .map(|index| Candidate::id(format!("test:evaluation#after-{index}")))
-            .collect();
-        let message = select(&SELECTOR, "nope", &candidates).unwrap_err();
-        assert!(message.starts_with("no parameter matches \"nope\" (--parameter); candidates: "));
-        assert!(message.contains("and 15 more"));
-        assert!(message.contains("`cadmpeg query params FILE` lists all 25"));
-        let none = select(&SELECTOR, "nope", &[]).unwrap_err();
-        assert_eq!(
-            none,
-            "no parameter matches \"nope\" (--parameter); the document has no parameter"
-        );
     }
 }

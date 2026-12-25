@@ -83,7 +83,6 @@ pub enum TokenKind {
 /// Binary literal payload packed most-significant nibble first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryValue {
-    /// Unused low-order bits in the final byte, including nibble padding.
     unused_bits: u8,
     data: Box<[u8]>,
 }
@@ -103,8 +102,6 @@ pub struct LexError {
     offset: usize,
     /// Violated lexical invariant.
     pub message: String,
-    /// [`Cause::Undecoded`] for a token that the grammar admits and whose
-    /// value the reader holds no form for.
     cause: Cause,
     resource: Option<CodecError>,
 }
@@ -1017,8 +1014,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         self.input.get(at).copied()
     }
 
-    /// The text of `start..end` when it is ASCII with no control byte, so
-    /// that normalization would return it unchanged.
     fn plain(&self, start: usize, end: usize) -> Option<&'a str> {
         let bytes = &self.input[start..end];
         if !bytes
@@ -1075,16 +1070,10 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     }
 }
 
-/// An ASCII hexadecimal digit, carrying the four bits it names.
-///
-/// The type makes the nibble map total: a value of this type exists only
-/// because the byte it came from names a hexadecimal digit, so the map from a
-/// scanned binary literal to its nibbles has no unreachable arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HexDigit(u8);
 
 impl HexDigit {
-    /// The digit an ASCII byte names, or `None` when the byte names none.
     const fn new(byte: u8) -> Option<Self> {
         Some(Self(match byte {
             b'0'..=b'9' => byte - b'0',
@@ -1103,8 +1092,6 @@ fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Op
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 
-/// The end of `expected` at `at` in either ASCII case, with control bytes
-/// skipped.
 fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq_ignore_ascii_case)
 }
