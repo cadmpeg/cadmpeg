@@ -144,3 +144,48 @@ fn presentation_color_walk_refuses_depth_limit() {
         },
     );
 }
+
+#[test]
+fn presentation_style_override_walk_refuses_depth_limit() {
+    style_graph_refuses("step_presentation_style_override_walk", |exchange, ctx| {
+        super::super::propagate_suppression(
+            1,
+            None,
+            exchange,
+            &mut std::collections::HashMap::new(),
+            ctx,
+        )
+    });
+}
+
+#[test]
+fn presentation_context_usage_walk_refuses_depth_limit() {
+    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
+#1=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u1','','',#10,#11,$);\
+#2=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u2','','',#11,#12,$);\
+#3=SPECIFIED_HIGHER_USAGE_OCCURRENCE('s1','','',#10,#12,$,#1,#2);\
+#4=PRODUCT_DEFINITION_SHAPE('','',#3);\
+#5=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#6,#4);\
+#6=ITEM();\
+#10=ITEM();\
+#11=ITEM();\
+#12=ITEM();\
+ENDSEC;END-ISO-10303-21;";
+    let (exchange, _) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("shuo exchange");
+    let ir = cadmpeg_ir::document::CadIr::empty();
+    let graph = super::super::context::OccurrenceGraph::of(&ir);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 0;
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(source, &arena, &policy).expect("root fits policy");
+    let result = super::super::context::resolve_context_occurrence(5, &exchange, &graph, &ctx);
+    assert!(matches!(
+        result,
+        Err(CodecError::ResourceLimit(refusal))
+            if refusal.dimension == ResourceDimension::RecursionDepth
+                && refusal.operation == "step_presentation_context_usage_walk"
+    ));
+}
