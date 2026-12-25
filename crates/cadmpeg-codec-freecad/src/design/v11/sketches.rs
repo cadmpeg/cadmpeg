@@ -1524,13 +1524,8 @@ fn pick_link(
 
 pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
     Picked {
-        target,
-        context: None,
         native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     }
 }
 
@@ -2277,16 +2272,11 @@ fn option(options: &mut NativeOptions, key: &str, value: NativeOption) {
 /// A `Model` operand anchored at `at` whose one pick names `text`.
 fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
     let pick = NonBlankString::new(text).map(|text| Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_core::codec_id!("fcstd"),
             value: NativeNameValue::Text(text),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     });
     Operand::Model(Box::new(Selection {
         at: at.clone(),

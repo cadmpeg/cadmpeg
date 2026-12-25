@@ -64,7 +64,8 @@ impl ReferenceRule {
     pub const SLDPRT_MATE: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
     /// An axis or a joint of a `SolidCraft` document. The rule gives +x for +z.
     pub const SOLIDCRAFT_AXIS: Self = Self::new(Seed::XUnlessNear, Square::Projected);
-    /// A Solid Edge reference plane. The rule gives +y for +z.
+    /// A Solid Edge reference plane, or a plane that an assembly relation
+    /// picks. The rule gives +y for +z.
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a STEP CSG primitive. The rule gives +y for +z.
     pub const STEP_CSG: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);

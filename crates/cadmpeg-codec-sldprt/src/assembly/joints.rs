@@ -550,13 +550,9 @@ fn component_connector(record: &MateRecord, index: usize, tree: &Tree) -> JointC
 /// occurrence at `path`.
 fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
     Some(JointConnector::Entity(named(vec![Picked {
-        target: PickTarget::Native { within: None },
         context: path.map(Placed::context),
         native: Some(native_name(name.to_owned())?),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }])))
 }
 

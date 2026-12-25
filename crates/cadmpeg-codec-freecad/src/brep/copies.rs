@@ -11,9 +11,10 @@ use super::{
 };
 use crate::native::{EntryRecord, PropertyRecord};
 
-/// The largest difference between two entries of one stored rotation.
+/// The largest distance between two images of one axis under one stored
+/// rotation.
 const EPS_COPY_ROTATION: f64 = 1.0e-9;
-/// The largest difference in millimetres between two stored positions of one
+/// The largest distance in millimetres between two stored positions of one
 /// placement.
 const EPS_COPY_POSITION: f64 = 1.0e-7;
 
@@ -115,20 +116,5 @@ fn powered(factor: &LocationFactor, locations: &[TextLocation]) -> Result<Transf
 /// Whether `left` and `right` are one placement within the tolerances of a
 /// stored copy.
 pub(crate) fn agrees(left: Transform, right: Transform) -> bool {
-    left.affine_rows()
-        .iter()
-        .zip(&right.affine_rows())
-        .all(|(left, right)| {
-            left.iter()
-                .zip(right)
-                .enumerate()
-                .all(|(column, (left, right))| {
-                    let tolerance = if column == 3 {
-                        EPS_COPY_POSITION
-                    } else {
-                        EPS_COPY_ROTATION
-                    };
-                    (left - right).abs() <= tolerance
-                })
-        })
+    left.agrees_with(right, EPS_COPY_POSITION, EPS_COPY_ROTATION)
 }

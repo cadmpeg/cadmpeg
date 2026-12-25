@@ -12,8 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole, PostStep,
-    Relation, Subject,
+    Construction, ConstructionInput, FrameAxis, FrameValue, PostStep,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
@@ -1203,13 +1202,9 @@ impl<'a> Site<'_, 'a> {
     fn connector(&self, connector: &Connector) -> Option<JointConnector> {
         let Connector { operand, frame, .. } = connector;
         let pick = |target, context, native| Picked {
-            target,
             context,
             native,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(target)
         };
         let member_root = connector.member_root.as_ref();
         let (pick, after, resolved) = match (&operand.container, member_root) {
@@ -1265,7 +1260,10 @@ impl<'a> Site<'_, 'a> {
             ),
         };
         Some(JointConnector::Frame(Construction {
-            inputs: vec![input(pick)?],
+            inputs: vec![ConstructionInput::coincident(Selection::one(
+                Anchor::Current,
+                pick,
+            ))],
             after,
             solution: None,
             mode: None,
@@ -1740,23 +1738,6 @@ fn steps(path: &OccurrencePath) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// A construction input that coincides with the whole of `pick`.
-fn input(pick: Picked) -> Option<ConstructionInput> {
-    Some(ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![pick]).ok()?),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
-    })
 }
 
 /// Every stored value of an operand, outermost first: its occurrence or its

@@ -17,6 +17,7 @@ use crate::history_records::states::{
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -430,12 +431,11 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
 pub(super) fn recipes_by_id(
     recipes: &[crate::records::recipes::ConstructionRecipe],
 ) -> FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>> {
-    let mut out = FastMap::<_, Option<_>>::default();
-    for recipe in recipes {
-        out.entry(recipe.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(recipe));
-    }
+    let mut out = FastMap::default();
+    extend_unique(
+        &mut out,
+        recipes.iter().map(|recipe| (recipe.id.as_str(), recipe)),
+    );
     out
 }
 
