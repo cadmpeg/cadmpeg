@@ -11,7 +11,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketches::Sketch;
@@ -521,16 +521,11 @@ impl Inputs<'_> {
         let Some(frame) = profile_frame(&extrusion.profile, self.sketches) else {
             return Vec::new();
         };
-        let start = match extrusion.travel.start {
-            TravelStart::ProfilePlane => frame.origin.get(),
-            TravelStart::Offset(offset) => {
-                frame.origin.get().translated(frame.normal.get(), offset)
-            }
-            TravelStart::Faces { .. } | TravelStart::Unread => return Vec::new(),
-        };
-        let Some(sweep) = frame.normal.get().unit() else {
+        let normal = frame.normal.get();
+        let (Some(sweep), Some(height)) = (normal.unit(), extrusion.travel.start_height()) else {
             return Vec::new();
         };
+        let start = frame.origin.get().translated(normal, height);
         let tolerances = (self.linear_tolerance, self.angular_tolerance);
         let mut planes = self.new_planes(extrusion);
         planes.retain(|plane| crosses_travel(plane, start, sweep, tolerances));
