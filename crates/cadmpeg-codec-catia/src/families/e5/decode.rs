@@ -15,11 +15,13 @@ type E5CurvePlans<'a> = (
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndMisses;
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::placement::placed_curve;
 use cadmpeg_ir::geometry::procedural_curves::{
     DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
 };
@@ -41,7 +43,8 @@ use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::transform::{Transform, Turn};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -3453,54 +3456,40 @@ fn e5_sampled_parameter_of_point(
             best = Some(parameter);
         }
     }
-    let Some(mut parameter) = best else {
+    let Some(seed) = best.and_then(FiniteReal::new) else {
         return Ok(None);
     };
-    let grid_parameter = parameter;
-    let grid_distance = best_distance;
-    let span = native[1] - native[0];
-    if span.is_finite() && span > 0.0 {
-        let step = span / 64.0;
-        for _ in 0..12 {
-            let left = (parameter - step).max(native[0]);
-            let right = (parameter + step).min(native[1]);
-            let Some(lifted) = e5_lift_pcurve_at(ctx, pcurve, surface, parameter)? else {
-                break;
-            };
-            let Some(lifted_left) = e5_lift_pcurve_at(ctx, pcurve, surface, left)? else {
-                break;
-            };
-            let Some(lifted_right) = e5_lift_pcurve_at(ctx, pcurve, surface, right)? else {
-                break;
-            };
-            let derivative = [
-                (lifted_right.x - lifted_left.x) / (right - left).max(f64::EPSILON),
-                (lifted_right.y - lifted_left.y) / (right - left).max(f64::EPSILON),
-                (lifted_right.z - lifted_left.z) / (right - left).max(f64::EPSILON),
-            ];
-            let delta = [lifted.x - point.x, lifted.y - point.y, lifted.z - point.z];
-            let denom = derivative[0] * derivative[0]
-                + derivative[1] * derivative[1]
-                + derivative[2] * derivative[2];
-            if !denom.is_finite() || denom <= 0.0 {
-                break;
+    let width = (native[1] - native[0]) / 64.0;
+    let search = FootSearch {
+        axes: [FootAxis::between(native)],
+        steps: 12,
+        trials: 13,
+        reach: 0.0,
+    };
+    let foot = curve_foot(&search, point, seed, |parameter| {
+        let parameter = parameter.get();
+        let at = |parameter| e5_lift_pcurve_at(ctx, pcurve, surface, parameter);
+        let Some(lifted) = at(parameter)?.and_then(FinitePoint3::new) else {
+            return Ok(None);
+        };
+        let [left, right] = [
+            (parameter - width).max(native[0]),
+            (parameter + width).min(native[1]),
+        ];
+        let tangent = match (at(left)?, at(right)?) {
+            (Some(before), Some(after)) => {
+                FiniteVector3::new(after.vector_from(before).scale(1.0 / (right - left)))
             }
-            let next = parameter
-                - (delta[0] * derivative[0] + delta[1] * derivative[1] + delta[2] * derivative[2])
-                    / denom;
-            if !next.is_finite() {
-                break;
-            }
-            parameter = next.clamp(native[0], native[1]);
-        }
-    }
-    if e5_parameter_lifts_to_point(ctx, pcurve, surface, parameter, (point, tolerance))? {
-        return Ok(Some(parameter));
-    }
-    if grid_distance <= tolerance {
-        return Ok(Some(grid_parameter));
-    }
-    Ok(None)
+            _ => None,
+        };
+        Ok::<_, cadmpeg_core::CodecError>(Some(FootJet {
+            point: lifted,
+            partials: tangent.map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(foot
+        .filter(|foot| foot.distance <= tolerance)
+        .map(|foot| foot.parameters[0].get()))
 }
 
 /// Evaluate a decoded carrier at neutral `(u, v)`.
@@ -3541,9 +3530,9 @@ fn e5_surface_point(
                 .and_then(|point| FinitePoint3::new(point.translated(direction, v))))
         }
         (ProceduralSurfaceDefinition::AxisRevolution(sweep), Some((_, profile))) => {
-            let axis = (sweep.axis_origin().get(), *sweep.axis_direction().as_raw());
+            let turn = Turn::new(sweep.axis_direction(), u);
             Ok(e5_profile_point(ctx, profile, v)?
-                .and_then(|point| FinitePoint3::new(e5_turned_point(axis, u, point))))
+                .and_then(|point| FinitePoint3::new(turn.point(sweep.axis_origin().get(), point))))
         }
         (ProceduralSurfaceDefinition::Offset(offset), _) => {
             let Some((_, base)) = &procedure.offset_base else {
@@ -3604,18 +3593,8 @@ fn e5_profile_tangent(
     let Some(solved) = profile.solved() else {
         return Ok(None);
     };
-    let parameter = match solved {
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            let knots = nurbs.knots();
-            let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
-                return Ok(None);
-            };
-            let Some(parameter) = e5_within(parameter, [first, last]) else {
-                return Ok(None);
-            };
-            parameter
-        }
-        _ => parameter,
+    let Some(parameter) = e5_profile_parameter(solved, parameter) else {
+        return Ok(None);
     };
     Ok(
         cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::curve_tangent_solved(
@@ -3631,23 +3610,24 @@ fn e5_within(value: f64, range: [f64; 2]) -> Option<f64> {
     ((value - clamped).abs() <= EPS_E5_DECODE_POSITION).then_some(clamped)
 }
 
+/// `parameter` on `profile`. A spline has no point outside its knots.
+fn e5_profile_parameter(profile: &SolvedCurveGeometry, parameter: f64) -> Option<f64> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = profile else {
+        return Some(parameter);
+    };
+    let knots = nurbs.knots();
+    e5_within(parameter, [*knots.first()?, *knots.last()?])
+}
+
 fn e5_profile_point(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     profile: &CurveGeometry,
     parameter: f64,
 ) -> Result<Option<Point3>, cadmpeg_core::CodecError> {
-    let parameter = match profile.solved() {
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let knots = nurbs.knots();
-            let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
-                return Ok(None);
-            };
-            let Some(parameter) = e5_within(parameter, [first, last]) else {
-                return Ok(None);
-            };
-            parameter
-        }
-        _ => parameter,
+    let Some(parameter) = profile.solved().map_or(Some(parameter), |solved| {
+        e5_profile_parameter(solved, parameter)
+    }) else {
+        return Ok(None);
     };
     Ok(
         cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
@@ -4131,9 +4111,13 @@ fn e5_swept_isoparametric_curve(
             e5_line_through(endpoints)
         }
         (ProceduralSurfaceDefinition::LinearSweep(sweep), SurfaceParameterAxis::V) => {
-            let curve = e5_translated_curve(profile, sweep.direction().get().scale(uv[0].v))?;
+            let offset = FiniteVector3::new(sweep.direction().get().scale(uv[0].v))?;
+            let curve = placed_curve(
+                Transform::identity().with_translation(offset),
+                profile.solved()?,
+            )?;
             e5_curve_from_to(
-                curve,
+                CurveGeometry::Solved(curve),
                 uv.map(|point| point.u),
                 refusal,
                 "e5 profile of an extrusion boundary",
@@ -4158,10 +4142,13 @@ fn e5_swept_isoparametric_curve(
             ))
         }
         (ProceduralSurfaceDefinition::AxisRevolution(sweep), SurfaceParameterAxis::U) => {
-            let axis = (sweep.axis_origin().get(), *sweep.axis_direction().as_raw());
-            let curve = e5_turned_curve(profile, axis, uv[0].u)?;
+            let turn = Turn::new(sweep.axis_direction(), uv[0].u);
+            let curve = placed_curve(
+                *turn.transform(sweep.axis_origin().get())?,
+                profile.solved()?,
+            )?;
             e5_curve_from_to(
-                curve,
+                CurveGeometry::Solved(curve),
                 uv.map(|point| point.v),
                 refusal,
                 "e5 profile of a revolution boundary",
@@ -4169,71 +4156,6 @@ fn e5_swept_isoparametric_curve(
         }
         _ => None,
     }
-}
-
-fn e5_translated_curve(curve: &CurveGeometry, offset: Vector3) -> Option<CurveGeometry> {
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
-    let moved = |point: FinitePoint3| FinitePoint3::new(point.get().translated(offset, 1.0));
-    Some(CurveGeometry::Solved(match curve.solved()? {
-        SolvedCurveGeometry::Circle(circle) => SolvedCurveGeometry::Circle(CircleCurve::new(
-            moved(circle.center())?,
-            *circle.frame(),
-            circle.radius(),
-        )),
-        SolvedCurveGeometry::Ellipse(ellipse) => SolvedCurveGeometry::Ellipse(EllipseCurve::new(
-            moved(ellipse.center())?,
-            *ellipse.frame(),
-            ellipse.radii(),
-        )),
-        SolvedCurveGeometry::Nurbs(nurbs) => SolvedCurveGeometry::Nurbs(
-            nurbs.map_control_points(|point| point.translated(offset, 1.0))?,
-        ),
-        _ => return None,
-    }))
-}
-
-/// `point` turned by `angle` about the axis through `origin`.
-fn e5_turned_point((origin, axis): (Point3, Vector3), angle: f64, point: Point3) -> Point3 {
-    let radial = e5_point_radial(origin, axis, point);
-    let foot = origin.translated(axis, e5_point_height(origin, axis, point));
-    foot.translated(radial, angle.cos())
-        .translated(axis.cross(radial), angle.sin())
-}
-
-fn e5_turned_curve(
-    curve: &CurveGeometry,
-    axis: (Point3, Vector3),
-    angle: f64,
-) -> Option<CurveGeometry> {
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
-    let moved = |point: Point3| e5_turned_point(axis, angle, point);
-    let frame = |frame: &OrthonormalFrame3| {
-        let origin = Point3::new(0.0, 0.0, 0.0);
-        let turned = |direction: Vector3| {
-            let tip = e5_turned_point((origin, axis.1), angle, origin.translated(direction, 1.0));
-            UnitVector3::normalized(tip.vector_from(origin))
-        };
-        OrthonormalFrame3::from_units(
-            turned(*frame.axis().as_raw())?,
-            turned(*frame.reference().as_raw())?,
-        )
-    };
-    Some(CurveGeometry::Solved(match curve.solved()? {
-        SolvedCurveGeometry::Circle(circle) => SolvedCurveGeometry::Circle(CircleCurve::new(
-            FinitePoint3::new(moved(circle.center().get()))?,
-            frame(circle.frame())?,
-            circle.radius(),
-        )),
-        SolvedCurveGeometry::Ellipse(ellipse) => SolvedCurveGeometry::Ellipse(EllipseCurve::new(
-            FinitePoint3::new(moved(ellipse.center().get()))?,
-            frame(ellipse.frame())?,
-            ellipse.radii(),
-        )),
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            SolvedCurveGeometry::Nurbs(nurbs.map_control_points(moved)?)
-        }
-        _ => return None,
-    }))
 }
 
 #[cfg(test)]

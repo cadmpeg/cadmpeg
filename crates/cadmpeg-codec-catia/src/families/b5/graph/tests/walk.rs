@@ -11,12 +11,7 @@ use crate::families::b5::graph::{
     parse_vertex_incidence_link, records, records_from_frames, select_object_stream_population,
     supported_surface_parameters_match_carrier, supported_surface_pcurves_match, surface_node,
     targeted_geometry_graph, topology_carriers_from_frames, topology_root_run_ranges,
-    topology_runs, typed_class_21_pcurves, typed_class_21_pcurves_from_records, typed_edge_records,
-    typed_edge_records_from_records, typed_face_records, typed_face_records_from_records,
-    typed_loop_records, typed_loop_records_from_records, typed_parameter_incidences,
-    typed_parameter_incidences_from_records, typed_vertex_incidence_links,
-    typed_vertex_incidence_links_from_records, typed_vertex_incidence_rosters,
-    typed_vertex_incidence_rosters_from_records, B5Edge, B5ExtrusionDirectrix, B5ExtrusionSurface,
+    topology_runs, typed_records, B5Edge, B5ExtrusionDirectrix, B5ExtrusionSurface,
     B5IncidenceLane, B5Record, B5SupportedSurface, B5SupportedSurfaceParameters, B5Surface,
     B5VertexIncidenceLink,
 };
@@ -465,34 +460,6 @@ fn indexed_frame_parse_matches_one_shot_parse() {
             &mut crate::nurbs::LaneRefusals::new()
         ))
         .expect("parse from records")
-    );
-    assert_eq!(
-        typed_face_records(&bytes),
-        typed_face_records_from_records(&records)
-    );
-    assert_eq!(
-        typed_loop_records(&bytes),
-        typed_loop_records_from_records(&records)
-    );
-    assert_eq!(
-        typed_edge_records(&bytes),
-        typed_edge_records_from_records(&records)
-    );
-    assert_eq!(
-        typed_vertex_incidence_links(&bytes),
-        typed_vertex_incidence_links_from_records(&records)
-    );
-    assert_eq!(
-        typed_class_21_pcurves(&bytes),
-        typed_class_21_pcurves_from_records(&records)
-    );
-    assert_eq!(
-        typed_parameter_incidences(&bytes),
-        typed_parameter_incidences_from_records(&records)
-    );
-    assert_eq!(
-        typed_vertex_incidence_rosters(&bytes),
-        typed_vertex_incidence_rosters_from_records(&records)
     );
 }
 
@@ -1369,7 +1336,7 @@ fn class_5e_record_yields_a_typed_edge_record() {
         object_id: 17,
         payload: vec![0x85, 0x92, 0x8f, 0x95, 0x93, 0x94, 0x21],
     }];
-    let edges = typed_edge_records_from_records(&records);
+    let edges = typed_records(&records, parse_edge);
     assert!(!edges.is_empty());
 }
 
@@ -1382,7 +1349,7 @@ fn class_5d_record_yields_a_typed_vertex_incidence_link() {
         object_id: 17,
         payload: vec![0x81, 0x92, 0x04],
     }];
-    let links = typed_vertex_incidence_links_from_records(&records);
+    let links = typed_records(&records, parse_vertex_incidence_link);
     assert!(!links.is_empty());
 }
 
