@@ -167,17 +167,22 @@ fn plan_topology_chunks<J>(
 }
 
 impl ChunkPlan {
-    /// Run `visit_chunks` with its number of threads and a function that blocks
-    /// until a chunk of a history can start from a checkpoint.
+    /// The threads that visit chunks beside the one that stores checkpoints.
+    fn visitors(&self) -> usize {
+        self.workers - usize::from(self.streamed)
+    }
+
+    /// Run `visit_chunks` with a function that blocks until a chunk of a
+    /// history can start from a checkpoint.
     fn run<T>(
         &self,
         all: &[AsmHistory],
-        visit_chunks: impl FnOnce(usize, &(dyn Fn(usize, usize) + Sync)) -> T,
+        visit_chunks: impl FnOnce(&(dyn Fn(usize, usize) + Sync)) -> T,
     ) -> T {
         match self.missing[..] {
             [(streamed, newest)] if self.streamed => {
                 all[streamed].with_checkpoints(newest, |checkpoints| {
-                    visit_chunks(self.workers - 1, &|history, checkpoint| {
+                    visit_chunks(&|history, checkpoint| {
                         if history == streamed {
                             checkpoints.wait(checkpoint);
                         }
@@ -189,7 +194,7 @@ impl ChunkPlan {
                     let (history, newest) = self.missing[at];
                     all[history].warm_checkpoints_streaming(newest, |_| {});
                 });
-                visit_chunks(self.workers, &|_, _| {})
+                visit_chunks(&|_, _| {})
             }
         }
     }
@@ -248,8 +253,8 @@ fn visit_histories_with_topology_workers<J: Send, R: Send + Default>(
         if independent && workers > 1 && jobs.len() > 1 {
             let (chunks, plan) = plan_topology_chunks(all, jobs, workers);
             if chunks.len() > 1 {
-                return plan.run(all, |workers, wait| {
-                    Schedule::at_once(workers).map_owned(chunks, |chunk| {
+                return plan.run(all, |wait| {
+                    Schedule::at_once(plan.visitors()).map_owned(chunks, |chunk| {
                         let history = chunk.history;
                         wait(history, chunk.checkpoint);
                         let mut result = R::default();
@@ -331,8 +336,9 @@ fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
                 });
                 result
             };
-            let forks = plan.run(histories, |workers, wait| {
-                ctx.fork_each(workers, &chunks, |local_ctx, chunk| {
+            let forks = plan.run(histories, |wait| {
+                // Fewer than two threads make no fork.
+                ctx.fork_each(plan.workers, &chunks, |local_ctx, chunk| {
                     wait(chunk.history, chunk.checkpoint);
                     let result = run_chunk(local_ctx, chunk);
                     local_ctx.resource_refusal().is_none().then_some(result)

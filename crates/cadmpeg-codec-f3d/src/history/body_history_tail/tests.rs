@@ -169,9 +169,6 @@ pub(crate) fn one_tail() -> (BodyHistoryTails, BodyId) {
     (found, body(1))
 }
 
-/// A feature whose histories link its state to different previous states
-/// still states that state, so a body whose history ends at it retains no
-/// change after it.
 fn changed_after(
     history: &AsmHistory,
     histories: &[AsmHistory],
@@ -228,6 +225,9 @@ fn changed_bodies_of(
     )
 }
 
+/// A feature whose histories link its state to different previous states
+/// still states that state, so a body whose history ends at it retains no
+/// change after it.
 #[test]
 fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unlinked() {
     let mut scope = scope(64);

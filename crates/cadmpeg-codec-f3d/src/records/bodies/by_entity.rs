@@ -20,10 +20,7 @@ impl<'a> BodyRows<'a> {
             };
             rows.entry((stream, binding.entity_suffix))
                 .and_modify(|held: &mut Option<&DesignBodyBinding>| {
-                    *held = held.filter(|held| {
-                        (held.blob_name(), held.asm_body_key)
-                            == (binding.blob_name(), binding.asm_body_key)
-                    });
+                    *held = held.filter(|held| held.brep_body() == binding.brep_body());
                 })
                 .or_insert(Some(binding));
         }

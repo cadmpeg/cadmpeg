@@ -3,6 +3,7 @@
 
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::cache::SnapshotCache;
 use super::face_boundaries::{
     collect_reference_edge_sets, edge_changes_across_state_chain, edge_recipe_reference_context_by,
     face_boundary_edges, face_changes_across_state_chain, EdgeBoundaryContext, EdgeChanges,
@@ -14,6 +15,7 @@ use super::face_operand_history::{
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::reference_edge::{side_one_common_edge, side_one_recipe_edge};
+use super::selection::EdgeContextIndex;
 use super::topology_cache::TopologyQueryCache;
 use super::topology_rows::surface_of_face;
 use super::treatment_candidates::{
@@ -718,7 +720,7 @@ fn bind_edge_operand_transition<'a>(
     );
     let edge_contexts = topology_queries
         .edge_contexts
-        .get(topology, super::selection::EdgeContextIndex::new);
+        .get(topology, EdgeContextIndex::new);
     operand.changed_boundary_edge_contexts = operand
         .changed_boundary_edge_slots
         .iter()
@@ -805,7 +807,7 @@ fn bind_edge_operand_transition<'a>(
         }
         let edge_contexts = topology_queries
             .edge_contexts
-            .get(topology, super::selection::EdgeContextIndex::new);
+            .get(topology, EdgeContextIndex::new);
         let contexts = candidate_edges
             .into_iter()
             .map(|edge| edge_contexts.context(edge))
@@ -828,7 +830,7 @@ fn bind_edge_operand_transition<'a>(
                 )
             });
         let resolved_axis = if let Some(edge) = operand.resolved_edge_slot {
-            historical_edge_axis(edge, topology)
+            historical_edge_axis(edge, topology, &mut topology_queries.edge_contexts)
                 .and_then(|(origin, direction)| design_axis(origin, direction))
         } else {
             None
@@ -840,7 +842,7 @@ fn bind_edge_operand_transition<'a>(
     }
     let edge_contexts = topology_queries
         .edge_contexts
-        .get(topology, super::selection::EdgeContextIndex::new);
+        .get(topology, EdgeContextIndex::new);
     let changed_edge_contexts = topology
         .edges
         .iter()
@@ -1243,9 +1245,12 @@ pub(super) fn design_axis(
     )
 }
 
-pub(super) fn historical_edge_axis(
+/// The axis of the curve of `edge`, or the one axis that the surfaces beside an
+/// edge without a curve axis share.
+pub(super) fn historical_edge_axis<'a>(
     edge: i64,
-    topology: &AsmHistoricalTopology,
+    topology: &'a AsmHistoricalTopology,
+    contexts: &mut SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
 ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
     if let Some(axis) = topology
         .edge_curves
@@ -1257,7 +1262,8 @@ pub(super) fn historical_edge_axis(
         return Some((axis.origin, axis.direction));
     }
     let mut support_surfaces = HashSet::new();
-    for carrier in super::selection::EdgeContextIndex::new(topology)
+    for carrier in contexts
+        .get(topology, EdgeContextIndex::new)
         .context(edge)
         .incident_loops
         .into_iter()
@@ -1420,7 +1426,7 @@ pub(super) fn bind_active_edge_operand_for_scope<'a>(
         });
         let resolved_axis = if let Some((edge, topology)) = operand.resolved_edge_slot.zip(topology)
         {
-            historical_edge_axis(edge, topology)
+            historical_edge_axis(edge, topology, &mut topology_queries.edge_contexts)
                 .and_then(|(origin, direction)| design_axis(origin, direction))
         } else {
             None
@@ -1503,7 +1509,7 @@ fn resolve_swept_edge_in_topology<'a>(
     }
     let edge_contexts = topology_queries
         .edge_contexts
-        .get(topology, super::selection::EdgeContextIndex::new);
+        .get(topology, EdgeContextIndex::new);
     let contexts = candidate_edges
         .into_iter()
         .map(|edge| edge_contexts.context(edge))
@@ -1739,7 +1745,7 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
         let boundary_edges = face_boundary_edges(&candidate_faces, topology, topology_queries);
         let edge_contexts = topology_queries
             .edge_contexts
-            .get(topology, super::selection::EdgeContextIndex::new);
+            .get(topology, EdgeContextIndex::new);
         let contexts = boundary_edges
             .iter()
             .copied()
@@ -1950,7 +1956,7 @@ fn bind_cross_history_pattern_direction_edges(
         let boundary_edges: Vec<i64> = candidate_edges.into_iter().collect();
         let edge_contexts = topology_queries
             .edge_contexts
-            .get(topology, super::selection::EdgeContextIndex::new);
+            .get(topology, EdgeContextIndex::new);
         let contexts: Vec<_> = boundary_edges
             .iter()
             .copied()

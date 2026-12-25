@@ -41,7 +41,8 @@ pub(crate) fn bind_scope_histories(
             .push(binding);
     }
     for group in bindings.values_mut() {
-        group.sort_unstable_by_key(|binding| binding.entity_suffix);
+        group.sort_unstable_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
+        group.dedup_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
     }
     let mut recipes = FastMap::<_, Vec<_>>::default();
     for operand in body_recipe_operands {

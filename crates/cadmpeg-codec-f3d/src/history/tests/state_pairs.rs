@@ -549,13 +549,16 @@ fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
-        historical_edge_axis(7, &topology),
+        historical_edge_axis(7, &topology, &mut Default::default()),
         Some((
             cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
         ))
     );
-    assert_eq!(historical_edge_axis(8, &topology), None);
+    assert_eq!(
+        historical_edge_axis(8, &topology, &mut Default::default()),
+        None
+    );
 }
 
 #[test]
@@ -598,7 +601,10 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
     ));
-    assert_eq!(historical_edge_axis(7, &topology), expected);
+    assert_eq!(
+        historical_edge_axis(7, &topology, &mut Default::default()),
+        expected
+    );
 
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 11,
@@ -609,7 +615,10 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
     ));
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(
+        historical_edge_axis(7, &topology, &mut Default::default()),
+        None
+    );
 
     topology.face_surfaces.pop();
     topology
@@ -638,7 +647,10 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
         entity: 12,
         carrier: 42,
     });
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(
+        historical_edge_axis(7, &topology, &mut Default::default()),
+        None
+    );
 }
 
 #[test]

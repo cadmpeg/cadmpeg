@@ -3,6 +3,7 @@
 
 use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
+use super::cache::SnapshotCache;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
 use super::topology_rows::{plane_of_face, sole_owners, surface_of_face, unique_rows};
 use super::treatment_candidates::treatment_edge_candidates;
@@ -1235,8 +1236,9 @@ fn historical_pattern_identity_axis_candidates(
             .collect::<Vec<_>>(),
         _ => {
             let mut axes = Vec::new();
+            let mut contexts = SnapshotCache::default();
             for edge in historical_identity_edges(kind, entity_ref, topology) {
-                let Some(axis) = historical_edge_axis(edge, topology) else {
+                let Some(axis) = historical_edge_axis(edge, topology, &mut contexts) else {
                     continue;
                 };
 
