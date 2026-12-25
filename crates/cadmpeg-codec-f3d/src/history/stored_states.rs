@@ -2129,7 +2129,7 @@ impl StateDecoder<'_> {
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
         let mut notes = Vec::new();
-        let admitted = cadmpeg_asm::brep::transfer::transfer_state_geometry(
+        let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
             &mut brep.asm,

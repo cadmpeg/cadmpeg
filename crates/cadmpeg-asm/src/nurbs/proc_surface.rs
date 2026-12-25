@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural spline-surface embedded types and their `_spl_sur` decoders.
 
-use crate::kernel_header::RefWidth;
 use crate::nurbs::blend::{
     compact_rb_blend_spl_sur, cyl_spl_sur, full_rb_blend_spl_sur, rolling_ball_side,
     var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
 use crate::nurbs::core::{curve_block, surface_block};
-use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
+use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
     bounded_base_curve, embedded_base_curve_resolving_refs, embedded_cacheless_helix,
     embedded_support, embedded_surface, embedded_surface_with_ranges,
     optional_embedded_surface_with_bounds, optional_helix_revision, EmbeddedSupport,
 };
-use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
@@ -31,15 +30,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use cadmpeg_ir::units::UnitVector3;
 use std::num::NonZeroI64;
-
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
 
 /// The legacy and revision offset surface layouts.
 #[derive(Clone)]
@@ -703,18 +693,7 @@ pub struct EmbeddedG2Blend {
     pub discontinuities: [Vec<f64>; 3],
 }
 
-pub(super) fn decode_nullable_embedded_pcurve(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<Nullable<PcurveNurbs>> {
-    decode_nullable(bytes, position, "nullbs", |position| {
-        take_pcurve_block(bytes, position, int_width)
-    })
-}
-
-/// Decode a `nullbs`-or-2D-block pcurve slot. Token-space counterpart of
-/// [`decode_nullable_embedded_pcurve`].
+/// Decode a `nullbs`-or-2D-block pcurve slot.
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
     let saved = cur.pos();
     if cur.take_ident() == Some("nullbs") {

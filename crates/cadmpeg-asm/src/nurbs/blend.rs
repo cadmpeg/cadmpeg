@@ -2,7 +2,6 @@
 //! Blend spline-surface decoders (cylindrical, rolling-ball, variable, vertex, and rb blends).
 
 use crate::analytic;
-use crate::kernel_header::RefWidth;
 use crate::nurbs::core::{curve_block, solved_surface_block, surface_block};
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
@@ -36,22 +35,14 @@ use cadmpeg_ir::units::FiniteVector3;
 
 const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
+const EXTRUSION_NAMES: [&str; 2] = ["cyl_spl_sur", "cylsur"];
 
 /// Decode an inline `cyl_spl_sur` translational-extrusion definition.
 pub(super) fn cyl_spl_sur(
     toks: &[Token],
     resolver: Option<&SubtypeTable>,
 ) -> Option<DecodedProceduralSurface> {
-    let names = ["cyl_spl_sur", "cylsur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
+    let (start, _) = toks::find_owned_subtype_marker(toks, &EXTRUSION_NAMES)?;
     let scope = toks::subtype_span(toks, start)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
@@ -125,9 +116,11 @@ pub(super) fn cyl_spl_sur(
         ))
     } else {
         let directrix = crate::nurbs::core::curve_cache(span)?;
-        let interval = [cur.take_f64()?, cur.take_f64()?];
-        let direction = cur.take_vector3()?;
-        let native_position = cur.take_position()?;
+        let CompactExtrusion {
+            interval,
+            direction,
+            native_position,
+        } = compact_extrusion(&mut cur)?;
         let cache_fit_tolerance = match solved_surface_block(span) {
             Some((_, cache_end)) => match span.get(cache_end) {
                 Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
@@ -154,6 +147,41 @@ pub(super) fn cyl_spl_sur(
             cache_fit_tolerance,
         ))
     }
+}
+
+/// The fields that a compact `cyl_spl_sur` stores before its directrix.
+struct CompactExtrusion {
+    interval: [f64; 2],
+    direction: [f64; 3],
+    native_position: [f64; 3],
+}
+
+fn compact_extrusion(cur: &mut Cur<'_>) -> Option<CompactExtrusion> {
+    Some(CompactExtrusion {
+        interval: [cur.take_f64()?, cur.take_f64()?],
+        direction: cur.take_vector3()?,
+        native_position: cur.take_position()?,
+    })
+}
+
+/// The writable fields of a compact `cyl_spl_sur`, by token position.
+pub(crate) struct ExtrusionFields {
+    pub(crate) parameter_interval: [usize; 2],
+    pub(crate) direction: usize,
+    pub(crate) native_position: usize,
+}
+
+/// The writable fields of the compact extrusion that `toks` owns.
+pub(crate) fn extrusion_fields(toks: &[Token]) -> Option<ExtrusionFields> {
+    let (start, _) = toks::find_owned_subtype_marker(toks, &EXTRUSION_NAMES)?;
+    toks::subtype_span(toks, start)?;
+    let first = start + 2;
+    compact_extrusion(&mut Cur::at(toks, first))?;
+    Some(ExtrusionFields {
+        parameter_interval: [first, first + 1],
+        direction: first + 2,
+        native_position: first + 3,
+    })
 }
 
 /// A rolling-ball support line from its stored origin and direction.
@@ -1271,13 +1299,12 @@ const ROLLING_BALL_NAMES: [&str; 6] = [
     "sssblndsur",
 ];
 
-/// Byte offsets of the two radii of a rolling-ball blend subtype in the
-/// `bytes` of its record. The supports and curves before them are read past, so
-/// a support that is a reference does not need its subtype table.
-pub(crate) fn rolling_ball_radii_offsets(bytes: &[u8], int_width: RefWidth) -> Option<[usize; 2]> {
-    let payload = toks::LexedPayload::new(bytes, int_width);
-    let (start, _) = toks::find_owned_subtype_marker(payload.tokens(), &ROLLING_BALL_NAMES)?;
-    let span = toks::subtype_span(payload.tokens(), start)?.tokens();
+/// The token positions of the two radii of the rolling-ball blend that `toks`
+/// owns. The supports and curves before them are read past, so a support that
+/// is a reference does not need its subtype table.
+pub(crate) fn rolling_ball_radii_fields(toks: &[Token]) -> Option<[usize; 2]> {
+    let (start, _) = toks::find_owned_subtype_marker(toks, &ROLLING_BALL_NAMES)?;
+    let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if cur.take_long().is_some() {
         blend_head(&mut cur, SupportCaches::Skip)?.ok()?;
@@ -1285,8 +1312,7 @@ pub(crate) fn rolling_ball_radii_offsets(bytes: &[u8], int_width: RefWidth) -> O
         compact_rolling_ball_head(&mut cur)?;
     }
     let end = start + cur.pos();
-    let radius = |back: usize| payload.value_offset(end.checked_sub(back)?);
-    Some([radius(2)?, radius(1)?])
+    Some([end.checked_sub(2)?, end.checked_sub(1)?])
 }
 
 pub(super) fn full_rb_blend_spl_sur(

@@ -196,7 +196,7 @@ fn retained_attribute_name_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
 ) -> Result<Option<String>, cadmpeg_core::CodecError> {
-    attribute_chain_name_with(entity, records.len(), |index| {
+    attribute_chain_name_with(entity, |index| {
         view.pos_of(index).map(|p| records[p].as_ref())
     })
     .map(|name| {
@@ -1038,88 +1038,121 @@ fn emit_loft_path_curve(
     Some(LoftPathCurve { id, endpoints })
 }
 
-/// Emit the curves and support surfaces of one loft or net section. The two
-/// constructions key their profile members differently, so `member_keys` gives
-/// the curve key and the support key of one member of an entry.
+/// Emit the path block of one loft entry, whose key is `scope`.
+fn emit_loft_path(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    scope: &cadmpeg_ir::ids::IdentityKey,
+    path: EmbeddedLoftPath,
+) -> cadmpeg_ir::geometry::lofts::LoftPath {
+    let curve = emit_loft_path_curve(
+        out,
+        path.layout,
+        brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(scope.clone(), ":path")
+        ),
+    );
+    let auxiliaries = path
+        .auxiliaries
+        .into_iter()
+        .enumerate()
+        .map(|(index, geometry)| {
+            let id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(scope.clone(), ":auxiliary:", index)
+            );
+            out.curves.push(Curve {
+                parameter_range: None,
+                id: id.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+                source_object: None,
+            });
+            id
+        })
+        .collect();
+    cadmpeg_ir::geometry::lofts::LoftPath {
+        path: curve,
+        auxiliaries,
+        flag: path.flag,
+    }
+}
+
+/// The curve key and the support key of one profile member of an entry.
+type LoftMemberKeys = fn(&cadmpeg_ir::ids::IdentityKey, usize) -> [cadmpeg_ir::ids::IdentityKey; 2];
+
+/// The member keys of the loft surfaces. A net surface names its members
+/// differently.
+fn loft_member_keys(
+    scope: &cadmpeg_ir::ids::IdentityKey,
+    member: usize,
+) -> [cadmpeg_ir::ids::IdentityKey; 2] {
+    [
+        brep_key!(scope.clone(), ":profile:", member),
+        brep_key!(scope.clone(), ":support:", member),
+    ]
+}
+
+/// Emit the curves and support surfaces of the profile of one loft or net
+/// entry, whose key is `scope`.
+fn emit_loft_profile(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    scope: &cadmpeg_ir::ids::IdentityKey,
+    member_keys: LoftMemberKeys,
+    profile: Vec<EmbeddedLoftProfileMember>,
+) -> Vec<cadmpeg_ir::geometry::lofts::LoftProfileMember> {
+    profile
+        .into_iter()
+        .enumerate()
+        .map(|(member_index, member)| {
+            let [curve_key, support_key] = member_keys(scope, member_index);
+            let curve = brep_id!(format, CurveId, "procedural_surface", curve_key);
+            let endpoints = member.data.endpoints();
+            let form = emit_loft_member_form(
+                out,
+                member.data,
+                brep_id!(format, SurfaceId, "procedural_surface", support_key),
+            );
+            out.curves.push(Curve {
+                parameter_range: None,
+                id: curve.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+                source_object: None,
+            });
+            cadmpeg_ir::geometry::lofts::LoftProfileMember {
+                profile: LoftPathCurve {
+                    id: curve,
+                    endpoints,
+                },
+                form,
+            }
+        })
+        .collect()
+}
+
+/// Emit the curves and support surfaces of the entries of one loft or net
+/// section, whose key is `section`.
 fn emit_loft_section(
     out: &mut AsmBrep,
     format: IdFormat,
     section: &cadmpeg_ir::ids::IdentityKey,
     entries: Vec<EmbeddedLoftSectionEntry>,
-    member_keys: impl Fn(cadmpeg_ir::ids::IdentityKey, usize) -> [cadmpeg_ir::ids::IdentityKey; 2],
+    member_keys: LoftMemberKeys,
 ) -> cadmpeg_ir::geometry::lofts::LoftSection {
     let entries = entries
         .into_iter()
         .enumerate()
         .map(|(entry_index, entry)| {
-            let entry_key = brep_key!(section.clone(), ":", entry_index);
-            let profile = entry
-                .profile
-                .into_iter()
-                .enumerate()
-                .map(|(member_index, member)| {
-                    let [curve_key, support_key] = member_keys(entry_key.clone(), member_index);
-                    let curve = brep_id!(format, CurveId, "procedural_surface", curve_key);
-                    let endpoints = member.data.endpoints();
-                    let form = emit_loft_member_form(
-                        out,
-                        member.data,
-                        brep_id!(format, SurfaceId, "procedural_surface", support_key),
-                    );
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: curve.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
-                        source_object: None,
-                    });
-                    cadmpeg_ir::geometry::lofts::LoftProfileMember {
-                        profile: LoftPathCurve {
-                            id: curve,
-                            endpoints,
-                        },
-                        form,
-                    }
-                })
-                .collect();
-            let path = emit_loft_path_curve(
-                out,
-                entry.path.layout,
-                brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(entry_key.clone(), ":path")
-                ),
-            );
-            let auxiliaries = entry
-                .path
-                .auxiliaries
-                .into_iter()
-                .enumerate()
-                .map(|(index, geometry)| {
-                    let id = brep_id!(
-                        format,
-                        CurveId,
-                        "procedural_surface",
-                        brep_key!(entry_key.clone(), ":auxiliary:", index)
-                    );
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                        source_object: None,
-                    });
-                    id
-                })
-                .collect();
+            let scope = brep_key!(section.clone(), ":", entry_index);
             cadmpeg_ir::geometry::lofts::LoftSectionEntry {
                 parameter: entry.parameter,
-                profile,
-                path: cadmpeg_ir::geometry::lofts::LoftPath {
-                    path,
-                    auxiliaries,
-                    flag: entry.path.flag,
-                },
+                profile: emit_loft_profile(out, format, &scope, member_keys, entry.profile),
+                path: emit_loft_path(out, format, &scope, entry.path),
             }
         })
         .collect();
@@ -1138,12 +1171,7 @@ fn emit_loft_surface(
             format,
             &brep_key!(i, ":loft:", section_index),
             entries,
-            |entry, member_index| {
-                [
-                    brep_key!(entry.clone(), ":profile:", member_index),
-                    brep_key!(entry, ":support:", member_index),
-                ]
-            },
+            loft_member_keys,
         )
     };
     let [first, second] = embedded.sections;
@@ -1967,7 +1995,7 @@ fn emit_net_surface(
             |entry, member_index| {
                 [
                     brep_key!(entry.clone(), ":member:", member_index, ":curve"),
-                    brep_key!(entry, ":member:", member_index, ":surface"),
+                    brep_key!(entry.clone(), ":member:", member_index, ":surface"),
                 ]
             },
         )
@@ -2620,127 +2648,23 @@ fn emit_revision_compound_loft_surface(
     construction: Box<EmbeddedRevisionCompoundLoft>,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
-    let convert_profile = |scope: cadmpeg_ir::ids::IdentityKey,
-                           profile: Vec<EmbeddedLoftProfileMember>,
-                           out: &mut AsmBrep|
-     -> Result<
-        Vec<cadmpeg_ir::geometry::lofts::LoftProfileMember>,
-        cadmpeg_core::CodecError,
-    > {
-        profile
-            .into_iter()
-            .enumerate()
-            .map(
-                |(member_index, member)| -> Result<_, cadmpeg_core::CodecError> {
-                    Ok({
-                        let curve = {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(scope.clone(), ":profile:", member_index)
-                                ))
-                            }
-                        }?;
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                member.curve,
-                            )),
-                            source_object: None,
-                        });
-                        cadmpeg_ir::geometry::lofts::LoftProfileMember {
-                            profile: LoftPathCurve {
-                                id: curve,
-                                endpoints: member.data.endpoints(),
-                            },
-                            form: emit_loft_member_form(out, member.data, {
-                                {
-                                    Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                        format,
-                                        SurfaceId,
-                                        "procedural_surface",
-                                        brep_key!(scope.clone(), ":support:", member_index)
-                                    ))
-                                }
-                            }?),
-                        }
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let convert_path = |scope: cadmpeg_ir::ids::IdentityKey,
-                        path: EmbeddedLoftPath,
-                        out: &mut AsmBrep|
-     -> Result<
-        cadmpeg_ir::geometry::lofts::LoftPath,
-        cadmpeg_core::CodecError,
-    > {
-        let curve = emit_loft_path_curve(out, path.layout, {
-            {
-                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(scope.clone(), ":path")
-                ))
-            }
-        }?);
-        let auxiliaries = path
-            .auxiliaries
-            .into_iter()
-            .enumerate()
-            .map(
-                |(auxiliary_index, geometry)| -> Result<_, cadmpeg_core::CodecError> {
-                    Ok({
-                        let id = {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(scope.clone(), ":auxiliary:", auxiliary_index)
-                                ))
-                            }
-                        }?;
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: id.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                            source_object: None,
-                        });
-                        id
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(cadmpeg_ir::geometry::lofts::LoftPath {
-            path: curve,
-            auxiliaries,
-            flag: path.flag,
-        })
-    };
     let base = brep_key!(i, ":cloft:base");
-    let base_copy = base.clone();
-    let base_profile = convert_profile(base_copy, construction.base_profile, &mut *out)?;
-    let base_path = convert_path(base, construction.base_path, &mut *out)?;
-    let entries: Vec<_> = construction
-        .entries
-        .into_iter()
-        .enumerate()
-        .map(|(entry_index, entry)| {
-            let scope = brep_key!(i, ":cloft:", entry_index);
-            let profile_scope = scope.clone();
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::geometry::lofts::LoftSectionEntry {
-                parameter: entry.parameter,
-                profile: convert_profile(profile_scope, entry.profile, &mut *out)?,
-                path: convert_path(scope, entry.path, &mut *out)?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let base_profile = emit_loft_profile(
+        out,
+        format,
+        &base,
+        loft_member_keys,
+        construction.base_profile,
+    );
+    let base_path = emit_loft_path(out, format, &base, construction.base_path);
+    let entries = emit_loft_section(
+        out,
+        format,
+        &brep_key!(i, ":cloft"),
+        construction.entries,
+        loft_member_keys,
+    )
+    .entries;
     let direction = match construction.direction {
         EmbeddedCompoundLoftDirection::Vector(value) => {
             cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Vector { value }
@@ -4896,10 +4820,9 @@ pub(super) fn emit_faces_dense(
                 surface_kind,
             });
         }
-        let color = attribute_chain_color_carrier(r, records.len(), |idx| {
-            view.pos_of(idx).map(|p| records[p].as_ref())
-        })
-        .map(|(_, decoded)| decoded.color);
+        let color =
+            attribute_chain_color_carrier(r, |idx| view.pos_of(idx).map(|p| records[p].as_ref()))
+                .map(|(_, decoded)| decoded.color);
         let name = retained_attribute_name_dense(ctx, r, records, view)?;
         let shell_index = subshell_shells.get(&owner).copied().unwrap_or(owner);
         out.faces.push(Face {
@@ -5159,7 +5082,7 @@ pub(super) fn emit_containers_dense(
                         });
                     }
                 }
-                let color = attribute_chain_color_carrier(r, records.len(), |idx| {
+                let color = attribute_chain_color_carrier(r, |idx| {
                     view.pos_of(idx).map(|p| records[p].as_ref())
                 })
                 .map(|(_, decoded)| decoded.color);

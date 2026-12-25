@@ -76,8 +76,6 @@ fn transform_decodes_column_major_basis_and_centimetre_translation() {
 
 #[test]
 fn nurbs_curve_block_decodes_to_carrier() {
-    use cadmpeg_asm::nurbs::core::decode_curve_cache;
-
     // A degree-2 nubs curve with two unique knots at stored multiplicity 2:
     // sum(mults) 4, n_poles = 4 - (degree - 1) = 3.
     let mut b = Vec::new();
@@ -95,7 +93,12 @@ fn nurbs_curve_block_decodes_to_carrier() {
         }
     }
 
-    let c = decode_curve_cache(&b).expect("curve block decodes");
+    let c = cadmpeg_asm::nurbs::core::solved_curve_patch_layout(
+        &b,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .expect("curve block decodes")
+    .curve;
     assert_eq!(c.degree(), 2);
     assert_eq!(c.control_points().len(), 3);
     // Clamped knots: [0,0,0,1,1,1] (endpoint mult 2 + 1 = 3 each).
