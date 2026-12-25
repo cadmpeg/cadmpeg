@@ -393,7 +393,7 @@ impl OperandSources<'_> {
             sketch,
             self.curves,
             self.entities,
-            false,
+            self.linear_tolerance,
         )?;
         Some(DesignProfileRegions {
             record_index: operand.record_index,
