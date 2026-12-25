@@ -8,6 +8,7 @@
 //! unrolled into an open curve that repeats its first points; a pinned curve
 //! carries its phantom points.
 
+use cadmpeg_ir::geometry::nurbs::index_knots;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::schema::{index, integers, reals, token, vectors3, Issues};
@@ -134,12 +135,9 @@ fn basis_curve(
             Wrap::Nonperiodic | Wrap::Pinned if count >= 2 => {}
             _ => return Err(Refusal::Unread),
         }
-        let mut knots = vec![0.0];
-        knots.extend(uniform_knots(points.len()));
-        knots.push(*knots.last().ok_or(Refusal::Unread)?);
         return Ok(CurveData {
             degree: 1,
-            knots,
+            knots: index_knots(points.len()),
             points,
             weights: None,
             range: None,

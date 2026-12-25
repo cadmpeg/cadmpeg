@@ -30,7 +30,18 @@ use super::super::{carriers, Between, End, Held, Reader, Resolved};
 use super::{has_source_geometry, Resolution};
 
 fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolution {
-    super::resolve_operation(operation, state, &identities(state)).unwrap()
+    resolve_stored(operation, state, &identities(state))
+}
+
+/// [`super::resolve_operation`] under the limits of a service.
+fn resolve_stored(
+    operation: &FeatureOperation,
+    state: &HeldState,
+    identities: &[NativeIdentity<FaceId>],
+) -> Resolution {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    super::resolve_operation(&ctx, operation, state, identities).unwrap()
 }
 
 fn resolved(
@@ -145,9 +156,7 @@ fn stored_one(
     state: &HeldState,
     identities: &[NativeIdentity<FaceId>],
 ) -> Option<(String, Vec<String>)> {
-    let (operation, derived) = super::resolve_operation(operation, state, identities)
-        .unwrap()
-        .resolved?;
+    let (operation, derived) = resolve_stored(operation, state, identities).resolved?;
     let value = json::to_value(operation).unwrap();
     let value = &value["value"];
     let selection = value.get("faces").unwrap_or(&value["sets"][0]["edges"]);
@@ -159,6 +168,37 @@ fn stored_one(
     let entity = format!("{} {}", entity["kind"].as_str().unwrap(), key.unwrap());
     let derived = derived.into_iter().map(String::from).collect();
     Some((entity, derived))
+}
+
+/// A surface runs up to the faces of a body, whose list is that of one of its
+/// faces. The list of the set of a feature's faces names the face that carries
+/// it.
+#[test]
+fn an_extension_up_to_a_body_resolves_to_no_single_face() {
+    let up_to = |list: &[u32]| {
+        let mut target = picks(&[]);
+        let pick = &mut target["picks"]["value"][0];
+        pick["target"] = json!({"kind": "entity", "value": {"kind": "generated", "value": {
+            "kind": "face", "feature": "sldprt:model:feature#9"
+        }}});
+        pick["native"]["value"]["value"] = json!(list);
+        operation(
+            "extend",
+            json!({
+                "edges": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "limit": {"kind": "up_to", "value": target}
+            }),
+        )
+    };
+    let set = vec![36, 9, 100, 0];
+    let (state, identities) = merged_cube(&with_top(&[list(2), set.clone()]));
+    let face = |list: &[u32]| resolve_stored(&up_to(list), &state, &identities).resolved;
+    assert!(face(&list(2)).is_none());
+    let (extend, derived) = face(&set).unwrap();
+    let value = json::to_value(extend).unwrap();
+    let face = &value["value"]["limit"]["value"]["picks"]["value"][0]["resolved"][0];
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(derived.is_empty());
 }
 
 fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
@@ -471,7 +511,11 @@ fn every_operand_resolves_and_its_path_names_it() {
             json!({"profile": unread, "effect": {"kind": "native", "value": "x"}, "face": one()}),
             1,
         ),
-        ("thread", json!({"face": one(), "spec": {}}), 1),
+        (
+            "thread",
+            json!({"face": one(), "start": one(), "spec": {}}),
+            2,
+        ),
         ("thicken", json!({"faces": one()}), 1),
         (
             "offset",
@@ -521,6 +565,21 @@ fn every_operand_resolves_and_its_path_names_it() {
             );
         }
     }
+}
+
+/// A list that a pick of a body stores can be the list of a face.
+#[test]
+fn a_pick_resolves_to_no_entity_of_another_kind_than_its_name() {
+    let named = |kind: &str| {
+        let mut faces = picks(&[2]);
+        faces["picks"]["value"][0]["target"] = json!({"kind": "entity", "value": {
+            "kind": "generated",
+            "value": {"kind": kind, "feature": "sldprt:model:feature#a", "role": {"kind": "side"}}
+        }});
+        operation("dome", json!({"faces": faces}))
+    };
+    assert!(resolved(&named("face"), &cube(&FACES)).is_some());
+    assert!(resolved(&named("body"), &cube(&FACES)).is_none());
 }
 
 fn feature(name: &str, operation: FeatureOperation) -> Feature {

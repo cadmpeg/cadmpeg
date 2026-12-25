@@ -8,6 +8,7 @@
 
 mod derived_instance;
 mod flange;
+mod full_rounds;
 mod history_admission;
 mod labeled_tail;
 mod marked_symmetric_revolve;

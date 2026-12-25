@@ -154,7 +154,6 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
             panic!("one loss: {:?}", context.report.typed_losses);
         };
         assert_eq!(loss.code, Cause::Undecoded.note(String::new()).code);
-        assert!(loss.message.contains("design is not stated"));
-        assert!(loss.message.contains("1 native object feature(s)"));
+        assert!(loss.message.contains("design layer is not stated"));
     });
 }

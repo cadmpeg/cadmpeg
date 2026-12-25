@@ -3277,5 +3277,4 @@ mod tests {
     }
 
     mod display_units;
-    mod serialization;
 }

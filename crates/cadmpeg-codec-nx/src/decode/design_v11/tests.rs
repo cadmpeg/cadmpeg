@@ -33,6 +33,8 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
 pub(super) fn sketch(key: &str) -> Operation {
     let record = SketchRecord {
         id: SketchId::mint(format!("nx:feature-history:sketch#{key}")).expect("id"),
+        name: None,
+        plane: None,
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         entities: Vec::new(),
     };
@@ -78,7 +80,7 @@ pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote
                     .iter()
                     .map(|arrangement| arrangement.native_ref.as_str()),
             )
-            .chain(entities.map(|entity| entity.native_ref.as_str()))
+            .chain(entities.filter_map(|entity| entity.native_ref.as_deref()))
             .map(|id| json!({ "id": id }))
             .collect::<Vec<_>>();
         ir.native
@@ -770,4 +772,82 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     let encoded = ir.to_canonical_json().expect("serialize CADIR");
     let read = CadIr::from_json(&encoded).expect("read CADIR");
     assert_eq!(read.design.parameters, ir.design.parameters);
+}
+
+#[test]
+fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
+    use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
+    let frame = FrameValue {
+        origin,
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let plane = PlaneValue {
+        origin,
+        normal: UnitVector3::Z_AXIS,
+        x_axis: UnitVector3::X_AXIS,
+    };
+    let axis = AxisValue {
+        origin,
+        direction: UnitVector3::Y_AXIS,
+    };
+
+    let ops = vec![
+        operation(
+            "csys",
+            "DATUM_CSYS",
+            Definition::Datum(crate::native::operation::DatumKind::CoordinateSystem(Some(
+                frame.clone(),
+            ))),
+        ),
+        operation(
+            "plane",
+            "DATUM_PLANE",
+            Definition::Datum(crate::native::operation::DatumKind::Plane(Some(
+                plane.clone(),
+            ))),
+        ),
+        operation(
+            "axis",
+            "DATUM_AXIS",
+            Definition::Datum(crate::native::operation::DatumKind::Axis(Some(
+                axis.clone(),
+            ))),
+        ),
+        operation(
+            "point",
+            "POINT",
+            Definition::Datum(crate::native::operation::DatumKind::Point(Some(origin))),
+        ),
+    ];
+    let mut ir = CadIr::empty();
+    let _losses = project_history(&mut ir, &history(ops));
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == cadmpeg_ir::report::check::Check::Design)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert_eq!(findings, Vec::<String>::new());
+
+    let mut checked = 0usize;
+    for feature in &ir.design.features {
+        if let FeatureOperation::Datum(datum) = &feature.definition.operation {
+            match &datum.element {
+                DatumElement::Frame(c) => assert_eq!(c.resolved.as_ref(), Some(&frame)),
+                DatumElement::Plane(c) => assert_eq!(c.resolved.as_ref(), Some(&plane)),
+                DatumElement::Axis(c) => assert_eq!(c.resolved.as_ref(), Some(&axis)),
+                DatumElement::Points(pts) => assert_eq!(pts[0].resolved, Some(origin)),
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 4);
 }

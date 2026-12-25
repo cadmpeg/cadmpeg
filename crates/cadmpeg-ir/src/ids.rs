@@ -12,6 +12,7 @@
 
 #[doc(hidden)]
 pub mod comparison;
+pub mod component;
 
 use cadmpeg_core::text::push_lower_hex;
 use serde::Deserialize;

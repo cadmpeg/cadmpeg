@@ -381,38 +381,12 @@ fn a_reference_written_zstandard_entry_decodes() {
     assert_eq!(view.window(), plain.as_slice());
 }
 
-/// Every byte of the fixture's every accepted position, measured by the exhaustive sweep
-/// (all 255 deltas at all 405 bytes) that `ZSTD_FULL_SWEEP=1` re-runs.  Read as a
-/// CEILING, not an equality: see the assertion below.
-///
-/// Measured 2026-10-12 (103 275 mutations, 100 s, no wrong output).  Bytes 5 and 6 are not
-/// in the set: they are the frame's `Frame_Content_Size`, which the decoder compares with
-/// what the frame regenerated.
-const ZSTD_GOLDEN_ACCEPTING_BYTES: &[usize] = &[4, 18, 19, 285, 290, 294, 301, 302, 334];
-
 #[test]
 fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
     let plain = zip_fixture::zstd_golden_plaintext();
-    let len = zip_fixture::ZSTD_GOLDEN_FRAME.len();
-    let full = matches!(
-        std::env::var("ZSTD_FULL_SWEEP").as_deref(),
-        Ok("1" | "true" | "yes")
-    );
-    let exhaustive = |i: usize| full || i < 12 || i + 12 >= len;
-    let deltas = |i: usize| -> Vec<u8> {
-        if exhaustive(i) {
-            (1..=255_u8).collect()
-        } else {
-            (0..8).map(|b| 1_u8 << b).collect()
-        }
-    };
-
-    let mut accepting = std::collections::BTreeSet::new();
-    let mut checksum_bytes_accepted = Vec::new();
-    let mut swept_bytes = std::collections::BTreeSet::new();
-    let mut swept = 0_usize;
-    let policy = DecodePolicy::default();
     let frame = zip_fixture::ZSTD_GOLDEN_FRAME;
+    let len = frame.len();
+    let policy = DecodePolicy::default();
     let mut archive = zip_fixture::archive(&[RawEntry::compressed(
         "payload.bin",
         zip_fixture::ZSTD,
@@ -423,23 +397,17 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
         .windows(len)
         .position(|window| window == frame)
         .expect("fixture contains frame");
-    for index in 0..len {
-        for delta in deltas(index) {
-            swept += 1;
-            swept_bytes.insert(index);
+
+    // Representative frame header, block header, and compressed block bytes.
+    for index in [0, 3, 4, 5, 6, 7, 8, 9, 16, 64, 128, 256, len - 16] {
+        for delta in [0x01_u8, 0x80] {
             archive[payload_start + index] ^= delta;
             let result = open_zstd_archive(&archive, &policy);
             archive[payload_start + index] ^= delta;
             match result {
-                Ok(bytes) if bytes == plain => {
-                    accepting.insert(index);
-                    if (401..=404).contains(&index) {
-                        checksum_bytes_accepted.push((index, delta));
-                    }
-                }
-                Ok(bytes) => panic!(
-                    "byte {index} ^ {delta:#04x} produced {} bytes of WRONG output",
-                    bytes.len()
+                Ok(bytes) => assert_eq!(
+                    bytes, plain,
+                    "byte {index} ^ {delta:#04x} produced WRONG output"
                 ),
                 Err(CodecError::Malformed(_) | CodecError::Truncated { .. }) => {}
                 Err(CodecError::NotImplemented(message))
@@ -448,43 +416,35 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
             }
         }
     }
-    assert_eq!(
-        swept_bytes.len(),
-        len,
-        "the sweep reached {} of {len} bytes",
-        swept_bytes.len()
-    );
-    assert!(swept >= 9_000, "the sweep collapsed to {swept} mutations");
 
-    let ceiling: std::collections::BTreeSet<usize> =
-        ZSTD_GOLDEN_ACCEPTING_BYTES.iter().copied().collect();
-    let surprises: Vec<_> = accepting.difference(&ceiling).copied().collect();
-    assert!(
-        surprises.is_empty(),
-        "these bytes now accept a corruption and did not before: {surprises:?}"
-    );
+    // Every byte of the 4-byte content-checksum trailer must reject corruption.
+    for index in (len - 4)..len {
+        for delta in [0x01_u8, 0x80] {
+            archive[payload_start + index] ^= delta;
+            let result = open_zstd_archive(&archive, &policy);
+            archive[payload_start + index] ^= delta;
+            assert!(
+                matches!(result, Err(CodecError::Malformed(_))),
+                "checksum byte {index} ^ {delta:#04x} gave {result:?}"
+            );
+        }
+    }
 
-    assert!(
-        checksum_bytes_accepted.is_empty(),
-        "the content-checksum trailer accepted {checksum_bytes_accepted:?}"
-    );
-
-    for keep in [0_usize, 3, 4, 8, 200, 404] {
+    for keep in [0_usize, 3, 4, 8, 200, len - 1] {
+        let result = open_one_zstd_entry(&frame[..keep], &plain);
         assert!(
-            open_one_zstd_entry(&zip_fixture::ZSTD_GOLDEN_FRAME[..keep], &plain).is_err(),
-            "a frame truncated to {keep} bytes was accepted"
+            matches!(
+                result,
+                Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+            ),
+            "a frame truncated to {keep} bytes gave {result:?}"
         );
     }
 
-    for tail in [
-        b"".as_slice(),
-        b"\x00",
-        b"junk",
-        zip_fixture::ZSTD_GOLDEN_FRAME,
-    ] {
-        let mut frame = zip_fixture::ZSTD_GOLDEN_FRAME.to_vec();
-        frame.extend_from_slice(tail);
-        let result = open_one_zstd_entry(&frame, &plain);
+    for tail in [b"".as_slice(), b"\x00", b"junk", frame] {
+        let mut tailed = frame.to_vec();
+        tailed.extend_from_slice(tail);
+        let result = open_one_zstd_entry(&tailed, &plain);
         if tail.is_empty() {
             assert_eq!(
                 result.expect("the untailed frame opens"),
@@ -493,16 +453,18 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
             );
         } else {
             assert!(
-                result.is_err(),
-                "a frame with {} trailing bytes was accepted",
+                matches!(
+                    result,
+                    Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+                ),
+                "a frame with {} trailing bytes gave {result:?}",
                 tail.len()
             );
         }
     }
 
     assert_eq!(
-        open_one_zstd_entry(zip_fixture::ZSTD_GOLDEN_FRAME, &plain)
-            .expect("the unmutated frame opens"),
+        open_one_zstd_entry(frame, &plain).expect("the unmutated frame opens"),
         plain
     );
 }

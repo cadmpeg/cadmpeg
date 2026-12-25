@@ -220,22 +220,6 @@ fn unwrap_modified(mut name: &TopoName) -> &TopoName {
     name
 }
 
-fn contains_split(name: &TopoName) -> bool {
-    match name {
-        TopoName::Split { .. } => true,
-        TopoName::Modified { from, .. } | TopoName::Instance { of: from, .. } => {
-            contains_split(from)
-        }
-        TopoName::Blend { between, .. } => between.iter().any(contains_split),
-        TopoName::Meeting { faces, .. } => faces.iter().any(contains_split),
-        TopoName::Bounded { faces, ends, .. } => {
-            faces.iter().chain(ends.iter()).any(contains_split)
-        }
-        TopoName::Merged { from, .. } => from.iter().any(contains_split),
-        TopoName::Generated { .. } | TopoName::Root { .. } => false,
-    }
-}
-
 pub(super) fn resolve_face(
     ir: &CadIr,
     lineage: &Lineage,
@@ -651,7 +635,10 @@ pub(super) fn resolve_edge_name(
     let PickTarget::Entity(name) = &pick.target else {
         return Ok(None);
     };
-    if contains_split(name) {
+    if name
+        .nested()
+        .any(|name| matches!(name, TopoName::Split { .. }))
+    {
         return Err(CodecError::NotImplemented(
             "SolidCraft edge names on split faces are not resolved".into(),
         ));

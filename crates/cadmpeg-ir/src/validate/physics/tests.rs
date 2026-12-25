@@ -6,13 +6,12 @@ use crate::physics::{Collider, ColliderShape, PhysicsTarget};
 use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
-fn referential_findings(ir: &crate::CadIr) -> Vec<String> {
+fn referential_findings(ir: &crate::CadIr) -> Vec<crate::validate::Finding> {
     validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()
         .filter(|finding| finding.check == Check::ReferentialIntegrity)
-        .map(|finding| finding.message)
         .collect()
 }
 
@@ -36,10 +35,13 @@ fn a_collider_names_an_existing_body_and_material() {
     .into();
     let findings = referential_findings(&ir);
     assert_eq!(findings.len(), 2, "{findings:?}");
-    assert!(findings
-        .iter()
-        .any(|message| message.contains("physical material")));
-    assert!(findings.iter().any(|message| message.contains("body")));
+    assert!(findings.iter().any(|finding| {
+        finding.rule.as_str() == "physics.references-missing"
+            && finding.message.contains("physical material")
+    }));
+    assert!(findings.iter().any(|finding| {
+        finding.rule.as_str() == "physics.references-missing" && finding.message.contains("body")
+    }));
 }
 
 #[test]
@@ -66,7 +68,11 @@ fn a_solver_setting_names_a_joint_feature() {
     ir.model.solver_settings = vec![settings("hinge"), settings("missing"), settings("sketch")];
     let findings: Vec<String> = referential_findings(&ir)
         .into_iter()
-        .filter(|message| message.contains("joint feature"))
+        .filter(|finding| {
+            finding.rule.as_str() == "physics.references-missing"
+                && finding.message.contains("joint feature")
+        })
+        .map(|finding| finding.message)
         .collect();
     assert_eq!(
         findings,

@@ -17,7 +17,7 @@ use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionAnnotationFrame;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::sketch_geometry::{
-    SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
+    SketchPoint, SketchPointClosure, SketchPointDraft, SketchPointRecordForm,
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 
@@ -31,24 +31,19 @@ fn parameter() -> DesignParameter {
 
 fn point() -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
-        id: format!("{STREAM}:sketch-point#{POINT}"),
-        record_index: POINT,
         owner_reference: Some(SKETCH_ENTITY),
-        geometry_group: None,
         class_tag: class_tag("300"),
-        byte_offset: 0,
         coordinate_offset: 0,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
         record_form: SketchPointRecordForm::version11(
             u64::from(POINT),
             SketchPointClosure::Selector0State0,
             None,
             0.0,
         ),
-        paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        ..crate::design::test_support::sketch_point_draft(
+            format!("{STREAM}:sketch-point#{POINT}"),
+            POINT,
+        )
     })
     .unwrap()
 }

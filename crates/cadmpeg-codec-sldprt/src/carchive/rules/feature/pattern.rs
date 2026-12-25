@@ -314,9 +314,8 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
     }
 }
 
-fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
-    let class = reader.last_class().ok_or(Stop::End(reader.p))?;
-    let class = &*class;
+/// Read the common feature-pattern header and its stated seed list.
+pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
     let count = feature(reader, class)?;
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
@@ -353,6 +352,13 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     let seeds = reader.ptr(Some(&["suObList"]))?;
     reader.note_pattern_seeds(&seeds);
+    Ok((count, seeds))
+}
+
+fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
+    let class = reader.last_class().ok_or(Stop::End(reader.p))?;
+    let class = &*class;
+    let (count, seeds) = seed_head(reader, class)?;
     reader.ptr(Some(&["suObList"]))?;
     if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
         reader.skip(4);

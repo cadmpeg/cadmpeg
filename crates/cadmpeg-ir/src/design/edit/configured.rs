@@ -85,9 +85,9 @@ pub struct ConfiguredOccurrence {
     pub nested: Vec<NestedOverride>,
 }
 
-struct Levels<'a> {
-    arrangements: Vec<&'a Arrangement>,
-    chain: Vec<&'a DesignConfiguration>,
+pub(super) struct Levels<'a> {
+    pub(super) arrangements: Vec<&'a Arrangement>,
+    pub(super) chain: Vec<&'a DesignConfiguration>,
 }
 
 struct Held<'a> {
@@ -96,12 +96,12 @@ struct Held<'a> {
 }
 
 impl<'a> Levels<'a> {
-    fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
+    pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
         let arranged = self.arrangements.iter().map(|level| &level.overrides);
         arranged.chain(self.chain.iter().map(|level| &level.overrides))
     }
 
-    fn stated(&self) -> Stated {
+    pub(super) fn stated(&self) -> Stated {
         Stated {
             anything: self.overrides().any(|level| *level != Overrides::default())
                 || self.chain.iter().any(|level| !level.states_nothing()),

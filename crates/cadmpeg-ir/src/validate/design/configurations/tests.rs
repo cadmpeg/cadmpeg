@@ -28,10 +28,16 @@ use crate::validate::design::records::DesignRecords;
 fn a_scope_names_an_active_configuration_of_its_own() {
     let mut ir = document();
     ir.design.scopes[0].active_configuration = None;
-    assert_finding(&ir, "states no active configuration");
+    assert_finding(
+        &ir,
+        "design.scope-configurations-states-no-active-configuration",
+    );
     let mut ir = document();
     ir.design.scopes[0].active_configuration = Some(id("configuration", "missing"));
-    assert_finding(&ir, "is no configuration of the scope");
+    assert_finding(
+        &ir,
+        "design.scope-active-configuration-no-configuration-scope",
+    );
 }
 
 #[test]
@@ -41,17 +47,17 @@ fn configuration_positions_are_distinct_per_scope() {
     ir.design.configurations[1].position = Some(1);
     assert_no_design_finding(&ir);
     ir.design.configurations[1].position = Some(0);
-    assert_finding(&ir, "2 configurations of the scope state position 0");
+    assert_finding(&ir, "design.configurations-position-distinct");
 }
 
 #[test]
 fn configuration_parents_stay_in_one_scope_without_cycles() {
     let mut ir = document();
     ir.design.configurations[0].parent = Some(id("configuration", "large"));
-    assert_finding(&ir, "is its own ancestor through `parent`");
+    assert_finding(&ir, "design.configuration-own-ancestor-through-parent");
     let mut ir = document();
     ir.design.configurations[1].parent = Some(id("configuration", "missing"));
-    assert_finding(&ir, "is no configuration of the design");
+    assert_finding(&ir, "design.configuration-parent-no-configuration-design");
 }
 
 #[test]
@@ -78,10 +84,10 @@ fn overrides_name_what_they_override_and_state_a_field() {
     overrides
         .definitions
         .insert(id("definition", "part"), DefinitionOverride::default());
-    assert_finding(&ir, "which is not defined by an expression");
-    assert_finding(&ir, "states neither an expression nor a value");
-    assert_finding(&ir, "feature-state override of");
-    assert_finding(&ir, "definition override of");
+    assert_finding(&ir, "design.override-names-not-defined-expression");
+    assert_finding(&ir, "design.override-states-neither-expression-nor-value");
+    assert_finding(&ir, "design.feature-state-override-states-no-field");
+    assert_finding(&ir, "design.definition-override-states-no-field");
     let mut ir = document();
     ir.design.features[0].suppressed = Some(Dimension::Parameter(id("parameter", "flag")));
     ir.design.configurations[1].overrides.features.insert(
@@ -91,7 +97,10 @@ fn overrides_name_what_they_override_and_state_a_field() {
             definition: None,
         },
     );
-    assert_finding(&ir, "whose suppression is bound to a parameter");
+    assert_finding(
+        &ir,
+        "design.override-suppresses-suppression-bound-parameter",
+    );
 }
 
 #[test]
@@ -111,14 +120,8 @@ fn part_number_rules_need_what_they_read() {
             ..DefinitionOverride::default()
         },
     );
-    assert_finding(
-        &ir,
-        "is the parent configuration's name, but no parent is stated",
-    );
-    assert_finding(
-        &ir,
-        "neither the definition nor the override states a `title`",
-    );
+    assert_finding(&ir, "design.part-number-parent-configuration-name-no");
+    assert_finding(&ir, "design.part-number-document-name-neither-definition");
 }
 
 #[test]
@@ -140,10 +143,10 @@ fn arrangements_follow_their_kind_and_configuration() {
         },
     );
     ir.design.arrangements.push(explode);
-    assert_finding(&ir, "an arrangement's overrides hold a definition entry");
+    assert_finding(&ir, "design.arrangement-overrides-hold-definition-entry");
     assert_finding(
         &ir,
-        "an explode arrangement states a parameter or feature override",
+        "design.explode-arrangement-states-parameter-feature-override",
     );
     let mut ir = document();
     let mut owned = arrangement("owned", ArrangementKind::Display);
@@ -154,9 +157,9 @@ fn arrangements_follow_their_kind_and_configuration() {
         .push(arrangement("other", ArrangementKind::Display));
     ir.design.scopes[0].active_arrangements =
         BTreeSet::from([id("arrangement", "owned"), id("arrangement", "other")]);
-    assert_finding(&ir, "active arrangements name two arrangements of one kind");
+    assert_finding(&ir, "design.active-arrangements-name-two-arrangements-one");
     ir.design.scopes[0].active_arrangements = BTreeSet::from([id("arrangement", "owned")]);
-    assert_finding(&ir, "is in force in configuration");
+    assert_finding(&ir, "design.arrangement-configuration-force-configuration");
     ir.design.configurations[0].active_arrangements = BTreeSet::from([id("arrangement", "other")]);
     assert!(design_findings(&ir).is_empty());
 }
@@ -183,9 +186,9 @@ fn parameter_tolerances_need_a_quantity() {
         upper: FiniteReal::new(-0.1).unwrap(),
     }));
     ir.design.parameters.extend([angle, length, text]);
-    assert_finding(&ir, "states a tolerance but its kind is no quantity");
-    assert_finding(&ir, "states a fit but its kind is no length");
-    assert_finding(&ir, "is not below its upper deviation");
+    assert_finding(&ir, "design.parameter-states-tolerance-kind-no-quantity");
+    assert_finding(&ir, "design.parameter-states-fit-kind-no-length");
+    assert_finding(&ir, "design.parameter-lower-deviation-not-below-upper");
 }
 
 fn definition_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut ProductDefinition {
@@ -252,7 +255,7 @@ fn a_definition_override_may_state_only_bom_properties() {
             .unwrap();
         *stated = DefinitionOverride::default();
     }
-    assert_finding(&ir, "definition override of");
+    assert_finding(&ir, "design.definition-override-states-no-field");
     {
         let stated = ir.design.configurations[0]
             .overrides
@@ -273,7 +276,7 @@ fn a_definition_override_may_state_only_bom_properties() {
 #[test]
 fn a_definition_override_names_a_definition_the_scope_spans() {
     let ir = fusion();
-    assert_finding(&ir, "which is no definition the scope spans");
+    assert_finding(&ir, "design.override-names-no-definition-scope-spans");
 
     let mut ir = fusion();
     add_definition(&mut ir, "assembly");
@@ -285,14 +288,14 @@ fn a_definition_override_names_a_definition_the_scope_spans() {
     assert_no_design_finding(&ir);
     override_definition(&mut ir, "foreign");
     place(&mut ir, "assembly", "foreign", "foreign");
-    assert_finding(&ir, "override names test:design:definition#foreign");
+    assert_finding(&ir, "design.override-names-no-definition-scope-spans");
 
     let mut ir = fusion();
     place(&mut ir, "part", "bracket", "bracket");
     assert_no_design_finding(&ir);
     definition_mut(&mut ir, "bracket").storage =
         Storage::External(ExternalDocument::path("bracket.f3d"));
-    assert_finding(&ir, "override names test:design:definition#bracket");
+    assert_finding(&ir, "design.override-names-no-definition-scope-spans");
 
     let mut ir = document();
     override_definition(&mut ir, "other");
@@ -308,7 +311,7 @@ fn a_definition_override_names_a_definition_the_scope_spans() {
         document: ExternalDocument::document_id("other"),
         source: None,
     };
-    assert_finding(&ir, "which is no definition the scope spans");
+    assert_finding(&ir, "design.override-names-no-definition-scope-spans");
 }
 
 #[test]
@@ -358,12 +361,8 @@ fn unchanged() -> OccurrenceDesign {
 
 #[test]
 fn occurrence_keys_name_occurrences_of_spanned_definitions() {
-    const FRAGMENT: &str = "which the scope does not span";
-    let quiet = |ir: &CadIr| {
-        !design_findings(ir)
-            .iter()
-            .any(|f| f.message.contains(FRAGMENT))
-    };
+    const RULE: &str = "design.occurrence-key-owner-not-spanned-scope";
+    let quiet = |ir: &CadIr| !design_findings(ir).iter().any(|f| f.rule.as_str() == RULE);
     let mut ir = document();
     add_definition(&mut ir, "assembly");
     add_definition(&mut ir, "bolt");
@@ -377,10 +376,7 @@ fn occurrence_keys_name_occurrences_of_spanned_definitions() {
     assert!(quiet(&ir));
     let overrides = &mut ir.design.configurations[0].overrides.occurrences;
     overrides.insert(id("occurrence", "foreign"), OccurrenceOverride::default());
-    assert_finding(
-        &ir,
-        "test:design:occurrence#foreign is owned by test:design:definition#assembly, which the scope does not span",
-    );
+    assert_finding(&ir, "design.occurrence-key-owner-not-spanned-scope");
     let mut ir = document();
     add_definition(&mut ir, "assembly");
     add_definition(&mut ir, "bolt");
@@ -388,7 +384,7 @@ fn occurrence_keys_name_occurrences_of_spanned_definitions() {
     ir.design.scopes[0]
         .occurrences
         .insert(id("occurrence", "foreign"), unchanged());
-    assert_finding(&ir, "test:design:occurrence#foreign is owned by");
+    assert_finding(&ir, "design.occurrence-key-owner-not-spanned-scope");
 }
 
 #[test]

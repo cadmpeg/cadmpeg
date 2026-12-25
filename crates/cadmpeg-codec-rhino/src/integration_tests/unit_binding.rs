@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{assert_valid, decode};
 use crate::chunks::ArchiveVersion;
+use cadmpeg_ir::math::Point3;
 
 fn unit_binding_document(unit: Option<i32>) -> (Vec<u8>, Vec<u8>) {
     let archive = ArchiveVersion::V8;
@@ -29,25 +30,44 @@ fn unit_binding_document(unit: Option<i32>) -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn full_document_unit_binding_admits_only_physical_geometry() {
-    for (unit, label, transferred) in [
-        (Some(2), "millimeters", true),
-        (Some(0), "native", false),
-        (Some(255), "unavailable", false),
-        (None, "unavailable", false),
+fn full_document_unit_binding_admits_only_scaled_geometry() {
+    for (unit, transferred, assumed) in [
+        (Some(2), true, false),
+        (Some(0), true, true),
+        (Some(255), false, false),
+        (None, false, false),
     ] {
         let (bytes, object) = unit_binding_document(unit);
         let result = decode(bytes);
         assert_eq!(
             result.ir().geometry.points.len(),
             usize::from(transferred),
-            "{label}"
+            "{unit:?}"
+        );
+        if let Some(point) = result.ir().geometry.points.first() {
+            assert_eq!(
+                point.position().get(),
+                Point3::new(1.0, 2.0, 3.0),
+                "{unit:?}"
+            );
+        }
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::RhinoLossCode::GeometryLengthUnitAssumed.kind()
+                })
+                .count(),
+            usize::from(assumed),
+            "{unit:?}"
         );
         let retained = result
             .source_fidelity()
             .retained_record("rhino:object:record#000000")
-            .unwrap_or_else(|| panic!("{label} object source was not retained"));
-        assert_eq!(retained.data(), Some(object.as_slice()), "{label}");
+            .unwrap_or_else(|| panic!("{unit:?} object source was not retained"));
+        assert_eq!(retained.data(), Some(object.as_slice()), "{unit:?}");
         if transferred {
             assert!(!result
                 .report()
@@ -59,7 +79,7 @@ fn full_document_unit_binding_admits_only_physical_geometry() {
                 loss.code == crate::loss::RhinoLossCode::ObjectDecodeDiagnostic.kind()
                     && loss
                         .message
-                        .contains(&format!("no physical millimetre binding ({label})"))
+                        .contains("no physical millimetre binding (unavailable)")
             }));
         }
         assert_valid(&result);
@@ -69,7 +89,7 @@ fn full_document_unit_binding_admits_only_physical_geometry() {
 #[test]
 fn presentation_tables_retain_unit_dependent_records_without_binding() {
     let archive = ArchiveVersion::V8;
-    for unit in [Some(0), Some(255), None] {
+    for unit in [Some(255), None] {
         let settings = unit
             .map(|value| vec![crate::test_support::test_dump::units_record(archive, value)])
             .unwrap_or_default();
