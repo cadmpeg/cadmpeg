@@ -1563,8 +1563,11 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     shell_face_counts.values().any(|count| *count > 1)
 }
 
-fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, CodecError> {
+/// Charges for the constructions that are written as their solved carriers. A
+/// failure names every carrier that has no geometry the writer encodes.
+fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, Unwritten> {
     let ir = index.ir;
+    let mut unsolved = BTreeSet::new();
     let mut surface_count = 0;
     for procedural in &ir.geometry.procedural_surfaces {
         if matches!(
@@ -1607,10 +1610,7 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
                     | SolvedSurfaceGeometry::Torus(_)
             )
         ) {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES procedural surface {} has no writable solved carrier",
-                procedural.id
-            )));
+            unsolved.insert(owner.as_str().to_owned());
         }
     }
     for procedural in &ir.geometry.procedural_curves {
@@ -1629,10 +1629,14 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
                 procedural.id, owner
             ))
         })?;
-        let geometry = flatten_curve(solved_curve(curve)?)?;
+        let geometry = match solved_curve(curve).and_then(flatten_curve) {
+            Ok(geometry) => Some(geometry),
+            Err(error) if degrade::ends_the_write(&error) => return Err(error.into()),
+            Err(_) => None,
+        };
         if !matches!(
             geometry,
-            CurveGeometry::Solved(
+            Some(CurveGeometry::Solved(
                 SolvedCurveGeometry::Line(_)
                     | SolvedCurveGeometry::Circle(_)
                     | SolvedCurveGeometry::Ellipse(_)
@@ -1640,13 +1644,18 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
                     | SolvedCurveGeometry::Hyperbola(_)
                     | SolvedCurveGeometry::Nurbs(_)
                     | SolvedCurveGeometry::Polyline(_)
-            )
+            ))
         ) {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES procedural curve {} has no writable solved carrier",
-                procedural.id
-            )));
+            unsolved.insert(owner.as_str().to_owned());
         }
+    }
+    if !unsolved.is_empty() {
+        return Err(Unwritten {
+            error: CodecError::NotImplemented(
+                "a procedural carrier has no solved geometry that the IGES writer encodes".into(),
+            ),
+            records: unsolved,
+        });
     }
     let curve_count = ir.geometry.procedural_curves.len();
     if surface_count == 0 && curve_count == 0 {
