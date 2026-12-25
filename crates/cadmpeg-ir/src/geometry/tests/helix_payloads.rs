@@ -397,3 +397,50 @@ fn a_helix_line_profile_holds_its_admitted_direction() {
     assert!(HelixLineProfile::try_new(Vector3::new(0.0, 0.0, 0.0)).is_err());
     assert!(HelixLineProfile::try_new(Vector3::new(f64::NAN, 1.0, 0.0)).is_err());
 }
+
+fn helix_surface(
+    profile: HelixSurfaceProfile,
+    [surface_start, path_start]: [f64; 2],
+    apex_factor: f64,
+) -> HelixSurfaceConstruction {
+    let path = HelixPathConstruction::try_new(
+        [path_start, 7.0],
+        HelixFrame {
+            center: Point3::new(1.0, 2.0, 3.0),
+            major: Vector3::new(4.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 4.0, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 5.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        apex_factor,
+    )
+    .expect("admitted helix path");
+    HelixSurfaceConstruction::try_new([-1.0, 1.0], [surface_start, 7.0], path, profile)
+        .expect("admitted helix surface")
+}
+
+#[test]
+fn circular_helix_chart_is_settled_only_at_the_zero_values() {
+    let circle = |angle, radius| {
+        HelixSurfaceProfile::Circle(
+            HelixCircleProfile::try_new(angle, radius).expect("admitted circle profile"),
+        )
+    };
+    let settled = |profile, starts, apex_factor| {
+        helix_surface(profile, starts, apex_factor).chart_is_settled()
+    };
+    assert!(settled(circle(0.0, 0.5), [0.0, 0.0], 0.0));
+    assert!(!settled(circle(std::f64::consts::PI, 0.5), [0.0, 0.0], 0.0));
+    assert!(!settled(circle(0.0, -0.5), [0.0, 0.0], 0.0));
+    assert!(!settled(circle(0.0, 0.5), [1.0, 0.0], 0.0));
+    assert!(!settled(circle(0.0, 0.5), [0.0, 1.0], 0.0));
+    assert!(!settled(circle(0.0, 0.5), [0.0, 0.0], 0.25));
+}
+
+#[test]
+fn linear_helix_chart_is_settled_at_any_path_start() {
+    let line = HelixSurfaceProfile::Line(
+        HelixLineProfile::try_new(Vector3::new(0.0, 0.0, 1.0)).expect("admitted line profile"),
+    );
+    assert!(helix_surface(line, [1.0, 1.0], 0.25).chart_is_settled());
+}

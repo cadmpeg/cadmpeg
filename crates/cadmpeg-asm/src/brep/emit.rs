@@ -1991,7 +1991,7 @@ fn emit_offset_support(
     }
 }
 
-/// The geometry of a `helix_spl_line` support surface. The helix stores no
+/// The geometry of a helix support surface. The helix stores no
 /// cache, so `support_id` owns its construction as `construction_id`.
 fn helix_support_geometry(
     out: &mut AsmBrep,
@@ -3801,7 +3801,7 @@ fn emit_support_slot(
     let geometry = match slot {
         SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
         SupportSlot::Surface(geometry) => geometry,
-        SupportSlot::HelixLine(construction) => {
+        SupportSlot::Helix(construction) => {
             let construction_id = brep_id!(
                 format,
                 ProceduralSurfaceId,

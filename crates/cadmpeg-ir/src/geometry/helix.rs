@@ -571,6 +571,33 @@ impl HelixSurfaceConstruction {
             profile,
         })
     }
+    /// Whether the pcurve chart `(u, t)` of this surface without a cache is
+    /// settled.
+    ///
+    /// A `helix_spl_line` stores the profile arc length as `u`. A
+    /// `helix_spl_circ` stores the profile angle as `u`, measured from the
+    /// side that faces the path axis toward the stored axis direction. That
+    /// chart is settled for a positive radius, a zero stored angle, a zero
+    /// apex factor, and a path that starts at angle zero.
+    #[must_use]
+    pub fn chart_is_settled(&self) -> bool {
+        let HelixSurfaceProfile::Circle(circle) = self.profile() else {
+            return true;
+        };
+        let path = self.path();
+        let [surface_start, _] = self.dimension_range().get();
+        let [path_start, _] = path.angle_range().get();
+        circle.radius().get() > 0.0
+            && [
+                circle.angle().get(),
+                path.apex_factor().get(),
+                surface_start,
+                path_start,
+            ]
+            .iter()
+            .all(|&value| value == 0.0)
+    }
+
     /// Return the native profile parameter interval.
     #[must_use]
     pub const fn angle_range(&self) -> &FiniteVector<2> {
