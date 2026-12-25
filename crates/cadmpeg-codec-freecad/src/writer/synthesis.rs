@@ -10,7 +10,6 @@ use cadmpeg_ir::codec::write::{
     lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
     ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
