@@ -1453,6 +1453,36 @@ fn the_relation_joints_parallel_perpendicular_and_angle_have_neutral_families() 
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
+#[test]
+fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
+    let png = b"\x89PNG\r\n\x1a\nimage";
+    let (image, points) = (blob_name(png, "png"), blob_name(png, "points"));
+    let undecoded = "solidcraft/document.section-undecoded".to_owned();
+    for (section, record, name) in [
+        (
+            "canvases",
+            json!([{"id": 1, "format": "png", "image_blob": image}]),
+            &image,
+        ),
+        (
+            "point_clouds",
+            json!([{"id": 1, "name": "Scan", "origin": [0.0, 0.0, 0.0], "points_blob": points}]),
+            &points,
+        ),
+    ] {
+        let mut document = box_document("solidcraft/57");
+        document[section] = record;
+        let bytes = archive(&[
+            // Not a DEFLATE stream.
+            RawEntry::compressed(name, 8, b"\xff\xff", png),
+            RawEntry::stored("document.json", &serde_json::to_vec(&document).unwrap()),
+            RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
+        ]);
+        let codes = loss_codes(&bytes);
+        assert!(codes.contains(&undecoded), "{section}: {codes:?}");
+    }
+}
+
         [0.0, 0.0, 0.0, 1.0]
     ]);
     let snap = json!({"type": "point", "point": [0.0, 0.0, 0.0]});
