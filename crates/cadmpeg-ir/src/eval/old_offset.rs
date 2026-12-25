@@ -127,7 +127,7 @@ pub(super) fn fitted_nurbs_offset_candidate(
     .flatten()
 }
 
-pub fn fitted_nurbs_offset_frame_distance(
+pub(super) fn fitted_nurbs_offset_frame_distance(
     source: &crate::geometry::pcurve::PcurveNurbs,
     result: &crate::geometry::pcurve::PcurveNurbs,
     linear_tolerance: f64,

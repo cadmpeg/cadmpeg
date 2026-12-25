@@ -91,7 +91,8 @@ pub(super) fn midpoint_relation(
 }
 
 /// Whether a line and a circle, or two circles, touch at a point of both. An
-/// arc has only the points of its sweep, and a line those of its carrier.
+/// arc has only the points of its sweep, and a line those of its carrier. Two
+/// arcs of one circle touch where they meet or overlap.
 pub(super) fn tangent(first: &SketchEntity, second: &SketchEntity, linear_tolerance: f64) -> bool {
     let round = |geometry: &SketchGeometry| match geometry.curve() {
         Some(PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. }) => {
@@ -119,6 +120,17 @@ pub(super) fn tangent(first: &SketchEntity, second: &SketchEntity, linear_tolera
                 return false;
             };
             let contact = contact.max(first_contact);
+            let apart = (first_center.u - center.u).hypot(first_center.v - center.v);
+            if apart <= contact && (first_radius - radius).abs() <= contact {
+                return [[first, second], [second, first]]
+                    .into_iter()
+                    .any(|[arc, other]| {
+                        arc.curve().and_then(PlanarCurve::ends).is_none_or(|ends| {
+                            ends.iter()
+                                .any(|end| point_on_sketch_curve(end.get(), other, contact))
+                        })
+                    });
+            }
             circle_touch(first_center, first_radius, center, radius, contact).is_some_and(|touch| {
                 [first, second]
                     .iter()

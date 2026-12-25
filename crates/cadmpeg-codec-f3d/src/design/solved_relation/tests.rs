@@ -121,3 +121,32 @@ fn curves_that_touch_off_the_sweep_of_an_arc_are_not_tangent() {
     assert!(!tangent(&lower, &above, 0.0));
     assert!(!tangent(&upper, &upper, 0.0));
 }
+
+#[test]
+fn arcs_of_one_circle_are_tangent_where_they_meet() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let arc = |id: &str, u: f64, radius: f64, start: f64, end: f64| {
+        entity(
+            id,
+            SketchGeometry::arc(
+                Point2::new(u, 0.0),
+                Length::new(radius).unwrap(),
+                Angle::new(start).unwrap(),
+                Angle::new(end).unwrap(),
+            )
+            .unwrap(),
+        )
+    };
+    let first = arc("generated:test:arc#first", 0.0, 2.0, 0.0, FRAC_PI_2);
+    let next = arc("generated:test:arc#next", 1.0e-10, 2.0, FRAC_PI_2, PI);
+    let apart = arc("generated:test:arc#apart", 0.0, 2.0, 3.5, 4.5);
+    let inner = arc("generated:test:arc#inner", 0.0, 1.0, 0.0, FRAC_PI_2);
+    assert!(tangent(&first, &next, 0.0));
+    assert!(!tangent(&first, &apart, 0.0));
+    assert!(!tangent(&first, &inner, 0.0));
+    let circle = entity(
+        "generated:test:circle#0",
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
+    );
+    assert!(tangent(&circle, &apart, 0.0));
+}

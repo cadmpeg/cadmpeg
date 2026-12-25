@@ -569,13 +569,13 @@ fn throwaway_tangent() {
             (true, true) => both += 1,
             (true, false) => {
                 only_old += 1;
-                if only_old < 6 {
+                if only_old < 30 {
                     eprintln!("ONLY OLD {tol} {:?} | {:?}", a.geometry, b.geometry)
                 }
             }
             (false, true) => {
                 only_new += 1;
-                if only_new < 6 {
+                if only_new < 30 {
                     eprintln!("ONLY NEW {tol} {:?} | {:?}", a.geometry, b.geometry)
                 }
             }
