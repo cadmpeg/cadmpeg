@@ -62,18 +62,10 @@ fn saved(ir: &CadIr, name: &str) -> Value {
 }
 
 fn parameter(ir: &CadIr, name: &str) -> Value {
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|item| item.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("missing {name}"));
-    cadmpeg_core::serde_erase::json::to_value(parameter).unwrap()
+    cadmpeg_core::serde_erase::json::to_value(cadmpeg_test_support::design::parameter_named(
+        ir, name,
+    ))
+    .unwrap()
 }
 
 fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {

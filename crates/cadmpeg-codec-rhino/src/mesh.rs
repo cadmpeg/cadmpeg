@@ -1967,114 +1967,68 @@ mod tests {
     }
 
     #[test]
-    fn v4v5_ngon_userdata_reports_admitted_group_count() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            1,
-            3,
-            &[0xa5, 0x5a],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("legacy n-gon userdata mesh");
-        assert_eq!(decoded.ngon_count, 1);
-        assert!(decoded.warnings.is_empty(), "{:?}", decoded.warnings);
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_rejects_bad_validation_counts() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            99,
-            3,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-invalid",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("float mesh survives invalid legacy n-gon userdata");
-        assert_eq!(decoded.ngon_count, 0);
-        assert!(decoded
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")));
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_old_counts_reject_bad_indices() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            0,
-            &[0, 1, 99],
-            &[0, -1, -1],
-            0,
-            0,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-bad-index",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("float mesh survives invalid old legacy n-gon userdata");
-        assert_eq!(decoded.ngon_count, 0);
-        assert!(decoded
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")));
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_crc_rejects_records() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            1,
-            3,
-            &[],
-        ));
-        let crc = bytes.len() - 1;
-        bytes[crc] ^= 1;
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-crc",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("float mesh survives corrupt legacy n-gon userdata");
-        assert_eq!(decoded.ngon_count, 0);
-        assert!(decoded
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")));
+    fn v4v5_ngon_userdata_cases() {
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            i32,
+            [i32; 3],
+            i32,
+            i32,
+            &'a [u8],
+            bool,
+            usize,
+        );
+        #[rustfmt::skip]
+        let cases: [Case<'_>; 4] = [
+            ("v4v5_ngon_userdata_reports_admitted_group_count", "v4v5-ngon", 1, [0, 1, 2], 1, 3, &[0xa5, 0x5a], false, 1),
+            ("v4v5_ngon_userdata_rejects_bad_validation_counts", "v4v5-ngon-invalid", 1, [0, 1, 2], 99, 3, &[], false, 0),
+            ("v4v5_ngon_userdata_old_counts_reject_bad_indices", "v4v5-ngon-bad-index", 0, [0, 1, 99], 0, 0, &[], false, 0),
+            ("v4v5_ngon_userdata_crc_rejects_records", "v4v5-ngon-crc", 1, [0, 1, 2], 1, 3, &[], true, 0),
+        ];
+        for (name, id, version, verts, v_count, f_count, tail, corrupt_crc, expected) in cases {
+            let mut bytes = compressed_mesh();
+            let payload_start = bytes.len();
+            bytes.extend(v4v5_ngon_userdata_payload(
+                version,
+                &verts,
+                &[0, -1, -1],
+                v_count,
+                f_count,
+                tail,
+            ));
+            if corrupt_crc {
+                let crc = bytes.len() - 1;
+                bytes[crc] ^= 1;
+            }
+            let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
+            let source = format!("synthetic:test:tessellation#{id}");
+            let decoded = decode_record(
+                &bytes,
+                payload_start,
+                ArchiveVersion::V5,
+                &source,
+                std::slice::from_ref(&descriptor),
+            )
+            .unwrap_or_else(|error| panic!("{name}: decode legacy n-gon userdata: {error:?}"));
+            assert_eq!(decoded.ngon_count, expected, "{name}");
+            if expected > 0 {
+                assert!(
+                    decoded.warnings.is_empty(),
+                    "{name}: {:?}",
+                    decoded.warnings
+                );
+            } else {
+                assert!(
+                    decoded
+                        .warnings
+                        .iter()
+                        .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")),
+                    "{name}: {:?}",
+                    decoded.warnings
+                );
+            }
+        }
     }
 
     #[test]

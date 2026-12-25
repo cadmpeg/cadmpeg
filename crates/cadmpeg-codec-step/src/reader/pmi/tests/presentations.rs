@@ -455,11 +455,7 @@ fn a_plane_turned_from_the_text_is_not_read() {
 }
 
 fn losses_of(result: &DecodeResult, code: StepLossCode) -> Vec<&str> {
-    let losses = result.report().losses.iter();
-    losses
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
 }
 
 #[test]
