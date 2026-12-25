@@ -3637,6 +3637,24 @@ pub(crate) fn curve_sense(
     })
 }
 
+/// The start and end of an EDGE along its curve. FIN.vertex closes its FIN
+/// (`parasolid.md` §5.3), so the FIN of sense `fin` ends at `at_fin` and
+/// begins at `at_opening`, the vertex of its partner. An
+/// EDGE without a curve sense runs with its FIN's sense alone.
+pub fn ends_along_curve<T>(
+    fin: cadmpeg_ir::topology::Sense,
+    curve: Option<cadmpeg_ir::topology::Sense>,
+    at_fin: T,
+    at_opening: T,
+) -> [T; 2] {
+    use cadmpeg_ir::topology::Sense;
+    if (fin == Sense::Forward) == (curve != Some(Sense::Reversed)) {
+        [at_opening, at_fin]
+    } else {
+        [at_fin, at_opening]
+    }
+}
+
 /// Distance in millimetres within which a vertex lies at a sphere pole: the
 /// modeller linear resolution, `1e-8` m.
 const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
