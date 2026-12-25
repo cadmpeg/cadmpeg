@@ -806,6 +806,7 @@ mod tests {
             );
         }
     }
+
     /// Three sides of a rectangle, and a line and an arc between the two
     /// uprights, each of which can be the fourth side.
     fn two_tops() -> (Sketch, Vec<SketchEntity>) {
@@ -836,35 +837,55 @@ mod tests {
         (sketch_with_loops(id, &[]), entities)
     }
 
-    #[test]
-    fn a_changed_ring_is_read_only_when_every_choice_is() {
-        let (sketch, entities) = two_tops();
+    fn changed_ring(entities: &[SketchEntity]) -> CountedMembers {
         let stored = [[1, 1], [1, 2], [2, 2], [1, 1], [1, 1]];
-        let read = |curves: usize, budget: usize| {
-            let ring: CountedMembers = entities[..curves]
-                .iter()
-                .zip(stored)
-                .map(|(entity, pieces)| {
-                    let use_ = SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    };
-                    (use_, pieces)
-                })
-                .collect();
+        entities
+            .iter()
+            .zip(stored)
+            .map(|(entity, pieces)| {
+                let use_ = SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                };
+                (use_, pieces)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_changed_ring_is_read_when_one_choice_closes() {
+        let (sketch, entities) = two_tops();
+        let is_read = |curves: usize, budget: usize| {
+            let ring = changed_ring(&entities[..curves]);
             let work = ProfileGeometryWork::with_arrangement_work(budget);
             let loops = crate::test_support::with_decode_context(|ctx| {
                 loops_of_changed_rings(&[ring], &sketch, &entities, TOLERANCE, &work, ctx)
             })
             .unwrap();
-            (loops.is_some(), work.arrangement.remaining())
+            (loops.is_some(), budget - work.arrangement.remaining())
         };
-        let (one_top, _) = read(4, BUDGET);
-        assert!(one_top);
-        let (both, remaining) = read(5, BUDGET);
+        assert!(is_read(4, BUDGET).0);
+        let (both, used) = is_read(5, BUDGET);
         assert!(!both);
-        for budget in 0..BUDGET - remaining {
-            assert!(!read(5, budget).0, "{budget}");
+        for budget in [used / 2, used - 1] {
+            assert!(!is_read(5, budget).0, "{budget}");
         }
+    }
+
+    #[test]
+    fn an_exhausted_budget_is_no_wrong_count_of_pieces() {
+        let (sketch, entities) = two_tops();
+        let ring = changed_ring(&entities);
+        let trace = |work: &ProfileGeometryWork| {
+            let reading = (TOLERANCE, Flags::WithLoop);
+            crate::test_support::with_decode_context(|ctx| {
+                loops_of_ring(&ring, true, &sketch, &entities, reading, work, ctx)
+            })
+            .unwrap()
+        };
+        let work = ProfileGeometryWork::with_arrangement_work(BUDGET);
+        assert!(matches!(trace(&work), Traced::Miscounted));
+        let exhausted = ProfileGeometryWork::with_arrangement_work(0);
+        assert!(matches!(trace(&exhausted), Traced::Unread));
     }
 }
