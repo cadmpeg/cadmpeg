@@ -588,8 +588,24 @@ fn primitive_placement_composes_the_body_frame() {
 }
 
 #[test]
-fn primitive_placement_unknown_mode_and_missing_frame_emit_loss() {
-    for (mode, placement) in [("2", PLACEMENT), ("0", ""), ("54", PLACEMENT)] {
+fn primitive_placement_object_plane_modes_resolve_and_unknown_modes_emit_loss() {
+    for mode in ["2", "3", "4"] {
+        let decoded = decode_document(&box_document(mode, PLACEMENT)).unwrap();
+        assert!(matches!(
+            feature_of(decoded.ir(), "Box").definition.operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
+        ));
+        assert!(
+            !decoded
+                .report()
+                .losses
+                .iter()
+                .any(|l| l.code.local_code() == "feature.primitive-placement-unresolved"),
+            "mode {mode} should resolve"
+        );
+        assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
+    }
+    for (mode, placement) in [("0", ""), ("54", PLACEMENT)] {
         let decoded = decode_document(&box_document(mode, placement)).unwrap();
         assert!(matches!(
             feature_of(decoded.ir(), "Box").definition.operation,

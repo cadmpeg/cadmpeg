@@ -2435,9 +2435,14 @@ pub(super) fn project(
                 ),
             )
         })?;
+        let directrix_bounds = if entry.transform == 0 {
+            carrier_interval
+        } else {
+            cached_interval
+        };
         let bounds = RecordBounds::try_new([
-            Some(carrier_interval[0]),
-            Some(carrier_interval[1]),
+            Some(directrix_bounds[0]),
+            Some(directrix_bounds[1]),
             None,
             None,
         ])
@@ -2823,6 +2828,11 @@ pub(super) fn project(
             source_object: Some(source_object(entry)?),
         });
         if let Some((procedural_axis, placed_generatrix)) = placed {
+            let directrix_bounds = if placed_generatrix.is_some() {
+                cached_interval
+            } else {
+                carrier_interval
+            };
             let procedural_directrix = if let Some(placed_generatrix) = placed_generatrix {
                 let placed_id = crate::ids::curve(
                     &crate::ids::Stem::directory(entry.sequence)
@@ -2854,8 +2864,8 @@ pub(super) fn project(
                 )
                 .and_then(|admitted_payload| {
                     RecordBounds::try_new([
-                        Some(carrier_interval[0]),
-                        Some(carrier_interval[1]),
+                        Some(directrix_bounds[0]),
+                        Some(directrix_bounds[1]),
                         None,
                         None,
                     ])

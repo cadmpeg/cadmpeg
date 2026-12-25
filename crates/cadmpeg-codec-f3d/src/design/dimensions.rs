@@ -5571,8 +5571,8 @@ pub(super) fn exact_offset_constraint(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     // The second reference run carries the bijection in order. A stored offset
     // relation's sources can be another offset relation's results, so their
-    // secondary identities are not null and only the run order separates the
-    // two sides.
+    // secondary identities can be nonzero, and then only the run order
+    // separates the two sides.
     let ordered_pairs = crate::design::relation_kinds::sole_constraint_kind(relation)
         == Some(SketchConstraintKind::Offset);
     let minimum_return_members = if ordered_pairs { 2 } else { 4 };
@@ -5591,40 +5591,51 @@ pub(super) fn exact_offset_constraint(
     {
         return None;
     }
-    let pairs = relation
+    let members = relation
         .return_members()
-        .as_chunks::<2>()
-        .0
         .iter()
-        .map(|members| {
-            use cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved;
-            let [Resolved(SketchRelationOperand::Curve {
-                record_index: source,
-                secondary_id: source_secondary_id,
-                ..
-            }), Resolved(SketchRelationOperand::Curve {
-                record_index: result,
-                secondary_id: result_secondary_id,
-                ..
-            })] = members.each_ref().map(|member| &member.reference)
+        .map(|member| {
+            let cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                SketchRelationOperand::Curve {
+                    record_index,
+                    secondary_id,
+                    ..
+                },
+            ) = &member.reference
             else {
                 return None;
             };
-            (ordered_pairs || (*source_secondary_id == 0 && *result_secondary_id != 0))
-                .then_some(())?;
-            Some([
-                *projected.get(&(scope, *source))?,
-                *projected.get(&(scope, *result))?,
-            ])
+            Some((*secondary_id, *projected.get(&(scope, *record_index))?))
         })
         .collect::<Option<Vec<_>>>()?;
-    let CurveOffset { pairs, distance } = offset_of_pairs(pairs, |source, result| {
-        if ordered_pairs {
-            curve_offset(source, result, linear_tolerance)
-        } else {
-            parallel_line_offset(source, result)
-        }
-    })?;
+    let consecutive = members.as_chunks::<2>().0;
+    if !ordered_pairs
+        && consecutive
+            .iter()
+            .any(|[(source, _), (result, _)]| *source != 0 || *result == 0)
+    {
+        return None;
+    }
+    let offset = |pairs: Vec<[&crate::design::sketches::SketchEntity; 2]>| {
+        offset_of_pairs(pairs, |source, result| {
+            if ordered_pairs {
+                curve_offset(source, result, linear_tolerance)
+            } else {
+                parallel_line_offset(source, result)
+            }
+        })
+    };
+    let CurveOffset { pairs, distance } = grouped_offset_pairs(&members)
+        .filter(|_| ordered_pairs)
+        .and_then(offset)
+        .or_else(|| {
+            offset(
+                consecutive
+                    .iter()
+                    .map(|[(_, source), (_, result)]| [*source, *result])
+                    .collect(),
+            )
+        })?;
     Some(
         crate::design::sketches::SketchConstraintDefinition::Offset {
             pairs,
@@ -5632,6 +5643,25 @@ pub(super) fn exact_offset_constraint(
             parameter: None,
         },
     )
+}
+
+/// The pairs of a run of more than one pair that holds the sources and then the
+/// results, in the same order: the secondary identities, which stand beside the
+/// curves of `members`, are null in the first half and nonzero in the second.
+fn grouped_offset_pairs<'a>(
+    members: &[(u64, &'a crate::design::sketches::SketchEntity)],
+) -> Option<Vec<[&'a crate::design::sketches::SketchEntity; 2]>> {
+    let (sources, results) = members.split_at(members.len() / 2);
+    (sources.len() > 1
+        && sources.iter().all(|(secondary, _)| *secondary == 0)
+        && results.iter().all(|(secondary, _)| *secondary != 0))
+    .then(|| {
+        sources
+            .iter()
+            .zip(results)
+            .map(|((_, source), (_, result))| [*source, *result])
+            .collect()
+    })
 }
 
 fn reflected_symmetry<'a>(
