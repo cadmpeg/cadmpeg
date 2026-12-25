@@ -3,11 +3,15 @@
 
 use std::env;
 use std::fs;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json::from_slice;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
+use cadmpeg_ir::units::UnitVector2;
 use cadmpeg_test_support::design;
 use serde_json::Value;
 use zip::ZipArchive;
@@ -67,6 +71,55 @@ fn solidcraft_to_freecad() {
     fixture(dir.path(), "pad.cadir.json", &source_less());
     convert(dir.path(), "pad.cadir.json", "pad.sc");
     verify_pad(&convert(dir.path(), "pad.sc", "converted.FCStd"));
+}
+
+/// Two infinite lines that one point holds together leave the pad as it is.
+#[test]
+fn solidcraft_infinite_lines_to_freecad() {
+    let mut ir = source_less();
+    let sketch = design::sketch_id("Sketch");
+    let mut helper = |key: &str, curve: PlanarCurve| {
+        let mut entity = design::entity(&sketch, key, curve);
+        entity.construction = Some(true);
+        ir.design.sketch_entities.push(entity);
+    };
+    helper("joint", PlanarCurve::Point(design::point(3.0, 4.0)));
+    for (key, direction) in [("slanted", [0.6, 0.8]), ("level", [1.0, 0.0])] {
+        let line = PlanarCurve::InfiniteLine {
+            through: design::point(3.0, 4.0),
+            direction: UnitVector2::new(direction).unwrap(),
+        };
+        helper(key, line);
+    }
+    for key in ["slanted", "level"] {
+        let relation = SketchRelation::Coincident {
+            a: Operand::Entity(design::entity_id("joint")),
+            b: Operand::Entity(design::entity_id(key)),
+        };
+        design::push_constraint(&mut ir, "Sketch", &format!("on-{key}"), relation);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path(), "pad.cadir.json", &ir);
+    convert(dir.path(), "pad.cadir.json", "pad.sc");
+    let written = convert(dir.path(), "pad.sc", "converted.FCStd");
+    verify_pad(&written);
+    let decoded = cadmpeg_codec_freecad::FcstdCodec
+        .decode(
+            &mut Cursor::new(fs::read(written).unwrap()),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let lines = decoded.ir().design.sketch_entities.iter().filter(|entity| {
+        entity.construction == Some(true)
+            && matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+            )
+    });
+    assert_eq!(lines.count(), 2);
 }
 
 #[test]
