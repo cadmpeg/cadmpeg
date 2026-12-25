@@ -40,6 +40,10 @@ const LEFT: u32 = 4;
 const POST: u32 = 5;
 const RAISED: u32 = 6;
 const DISC: u32 = 7;
+const BALL: u32 = 8;
+const INNER: u32 = 9;
+const OUTER: u32 = 10;
+const ACROSS: u32 = 11;
 
 const LEFT_CELL: [Member; 4] = [
     (BOTTOM, false, [1, 2]),
@@ -83,7 +87,9 @@ fn arc(center: [f64; 2], radius: f64, up: f64, [start, end]: [f64; 2]) -> Sketch
 }
 
 /// A 10 by 6 rectangle that a post divides at `u = 4`, a line that leaves the
-/// Sketch plane, and a disc in the right cell.
+/// Sketch plane, and a disc in the right cell. Away from them, a line crosses
+/// the band between two concentric circles, and a ball in the band misses both
+/// circles by less than the tolerance.
 fn curves() -> Vec<(u32, SketchCurveGeometry)> {
     vec![
         (BOTTOM, line([0.0, 0.0, 0.0], [10.0, 0.0, 0.0])),
@@ -93,6 +99,10 @@ fn curves() -> Vec<(u32, SketchCurveGeometry)> {
         (POST, line([4.0, -2.0, 0.0], [4.0, 8.0, 0.0])),
         (RAISED, line([1.0, 1.0, 0.0], [2.0, 2.0, 3.0])),
         (DISC, arc([7.0, 3.0], 1.0, 1.0, [0.0, TAU])),
+        (BALL, arc([40.0, 0.0], 3.0 - 1.0e-7, 1.0, [0.0, TAU])),
+        (INNER, arc([40.0, -20.0], 17.0, 1.0, [0.0, TAU])),
+        (OUTER, arc([40.0, -20.0], 23.0, 1.0, [0.0, TAU])),
+        (ACROSS, line([45.0, -10.0, 0.0], [45.0, 10.0, 0.0])),
     ]
 }
 
@@ -325,6 +335,29 @@ fn a_ring_of_pieces_states_the_pieces_around_its_region() {
     assert_eq!(
         codes,
         [F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()]
+    );
+}
+
+#[test]
+fn circles_that_touch_divide_one_another() {
+    let beside_ball = [
+        (INNER, true, [2, 2]),
+        (ACROSS, false, [2, 3]),
+        (OUTER, false, [2, 2]),
+        (BALL, true, [1, 2]),
+    ];
+    let (profile, _, _) = bound(&[&[&beside_ball]]);
+    assert_pieces(
+        &profile,
+        &[
+            (INNER, Some([(5.0_f64 / 17.0).acos(), FRAC_PI_2])),
+            (
+                ACROSS,
+                Some([264.0_f64.sqrt() - 10.0, 504.0_f64.sqrt() - 10.0]),
+            ),
+            (OUTER, Some([(5.0_f64 / 23.0).acos(), FRAC_PI_2])),
+            (BALL, Some([1.5 * PI, 2.5 * PI])),
+        ],
     );
 }
 

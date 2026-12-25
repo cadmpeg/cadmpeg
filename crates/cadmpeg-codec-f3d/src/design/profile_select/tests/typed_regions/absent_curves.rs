@@ -718,6 +718,22 @@ fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
 }
 
 #[test]
+fn an_outline_that_is_stored_several_times_is_one_loop() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = |loops: &[(bool, &[Stored])]| {
+        bind(Case {
+            loops,
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    bound(&[(true, &OUTLINE), (true, &OUTLINE), (true, &OUTLINE)]).assert_outline(Some("{115}"));
+    bound(&[(true, &OUTLINE), (true, &LEFT_PART)]).assert_native();
+}
+
+#[test]
 fn a_cap_of_the_picked_parts_comes_before_their_outline() {
     let segments = [
         (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
