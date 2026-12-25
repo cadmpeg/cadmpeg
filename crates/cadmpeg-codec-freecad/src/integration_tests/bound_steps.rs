@@ -64,14 +64,7 @@ fn references(parameter: &DesignParameter) -> Vec<String> {
 }
 
 fn messages(result: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|note| note.code == code)
-        .map(|note| note.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.note("").code)
 }
 
 fn assert_offsets_held(result: &DecodeResult) {

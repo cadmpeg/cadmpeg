@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, ParabolaCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ParabolaCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
@@ -28,21 +28,11 @@ use crate::test_support::polyline::cube_with_unbounded_polyline_edge;
 const PLACED_COORDINATE_TOLERANCE: f64 = 1.0e-12;
 
 fn quarter_turn() -> Transform {
-    Transform::affine([
-        [0.0, -1.0, 0.0, 10.0],
-        [1.0, 0.0, 0.0, 20.0],
-        [0.0, 0.0, 1.0, 30.0],
-    ])
-    .expect("a finite placement")
+    cadmpeg_test_support::model::quarter_turn_z(10.0, 20.0, 30.0)
 }
 
 fn mirror() -> Transform {
-    Transform::affine([
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a finite placement")
+    cadmpeg_test_support::model::scale_xyz(-1.0, 1.0, 1.0)
 }
 
 fn cube() -> CadIr {
@@ -575,17 +565,7 @@ fn an_offset_support_stays_while_its_offset_is_written() {
 }
 
 fn elliptical_cone() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            0.5,
-            0.3,
-        )
-        .expect("an elliptical cone"),
-    ))
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cone(1.0, 0.5, 0.3))
 }
 
 fn offset_of_first_surface(ir: &CadIr) -> ProceduralSurfaceDefinition {

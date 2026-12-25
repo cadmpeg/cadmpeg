@@ -71,14 +71,7 @@ fn neutral(ir: &CadIr, parameter: &DesignParameter) -> (String, Vec<String>) {
 }
 
 fn charged(decoded: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&decoded.report().losses, &code.note("").code)
 }
 
 #[test]

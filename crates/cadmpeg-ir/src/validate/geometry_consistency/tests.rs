@@ -99,14 +99,7 @@ fn on_surface<R>(
 }
 
 fn level_plane(origin: Point3) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            origin,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(crate::test_support::xy_plane_at(origin))
 }
 
 fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
@@ -1482,21 +1475,11 @@ fn pcurve_surface_mismatch_is_flagged() {
 }
 
 fn nurbs_surface_leaf() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .unwrap(),
-    )
+    SolvedSurfaceGeometry::Nurbs(crate::test_support::nurbs::bilinear_surface(
+        [0.0, 0.0, 1.0, 1.0],
+        1.0,
+        1.0,
+    ))
 }
 
 fn placed_nurbs_surface(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str> {
@@ -1534,14 +1517,11 @@ mod overflowing_arms;
 mod parameter_scaling;
 
 fn overflowing_plane() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(crate::test_support::xy_plane_at(Point3::new(
+        f64::MAX,
+        0.0,
+        0.0,
+    )))
 }
 
 #[test]

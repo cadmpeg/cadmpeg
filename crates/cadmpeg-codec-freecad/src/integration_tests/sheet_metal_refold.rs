@@ -55,13 +55,7 @@ fn changed(file: &str, object: &str, name: &str, from: &str, to: &str) -> Vec<u8
 }
 
 fn messages<'a>(result: &'a DecodeResult, code: &str) -> Vec<&'a str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
 }
 
 fn operation<'a>(ir: &'a CadIr, object: &str) -> (&'a FeatureId, &'a FeatureOperation) {

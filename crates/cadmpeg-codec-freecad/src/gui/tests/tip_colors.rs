@@ -41,13 +41,7 @@ fn face_colors(decoded: &DecodeResult) -> Vec<Option<Color>> {
 }
 
 fn assumed(decoded: &DecodeResult) -> Vec<&str> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == ASSUMED)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&decoded.report().losses, ASSUMED)
 }
 
 #[test]

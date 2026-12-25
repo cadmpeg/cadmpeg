@@ -668,12 +668,7 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
 }
 
 fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&report.losses, code)
 }
 
 fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, text: &str) {

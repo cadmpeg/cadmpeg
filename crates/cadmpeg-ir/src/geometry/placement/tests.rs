@@ -9,21 +9,11 @@ use crate::math::{Point2, Point3, Vector3};
 use crate::transform::{Transform, Transform2};
 
 fn quarter_turn() -> Transform {
-    Transform::affine([
-        [0.0, -1.0, 0.0, 10.0],
-        [1.0, 0.0, 0.0, 20.0],
-        [0.0, 0.0, 1.0, 30.0],
-    ])
-    .expect("a finite placement")
+    crate::test_support::quarter_turn_z(10.0, 20.0, 30.0)
 }
 
 fn stretch() -> Transform {
-    Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a finite placement")
+    crate::test_support::scale_xyz(2.0, 1.0, 1.0)
 }
 
 #[test]

@@ -23,12 +23,7 @@ fn fixture() -> CadIr {
 }
 
 fn translation(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    crate::test_support::translate(x, 0.0, 0.0)
 }
 
 fn content(ir: &mut CadIr) -> (&mut Transform, &mut Vec<Motion>) {

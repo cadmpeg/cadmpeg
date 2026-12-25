@@ -107,13 +107,7 @@ fn assert_k_factor(ir: &CadIr, object: &str, name: &str, value: f64) {
 }
 
 fn not_stated(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == NOT_STATED)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, NOT_STATED)
 }
 
 fn has_option(sheet: &SheetMetal, name: &str) -> bool {

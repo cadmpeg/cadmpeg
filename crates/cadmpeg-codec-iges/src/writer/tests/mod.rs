@@ -905,14 +905,7 @@ fn cone_semi_angle_outside_iges_interval_is_not_implemented() {
 
 #[test]
 fn negative_sphere_radius_is_not_implemented() {
-    let sphere = cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        -1.0,
-    )
-    .expect("the IR admits a negative nonzero sphere radius");
-    assert_surface_refused(&SolvedSurfaceGeometry::Sphere(sphere));
+    assert_surface_refused(&cadmpeg_test_support::model::z_sphere(-1.0));
 }
 
 #[test]
