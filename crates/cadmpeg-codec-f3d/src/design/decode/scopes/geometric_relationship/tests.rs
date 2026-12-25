@@ -831,3 +831,40 @@ fn operand_occurrence_path_is_decoded_from_version_four_operation_tables() {
     let relationship = crate::xref::operation_pose::path_record_indices(&table_a);
     assert_eq!(relationship, Some(vec![12, 34]));
 }
+
+/// The table that `LOCATOR_A` names in a stream that `write` fills.
+fn table_of_locator(write: impl FnOnce(&mut Stream)) -> Option<u32> {
+    let mut stream = Stream::new();
+    write(&mut stream);
+    stream.open(TABLE_A, (TABLE_TYPE, 4), 60, |_| {});
+    let records = IndexedRecordOffsets::build(&stream.bytes);
+    let reader = Reader {
+        source: View::over_retained(&stream.bytes),
+        records: &records,
+        types: &stream.types,
+    };
+    reader.locator_table(LOCATOR_A)
+}
+
+#[test]
+fn a_locator_ends_at_the_next_indexed_header() {
+    let fill = |bytes: &mut [u8]| {
+        put_reference(bytes, locator::OPERATION_TABLE, TABLE_A);
+        bytes[locator::IDENTITY_FLAG] = 1;
+    };
+    let kind = (LOCATOR_TYPE, 5);
+    assert_eq!(
+        table_of_locator(|stream| stream.locator(LOCATOR_A, TABLE_A)),
+        Some(TABLE_A)
+    );
+    assert_eq!(
+        table_of_locator(|stream| stream.closed(LOCATOR_A, kind, locator::LEN, fill)),
+        Some(TABLE_A)
+    );
+    for length in [locator::LEN - 1, locator::LEN + 1] {
+        assert_eq!(
+            table_of_locator(|stream| stream.open(LOCATOR_A, kind, length, fill)),
+            None
+        );
+    }
+}

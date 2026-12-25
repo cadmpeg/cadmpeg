@@ -211,78 +211,55 @@ fn owner_face_bounds_are_not_a_witness_for_other_fixed_nine_dialects() {
 
 #[test]
 fn owner_face_swaps_bind_when_every_complete_matching_has_one_carrier() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![
         vec![(0, vec![7]), (1, vec![7]), (2, vec![7])],
         vec![(0, vec![7]), (1, vec![7])],
     ];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 3, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 3, &WorkBudget::new(1_000)),
         Some(vec![Some(7), Some(7)])
     );
 }
 
 #[test]
 fn owner_face_matching_withholds_carrier_labels_that_change_under_a_swap() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![
         vec![(0, vec![7]), (1, vec![9])],
         vec![(0, vec![9]), (1, vec![7])],
     ];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         Some(vec![None, None])
     );
 }
 
 #[test]
 fn owner_face_matching_removes_labels_outside_every_complete_matching() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![vec![(0, vec![7]), (1, vec![99])], vec![(1, vec![11])]];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         Some(vec![Some(7), Some(11)])
     );
 }
 
 #[test]
+fn a_used_up_owner_face_search_binds_no_carrier() {
+    let domains = vec![vec![(0, vec![7])], vec![(1, vec![7])]];
+    assert_eq!(
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1)),
+        None
+    );
+}
+
+#[test]
 fn owner_face_matching_requires_every_face_to_have_a_distinct_owner() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![vec![(0, vec![7])], Vec::new()];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         None
     );
 }
@@ -1023,10 +1000,7 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
 fn invariant_face_carrier_binding_selects_a_sole_candidate() {
     let domains = vec![vec![(0, vec![7])]];
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            invariant_face_carrier_bindings(ctx, &domains, 1, &WorkBudget::new(1_000))
-        })
-        .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 1, &WorkBudget::new(1_000)),
         Some(vec![Some(7)])
     );
 }

@@ -142,8 +142,8 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, paired)?.window())
     }
 
-    /// The bytes of a record that has no paired header, up to the next
-    /// indexed header.
+    /// The bytes of a record from its indexed header to the next indexed
+    /// header.
     fn open_frame(&self, index: u32) -> Option<&'a [u8]> {
         let start = *self.records.offsets(index).first()?;
         let end = self

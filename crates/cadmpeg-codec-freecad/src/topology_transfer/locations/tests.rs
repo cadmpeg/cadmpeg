@@ -6,7 +6,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{Located, Locations};
 use crate::brep::location_identity::LocationIdentityError;
-use crate::brep::{Tables, TextLocation, TextTShapes};
+use crate::brep::{LocationFactor, Tables, TextLocation, TextTShapes};
 
 fn with_locations(test: impl FnOnce(&DecodeContext<'_>, Tables<'_>)) {
     let rows = [
@@ -15,7 +15,10 @@ fn with_locations(test: impl FnOnce(&DecodeContext<'_>, Tables<'_>)) {
             transform: Transform::identity(),
         },
         TextLocation {
-            factors: serde_json::from_str(r#"[{"location":1,"power":-1}]"#).unwrap(),
+            factors: vec![LocationFactor {
+                location: 1,
+                power: -1,
+            }],
             transform: Transform::identity(),
         },
     ];

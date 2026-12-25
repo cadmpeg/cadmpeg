@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
+use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -28,9 +29,9 @@ struct Piece {
 
 fn piece(curve: &PlanarCurve) -> Option<Piece> {
     let [start, end] = curve.ends()?.map(FinitePoint2::get);
-    let (swept, length) = match curve {
+    let (segment, length) = match curve {
         PlanarCurve::Line { .. } => (
-            start.u * end.v - end.u * start.v,
+            PlanarSegment::Line { start, end },
             (end.u - start.u).hypot(end.v - start.v),
         ),
         PlanarCurve::Arc {
@@ -39,23 +40,24 @@ fn piece(curve: &PlanarCurve) -> Option<Piece> {
             start: from,
             end: to,
         } => {
-            let radius = radius.get();
-            let mut sweep = (to.get() - from.get()).rem_euclid(TAU);
+            let mut sweep = counterclockwise_sweep(from.get(), to.get());
             if sweep == 0.0 {
                 sweep = TAU;
             }
-            (
-                radius * radius * sweep + center.u * (end.v - start.v)
-                    - center.v * (end.u - start.u),
-                radius * sweep,
-            )
+            let segment = PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: from.get(),
+                end_angle: from.get() + sweep,
+            };
+            (segment, radius.get() * sweep)
         }
         _ => return None,
     };
     Some(Piece {
         start,
         end,
-        swept,
+        swept: segment.doubled_area(Point2::new(0.0, 0.0)),
         length,
     })
 }
