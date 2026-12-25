@@ -116,3 +116,296 @@ fn legacy_cone_pcurves_use_the_major_radius_as_u_scale() {
         .unwrap();
     }
 }
+
+#[test]
+fn exppc_decodes_on_plane_cone_sphere_and_torus_supports_with_plane_scaling() {
+    let source = "600 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+25.4 1e-6 1e-10\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 $-1 $4 $2 $-1 $5 forward single #\n\
+loop $-1 $-1 $6 $3 #\n\
+plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n\
+coedge $-1 $6 $6 $-1 $7 forward $4 $8 #\n\
+edge $-1 $9 $10 0 1 $6 $11 forward 7 unknown #\n\
+pcurve $-1 0 forward { exppc nubs 1 open 2 0 1 1 1 0 0 2 3 0 \
+plane 0 0 0 0 0 1 1 0 0 forward_v I I I I } 0 0 #\n\
+vertex $-1 $7 $12 #\n\
+vertex $-1 $7 $13 #\n\
+straight-curve $-1 0 0 0 2 3 0 I I #\n\
+point $-1 0 0 0 #\n\
+point $-1 2 3 0 #\n\
+pcurve $-1 0 forward { exppc nubs 1 open 2 0 1 1 1 0 0 1 1.5 0 \
+cone 0 0 0 0 0 1 2 0 0 1 I I 0 1 2 forward I I I I } 0 0 #\n\
+pcurve $-1 0 forward { exppc nubs 1 open 2 0 1 1 1 0 0 0.5 0.5 0 \
+sphere 0 0 0 5 1 0 0 0 0 1 forward_v I I I I } 0 0 #\n\
+pcurve $-1 0 forward { exppc nubs 1 open 2 0 1 1 1 0 0 0.5 0.5 0 \
+torus 0 0 0 0 0 1 5 1 1 0 0 forward_v I I I I } 0 0 #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        for (rec_idx, is_plane) in [(8, true), (14, false), (15, false), (16, false)] {
+            let scope =
+                crate::nurbs::toks::payload_subtype_toks(&parsed.records[rec_idx], 5, "exppc")
+                    .unwrap_or_else(|| panic!("record {rec_idx} should type as exppc"));
+            let pcurve = crate::nurbs::pcurve::explicit_pcurve_cache(scope)
+                .unwrap_or_else(|| panic!("record {rec_idx} should decode BS2 pcurve"));
+            let end = pcurve.control_points().last().unwrap().get();
+            if is_plane {
+                // Plane pcurve coordinates are lengths and scale by 25.4 mm / 10 (cm convention in tokens).
+                assert!((end.u - 5.08).abs() < 1.0e-12, "scaled plane u: {}", end.u);
+                assert!((end.v - 7.62).abs() < 1.0e-12, "scaled plane v: {}", end.v);
+            } else {
+                assert!(end.u > 0.0 && end.v > 0.0);
+            }
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_exactsur_singularity_words_and_legacy_fallback_flag() {
+    let typed = "600 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { exactsur full nurbs 1 1 both open open low high 2 2 \
+0 1 1 1 0 1 1 1 0 0 0 1 10 0 0 1 0 10 0 1 10 10 0 1 0 0 0 0 0 0 0 F 1 F 0 F 1 F 0 } I I I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(typed.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, typed.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+        )
+        .expect("exactsur should decode")
+        .unwrap();
+        assert!(matches!(
+            decoded.definition(),
+            crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition::Exact { .. }
+        ));
+    })
+    .unwrap();
+
+    let fallback = "500 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { exactsur full nubs 1 1 open open none none 2 2 \
+0 1 1 1 0 1 1 1 0 0 0 10 0 0 0 10 0 10 10 0 0 unmodeled_token } I I I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(fallback.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, fallback.as_bytes()).unwrap();
+        assert_eq!(
+            parsed.legacy_cache_tail_records, 1,
+            "unmodeled tail must activate legacy cache-tail fallback"
+        );
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        assert!(
+            crate::nurbs::core::surface_cache_resolving_refs(
+                ctx,
+                &parsed.records[0].tokens,
+                &table
+            )
+            .is_some(),
+            "fallback must still recover solved NURBS cache"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_sumsur_and_cacheless_rotsur_evaluate_geometrically() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::math::Point3;
+
+    let eval_surface = |brep: AsmBrep, u: f64, v: f64| -> Point3 {
+        let surface_id = brep.surfaces[0].id.clone();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.geometry.points = brep.points;
+        ir.geometry.curves = brep.curves;
+        ir.geometry.procedural_curves = brep
+            .procedural_curves
+            .into_iter()
+            .map(|(_, curve)| curve)
+            .collect();
+        ir.geometry.pcurves = brep.pcurves;
+        ir.geometry.surfaces = brep.surfaces;
+        ir.geometry.procedural_surfaces = brep
+            .procedural_surfaces
+            .into_iter()
+            .map(|(_, surface)| surface)
+            .collect();
+        let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+        cadmpeg_ir::eval::model_surface_point_by_id(
+            EvaluationAdmission::Standard,
+            &index,
+            &surface_id,
+            u,
+            v,
+        )
+        .expect("procedural surface point")
+        .get()
+    };
+
+    // sumsur: straight (u in [0, 5] along +X) + reversed intcurve (v in [-2, 0] along +Y) - origin (0,0,0)
+    // Reversing intcurve maps t in [-2, 0] to (0, -t * 10 / 2, 0): at v=-2 -> (0, 10, 0), at v=0 -> (0, 0, 0).
+    let sum_source = "600 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 $-1 $-1 $2 $-1 $4 forward single #\n\
+spline-surface $-1 forward { sumsur \
+straight 0 0 0 1 0 0 I I \
+intcurve reversed { exactcur full nubs 1 open 2 0 1 2 1 0 0 0 0 10 0 0 null_surface null_surface nullbs nullbs I I 0 0 0 I I } I I \
+0 0 0 none F 0 F 5 F -2 F 0 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0 } I I I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(sum_source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, sum_source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let brep = decode_parsed(ctx, &parsed, sum_source.as_bytes());
+        assert_eq!(brep.surfaces.len(), 1);
+        let pt = eval_surface(brep, 3.0, -2.0);
+        let expected = Point3::new(3.0, 10.0, 0.0);
+        assert!(
+            pt.distance(expected) < 1.0e-9,
+            "sumsur(3, -2) = {pt:?}, expected {expected:?}"
+        );
+    })
+    .unwrap();
+
+    // cacheless rotsur: line from (10, 0, 0) along +Z with u in [0, 4], revolved around +Z by [0, pi/2]
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let rot_source = format!(
+        "600 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 $-1 $-1 $2 $-1 $4 forward single #\n\
+spline-surface $-1 forward {{ rotsur \
+straight 10 0 0 0 0 1 F 0 F 4 \
+0 0 0 0 0 1 \
+none F 0 F 4 F 0 F {quarter} OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0 }} I I I I #\n\
+End-of-ACIS-data\n"
+    );
+    crate::test_support::with_service_context(rot_source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, rot_source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let brep = decode_parsed(ctx, &parsed, rot_source.as_bytes());
+        assert_eq!(brep.surfaces.len(), 1);
+        let pt = eval_surface(brep, 2.5, quarter);
+        let expected = Point3::new(0.0, 10.0, 2.5);
+        assert!(
+            pt.distance(expected) < 1.0e-9,
+            "rotsur(2.5, pi/2) = {pt:?}, expected {expected:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_surfintcur_projects_intersection_and_implicit_pcurve() {
+    let source = "600 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+intcurve-curve $-1 forward { surfintcur full \
+nubs 1 open 2 0 1 10 1 0 0 0 10 0 0 0 \
+plane 0 0 0 0 0 1 1 0 0 forward_v I I I I \
+plane 0 0 0 0 1 0 1 0 0 forward_v I I I I \
+nubs 1 open 2 0 1 10 1 0 0 10 0 \
+nubs 1 open 2 0 1 10 1 0 0 10 0 \
+F 0 F 10 0 0 0 } I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+        )
+        .expect("surfintcur should decode")
+        .unwrap();
+        assert!(matches!(
+            decoded.construction,
+            crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(_, false)
+        ));
+        let (pcurve, _) = crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
+            ctx,
+            &parsed.records[0].tokens,
+            1,
+            &table,
+            &|| Some(Ok(decoded.clone())),
+        )
+        .expect("selector 1 pcurve should resolve")
+        .unwrap();
+        let end = pcurve.control_points().last().unwrap().get();
+        assert!((end.u - 10.0).abs() < 1.0e-9 && end.v.abs() < 1.0e-9);
+    })
+    .unwrap();
+}
+
+#[test]
+fn cacheless_parcur_does_not_steal_nested_support_path_curve_via_ref() {
+    use cadmpeg_ir::math::Point3;
+    let eval_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    // Record 0: sweepsur (sub#0) whose nested path curve (sub#1, offsetintcur) lies along Z=0,
+    // while the solved NURBS surface lies at Z=5.
+    // Record 1: parcur summary whose support is `spline forward { ref 0 }` (the sweepsur) with
+    // isoline u=0, v in [0, 10].
+    // Direct-ownership ref resolution must NOT walk into { ref 0 } -> { ref 1 } and steal the Z=0 path.
+    let source = "600 0 1 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { sweepsur normal \
+straight 0 0 5 1 0 0 F 0 F 2 \
+intcurve forward { exactcur full nubs 1 open 2 0 1 10 1 0 0 0 0 10 0 0 null_surface null_surface nullbs nullbs I I 0 0 0 I I } I I \
+normal 0 1 0 0 0 0 1 0 0 0 0 1 0 1 0 0 10 0 0 0 0 0 0 0 0 \
+full nubs 1 1 open open none none 2 2 0 1 2 1 0 1 10 1 \
+0 0 5 2 0 5 0 10 5 2 10 5 0 0 0 0 0 0 0 } I I I I #\n\
+intcurve-curve $-1 forward { parcur summary 2 0 10 0.01 OPEN \
+spline forward { ref 0 } I I I I \
+null_surface \
+nubs 1 open 2 0 1 10 1 0 0 0 10 \
+nullbs I I 0 0 0 surf1 } I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let parcur_toks = &parsed.records[1].tokens;
+        assert!(
+            crate::nurbs::core::curve_cache_resolving_refs(parcur_toks, &table).is_none(),
+            "parcur summary owns a non-ref subtype and must not steal nested curve caches through refs"
+        );
+        let isoline = crate::nurbs::proc_curve::par_int_cur_isoline(ctx, parcur_toks, Some(&table))
+            .expect("parcur isoline should decode")
+            .unwrap();
+        let start = cadmpeg_ir::eval::decode::curve_point_solved(
+            &eval_ctx,
+            &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline.clone()),
+            0.0,
+        )
+        .unwrap()
+        .get();
+        let end = cadmpeg_ir::eval::decode::curve_point_solved(
+            &eval_ctx,
+            &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline),
+            10.0,
+        )
+        .unwrap()
+        .get();
+        assert!(start.distance(Point3::new(0.0, 0.0, 5.0)) < 1.0e-9, "start={start:?}");
+        assert!(end.distance(Point3::new(0.0, 10.0, 5.0)) < 1.0e-9, "end={end:?}");
+    })
+    .unwrap();
+}

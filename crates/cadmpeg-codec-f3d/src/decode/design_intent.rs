@@ -1528,6 +1528,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 boundaries_ref,
                 &mut pre_group_losses,
             );
+            crate::history::tied_members::complete(
+                &mut edge_groups.treatments,
+                edge_operands_ref,
+                edge_identities_ref,
+                &fillet_bindings.replaced_edges,
+                &mut pre_group_losses,
+            );
             let edge_groups = edge_groups.into_groups();
             let mut ordinals = crate::design::features::ordinals(scopes_ref, timelines);
             crate::design::feature_project::linked_items::release_parts(
