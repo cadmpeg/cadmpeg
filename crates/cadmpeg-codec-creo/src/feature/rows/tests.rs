@@ -13,7 +13,6 @@ use crate::feature::rows::FeatureRow;
 use crate::feature::rows::FeatureRowBody;
 use crate::feature::rows::ReplayExtentSource;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeSet;
 
 use crate::psb;

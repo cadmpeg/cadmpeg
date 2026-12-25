@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_lp_utf16;
+use cadmpeg_test_support::bytes::{push_fields, push_lp_utf16};
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};

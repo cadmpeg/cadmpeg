@@ -23,7 +23,6 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::ids::mint;
 
 const EPS_ARC_CONNECT: f64 = 1.0e-9;

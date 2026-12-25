@@ -5,8 +5,7 @@ use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::bytes::put_u32;
-use cadmpeg_test_support::bytes::put_u64;
+use cadmpeg_test_support::bytes::{put_u32, put_u64};
 
 #[test]
 fn base_feature_scope_decodes_class_452_262_legacy_body_reference_forms() {

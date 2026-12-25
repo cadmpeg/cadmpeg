@@ -3,8 +3,7 @@ use super::*;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::ids::IdentityKey;
-use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_lp_utf16;
+use cadmpeg_test_support::bytes::{push_fields, push_lp_utf16};
 
 const VERSION: u8 = 29;
 pub(crate) const RULE_ORDINAL: u32 = 12;

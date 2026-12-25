@@ -13,7 +13,6 @@ use crate::resolved_features::endpoints::legacy_coordinate_circle_radius;
 use crate::test_support::sketch_records::{lane_marker, marker_payload};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 const EPS_RADIUS: f64 = 1.0e-12;
 

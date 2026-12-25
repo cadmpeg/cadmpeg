@@ -12,7 +12,6 @@ use crate::test_support::plane_records::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 /// The plane table of a lane whose principal planes have the feature numbers

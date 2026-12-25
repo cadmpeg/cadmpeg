@@ -11,7 +11,6 @@ use super::parasolid::parasolid_with_body;
 use super::parasolid::triangle_body;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use crate::records::{

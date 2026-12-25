@@ -36,7 +36,6 @@ use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 #[test]
 fn extrusion_endpoint_selector_is_found_after_feature_name_offset() {

@@ -1333,8 +1333,7 @@ pub(crate) fn bulk_record_part<'b>(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_test_support::bytes::push_fields;
-    use cadmpeg_test_support::bytes::push_lp;
+    use cadmpeg_test_support::bytes::{push_fields, push_lp};
     mod compression;
     mod references;
     mod storage;

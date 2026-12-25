@@ -7,7 +7,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, Decoded};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::InventorContainer;
 use crate::decode::rse_native_projection;

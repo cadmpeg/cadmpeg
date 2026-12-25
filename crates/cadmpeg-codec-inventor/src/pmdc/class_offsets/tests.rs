@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{layout_type_ids, retained_ranges, stores_class_offsets, type_id};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 const EXTENT: &str = "297d6392d1113cb9000831bd0663dc09";
 const FEATURE: &str = "914d8790d011f8d10008cabc0663dc09";

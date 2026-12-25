@@ -5635,7 +5635,6 @@ mod detached_legacy_sketch_tests {
     use cadmpeg_ir::scalar::Length;
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::bytes::{push_fields, set_fields};
-    use cadmpeg_test_support::bytes::{push_fields, set_fields};
     use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
     use std::collections::HashMap;

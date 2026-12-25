@@ -4,7 +4,6 @@ use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::{cstring, put_cstring};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 use super::super::super::reader::{ComponentPath, V};
 use crate::test_support::carchive::{

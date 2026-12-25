@@ -10,7 +10,6 @@ use crate::om::tests::with_payload;
 use crate::test_support::test_bytes::with_byte;
 use cadmpeg_core::bytes::find;
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 fn thru_curve_payload_branch_group_for_test(
     record: crate::om::operation_record::OperationPayload<'_>,
 ) -> Option<crate::om::thru_curve_branches::ThruCurveGroup<()>> {

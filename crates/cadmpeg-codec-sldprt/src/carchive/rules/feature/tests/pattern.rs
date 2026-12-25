@@ -5,7 +5,6 @@ use crate::carchive::reader::Trace;
 use crate::test_support::carchive::axis_tail;
 use crate::test_support::carchive::{read_with, read_with_classes};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 fn pattern_head(class: &str) -> Vec<u8> {
     let mut bytes = named_feature_object(false, false);

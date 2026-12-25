@@ -7,7 +7,6 @@
 use super::test_bytes::{shifted_f64_bytes, transmit_preamble, zlib_compress};
 use cadmpeg_core::bytes::find;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn segment_index_payload() -> Vec<u8> {
     let mut payload = Vec::new();

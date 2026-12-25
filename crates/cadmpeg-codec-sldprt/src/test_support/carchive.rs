@@ -7,7 +7,6 @@ use crate::carchive::rules::favhandle::favhandle;
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 

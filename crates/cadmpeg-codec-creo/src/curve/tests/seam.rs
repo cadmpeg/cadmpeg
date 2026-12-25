@@ -2,7 +2,6 @@
 
 use crate::curve::topology_rows_with_face_ids;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 

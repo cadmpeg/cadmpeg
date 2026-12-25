@@ -35,7 +35,6 @@ use crate::surface::SurfaceRow;
 use crate::surface::TabulatedCylinderFrame;
 use crate::test_support::surface_row;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn unknown_prototype_family_keeps_its_name() {

@@ -587,7 +587,6 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::unknown::part::Cause;
     use cadmpeg_test_support::bytes::push_fields;
-    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         parse_database, parse_registry, parse_revisions, DatabaseHeader, RegistryKeys,

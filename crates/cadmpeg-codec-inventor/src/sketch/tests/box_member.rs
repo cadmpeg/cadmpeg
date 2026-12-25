@@ -18,7 +18,6 @@ use crate::test_support::test_fixtures::{set_segment_version, with_first_record}
 use cadmpeg_core::decode::{DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 /// Record type of a box frame.
 const FRAME: [u8; 16] = [

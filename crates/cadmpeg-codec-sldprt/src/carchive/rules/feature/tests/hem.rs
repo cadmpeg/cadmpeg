@@ -3,7 +3,6 @@ use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::hem;
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 

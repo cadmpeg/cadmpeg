@@ -9,7 +9,6 @@ use crate::surface::tabulated_cylinder_curve_replays;
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 use crate::surface::unique_surface_parameter;
 use crate::surface::PositionalTorusFrame;

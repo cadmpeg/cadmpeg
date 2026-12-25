@@ -3,7 +3,6 @@ use crate::test_support::decode_section;
 use crate::test_support::plane_geometry;
 use crate::test_support::visible_surface;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_annotation;

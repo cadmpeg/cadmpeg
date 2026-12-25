@@ -740,7 +740,6 @@ mod tests {
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
     use cadmpeg_test_support::bytes::push_fields;
-    use cadmpeg_test_support::bytes::push_fields;
     mod declared_neutral;
 
     use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;

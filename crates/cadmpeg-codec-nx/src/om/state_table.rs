@@ -121,7 +121,6 @@ mod tests {
     use crate::om::state_status::StateStatusPayload;
     use crate::om::tests::message_bytes;
     use cadmpeg_test_support::bytes::push_fields;
-    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn operation_state_status_table_retains_plain_link_diagnostic_and_opaque_rows() {

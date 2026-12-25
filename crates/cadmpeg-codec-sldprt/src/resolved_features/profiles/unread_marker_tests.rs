@@ -4,7 +4,6 @@ use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_name;
 use crate::test_support::sketch_records::unstated_marker;
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 

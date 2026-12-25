@@ -30,7 +30,6 @@ use crate::test_support::put_f64_fields;
 use crate::test_support::records::{feature_lane, history_feature, input_class, input_name};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::collections::{BTreeMap, HashMap};
 
 const REFERENCE_POINT_NAME_END: usize = NAME_MARKER.len() + 1 + 12;

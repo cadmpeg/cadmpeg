@@ -16,7 +16,6 @@ use crate::test_support::test_fixtures::{
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 /// A version-15 sketch payload: the 22-byte state content header, the
 /// state, the count value, an empty entity list, the transform and

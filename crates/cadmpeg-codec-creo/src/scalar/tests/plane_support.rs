@@ -4,7 +4,6 @@ use crate::scalar::{
     rotation_plane_axes, StatefulScalarKind,
 };
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn plane_support_layout_keeps_an_invalid_generic_frame_unresolved() {

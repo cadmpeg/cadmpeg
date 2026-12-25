@@ -33,7 +33,6 @@ use crate::curve::TopologySuffixCandidate;
 use crate::test_support::surface_row;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 

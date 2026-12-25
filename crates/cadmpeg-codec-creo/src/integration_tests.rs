@@ -2,7 +2,6 @@
 //! End-to-end Creo decode contracts.
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 mod general_tolerance;
 mod pmi;

@@ -45,7 +45,6 @@ use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use crate::test_support::sweeps::put_component_reference;
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
-use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 #[test]
 fn component_vector_selector_accepts_lane_subtypes() {

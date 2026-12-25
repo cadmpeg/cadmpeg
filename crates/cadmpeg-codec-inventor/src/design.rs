@@ -2260,7 +2260,6 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::scalar::{FiniteReal, Length};
     use cadmpeg_test_support::bytes::{push_fields, set_fields};
-    use cadmpeg_test_support::bytes::{push_fields, set_fields};
     use std::collections::HashMap;
 
     fn reference(index: u32, qualified: bool) -> PmDcReference {

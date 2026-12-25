@@ -1,5 +1,4 @@
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::wire;
 
 mod association;

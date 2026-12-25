@@ -8,7 +8,6 @@ use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::bytes::push_fields;
 pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as push_utf16;
 use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
 use cadmpeg_test_support::compound::directory_entry;
