@@ -87,6 +87,26 @@ pub(in crate::history) fn named_faces(
         .collect()
 }
 
+/// Whether `face` is the only face of `topology` that the first prefix operand
+/// of `operand` names, and repeats each of its names in full.
+pub(in crate::history) fn is_sole_own_face(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    face: i64,
+    work: &WorkBudget,
+) -> Result<bool, BudgetExhausted> {
+    let named = named_faces(operand, topology);
+    let Some(own) = OwnOperand::read(operand).filter(|_| named.len() == 1 && named.contains(&face))
+    else {
+        return Ok(false);
+    };
+    let names = own_names(&own.references);
+    let carried = carried_names(&named, &names, topology, work)?;
+    Ok(carried
+        .get(&face)
+        .is_some_and(|repeated| repeated.len() == names.len()))
+}
+
 fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
     let mut names = Vec::<OwnName<'a>>::new();
     for reference in references {

@@ -8,7 +8,7 @@ use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
     bounded_face_member, changed_boundary_operand, delta_state, face_name_tag, operand_group_wire,
-    referencing_history_scope, tetrahedron_topology,
+    referencing_history_scope, tetrahedron_topology, two_tetrahedra_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -283,6 +283,42 @@ fn of_the_pieces_of_a_split_face_the_one_that_a_join_or_a_cut_deletes_is_selecte
             "{operation:?} {start:?}"
         );
     }
+}
+
+#[test]
+fn a_deleted_face_with_every_name_needs_no_vertex_of_a_changed_neighbour() {
+    let mut topology = on_planes(two_tetrahedra_topology(), &[(100, 0.0)]);
+    topology.persistent_subentity_tags = vec![face_name_tag(100, "face0", &[0])].into();
+    let mut operand = member(110, 0);
+    operand.recipe_references[1].candidate_faces = vec![brep_face_id(104)];
+    let selected = |operand: &DesignFaceOperand, start: TravelStart, deleted: &[i64]| {
+        let case = Case {
+            start,
+            ..Case::deleting(topology.clone(), deleted)
+        };
+        bound(case, vec![operand.clone()]).faces[0].clone()
+    };
+    let plane = TravelStart::ProfilePlane;
+    assert_eq!(selected(&operand, plane.clone(), &[100]), [100]);
+    assert!(selected(&operand, plane.clone(), &[101]).is_empty());
+    assert!(selected(&operand, TravelStart::Offset(1.0), &[100]).is_empty());
+
+    let mut two_faces = operand.clone();
+    two_faces.recipe_references[0]
+        .candidate_faces
+        .push(brep_face_id(102));
+    assert!(selected(&two_faces, plane.clone(), &[100]).is_empty());
+
+    let mut two_names = operand;
+    for reference in &mut two_names.recipe_references {
+        reference.operand_offset = Some(reference.token_offset);
+    }
+    let mut second = two_names.recipe_references[0].clone();
+    second.token = "other".into();
+    second.token_offset = 50;
+    second.candidate_faces.clear();
+    two_names.recipe_references.insert(1, second);
+    assert!(selected(&two_names, plane, &[100]).is_empty());
 }
 
 #[test]
