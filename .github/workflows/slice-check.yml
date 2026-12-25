@@ -1,0 +1,38 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo clippy -p cadmpeg-ir -p cadmpeg-codec-solidedge --all-targets -- -D warnings'; cargo clippy -p cadmpeg-ir -p cadmpeg-codec-solidedge --all-targets -- -D warnings || rc=1
+          echo '@@ 1 cargo test --config term.quiet=false -p cadmpeg-ir --lib -- a_number_that_cancels_agrees_with_a_stored_zero'; cargo test --config term.quiet=false -p cadmpeg-ir --lib -- a_number_that_cancels_agrees_with_a_stored_zero || rc=1
+          echo '@@ 2 cargo test --config term.quiet=false -p cadmpeg-codec-solidedge --lib -- a_construction_curve_shows_no_side_of_the_axis'; cargo test --config term.quiet=false -p cadmpeg-codec-solidedge --lib -- a_construction_curve_shows_no_side_of_the_axis || rc=1
+          exit $rc
