@@ -105,7 +105,10 @@ impl<'a> Entity<'a> {
             Some(Self::Edge(id))
         } else if topology.vertices.contains_key(id) {
             Some(Self::Vertex(id))
-        } else if topology.surfaces.contains_key(id) || topology.curves.contains_key(id) {
+        } else if topology.surfaces.contains_key(id)
+            || topology.curves.contains_key(id)
+            || topology.subds.contains_key(id)
+        {
             Some(Self::Other)
         } else {
             None

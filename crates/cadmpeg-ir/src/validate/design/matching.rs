@@ -21,6 +21,7 @@ use crate::document::Topology;
 use crate::geometry::{Curve, Surface};
 use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
+use crate::subd::SubdSurface;
 use crate::topology::{
     Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, ShellMember, Vertex,
 };
@@ -70,6 +71,7 @@ pub(super) struct StateTopology<'a> {
     pub(super) points: HashMap<&'a str, &'a Point, FastBuildHasher>,
     pub(super) curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
     pub(super) surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
+    pub(super) subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
     /// The faces that use each edge through a coedge.
     pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     /// The faces on which each vertex lies.
@@ -100,6 +102,7 @@ struct Collected<'a> {
     points: HashMap<&'a str, &'a Point, FastBuildHasher>,
     curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
     surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
+    subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
 }
 
 impl<'a> Collected<'a> {
@@ -137,6 +140,7 @@ impl<'a> Collected<'a> {
         put(&mut self.points, &topology.points, carry);
         put(&mut self.curves, &topology.curves, carry);
         put(&mut self.surfaces, &topology.surfaces, carry);
+        put(&mut self.subds, &topology.subds, carry);
     }
 
     fn finish(self) -> StateTopology<'a> {
@@ -214,6 +218,7 @@ impl<'a> Collected<'a> {
             points: self.points,
             curves: self.curves,
             surfaces: self.surfaces,
+            subds: self.subds,
             edge_faces,
             vertex_faces,
             vertex_edges,
