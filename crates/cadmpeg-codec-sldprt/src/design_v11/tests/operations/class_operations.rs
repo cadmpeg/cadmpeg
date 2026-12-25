@@ -1205,3 +1205,75 @@ fn the_merge_word_of_a_loft_states_its_operation() {
         assert_eq!(unread, joins.is_none(), "{word:?}");
     }
 }
+
+/// The scan of a lane can read an edge of a chamfer without its faces. The
+/// lists of the object then give the edges, and the faces whose edges the
+/// chamfer cuts.
+#[test]
+fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension></Chamfer></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Chamfer_c", "Chamfer1", 44)],
+    );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    let walked = || Some(WalkedEntity::Edge(edge(42)));
+    let face = || Some(WalkedEntity::Face(list(42, 5)));
+    // The lists, whether the scan names each edge, and the picks by kind: named
+    // edges, natives, and whether the selection is a rule.
+    for (lists, scanned, picked) in [
+        (vec![vec![walked()], vec![], vec![]], 99, (1, 0, false)),
+        (vec![vec![], vec![face()], vec![]], 99, (0, 0, true)),
+        (vec![vec![walked()], vec![face()], vec![]], 99, (0, 0, true)),
+        (
+            vec![vec![walked()], vec![], vec![face()]],
+            99,
+            (1, 1, false),
+        ),
+        (vec![vec![None], vec![], vec![]], 99, (1, 1, false)),
+        (vec![vec![], vec![face()], vec![]], 41, (2, 0, false)),
+    ] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        // Feature 99 is not in the part. The other edge has another side.
+        let second = match scanned {
+            99 => edge(99),
+            _ => vec![list(42, 3), list(42, 4)],
+        };
+        let scan = [(edge(42), None), (second, None)];
+        let mut lane = super::super::dressup::lane("0", &record, &scan);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        let lists = lists.into_iter().map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Chamfer1");
+        let Operation::Chamfer(chamfer) = &feature.definition.operation else {
+            panic!("expected chamfer")
+        };
+        let read = match &chamfer.sets[0].edges.picks {
+            Picks::Named(picks) => {
+                let natives = picks.as_slice().iter().filter(|pick| {
+                    matches!(
+                        pick.target,
+                        cadmpeg_ir::design::selection::PickTarget::Native { .. }
+                    )
+                });
+                let natives = natives.count();
+                (picks.as_slice().len() - natives, natives, false)
+            }
+            Picks::Rule { .. } => (0, 0, true),
+            Picks::Unread => panic!("the edges are read"),
+        };
+        assert_eq!(read, picked);
+    }
+}

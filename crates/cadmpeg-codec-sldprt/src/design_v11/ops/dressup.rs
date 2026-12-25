@@ -151,6 +151,16 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     if others.len() < 2 || others.iter().any(|list| !list.is_empty()) {
         return None;
     }
+    listed_edges(reader, edges, faces)
+}
+
+/// The selection of the `edges` and of the edges of the `faces` that the object
+/// lists of a feature name.
+fn listed_edges<O: MemberOrder>(
+    reader: &mut Reader<'_>,
+    edges: &[Option<WalkedEntity>],
+    faces: &[Option<WalkedEntity>],
+) -> Option<Selection<O>> {
     let edges = edges.iter().map(|member| match member {
         Some(edge) if edge.is_edge() => reader.entity(edge),
         _ => None,
@@ -523,18 +533,35 @@ pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The edges that a chamfer selects: those that the scan of the lane reads, and
+/// where one of them has no name, those of the first object list of the chamfer
+/// and of the faces of the second.
+fn chamfered_edges(
+    reader: &mut Reader<'_>,
+    stored: Option<&(StoredEdges<'_>, bool)>,
+) -> SetSelection {
+    let named = stored.is_some_and(|(stored, _)| {
+        let mut edges = stored.edges.iter();
+        edges.all(|edge| reader.bounded(edge).is_some())
+    });
+    if !named {
+        let lists = reader.context.read.fillet_lists(reader.record);
+        if let Some([edges, faces, []]) = lists.as_deref() {
+            if let Some(edges) = listed_edges(reader, edges, faces) {
+                return edges;
+            }
+        }
+    }
+    if stored.is_some_and(|(_, record_edges)| *record_edges) {
+        let chamfer = reader.feature.id.clone();
+        reader.out.chamfer_record_edges.push(chamfer);
+    }
+    edges(reader, stored.map(|(stored, _)| stored))
+}
+
 pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.chamfer_edges(reader.record);
-    if stored
-        .as_ref()
-        .is_some_and(|(_, record_edges)| *record_edges)
-    {
-        reader
-            .out
-            .chamfer_record_edges
-            .push(reader.feature.id.clone());
-    }
-    let edges = edges(&mut reader, stored.as_ref().map(|(stored, _)| stored));
+    let edges = chamfered_edges(&mut reader, stored.as_ref());
     let (size, setback) = chamfer_size(&mut reader);
     let reference = setback.and_then(|setback| {
         let stored = stored.as_ref().map(|(stored, _)| &stored.edges[..]);

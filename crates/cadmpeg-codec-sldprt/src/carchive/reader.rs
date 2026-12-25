@@ -826,6 +826,9 @@ impl WalkedEntity {
     }
 }
 
+/// A chamfer, whose object lists hold edges and faces as those of a fillet do.
+const CHAMFER_CLASS: &str = "Chamfer_c";
+
 /// An object list whose members the walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedList {
@@ -2679,15 +2682,17 @@ impl<'b> Reader<'b> {
         self.entities.get(&at).cloned().flatten()
     }
 
-    /// Whether the object list being read belongs to a fillet. Its members are then kept.
+    /// Whether the object list being read belongs to a fillet or a chamfer. Its members are then
+    /// kept.
     pub(crate) fn starts_fillet_list(&mut self) -> bool {
         let [owners @ .., (_, at)] = &self.open[..] else {
             return false;
         };
-        // The mark record of a fillet writes the first list.
+        // The mark record of the feature writes the first list.
         let mut owners = owners.iter().rev().map(|(class, _)| &**class);
         let owner = owners.find(|class| *class != "moPMarkRecord_c");
-        let fillet = owner.is_some_and(|class| FILLET_CLASSES.contains(&class));
+        let fillet =
+            owner.is_some_and(|class| FILLET_CLASSES.contains(&class) || class == CHAMFER_CLASS);
         if fillet {
             self.fillet_lists.push(WalkedList {
                 at: *at,
