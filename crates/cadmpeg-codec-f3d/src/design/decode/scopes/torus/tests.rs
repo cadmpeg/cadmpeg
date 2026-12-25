@@ -39,11 +39,12 @@ fn fixture(operation_at: usize, marker: u8, position: u32) -> (Vec<u8>, DesignPa
         crate::test_support::indexed_header(&mut scalar, *b"124", record);
         frame.extend_from_slice(&scalar);
     }
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignFeatureKind::TorusPrimitive,
         7,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 400;

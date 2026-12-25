@@ -10,8 +10,9 @@ use crate::records::feature::scope::{
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 fn scopes(operand: &DesignSketchProfileOperand) -> [DesignParameterScope; 4] {
-    let scope =
-        |payload: DesignScopePayload| DesignParameterScope::empty("stream:scope", payload, 7);
+    let scope = |payload: DesignScopePayload| {
+        DesignParameterScope::try_empty("stream:scope", payload, 7).unwrap()
+    };
     let owner = |value| crate::records::identity::Located { value, offset: 0 };
     let mut emboss = scope(DesignScopePayload::Emboss(None));
     if let DesignScopePayloadMut::Emboss(slot) = emboss.payload_mut() {

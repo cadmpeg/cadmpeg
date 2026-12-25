@@ -86,7 +86,7 @@ pub(super) fn transition_case(
     operand.candidate_faces = vec![crate::ids::brep_face_id(103)];
     operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
     edit(&mut operand);
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", kind, 10);
+    let scope = DesignParameterScope::try_empty("f3d:test:scope#10", kind, 10).unwrap();
     let versions = |record_ref| {
         vec![crate::history_records::AsmEntityVersion {
             entity_ref: 101,

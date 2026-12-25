@@ -297,7 +297,8 @@ pub(crate) fn timeline_with(
                 .iter()
                 .map(|&value| crate::records::identity::Located { value, offset: 0 })
                 .collect(),
-        ),
+        )
+        .unwrap(),
         crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
         std::num::NonZeroU64::new(frame_length).unwrap(),
         source_ordinal,
@@ -341,7 +342,7 @@ pub(crate) fn synthetic_feature_timelines(
         .map(|(stream, items)| {
             crate::records::entity_header::DesignFeatureTimeline::try_new(
                 crate::ids::native_design_feature_timeline_id_in_stream(stream, 0),
-                crate::records::entity_header::DesignTimelineFrame::test_items(0, items),
+                crate::records::entity_header::DesignTimelineFrame::test_items(0, items).unwrap(),
                 crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,
@@ -857,7 +858,7 @@ pub(crate) fn sketch_point_draft(
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            u64::from(record_index),
+            std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             Some(2),
             0.0,

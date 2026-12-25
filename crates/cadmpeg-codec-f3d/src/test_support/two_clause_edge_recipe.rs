@@ -87,11 +87,12 @@ pub(crate) fn decoded_with(
     program: &[i32],
 ) -> Decoded {
     let (bytes, recipe_at) = stream_bytes(names, program);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{SCOPE}"),
         kind,
         SCOPE,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![70, GROUP, OPERAND]);

@@ -178,18 +178,20 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
         feature::work_geometry::DesignWorkPlaneConstruction,
     };
 
-    let mut extrude = DesignParameterScope::empty(
+    let mut extrude = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Extrude,
         100,
-    );
+    )
+    .unwrap();
     set_history_state(&mut extrude, 4);
     let plane = |frame_reference: Option<u32>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#200"),
             DesignFeatureKind::WorkPlane,
             200,
-        );
+        )
+        .unwrap();
         if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
             *slot = Some(DesignWorkPlaneTransform {
                 work_plane_transform: [

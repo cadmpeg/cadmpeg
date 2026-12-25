@@ -81,11 +81,12 @@ fn axis_input(
     let mut reference = vec![1];
     reference.extend_from_slice(&u64::from(input).to_le_bytes());
     reference.extend_from_slice(&[0, 0]);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::WorkAxis,
         1,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("axis payload")
     };

@@ -11,7 +11,7 @@ fn scope(
     prologue: DesignExtrudePrologue,
     lanes: Option<DesignFixedExtrudeParameters>,
 ) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue),
@@ -20,6 +20,7 @@ fn scope(
         })),
         7,
     )
+    .unwrap()
 }
 
 fn stated(
@@ -351,7 +352,7 @@ fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
 }
 
 fn through_all_from_a_face() -> (DesignParameterScope, DesignParameter) {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue(
@@ -361,7 +362,8 @@ fn through_all_from_a_face() -> (DesignParameterScope, DesignParameter) {
             ..DesignExtrudeScope::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     (scope, parameter(30, "ProfileOffset", "mm", 0.2))
 }
 
