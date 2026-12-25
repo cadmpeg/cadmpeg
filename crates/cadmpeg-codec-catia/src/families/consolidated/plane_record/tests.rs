@@ -11,6 +11,7 @@ fn at(plane: (PlaneSurface, Option<[[f64; 2]; 2]>), [u, v]: [f64; 2]) -> Option<
         u,
         v,
     )
+    .ok()
     .map(|point| point.get())
 }
 
@@ -384,7 +385,7 @@ fn uncompressed_axis_mask_plane_decodes_full_and_elided_zero_axes() {
         bounded.extend_from_slice(&b.to_le_bytes());
     }
     assert_eq!(bounded.len(), 105);
-    let plane3 = plane_record(&bounded).expect("105-byte plane");
+    let (plane3, _) = plane_record(&bounded).expect("105-byte plane");
     assert!(
         plane3
             .origin()

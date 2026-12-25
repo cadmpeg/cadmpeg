@@ -44,9 +44,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::{
-    FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
-};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};

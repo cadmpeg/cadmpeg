@@ -90,7 +90,6 @@ const MAX_JET_KNOTS: usize = 4096;
 pub(in crate::families) fn recover_missing_plane_normals(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
-    records: &[ConsolidatedRecord],
     journal: &AllocationJournal<'_>,
     face_carriers: &Unique5fCarriers<'_>,
     (brep, surface_records): (&[u8], &[StandardSurfaceRecord]),

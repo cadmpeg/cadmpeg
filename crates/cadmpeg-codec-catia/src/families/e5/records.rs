@@ -11,7 +11,6 @@ use cadmpeg_core::decode::u64_from_index;
 
 use crate::families::a5a8::records::{rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
-use crate::math::distance;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;

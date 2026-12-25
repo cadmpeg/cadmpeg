@@ -170,7 +170,6 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
     recover_missing_plane_normals(
         &[],
         &[],
-        &[],
         &empty_journal,
         &unique_5f_carriers(&[], &[], &[], &empty_journal),
         (&brep, &surface_records),

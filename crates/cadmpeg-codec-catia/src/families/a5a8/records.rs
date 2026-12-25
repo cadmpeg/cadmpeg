@@ -12,7 +12,7 @@ use crate::wire::records::{
     ConsolidatedRecord, SourceExtent,
 };
 use crate::wire::tokens::object_ref;
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use cadmpeg_ir::geometry::nurbs::NurbsError;

@@ -1288,7 +1288,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     /// The blend of the two faces that the fields `names` select.
-    fn blend(
+    fn blend_of_pair(
         &self,
         record: &NamedRecord<'a>,
         names: [&str; 2],
@@ -1307,7 +1307,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             .select(record, "TypeObject")
             .filter(|variant| variant.class() == "GSMFilletBiTangent")
         {
-            Some(variant) => self.blend(variant, ["Element1", "Element2"])?,
+            Some(variant) => self.blend_of_pair(variant, ["Element1", "Element2"])?,
             None => None,
         };
         Ok(Read::new(
@@ -1323,7 +1323,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn face_fillet(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         Ok(Read::new(
-            self.blend(record, ["Face1", "Face2"])?,
+            self.blend_of_pair(record, ["Face1", "Face2"])?,
             &[
                 "BitangencyType",
                 "ConicMode",
