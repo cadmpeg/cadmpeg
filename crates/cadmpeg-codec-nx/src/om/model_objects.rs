@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, Tolerances, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, Tolerances, UnitVector2, UnitVector3};
 
 const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
@@ -39,6 +39,7 @@ const AXIS_OBJECT_MARKER: [u8; 6] = [0x80, 0xf1, 0x01, 0x03, 0x01, 0xc0];
 const SPLINE_HEADER_MARKER: [u8; 4] = [0xa3, 0x35, 0x60, 0x01];
 const SPLINE_KNOTS_MARKER: [u8; 5] = [0xcc, 0x04, 0x35, 0x80, 0x01];
 const SPLINE_POLES_MARKER: [u8; 5] = [0xcc, 0x10, 0x35, 0xc0, 0x01];
+const ELLIPSE_DATA_MARKER: [u8; 6] = [0xcc, 0x04, 0x00, 0x20, 0x01, 0x0e];
 const CONST_SCALAR_EXPR_PREFIX: [u8; 9] = [0x00, 0x00, 0xff, 0x00, 0x00, 0x21, 0x01, 0x01, 0x01];
 
 const EXTRACT_DATUM_HEAD: [u8; 11] = [
@@ -511,6 +512,96 @@ impl<'a> ExpressionObjectTable<'a> {
         std::str::from_utf8(text).ok()
     }
 
+    /// Reads the evaluated scalar of a named expression object (e.g. a
+    /// unitless/integer count expression whose literal formula or trailing
+    /// evaluated OM scalar is stored directly in `UGS::EXP_expression`).
+    pub(crate) fn named_expression_scalar(&self, index: usize) -> Option<f64> {
+        let bytes = self.object_bytes(index)?;
+        let start = if bytes.first() == Some(&0x04) {
+            0
+        } else if bytes.get(2) == Some(&0x04) {
+            2
+        } else {
+            return None;
+        };
+        let name_len = usize::from(*bytes.get(start + 1)?);
+        if name_len < 3 {
+            return None;
+        }
+        let after_name = start + 1 + name_len;
+        // Direct numeric literal formula immediately following the name: `04 <len> <digits> 00`.
+        if bytes.get(after_name) == Some(&0x04) {
+            let formula_len = usize::from(*bytes.get(after_name + 1)?);
+            if formula_len >= 3 {
+                if let Some(raw) = bytes.get(after_name + 2..after_name + 1 + formula_len) {
+                    if let Some(text) = raw
+                        .strip_suffix(&[0])
+                        .and_then(|t| std::str::from_utf8(t).ok())
+                    {
+                        if let Ok(value) = text.trim().parse::<f64>() {
+                            if value.is_finite() {
+                                return Some(value);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Trailing evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> ...`.
+        let tail_anchor = [0x00; 10];
+        let mut scan = after_name;
+        while scan + 16 <= bytes.len() {
+            let rel = find(&bytes[scan..], &tail_anchor)?;
+            let pos = scan + rel;
+            if pos >= 3
+                && bytes.get(pos - 3) == Some(&0xff)
+                && bytes.get(pos - 2) == Some(&0x00)
+                && matches!(bytes.get(pos - 1), Some(0x0a | 0x0b))
+                && bytes.get(pos + 10) == Some(&0x11)
+            {
+                let mut at = pos + 11;
+                read_compact_u15(bytes, &mut at)?;
+                // Skip 2 flags (`01 03` / `02 03` / `01 01`) and unit/type tag.
+                at = at.checked_add(2)?;
+                let tag = read_compact_u15(bytes, &mut at)?;
+                // Two forms observed:
+                // - `01 00 <scalar> ff` (unitless/integer)
+                // - `<u15> 01 [00] <scalar> [00 00] (ff | f0 00)`
+                if tag == 0x01 && bytes.get(at) == Some(&0x00) {
+                    at += 1;
+                } else if bytes.get(at) == Some(&0x01) {
+                    at += 1;
+                    if bytes.get(at) == Some(&0x00)
+                        && bytes
+                            .get(at + 1..)
+                            .and_then(|rest| {
+                                let mut probe = 0;
+                                read_om_scalar(rest, &mut probe)?;
+                                Some(matches!(
+                                    rest.get(probe..probe + 3),
+                                    Some([0x00, 0x00, 0xff])
+                                ))
+                            })
+                            .unwrap_or(false)
+                    {
+                        at += 1;
+                    }
+                } else {
+                    return None;
+                }
+                let value = read_om_scalar(bytes, &mut at)?;
+                let valid_end = bytes.get(at) == Some(&0xff)
+                    || bytes.get(at..at + 2) == Some(&[0xf0, 0x00])
+                    || bytes.get(at..at + 3) == Some(&[0x00, 0x00, 0xff]);
+                if valid_end {
+                    return Some(value);
+                }
+            }
+            scan = pos + 1;
+        }
+        None
+    }
+
     /// Reads an unnamed constant scalar expression
     /// (`00 00 ff 00 00 21 01 01 01 (01 01 00 | 41 01) <om_scalar> ff`).
     pub(crate) fn constant_scalar(&self, index: usize) -> Option<f64> {
@@ -729,11 +820,11 @@ pub(crate) fn parse_datum_csys_object(
 }
 
 /// Decodes a unit direction vector from a `model` `UGS::DIRR` object
-/// (`80 d9 01 03 01 c0 <b1> 00 00 <b2> 01 00 (01|03) <dx> <dy> <dz>`).
+/// (`80 d9 01 03 01 c0 <b1> 00 00 <b2> (01|02) 00 (01|03) <dx> <dy> <dz>`).
 pub(crate) fn parse_direction_vector(bytes: &[u8]) -> Option<UnitVector3> {
     let pos = find(bytes, &DIRECTION_VECTOR_MARKER)?;
     if bytes.get(pos + 7..pos + 9) != Some(&[0x00, 0x00])
-        || bytes.get(pos + 10..pos + 12) != Some(&[0x01, 0x00])
+        || !matches!(bytes.get(pos + 10..pos + 12), Some([0x01 | 0x02, 0x00]))
         || !matches!(bytes.get(pos + 12), Some(0x01 | 0x03))
     {
         return None;
@@ -909,45 +1000,143 @@ fn parse_model_arc(table: &ModelObjectTable<'_>, index: usize, bytes: &[u8]) -> 
     })
 }
 
-/// Locates the geometry body after `<tag> (01|03|04) (03|04|07) 01 c0 ... <color:u15> <layer:u15>`
+/// Locates the geometry body after `<tag> (01|03|04) <attr:u15> 01 c0 ... <color:u15> <layer:u15>`
 /// inside a `model` `POINT`, `Line`, or `ARC` object.
 fn find_entity_body(bytes: &[u8], tag: u8) -> Option<usize> {
     let mut at = 0;
     while at + 8 <= bytes.len() {
-        if bytes[at] == tag
-            && matches!(bytes[at + 1], 0x01 | 0x03 | 0x04)
-            && matches!(bytes[at + 2], 0x03 | 0x04 | 0x07)
-            && bytes[at + 3] == 0x01
-            && bytes[at + 4] == 0xc0
-        {
-            for gap in 2..=4 {
-                let mut cursor = at + 5 + gap;
-                if read_compact_u15(bytes, &mut cursor).is_none() {
-                    continue;
-                }
-                if read_compact_u15(bytes, &mut cursor).is_none() {
-                    continue;
-                }
-                let body_valid = match tag {
-                    0x03 => {
-                        bytes.get(cursor) == Some(&0x00)
-                            && matches!(bytes.get(cursor + 1), Some(0x01 | 0x03))
+        if bytes[at] == tag && matches!(bytes[at + 1], 0x01 | 0x03 | 0x04) {
+            let mut hdr = at + 2;
+            let attr = read_compact_u15(bytes, &mut hdr);
+            let attr_ok = match attr {
+                Some(0x03 | 0x04 | 0x07) => true,
+                Some(v) if v >= 0x80 => true,
+                _ => false,
+            };
+            if attr_ok && bytes.get(hdr..hdr + 2) == Some(&[0x01, 0xc0]) {
+                let after_c0 = hdr + 2;
+                for gap in 2..=4 {
+                    let mut cursor = after_c0 + gap;
+                    if read_compact_u15(bytes, &mut cursor).is_none() {
+                        continue;
                     }
-                    0x04 | 0x06 => {
-                        bytes.get(cursor) == Some(&0x00)
-                            && matches!(bytes.get(cursor + 1), Some(0x01 | 0x03))
-                            && bytes.get(cursor + 2) == Some(&0x00)
+                    if read_compact_u15(bytes, &mut cursor).is_none() {
+                        continue;
                     }
-                    _ => false,
-                };
-                if body_valid {
-                    return Some(cursor);
+                    let body_valid = match tag {
+                        0x03 => {
+                            bytes.get(cursor) == Some(&0x00)
+                                && matches!(bytes.get(cursor + 1), Some(0x01 | 0x03))
+                        }
+                        0x04 | 0x06 => {
+                            bytes.get(cursor) == Some(&0x00)
+                                && matches!(bytes.get(cursor + 1), Some(0x01 | 0x03))
+                                && bytes.get(cursor + 2) == Some(&0x00)
+                        }
+                        _ => false,
+                    };
+                    if body_valid {
+                        return Some(cursor);
+                    }
                 }
             }
         }
         at += 1;
     }
     None
+}
+
+#[derive(Clone, Copy)]
+struct ModelEllipse {
+    center_world: Point3,
+    major_dir_world: Vector3,
+    normal_world: Vector3,
+    semi_major: f64,
+    semi_minor: f64,
+    start_angle: f64,
+    end_angle: f64,
+}
+
+fn parse_model_ellipse(
+    table: &ModelObjectTable<'_>,
+    index: usize,
+    bytes: &[u8],
+) -> Option<ModelEllipse> {
+    let mp = find(bytes, &SKETCH_MATRIX_MARKER)?;
+    let mut mat_at = mp + SKETCH_MATRIX_MARKER.len();
+    let mat_idx = read_model_ref(bytes, &mut mat_at, index)?.index()?;
+    let (mat_bytes, _) = table.object(mat_idx)?;
+    let [eu, ev, ew] = parse_matrix(mat_bytes)?;
+
+    let dp = find(bytes, &ELLIPSE_DATA_MARKER)?;
+    let mut at = dp + ELLIPSE_DATA_MARKER.len();
+    let start_angle = read_om_scalar(bytes, &mut at)?;
+    let end_angle = read_om_scalar(bytes, &mut at)?;
+    let cz = read_om_scalar(bytes, &mut at)?;
+    let sx = read_om_scalar(bytes, &mut at)?;
+    let sy = read_om_scalar(bytes, &mut at)?;
+    let ex = read_om_scalar(bytes, &mut at)?;
+    let ey = read_om_scalar(bytes, &mut at)?;
+    let cx = read_om_scalar(bytes, &mut at)?;
+    let cy = read_om_scalar(bytes, &mut at)?;
+    let mut semi_major = read_om_scalar(bytes, &mut at)?;
+    let mut semi_minor = read_om_scalar(bytes, &mut at)?;
+    let sin_rot = read_om_scalar(bytes, &mut at)?;
+    let cos_rot = read_om_scalar(bytes, &mut at)?;
+
+    if semi_major <= 0.0 || semi_minor <= 0.0 || end_angle <= start_angle {
+        return None;
+    }
+    if (sin_rot.portable_hypot(cos_rot) - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+        return None;
+    }
+    // Verify start and end points against the parametric ellipse equation.
+    let eval = |theta: f64| {
+        let (s, c) = theta.portable_sin_cos();
+        let lx = semi_major * c;
+        let ly = semi_minor * s;
+        (
+            cx + lx * cos_rot - ly * sin_rot,
+            cy + lx * sin_rot + ly * cos_rot,
+        )
+    };
+    let (psx, psy) = eval(start_angle);
+    let (pex, pey) = eval(end_angle);
+    let check_tol = (semi_major.max(semi_minor) * 1.0e-3).max(PLANARITY_FLOOR);
+    if (psx - sx).portable_hypot(psy - sy) > check_tol
+        || (pex - ex).portable_hypot(pey - ey) > check_tol
+    {
+        return None;
+    }
+
+    let center_world = Point3::new(
+        cx * eu.x + cy * ev.x + cz * ew.x,
+        cx * eu.y + cy * ev.y + cz * ew.y,
+        cx * eu.z + cy * ev.z + cz * ew.z,
+    );
+    let (mut start_angle, mut end_angle) = (start_angle, end_angle);
+    let (rot_cos, rot_sin) = if semi_minor > semi_major {
+        std::mem::swap(&mut semi_major, &mut semi_minor);
+        start_angle -= std::f64::consts::FRAC_PI_2;
+        end_angle -= std::f64::consts::FRAC_PI_2;
+        (-sin_rot, cos_rot)
+    } else {
+        (cos_rot, sin_rot)
+    };
+    let major_dir_world = Vector3::new(
+        rot_cos * eu.x + rot_sin * ev.x,
+        rot_cos * eu.y + rot_sin * ev.y,
+        rot_cos * eu.z + rot_sin * ev.z,
+    );
+    Some(ModelEllipse {
+        center_world,
+        major_dir_world,
+        normal_world: ew,
+        semi_major,
+        semi_minor,
+        start_angle,
+        end_angle,
+    })
 }
 
 struct ModelSpline {
@@ -964,8 +1153,9 @@ fn parse_model_spline(bytes: &[u8]) -> Option<ModelSpline> {
     let num_poles = usize::from(*bytes.get(hdr + 5)?).checked_sub(1)?;
     let order = usize::from(*bytes.get(hdr + 6)?).checked_sub(1)?;
     let form = *bytes.get(hdr + 7)?;
-    // Form 5 encodes a polynomial B-spline whose homogeneous weights are all 1.0.
-    if form != 5 || order < 2 || num_poles < order {
+    // Forms 5 (open) and 8 (periodic/closed) encode polynomial B-splines whose
+    // homogeneous weights are all 1.0.
+    if !matches!(form, 5 | 8) || order < 2 || num_poles < order {
         return None;
     }
     let degree = u32::try_from(order - 1).ok()?;
@@ -973,10 +1163,13 @@ fn parse_model_spline(bytes: &[u8]) -> Option<ModelSpline> {
 
     let kp = find(bytes.get(hdr + 8..)?, &SPLINE_KNOTS_MARKER)? + hdr + 8;
     let mut at = kp + SPLINE_KNOTS_MARKER.len();
-    let knot_count = usize::from(read_compact_u15(bytes, &mut at)?).checked_sub(1)?;
-    if knot_count != expected_knots {
+    let raw_knot_count = usize::from(read_compact_u15(bytes, &mut at)?);
+    if raw_knot_count.checked_sub(1) != Some(expected_knots)
+        && !(raw_knot_count >= 0x100 && raw_knot_count == expected_knots)
+    {
         return None;
     }
+    let knot_count = expected_knots;
     let mut knots = Vec::with_capacity(knot_count);
     for _ in 0..knot_count {
         knots.push(read_om_scalar(bytes, &mut at)?);
@@ -984,8 +1177,11 @@ fn parse_model_spline(bytes: &[u8]) -> Option<ModelSpline> {
 
     let pp = find(bytes.get(at..)?, &SPLINE_POLES_MARKER)? + at;
     let mut pat = pp + SPLINE_POLES_MARKER.len();
-    let coord_count = usize::from(read_compact_u15(bytes, &mut pat)?).checked_sub(1)?;
-    if coord_count != num_poles.checked_mul(4)? {
+    let expected_coords = num_poles.checked_mul(4)?;
+    let raw_coord_count = usize::from(read_compact_u15(bytes, &mut pat)?);
+    if raw_coord_count.checked_sub(1) != Some(expected_coords)
+        && !(raw_coord_count >= 0x100 && raw_coord_count == expected_coords)
+    {
         return None;
     }
     let mut poles = Vec::with_capacity(num_poles);
@@ -1021,6 +1217,8 @@ pub(crate) struct ResolvedSketch {
     pub(crate) name: Option<String>,
     pub(crate) plane: FrameValue,
     pub(crate) entities: Vec<ResolvedSketchEntity>,
+    pub(crate) geom_list_decoded: bool,
+    pub(crate) unprojected_entity_count: usize,
 }
 
 /// Resolves a `SKETCH` feature's `UGS::SKETCH_tol_csys` object into its sketch
@@ -1118,25 +1316,33 @@ fn parse_sketch_new_sketch(
     let plane_tol = linear_tol.max(PLANARITY_FLOOR);
     let mut entities = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut geom_list_decoded = false;
+    let mut unprojected_entity_count = 0usize;
     if let Some(gp) = find(bytes, &SKETCH_GEOM_ENTITIES_MARKER) {
         let mut at = gp + SKETCH_GEOM_ENTITIES_MARKER.len();
         if let Some(geom_count) = read_compact_u15(bytes, &mut at)
             .map(usize::from)
             .and_then(|count| count.checked_sub(1))
         {
+            let mut list_ok = true;
             for _ in 0..geom_count {
                 let target = match read_model_ref(bytes, &mut at, index) {
                     Some(ModelRef::Index(idx)) => idx,
                     Some(ModelRef::Null) => continue,
-                    None => break,
+                    None => {
+                        list_ok = false;
+                        break;
+                    }
                 };
                 if reference_entities.contains(&target) || !seen.insert(target) {
                     continue;
                 }
                 let Some((obj_bytes, source_offset)) = table.object(target) else {
+                    unprojected_entity_count += 1;
                     continue;
                 };
                 let Some(object_id) = table.object_id(target) else {
+                    unprojected_entity_count += 1;
                     continue;
                 };
                 if let Some(curve) = project_entity_to_plane(
@@ -1153,8 +1359,11 @@ fn parse_sketch_new_sketch(
                         source_offset,
                         curve,
                     });
+                } else {
+                    unprojected_entity_count += 1;
                 }
             }
+            geom_list_decoded = list_ok;
         }
     }
 
@@ -1162,6 +1371,8 @@ fn parse_sketch_new_sketch(
         name,
         plane,
         entities,
+        geom_list_decoded,
+        unprojected_entity_count,
     })
 }
 
@@ -1199,6 +1410,9 @@ fn project_entity_to_plane(
     if let Some(arc) = parse_model_arc(table, index, bytes) {
         return project_arc(arc, origin, basis, plane_tol);
     }
+    if let Some(ellipse) = parse_model_ellipse(table, index, bytes) {
+        return project_ellipse(ellipse, origin, basis, plane_tol);
+    }
     if let Some(point) = parse_model_point(bytes) {
         let projected = project_point(point.get(), origin, basis, plane_tol)?;
         return Some(PlanarCurve::Point(projected));
@@ -1207,6 +1421,53 @@ fn project_entity_to_plane(
         return project_spline(spline, origin, basis, plane_tol);
     }
     None
+}
+
+const ELLIPSE_AXIS_NORM_TOLERANCE: f64 = 1.0e-12;
+
+fn project_ellipse(
+    ellipse: ModelEllipse,
+    origin: Point3,
+    [u, v, w]: [Vector3; 3],
+    plane_tol: f64,
+) -> Option<PlanarCurve> {
+    let major_radius = PositiveLength::new(ellipse.semi_major)?;
+    let minor_radius = PositiveLength::new(ellipse.semi_minor)?;
+    let sweep = ellipse.end_angle - ellipse.start_angle;
+    if !sweep.is_finite() || sweep <= 0.0 {
+        return None;
+    }
+    let normal_dot = ellipse.normal_world.dot(w);
+    if (normal_dot.abs() - 1.0).abs() > ARC_NORMAL_TOLERANCE {
+        return None;
+    }
+    let center = project_point(ellipse.center_world, origin, [u, v, w], plane_tol)?;
+    let mu = ellipse.major_dir_world.dot(u);
+    let mv = ellipse.major_dir_world.dot(v);
+    let mnorm = mu.portable_hypot(mv);
+    if !mnorm.is_finite() || mnorm <= ELLIPSE_AXIS_NORM_TOLERANCE {
+        return None;
+    }
+    let major = UnitVector2::new([mu / mnorm, mv / mnorm])?;
+    let range = if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+        None
+    } else if normal_dot > 0.0 {
+        Some([
+            Angle::new(ellipse.start_angle)?,
+            Angle::new(ellipse.end_angle)?,
+        ])
+    } else {
+        Some([
+            Angle::new(-ellipse.end_angle)?,
+            Angle::new(-ellipse.start_angle)?,
+        ])
+    };
+    Some(PlanarCurve::Ellipse {
+        center,
+        major,
+        radii: [major_radius, minor_radius],
+        range,
+    })
 }
 
 fn project_spline(
@@ -1360,10 +1621,26 @@ pub(crate) fn common_frame_datum_reference_index(payload: &[u8]) -> Option<u32> 
     None
 }
 
+const SECTION_HEADER_PREFIX: [u8; 8] = [0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0];
+const SECTION_HEADER_SUFFIX: [u8; 5] = [0x04, 0x00, 0x80, 0x86, 0x02];
+const SECTION_HEADER_LEN: usize = 14;
+#[cfg(test)]
 const SECTION_HEADER_MARKER: [u8; 14] = [
     0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02,
 ];
 const COLLECTOR_SKETCH_OWNER_MARKER: [u8; 8] = [0x01, 0x00, 0x01, 0xaf, 0xff, 0xdf, 0x01, 0x01];
+
+fn find_section_header(bytes: &[u8]) -> Option<usize> {
+    let limit = bytes.len().checked_sub(SECTION_HEADER_LEN)?.min(6);
+    for pos in 0..=limit {
+        if bytes.get(pos..pos + 8) == Some(&SECTION_HEADER_PREFIX)
+            && bytes.get(pos + 9..pos + SECTION_HEADER_LEN) == Some(&SECTION_HEADER_SUFFIX)
+        {
+            return Some(pos);
+        }
+    }
+    None
+}
 
 /// Extracts candidate sketch-entity or `UGS::SKETCH_tol_csys` object IDs
 /// referenced by a `model` section (`UGS::SECTION_section`) or collector object.
@@ -1384,8 +1661,8 @@ pub(crate) fn parse_section_sketch_refs(table: &ModelObjectTable<'_>, index: usi
     }
 
     // `UGS::SECTION_section` -> chain rule object -> source sketch curves.
-    if let Some(pos) = find(bytes, &SECTION_HEADER_MARKER).filter(|&p| p <= 4) {
-        let mut at = pos + SECTION_HEADER_MARKER.len();
+    if let Some(pos) = find_section_header(bytes) {
+        let mut at = pos + SECTION_HEADER_LEN;
         let mut ok = true;
         for _ in 0..4 {
             if read_om_scalar(bytes, &mut at).is_none() {
@@ -1417,10 +1694,10 @@ fn parse_section_chain_curves(table: &ModelObjectTable<'_>, chain_idx: usize, ou
     let Some((bytes, _)) = table.object(chain_idx) else {
         return;
     };
-    let Some(pos) = find(bytes, &SECTION_HEADER_MARKER).filter(|&p| p <= 4) else {
+    let Some(pos) = find_section_header(bytes) else {
         return;
     };
-    let mut at = pos + SECTION_HEADER_MARKER.len();
+    let mut at = pos + SECTION_HEADER_LEN;
     if bytes.get(at) != Some(&0x01) {
         return;
     }
@@ -1439,19 +1716,31 @@ fn parse_section_chain_curves(table: &ModelObjectTable<'_>, chain_idx: usize, ou
             };
             *slot = mref.index();
         }
+        if bytes.get(at..at + 2) != Some(&[0x03, 0x00]) {
+            return;
+        }
+        at += 2;
         if refs[2].is_none() && refs[3].is_none() {
-            if bytes.get(at..at + 2) != Some(&[0x03, 0x00]) {
-                return;
+            // Optional parameter-interval pair (`<start:om_scalar> <end:om_scalar> 00`)
+            // when a closed/trimmed curve (e.g. an arc) carries bounds.
+            let mut probe = at;
+            if read_om_scalar(bytes, &mut probe).is_some()
+                && read_om_scalar(bytes, &mut probe).is_some()
+                && bytes.get(probe) == Some(&0x00)
+            {
+                at = probe + 1;
             }
-            at += 2;
             if let Some(oid) = refs[1].and_then(|i| table.object_id(i)) {
                 out.push(oid);
             }
         } else {
-            if bytes.get(at..at + 5) != Some(&[0x03, 0x00, 0x00, 0x01, 0x00]) {
+            if read_om_scalar(bytes, &mut at).is_none()
+                || read_om_scalar(bytes, &mut at).is_none()
+                || bytes.get(at) != Some(&0x00)
+            {
                 return;
             }
-            at += 5;
+            at += 1;
             for idx in [refs[2], refs[3]].into_iter().flatten() {
                 if let Some(oid) = table.object_id(idx) {
                     out.push(oid);

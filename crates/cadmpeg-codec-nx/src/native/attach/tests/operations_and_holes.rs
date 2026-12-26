@@ -63,6 +63,7 @@ fn unread_hole(head: HoleHead) -> Hole {
         diameter: None,
         extent: None,
         positions: Vec::new(),
+        resolved: None,
     }
 }
 

@@ -1367,3 +1367,61 @@ fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point
     )
     .is_err());
 }
+
+#[test]
+fn rolling_ball_jet_evaluates_simple_interior_station_and_refuses_other_multiplicities() {
+    use crate::eval::{rolling_ball_jet_point, EvaluationFailure};
+    use crate::geometry::blends::{
+        RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
+    };
+
+    let make_definition = |interior_multiplicity: u32| {
+        let zero = RollingBallJetDerivative {
+            first_limit: Vector3::new(0.0, 0.0, 0.0),
+            second_limit: Vector3::new(0.0, 0.0, 0.0),
+            center: Vector3::new(0.0, 0.0, 0.0),
+            angle: 0.0,
+        };
+        let velocity = RollingBallJetDerivative {
+            first_limit: Vector3::new(0.0, 0.0, 1.0),
+            second_limit: Vector3::new(0.0, 0.0, 1.0),
+            center: Vector3::new(0.0, 0.0, 1.0),
+            angle: 0.0,
+        };
+        let stations = [(0.0, 6), (1.0, interior_multiplicity), (2.0, 6)]
+            .into_iter()
+            .map(|(knot, multiplicity)| RollingBallJetStation {
+                knot,
+                multiplicity,
+                site: RollingBallJetSite {
+                    first_limit: Point3::new(1.0, 0.0, knot),
+                    second_limit: Point3::new(0.0, 1.0, knot),
+                    center: Point3::new(0.0, 0.0, knot),
+                    angle: std::f64::consts::FRAC_PI_2,
+                    first_derivative: velocity,
+                    second_derivative: zero,
+                },
+            })
+            .collect();
+        ProceduralSurfaceDefinition::RollingBallJet(
+            RollingBallJetStations::try_new(5, stations).expect("three stations"),
+        )
+    };
+
+    let simple = make_definition(1);
+    for (u, expected_z) in [(0.5, 0.5), (1.0, 1.0), (1.5, 1.5)] {
+        let point = rolling_ball_jet_point(&simple, u, 0.5).expect("simple interior station");
+        assert!((point.x - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert!((point.y - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert!((point.z - expected_z).abs() < 1e-12);
+    }
+
+    for rejected in [2, 4, 5] {
+        let definition = make_definition(rejected);
+        assert_eq!(
+            rolling_ball_jet_point(&definition, 0.5, 0.5),
+            Err(EvaluationFailure::NoValue),
+            "interior multiplicity {rejected} must be refused"
+        );
+    }
+}
