@@ -681,6 +681,17 @@ pub(crate) struct WalkedWrap {
     pub(crate) face: Option<WalkedEntity>,
 }
 
+/// The operands of a draft that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedDraft {
+    /// The number of its feature.
+    pub(crate) feature: u32,
+    /// The plane or the planar face that gives the pull direction.
+    pub(crate) direction: Option<WalkedEntity>,
+    /// The drafted faces, or the parting edges.
+    pub(crate) members: Vec<Option<WalkedEntity>>,
+}
+
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
 /// `FACE_ID_2001` list.
 #[derive(Debug, Clone, PartialEq)]
@@ -691,6 +702,11 @@ pub(crate) enum WalkedEntity {
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
+    /// A vertex, by the identities of the edges and the faces that meet there, where one of them
+    /// has no list.
+    Corner(Vec<WalkedFaceHop>),
+    /// An end of an edge. The reference stores the position of that end.
+    End(Box<WalkedEntity>),
     Body(Option<Vec<u32>>),
     /// The temporary axis of the feature with this number.
     Axis(u32),
@@ -1000,6 +1016,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) split_lines: Vec<WalkedSplitLine>,
     /// The wraps read, in stream order.
     pub(crate) wraps: Vec<WalkedWrap>,
+    /// The drafts read, in stream order.
+    pub(crate) drafts: Vec<WalkedDraft>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1160,6 +1178,7 @@ pub(crate) struct Snapshot {
     loft_merges: usize,
     split_lines: usize,
     wraps: usize,
+    drafts: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1263,6 +1282,7 @@ impl<'b> Reader<'b> {
             loft_merges: Vec::new(),
             split_lines: Vec::new(),
             wraps: Vec::new(),
+            drafts: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1407,6 +1427,7 @@ impl<'b> Reader<'b> {
             loft_merges: self.loft_merges.len(),
             split_lines: self.split_lines.len(),
             wraps: self.wraps.len(),
+            drafts: self.drafts.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1499,6 +1520,7 @@ impl<'b> Reader<'b> {
         self.loft_merges.truncate(snapshot.loft_merges);
         self.split_lines.truncate(snapshot.split_lines);
         self.wraps.truncate(snapshot.wraps);
+        self.drafts.truncate(snapshot.drafts);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -2442,7 +2464,12 @@ impl<'b> Reader<'b> {
             return list.or_else(identity);
         }
         let lists = hops.map(WalkedFaceHop::list);
-        lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+        let corner = self.hop_reads[first..]
+            .iter()
+            .map(|(_, hop)| (**hop).clone());
+        let corner = || Some(corner.collect::<Vec<_>>()).filter(|hops| !hops.is_empty());
+        let vertex = lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex);
+        vertex.or_else(|| corner().map(WalkedEntity::Corner))
     }
 
     pub(crate) fn note_children(&mut self, children: &V) {

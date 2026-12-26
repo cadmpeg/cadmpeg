@@ -167,7 +167,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDeleteBodyData_c" => |r| feature::deletebodydata(r),
         "moUiBend_c" => |r| feature::uibend(r),
         "moDirectionSpec_c" => |r| feature::directionspec(r),
-        "moDraft_c" => |r| feature::framedfeature(r),
+        "moDraft_c" => |r| feature::draft::draft(r),
         "moSM3dBend_c" => |r| feature::framedfeature(r),
         "moSMMiteredFlange_c" => |r| feature::framedfeature(r),
         "moSketchBend_c" => |r| feature::framedfeature(r),

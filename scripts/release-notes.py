@@ -96,6 +96,8 @@ AREAS = {
     "solidcraft": "SolidCraft",
     "shapr3d": "Shapr3D",
     "shapr": "Shapr3D",
+    "vwx": "Vectorworks",
+    "vectorworks": "Vectorworks",
     "nx": "NX",
     "rhino": "Rhino",
     "catia": "CATIA",

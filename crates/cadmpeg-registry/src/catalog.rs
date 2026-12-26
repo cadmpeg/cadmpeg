@@ -252,7 +252,8 @@ impl InputCatalog {
                             feature = "usd",
                             feature = "onshape",
                             feature = "solidcraft",
-                            feature = "shapr3d"
+                            feature = "shapr3d",
+                            feature = "vwx"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -507,7 +508,8 @@ mod tests {
         feature = "edrawings",
         feature = "pvz",
         feature = "shapr3d",
-        feature = "usd"
+        feature = "usd",
+        feature = "vwx"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -635,6 +637,17 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "shapr3d", &["shapr"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("shapr3d")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "vwx")]
+    #[test]
+    fn vwx_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "vwx", &["vwx"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("vwx")
             .expect("registry loads")
             .is_none());
     }

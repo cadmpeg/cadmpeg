@@ -12,6 +12,7 @@ use super::{
     decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -435,15 +436,15 @@ pub(super) fn carrier_index(body: &[u8]) -> Option<u64> {
 #[derive(Default)]
 pub(crate) struct OperationTables {
     pub(crate) poses: BTreeMap<(String, Vec<u64>), Option<OperationPose>>,
-    pub(crate) native: usize,
+    pub(crate) native: NamedRecords,
 }
 
-/// Visits each operation table of the Design streams of `scan`: its stream,
-/// and its type version and record, or `None` where its registration does not
-/// select a table form.
+/// Visits each operation table of the Design streams of `scan`: its stream, its
+/// record index, and its type version and record, or `None` where its
+/// registration does not select a table form.
 fn for_each_table(
     scan: &crate::container::ContainerScan<'_>,
-    mut visit: impl FnMut(&str, Option<(u32, &[u8])>) -> Result<(), CodecError>,
+    mut visit: impl FnMut(&str, u64, Option<(u32, &[u8])>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
@@ -482,25 +483,25 @@ fn for_each_table(
                 continue;
             };
             let Some((ordinal, version)) = binding else {
-                visit(&entry.name, None)?;
+                visit(&entry.name, record.entity_id, None)?;
                 continue;
             };
             if TableForm::of_version(*version).is_empty() {
-                visit(&entry.name, None)?;
+                visit(&entry.name, record.entity_id, None)?;
                 continue;
             }
             let Some(body) = bytes.get(record.start..record.member_end) else {
-                visit(&entry.name, None)?;
+                visit(&entry.name, record.entity_id, None)?;
                 continue;
             };
             let class =
                 class_tag(body).and_then(cadmpeg_f3d_native::records::references::tagged_row);
             let identity = carrier_index(body);
             if class != Some(*ordinal) || identity != Some(record.entity_id) {
-                visit(&entry.name, None)?;
+                visit(&entry.name, record.entity_id, None)?;
                 continue;
             }
-            visit(&entry.name, Some((*version, body)))?;
+            visit(&entry.name, record.entity_id, Some((*version, body)))?;
         }
     }
     Ok(())
@@ -511,10 +512,10 @@ pub(crate) fn read(
     scan: &crate::container::ContainerScan<'_>,
 ) -> Result<OperationTables, CodecError> {
     let mut table = OperationTables::default();
-    for_each_table(scan, |stream, record| match record {
+    for_each_table(scan, |stream, carrier, record| match record {
         Some((version, body)) => register(ctx, &mut table, stream, body, Some(version)),
         None => {
-            table.native += 1;
+            table.native.push(&table_name(stream, carrier));
             Ok(())
         }
     })?;
@@ -548,7 +549,7 @@ fn read_histories(
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<BTreeMap<String, StreamPoseHistories>, CodecError> {
     let mut streams = BTreeMap::<String, StreamPoseHistories>::new();
-    for_each_table(scan, |stream, record| {
+    for_each_table(scan, |stream, _, record| {
         let found = streams
             .entry(cadmpeg_f3d_native::ids::native_scope(stream))
             .or_default();
@@ -589,6 +590,13 @@ fn read_histories(
         found.numbers.clone_from(&numbers);
     }
     Ok(streams)
+}
+
+fn table_name(stream: &str, carrier: u64) -> String {
+    format!(
+        "{} record {carrier}",
+        cadmpeg_f3d_native::ids::native_scope(stream)
+    )
 }
 
 pub(crate) fn occurrence_numbers(
@@ -720,7 +728,10 @@ fn register(
         Some(ParsedTable::Pose(pose)) => pose,
         Some(ParsedTable::Removed | ParsedTable::Empty) => return Ok(()),
         None => {
-            table.native += 1;
+            table.native.push(&carrier_index(body).map_or_else(
+                || cadmpeg_f3d_native::ids::native_scope(stream),
+                |carrier| table_name(stream, carrier),
+            ));
             return Ok(());
         }
     };
@@ -749,7 +760,10 @@ fn register(
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
-            table.native += 1 + usize::from(entry.get().is_some());
+            if let Some(earlier) = entry.get() {
+                table.native.push(&table_name(stream, earlier.carrier));
+            }
+            table.native.push(&table_name(stream, carrier));
             entry.insert(None);
         }
     }
