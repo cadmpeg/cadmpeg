@@ -15,7 +15,8 @@ use cadmpeg_ir::CadIr;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_inline, export, written_record};
 use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_valid, reports_loss};
+use crate::test_support::external_part::assembly;
+use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepSchema;
 
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
@@ -286,6 +287,52 @@ fn occurrence_transform_accepts_cartesian_operator_endpoints() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
+}
+
+#[test]
+fn a_component_linked_to_an_external_file_is_an_external_definition() {
+    use cadmpeg_ir::products::{ExternalDocument, Storage};
+
+    let result = decode_inline(&assembly(
+        "#2300=DOCUMENT_TYPE('');
+#2301=DOCUMENT_FILE('child.stp','','',#2300,'',$);
+#2302=APPLIED_DOCUMENT_REFERENCE(#2301,'',(#32));
+#2304=EXTERNAL_SOURCE(IDENTIFIER(''));
+#2305=APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT('child.stp',#2306,#2304,(#2301));
+#2306=IDENTIFICATION_ROLE('external document id and location',$);
+",
+    ));
+    let model = &result.ir().model;
+    let component = model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.part_number.as_deref() == Some("C"))
+        .expect("the component");
+    assert_eq!(
+        component.storage,
+        Storage::External(ExternalDocument::path("child.stp"))
+    );
+    let mut placed = model
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.prototype == component.id)
+        .map(|occurrence| {
+            let rows = occurrence.transform.expect("a placement").rows();
+            (occurrence.name.as_deref(), rows.map(|row| row[3]))
+        })
+        .collect::<Vec<_>>();
+    placed.sort_by_key(|(name, _)| *name);
+    assert_eq!(
+        placed,
+        [
+            (Some("first"), [10.0, 0.0, 0.0, 1.0]),
+            (Some("second"), [0.0, 20.0, 0.0, 1.0])
+        ]
+    );
+    for number in [2300, 2301, 2302, 2304, 2305, 2306] {
+        assert!(!retains_record_number(result.ir(), number), "#{number}");
+    }
+    assert_valid(result.ir());
 }
 
 #[test]

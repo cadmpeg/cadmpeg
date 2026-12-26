@@ -13,11 +13,14 @@ use serde_json::Value;
 
 use super::*;
 use crate::design_v11::tests::{decode, design_findings, entity, has_loss};
+use crate::native::display::record_key;
 use crate::native::CatiaNative;
 use crate::test_support::test_container::{outer_container_catpart, tetrahedron_topology_catpart};
 use crate::test_support::test_feature_tree::{named_part, NamedEntity, Property, Stored};
 use crate::test_support::test_naming_report::{self as synthetic, MemberRow, ResultRow};
 use crate::test_support::with_service_context;
+
+mod targets;
 
 const PAD: u8 = 20;
 const DRAFT: u8 = 21;
@@ -945,6 +948,27 @@ fn each_selected_operand_has_its_name() {
     );
 }
 
+/// A tetrahedron whose faces have the tags `0x21..=0x24`, and its faces with
+/// their surfaces.
+fn tagged_tetrahedron() -> (CadIr, Vec<(FaceId, cadmpeg_ir::ids::SurfaceId)>) {
+    let mut ir = decode(tetrahedron_topology_catpart(), &DecodeOptions::default())
+        .ir()
+        .clone();
+    let faces = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| (face.id.clone(), face.surface.clone()))
+        .collect::<Vec<_>>();
+    for surface in &mut ir.geometry.surfaces {
+        let at = faces.iter().position(|(_, id)| *id == surface.id);
+        let at = u32::try_from(at.expect("a face")).unwrap();
+        let kind = if at == 0 { "face" } else { "carrier" };
+        surface.source_object = Some(crate::assemble::cgm_source(kind, 0x21 + at).unwrap());
+    }
+    (ir, faces)
+}
+
 #[test]
 fn a_current_face_has_the_name_of_the_last_solid() {
     let mut entities = part(side(FIRST), end(SECOND));
@@ -979,21 +1003,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
     let data = synthetic::segment(&rows);
     let segments = crate::container::finjpl_segments(&crate::container::BodyExtent::whole(&data));
     let reports = crate::naming_report::read(&data, &segments);
-    let mut ir = decode(tetrahedron_topology_catpart(), &DecodeOptions::default())
-        .ir()
-        .clone();
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (face.id.clone(), face.surface.clone()))
-        .collect::<Vec<_>>();
-    for surface in &mut ir.geometry.surfaces {
-        let at = faces.iter().position(|(_, id)| *id == surface.id);
-        let at = u32::try_from(at.expect("a face")).unwrap();
-        let kind = if at == 0 { "face" } else { "carrier" };
-        surface.source_object = Some(crate::assemble::cgm_source(kind, 0x21 + at).unwrap());
-    }
+    let (ir, faces) = tagged_tetrahedron();
     let mut losses = Vec::new();
     let (table, selected) = with_service_context(|ctx| {
         let mut names = Names::new(
@@ -1007,7 +1017,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         );
         names.place(&ir.geometry);
         let selected = names
-            .selected_faces()
+            .selections(&ir.geometry)
             .expect("the service profile admits the selections");
         let table = names
             .current()
@@ -1016,7 +1026,15 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         (table, selected)
     });
     let face = |index: usize| vec![faces[index].0.clone()];
-    assert_eq!(selected, BTreeMap::from([(40, face(0)), (43, face(2))]));
+    let key = |id| record_key(native.object_graphs[0].byte_offset, id);
+    assert_eq!(
+        selected.faces,
+        BTreeMap::from([
+            // The draft and the body both change the face and keep its name.
+            (key(40), [face(0), face(3)].concat()),
+            (key(43), face(2)),
+        ])
+    );
     let entry = |face: usize| table.entries().get(&EntityRef::Face(faces[face].0.clone()));
     let first = entry(0).expect("a named face");
     assert_eq!(
@@ -1460,7 +1478,7 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             NameKind::Face,
             &mut room,
         );
-        assert!(matches!(surf_cell.as_deref(), Some(Cell::Unmade(3, key)) if key == "*1F"));
+        assert!(matches!(surf_cell.as_deref(), Some(Cell::Unmade)));
         let pad_face = Rc::new(Cell::Entity(Entity {
             name: cap("1"),
             origin: cap("1"),

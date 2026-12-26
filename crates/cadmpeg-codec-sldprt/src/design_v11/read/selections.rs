@@ -314,6 +314,14 @@ impl Read<'_> {
         (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
     }
 
+    /// The face at which the turn of the revolution `record` ends.
+    pub(in crate::design_v11) fn turn_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        self.held(record, |exact, lane, span| exact.turn_face(&lane.id, span))
+    }
+
     pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, |exact, lane, span| exact.turn_end(&lane.id, span))
     }
@@ -326,6 +334,21 @@ impl Read<'_> {
         self.held(record, |exact, lane, span| {
             exact.body_motion(&lane.id, span)
         })
+    }
+
+    /// The number of points at which the references of the lanes of the active
+    /// configuration name a face of the Hole Wizard feature `record`.
+    pub(in crate::design_v11) fn drilled_points(&self, record: &records::Feature) -> usize {
+        let Some(source) = record.source_value() else {
+            return 0;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(active) = self.active_slot() else {
+            return 0;
+        };
+        let lanes = self.lanes.iter().filter(|lane| slot(lane) == Some(active));
+        let points = lanes.map(|lane| exact.drilled_points(&lane.id, source).len());
+        points.max().unwrap_or(0)
     }
 
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
@@ -412,6 +435,17 @@ impl Read<'_> {
         let feature = record.source_value()?;
         let mut lanes = self.lanes.iter();
         lanes.find_map(|lane| exact.split_line(&lane.id, feature))
+    }
+
+    /// The operands of the wrap `record` that the archive walk read.
+    pub(in crate::design_v11) fn wrap(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedWrap> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.wrap(&lane.id, feature))
     }
 
     pub(in crate::design_v11) fn walked_bodies(
