@@ -101,6 +101,25 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 2);
 }
 
+/// A file of an older version writes two i32 `-12345` before the line of a reference.
+#[test]
+fn a_sketch_line_reference_of_an_older_file_keeps_its_line() {
+    let held = [0.005, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8];
+    let mut bytes = vec![0x11; 6];
+    bytes.extend((-12345_i32).to_le_bytes().repeat(2));
+    bytes.extend([0; 4]);
+    bytes.extend(11000_u32.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend(held.iter().flat_map(|value: &f64| value.to_le_bytes()));
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    reader.open.push(("moCompSketchEntHandle_c".into(), 70));
+    reader.note_sketch_line(8, 2);
+    let read = reader.lines.iter().map(|line| (line.at, line.held));
+    let line = AxisTail::at(&bytes, bytes.len() - 56).unwrap();
+    assert_eq!(read.collect::<Vec<_>>(), [(70, line)]);
+}
+
 #[test]
 fn a_feature_keeps_the_numbers_of_its_children() {
     crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
@@ -123,7 +142,7 @@ fn a_feature_keeps_the_numbers_of_its_children() {
 }
 
 #[test]
-fn a_feature_object_in_place_ends_with_itself_and_a_datum_does_not() {
+fn a_feature_object_in_place_keeps_whether_it_holds_only_a_head() {
     crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
         for (at, number) in [(10, 21), (20, 22), (40, 23)] {
             reader.feature_numbers.insert(at, number);
@@ -135,12 +154,30 @@ fn a_feature_object_in_place_ends_with_itself_and_a_datum_does_not() {
         reader.note_nested("moRefPlane_c", 40);
         // No feature.
         reader.note_nested("moEndSpec_c", 45);
+        // A reference that stands between the two objects.
+        reader.open.push(("moCompFace_c".into(), 52));
+        reader.feature_numbers.insert(54, 24);
+        reader.p = 58;
+        reader.note_nested("Fillet_c", 54);
         let sketch = NestedFeature {
             parent: 21,
             at: 20,
             end: 35,
+            headed: false,
         };
-        assert_eq!(reader.nested_features, [sketch]);
+        let plane = NestedFeature {
+            parent: 21,
+            at: 40,
+            end: 50,
+            headed: true,
+        };
+        let fillet = NestedFeature {
+            parent: 21,
+            at: 54,
+            end: 58,
+            headed: false,
+        };
+        assert_eq!(reader.nested_features, [sketch, plane, fillet]);
     });
 }
 
@@ -211,4 +248,28 @@ fn an_edge_radius_object_names_its_dimension_and_its_edge() {
         let kept = (lengths == 1).then_some(radius);
         assert_eq!(reader.edge_radii, Vec::from_iter(kept));
     }
+}
+
+/// A reference in the data of a plane that stands in place can hold a feature object.
+#[test]
+fn a_datum_in_place_holds_its_data_and_the_features_in_it() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (at, number) in [(10, 21), (20, 22), (32, 23)] {
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.open.push(("moExtrusion_c".into(), 10));
+        reader.p = 30;
+        assert_eq!(reader.closed_datum(), None);
+        reader.note_nested("moRefPlane_c", 20);
+        let datum = reader.closed_datum();
+        reader.p = 40;
+        reader.note_nested("moICE_c", 32);
+        assert_eq!(reader.closed_datum(), None);
+        reader.p = 44;
+        reader.extend_datum(datum);
+        let nested = reader.nested_features.iter();
+        let nested = nested.map(|inner| (inner.parent, inner.at, inner.end, inner.headed));
+        let expected = [(21, 20, 44, true), (22, 32, 40, false)];
+        assert_eq!(nested.collect::<Vec<_>>(), expected);
+    });
 }

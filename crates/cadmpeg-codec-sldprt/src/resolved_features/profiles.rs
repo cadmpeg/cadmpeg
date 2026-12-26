@@ -145,6 +145,8 @@ pub(crate) struct ExactProfiles {
     lines: HashMap<String, Vec<crate::carchive::reader::WalkedLine>>,
     combine_words: HashMap<String, Vec<(usize, u32)>>,
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
+    pub(crate) loose_parameters: Vec<(String, f64)>,
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The features of each lane that stand in place in the object of another
@@ -399,6 +401,14 @@ impl ExactProfiles {
         self.displayed.insert(lane.to_owned(), displayed);
     }
 
+    /// The lengths, in metres, of the parameters named `name` that stand
+    /// outside a feature object.
+    pub(crate) fn loose_lengths(&self, name: &str) -> Vec<f64> {
+        let named = self.loose_parameters.iter();
+        let named = named.filter(|(loose, _)| loose == name);
+        named.map(|(_, length)| *length).collect()
+    }
+
     pub(crate) fn displayed_lengths(
         &self,
         lane: &str,
@@ -439,21 +449,28 @@ impl ExactProfiles {
         let nested = self.nested.get(lane).map_or(&[][..], Vec::as_slice);
         let own = nested
             .iter()
-            .filter(|own| (own.at..own.end).contains(&span.start));
+            .filter(|own| !own.headed && (own.at..own.end).contains(&span.start));
         let end = own.map(|own| own.end).min();
         let within = |at: usize| end.map_or(at, |end| at.min(end));
         let mut spans = Vec::new();
         let mut last = span.start..within(span.end);
+        // The bytes after the head of a datum are those of the datum.
+        let mut own = true;
         while let Some(child) = nested.iter().find(|child| {
             child.parent == feature
                 && last.contains(&child.at)
                 && last.end <= child.end
                 && end.is_none_or(|end| child.end < end)
         }) {
-            spans.push(last.start..child.at);
+            if own {
+                spans.push(last.start..child.at);
+            }
+            own = !child.headed;
             last = child.end..within(next(child.end)).max(child.end);
         }
-        spans.push(last);
+        if own {
+            spans.push(last);
+        }
         spans
     }
 

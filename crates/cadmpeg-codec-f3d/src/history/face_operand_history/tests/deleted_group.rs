@@ -73,7 +73,12 @@ pub(super) fn bind_member(
         false,
         vec![state(2, Some(1), result), state(1, None, previous)],
     );
-    let mut group = super::group(0x10_0000_0000, 21, 10);
+    let role = if scope.kind() == DesignFeatureKind::Extrude {
+        0x41_0000_0000
+    } else {
+        0x10_0000_0000
+    };
+    let mut group = super::group(role, 21, 10);
     group.scope_reference_ordinal = 0;
     let first = group.members()[0].offset;
     let located = (0..).zip(members).map(|(ordinal, &value)| Located {
@@ -100,7 +105,7 @@ pub(super) fn bind_member(
         losses.into_iter().map(|loss| loss.code).collect(),
     )
 }
-fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
+pub(super) fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
     let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));

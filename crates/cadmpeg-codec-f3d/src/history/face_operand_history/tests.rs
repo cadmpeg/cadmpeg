@@ -20,6 +20,7 @@ mod deleted_group;
 mod every_name;
 mod own_name;
 mod prior_feature;
+mod profile_copy;
 mod simple_recipe;
 
 #[test]
@@ -47,4 +48,24 @@ fn a_stale_reference_selection_charges_its_assumption() {
         "{}",
         loss.message
     );
+}
+
+#[test]
+fn a_face_read_beyond_its_rule_names_its_operand_and_face() {
+    use crate::loss::F3dLossCode;
+    let operand = "f3d:test:operand#20";
+    for (note, code) in [
+        (
+            super::thread_face_above_major_note(operand, 31),
+            F3dLossCode::ThreadFaceRadiusAboveMajorAssumed,
+        ),
+        (
+            super::changed_support_note(operand, 31),
+            F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed,
+        ),
+    ] {
+        assert_eq!(note.code, code.kind());
+        assert!(note.message.contains(operand), "{}", note.message);
+        assert!(note.message.contains("face 31"), "{}", note.message);
+    }
 }
