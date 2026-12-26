@@ -219,6 +219,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-pvz"
 version = "0.7.17"
 dependencies = [
@@ -426,6 +436,7 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-nx",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sat",
