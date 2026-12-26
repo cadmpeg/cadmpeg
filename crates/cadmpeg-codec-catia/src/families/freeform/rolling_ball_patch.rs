@@ -273,7 +273,7 @@ pub(super) fn fit_edge_with_error_seeded(
     tolerance: f64,
 ) -> Option<NurbsCurve> {
     let initial_spans = seeded_initial_spans(range, seed_knots)?;
-    let (knots, poles) = fit_bezier_lanes_seeded(&initial_spans, evaluate, tolerance)?;
+    let (knots, poles) = fit_bezier_lanes(&initial_spans, evaluate, tolerance)?;
     let points = poles
         .into_iter()
         .map(|[x, y, z]| Point3::new(x, y, z))
@@ -309,15 +309,7 @@ fn seeded_initial_spans([lo, hi]: [f64; 2], seed_knots: &[f64]) -> Option<Vec<[f
     Some(spans)
 }
 
-pub(super) fn fit_bezier_lanes<const N: usize>(
-    range: [f64; 2],
-    evaluate: impl Fn(f64) -> Option<[f64; N]>,
-    tolerance: f64,
-) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
-    fit_bezier_lanes_seeded(&[range], evaluate, tolerance)
-}
-
-fn fit_bezier_lanes_seeded<const N: usize>(
+fn fit_bezier_lanes<const N: usize>(
     initial_spans: &[[f64; 2]],
     evaluate: impl Fn(f64) -> Option<[f64; N]>,
     tolerance: f64,
