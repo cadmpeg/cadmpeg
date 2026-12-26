@@ -3684,7 +3684,7 @@ schema := <outer> <field>
 
 The first group holds the record that makes the entity of the node. An empty group is the letter `S` of a label. The second group holds the records of the child nodes. The entity record holds the key: each octet is one identity token, and the octets have the form of a `key` of the naming report. The two schema pairs are equal, and the first `<field>` of the entity record is the second selector of the pair. A node whose first group holds the null identity `FE` has no reading.
 
-A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record for a feature copy inside a `GenerativeTool` (or a `Solid` or `SurfaceSolid` owned by one) stands for the pattern that owns that `GenerativeTool` when the node has no key and at least one child. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, silhouette, or offset set child is the unique decoded element of that set. A node of a feature is a face:
+A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record for a feature copy inside a `GenerativeTool` (or a `Solid` or `SurfaceSolid` owned by one) stands for the pattern that owns that `GenerativeTool` when the node has no key and at least one child. When the owning pattern is a `Mirror` and the node has a key or no child, the copy's same-graph persistent head identity selects its seed feature (which must share the copy's class and appear in `ListSpec` or `Item` of that `Mirror`), and the node names instance `[1]` of the seed entity under the `Mirror`. A sketch owned by such a `Mirror` copy resolves its keyed element through its same-graph persistent head identity to the seed sketch of the same class. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, silhouette, or offset set child is the unique decoded element of that set. A node of a feature is a face:
 
 | Class of the feature | Key | Children | Face |
 |---|---|---|---|
@@ -3724,6 +3724,7 @@ A key of `*` and an uppercase hexadecimal number without leading zeros is the in
 | Node | Element |
 |---|---|
 | a `Feature*` selection record without a key, and with one child | the child |
+| a `Feature*` selection record without a key, for a face, with two or more faces as children | one face that the children merge into |
 | a `Feature*` selection record, a `GSMSplit`, a `GSMTrim`, or a `GSMIntersect`, for an edge, with two faces as children | the edge between the faces |
 | a `Feature*` selection record, for a vertex, with two or more faces as children | the vertex where the faces meet |
 | a body with one stored `Solid`, without a key, and with one face as child | that face, which the solid takes |

@@ -15,7 +15,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::body_records;
-use crate::features::{feature_id, feature_indices, Kind, Listed};
+use crate::feature_list::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -128,7 +128,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::features::{feature_id, Kind, Listed};
+    use crate::feature_list::{feature_id, Kind, Listed};
     use crate::psm::Cluster;
     use crate::test_support::{body_record, part_owner_bodies};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};

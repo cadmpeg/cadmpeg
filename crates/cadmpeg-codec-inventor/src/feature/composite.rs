@@ -16,9 +16,10 @@ use super::body_selection::Scope;
 use super::node::Node;
 use super::result::FeatureResult;
 use super::{
-    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcKernelEntityLink,
+    unique_owner, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcKernelEntityLink,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{type_id_string, PmDcReference};

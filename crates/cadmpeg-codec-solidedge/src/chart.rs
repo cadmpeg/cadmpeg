@@ -10,7 +10,7 @@ use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_allowance;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, ChartSamples};
 
-use crate::geometry::Nodes;
+use crate::carrier::Nodes;
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 

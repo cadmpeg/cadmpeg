@@ -6,7 +6,9 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{in_profile_frame, other_component, Group, Measure, Measures, EPS_PARALLEL};
+use super::{
+    in_profile_frame, limit_point, other_component, Group, Measure, Measures, EPS_PARALLEL,
+};
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
@@ -34,6 +36,11 @@ pub(super) fn settle(
         group.is_some_and(|group| other_component::is_placed_by_name(group, source))
     };
     let starts_by_name = || other_component::starts_by_name(faces, source);
+    let point = |group: Option<&Group>| limit_point::read(group?, source);
+    let starts_at_point = || {
+        prologue.start() == DesignExtrudeStart::FromFace
+            && faces.start.iter().any(|group| point(Some(group)).is_some())
+    };
     match (&*start, &*end) {
         (StoredEnd::Target { group: second, .. }, StoredEnd::Target { group: first, .. }) => {
             let targets = [*first, *second];
@@ -57,6 +64,8 @@ pub(super) fn settle(
                 Some("between its two target planes, of which one is in another occurrence and no stored cap confirms it at the stored placements")
             } else if starts_by_name() {
                 Some("between its two target planes from its start face in another occurrence, which no stored cap confirms at the stored placements")
+            } else if starts_at_point() || targets.into_iter().any(|group| point(group).is_some()) {
+                Some("between its two targets in the order of their places, and its start or a target is the plane through a point")
             } else {
                 None
             }
@@ -65,6 +74,10 @@ pub(super) fn settle(
             let Some(toward) = heights().and_then(|heights| heights.toward(*group, *side)) else {
                 return Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane");
             };
+            let along_stored = *reversed == Some(toward.reversed);
+            let settled_vertex = *reversed == Some(false)
+                && !starts_at_point()
+                && point(*group).is_none_or(|target| target.is_vertex);
             *reversed = Some(toward.reversed);
             if toward.by_offset {
                 Some("to its target plane as its offset moves it across the start plane")
@@ -72,6 +85,11 @@ pub(super) fn settle(
                 Some("to its target in another occurrence, which no stored cap confirms at the stored placements")
             } else if starts_by_name() {
                 Some("from its start face in another occurrence, which no stored cap confirms at the stored placements")
+            } else if !along_stored
+                && !settled_vertex
+                && (starts_at_point() || point(*group).is_some())
+            {
+                Some("to its target against its stored direction reversal, and its start or its target is the plane through a point")
             } else {
                 None
             }
@@ -216,7 +234,13 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn above_start(&self, group: &Group, offset: f64) -> Option<[f64; 2]> {
-        let (at, facing) = limit_plane(group, self.source)?;
+        let (at, facing) = match limit_point::read(group, self.source) {
+            Some(point) if offset == 0.0 && in_profile_frame(group, self.source) => {
+                (point.position.get(), self.normal)
+            }
+            Some(_) => return None,
+            None => limit_plane(group, self.source)?,
+        };
         let along = facing.dot(self.normal);
         let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
         (1.0 - along.abs() <= EPS_PARALLEL).then(|| [bare, bare + along.signum() * offset])

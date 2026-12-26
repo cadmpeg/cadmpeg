@@ -253,6 +253,7 @@ pub(crate) struct NamedEntity {
     pub(crate) fields: Vec<(&'static str, Named)>,
     pub(crate) properties: Vec<(&'static str, Property)>,
     pub(crate) stored: Option<Stored>,
+    pub(crate) copy_of: Option<u8>,
 }
 
 #[derive(Clone)]
@@ -277,6 +278,7 @@ impl NamedEntity {
             fields: Vec::new(),
             properties: Vec::new(),
             stored: None,
+            copy_of: None,
         }
     }
 
@@ -332,6 +334,11 @@ impl NamedEntity {
 
     pub(crate) fn stores(mut self, stored: Stored) -> Self {
         self.stored = Some(stored);
+        self
+    }
+
+    pub(crate) fn copy_of(mut self, seed: u8) -> Self {
+        self.copy_of = Some(seed);
         self
     }
 }
@@ -473,7 +480,10 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
             value,
             suffix,
         });
-        heads.push(vec![0x12, 0x85, 0x81 + record.owner]);
+        heads.push(match record.copy_of {
+            Some(seed) => vec![0x14, 0x00, 0x81 + seed, 0x81 + record.owner],
+            None => vec![0x12, 0x85, 0x81 + record.owner],
+        });
     }
     stream_with_catalog_values_and_heads(&entities, &heads, &names.0)
 }

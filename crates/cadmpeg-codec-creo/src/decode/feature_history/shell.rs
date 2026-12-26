@@ -15,10 +15,10 @@ use super::knit::{
 };
 use super::selections::{feature_face_selection, generated_entity_refs};
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::decode::uniqueness::exactly_one;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 
 const EPS_SHELL_DIMENSION_AGREEMENT: f64 = 1.0e-9;
 

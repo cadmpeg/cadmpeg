@@ -2251,3 +2251,46 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the ZW3D and legacy VX container identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-zw3d/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Plasticity (.plasticity)
+# --------------------------------------------------------------------------
+# A Plasticity document opens with the 10-byte ASCII signature `plasticity`,
+# a u32 LE container version, and a u32 LE declared total file length, followed
+# by unpadded `(length: u32 LE, tag: [u8; 4], payload)` chunks (`JSON`, `BIN\0`,
+# optional `THMB`).
+[format.plasticity]
+complete = false
+
+[[dialect]]
+id = "plasticity:v1-manifest-2"
+title = "Plasticity container v1, JSON manifest version 2"
+discriminants = { container_version = "1", manifest_version = "2" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.1"
+title = "Plasticity container v1, JSON manifest version 2.1"
+discriminants = { container_version = "1", manifest_version = "2.1" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.5"
+title = "Plasticity container v1, JSON manifest version 2.5"
+discriminants = { container_version = "1", manifest_version = "2.5" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.8"
+title = "Plasticity container v1, JSON manifest version 2.8"
+discriminants = { container_version = "1", manifest_version = "2.8" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Container versions other than 1 or manifest
+# versions outside {2, 2.0, 2.1, 2.5, 2.8} are admitted as residual.
+id = "plasticity:unknown"
+unknown_kind = "recovered-residual"
+title = "Plasticity document with an undeclared container or manifest version"
+discriminants = { container_version = "other than 1, or manifest_version absent or outside 2/2.1/2.5/2.8" }
+witness = "code:crates/cadmpeg-codec-plasticity/src/dialect.rs"

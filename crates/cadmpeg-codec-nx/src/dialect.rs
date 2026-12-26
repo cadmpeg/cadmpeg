@@ -8,7 +8,7 @@
 //!
 //! # Host classification is structural
 //!
-//! NX has two container grammars and one dispatch, at [`crate::decode::scan`]:
+//! NX has two container grammars and one dispatch, at [`crate::scan::scan`]:
 //! a file whose bytes start with `SPLMSSTR` is parsed by
 //! [`crate::container::scan_bytes`], and anything else is handed to
 //! [`crate::container::scan_legacy`], which requires a Compound File envelope
@@ -92,7 +92,7 @@ impl LayerClassification {
     }
 }
 
-pub(crate) fn classify_layers(scan: &crate::decode::Scan<'_>) -> LayerClassification {
+pub(crate) fn classify_layers(scan: &crate::scan::Scan<'_>) -> LayerClassification {
     let mut carriers = Vec::new();
     for stream in &scan.streams {
         if let Some(schema) = stream.schema_token() {

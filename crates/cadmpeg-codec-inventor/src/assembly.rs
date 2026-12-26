@@ -25,8 +25,24 @@ use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentDescriptor, SegmentKind};
+use crate::unresolved::count_unresolved;
 
 const SUPPRESSED_OCCURRENCE_FLAG: u32 = 0x0000_0100;
+
+/// The design records that an assembly stores in its `AmDc` segment.
+#[derive(Debug, Default)]
+pub(crate) struct AssemblyDesignRecords {
+    pub(crate) labels: Vec<crate::label::PmDcFeatureLabel>,
+    pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
+    pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
+    pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
+    pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
+    pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
+    pub(crate) tables: Vec<crate::design::scope::PmDcParameterTable>,
+    pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
+    pub(crate) feature_items: Vec<crate::record_identity::Located<features::FeatureItemPayload>>,
+    pub(crate) feature_item_records: usize,
+}
 
 const OCCURRENCE_TYPE: [u8; 16] = [
     0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
@@ -80,6 +96,7 @@ const fn stores_component_instances(version: u8) -> bool {
 pub(crate) mod changed_solids;
 pub(crate) mod constraints;
 pub(crate) mod features;
+mod native_records;
 pub(crate) mod work_geometry;
 
 #[derive(Debug)]
@@ -169,24 +186,6 @@ pub(crate) struct OccurrenceGrounding<'a> {
     pub(crate) next_reference: u32,
     pub(crate) flags: u32,
     pub(crate) suffix: View<'a>,
-}
-
-pub(crate) fn count_unresolved<C: Ord>(
-    counts: &mut BTreeMap<C, NonZeroUsize>,
-    cause: C,
-) -> Result<(), CodecError> {
-    match counts.entry(cause) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(NonZeroUsize::MIN);
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            let count = entry.get().checked_add(1).ok_or_else(|| {
-                CodecError::malformed("Inventor unresolved projection count overflows")
-            })?;
-            entry.insert(count);
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

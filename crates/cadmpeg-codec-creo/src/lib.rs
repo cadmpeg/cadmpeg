@@ -49,6 +49,7 @@
 //! are recorded in the decode report.
 
 mod assembly;
+mod attributes;
 mod axis;
 mod compress;
 mod container;
@@ -73,12 +74,15 @@ mod loop_array;
 mod loss;
 mod model_accuracy;
 mod placement;
+mod plane;
 mod primdata;
 mod psb;
 mod reference;
 mod scalar;
+mod summary;
 mod surface;
 mod topology;
+mod uniqueness;
 mod vecmath;
 
 #[doc(hidden)]
@@ -126,7 +130,7 @@ impl CodecBackend for CreoCodec {
     ) -> Result<ContainerSummary, CodecError> {
         let scan = container::scan_bytes(ctx, root.window())?;
         let classification = dialect::classify(&scan)?;
-        Ok(container::summarize(&scan, classification))
+        Ok(summary::summarize(&scan, classification))
     }
 
     fn decode_impl(
