@@ -27,7 +27,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::key;
-use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+use crate::xt::emitted::chart_refine::{REFINED_CHORD_LIMIT_MM, REFINED_CHORD_TOLERANCE_MM};
 use crate::xt::emitted::project::site::{refine_intersection_charts, restate_refined_chart_edges};
 use crate::xt::emitted::project::{BoundedChart, ProjectedBrep};
 
@@ -45,6 +45,11 @@ fn on_circle(angle: f64) -> Point3 {
 }
 
 fn charted_quarter_circle() -> ProjectedBrep {
+    quarter_circle_charted_at([RADIUS; 9])
+}
+
+/// [`charted_quarter_circle`] with the chart points at `radii` from the axis.
+fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
     let surface = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
         id: SurfaceId::mint(key(name)).unwrap(),
         source_object: None,
@@ -83,7 +88,11 @@ fn charted_quarter_circle() -> ProjectedBrep {
     let chart = NurbsCurve::from_lanes(
         1,
         knots,
-        angles.iter().map(|angle| on_circle(*angle)).collect(),
+        angles
+            .iter()
+            .zip(radii)
+            .map(|(angle, radius)| Point3::new(radius * angle.cos(), radius * angle.sin(), 0.0))
+            .collect(),
         None,
         false,
     )
@@ -184,6 +193,46 @@ fn an_edge_on_a_refined_chart_states_the_refined_tolerance() {
             "{point:?}"
         );
     }
+}
+
+/// The fit tolerance of each chart that refinement replaces when the chart
+/// point `index` is `distance` off the circle.
+fn refined_with_point_off(index: usize, distance: f64, with_edge: bool) -> Vec<f64> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut radii = [RADIUS; 9];
+    radii[index] += distance;
+    let mut brep = quarter_circle_charted_at(radii);
+    if !with_edge {
+        brep.edges.clear();
+    }
+    refine_intersection_charts(&ctx, None, &mut brep)
+        .unwrap()
+        .into_iter()
+        .map(|(_, tolerance)| tolerance)
+        .collect()
+}
+
+// The edge runs from 0.3 to 1.1 radians: over point 4 and not over point 7.
+
+#[test]
+fn a_chart_stays_when_its_refinement_leaves_a_stored_point_under_an_edge() {
+    let left = 2.0 * REFINED_CHORD_LIMIT_MM;
+    assert!(refined_with_point_off(4, left, true).is_empty());
+    assert_eq!(refined_with_point_off(7, left, true).len(), 1);
+    assert!(refined_with_point_off(7, left, false).is_empty());
+}
+
+#[test]
+fn a_refined_chart_states_its_distance_from_a_stored_point_under_an_edge() {
+    let left = 0.5 * REFINED_CHORD_LIMIT_MM;
+    let stated = refined_with_point_off(4, left, true);
+    assert_eq!(stated.len(), 1);
+    assert!(
+        (stated[0] - left).abs() < REFINED_CHORD_TOLERANCE_MM,
+        "{stated:?}"
+    );
 }
 
 #[test]

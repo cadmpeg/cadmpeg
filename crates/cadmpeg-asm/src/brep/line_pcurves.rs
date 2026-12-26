@@ -31,10 +31,10 @@ use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
 use super::{AsmBrep, FastMap};
 
-const EPS_KNOT_SPAN: f64 = 1.0e-9;
+pub(crate) const EPS_KNOT_SPAN: f64 = 1.0e-9;
 /// Share of the largest coordinate that binary64 evaluation can leave on a
 /// position: 2^-44, as the document checks take it.
-const EVALUATION_ROUNDING: f64 = 5.684_341_886_080_802e-14;
+pub(crate) const EVALUATION_ROUNDING: f64 = 5.684_341_886_080_802e-14;
 
 struct Candidate {
     coedge: usize,
@@ -277,7 +277,7 @@ fn candidates(out: &AsmBrep, stated: &[(CoedgeId, [f64; 2])]) -> Vec<Candidate> 
     candidates
 }
 
-fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
+pub(crate) fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
     let ordered = |[a, b]: [f64; 2]| [a.min(b), a.max(b)];
     ordered(left)
         .into_iter()
@@ -285,22 +285,22 @@ fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
         .all(|(a, b)| (a - b).abs() <= EPS_KNOT_SPAN * a.abs().max(1.0))
 }
 
-fn line_of(pcurve: &Pcurve) -> Option<Line> {
+pub(crate) fn line_of(pcurve: &Pcurve) -> Option<Line> {
     match &pcurve.geometry {
         PcurveGeometry::Nurbs { nurbs } => Line::of(nurbs),
         _ => None,
     }
 }
 
-struct Line {
-    first: f64,
-    last: f64,
+pub(crate) struct Line {
+    pub(crate) first: f64,
+    pub(crate) last: f64,
     start: Point2,
     end: Point2,
 }
 
 impl Line {
-    fn of(nurbs: &PcurveNurbs) -> Option<Self> {
+    pub(crate) fn of(nurbs: &PcurveNurbs) -> Option<Self> {
         if nurbs.degree() != 1 || nurbs.weights().is_some() || nurbs.periodic() {
             return None;
         }
@@ -315,11 +315,11 @@ impl Line {
         })
     }
 
-    fn holds(&self, parameter: f64) -> bool {
+    pub(crate) fn holds(&self, parameter: f64) -> bool {
         cadmpeg_ir::math::parameter_in_domain(parameter, [self.first, self.last], EPS_KNOT_SPAN)
     }
 
-    fn at(&self, parameter: f64) -> Point2 {
+    pub(crate) fn at(&self, parameter: f64) -> Point2 {
         let fraction = (parameter - self.first) / (self.last - self.first);
         Point2::new(
             self.start.u + fraction * (self.end.u - self.start.u),

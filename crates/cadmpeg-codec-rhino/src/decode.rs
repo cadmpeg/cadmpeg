@@ -299,6 +299,16 @@ struct InstanceSelection {
     key: IdentityKey,
     path: Vec<String>,
     placement: Transform,
+    curves: CurveForm,
+}
+
+/// What a curve object becomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurveForm {
+    /// A curve record that no topology uses.
+    Loose,
+    /// A wire body, which a product definition can own.
+    WireBody,
 }
 
 struct InstanceKey<'a> {
@@ -329,6 +339,7 @@ impl InstanceSelection {
             key,
             path: path.to_vec(),
             placement,
+            curves: CurveForm::Loose,
         })
     }
 }
@@ -341,6 +352,7 @@ struct InstanceDisplay {
 
 mod annotations;
 mod object_presentation;
+mod unplaced;
 
 pub(crate) struct DecodeContext<'a> {
     token: NativeToken,
@@ -377,6 +389,17 @@ struct MeshBody {
     name: Option<cadmpeg_core::text::NonBlankString>,
     color: Option<Color>,
     visible: Option<bool>,
+}
+
+impl MeshBody {
+    fn of(self, definition: cadmpeg_ir::ids::ProductDefinitionId) -> Meshed {
+        Meshed::Definition {
+            definition,
+            name: self.name,
+            color: self.color,
+            visible: self.visible,
+        }
+    }
 }
 
 impl<'a> DecodeContext<'a> {
@@ -568,16 +591,6 @@ impl<'a> DecodeContext<'a> {
             );
         }
         Ok(())
-    }
-
-    fn validate_candidate<T>(
-        &mut self,
-        apply: impl FnOnce(
-            &mut CadIr,
-            &mut cadmpeg_ir::annotations::SparseAnnotationTransaction<'_>,
-        ) -> T,
-    ) -> Result<T, CandidateError> {
-        self.validate_candidate_fallible(|ir, annotations| Ok::<_, String>(apply(ir, annotations)))
     }
 
     fn validate_candidate_fallible<T, E: Into<CandidateError>>(
@@ -1423,27 +1436,55 @@ impl<'a> DecodeContext<'a> {
     }
 
     fn expand_reference(&mut self, source_order: usize) -> Result<bool, cadmpeg_core::CodecError> {
-        let annotations = std::mem::take(&mut self.annotations);
-        let outcome = self.expand_reference_staged(source_order);
-        match outcome {
-            Ok(true) => {
-                let changes = std::mem::take(&mut self.annotations);
-                let prepared = annotations.prepare_overlay(changes);
-                self.annotations = annotations;
-                prepared.apply(&mut self.annotations);
+        let mut path = self
+            .instance_selection
+            .as_ref()
+            .map_or_else(Vec::new, |selected| selected.path.clone());
+        let expanded = self.expand_atomically(|context| {
+            context.expand_reference_inner(
+                source_order,
+                Transform::identity(),
+                &mut path,
+                &mut Vec::new(),
+            )
+        })?;
+        match expanded {
+            Ok(links) => {
+                self.append_links(source_order, &links)?;
+                self.mark_decoded(source_order);
                 Ok(true)
             }
-            other => {
-                self.annotations = annotations;
-                other
+            Err(refusal) => {
+                if let Some(refusal) = refusal {
+                    self.scan_warning(source_order, format_args!("instance {refusal}"));
+                }
+                Ok(false)
             }
         }
     }
 
-    fn expand_reference_staged(
+    /// Runs `expand` as one transaction. Where it fails, or the model does not
+    /// admit what it appended, the document, the links, the outcomes, and the
+    /// report are as they were, and the inner error says why, unless the
+    /// record it failed on already does.
+    fn expand_atomically<T>(
         &mut self,
-        source_order: usize,
-    ) -> Result<bool, cadmpeg_core::CodecError> {
+        expand: impl FnOnce(&mut Self) -> Result<T, ReferenceFailure>,
+    ) -> Result<Result<T, Option<String>>, cadmpeg_core::CodecError> {
+        let annotations = std::mem::take(&mut self.annotations);
+        let outcome = self.expand_staged(expand);
+        let changes = std::mem::replace(&mut self.annotations, annotations);
+        if matches!(outcome, Ok(Ok(_))) {
+            let prepared = self.annotations.prepare_overlay(changes);
+            prepared.apply(&mut self.annotations);
+        }
+        outcome
+    }
+
+    fn expand_staged<T>(
+        &mut self,
+        expand: impl FnOnce(&mut Self) -> Result<T, ReferenceFailure>,
+    ) -> Result<Result<T, Option<String>>, cadmpeg_core::CodecError> {
         let original_model = ModelCheckpoint::capture(self.session.document());
         let outer_undo = self.expansion_undo.replace(ExpansionUndo::default());
         let original_geometry_transferred = self.geometry_transferred;
@@ -1452,17 +1493,10 @@ impl<'a> DecodeContext<'a> {
         let original_selection = self.instance_selection.take();
         let original_display = self.instance_display;
         let original_expansion_budget = self.expansion_budget;
-        let initial_path = original_selection
-            .as_ref()
-            .map_or(&[][..], |selected| selected.path.as_slice());
-
-        let mut traversal = initial_path.to_vec();
-        let mut stack = Vec::new();
-        let parent = Transform::identity();
-        let outcome = self.expand_reference_inner(source_order, parent, &mut traversal, &mut stack);
+        let outcome = expand(self);
         self.instance_selection = original_selection;
-        let rejection_warning = match outcome {
-            Ok(links) => {
+        let refusal = match outcome {
+            Ok(value) => {
                 let validation = self
                     .session
                     .admit_appended(&self.annotations, cadmpeg_ir::RHINO_INSTANCE)?;
@@ -1470,27 +1504,23 @@ impl<'a> DecodeContext<'a> {
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
                 {
-                    self.append_links(source_order, &links)?;
-                    self.mark_decoded(source_order);
                     self.geometry_transferred = true;
                     let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
                     if let (Some(outer), Some(undo)) = (&mut self.expansion_undo, undo) {
                         outer.absorb(undo);
                     }
-                    return Ok(true);
+                    return Ok(Ok(value));
                 }
                 let findings = match validation {
                     Ok(report) => validation_findings(&report),
                     Err(error) => format!("{error}"),
                 };
                 Some(format!(
-                    "instance expansion rejected atomically by IR admission: {findings}"
+                    "expansion rejected atomically by IR admission: {findings}"
                 ))
             }
             Err(ReferenceFailure::Codec(error)) => return Err(error),
-            Err(ReferenceFailure::Semantic(message)) => {
-                Some(format!("instance retained: {message}"))
-            }
+            Err(ReferenceFailure::Semantic(message)) => Some(format!("retained: {message}")),
             Err(ReferenceFailure::GivenUp) => None,
         };
 
@@ -1505,10 +1535,7 @@ impl<'a> DecodeContext<'a> {
             copied_elements: self.expansion_budget.copied_elements,
             ..original_expansion_budget
         };
-        if let Some(warning) = rejection_warning {
-            self.scan_warning(source_order, format_args!("{warning}"));
-        }
-        Ok(false)
+        Ok(Err(refusal))
     }
 
     fn drop_expansion_links(
@@ -1845,8 +1872,14 @@ impl<'a> DecodeContext<'a> {
             .ok_or_else(|| "instance decode removed existing subdivision surfaces".to_string())?
         {
             budget.copy_entity(subd.cage.vertices().len())?;
+            let symmetries = subd.cage.symmetries().len();
             subd.cage =
                 crate::subd::placed(&subd.cage, transform).map_err(|error| error.to_string())?;
+            if subd.cage.symmetries().len() < symmetries {
+                self.report.phase_warnings.push(format_args!(
+                    "instance of a SubD with a symmetry: symmetry omitted; the placement is not a similarity"
+                ));
+            }
 
             let id = subd.id.as_str().to_string();
             links.push(id);
@@ -1996,7 +2029,7 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<bool, cadmpeg_core::CodecError> {
         let crate::subd::DecodedSubd {
             mut surface,
-            neutral_metadata,
+            unmapped,
             enum_diagnostics,
             warnings,
         } = decoded;
@@ -2008,8 +2041,12 @@ impl<'a> DecodeContext<'a> {
                 .typed_losses
                 .push(RhinoLossCode::EnumerationValueDegraded.note(format_args!("{diagnostic}")));
         }
-        if neutral_metadata {
-            self.scan_warning(source_order, format_args!("SubD cache, texture, symmetry, or packing metadata is retained without a neutral-IR mapping"));
+        for content in unmapped {
+            // The text before the colon groups the warnings, so each kind of
+            // content keeps its own loss.
+            self.report.phase_warnings.push(format_args!(
+                "SubD with {content}: the neutral cage does not hold it"
+            ));
         }
         let Some(object) = self.scan.objects.get(source_order) else {
             return Ok(false);
@@ -2196,12 +2233,7 @@ impl<'a> DecodeContext<'a> {
             let root = root.id.clone();
             for mesh in &mut document.model.tessellations {
                 if let Some(body) = self.mesh_bodies.remove(mesh.id.as_str()) {
-                    mesh.of = Meshed::Definition {
-                        definition: root.clone(),
-                        name: body.name,
-                        color: body.color,
-                        visible: body.visible,
-                    };
+                    mesh.of = body.of(root.clone());
                 }
             }
             document.display_unresolved_meshes(&root);
@@ -2761,8 +2793,16 @@ impl<'a> DecodeContext<'a> {
                     &identity.record_id(),
                 )?;
                 let session = self.expand.ctx();
-                let parent_id = match self.validate_candidate_fallible(|candidate, annotations| {
-                    commit_curve_tree(
+                let form = self
+                    .instance_selection
+                    .as_ref()
+                    .map_or(CurveForm::Loose, |selected| selected.curves);
+                let link = match self.validate_candidate_fallible(|candidate, annotations| {
+                    let ends = match form {
+                        CurveForm::Loose => None,
+                        CurveForm::WireBody => Some(unplaced::ends(session, &curve)?),
+                    };
+                    let id = commit_curve_tree(
                         session,
                         candidate,
                         annotations,
@@ -2772,9 +2812,24 @@ impl<'a> DecodeContext<'a> {
                             association: &association,
                             path: "root",
                         },
-                    )
+                    )?;
+                    match ends {
+                        None => Ok(id.as_str().to_owned()),
+                        Some(ends) => unplaced::push_wire_body(
+                            candidate,
+                            annotations,
+                            unplaced::Wire {
+                                curve: id,
+                                ends,
+                                key: &key,
+                                association: &association,
+                                display,
+                            },
+                        )
+                        .map(|body| body.as_str().to_owned()),
+                    }
                 }) {
-                    Ok(id) => id,
+                    Ok(link) => link,
                     Err(CandidateError::Codec(error)) => return Err(error),
                     Err(error) => {
                         self.report
@@ -2783,7 +2838,7 @@ impl<'a> DecodeContext<'a> {
                         return Ok(false);
                     }
                 };
-                self.append_link(source_order, parent_id.as_str())?;
+                self.append_link(source_order, &link)?;
             }
             crate::curves::DecodedGeometry::Surface { surface } => match surface {
                 crate::surfaces::DecodedSurface::Typed {
@@ -5466,6 +5521,14 @@ fn place_procedural_surface(
                 cadmpeg_ir::math::Vector3::new(moved.x, moved.y, moved.z),
             )?);
         }
+        Definition::Extrusion(extrusion) => {
+            extrusion.set_direction(transform.apply_vector(extrusion.direction().get())?);
+            let position = match extrusion.native_position() {
+                Some(position) => Some(transform.apply_point(position.get())?),
+                None => None,
+            };
+            extrusion.set_native_position(position);
+        }
         _ => return None,
     }
     Some(ProceduralSurface::new(
@@ -5637,6 +5700,7 @@ pub(crate) fn decode(
 ) -> Result<Decoded, cadmpeg_core::CodecError> {
     let mut context = DecodeContext::new(token, scan, expand)?;
     context.decode_geometry()?;
+    context.decode_unplaced_definitions()?;
     context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
