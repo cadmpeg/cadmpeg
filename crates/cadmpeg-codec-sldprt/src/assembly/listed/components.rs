@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use super::text::{has, tag, text, Tag};
+use crate::carchive::word::CLASS_TAG_BIT;
 use crate::framed_string::MARKER;
 use crate::layout::listed_component_box as stored_box;
 use crate::layout::listed_component_box_absent as box_absent;
@@ -27,6 +28,9 @@ use crate::layout::mfc_new_class_header as header;
 use super::super::{EPS_PLACEMENT_SIMILARITY, METRES_TO_MILLIMETRES};
 
 const NAME_CLASS: &str = "moNodeName_c";
+/// What stands between the configuration name and the number of a flexible
+/// sub-assembly.
+const FLEXIBLE: &str = "-_flexible";
 /// The class of the units of the root, which follow its entries.
 const UNITS_CLASS: &str = "moUnitsTable_c";
 /// The `swVersion` from which a named object has a u32 more after its
@@ -165,11 +169,7 @@ fn entry(
     at: usize,
     version: u32,
 ) -> Result<Option<(Entry, usize)>, CodecError> {
-    // A name object stands behind the class number of its class.
-    let node = at
-        .checked_sub(size_of::<u16>())
-        .and_then(|node| View::u16_le_at(payload, node));
-    if node.is_none_or(|node| node & crate::carchive::word::CLASS_TAG_BIT == 0) {
+    if !opens_name(payload, at) {
         return Ok(None);
     }
     let Some(name_end) = crate::framed_string::text_range(payload, at).map(|range| range.end)
@@ -234,6 +234,30 @@ fn entry(
     Ok(Some((entry, end)))
 }
 
+/// Whether the string at `at` is the one of a name object: the class number or a
+/// declaration of the class stands before it.
+fn opens_name(payload: &[u8], at: usize) -> bool {
+    let number = at
+        .checked_sub(size_of::<u16>())
+        .and_then(|number| View::u16_le_at(payload, number))
+        .is_some_and(|number| number & CLASS_TAG_BIT != 0);
+    number
+        || at
+            .checked_sub(header::LEN + NAME_CLASS.len())
+            .and_then(|declaration| tag(payload, declaration))
+            == Some((Tag::Declaration(NAME_CLASS), at))
+}
+
+/// The configuration of the document that a component's configuration name
+/// gives. A flexible sub-assembly has a suffix with a number of its own.
+fn document_configuration(name: &str) -> &str {
+    name.rsplit_once(FLEXIBLE)
+        .filter(|(_, number)| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map_or(name, |(configuration, _)| configuration)
+}
+
 /// Where the placement starts behind a comment that ends at `end`, for each
 /// layout of the comment tail that the bytes have.
 fn placement_starts(payload: &[u8], end: usize) -> [Option<usize>; 2] {
@@ -283,7 +307,7 @@ fn placed(
                 Tag::Object(number) if number != 0 => Some(number),
                 _ => None,
             },
-            configuration,
+            configuration: document_configuration(&configuration).to_owned(),
             stamp: View::u32_le_at(payload, end + configuration_tail::STAMP),
         },
         end,

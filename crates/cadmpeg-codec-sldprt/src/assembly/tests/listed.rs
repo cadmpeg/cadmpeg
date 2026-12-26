@@ -49,6 +49,7 @@ struct Instance {
     document: Document,
     stamp: u32,
     message: Option<&'static str>,
+    configuration: &'static str,
     boxed: bool,
     marks: Marks,
     after: Vec<u8>,
@@ -64,6 +65,7 @@ fn at(name: &str, x: f64, state: [u32; 6]) -> Instance {
         document: Document::Listed(0),
         stamp: 0,
         message: None,
+        configuration: "Long",
         boxed: false,
         marks: Marks::Long(2),
         after: Vec::new(),
@@ -87,6 +89,8 @@ struct Assembly {
     stated: Option<u16>,
     /// Whether each document of the list declares its classes again.
     redeclared: bool,
+    /// Whether each entry declares the class of its name again.
+    renamed_class: bool,
     first: u16,
 }
 
@@ -97,6 +101,7 @@ fn assembly(paths: &[&str], instances: &[Instance]) -> Assembly {
         instances: instances.to_vec(),
         stated: None,
         redeclared: false,
+        renamed_class: false,
         first: FIRST,
     }
 }
@@ -219,7 +224,11 @@ impl Assembly {
     }
 
     fn entry(&self, out: &mut Vec<u8>, instance: &Instance, id: u32, documents: &[u32]) {
-        out.extend([0x8b, 0x80]);
+        if self.renamed_class {
+            put_class_declaration(out, 1, "moNodeName_c");
+        } else {
+            out.extend([0x8b, 0x80]);
+        }
         put_cstring(out, &instance.name);
         put_words(out, &[u32::from(instance.message.is_some()) * 4]);
         put_words(out, &[0x4000_0000, id]);
@@ -229,15 +238,15 @@ impl Assembly {
         if let Some(message) = instance.message {
             put_cstring(out, message);
         }
-        out.extend([0; 30]);
+        out.extend([0x5a; 30]);
         put_cstring(out, "");
         match instance.marks {
             Marks::Long(mark) => {
-                out.extend([0; 54]);
+                out.extend([0x5a; 54]);
                 out.extend([mark, 0, 1]);
             }
             Marks::Short => {
-                out.extend([0; 42]);
+                out.extend([0x5a; 42]);
                 out.extend([0xff, 0xff, 0xff, 0xff, 1]);
             }
             Marks::Unknown => out.extend([9; 57]),
@@ -266,8 +275,8 @@ impl Assembly {
             Document::Number(number) => out.extend(number.to_le_bytes()),
         }
         out.extend([3, 0, 0, 0, 0x68, 0, 0, 0]);
-        put_cstring(out, "Long");
-        out.extend([0; 10]);
+        put_cstring(out, instance.configuration);
+        out.extend([0x5a; 10]);
         out.extend(instance.stamp.to_le_bytes());
         out.extend(&instance.after);
     }
@@ -287,8 +296,13 @@ impl Assembly {
         out.extend([0x07, 0x81]);
         put_words(out, &state);
         put_words(out, &[0, 6, 1, 0]);
-        put_cstring(out, "Display State-1");
-        out.extend(vec![1; if self.wide() { 20 } else { 16 }]);
+        if self.version == 4100 {
+            put_cstring(out, "");
+            out.extend([0xff; 4]);
+        } else {
+            put_cstring(out, "Display State-1");
+            out.extend(vec![0x5a; if self.wide() { 20 } else { 16 }]);
+        }
         out.extend([0x0f, 0x81, 0, 0, 0x11, 0x81, 0, 0, 0x13, 0x81]);
         put_words(out, &[u32::try_from(chain.len()).expect("few")]);
         for name in chain {
@@ -690,7 +704,7 @@ fn a_component_with_a_message_is_read() {
 
 #[test]
 fn every_record_layout_gives_the_placement_and_the_configuration() {
-    for version in [7000, 6000, 5000] {
+    for version in [7000, 6000, 5000, 4400, 4100] {
         for marks in [Marks::Long(0), Marks::Long(2), Marks::Short] {
             for boxed in [false, true] {
                 let mut turned = at("Pin-2", 0.01, HIDDEN);
@@ -727,6 +741,51 @@ fn every_record_layout_gives_the_placement_and_the_configuration() {
                 assert_eq!(configurations, ["Long"]);
             }
         }
+    }
+}
+
+#[test]
+fn a_version_between_the_known_state_layouts_gives_no_state() {
+    let mut whole = assembly(&[PIN], &[at("Pin-1", 0.003, SHOWN)]);
+    whole.version = 4200;
+    let projection = whole.projection();
+    assert_eq!(states(&projection), [(None, None)]);
+    assert_eq!(
+        codes(&projection),
+        [COMMON[0], "assembly.component-state-unread", COMMON[1]]
+    );
+}
+
+#[test]
+fn an_entry_can_declare_the_class_of_its_name_again() {
+    let mut whole = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN), at("Pin-2", 0.0, SHOWN)]);
+    whole.renamed_class = true;
+    let projection = whole.projection();
+    assert_eq!(projection.occurrences().len(), 2);
+    assert_eq!(codes(&projection), COMMON);
+}
+
+#[test]
+fn a_flexible_sub_assembly_refers_to_the_configuration_of_its_document() {
+    let configurations = [
+        ("Long", "Long"),
+        ("Long-_flexible2", "Long"),
+        ("Long-_flexible", "Long-_flexible"),
+        ("Long-_flexible2b", "Long-_flexible2b"),
+    ];
+    for (stored, expected) in configurations {
+        let mut sub = at("Sub-1", 0.0, SHOWN);
+        sub.configuration = stored;
+        let projection = document(&[r"C:\work\Sub.SLDASM"], &[sub]);
+        let read = projection
+            .definitions()
+            .iter()
+            .find_map(|definition| match &definition.storage {
+                Storage::External(document) => document.object.as_ref(),
+                _ => None,
+            })
+            .expect("a configuration");
+        assert_eq!(read.as_str(), expected);
     }
 }
 

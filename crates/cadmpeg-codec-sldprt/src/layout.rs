@@ -6569,6 +6569,18 @@ pub(crate) mod managed_component_display_tail_short {
     pub(crate) const COMPONENT: usize = 16;
 }
 
+/// Byte offsets for the `managed_component_display_tail_bare` record.
+///
+/// Spec §11.9. Record length 6 B.
+///
+/// ```text
+/// Offsets are from the end of the display state name.
+/// ```
+pub(crate) mod managed_component_display_tail_bare {
+    /// Offset of `component` (`u16`, little-endian). Spec §11.9.
+    pub(crate) const COMPONENT: usize = 4;
+}
+
 /// Byte offsets for the `managed_component_assembly_tail` record.
 ///
 /// Spec §11.9. Record length 7 B.

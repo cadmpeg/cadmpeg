@@ -12,6 +12,7 @@ use crate::carchive::word::CLASS_TAG_BIT;
 use crate::framed_string::MARKER;
 use crate::layout::managed_component_assembly_tail as assembly_tail;
 use crate::layout::managed_component_display_tail as display_tail;
+use crate::layout::managed_component_display_tail_bare as bare_display_tail;
 use crate::layout::managed_component_display_tail_short as short_display_tail;
 use crate::layout::managed_component_feature_tail as feature_tail;
 use crate::layout::managed_component_state as stored_state;
@@ -24,8 +25,12 @@ const CHAIN_CLASS: &str = "moReferenceChain_c";
 const FEATURES_CLASS: &str = "moExtFeatureList_c";
 const FEATURE_CLASS: &str = "moExtFeature_c";
 const STRING_CLASS: &str = "moCStringHandle_c";
-/// The `swVersion` from which a state object ends with four bytes more.
+/// The `swVersion` from which each length of the bytes between the display
+/// state name and the component object holds. The last one is known for that
+/// version only.
 const WIDE_STATE_VERSION: u32 = 6000;
+const SHORT_STATE_VERSION: u32 = 4400;
+const BARE_STATE_VERSION: u32 = 4100;
 
 /// The visibility words of a shown and of a hidden component.
 const SHOWN: [u32; 2] = [2, 1];
@@ -135,10 +140,11 @@ fn component_name(
         return Ok(None);
     };
     let chain = end
-        + if version >= WIDE_STATE_VERSION {
-            display_tail::COMPONENT
-        } else {
-            short_display_tail::COMPONENT
+        + match version {
+            WIDE_STATE_VERSION.. => display_tail::COMPONENT,
+            SHORT_STATE_VERSION..WIDE_STATE_VERSION => short_display_tail::COMPONENT,
+            BARE_STATE_VERSION => bare_display_tail::COMPONENT,
+            _ => return Ok(None),
         };
     let Some(features) = opened(manager, chain, COMPONENT_CLASS)
         .and_then(|component| opened(manager, component + size_of::<u16>(), CHAIN_CLASS))

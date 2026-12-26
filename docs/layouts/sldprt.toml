@@ -23400,6 +23400,28 @@ source = "spec"
 anchor = "and a `moContextChainComponent_c` object follow"
 
 [[record]]
+name = "managed_component_display_tail_bare"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs"
+kind = "byte"
+section = "11.9"
+anchor = "the display tail"
+size = 6
+endianness = "little"
+note = "Offsets are from the end of the display state name."
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "component"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "and a `moContextChainComponent_c` object follow"
+
+[[record]]
 name = "managed_component_assembly_tail"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs"
 kind = "byte"

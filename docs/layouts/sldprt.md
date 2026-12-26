@@ -7294,6 +7294,23 @@ Unstated regions:
 
 - `0..16` (16 B): The spec gives no field here.
 
+## `managed_component_display_tail_bare`
+
+Spec §11.9 · layout: byte offsets · size: 6 B
+
+Offsets are from the end of the display state name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 2 | `component` | `u16` | little | spec | and a `moContextChainComponent_c` object follow |
+
+Unstated regions:
+
+- `0..4` (4 B): The spec gives no field here.
+
 ## `managed_component_assembly_tail`
 
 Spec §11.9 · layout: byte offsets · size: 7 B
