@@ -506,7 +506,6 @@ pub(crate) fn prepare_opened(
     policy: &ConversionPolicy,
 ) -> Result<PreparedConversion, ApplicationError> {
     let OpenedConversion {
-        #[cfg_attr(not(feature = "mesh"), expect(unused_mut))]
         mut document,
         spool,
         destination,
@@ -519,6 +518,16 @@ pub(crate) fn prepare_opened(
         target
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
+    }
+    let format = target.selection.format;
+    if format != Format::Cadir
+        && document
+            .ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() != format.name().as_str())
+    {
+        loader::components::place(inputs, source.path, &source.options, &mut document)?;
     }
     #[cfg(feature = "mesh")]
     if let Some(faceted) = faceted(&document, target.selection.format, source)
