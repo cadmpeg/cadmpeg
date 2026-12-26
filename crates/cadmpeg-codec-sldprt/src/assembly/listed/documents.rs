@@ -15,6 +15,10 @@ const LIST_CLASS: &str = "moExtObjectList_c";
 const DOCUMENT_CLASS: &str = "moExtObject_c";
 const STRING_CLASS: &str = "moCStringHandle_c";
 
+/// The `swVersion` from which a document object has more parts
+/// (`docs/formats/sldprt.md` §2.3).
+const LONGER_DOCUMENT_VERSION: u32 = 9000;
+
 /// The document paths by the number of the document object.
 pub(super) type Documents = BTreeMap<u32, String>;
 
@@ -23,7 +27,11 @@ pub(super) type Documents = BTreeMap<u32, String>;
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
+    version: u32,
 ) -> Result<Option<Documents>, CodecError> {
+    if version >= LONGER_DOCUMENT_VERSION {
+        return Ok(None);
+    }
     let Some((_, start)) = declared(payload, 0, LIST_CLASS) else {
         return Ok(None);
     };

@@ -178,7 +178,7 @@ impl AssemblyProjection {
         }
         if let Some(root) = root {
             let mirrors = if self.keeps_design {
-                type_mirrors(&mut decoded.ir, self.mirrors)
+                type_mirrors(&mut decoded.ir, self.mirrors, &mut self.losses)
             } else {
                 self.mirrors
             };
@@ -296,10 +296,12 @@ impl AssemblyProjection {
 
 /// Gives the operands of the component mirrors to the features of the design
 /// that are these mirrors, and returns the mirrors without one. A mirror and
-/// its feature have the same name, which no other mirror has.
+/// its feature have the same name, which no other mirror has. A feature whose
+/// mirror has no operands keeps its native definition.
 fn type_mirrors(
     ir: &mut CadIr,
     mirrors: Vec<mirror::ProjectedMirror>,
+    losses: &mut Vec<LossNote>,
 ) -> Vec<mirror::ProjectedMirror> {
     let kind = format!("sldprt:{}", mirror::KEYWORD_TYPE);
     let mut features = BTreeMap::<String, Option<&mut Feature>>::new();
@@ -328,10 +330,24 @@ fn type_mirrors(
             .filter(|_| names.get(&mirror.feature.name) == Some(&1))
             .and_then(|name| features.get_mut(name)?.as_mut());
         match feature {
-            Some(feature) => {
+            Some(feature) if mirror.untyped.is_none() => {
+                let values = feature
+                    .definition
+                    .operation
+                    .native_options_mut()
+                    .map(|options| options.keys().map(ToString::to_string).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                if !values.is_empty() {
+                    losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                        "feature {}: the component mirror does not state its native value(s) {}.",
+                        feature.id,
+                        named(&values)
+                    )));
+                }
                 feature.definition = mirror.feature.definition;
                 feature.unstated = mirror.feature.unstated;
             }
+            Some(_) => {}
             None => left.push(mirror),
         }
     }
@@ -719,12 +735,23 @@ fn read_listed(
         return Ok(None);
     };
     let others = crate::container::other_configuration_names(scan, index);
-    if !others.is_empty() {
+    if !others.beside.is_empty() {
         native.push_loss(
             SldprtLossCode::AssemblyConfigurationsNotTransferred.note(format!(
                 "The components of {} other configuration(s) are not transferred: {}.",
-                others.len(),
-                named(&others)
+                others.beside.len(),
+                named(&others.beside)
+            )),
+        );
+    }
+    if !others.unresolved.is_empty() {
+        native.push_loss(
+            SldprtLossCode::AssemblyConfigurationsNotTransferred.note(format!(
+                "The document names {} configuration(s) without a readable index, and the \
+                 components of only one configuration are transferred: {}. It is not known which \
+                 one it is.",
+                others.unresolved.len(),
+                named(&others.unresolved)
             )),
         );
     }

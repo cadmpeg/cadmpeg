@@ -207,8 +207,10 @@ impl Assembly {
         }
         let mut declared = Vec::new();
         for (index, instance) in self.instances.iter().enumerate() {
-            if declared.contains(&instance.class) {
-                out.extend([0x8d, 0x80]);
+            // The stream numbers its classes in the order of their declarations.
+            let known = declared.iter().position(|class| *class == instance.class);
+            if let Some(place) = known {
+                out.extend([0x8d + 4 * u8::try_from(place).expect("few"), 0x80]);
             } else {
                 put_class_declaration(&mut out, 1, instance.class);
                 declared.push(instance.class);
@@ -284,8 +286,14 @@ impl Assembly {
     fn manager(&self) -> Vec<u8> {
         let mut out = Vec::new();
         put_class_declaration(&mut out, 1, "moConfigurationMgr_c");
-        for instance in &self.instances {
-            self.state(&mut out, instance.state, &[&instance.name]);
+        for (index, instance) in self.instances.iter().enumerate() {
+            let id = 21 + u32::try_from(index).expect("few");
+            let holder = if index == 0 {
+                Holder::First
+            } else {
+                Holder::Same
+            };
+            self.state_of(&mut out, instance.state, &[&instance.name], id, holder);
         }
         out
     }
@@ -298,10 +306,17 @@ impl Assembly {
             .iter()
             .position(|instance| chain == [instance.name.as_str()]);
         let id = entry.map_or(0x99, |index| 21 + u32::try_from(index).expect("few"));
-        self.state_of(out, state, chain, id);
+        self.state_of(out, state, chain, id, OWN);
     }
 
-    fn state_of(&self, out: &mut Vec<u8>, state: [u32; 6], chain: &[&str], id: u32) {
+    fn state_of(
+        &self,
+        out: &mut Vec<u8>,
+        state: [u32; 6],
+        chain: &[&str],
+        id: u32,
+        holder: Holder,
+    ) {
         out.extend([0x07, 0x81]);
         put_words(out, &state);
         put_words(out, &[0, 6, 1, 0]);
@@ -315,10 +330,23 @@ impl Assembly {
         out.extend([0x0f, 0x81, 0, 0, 0x11, 0x81, 0, 0, 0x13, 0x81]);
         put_words(out, &[u32::try_from(chain.len()).expect("few")]);
         for name in chain {
-            out.extend([0x15, 0x81, 0x17, 0x81]);
-            put_cstring(out, r"C:\work\Frame.SLDASM");
-            out.extend([0x17, 0x81]);
-            put_cstring(out, "Frame-1");
+            out.extend([0x15, 0x81]);
+            match holder {
+                Holder::First => {
+                    put_class_declaration(out, 1, "moCStringHandle_c");
+                    put_cstring(out, OWN_PATH);
+                    out.extend([0x17, 0x81]);
+                    put_cstring(out, "Frame");
+                }
+                Holder::Same => out.extend([0x18, 0x01, 0x19, 0x01]),
+                Holder::Written(path, title) => {
+                    for string in [path, title] {
+                        out.extend([0x17, 0x81]);
+                        put_cstring(out, string);
+                    }
+                }
+                Holder::Elsewhere => out.extend([0x40, 0x01, 0x41, 0x01]),
+            }
             out.extend([3, 0, 0, 1, 2, 3, 4]);
             if id.is_multiple_of(2) {
                 put_cstring(out, "Default");
@@ -350,6 +378,22 @@ impl Assembly {
         project(&self.sections())
     }
 }
+
+/// How a state object names the assembly that lists its component.
+#[derive(Clone, Copy)]
+enum Holder {
+    /// The path declares the string class, which has the number `0x117`.
+    First,
+    /// The path and the title that [`Self::First`] wrote.
+    Same,
+    /// A path and a title of its own.
+    Written(&'static str, &'static str),
+    /// Two strings that another object wrote.
+    Elsewhere,
+}
+
+const OWN_PATH: &str = r"C:\work\Frame.SLDASM";
+const OWN: Holder = Holder::Written(OWN_PATH, "Frame");
 
 /// A component name that a state object does not write itself.
 const ELSEWHERE: &str = "";
@@ -524,7 +568,10 @@ fn an_entry_that_is_stated_but_not_read_is_reported() {
     let projection = project(&stream);
     assert_eq!(projection.occurrences().len(), 1);
     let omitted = message(&projection, SldprtLossCode::AssemblyPlacementUnresolved);
-    assert!(omitted.contains("lists 2 more"), "{omitted}");
+    assert!(
+        omitted.contains("states 3 listed component(s) and folder(s), and 1 are found"),
+        "{omitted}"
+    );
 
     let mut none = more;
     none.instances.clear();
@@ -536,17 +583,119 @@ fn an_entry_that_is_stated_but_not_read_is_reported() {
 fn a_component_with_unknown_bytes_before_its_placement_is_named() {
     let mut unknown = at("Pin-2", 0.0, SHOWN);
     unknown.marks = Marks::Unknown;
-    let mut folder = at("MateReferences", 0.0, SHOWN);
-    folder.marks = Marks::Unknown;
-    let whole = assembly(&[PIN], &[folder, at("Pin-1", 0.0, SHOWN), unknown]);
+    let folder = folder("MateReferences", "moMateReferenceGroupFolder_c");
+    let whole = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN), unknown, folder]);
     let mut sections = whole.sections();
     // The configuration manager does not name the component.
-    sections[2].1 = assembly(&[PIN], &whole.instances[..2]).manager();
+    sections[2].1 = assembly(&[PIN], &whole.instances[..1]).manager();
     let projection = project(&sections);
     assert_eq!(projection.occurrences().len(), 1);
     let omitted = message(&projection, SldprtLossCode::AssemblyPlacementUnresolved);
     assert!(omitted.starts_with("1 listed component(s)"), "{omitted}");
     assert!(omitted.contains("Pin-2"));
+}
+
+/// An entry without a placement.
+fn folder(name: &str, class: &'static str) -> Instance {
+    Instance {
+        class,
+        marks: Marks::Unknown,
+        ..at(name, 0.0, SHOWN)
+    }
+}
+
+/// A named object with the parts of an entry up to the comment.
+fn named_object(name: &str) -> Vec<u8> {
+    let mut out = vec![0x8b, 0x80];
+    put_cstring(&mut out, name);
+    put_words(&mut out, &[0, 0x4000_0000, 500]);
+    out.extend([0; 24]);
+    put_words(&mut out, &[0x65]);
+    out.push(0);
+    out.extend([0x5a; 30]);
+    put_cstring(&mut out, "");
+    out.extend([9; 57]);
+    out
+}
+
+#[test]
+fn a_named_object_inside_an_entry_does_not_hide_a_component() {
+    let pins = [at("Pin-1", 0.0, SHOWN), at("Pin-2", 0.0, SHOWN)];
+    // The object without a class tag before it is no entry.
+    let mut group = folder("MateReferences", "moMateReferenceGroupFolder_c");
+    group.after = named_object("Reference Face");
+    let projection = document(&[PIN], &[&[group.clone()][..], &pins].concat());
+    assert_eq!(projection.occurrences().len(), 2);
+    assert_eq!(codes(&projection), COMMON);
+
+    // One that has a class tag cannot be told from an entry.
+    group.after = [&[0xf0, 0x80][..], &named_object("Reference Face")].concat();
+    let projection = document(&[PIN], &[&[group][..], &pins].concat());
+    assert_eq!(projection.occurrences().len(), 2);
+    let omitted = message(&projection, SldprtLossCode::AssemblyPlacementUnresolved);
+    assert!(omitted.contains("states 3"), "{omitted}");
+    assert!(omitted.contains("and 4 are found"), "{omitted}");
+}
+
+#[test]
+fn the_class_of_an_entry_tells_whether_it_is_a_component() {
+    let omitted = |instances: &[Instance]| {
+        let projection = document(&[PIN], instances);
+        assert!(!projection.occurrences().is_empty());
+        message(&projection, SldprtLossCode::AssemblyPlacementUnresolved)
+    };
+    let pin = || at("Pin-1", 0.0, SHOWN);
+    // A component does not need a number in its name, and a folder can have one.
+    let component = omitted(&[pin(), folder("Bracket", "moReference_c")]);
+    assert!(component.contains("no readable placement"), "{component}");
+    assert!(component.contains("`Bracket`"), "{component}");
+    for class in [
+        "moFtrFolder_c",
+        "moMateReferenceGroupFolder_c",
+        "moPosGroupFolder_c",
+    ] {
+        assert_eq!(omitted(&[folder("Purchased-2024", class), pin()]), "");
+    }
+    // The class number of the last folder is below the one of the components.
+    let numbered = [
+        folder("Purchased-2024", "moFtrFolder_c"),
+        pin(),
+        at("Pin-2", 0.0, SHOWN),
+        folder("Purchased-2025", "moFtrFolder_c"),
+    ];
+    assert_eq!(omitted(&numbered), "");
+    // The number can be the one of either class.
+    let either = omitted(&[
+        pin(),
+        folder("Purchased-2024", "moFtrFolder_c"),
+        folder("Purchased-2025", "moFtrFolder_c"),
+    ]);
+    assert!(either.contains("class that is not read"), "{either}");
+    assert!(either.contains("`Purchased-2025`"), "{either}");
+    let unknown = omitted(&[pin(), folder("Part", "moOther_c")]);
+    assert!(unknown.contains("class that is not read"), "{unknown}");
+    assert!(unknown.contains("`Part`"), "{unknown}");
+}
+
+#[test]
+fn a_document_of_which_no_component_is_placed_has_no_structure() {
+    let unplaced = folder("Pin-1", "moReference_c");
+    for entry in [unplaced, folder("Part", "moOther_c")] {
+        assert_structure_lost(&document(&[PIN], &[entry]));
+    }
+    let folders = document(&[PIN], &[folder("Purchased", "moFtrFolder_c")]);
+    assert!(folders.occurrences().is_empty());
+    assert_eq!(codes(&folders), [""; 0]);
+
+    // Without the units of the root it is not known where the entries end.
+    let mut sections = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]).sections();
+    let units = sections[1]
+        .1
+        .windows(14)
+        .position(|window| window == b"moUnitsTable_c")
+        .expect("the units");
+    sections[1].1[units] = b'x';
+    assert_structure_lost(&project(&sections));
 }
 
 #[test]
@@ -586,6 +735,18 @@ fn a_document_reference_that_names_no_listed_document_is_reported() {
             unread.contains("Pin-2") && !unread.contains("Pin-1"),
             "{unread}"
         );
+    }
+}
+
+#[test]
+fn a_document_list_above_the_known_versions_is_not_read() {
+    for (version, read) in [(8000, true), (9000, false)] {
+        let mut whole = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]);
+        whole.version = version;
+        let projection = whole.projection();
+        assert_eq!(paths(&projection)[0].1.is_some(), read, "{version}");
+        let unread = message(&projection, SldprtLossCode::AssemblyComponentDocumentUnread);
+        assert_eq!(unread.contains("`Pin-1`"), !read, "{unread}");
     }
 }
 
@@ -667,6 +828,44 @@ fn a_virtual_component_is_no_external_document() {
     assert_eq!(paths(&held)[1], ("Plate^Old-1".to_owned(), None));
     assert_eq!(codes(&held), COMMON);
     assert_eq!(held.virtual_site_keys().len(), 1);
+}
+
+#[test]
+fn a_section_that_two_virtual_components_can_have_goes_to_none() {
+    let old = r"C:\Temp\VC~~\Old\Plate^Old.sldprt";
+    let other = r"C:\Temp\VC~~\Frame\Plate^Frame.sldprt";
+    let mut whole = assembly(
+        &[old, other],
+        &[of(0, "Plate^Old-1"), of(1, "Plate^Frame-1")],
+    );
+    let held = |whole: &Assembly| {
+        let mut sections = whole.sections();
+        sections.push(("VirtualComp/Plate-sldprt".to_owned(), vec![0; 8]));
+        project(&sections)
+    };
+    let two = held(&whole);
+    assert!(two.virtual_site_keys().is_empty());
+    let omitted = message(
+        &two,
+        SldprtLossCode::AssemblyVirtualComponentsNotTransferred,
+    );
+    assert!(
+        omitted.contains("`Plate^Old-1`, `Plate^Frame-1`"),
+        "{omitted}"
+    );
+
+    // One document that is listed twice is no second one.
+    whole.paths[1] = old.to_uppercase();
+    assert_eq!(held(&whole).virtual_site_keys().len(), 1);
+    assert_eq!(codes(&held(&whole)), COMMON[1..]);
+
+    // The section is the one of a part.
+    whole.paths = vec![r"C:\Temp\VC~~\Frame\Plate^Frame.sldasm".to_owned()];
+    whole.instances.truncate(1);
+    let sub = held(&whole);
+    assert!(sub.virtual_site_keys().is_empty());
+    assert_eq!(paths(&sub), [("Plate^Old-1".to_owned(), None)]);
+    assert!(codes(&sub).contains(&"assembly.virtual-components-not-transferred".to_owned()));
 }
 
 #[test]
@@ -835,10 +1034,56 @@ fn the_state_of_a_component_of_a_sub_assembly_is_not_the_one_of_the_sub_assembly
 fn the_state_of_a_component_of_another_assembly_with_the_same_name_is_not_taken() {
     let whole = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]);
     let mut sections = whole.sections();
-    whole.state_of(&mut sections[2].1, SUPPRESSED, &["Pin-1"], 77);
+    whole.state_of(&mut sections[2].1, SUPPRESSED, &["Pin-1"], 77, OWN);
     let projection = project(&sections);
     assert_eq!(states(&projection), [(Some(true), Some(false))]);
     assert_eq!(codes(&projection), COMMON);
+
+    // The identifier is the same too, and the path or the title is not.
+    let others = [
+        Holder::Written(r"C:\work\Other.SLDASM", "Other"),
+        Holder::Written(r"C:\work\Other.SLDASM", "Frame"),
+        Holder::Written("", "Other"),
+    ];
+    for other in others {
+        let mut sections = whole.sections();
+        whole.state_of(&mut sections[2].1, SUPPRESSED, &["Pin-1"], 21, other);
+        let projection = project(&sections);
+        assert_eq!(states(&projection), [(Some(true), Some(false))]);
+        assert_eq!(codes(&projection), COMMON);
+
+        sections[2].1.clear();
+        whole.state_of(&mut sections[2].1, SUPPRESSED, &["Pin-1"], 21, other);
+        let projection = project(&sections);
+        assert_eq!(states(&projection), [(None, None)]);
+        let unread = message(&projection, SldprtLossCode::AssemblyComponentStateUnread);
+        assert!(unread.contains("`Pin-1`"), "{unread}");
+    }
+}
+
+#[test]
+fn a_state_that_does_not_name_a_readable_assembly_is_reported() {
+    let whole = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]);
+    let mut sections = whole.sections();
+    let with = |holder: Holder, sections: &mut Vec<(String, Vec<u8>)>| {
+        sections[2].1.clear();
+        whole.state_of(&mut sections[2].1, HIDDEN, &["Pin-1"], 21, holder);
+        let projection = project(sections);
+        assert_eq!(states(&projection), [(Some(false), Some(false))]);
+        message(&projection, SldprtLossCode::AssemblyComponentStateUnread)
+    };
+    for holder in [Holder::Elsewhere, Holder::Same, Holder::Written("", "")] {
+        let assumed = with(holder, &mut sections);
+        assert!(assumed.contains("by identifier and name only"), "{assumed}");
+        assert!(assumed.contains("`Pin-1`"), "{assumed}");
+    }
+    for holder in [
+        Holder::First,
+        Holder::Written("", "Frame"),
+        Holder::Written(r"D:\old\FRAME.sldasm", ""),
+    ] {
+        assert_eq!(with(holder, &mut sections), "");
+    }
 }
 
 #[test]
@@ -961,6 +1206,33 @@ fn a_stream_of_another_than_the_active_configuration_is_not_read() {
 }
 
 #[test]
+fn configurations_without_an_index_are_not_called_other_ones() {
+    let mut sections = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]).sections();
+    sections.push(("swXmlContents/KeyWords".to_owned(), Vec::new()));
+    let mut with = |keywords: &str| {
+        sections[3].1 = format!("<Keywords>{keywords}</Keywords>").into_bytes();
+        let projection = project(&sections);
+        assert_eq!(projection.occurrences().len(), 1);
+        message(
+            &projection,
+            SldprtLossCode::AssemblyConfigurationsNotTransferred,
+        )
+    };
+    let none = with(r#"<Configuration Name="Open"/><Configuration Name="Shut"/>"#);
+    assert!(
+        none.contains("2 configuration(s) without a readable index"),
+        "{none}"
+    );
+    assert!(!none.contains("other configuration(s)"), "{none}");
+    let known = with(r#"<Configuration Name="Open" SourceIndex="0"/><Configuration Name="Shut"/>"#);
+    assert!(
+        known.contains("1 other configuration(s) are not transferred: `Shut`."),
+        "{known}"
+    );
+    assert!(!known.contains("without a readable index"), "{known}");
+}
+
+#[test]
 fn a_longer_class_name_is_not_the_one_of_an_assembly() {
     let mut sections = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]).sections();
     let read = |sections: &[(String, Vec<u8>)]| {
@@ -1039,6 +1311,28 @@ fn a_mirrored_component_without_an_instance_tree_states_its_operands() {
         .map(|feature| &feature.definition.operation)
         .collect::<Vec<_>>();
     assert_eq!(features, [&mirror.feature.definition.operation]);
+    let losses = |sections: &[(String, Vec<u8>)]| {
+        let mut source = outer_header();
+        for (section, payload) in sections {
+            source.extend(make_block(0x42, section, payload));
+        }
+        let result = crate::test_support::decode_bytes(source);
+        let code = SldprtLossCode::DesignNativeValueOmitted.kind();
+        let losses = &result.report().losses;
+        losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.message.clone())
+            .collect::<String>()
+    };
+    assert_eq!(losses(&sections), "");
+
+    // A value that the mirror has no place for is reported.
+    let keywords = sections.last_mut().expect("the keywords");
+    keywords.1 = br#"<Keywords id="1" Name="Frame"><Feature id="25" Name="MirrorComponent1" Type="MirrorComponent" Seed="Pin"><Dimension Name="D1">5mm</Dimension></Feature></Keywords>"#.to_vec();
+    let omitted = losses(&sections);
+    assert!(omitted.contains("D1"), "{omitted}");
+    assert!(omitted.contains("Seed"), "{omitted}");
 }
 
 /// The names of the design features and the number of occurrences of the
@@ -1081,6 +1375,41 @@ fn the_design_of_an_assembly_without_other_assembly_sections_is_kept() {
     let (part, none) = decoded(&sections);
     assert_eq!(none, 0);
     assert!(part.iter().all(|feature| features.contains(feature)));
+}
+
+#[test]
+fn a_mirror_that_is_not_typed_keeps_its_native_definition() {
+    let mut sections = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]).sections();
+    // An identity holds the place of its section, so this one comes first.
+    sections.insert(
+        0,
+        (
+        "swXmlContents/KeyWords".to_owned(),
+        br#"<Keywords><Feature id="35" Name="MirrorComponent1" Type="MirrorComponent" Seed="Pin" Suppressed="1"><Dimension Name="D1">5mm</Dimension></Feature></Keywords>"#
+            .to_vec(),
+    ),
+    );
+    let mirror = |sections: &[(String, Vec<u8>)]| {
+        let mut source = outer_header();
+        for (section, payload) in sections {
+            source.extend(make_block(0x42, section, payload));
+        }
+        let result = crate::test_support::decode_bytes(source);
+        let features = &result.ir().design.features;
+        let [feature] = features.as_slice() else {
+            panic!("one feature: {features:?}");
+        };
+        assert_eq!(feature.name.as_deref(), Some("MirrorComponent1"));
+        (feature.suppressed.clone(), feature.definition.clone())
+    };
+    let read = mirror(&sections);
+    let FeatureOperation::Native { native_options, .. } = &read.1.operation else {
+        panic!("a native mirror: {:?}", read.1);
+    };
+    assert_eq!(native_options.len(), 2, "{native_options:?}");
+    // The document as a part has the same feature.
+    sections[2].1[6] = b'x';
+    assert_eq!(read, mirror(&sections));
 }
 
 const SCAN: &str = "read SolidWorks component string";
@@ -1146,9 +1475,10 @@ fn strings_that_do_not_decode_are_charged_until_the_session_refuses() {
         .windows(14)
         .position(|window| window == b"moUnitsTable_c")
         .expect("the end of the entries");
-    entries[1].1.truncate(end);
+    // The declaration has six bytes before the class name.
+    let units = entries[1].1.split_off(end - 6);
     for _ in 0..200 {
-        entries[1].1.extend([0x8b, 0x80]);
+        entries[1].1.extend([0x8d, 0x80, 0x8b, 0x80]);
         put_cstring(&mut entries[1].1, "Pin-2");
         put_words(&mut entries[1].1, &[4, 0x4000_0000, 30]);
         entries[1].1.extend([0; 24]);
@@ -1156,11 +1486,12 @@ fn strings_that_do_not_decode_are_charged_until_the_session_refuses() {
         entries[1].1.push(1);
         entries[1].1.extend(undecodable());
     }
+    entries[1].1.extend(units);
     let (projection, charged) = retained(SCAN, || project(&entries));
     assert_eq!(projection.occurrences().len(), 1);
     assert!(
         message(&projection, SldprtLossCode::AssemblyPlacementUnresolved)
-            .contains("lists 299 more")
+            .contains("states 300 listed component(s) and folder(s), and 1 are found")
     );
     assert!(charged > 200 * 2000, "{charged}");
     assert!(refused(&entries));

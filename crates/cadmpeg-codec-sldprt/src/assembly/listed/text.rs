@@ -7,7 +7,10 @@ use cadmpeg_core::CodecError;
 use crate::carchive::declaration::declaration_at;
 use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::framed_string::{text_at, text_range};
+use crate::layout::mfc_new_class_header as header;
 
+/// The longest class name that is looked for before an object.
+const LONGEST_CLASS_NAME: usize = 64;
 /// The longest name or path that is read, in UTF-16 code units.
 const LONGEST_TEXT: usize = 1024;
 
@@ -56,6 +59,18 @@ impl Tag<'_> {
             Self::Object(_) => false,
         }
     }
+}
+
+/// The class tag that ends at `end` and its start.
+pub(super) fn tag_before(payload: &[u8], end: usize) -> Option<(Tag<'_>, usize)> {
+    let ends = |start: usize| {
+        let (tag, after) = tag(payload, start)?;
+        (after == end && !matches!(tag, Tag::Object(_))).then_some((tag, start))
+    };
+    let long = size_of::<u16>() + size_of::<u32>();
+    (header::LEN + 1..=header::LEN + LONGEST_CLASS_NAME)
+        .chain([long, size_of::<u16>()])
+        .find_map(|len| ends(end.checked_sub(len)?))
 }
 
 /// The tag at `at` and its end.

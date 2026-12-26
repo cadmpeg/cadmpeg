@@ -8,6 +8,7 @@
 //! configuration name. The configuration manager `Contents/CMgr` names each
 //! component again and holds its state.
 
+mod classes;
 mod components;
 mod documents;
 mod states;
@@ -22,6 +23,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use crate::carchive::declaration::declaration_at;
 use crate::loss::{named, SldprtLossCode};
+use classes::Kind;
 use components::{Entry, Placed};
 
 use super::mirror::RootInstance;
@@ -35,10 +37,19 @@ const ROOT_MODEL: &str = "root";
 /// The folder that holds the documents of virtual components while the
 /// assembly is open. Each assembly has a folder of its own in it.
 const VIRTUAL_FOLDER: &str = "VC~~";
+const PART_EXTENSION: &str = ".sldprt";
 /// How often a definition of an external document holds the document path: in
 /// the document, in the source name, and in the identity, which writes a byte
 /// as up to three.
 const PATH_COPIES: usize = 5;
+
+/// Whether `path` ends with `extension`, in any case.
+fn has_extension(path: &str, extension: &str) -> bool {
+    path.len()
+        .checked_sub(extension.len())
+        .and_then(|at| path.get(at..))
+        .is_some_and(|end| end.eq_ignore_ascii_case(extension))
+}
 
 /// Whether a configuration stream is the stream of an assembly document.
 pub(super) fn is_assembly_stream(payload: &[u8]) -> bool {
@@ -75,27 +86,25 @@ pub(super) fn read(
     let owner = definition.id().clone();
     let mut native = NativeAssembly::default();
     native.push_definition(definition.into_root());
-    if root.stated == 0 {
-        return Ok(Some(native));
-    }
-    let entries = components::entries(ctx, payload, &root, sections.version)?;
-    if entries.is_empty() {
+    let Some(entries) = components::entries(ctx, payload, &root, sections.version)? else {
         return Ok(None);
-    }
-    let missing = root.stated - entries.len();
-    let documents = documents::read(ctx, payload)?;
+    };
+    let counts = Counts {
+        stated: root.stated,
+        read: entries.len(),
+    };
+    let documents = documents::read(ctx, payload, sections.version)?.unwrap_or_default();
     let states = match sections.manager {
-        Some(manager) => states::read(ctx, manager, sections.version)?,
+        Some(manager) => states::read(ctx, manager, &root.name, sections.version)?,
         None => states::States::new(),
     };
     let mut project = Project {
         ctx,
         native,
         owner,
-        assembly: root.name,
-        documents: documents.unwrap_or_default(),
+        virtual_documents: virtual_documents(&documents, &root.name, sections.virtual_components),
+        documents,
         states,
-        virtual_sections: sections.virtual_components,
         external: BTreeMap::new(),
         local: BTreeMap::new(),
         claimed: BTreeSet::new(),
@@ -104,7 +113,13 @@ pub(super) fn read(
     for (ordinal, entry) in entries.into_iter().enumerate() {
         project.entry(ordinal, entry)?;
     }
-    Ok(Some(project.finish(missing)))
+    Ok(project.finish(counts))
+}
+
+/// How many entries the root states and how many are read.
+struct Counts {
+    stated: usize,
+    read: usize,
 }
 
 #[derive(Default)]
@@ -112,19 +127,21 @@ struct Tally {
     external: usize,
     placed: usize,
     unplaced: Vec<String>,
+    unclassed: Vec<String>,
     undocumented: Vec<String>,
     virtual_components: Vec<String>,
     stateless: Vec<String>,
+    assumed: Vec<String>,
 }
 
 struct Project<'a> {
     ctx: &'a DecodeContext<'a>,
     native: NativeAssembly,
     owner: ProductDefinitionId,
-    assembly: String,
     documents: documents::Documents,
+    /// The documents of virtual components, by document number.
+    virtual_documents: BTreeMap<u32, VirtualDocument>,
     states: states::States,
-    virtual_sections: &'a BTreeMap<String, Option<String>>,
     /// The external documents by their case-folded path, with the
     /// configurations that are charged.
     external: BTreeMap<String, (Arc<str>, BTreeSet<String>)>,
@@ -136,9 +153,14 @@ struct Project<'a> {
 
 impl Project<'_> {
     fn entry(&mut self, ordinal: usize, entry: Entry) -> Result<(), CodecError> {
-        // The other entries are folders, which have no placement.
-        if !entry.component && !is_instance_name(&entry.name) {
-            return Ok(());
+        match entry.kind {
+            Kind::Component => {}
+            // A folder has no placement.
+            Kind::Folder => return Ok(()),
+            Kind::Unknown => {
+                self.tally.unclassed.push(entry.name);
+                return Ok(());
+            }
         }
         self.ctx
             .charge_entities(1, "project SolidWorks listed component")?;
@@ -154,6 +176,9 @@ impl Project<'_> {
         let suppressed = state.and_then(|state| state.suppressed);
         if visible.is_none() || suppressed.is_none() {
             self.tally.stateless.push(entry.name.clone());
+        }
+        if state.is_some_and(|state| !state.of_assembly) {
+            self.tally.assumed.push(entry.name.clone());
         }
         let ordinal = u32::try_from(ordinal)
             .map_err(|_| CodecError::malformed("SolidWorks component ordinal exceeds u32"))?;
@@ -190,10 +215,9 @@ impl Project<'_> {
             return Ok((NativePrototype::Unresolved, format!("component {id}")));
         };
         let model = |document: &str| format!("{document}\n{}", placed.configuration);
-        let own = virtual_component(path, &self.assembly, self.virtual_sections);
-        if let Some(own) = own {
+        if let Some(own) = self.virtual_documents.get(&number) {
             let model = model(&format!("document {number}"));
-            let definition = match (self.local.get(&number), own) {
+            let definition = match (self.local.get(&number), own.clone()) {
                 (Some(known), _) => Some(known.clone()),
                 (None, VirtualDocument::Held(site)) => {
                     let definition = NativeDefinition::tree_model(
@@ -245,10 +269,17 @@ impl Project<'_> {
         ))
     }
 
-    fn finish(self, missing: usize) -> NativeAssembly {
+    /// `None` when no component is placed although there can be one. The loss
+    /// of the whole structure then says more than one for each component.
+    fn finish(self, counts: Counts) -> Option<NativeAssembly> {
         let Self {
             mut native, tally, ..
         } = self;
+        let complete =
+            tally.unplaced.is_empty() && tally.unclassed.is_empty() && counts.read == counts.stated;
+        if tally.placed == 0 && !complete {
+            return None;
+        }
         if tally.external > 0 {
             native.push_loss(SldprtLossCode::AssemblyComponentsExternal.note(format!(
                 "{} component occurrence(s) reference {} external document(s). The \
@@ -285,10 +316,19 @@ impl Project<'_> {
                 named(&tally.unplaced)
             )));
         }
-        if missing > 0 {
+        if !tally.unclassed.is_empty() {
             native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
-                "The assembly lists {missing} more component(s) or folder(s) than are read. They \
-                 are omitted."
+                "{} listed object(s) have a class that is not read and are omitted. They can be \
+                 components: {}.",
+                tally.unclassed.len(),
+                named(&tally.unclassed)
+            )));
+        }
+        if counts.read != counts.stated {
+            native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
+                "The assembly states {} listed component(s) and folder(s), and {} are found. \
+                 Components can be missing, or can belong to another object.",
+                counts.stated, counts.read
             )));
         }
         if !tally.stateless.is_empty() {
@@ -299,13 +339,21 @@ impl Project<'_> {
                 named(&tally.stateless)
             )));
         }
+        if !tally.assumed.is_empty() {
+            native.push_loss(SldprtLossCode::AssemblyComponentStateUnread.note(format!(
+                "The state of {} component(s) is taken by identifier and name only, because the \
+                 configuration manager does not name their assembly in a form that is read: {}.",
+                tally.assumed.len(),
+                named(&tally.assumed)
+            )));
+        }
         if tally.placed > 0 {
             native.push_loss(SldprtLossCode::AssemblyComponentBomUnread.note(format!(
                 "It is not read whether {} component(s) are excluded from the bill of materials.",
                 tally.placed
             )));
         }
-        native
+        Some(native)
     }
 }
 
@@ -314,19 +362,43 @@ fn folded(path: &str) -> String {
     path.to_lowercase()
 }
 
-/// Whether `name` is `<document stem>-<instance number>`.
-fn is_instance_name(name: &str) -> bool {
-    name.rsplit_once('-').is_some_and(|(stem, number)| {
-        !stem.is_empty() && !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
-}
-
 /// Where the assembly document holds the document of a virtual component.
+#[derive(Clone)]
 enum VirtualDocument {
     /// In the section with this name.
     Held(String),
-    /// In no section, or in more than one.
+    /// In no section, in more than one, or in one that another document can
+    /// have too.
     Missing,
+}
+
+/// The listed documents that are ones of virtual components. A section has the
+/// name of the component without the one of the assembly, so documents of two
+/// assemblies can have one name. Then no document gets the section.
+fn virtual_documents(
+    documents: &documents::Documents,
+    assembly: &str,
+    sections: &BTreeMap<String, Option<String>>,
+) -> BTreeMap<u32, VirtualDocument> {
+    let mut claims = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut found = BTreeMap::new();
+    for (number, path) in documents {
+        let Some(document) = virtual_component(path, assembly, sections) else {
+            continue;
+        };
+        if let VirtualDocument::Held(site) = &document {
+            claims.entry(site.clone()).or_default().insert(folded(path));
+        }
+        found.insert(*number, document);
+    }
+    for document in found.values_mut() {
+        if let VirtualDocument::Held(site) = document {
+            if claims.get(site).is_some_and(|paths| paths.len() > 1) {
+                *document = VirtualDocument::Missing;
+            }
+        }
+    }
+    found
 }
 
 /// The virtual component with the document `path`. `None` for a document that
@@ -334,13 +406,15 @@ enum VirtualDocument {
 ///
 /// The document of a virtual component is `<name>^<assembly>`. It stands in
 /// the folder of the assembly of that name below the folder of all virtual
-/// components, or the assembly document holds a section of that name.
+/// components, or the assembly document holds a section of that name. Only the
+/// section of a part is known.
 fn virtual_component(
     path: &str,
     assembly: &str,
     sections: &BTreeMap<String, Option<String>>,
 ) -> Option<VirtualDocument> {
     let stem = document_stem(path)?;
+    let part = has_extension(path, PART_EXTENSION);
     let mut folders = path.rsplit(['\\', '/']).skip(1);
     let holder = folders.next();
     let stands = folders
@@ -350,7 +424,7 @@ fn virtual_component(
         stem.match_indices('^').find_map(|(at, _)| {
             let name = stem.get(..at).filter(|name| !name.is_empty())?;
             let rest = stem.get(at + 1..)?;
-            rest.eq_ignore_ascii_case(holder)
+            (part && rest.eq_ignore_ascii_case(holder))
                 .then(|| sections.get(&format!("{}-sldprt", name.to_ascii_lowercase())))
         })
     };

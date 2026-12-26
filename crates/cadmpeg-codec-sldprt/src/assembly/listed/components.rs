@@ -7,8 +7,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use super::text::{has, tag, text, Tag};
-use crate::carchive::word::CLASS_TAG_BIT;
+use super::classes::{Classes, Kind, Opener};
+use super::text::{has, tag, tag_before, text, Tag};
 use crate::framed_string::MARKER;
 use crate::layout::listed_component_box as stored_box;
 use crate::layout::listed_component_box_absent as box_absent;
@@ -59,8 +59,7 @@ pub(super) struct Root {
 pub(super) struct Entry {
     pub(super) id: u32,
     pub(super) name: String,
-    /// Whether the bytes behind the comment have the layout of a component.
-    pub(super) component: bool,
+    pub(super) kind: Kind,
     pub(super) placed: Option<Placed>,
 }
 
@@ -132,34 +131,37 @@ fn is_named(payload: &[u8], at: usize) -> bool {
         .is_some_and(|byte| byte & NAMED_MASK == NAMED)
 }
 
-/// The entries of `root`, no more than it states. They end before the units of
-/// the root, so that a later named object is not taken for one. The scan goes
-/// on behind each entry that it has read.
+/// The entries of `root`: the named objects up to the units of the root that
+/// have a class tag. `None` when no units end them. The scan goes on behind
+/// each entry that it has read.
 pub(super) fn entries(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     root: &Root,
     version: u32,
-) -> Result<Vec<Entry>, CodecError> {
-    let mut found = Vec::new();
+) -> Result<Option<Vec<Entry>>, CodecError> {
     let mut at = root.first;
-    let payload = match declared(payload, at, UNITS_CLASS) {
-        Some((end, _)) => payload.get(..end).unwrap_or(payload),
-        None => payload,
+    let Some(payload) =
+        declared(payload, at, UNITS_CLASS).and_then(|(units, _)| payload.get(..units))
+    else {
+        return Ok(None);
     };
-    while found.len() < root.stated {
-        let Some(name) = payload.get(at..).and_then(|rest| find(rest, &MARKER)) else {
-            break;
-        };
-        let name = at + name;
+    let mut found = Vec::new();
+    let mut classes = Classes::default();
+    while let Some(marker) = payload.get(at..).and_then(|rest| find(rest, &MARKER)) {
+        let name = at + marker;
         at = name + 1;
-        if let Some((entry, end)) = entry(ctx, payload, name, version)? {
+        if let Some((opener, entry, end)) = entry(ctx, payload, name, version)? {
             ctx.charge_entities(1, "read SolidWorks listed component")?;
-            found.push(entry);
+            found.push((classes.opened(opener, entry.placed.is_some()), entry));
             at = end;
         }
     }
-    Ok(found)
+    let entries = found.into_iter().map(|(opened, mut entry)| {
+        entry.kind = classes.kind(opened);
+        entry
+    });
+    Ok(Some(entries.collect()))
 }
 
 /// The entry whose name starts at `at`, and the end of what is read of it.
@@ -168,10 +170,10 @@ fn entry(
     payload: &[u8],
     at: usize,
     version: u32,
-) -> Result<Option<(Entry, usize)>, CodecError> {
-    if !opens_name(payload, at) {
+) -> Result<Option<(Opener, Entry, usize)>, CodecError> {
+    let Some(opener) = opener(payload, at) else {
         return Ok(None);
-    }
+    };
     let Some(name_end) = crate::framed_string::text_range(payload, at).map(|range| range.end)
     else {
         return Ok(None);
@@ -218,12 +220,11 @@ fn entry(
     let mut entry = Entry {
         id,
         name,
-        component: false,
+        kind: Kind::Unknown,
         placed: None,
     };
     let mut end = comment;
     for start in placement_starts(payload, comment).into_iter().flatten() {
-        entry.component = true;
         if entry.placed.is_none() {
             if let Some((placed, after)) = placed(ctx, payload, start)? {
                 entry.placed = Some(placed);
@@ -231,21 +232,17 @@ fn entry(
             }
         }
     }
-    Ok(Some((entry, end)))
+    Ok(Some((opener, entry, end)))
 }
 
-/// Whether the string at `at` is the one of a name object: the class number or a
-/// declaration of the class stands before it.
-fn opens_name(payload: &[u8], at: usize) -> bool {
-    let number = at
-        .checked_sub(size_of::<u16>())
-        .and_then(|number| View::u16_le_at(payload, number))
-        .is_some_and(|number| number & CLASS_TAG_BIT != 0);
-    number
-        || at
-            .checked_sub(header::LEN + NAME_CLASS.len())
-            .and_then(|declaration| tag(payload, declaration))
-            == Some((Tag::Declaration(NAME_CLASS), at))
+/// The class tag of the entry with its name string at `at`. The tag of the name
+/// object stands between them.
+fn opener(payload: &[u8], at: usize) -> Option<Opener> {
+    let (name, start) = tag_before(payload, at)?;
+    if !name.opens(NAME_CLASS) {
+        return None;
+    }
+    Opener::of(tag_before(payload, start)?.0)
 }
 
 /// The configuration of the document that a component's configuration name
