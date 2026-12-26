@@ -3195,7 +3195,9 @@ mod tests {
                 draft.payload = DesignScopePayload::AsBuilt(alignment.clone());
                 crate::design::test_support::lengthen_scope_frame(draft, 355);
                 draft.reference_count_offset = draft.byte_offset
-                    + u64_from_index(crate::layout::assembly_as_built_scope_378::REFERENCE_COUNT);
+                    + cadmpeg_core::decode::u64_from_index(
+                        crate::layout::assembly_as_built_scope_378::REFERENCE_COUNT,
+                    );
                 draft.reference_members =
                     cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
                         (20..27).collect(),
