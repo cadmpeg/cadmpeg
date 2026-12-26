@@ -388,13 +388,16 @@ fn decodes_legacy_format_versions_146_and_186() {
         );
         assert_eq!(attrs.get("vwx.class_count").map(String::as_str), Some("1"));
         assert_eq!(attrs.get("vwx.layer_count").map(String::as_str), Some("1"));
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| VwxLossCode::RecordTruncated.matches(loss)
+        assert!(!decoded.report().losses.iter().any(|loss| {
+            VwxLossCode::RecordTruncated.matches(loss)
                 || VwxLossCode::RecordTreeAnomaly.matches(loss)
-                || VwxLossCode::LayoutUnsupported.matches(loss)));
+                || (VwxLossCode::LayoutUnsupported.matches(loss)
+                    && !loss.message.starts_with("structure decoding layout"))
+        }));
+        assert!(decoded.report().losses.iter().any(|loss| {
+            VwxLossCode::LayoutUnsupported.matches(loss)
+                && loss.message.starts_with("structure decoding layout")
+        }));
     }
 }
 
