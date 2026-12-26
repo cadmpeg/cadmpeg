@@ -994,6 +994,63 @@ fn degenerate_pole_parameter_area(
     }))
 }
 
+fn unwrap_periodic_parameter_image(
+    points: &[[f64; 2]],
+    closed_axes: [Option<f64>; 2],
+) -> Option<Vec<[f64; 2]>> {
+    let first = *points.first()?;
+    if closed_axes.iter().all(Option::is_none) || points.len() < 2 {
+        return None;
+    }
+    let mut low = first;
+    let mut high = first;
+    for point in points {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let spans = [high[0] - low[0], high[1] - low[1]];
+    if !spans.iter().all(|span| span.is_finite()) {
+        return None;
+    }
+    let mut unwrapped: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    let mut offsets = [0.0_f64; 2];
+    let mut shifted = false;
+    for &point in points {
+        let mut current = [point[0] + offsets[0], point[1] + offsets[1]];
+        if let Some(previous) = unwrapped.last().copied() {
+            for axis in 0..2 {
+                let Some(period) = closed_axes[axis] else {
+                    continue;
+                };
+                if !period.is_finite() || period <= 0.0 {
+                    continue;
+                }
+                let delta = current[axis] - previous[axis];
+                let turns = (delta / period).round();
+                if turns == 0.0 {
+                    continue;
+                }
+                let residual = (delta - turns * period).abs();
+                let other = 1 - axis;
+                let other_gap = (current[other] - previous[other]).abs();
+                let other_ref = spans[other].max(period);
+                if residual <= PARAMETER_RING_CLOSURE_FRACTION * period
+                    && other_gap <= PARAMETER_RING_CLOSURE_FRACTION * other_ref
+                {
+                    let shift = turns * period;
+                    offsets[axis] -= shift;
+                    current[axis] -= shift;
+                    shifted = true;
+                }
+            }
+        }
+        unwrapped.push(current);
+    }
+    shifted.then_some(unwrapped)
+}
+
 pub(super) fn trimmed_boundary_windings<'a>(
     boundaries: impl IntoIterator<Item = (&'a [BoundaryItem], bool)>,
     support: &TrimmedSupport<'_, '_>,
@@ -1001,6 +1058,7 @@ pub(super) fn trimmed_boundary_windings<'a>(
 ) -> Result<Vec<BoundaryWinding>, CodecError> {
     let solved = support.geometry.solved();
     let periods = solved.map_or([None, None], SolvedSurfaceGeometry::parameter_periods);
+    let mut cached_closed_axes: Option<[Option<f64>; 2]> = None;
     let mut windings = Vec::new();
     let mut open = Vec::new();
     let mut imaged = true;
@@ -1012,7 +1070,24 @@ pub(super) fn trimmed_boundary_windings<'a>(
         let closed = match closed {
             Some(area) => Some(area),
             None => match image.as_deref() {
-                Some(points) => degenerate_pole_parameter_area(points, support, ctx)?,
+                Some(points) => {
+                    let closed_axes = match cached_closed_axes {
+                        Some(axes) => axes,
+                        None => {
+                            let axes = support_closed_axes(support, ctx)?;
+                            cached_closed_axes = Some(axes);
+                            axes
+                        }
+                    };
+                    if let Some(unwrapped) = unwrap_periodic_parameter_image(points, closed_axes) {
+                        match closed_parameter_area(&unwrapped, periods) {
+                            Some(area) => Some(area),
+                            None => degenerate_pole_parameter_area(&unwrapped, support, ctx)?,
+                        }
+                    } else {
+                        degenerate_pole_parameter_area(points, support, ctx)?
+                    }
+                }
                 None => None,
             },
         };

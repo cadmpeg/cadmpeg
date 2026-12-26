@@ -1396,7 +1396,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 4 B
 
-Offsets are relative to the end of the Hole property block, or to the end of the u32 tap type that type versions 5 and 7 store after it. Type version 3 stores only the two-byte prefix.
+Offsets are relative to the end of the Hole property block, or to the end of the u32 tap type that type versions 5 to 7 store after it. Type version 3 stores only the two-byte prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/hole.rs`
@@ -3697,7 +3697,7 @@ Offsets are relative to the primary indexed scope header. The scope body follows
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A compact Sweep scope stores ten zero bytes at offsets 11 through 20 |
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | stores ten zero bytes at offsets 11 through 20 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 21 | 4 | `operation` | `u32` | little | spec | the u32 operation enum at offset 21 |
-| 25 | 1 | `marker` | `u8` | little | spec | and byte `1` at offset 25 · value `1` |
+| 25 | 1 | `marker` | `u8` | little | spec | and the chain-selection flag at offset 25 |
 
 ## `standard_sweep_prologue`
 
@@ -3722,7 +3722,7 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | after the result-operation u32 of a six-lane Sweep scope |
-| 4 | 1 | `lead_flag` | `u8` | little | spec | in which byte `1` · value `1` |
+| 4 | 1 | `chain_selection_flag` | `u8` | little | spec | The byte that follows the result-operation u32 is the chain-selection flag |
 | 5 | 4 | `lead_word` | `u32` | little | spec | a u32 `3` · value `3` |
 | 9 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes follow the result-operation u32 · value `[0, 0]` |
 | 11 | 1 | `solid_flag` | `u8` | little | spec | the next byte is the solid flag |
@@ -3745,8 +3745,8 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `operation` | `u32` | little | spec | When byte `1` follows the result-operation u32 |
-| 4 | 1 | `lead_flag` | `u8` | little | spec | When byte `1` follows the result-operation u32 · value `1` |
+| 0 | 4 | `operation` | `u32` | little | spec | The byte that follows the result-operation u32 is the chain-selection flag |
+| 4 | 1 | `chain_selection_flag` | `u8` | little | spec | The byte that follows the result-operation u32 is the chain-selection flag |
 | 5 | 1 | `guide_flag` | `u8` | little | spec | a byte that is `1` when the scope names guide faces or a guide rail |
 | 6 | 1 | `zero_byte` | `u8` | little | spec | a zero byte, and the solid flag · value `0` |
 | 7 | 1 | `solid_flag` | `u8` | little | spec | a zero byte, and the solid flag |
@@ -3772,12 +3772,16 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | and at 88 bytes after it in the compact two-lane Sweep scope |
+| 38 | 11 | `against_reference` | `bytes[11]` | little | spec | the marked reference at 38 names the `AgainstDistance` owner |
+| 49 | 1 | `against_rail_null` | `u8` | little | spec | a zero byte is at 49 · value `0` |
+| 50 | 11 | `along_reference` | `bytes[11]` | little | spec | the marked reference at 50 names the `AlongDistance` owner |
 | 88 | 4 | `orientation` | `u32` | little | spec | at 88 bytes after it in the compact two-lane Sweep scope |
 | 92 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `4..88` (84 B): Marked references of the scope body.
+- `4..38` (34 B): Lead bytes, solid flag and three f64 values of the scope body.
+- `61..88` (27 B): Marked references of the scope body.
 
 ## `legacy_loft_body_carrier`
 
@@ -14067,6 +14071,23 @@ Parsed by:
 | 25 | 11 | `transform_reference` | `bytes[11]` | little | spec | A marker-one `Move` prologue stores nine zero bytes |
 | 36 | 4 | `reference_flag` | `u32` | little | spec | A marker-one `Move` prologue stores nine zero bytes · value `1` |
 | 40 | 11 | `group_reference` | `bytes[11]` | little | spec | A marker-one `Move` prologue stores nine zero bytes |
+
+## `move_scope_matrix_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 168 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `marker` | `u8` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `1` |
+| 21 | 4 | `zero_word` | `u32` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `0` |
+| 25 | 128 | `matrix` | `f64[16]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+| 153 | 4 | `group_count` | `u32` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `1` |
+| 157 | 11 | `group_reference` | `bytes[11]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
 
 ## `move_transform_null_reference_prefix`
 

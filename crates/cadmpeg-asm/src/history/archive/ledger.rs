@@ -101,18 +101,29 @@ impl MemoryLedger {
 
     fn try_grow(&self, bytes: u64) -> bool {
         let budget = self.state.budget;
-        self.state
-            .live
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |live| {
-                live.checked_add(bytes).filter(|&next| next <= budget)
-            })
-            .is_ok()
+        let mut live = self.state.live.load(Ordering::Acquire);
+        loop {
+            let Some(next) = live.checked_add(bytes).filter(|&next| next <= budget) else {
+                return false;
+            };
+            match self.state.live.compare_exchange_weak(
+                live,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => live = actual,
+            }
+        }
     }
 
     fn grow(&self, bytes: u64) {
         let mut live = self.state.live.load(Ordering::Acquire);
         loop {
-            let next = live.saturating_add(bytes);
+            let Some(next) = live.checked_add(bytes) else {
+                return;
+            };
             match self.state.live.compare_exchange_weak(
                 live,
                 next,
@@ -128,7 +139,9 @@ impl MemoryLedger {
     fn release(&self, bytes: u64) {
         let mut live = self.state.live.load(Ordering::Acquire);
         loop {
-            let next = live.saturating_sub(bytes);
+            let Some(next) = live.checked_sub(bytes) else {
+                return;
+            };
             match self.state.live.compare_exchange_weak(
                 live,
                 next,
@@ -222,7 +235,11 @@ impl MemoryReservation {
         if !self.ledger.same_ledger(&other.ledger) {
             return Err(other);
         }
-        self.bytes = self.bytes.saturating_add(std::mem::take(&mut other.bytes));
+        let Some(merged) = self.bytes.checked_add(other.bytes) else {
+            return Err(other);
+        };
+        other.bytes = 0;
+        self.bytes = merged;
         Ok(())
     }
 }
@@ -232,5 +249,39 @@ impl Drop for MemoryReservation {
         if self.bytes != 0 {
             self.ledger.release(self.bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MemoryLedger;
+
+    #[test]
+    fn try_reserve_enforces_budget_limit_and_overflow() {
+        let ledger = MemoryLedger::with_budget(10);
+        let first = ledger.try_reserve(6).unwrap();
+        assert_eq!(ledger.live_bytes(), 6);
+        assert!(ledger.try_reserve(5).is_none());
+        assert_eq!(ledger.live_bytes(), 6);
+        let exact = ledger.try_reserve(4).unwrap();
+        assert_eq!(ledger.live_bytes(), 10);
+        assert!(ledger.try_reserve(1).is_none());
+        assert!(ledger.try_reserve(u64::MAX).is_none());
+        assert_eq!(ledger.live_bytes(), 10);
+        drop(exact);
+        drop(first);
+        assert_eq!(ledger.live_bytes(), 0);
+
+        let unlimited = MemoryLedger::unlimited();
+        let held = unlimited.try_reserve(u64::MAX - 1).unwrap();
+        assert_eq!(unlimited.live_bytes(), u64::MAX - 1);
+        assert!(unlimited.try_reserve(2).is_none());
+        assert_eq!(unlimited.live_bytes(), u64::MAX - 1);
+        let last = unlimited.try_reserve(1).unwrap();
+        assert_eq!(unlimited.live_bytes(), u64::MAX);
+        assert!(unlimited.try_reserve(1).is_none());
+        drop(last);
+        drop(held);
+        assert_eq!(unlimited.live_bytes(), 0);
     }
 }

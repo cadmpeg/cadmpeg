@@ -357,6 +357,7 @@ impl Node {
                 | NodeKind::Edge
                 | NodeKind::Vertex
                 | NodeKind::Region
+                | NodeKind::Point
         )
         .then(|| self.u32_at(4))
         .flatten()
@@ -2308,6 +2309,40 @@ impl Graph {
                     partner.edge == fields.edge && self_closed(other, &partner)
                 })
             })
+    }
+
+    pub(crate) fn closed_wire_ring_edge(&self, fin_xmt: u32) -> bool {
+        let standalone = |fields: &FinFields| {
+            fields.vertex.is_none()
+                && fields.loop_xmt.is_none()
+                && fields.forward.is_none()
+                && fields.backward.is_none()
+        };
+        let Some(fields) = self.fin_fields_of(fin_xmt) else {
+            return false;
+        };
+        if !standalone(&fields) {
+            return false;
+        }
+        let Some(edge) = fields.edge else {
+            return false;
+        };
+        let Some(other_xmt) = fields
+            .other
+            .map(u32::from)
+            .filter(|other| *other != fin_xmt)
+        else {
+            return false;
+        };
+        self.fin_fields_of(other_xmt).is_some_and(|partner| {
+            standalone(&partner)
+                && partner.other.map(u32::from) == Some(fin_xmt)
+                && partner.edge == Some(edge)
+                && matches!(
+                    (fields.sense, partner.sense),
+                    (Sense::Forward, Sense::Reversed) | (Sense::Reversed, Sense::Forward)
+                )
+        })
     }
 
     pub(crate) fn fin_ring_vertices(&self) -> BTreeMap<u32, Option<u32>> {

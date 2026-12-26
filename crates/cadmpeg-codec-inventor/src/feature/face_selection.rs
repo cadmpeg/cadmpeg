@@ -50,6 +50,7 @@ pub(crate) struct FaceSelector {
     state: i32,
     generators: Vec<u32>,
     key: u32,
+    entities: Vec<u32>,
     body_source: u32,
     body: PmDcReference,
     item: PmDcReference,
@@ -64,6 +65,10 @@ impl FaceSelector {
 
     pub(crate) const fn key(&self) -> u32 {
         self.key
+    }
+
+    pub(crate) fn entities(&self) -> &[u32] {
+        &self.entities
     }
 
     pub(crate) const fn topology(&self) -> u32 {
@@ -170,17 +175,18 @@ pub(crate) fn parse_with_states(
     let context = cursor.reference("face selector context")?;
     let key = cursor.u32("face selector key")?;
     let count = cursor.u32("face selector entity count")?;
-    let needed = usize::try_from(count)
+    let entity_bytes = cursor.remaining().checked_sub(4);
+    let count = usize::try_from(count)
         .ok()
-        .and_then(|count| count.checked_mul(8))
-        .and_then(|bytes| bytes.checked_add(4));
-    if needed != Some(cursor.remaining()) || key == 0 {
+        .filter(|count| count.checked_mul(8) == entity_bytes);
+    let Some(count) = count.filter(|_| key != 0) else {
         return Ok(None);
-    }
-    for _ in 0..count {
-        if cursor.reference("face selector entity context")? != context
-            || cursor.u32("face selector entity")? == 0
-        {
+    };
+    let mut entities = ctx.alloc_filled(count, 0, "retain Inventor face selector entities")?;
+    for entity in &mut entities {
+        let entity_context = cursor.reference("face selector entity context")?;
+        *entity = cursor.u32("face selector entity")?;
+        if entity_context != context || *entity == 0 {
             return Ok(None);
         }
     }
@@ -192,6 +198,7 @@ pub(crate) fn parse_with_states(
         state,
         generators: names,
         key,
+        entities,
         body_source,
         body,
         item,
@@ -216,6 +223,7 @@ pub(super) fn parse_direct(
         state: -1,
         generators: stored.generators,
         key: stored.key,
+        entities: Vec::new(),
         body_source: stored.body_source,
         body: stored.body,
         item: stored.item,

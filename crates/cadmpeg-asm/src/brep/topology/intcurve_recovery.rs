@@ -36,17 +36,17 @@ const MIN_ENDPOINT_TOL_MM: f64 = 1.0e-3;
 const MARCH_MAX_STEPS: usize = 128;
 const PCURVE_FIT_SAMPLES: usize = 33;
 
-pub(super) struct EdgeUseContext {
-    pub(super) start: Option<Point3>,
-    pub(super) end: Option<Point3>,
-    pub(super) raw_range: Option<[f64; 2]>,
-    pub(super) sense: Sense,
-    pub(super) tolerance: f64,
-    pub(super) adjacent_surfaces: Vec<i64>,
-    pub(super) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
+pub(crate) struct EdgeUseContext {
+    pub(crate) start: Option<Point3>,
+    pub(crate) end: Option<Point3>,
+    pub(crate) raw_range: Option<[f64; 2]>,
+    pub(crate) sense: Sense,
+    pub(crate) tolerance: f64,
+    pub(crate) adjacent_surfaces: Vec<i64>,
+    pub(crate) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
 }
 
-pub(super) enum RecoveredCurve {
+pub(crate) enum RecoveredCurve {
     Exact(NurbsCurve),
     Approximated {
         curve: NurbsCurve,
@@ -99,7 +99,7 @@ impl ConicBasis {
     }
 }
 
-pub(super) fn edge_endpoints_and_tolerance<'r>(
+pub(in crate::brep) fn edge_endpoints_and_tolerance<'r>(
     edge: &Record,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
 ) -> (Option<Point3>, Option<Point3>, f64) {
@@ -122,7 +122,7 @@ pub(super) fn edge_endpoints_and_tolerance<'r>(
     (start, end, tol.max(MIN_ENDPOINT_TOL_MM))
 }
 
-pub(super) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
+pub(in crate::brep) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     match (edge.chunk(4), edge.chunk(6)) {
         (Some(Token::Double(a)), Some(Token::Double(b)))
             if a.is_finite() && b.is_finite() && a != b =>
@@ -133,11 +133,86 @@ pub(super) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     }
 }
 
+/// Restartable deterministic iterator over surface pairs for 6-stage `intcurve`
+/// recovery: embedded `[s0, s1]` first, then distinct adjacent surface pairs
+/// `(i, j)` with `0 <= i < j < adj_surfaces.len()`, with zero `O(d²)` `Vec` allocation.
+#[derive(Clone)]
+struct SurfacePairIter<'a> {
+    embedded: Option<[&'a SurfaceGeometry; 2]>,
+    emitted_embedded: bool,
+    adj: &'a [&'a SurfaceGeometry],
+    i: usize,
+    j: usize,
+}
+
+impl<'a> SurfacePairIter<'a> {
+    fn new(embedded: Option<&'a CachelessCurveSupports>, adj: &'a [&'a SurfaceGeometry]) -> Self {
+        let embedded = embedded.and_then(|emb| match [&emb.surfaces[0], &emb.surfaces[1]] {
+            [Some(s0), Some(s1)] => Some([s0, s1]),
+            _ => None,
+        });
+        Self {
+            embedded,
+            emitted_embedded: false,
+            adj,
+            i: 0,
+            j: 1,
+        }
+    }
+
+    fn first_pair(&self) -> Option<[&'a SurfaceGeometry; 2]> {
+        let mut copy = self.clone();
+        copy.emitted_embedded = false;
+        copy.i = 0;
+        copy.j = 1;
+        copy.next()
+    }
+}
+
+impl<'a> Iterator for SurfacePairIter<'a> {
+    type Item = [&'a SurfaceGeometry; 2];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if !self.emitted_embedded {
+            self.emitted_embedded = true;
+            if let Some(pair) = self.embedded {
+                return Some(pair);
+            }
+        }
+        while self.i < self.adj.len() {
+            if self.j < self.adj.len() {
+                let pair = [self.adj[self.i], self.adj[self.j]];
+                self.j += 1;
+                return Some(pair);
+            }
+            self.i += 1;
+            self.j = self.i + 1;
+        }
+        None
+    }
+}
+
 pub(super) fn recover_cacheless_intcurve(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
     embedded: Option<&CachelessCurveSupports>,
     surface_geo: &super::super::FastMap<i64, SurfaceGeometry>,
+    uses: &[EdgeUseContext],
+) -> Result<Option<RecoveredCurve>, CodecError> {
+    recover_cacheless_intcurve_with(
+        ctx,
+        record_reversed,
+        embedded,
+        |si| surface_geo.get(&si),
+        uses,
+    )
+}
+
+pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
+    ctx: &DecodeContext<'_>,
+    record_reversed: bool,
+    embedded: Option<&'e CachelessCurveSupports>,
+    surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
     uses: &[EdgeUseContext],
 ) -> Result<Option<RecoveredCurve>, CodecError> {
     let Some(primary) = uses.first() else {
@@ -160,24 +235,14 @@ pub(super) fn recover_cacheless_intcurve(
         return Ok(None);
     };
 
-    let mut surface_pairs: Vec<[&SurfaceGeometry; 2]> = Vec::new();
-    if let Some(emb) = embedded {
-        if let [Some(s0), Some(s1)] = [&emb.surfaces[0], &emb.surfaces[1]] {
-            surface_pairs.push([s0, s1]);
-        }
-    }
-    let adj_surfaces: Vec<&SurfaceGeometry> = primary
+    let adj_surfaces: Vec<&'e SurfaceGeometry> = primary
         .adjacent_surfaces
         .iter()
-        .filter_map(|si| surface_geo.get(si))
+        .filter_map(|&si| surface_lookup(si))
         .collect();
-    for i in 0..adj_surfaces.len() {
-        for j in (i + 1)..adj_surfaces.len() {
-            surface_pairs.push([adj_surfaces[i], adj_surfaces[j]]);
-        }
-    }
+    let pairs = SurfacePairIter::new(embedded, &adj_surfaces);
 
-    let mut pcurve_sources: Vec<(&SurfaceGeometry, &PcurveNurbs, bool)> = Vec::new();
+    let mut pcurve_sources: Vec<(&'e SurfaceGeometry, &PcurveNurbs, bool)> = Vec::new();
     if let Some(emb) = embedded {
         for slot in 0..2 {
             if let (Some(s), Some(pc)) = (&emb.surfaces[slot], &emb.pcurves[slot]) {
@@ -186,7 +251,7 @@ pub(super) fn recover_cacheless_intcurve(
         }
     }
     for (fi, pc) in &primary.coedge_pcurves {
-        if let Some(s) = surface_geo.get(fi) {
+        if let Some(s) = surface_lookup(*fi) {
             pcurve_sources.push((s, pc, false));
         }
     }
@@ -214,7 +279,7 @@ pub(super) fn recover_cacheless_intcurve(
     };
     let mid_hint = midpoint_hint(ctx, &pcurve_sources, span, record_reversed, primary.sense)?;
 
-    for &[s0, s1] in &surface_pairs {
+    for [s0, s1] in pairs.clone() {
         if let Some(curve) = exact_analytic_ssi(s0, s1, span, mid_hint) {
             if verify_candidate(ctx, &curve, uses, &[s0, s1], primary.tolerance)? {
                 return Ok(Some(RecoveredCurve::Exact(curve)));
@@ -222,6 +287,7 @@ pub(super) fn recover_cacheless_intcurve(
         }
     }
 
+    let first_pair = pairs.first_pair();
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
         if let Some((curve, residual)) = fit_from_pcurve(
             ctx,
@@ -229,14 +295,14 @@ pub(super) fn recover_cacheless_intcurve(
             pcurve,
             (from_intcurve && record_reversed)
                 || (!from_intcurve && primary.sense == Sense::Reversed),
-            surface_pairs.first().copied(),
+            first_pair,
             span,
         )? {
             if verify_candidate(
                 ctx,
                 &curve,
                 uses,
-                surface_pairs.first().map_or(&[][..], |p| &p[..]),
+                first_pair.as_ref().map_or(&[][..], |p| &p[..]),
                 primary.tolerance.max(residual),
             )? {
                 return Ok(Some(RecoveredCurve::Approximated {
@@ -247,7 +313,7 @@ pub(super) fn recover_cacheless_intcurve(
         }
     }
 
-    for &[s0, s1] in &surface_pairs {
+    for [s0, s1] in pairs {
         if let Some((curve, residual)) = march_surface_intersection(ctx, [s0, s1], span)? {
             if verify_candidate(
                 ctx,

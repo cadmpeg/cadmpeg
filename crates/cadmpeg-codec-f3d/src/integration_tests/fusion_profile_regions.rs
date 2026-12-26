@@ -76,6 +76,28 @@ fn a_selected_region_with_a_hole_keeps_its_hole() {
     );
 }
 
+/// The profile of the Extrude is the top face of a box and a circle beside it.
+#[test]
+fn an_extrude_of_a_body_face_and_a_sketch_region_names_both() {
+    let bytes = include_bytes!("../../../../corpus/f3d/extrude_face_and_region.f3d");
+    let ir = decoded(bytes);
+    let extrude = operation(feature(&ir, "Extrude2"), "extrude");
+    let [face, region] = picks(&extrude["profile"]) else {
+        panic!("two profile picks: {extrude}");
+    };
+    let surface = &face["witness"]["surface"];
+    assert_eq!(surface["kind"], "plane", "{face}");
+    assert_eq!(surface["normal"]["z"], 1.0, "{face}");
+    assert_eq!(surface["origin"]["z"], 10.0, "{face}");
+    let [resolved] = rows(&face["resolved"]) else {
+        panic!("one resolved face: {face}");
+    };
+    assert_eq!(resolved["kind"], "face", "{face}");
+    assert_eq!(region["target"]["kind"], "sketch_region", "{region}");
+    let outer = rows(&region["target"]["value"]["region"]["outer"]);
+    assert_eq!(outer.len(), 1, "{region}");
+}
+
 #[test]
 fn the_stored_rings_of_a_fusion_extrude_state_its_profiles_without_an_assumption() {
     let cases: [(&[u8], &[usize]); 2] = [
