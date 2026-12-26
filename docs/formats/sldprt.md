@@ -2254,7 +2254,7 @@ An identity-representation object writes u16 `0` (a long reference, u16 `0x7fff`
 | `moIndirectSurfIdRep2_c` | an object pointer to its child hop, then a little-endian u32 |
 | `moLeftTrimEdgeIdRep_c`, `moRightTrimEdgeIdRep_c` | an object pointer to the hop it trims, then a little-endian u32 |
 | `moDerivedSurfIdRep_c`, `moDerivedEdgeIdRep_c` | an object pointer to the hop it derives, then a little-endian u32 |
-| `moMacroFeatSurfIdRep_c` | a little-endian u32 count and that many u32, or three u32 when the next hop follows the third, also when the first of them is the count of a list that another hop follows |
+| `moMacroFeatSurfIdRep_c` | a little-endian u32 count and that many u32, or three u32 when the next hop follows the third, also when the first of them is the count of a list that another hop follows; the words after the first one tell the faces of the feature apart |
 | `moPLineSurfIdRep_c`, `moPLineProjIdRep_c` | an object pointer to the hop it carries, then a little-endian u32 |
 | `moMirPatternSurfIdRep_c`, `moShellSurfIdRep_c` | an object pointer to the hop it mirrors or shells |
 | `moShellSurfIdRep_c` | an object pointer to the hop of the face it offsets |
