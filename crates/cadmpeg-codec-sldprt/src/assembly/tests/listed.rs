@@ -293,6 +293,15 @@ impl Assembly {
     /// The state object of the component that `chain` names, one name for each
     /// assembly level.
     fn state(&self, out: &mut Vec<u8>, state: [u32; 6], chain: &[&str]) {
+        let entry = self
+            .instances
+            .iter()
+            .position(|instance| chain == [instance.name.as_str()]);
+        let id = entry.map_or(0x99, |index| 21 + u32::try_from(index).expect("few"));
+        self.state_of(out, state, chain, id);
+    }
+
+    fn state_of(&self, out: &mut Vec<u8>, state: [u32; 6], chain: &[&str], id: u32) {
         out.extend([0x07, 0x81]);
         put_words(out, &state);
         put_words(out, &[0, 6, 1, 0]);
@@ -311,8 +320,14 @@ impl Assembly {
             out.extend([0x17, 0x81]);
             put_cstring(out, "Frame-1");
             out.extend([3, 0, 0, 1, 2, 3, 4]);
-            put_cstring(out, "");
-            out.extend([0xff, 0xff, 0xff, 0xff, 0, 0x15, 0, 0, 0]);
+            if id % 2 == 0 {
+                put_cstring(out, "Default");
+                out.extend([0, 0, 0, 0, 0]);
+            } else {
+                put_cstring(out, "");
+                out.extend([0xff, 0xff, 0xff, 0xff, 0x5a]);
+            }
+            put_words(out, &[id]);
             if *name == ELSEWHERE {
                 out.extend([0x20, 0]);
             } else {
@@ -814,6 +829,16 @@ fn the_state_of_a_component_of_a_sub_assembly_is_not_the_one_of_the_sub_assembly
     let whole = assembly(&[r"C:\work\Sub.SLDASM"], &[at("Sub-1", 0.0, SHOWN)]);
     let mut sections = whole.sections();
     whole.state(&mut sections[2].1, HIDDEN, &["Sub-1", "Pin-1"]);
+    let projection = project(&sections);
+    assert_eq!(states(&projection), [(Some(true), Some(false))]);
+    assert_eq!(codes(&projection), COMMON);
+}
+
+#[test]
+fn the_state_of_a_component_of_another_assembly_with_the_same_name_is_not_taken() {
+    let whole = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]);
+    let mut sections = whole.sections();
+    whole.state_of(&mut sections[2].1, SUPPRESSED, &["Pin-1"], 77);
     let projection = project(&sections);
     assert_eq!(states(&projection), [(Some(true), Some(false))]);
     assert_eq!(codes(&projection), COMMON);

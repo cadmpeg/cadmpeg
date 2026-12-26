@@ -6607,8 +6607,6 @@ pub(crate) mod managed_component_assembly_tail {
 pub(crate) mod managed_component_feature_tail {
     /// Record length in bytes. Spec §11.9.
     pub(crate) const LEN: usize = 9;
-    /// Offset of `end` (`bytes[4]`). Spec §11.9.
-    pub(crate) const END: usize = 0;
-    /// Stated value of `end` (`bytes[4]`). Spec §11.9.
-    pub(crate) const END_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `source_id` (`u32`, little-endian). Spec §11.9.
+    pub(crate) const SOURCE_ID: usize = 5;
 }

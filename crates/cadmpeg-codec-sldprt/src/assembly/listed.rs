@@ -86,7 +86,7 @@ pub(super) fn read(
     let documents = documents::read(ctx, payload)?;
     let states = match sections.manager {
         Some(manager) => states::read(ctx, manager, sections.version)?,
-        None => BTreeMap::new(),
+        None => states::States::new(),
     };
     let mut project = Project {
         ctx,
@@ -123,7 +123,7 @@ struct Project<'a> {
     owner: ProductDefinitionId,
     assembly: String,
     documents: documents::Documents,
-    states: BTreeMap<String, states::State>,
+    states: states::States,
     virtual_sections: &'a BTreeMap<String, Option<String>>,
     /// The external documents by their case-folded path, with the
     /// configurations that are charged.
@@ -149,7 +149,7 @@ impl Project<'_> {
             return Ok(());
         };
         let (prototype, model) = self.prototype(&entry.name, entry.id, &placed)?;
-        let state = self.states.get(&entry.name).copied();
+        let state = self.states.get(&(entry.id, entry.name.clone())).copied();
         let visible = state.and_then(|state| state.visible);
         let suppressed = state.and_then(|state| state.suppressed);
         if visible.is_none() || suppressed.is_none() {

@@ -7,7 +7,7 @@ use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::text::{has, tag, text, Tag};
+use super::text::{tag, text, Tag};
 use crate::carchive::word::CLASS_TAG_BIT;
 use crate::framed_string::MARKER;
 use crate::layout::managed_component_assembly_tail as assembly_tail;
@@ -59,14 +59,17 @@ impl State {
     }
 }
 
-/// The states by the name of the component. A state object of a component of a
+/// The states by the identifier and the name of the component's entry.
+pub(super) type States = BTreeMap<(u32, String), State>;
+
+/// Reads the state objects. A state object of a component of a
 /// sub-assembly is not one of them.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     manager: &[u8],
     version: u32,
-) -> Result<BTreeMap<String, State>, CodecError> {
-    let mut states = BTreeMap::<String, State>::new();
+) -> Result<States, CodecError> {
+    let mut states = States::new();
     let mut at = 0;
     while let Some(marker) = manager.get(at..).and_then(|rest| find(rest, &MARKER)) {
         let display = at + marker;
@@ -74,12 +77,12 @@ pub(super) fn read(
         let Some(state) = state_before(manager, display) else {
             continue;
         };
-        let Some(name) = component_name(ctx, manager, display, version)? else {
+        let Some(component) = component(ctx, manager, display, version)? else {
             continue;
         };
         ctx.charge_entities(1, "read SolidWorks component state")?;
         states
-            .entry(name)
+            .entry(component)
             .and_modify(|kept| *kept = kept.agreed(state))
             .or_insert(state);
     }
@@ -127,15 +130,15 @@ fn state_before(manager: &[u8], end: usize) -> Option<State> {
     })
 }
 
-/// The name of the component of the assembly itself that the state object with
+/// The identifier and the name of the component of the assembly itself that the state object with
 /// its display state name at `display` belongs to: the one feature of the
 /// reference chain that follows.
-fn component_name(
+fn component(
     ctx: &DecodeContext<'_>,
     manager: &[u8],
     display: usize,
     version: u32,
-) -> Result<Option<String>, CodecError> {
+) -> Result<Option<(u32, String)>, CodecError> {
     let Some((_, end)) = text(ctx, manager, display)? else {
         return Ok(None);
     };
@@ -170,10 +173,11 @@ fn component_name(
     let Some((_, end)) = text(ctx, manager, at + assembly_tail::LEN)? else {
         return Ok(None);
     };
-    if !has(manager, end + feature_tail::END, &feature_tail::END_VALUE) {
+    let Some(id) = View::u32_le_at(manager, end + feature_tail::SOURCE_ID) else {
         return Ok(None);
-    }
-    Ok(handle(ctx, manager, end + feature_tail::LEN)?.and_then(|(name, _)| name))
+    };
+    let name = handle(ctx, manager, end + feature_tail::LEN)?.and_then(|(name, _)| name);
+    Ok(name.map(|name| (id, name)))
 }
 
 /// The body of the object of `class` that starts at `at`.

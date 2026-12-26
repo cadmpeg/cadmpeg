@@ -7339,11 +7339,11 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `end` | `bytes[4]` | little | spec | with the i32 `-1` · value `[255, 255, 255, 255]` |
+| 5 | 4 | `source_id` | `u32` | little | spec | which ends with the u32 identifier |
 
 Unstated regions:
 
-- `4..9` (5 B): The spec gives no field here.
+- `0..5` (5 B): The spec gives no field here.
 
 ## Not tabulated
 

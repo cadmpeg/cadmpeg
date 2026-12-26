@@ -23454,15 +23454,14 @@ size = 9
 endianness = "little"
 note = "Offsets are from the end of the framed string."
 
-[[record.field]]
-name = "end"
-offset = 0
-type = "bytes[4]"
-source = "spec"
-anchor = "with the i32 `-1`"
-value = [0xff, 0xff, 0xff, 0xff]
-
 [[record.gap]]
-offset = 4
+offset = 0
 size = 5
 note = "The spec gives no field here."
+
+[[record.field]]
+name = "source_id"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "which ends with the u32 identifier"
