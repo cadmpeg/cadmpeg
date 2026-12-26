@@ -756,15 +756,7 @@ fn the_parameter_curves_of_a_solved_construction_stay_in_the_solved_chart() {
         let mut ir = plain.clone();
         let construction = ProceduralSurfaceId::mint("test:model:procedural_surface#solved")
             .expect("identity grammar");
-        let surface = &mut ir.geometry.surfaces[0];
-        let owner = surface.id.clone();
-        let SurfaceGeometry::Solved(solved) = surface.geometry.clone() else {
-            panic!("the cube supports are solved planes");
-        };
-        surface.geometry = SurfaceGeometry::Procedural {
-            construction: construction.clone(),
-            cache: Some(solved),
-        };
+        let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry
             .add_procedural_surface(
                 &owner,
