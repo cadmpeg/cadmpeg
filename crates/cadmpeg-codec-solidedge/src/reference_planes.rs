@@ -286,7 +286,7 @@ fn typed_parallel_offset(
             Picked::new(target),
         ))),
         value: Some(ScalarDimension::Length(Dimension::Literal(offset))),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let ref_normal = if flipped_ref {
         parent_plane.normal.reversed()
@@ -349,10 +349,9 @@ pub(crate) fn project(
                     };
                     let assumed = typed.is_none();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                        element: DatumElement::Plane(typed.unwrap_or(plane)),
-                        link: None,
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
+                        ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
                     if !unread.is_empty() {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -817,20 +816,11 @@ mod tests {
         let mut ir = CadIr::empty();
         for &id in &[100, 101, 102, 103] {
             ir.design.features.push(Feature {
-                id: feature_id(id),
-                name: None,
                 suppressed: Some(Dimension::Literal(false)),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::unresolved(OperationFamily::Datum),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                ..Feature::new(
+                    feature_id(id),
+                    FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Datum)),
+                )
             });
         }
         let mut losses = Vec::new();

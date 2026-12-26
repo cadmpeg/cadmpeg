@@ -116,10 +116,7 @@ pub(super) struct BoundParam {
 
 impl BoundParam {
     fn reference(&self) -> ParameterRef {
-        ParameterRef {
-            target: RefTarget::Parameter(self.id.clone()),
-            through: None,
-        }
+        ParameterRef::new(RefTarget::Parameter(self.id.clone()))
     }
 
     fn holds(&self, stored: f64, quantity: Quantity) -> bool {
@@ -242,22 +239,17 @@ pub(crate) fn project(
             }
         }
         ir.design.parameters.push(DesignParameter {
-            id: item.id,
-            scope: definition.clone(),
             owner,
             position: Some(item.ordinal),
             name: NonBlankString::new(item.entry.name),
             kind,
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: item.read.and_then(|read| read.comment),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
+            ..DesignParameter::new(
+                item.id,
+                definition.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
         emitted = true;
     }

@@ -280,12 +280,9 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 ctx,
                 ir,
                 Surface {
-                    id: surface_id,
-                    geometry: surface,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: if let Some(id) = native_surface {
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        if let Some(id) = native_surface {
                             crate::identity::source_object_id_checked(format_args!(
                                 "VisibGeom:{id}"
                             ))?
@@ -295,8 +292,8 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                                 segment.external_id
                             ))?
                         },
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Surface::new(surface_id, surface)
                 },
             )?;
             transferred += 1;
@@ -449,16 +446,16 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 ctx,
                 ir,
                 Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        crate::identity::source_object_id_checked(format_args!(
                             "VisibGeom:{native_surface}"
                         ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Surface::new(
+                        surface_id.clone(),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                    )
                 },
             )?;
             source_carriers.admit_procedural_surface(
@@ -526,21 +523,13 @@ fn admit_vertex_orbit_curves(
             ctx,
             ir,
             Curve {
-                parameter_range: None,
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(
-                        || {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        },
-                    )?,
-                    instance_path: Vec::new(),
-                }),
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+                    })?,
+                )),
+                ..Curve::new(id, geometry)
             },
         )?;
         transferred += 1;

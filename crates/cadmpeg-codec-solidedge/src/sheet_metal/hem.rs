@@ -92,11 +92,7 @@ pub(crate) fn project(
                 }
                 Err(reason) => {
                     unread(losses, entry, &reason);
-                    Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Unread,
-                        native: None,
-                    }
+                    Selection::new(Anchor::Input, Picks::Unread)
                 }
             };
             let mut native_options = NativeOptions::new();
@@ -207,20 +203,15 @@ pub(crate) fn project(
              side and position are not stated"
             )));
             let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::Hem(Hem {
-                    edges,
-                    form: HemForm::Native(form),
-                    side: None,
-                    position: None,
+                native_options,
+                ..SheetMetal::new(SheetMetalKind::Hem(Hem {
                     rule: ir
                         .design
                         .sheet_metal_rules
                         .first()
                         .map(|rule| rule.id.clone()),
-                }),
-                allowance: None,
-                native_options,
-                source_settings: NativeOptions::new(),
+                    ..Hem::new(edges, HemForm::Native(form))
+                }))
             }));
             Ok((operation, incomplete))
         },

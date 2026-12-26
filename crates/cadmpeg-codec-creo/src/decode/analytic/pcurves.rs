@@ -2161,17 +2161,13 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             ctx,
             ir,
             Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: geometry.clone(),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:{curve_id}"
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Curve::new(id.clone(), geometry.clone())
             },
         )?;
         transferred.insert(id);

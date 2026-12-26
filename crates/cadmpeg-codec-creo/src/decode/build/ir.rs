@@ -117,15 +117,11 @@ fn admit_reference_curve(
         ctx,
         ir,
         Curve {
-            parameter_range: None,
-            id,
-            geometry,
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: cadmpeg_ir::codec_id!("creo"),
+            source_object: Some(SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("creo"),
                 object_id,
-                instance_path: Vec::new(),
-            }),
+            )),
+            ..Curve::new(id, geometry)
         },
     )?;
     Ok(())

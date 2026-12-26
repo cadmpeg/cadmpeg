@@ -117,27 +117,23 @@ pub(crate) fn project(
                 Picks::Unread
             };
             let operation = FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                bodies: Selection {
-                    at: Anchor::Input,
-                    picks,
-                    native: None,
-                },
-                transformation: Transformation {
-                    steps: vec![TransformStep::Scale {
-                        center,
-                        factors: Some(ScaleFactors::PerAxis {
-                            factors,
-                            frame: Some(Box::new(Construction {
-                                resolved: frame(),
-                                ..Construction::default()
-                            })),
-                        }),
-                    }],
-                    resolved: None,
-                },
                 mode: Some(TransformMode::Move),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..TransformBodies::new(
+                    Selection::new(Anchor::Input, picks),
+                    Transformation {
+                        steps: vec![TransformStep::Scale {
+                            center,
+                            factors: Some(ScaleFactors::PerAxis {
+                                factors,
+                                frame: Some(Box::new(Construction {
+                                    resolved: frame(),
+                                    ..Construction::default()
+                                })),
+                            }),
+                        }],
+                        ..Transformation::new()
+                    },
+                )
             }));
             Ok((operation, partial))
         },

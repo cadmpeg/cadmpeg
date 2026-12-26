@@ -105,10 +105,8 @@ pub(crate) fn project(
                 };
                 Ok((
                     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                        kind,
-                        allowance: None,
                         native_options,
-                        source_settings: NativeOptions::new(),
+                        ..SheetMetal::new(kind)
                     })),
                     true,
                 ))

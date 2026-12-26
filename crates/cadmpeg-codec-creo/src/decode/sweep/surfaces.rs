@@ -344,17 +344,16 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 ctx,
                 ir,
                 Curve {
-                    parameter_range: None,
-                    id: curve_id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        crate::identity::source_object_id_checked(format_args!(
                             "FeatDefs:saved_spline#{suffix}"
                         ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Curve::new(
+                        curve_id,
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
+                    )
                 },
             )?;
             transferred += 1;
@@ -690,17 +689,16 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     ctx,
                     ir,
                     Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: crate::identity::source_object_id_checked(format_args!(
+                        source_object: Some(SourceObjectAssociation::new(
+                            cadmpeg_ir::codec_id!("creo"),
+                            crate::identity::source_object_id_checked(format_args!(
                                 "FeatDefs:saved_spline#{internal_id}"
                             ))?,
-                            instance_path: Vec::new(),
-                        }),
+                        )),
+                        ..Curve::new(
+                            curve_id.clone(),
+                            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+                        )
                     },
                 )?;
             }
@@ -741,16 +739,16 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 ctx,
                 ir,
                 Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        crate::identity::source_object_id_checked(format_args!(
                             "VisibGeom:{native_surface_id}"
                         ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Surface::new(
+                        surface_id.clone(),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                    )
                 },
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
@@ -1046,18 +1044,15 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             ctx,
             ir,
             Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "{}:{}",
                         section.name(),
                         row.id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Surface::new(id, geometry)
             },
         )?;
         transferred += 1;
@@ -1555,18 +1550,14 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             ctx,
             ir,
             Curve {
-                id,
-                geometry,
-                parameter_range: None,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:{}",
                         record.curve_id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Curve::new(id, geometry)
             },
         )?;
         transferred += 1;
@@ -1977,17 +1968,11 @@ pub(in crate::decode) fn transfer_hole_generators(
             ctx,
             ir,
             Curve {
-                id: id.clone(),
-                parameter_range: None,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{curve}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!("VisibGeom:{curve}"))?,
+                )),
+                ..Curve::new(id.clone(), geometry)
             },
         )?;
         transferred.insert(id);

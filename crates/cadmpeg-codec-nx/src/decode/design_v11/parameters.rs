@@ -139,27 +139,24 @@ pub(super) fn state(
                 .then_some(ParameterOwner::Feature(feature))
         });
         parameters.push(DesignParameter {
-            id,
-            scope: definition.clone(),
             owner,
             position: places.get(&native_ref).copied(),
             name: Some(name),
             kind: Some(declared.kind),
             unit: declared.unit,
-            definition: ParameterDefinition::Expression(definition_expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
             native_options: BTreeMap::from([(
                 cadmpeg_ir::codec_name!("nx:expression-table-marker"),
                 NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
                     "hostglobalvariables"
                 ))),
             )]),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(native_ref),
+            ..DesignParameter::new(
+                id,
+                definition.clone(),
+                ParameterDefinition::Expression(definition_expression),
+            )
         });
     }
     Ok(Parameters {
@@ -410,10 +407,7 @@ fn kind_of<'a>(
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 #[cfg(test)]

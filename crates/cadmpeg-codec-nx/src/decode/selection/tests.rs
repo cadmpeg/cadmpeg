@@ -46,11 +46,9 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
             .expect("position"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: other_vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(other_vertex.clone(), point));
     ir.geometry.shells.push(Shell::with_free_vertex(
         shell.clone(),
         region.clone(),
@@ -59,15 +57,7 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
     ir.geometry
         .regions
         .push(Region::new(region, body.clone(), vec![shell]));
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, BodyKind::General));
 
     prune_inactive_topology(&mut ir, &std::collections::BTreeSet::from([kept]));
     let kept_vertex = ir
@@ -147,15 +137,10 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
     let body = |stream: u32| BodyId::mint(format!("nx:s{stream}:body#2")).expect("identity");
     let mut ir = cadmpeg_ir::CadIr::empty();
     for stream in [1, 2] {
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body(stream),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body(stream),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
     }
     let bindings = [1, 2].map(|stream| SegmentBodyBinding {
         id: format!("binding#{stream}"),

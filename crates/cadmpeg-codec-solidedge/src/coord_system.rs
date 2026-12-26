@@ -134,10 +134,8 @@ pub(crate) fn project(
         match frame(&object) {
             Ok(built) => {
                 feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                    element: DatumElement::Frame(built),
-                    link: None,
                     native_options,
-                    source_settings: BTreeMap::new(),
+                    ..Datum::new(DatumElement::Frame(built))
                 }));
                 losses.push(
                     SolidEdgeLossCode::FeatureCsysConstructionAssumed.note(format!(
@@ -257,24 +255,12 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.design
             .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: None,
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Datum,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+            .push(cadmpeg_ir::design::feature::Feature::new(
+                feature_id(10),
+                cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::unresolved(
+                    cadmpeg_ir::design::feature::OperationFamily::Datum,
+                )),
+            ));
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Datum(datum) = &ir.design.features[0].definition.operation else {

@@ -218,20 +218,15 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
             source_carriers.admit_surface(
                 ctx,
                 ir,
-                Surface {
-                    id: cap_surface.clone(),
-                    geometry: cap_surface_geometry,
-                    source_object: None,
-                },
+                Surface::new(cap_surface.clone(), cap_surface_geometry),
             )?;
             ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                         cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                             Point3::new(
                                 center[0] + offset * transform.normal()[0],
@@ -244,8 +239,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     )),
-                    source_object: None,
-                },
+                ),
             )?;
             let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 seam[0] + offset * transform.normal()[0],
@@ -257,30 +251,24 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
             ctx.charge_entities(1, "admit Creo model points")?;
             source_carriers.admit_point(ir, Point::new(point_id.clone(), finite_position, None))?;
             ctx.charge_entities(1, "admit Creo model vertices")?;
-            source_carriers.admit_vertex(
-                ir,
-                Vertex {
-                    id: vertex_id.clone(),
-                    point: point_id,
-                    tolerance: None,
-                },
-            )?;
+            source_carriers.admit_vertex(ir, Vertex::new(vertex_id.clone(), point_id))?;
             ctx.charge_entities(1, "admit Creo model edges")?;
             source_carriers.admit_edge(
                 ctx,
                 ir,
                 Edge {
-                    id: edge_id.clone(),
-                    carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                        Some(curve_id),
-                        Some([0.0, std::f64::consts::TAU]),
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                         vertex_id.clone(),
                         vertex_id,
                     )),
-                    tolerance: None,
+                    ..Edge::new(
+                        edge_id.clone(),
+                        cadmpeg_ir::topology::EdgeCarrier::new(
+                            Some(curve_id),
+                            Some([0.0, std::f64::consts::TAU]),
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
+                    )
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model loops")?;
@@ -300,40 +288,34 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 ctx,
                 ir,
                 Coedge {
-                    id: cap_coedge.clone(),
-                    owner_loop: cap_loop.clone(),
-                    edge: edge_id.clone(),
-                    radial_next: side_coedge.clone(),
-                    sense: if side_index == 0 {
-                        Sense::Reversed
-                    } else {
-                        Sense::Forward
-                    },
-                    pcurves: circular_item(PcurveUse {
-                        pcurve: cap_pcurve,
-                        isoparametric: None,
-                        parameter_range: None,
-                    }),
-                    use_curve: None,
+                    pcurves: circular_item(PcurveUse::new(cap_pcurve)),
+                    ..Coedge::new(
+                        cap_coedge.clone(),
+                        cap_loop.clone(),
+                        edge_id.clone(),
+                        side_coedge.clone(),
+                        if side_index == 0 {
+                            Sense::Reversed
+                        } else {
+                            Sense::Forward
+                        },
+                    )
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model faces")?;
             source_carriers.admit_face(
                 ir,
-                Face {
-                    id: cap_face.clone(),
-                    shell: shell_id.clone(),
-                    surface: cap_surface,
-                    sense: if side_index == 0 {
+                Face::new(
+                    cap_face.clone(),
+                    shell_id.clone(),
+                    cap_surface,
+                    if side_index == 0 {
                         Sense::Reversed
                     } else {
                         Sense::Forward
                     },
-                    loops: cadmpeg_ir::topology::FaceLoops::unspecified(circular_item(cap_loop)),
-                    name: None,
-                    color: None,
-                    tolerance: None,
-                },
+                    cadmpeg_ir::topology::FaceLoops::unspecified(circular_item(cap_loop)),
+                ),
             )?;
             face_ids.push(cap_face);
             cap_coedges.push(cap_coedge);
@@ -345,11 +327,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         source_carriers.admit_surface(
             ctx,
             ir,
-            Surface {
-                id: side_surface.clone(),
-                geometry: side_surface_geometry,
-                source_object: None,
-            },
+            Surface::new(side_surface.clone(), side_surface_geometry),
         )?;
         for (side_index, ((side, _), (coedge, edge, pcurve))) in
             sides.into_iter().zip(side_coedges).enumerate()
@@ -369,21 +347,18 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 ctx,
                 ir,
                 Coedge {
-                    id: coedge.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge,
-                    radial_next: cap_coedges[side_index].clone(),
-                    sense: if side_index == 0 {
-                        Sense::Forward
-                    } else {
-                        Sense::Reversed
-                    },
-                    pcurves: circular_item(PcurveUse {
-                        pcurve,
-                        isoparametric: None,
-                        parameter_range: None,
-                    }),
-                    use_curve: None,
+                    pcurves: circular_item(PcurveUse::new(pcurve)),
+                    ..Coedge::new(
+                        coedge.clone(),
+                        loop_id.clone(),
+                        edge,
+                        cap_coedges[side_index].clone(),
+                        if side_index == 0 {
+                            Sense::Forward
+                        } else {
+                            Sense::Reversed
+                        },
+                    )
                 },
             )?;
             side_loops.push(loop_id);
@@ -391,16 +366,13 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         ctx.charge_entities(1, "admit Creo model faces")?;
         source_carriers.admit_face(
             ir,
-            Face {
-                id: side_face.clone(),
-                shell: shell_id.clone(),
-                surface: side_surface,
-                sense: Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(side_loops),
-                name: None,
-                color: None,
-                tolerance: None,
-            },
+            Face::new(
+                side_face.clone(),
+                shell_id.clone(),
+                side_surface,
+                Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::unspecified(side_loops),
+            ),
         )?;
         face_ids.push(side_face);
         ctx.charge_entities(1, "admit Creo model shells")?;
@@ -414,18 +386,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
             circular_item(shell_id),
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
-        source_carriers.admit_body(
-            ir,
-            Body {
-                id: body_id,
-                kind: BodyKind::Solid,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            },
-        )?;
+        source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
         transferred += 1;
     }
     Ok(transferred)

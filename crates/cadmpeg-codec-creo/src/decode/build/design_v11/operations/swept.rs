@@ -43,6 +43,7 @@ fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
             Effect::Cut => Some(apply(BooleanOp::Cut)),
             Effect::Unread => None,
         },
+        ..SolidOutput::new()
     }
 }
 
@@ -99,18 +100,11 @@ pub(super) fn extrude(
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Extrude(Box::new(Extrude {
-            profile: selections::profile(&value.profile, holder, stated),
-            loops: None,
             direction,
             origin,
             span,
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Extrude::new(selections::profile(&value.profile, holder, stated), output)
         })),
     }
 }
@@ -139,14 +133,10 @@ pub(super) fn revolve(
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Revolve(Box::new(Revolve {
-            profile: selections::profile(&value.profile, holder, stated),
-            loops: None,
             axis,
             span,
-            fit: None,
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Revolve::new(selections::profile(&value.profile, holder, stated), output)
         })),
     }
 }

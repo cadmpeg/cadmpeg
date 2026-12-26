@@ -594,13 +594,11 @@ mod tests {
                     id,
                     SolvedSurfaceGeometry::Nurbs(patch.clone()),
                 );
-                surface.source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{id}"))
+                surface.source_object = Some(cadmpeg_ir::SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{id}"))
                         .expect("object id"),
-                    instance_path: Vec::new(),
-                });
+                ));
                 surface
             })
             .collect();

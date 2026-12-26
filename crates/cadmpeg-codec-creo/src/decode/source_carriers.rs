@@ -282,14 +282,11 @@ impl SourceUnitCarriers {
             ctx,
             ir,
             Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(record.object)?,
-                    instance_path: Vec::new(),
-                }),
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(record.object)?,
+                )),
+                ..Surface::new(id, geometry)
             },
         )
     }
@@ -856,18 +853,11 @@ mod tests {
     }
 
     fn source_occurrence(transform: Transform) -> Occurrence {
-        Occurrence {
-            id: mint::<cadmpeg_ir::ids::OccurrenceId>("creo:test:occurrence#0"),
-            prototype: mint::<cadmpeg_ir::ids::ProductDefinitionId>("creo:test:product#0"),
-            transform: Some(transform),
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        }
+        Occurrence::new(
+            mint::<cadmpeg_ir::ids::OccurrenceId>("creo:test:occurrence#0"),
+            mint::<cadmpeg_ir::ids::ProductDefinitionId>("creo:test:product#0"),
+            Some(transform),
+        )
     }
 
     #[test]
@@ -878,13 +868,11 @@ mod tests {
             carriers.admit_body(
                 &mut ir,
                 Body {
-                    id: mint::<cadmpeg_ir::ids::BodyId>("creo:test:body#0"),
-                    kind: BodyKind::Solid,
                     transform: Some(translation(1.0, 0.0, 0.0)),
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
+                    ..Body::new(
+                        mint::<cadmpeg_ir::ids::BodyId>("creo:test:body#0"),
+                        BodyKind::Solid,
+                    )
                 },
             )
         }
@@ -932,11 +920,10 @@ mod tests {
             f64::MAX,
         )
         .expect("finite source cylinder");
-        let surface = Surface {
-            id: mint::<SurfaceId>("creo:visibgeom:surface#1"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
-            source_object: None,
-        };
+        let surface = Surface::new(
+            mint::<SurfaceId>("creo:visibgeom:surface#1"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
+        );
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = crate::decode::with_service_context(|ctx| {
@@ -954,12 +941,10 @@ mod tests {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .expect("finite source line");
-        let curve = Curve {
-            parameter_range: None,
-            id: mint::<CurveId>("creo:visibgeom:curve#1"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
-            source_object: None,
-        };
+        let curve = Curve::new(
+            mint::<CurveId>("creo:visibgeom:curve#1"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
+        );
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let error = crate::decode::with_service_context(|ctx| {
@@ -973,15 +958,14 @@ mod tests {
     #[test]
     fn extrusion_construction_direction_is_in_millimeters_at_attachment() {
         let surface_id = mint::<SurfaceId>("creo:visibgeom:surface#1");
-        let surface = Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        let surface = Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 [1.0, 0.0, 0.0],
             )),
-            source_object: None,
-        };
+        );
         let mut ir = CadIr::empty();
         let scale = PositiveReal::new(25.4).expect("inch scale");
         let mut source_carriers = SourceUnitCarriers::new(Some(scale));
@@ -1056,12 +1040,10 @@ mod tests {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                    source_object: None,
-                },
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                ),
             )
         })
         .expect("curve admission");
@@ -1125,27 +1107,27 @@ mod tests {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
                         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                             Point3::new(0.0, 0.0, 0.0),
                             Vector3::new(1.0, 0.0, 0.0),
                         )
                         .expect("source line"),
                     )),
-                    source_object: None,
-                },
+                ),
             )
         })
         .expect("curve admission");
         let vertex = mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1");
         let edge = Edge {
-            id: mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
-            carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).expect("bounded line"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.1),
+            ..Edge::new(
+                mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).expect("bounded line"),
+            )
         };
         crate::decode::with_service_context(|ctx| source_carriers.admit_edge(ctx, &mut ir, edge))
             .expect("edge admission");
@@ -1175,18 +1157,16 @@ mod tests {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
                         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                             Point3::new(0.0, 0.0, 0.0),
                             Vector3::new(1.0, 0.0, 0.0),
                         )
                         .expect("source line"),
                     )),
-                    source_object: None,
-                },
+                ),
             )
         })
         .expect("curve admission");
@@ -1202,11 +1182,12 @@ mod tests {
                 ctx,
                 &mut ir,
                 Edge {
-                    id: mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
-                    carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, f64::MAX]))
-                        .expect("finite source range"),
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-                    tolerance: None,
+                    ..Edge::new(
+                        mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                        EdgeCarrier::new(Some(curve_id), Some([0.0, f64::MAX]))
+                            .expect("finite source range"),
+                    )
                 },
             )
         })
@@ -1225,17 +1206,18 @@ mod tests {
                     ctx,
                     &mut ir,
                     Coedge {
-                        id: coedge_id.clone(),
-                        owner_loop: mint::<cadmpeg_ir::ids::LoopId>("creo:visibgeom:loop#1"),
-                        edge: mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
-                        radial_next: coedge_id,
-                        sense: Sense::Forward,
-                        pcurves: Vec::new(),
                         use_curve: Some(CoedgeUseCurve {
                             curve: curve_id,
                             parameter_range: ParameterInterval::try_from([0.0, f64::MAX])
                                 .expect("finite source interval"),
                         }),
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            mint::<cadmpeg_ir::ids::LoopId>("creo:visibgeom:loop#1"),
+                            mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                            coedge_id,
+                            Sense::Forward,
+                        )
                     },
                 )
                 .expect_err("millimeter use range overflows");
@@ -1263,18 +1245,16 @@ mod tests {
                 source_carriers.admit_curve(
                     ctx,
                     &mut ir,
-                    Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    Curve::new(
+                        curve_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Line(
                             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                                 Point3::new(0.0, 0.0, 0.0),
                                 Vector3::new(1.0, 0.0, 0.0),
                             )
                             .expect("source line"),
                         )),
-                        source_object: None,
-                    },
+                    ),
                 )
             })
             .expect("curve admission");
@@ -1282,9 +1262,11 @@ mod tests {
                 .admit_vertex(
                     &mut ir,
                     Vertex {
-                        id: mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
-                        point: mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
                         tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.5),
+                        ..Vertex::new(
+                            mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
+                            mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+                        )
                     },
                 )
                 .expect("vertex admission");
@@ -1292,14 +1274,14 @@ mod tests {
                 .admit_face(
                     &mut ir,
                     Face {
-                        id: mint::<cadmpeg_ir::ids::FaceId>("creo:visibgeom:face#1"),
-                        shell: mint::<cadmpeg_ir::ids::ShellId>("creo:visibgeom:shell#1"),
-                        surface: mint::<SurfaceId>("creo:visibgeom:surface#1"),
-                        sense: Sense::Forward,
-                        loops: FaceLoops::unspecified(Vec::new()),
-                        name: None,
-                        color: None,
                         tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.25),
+                        ..Face::new(
+                            mint::<cadmpeg_ir::ids::FaceId>("creo:visibgeom:face#1"),
+                            mint::<cadmpeg_ir::ids::ShellId>("creo:visibgeom:shell#1"),
+                            mint::<SurfaceId>("creo:visibgeom:surface#1"),
+                            Sense::Forward,
+                            FaceLoops::unspecified(Vec::new()),
+                        )
                     },
                 )
                 .expect("face admission");
@@ -1309,17 +1291,18 @@ mod tests {
                     ctx,
                     &mut ir,
                     Coedge {
-                        id: coedge_id.clone(),
-                        owner_loop: mint::<cadmpeg_ir::ids::LoopId>("creo:visibgeom:loop#1"),
-                        edge: mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
-                        radial_next: coedge_id,
-                        sense: Sense::Forward,
-                        pcurves: Vec::new(),
                         use_curve: Some(CoedgeUseCurve {
                             curve: curve_id,
                             parameter_range: ParameterInterval::try_from([1.0, 2.0])
                                 .expect("bounded source interval"),
                         }),
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            mint::<cadmpeg_ir::ids::LoopId>("creo:visibgeom:loop#1"),
+                            mint::<cadmpeg_ir::ids::EdgeId>("creo:visibgeom:edge#1"),
+                            coedge_id,
+                            Sense::Forward,
+                        )
                     },
                 )
                 .expect("coedge admission");
@@ -1354,9 +1337,11 @@ mod tests {
                 .admit_vertex(
                     &mut ir,
                     Vertex {
-                        id: mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
-                        point: mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
                         tolerance: cadmpeg_ir::scalar::PositiveLength::new(f64::MAX),
+                        ..Vertex::new(
+                            mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
+                            mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+                        )
                     },
                 )
                 .expect_err("millimeter tolerance cannot be represented");

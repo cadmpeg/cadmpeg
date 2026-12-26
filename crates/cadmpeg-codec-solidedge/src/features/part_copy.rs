@@ -45,10 +45,7 @@ fn source_document<'a>(
             read
         }
     };
-    Ok(read.then_some(DefinitionRef {
-        definition,
-        configuration: None,
-    }))
+    Ok(read.then_some(DefinitionRef::new(definition)))
 }
 
 pub(super) fn project<'a>(
@@ -147,13 +144,9 @@ pub(super) fn project<'a>(
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Linked(Box::new(Link {
-                source: None,
                 document,
-                transform: None,
                 scale,
-                associative: None,
-                state: None,
-                native_ref: None,
+                ..Link::new()
             })),
             native_options,
             source_settings: BTreeMap::new(),

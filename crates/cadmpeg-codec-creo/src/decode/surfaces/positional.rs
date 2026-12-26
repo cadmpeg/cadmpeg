@@ -333,18 +333,17 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
             ctx,
             ir,
             Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:surface_directrix#{}",
                         record.surface_id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
+                )
             },
         )?;
         ctx.charge_entities(1, "admit Creo model surfaces")?;
@@ -352,17 +351,17 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
             ctx,
             ir,
             Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:{}",
                         record.surface_id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+                )
             },
         )?;
         source_carriers.admit_procedural_surface(
@@ -546,18 +545,17 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
             ctx,
             ir,
             Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:curve#{}",
                         replay.curve_id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+                )
             },
         )?;
         ctx.charge_entities(1, "admit Creo model surfaces")?;
@@ -565,17 +563,17 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
             ctx,
             ir,
             Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:{}",
                         replay.surface_id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                )
             },
         )?;
         source_carriers.admit_procedural_surface(
@@ -645,18 +643,22 @@ fn admit_ruled_arc_z_rail(
         ir,
         Curve {
             parameter_range: Some(parameter_range),
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(rail.center, frame, rail.radius),
-            )),
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: cadmpeg_ir::codec_id!("creo"),
-                object_id: crate::identity::source_object_id_checked(format_args!(
+            source_object: Some(SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("creo"),
+                crate::identity::source_object_id_checked(format_args!(
                     "VisibGeom:ruled_rail#{surface_id}:{rail_index}"
                 ))?,
-                instance_path: Vec::new(),
-            }),
+            )),
+            ..Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                        rail.center,
+                        frame,
+                        rail.radius,
+                    ),
+                )),
+            )
         },
     )?;
     Ok(curve_id)
@@ -742,20 +744,20 @@ pub(in super::super) fn transfer_positional_ruled_arc_z_surfaces(
             ctx,
             ir,
             Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "VisibGeom:{}",
                         record.surface_id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction: procedural_id.clone(),
+                        cache: None,
+                    },
+                )
             },
         )?;
         source_carriers.admit_procedural_surface(

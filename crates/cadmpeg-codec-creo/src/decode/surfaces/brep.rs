@@ -4126,17 +4126,15 @@ pub(in super::super) fn transfer_native_brep(
                         ctx,
                         ir,
                         Curve {
-                            id: id.clone(),
-                            geometry,
                             parameter_range: range,
-                            source_object: Some(SourceObjectAssociation {
-                                geometry_role: None,
-                                format: cadmpeg_ir::codec_id!("creo"),
-                                object_id: crate::identity::source_object_id_checked(
-                                    format_args!("{section_name}:{}", row.id),
-                                )?,
-                                instance_path: Vec::new(),
-                            }),
+                            source_object: Some(SourceObjectAssociation::new(
+                                cadmpeg_ir::codec_id!("creo"),
+                                crate::identity::source_object_id_checked(format_args!(
+                                    "{section_name}:{}",
+                                    row.id
+                                ))?,
+                            )),
+                            ..Curve::new(id.clone(), geometry)
                         },
                     )?;
                 }
@@ -4224,17 +4222,14 @@ pub(in super::super) fn transfer_native_brep(
                             ctx,
                             ir,
                             Curve {
-                                id: id.clone(),
-                                geometry: generator,
-                                parameter_range: None,
-                                source_object: Some(SourceObjectAssociation {
-                                    geometry_role: None,
-                                    format: cadmpeg_ir::codec_id!("creo"),
-                                    object_id: crate::identity::source_object_id_checked(
-                                        format_args!("{section_name}:{}", row.id),
-                                    )?,
-                                    instance_path: Vec::new(),
-                                }),
+                                source_object: Some(SourceObjectAssociation::new(
+                                    cadmpeg_ir::codec_id!("creo"),
+                                    crate::identity::source_object_id_checked(format_args!(
+                                        "{section_name}:{}",
+                                        row.id
+                                    ))?,
+                                )),
+                                ..Curve::new(id.clone(), generator)
                             },
                         )?;
                     }
@@ -4676,17 +4671,13 @@ pub(in super::super) fn transfer_native_brep(
             vertex_id,
         )?;
         annotations.exactness(&point_id, Exactness::Derived);
-        let source_object = SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("creo"),
-            object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                "topology:vertex#{vertex_id}"
-            ))
-            .ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-            })?,
-            instance_path: Vec::new(),
-        };
+        let source_object = SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("creo"),
+            cadmpeg_core::text::NonBlankString::new(format!("topology:vertex#{vertex_id}"))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+                })?,
+        );
         let position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(*position))
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -4779,14 +4770,7 @@ pub(in super::super) fn transfer_native_brep(
         annotations.exactness(&vertex, Exactness::Derived);
         ctx.charge_entities(1, "admit Creo model vertices")?;
         let vertex_position = ir.geometry.vertices.len();
-        source_carriers.admit_vertex(
-            ir,
-            Vertex {
-                id: vertex,
-                point: point_id,
-                tolerance: None,
-            },
-        )?;
+        source_carriers.admit_vertex(ir, Vertex::new(vertex, point_id))?;
         vertex_ids.admit(
             ir.geometry.vertices[vertex_position].id.as_str(),
             vertex_position,
@@ -4960,17 +4944,19 @@ pub(in super::super) fn transfer_native_brep(
             ctx,
             ir,
             Edge {
-                id,
-                carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                    Some(crate::identity::copy_checked_id(curve.as_str())?),
-                    param_range,
-                )
-                .map_err(cadmpeg_core::CodecError::malformed)?,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     crate::identity::compose_checked(&crate::identity::VISIBGEOM_VERTEX, start)?,
                     crate::identity::compose_checked(&crate::identity::VISIBGEOM_VERTEX, end)?,
                 )),
                 tolerance: stated_paths.get(curve_id).copied(),
+                ..Edge::new(
+                    id,
+                    cadmpeg_ir::topology::EdgeCarrier::new(
+                        Some(crate::identity::copy_checked_id(curve.as_str())?),
+                        param_range,
+                    )
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                )
             },
         )?;
         numbered_edges.admit(ir.geometry.edges[edge_position].id.as_str(), edge_position);
@@ -4994,15 +4980,9 @@ pub(in super::super) fn transfer_native_brep(
                 ctx,
                 ir,
                 Curve {
-                    parameter_range: None,
-                    id: curve,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                        record: geometry_section_record(scan, offset)?,
-                    }),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        cadmpeg_core::text::NonBlankString::new(format!(
                             "{curve_section_name}:{curve_id}"
                         ))
                         .ok_or_else(|| {
@@ -5010,8 +4990,13 @@ pub(in super::super) fn transfer_native_brep(
                                 "source object_id must not be empty",
                             )
                         })?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Curve::new(
+                        curve,
+                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                            record: geometry_section_record(scan, offset)?,
+                        }),
+                    )
                 },
             )?;
             let admitted = ir.geometry.curves[curve_position].id.as_str();
@@ -5103,21 +5088,16 @@ pub(in super::super) fn transfer_native_brep(
         ctx.charge_entities(1, "admit Creo model bodies")?;
         source_carriers.admit_body(
             ir,
-            Body {
-                id: crate::identity::copy_checked_id(body_id.as_str())?,
-                kind: if !wire_curves.is_empty() {
+            Body::new(
+                crate::identity::copy_checked_id(body_id.as_str())?,
+                if !wire_curves.is_empty() {
                     BodyKind::General
                 } else if closed {
                     BodyKind::Solid
                 } else {
                     BodyKind::Sheet
                 },
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            },
+            ),
         )?;
         ctx.charge_entities(1, "admit Creo model regions")?;
         ir.geometry.regions.push(Region::new(
@@ -5170,14 +5150,9 @@ pub(in super::super) fn transfer_native_brep(
                     ctx,
                     ir,
                     Surface {
-                        id: crate::identity::copy_checked_id(surface.as_str())?,
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                            record: geometry_section_record(scan, face_offset)?,
-                        }),
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: cadmpeg_core::text::NonBlankString::new(format!(
+                        source_object: Some(SourceObjectAssociation::new(
+                            cadmpeg_ir::codec_id!("creo"),
+                            cadmpeg_core::text::NonBlankString::new(format!(
                                 "{face_source_namespace}:{face_id}"
                             ))
                             .ok_or_else(|| {
@@ -5185,8 +5160,13 @@ pub(in super::super) fn transfer_native_brep(
                                     "source object_id must not be empty",
                                 )
                             })?,
-                            instance_path: Vec::new(),
-                        }),
+                        )),
+                        ..Surface::new(
+                            crate::identity::copy_checked_id(surface.as_str())?,
+                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                                record: geometry_section_record(scan, face_offset)?,
+                            }),
+                        )
                     },
                 )?;
                 surface_positions.admit(&ir.geometry.surfaces, ir.geometry.surfaces.len() - 1);
@@ -5261,16 +5241,13 @@ pub(in super::super) fn transfer_native_brep(
             );
             source_carriers.admit_face(
                 ir,
-                Face {
-                    id: crate::identity::copy_checked_id(face.as_str())?,
-                    shell: shell_id,
+                Face::new(
+                    crate::identity::copy_checked_id(face.as_str())?,
+                    shell_id,
                     surface,
-                    sense: face_sense,
-                    loops: face_loops,
-                    name: None,
-                    color: None,
-                    tolerance: None,
-                },
+                    face_sense,
+                    face_loops,
+                ),
             )?;
             losses.extend(inferred_owner_loss(scan, *face_id));
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
@@ -5593,11 +5570,7 @@ pub(in super::super) fn transfer_native_brep(
                                     pcurve_position,
                                 );
                             }
-                            Ok(Some(PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range: None,
-                            }))
+                            Ok(Some(PcurveUse::new(pcurve)))
                         })
                         .transpose()?
                         .flatten();
@@ -5607,16 +5580,17 @@ pub(in super::super) fn transfer_native_brep(
                         ctx,
                         ir,
                         Coedge {
-                            id,
-                            owner_loop: crate::identity::copy_checked_id(loop_id.as_str())?,
-                            edge: crate::identity::compose_checked(
-                                scan.curves.edge_namespace(half_edge.curve_id),
-                                half_edge.curve_id,
-                            )?,
-                            radial_next,
-                            sense: native_coedge_sense(half_edge.side),
                             pcurves,
-                            use_curve: None,
+                            ..Coedge::new(
+                                id,
+                                crate::identity::copy_checked_id(loop_id.as_str())?,
+                                crate::identity::compose_checked(
+                                    scan.curves.edge_namespace(half_edge.curve_id),
+                                    half_edge.curve_id,
+                                )?,
+                                radial_next,
+                                native_coedge_sense(half_edge.side),
+                            )
                         },
                     )?;
                 }
@@ -5739,17 +5713,16 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                 ctx,
                 ir,
                 Curve {
-                    parameter_range: None,
-                    id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        crate::identity::source_object_id_checked(format_args!(
                             "VisibGeom:{curve_id}"
                         ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Curve::new(
+                        id,
+                        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
+                    )
                 },
             )?;
             curve_ids.admit(

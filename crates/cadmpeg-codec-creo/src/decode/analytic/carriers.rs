@@ -338,16 +338,13 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 ctx,
                 ir,
                 Surface {
-                    id: id.clone(),
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        crate::identity::source_object_id_checked(format_args!(
                             "VisibGeom:{face_id}"
                         ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Surface::new(id.clone(), geometry)
                 },
             )?;
             reversed
@@ -752,18 +749,15 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                 ctx,
                 ir,
                 Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        crate::identity::source_object_id_checked(format_args!(
                             "{}{}",
                             namespace.source_prefix(),
                             row.id
                         ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Surface::new(id, geometry)
                 },
             )?;
         }
@@ -795,20 +789,19 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
             ctx,
             ir,
             Curve {
-                parameter_range: None,
-                id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                    record: geometry_section_record(scan, row.offset)?,
-                }),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
+                source_object: Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("creo"),
+                    crate::identity::source_object_id_checked(format_args!(
                         "{section_name}:{}",
                         row.id
                     ))?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Curve::new(
+                    id,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                        record: geometry_section_record(scan, row.offset)?,
+                    }),
+                )
             },
         )?;
     }

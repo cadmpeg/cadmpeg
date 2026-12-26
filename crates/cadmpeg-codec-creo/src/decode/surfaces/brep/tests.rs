@@ -426,17 +426,15 @@ fn side_zero_bindings(
 }
 
 fn z_circle_curve(id: u32, radius: f64) -> Curve {
-    Curve {
-        parameter_range: None,
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(crate::test_support::circle_geometry(
+    Curve::new(
+        CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+        CurveGeometry::Solved(crate::test_support::circle_geometry(
             [0.0; 3],
             [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
             radius,
         )),
-        source_object: None,
-    }
+    )
 }
 
 struct CylinderBoundaries {
@@ -773,18 +771,16 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             Vector3::new(-1.0, -1.0, 0.0),
         ),
     ] {
-        let curve = Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        let curve = Curve::new(
+            CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     origin,
                     direction.unit().expect("valid LineCurve fixture"),
                 )
                 .expect("valid LineCurve fixture"),
             )),
-            source_object: None,
-        };
+        );
         ir.geometry.curves.extend([curve.clone(), curve]);
     }
 
@@ -934,11 +930,9 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
         for (index, start) in outer_points.iter().enumerate() {
             let end = outer_points[(index + 1) % outer_points.len()];
             let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-            curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
-                parameter_range: None,
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            curves.push(Curve::new(
+                CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(start[0], start[1], 0.0),
                         Vector3::new(
@@ -949,14 +943,12 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     )
                     .expect("line"),
                 )),
-            });
+            ));
         }
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
-            curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
-                parameter_range: None,
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            curves.push(Curve::new(
+                CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                         Point3::new(center, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -965,7 +957,7 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     )
                     .expect("circle"),
                 )),
-            });
+            ));
         }
         let polygons = [
             vec![[second_center - 1.0, 0.0], [second_center + 1.0, 0.0]],
@@ -1076,11 +1068,9 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         for (index, start) in outer_points.iter().enumerate() {
             let end = outer_points[(index + 1) % outer_points.len()];
             let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-            curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
-                parameter_range: None,
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            curves.push(Curve::new(
+                CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(start[0], start[1], 0.0),
                         Vector3::new(
@@ -1091,11 +1081,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     )
                     .expect("line"),
                 )),
-            });
+            ));
         }
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
             curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
                 parameter_range: Some(
                     cadmpeg_ir::topology::IncreasingParameterInterval::new([
                         0.0,
@@ -1107,28 +1096,30 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     ])
                     .expect("increasing arc"),
                 ),
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::new(center, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        if shifted {
-                            Vector3::new(0.0, if id % 2 == 0 { -1.0 } else { 1.0 }, 0.0)
-                        } else {
-                            Vector3::new(
-                                if id % 2 == 0 && complementary {
-                                    -1.0
-                                } else {
-                                    1.0
-                                },
-                                0.0,
-                                0.0,
-                            )
-                        },
-                        1.0,
-                    )
-                    .expect("circle"),
-                )),
+                ..Curve::new(
+                    CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                            Point3::new(center, 0.0, 0.0),
+                            Vector3::new(0.0, 0.0, 1.0),
+                            if shifted {
+                                Vector3::new(0.0, if id % 2 == 0 { -1.0 } else { 1.0 }, 0.0)
+                            } else {
+                                Vector3::new(
+                                    if id % 2 == 0 && complementary {
+                                        -1.0
+                                    } else {
+                                        1.0
+                                    },
+                                    0.0,
+                                    0.0,
+                                )
+                            },
+                            1.0,
+                        )
+                        .expect("circle"),
+                    )),
+                )
             });
         }
         let polygons = [
@@ -1463,10 +1454,11 @@ fn assert_sampled_curve_transfer_withdraws_losses(
         },
     )
     .collect();
-    let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
+    let surface = |id: u32, geometry: SolvedSurfaceGeometry| {
+        Surface::new(
+            SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(geometry),
+        )
     };
     let mut ir = CadIr::empty();
     for (id, (_, geometry)) in [10, 11].into_iter().zip(surfaces) {

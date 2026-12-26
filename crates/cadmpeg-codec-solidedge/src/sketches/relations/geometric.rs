@@ -805,7 +805,7 @@ fn project_offset(
         "project Solid Edge sketch offset constraint",
         SketchRelation::Offset(SketchOffset {
             pairs,
-            distance: Dimension::Literal(length),
+            ..SketchOffset::new(Dimension::Literal(length))
         }),
     )?;
     Ok(MemberOutcome::Emitted)

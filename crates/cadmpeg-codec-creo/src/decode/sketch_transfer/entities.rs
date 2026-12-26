@@ -144,14 +144,12 @@ fn placed_source_object(
     object_id: impl std::fmt::Display,
 ) -> Result<SourceObjectAssociation, cadmpeg_core::CodecError> {
     let object_id = format!("{object_id}");
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("creo"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("creo"),
+        cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("source object_id must not be empty")
         })?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 pub(super) struct SectionEntityTransfer<'a> {
@@ -841,10 +839,8 @@ pub(super) fn transfer_section_entities(
                 ctx,
                 ir,
                 Curve {
-                    parameter_range: None,
-                    id,
-                    geometry,
                     source_object: Some(placed_source_object(source)?),
+                    ..Curve::new(id, geometry)
                 },
             )?;
             Ok(())

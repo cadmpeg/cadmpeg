@@ -520,13 +520,9 @@ pub(super) fn transfer_fc05_cap_circles(
                 ctx,
                 ir,
                 Curve {
-                    parameter_range: None,
-                    id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
+                    source_object: Some(SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("creo"),
+                        cadmpeg_core::text::NonBlankString::new(format!(
                             "VisibGeom:{}",
                             circle.curve_id
                         ))
@@ -535,8 +531,11 @@ pub(super) fn transfer_fc05_cap_circles(
                                 "source object_id must not be empty",
                             )
                         })?,
-                        instance_path: Vec::new(),
-                    }),
+                    )),
+                    ..Curve::new(
+                        id,
+                        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
+                    )
                 },
             )?;
         }

@@ -103,12 +103,7 @@ pub(crate) fn decode(
             .framing
             .principal_unit
             .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
-            .map(|length| cadmpeg_ir::design::units::UnitSystem {
-                length,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            .map(cadmpeg_ir::design::units::UnitSystem::new);
         definition.kind.get_or_insert(
             if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
                 cadmpeg_ir::products::ProductDefinitionKind::Assembly

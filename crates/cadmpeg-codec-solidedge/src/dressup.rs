@@ -138,11 +138,7 @@ struct Read {
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
@@ -197,11 +193,8 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
         standard: Some(crate::thread::standard_size(designation, None)?),
         major_diameter: Some(Dimension::Literal(major)),
         minor_diameter: Some(Dimension::Literal(minor)),
-        pitch_diameter: None,
-        pitch: None,
-        hand: None,
         length: depth.map(ThreadLength::Blind),
-        modeled: None,
+        ..ThreadSpec::new()
     })
 }
 
@@ -235,11 +228,8 @@ fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, bool)> {
             standard: Some(standard),
             major_diameter: Some(major_mm),
             minor_diameter: Some(minor_mm),
-            pitch_diameter: None,
-            pitch: None,
-            hand: None,
             length: depth.map(ThreadLength::Blind),
-            modeled: None,
+            ..ThreadSpec::new()
         },
         standard_absent,
     ))
@@ -377,21 +367,20 @@ fn variable_size(
         .into_iter()
         .map(|(fraction, value)| {
             Ok(ValueStation {
-                at: StationAt::Parameter {
+                value: Some(Dimension::Literal(value)),
+                ..ValueStation::new(StationAt::Parameter {
                     along: Along::Chain {},
                     fraction: Some(Dimension::Literal(
                         Fraction::new(fraction)
                             .ok_or_else(|| "the fraction is invalid".to_owned())?,
                     )),
-                },
-                value: Some(Dimension::Literal(value)),
+                })
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(FilletSize::Variable(Stations {
         points,
-        law: None,
-        chain_start: None,
+        ..Stations::new()
     }))
 }
 
@@ -547,8 +536,8 @@ fn hole(
             };
             HoleHead::Countersink(Cone {
                 diameter: Some(length(head_diameter, "countersink diameter")?),
-                depth: None,
                 angle: Some(angle(radians, "countersink angle")?),
+                ..Cone::new()
             })
         }
         HOLE_COUNTERBORE => {
@@ -598,29 +587,22 @@ fn hole(
     .ok_or_else(|| format!("the extent kind {kind} is not 13, 14 or 16"))?;
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
-            positions,
-            start: None,
             direction: Some(direction(frame, side)?),
-            shape: HoleShape::Bore(Bore {
-                diameter: Some(length(diameter, "hole diameter")?),
-                head: Some(head),
-                taper: None,
-                bottom: None,
-                near_chamfer: None,
-                neck_chamfer: None,
-                far_chamfer: None,
-            }),
             extent: Some(extent),
-            standard: None,
             thread,
-            targets: Some(Targets::Selected(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            series: Vec::new(),
+            targets: Some(Targets::Selected(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
             native_options: side_options(side),
-            source_settings: BTreeMap::new(),
+            ..Hole::new(
+                positions,
+                HoleShape::Bore(Bore {
+                    diameter: Some(length(diameter, "hole diameter")?),
+                    head: Some(head),
+                    ..Bore::new()
+                }),
+            )
         })),
         selection_unread: false,
         thread: thread_notes,
@@ -773,8 +755,7 @@ fn round(
             edges,
             section: FilletSection {
                 size: Some(size),
-                profile: None,
-                weight: None,
+                ..FilletSection::new()
             },
             spine: None,
             hold: [None, None],
@@ -791,9 +772,7 @@ fn round(
     Ok(Read {
         operation: FeatureOperation::Fillet(Box::new(Fillet {
             sets,
-            controls: BlendControls::default(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Fillet::new(BlendControls::default())
         })),
         selection_unread,
         thread: ThreadNotes::default(),
@@ -863,16 +842,12 @@ fn chamfer(
             sets: selections
                 .into_iter()
                 .map(|edges| ChamferSet {
-                    edges,
                     size: Some(size.clone()),
                     reference: reference.clone(),
-                    flip: None,
-                    measure: None,
+                    ..ChamferSet::new(edges)
                 })
                 .collect(),
-            controls: BlendControls::default(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Chamfer::new(BlendControls::default())
         })),
         selection_unread: !stated || has_reference,
         thread: ThreadNotes::default(),
@@ -907,17 +882,11 @@ fn thinwall(
     let (removed, stated) = face_selection(&proxy);
     Ok(Read {
         operation: FeatureOperation::Shell(Box::new(ShellFeature {
-            bodies: None,
-            removed,
             thickness: Some(Thickness::OneSide {
                 value: Some(length(thickness, "wall thickness")?),
                 side: Some(WallSide::Inside),
             }),
-            faces: Vec::new(),
-            join: None,
-            face_meeting: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..ShellFeature::new(removed)
         })),
         selection_unread: !stated,
         thread: ThreadNotes::default(),

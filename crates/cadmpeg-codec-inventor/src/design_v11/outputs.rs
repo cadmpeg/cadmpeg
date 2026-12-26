@@ -96,7 +96,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
                     generator: None,
                     index: None,
                 }),
-                native: None,
+                ..NameEntry::new()
             },
         );
     }
