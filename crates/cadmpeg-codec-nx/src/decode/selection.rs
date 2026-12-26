@@ -245,42 +245,28 @@ pub(super) fn select_terminal_feature_bodies(
 }
 
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
-    let mut used: HashSet<String, FastBuildHasher> = {
-        let index = BodyIndex::new(&ir.geometry);
+    let used: HashSet<String, FastBuildHasher> = {
+        let geometry = &ir.geometry;
+        let index = BodyIndex::new(geometry);
         let mut reached = ReachedIds::default();
-        for body in &ir.geometry.bodies {
+        for body in &geometry.bodies {
             if selected.contains(&body.id) {
                 index.walk(UsedRecord::Body(&body.id), |record| {
                     reached.insert(record.as_str())
                 });
             }
         }
+        reached.extend(geometry.surfaces.iter().map(|row| row.id.as_str()));
+        reached.extend(geometry.curves.iter().map(|row| row.id.as_str()));
+        reached.extend(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .map(|row| row.id.as_str()),
+        );
+        reached.extend(geometry.procedural_curves.iter().map(|row| row.id.as_str()));
         reached.into_iter().map(str::to_owned).collect()
     };
-    used.extend(
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|record| record.id.as_str().to_owned()),
-    );
-    used.extend(
-        ir.geometry
-            .curves
-            .iter()
-            .map(|record| record.id.as_str().to_owned()),
-    );
-    used.extend(
-        ir.geometry
-            .procedural_surfaces
-            .iter()
-            .map(|record| record.id.as_str().to_owned()),
-    );
-    used.extend(
-        ir.geometry
-            .procedural_curves
-            .iter()
-            .map(|record| record.id.as_str().to_owned()),
-    );
     ir.geometry.cut_to(|id| used.contains(id));
 }
 
