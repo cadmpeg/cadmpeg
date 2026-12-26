@@ -223,7 +223,11 @@ fn single_planar_geometric_relationship_projects_coincident_with_occurrence_cont
         &HashMap::from([(rec, place)]),
         &geom_model,
     );
-    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(losses.len(), 2, "{losses:?}");
+    assert_eq!(
+        losses[1].code,
+        F3dLossCode::FeatureDesignOperandNative.kind()
+    );
     assert_eq!(
         losses[0].code,
         F3dLossCode::AssemblyGeometricAlignmentNative.kind()
@@ -384,8 +388,12 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
         losses.iter().map(|l| l.code.clone()).collect::<Vec<_>>(),
         vec![
             F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
             F3dLossCode::AssemblyDesignJointUnprojected.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
             F3dLossCode::AssemblyDesignJointUnprojected.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
         ]
     );
     let FeatureOperation::Joint(cyl_zero) = &features[0].definition.operation else {
@@ -509,7 +517,10 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         (
             JointKind::Native(nonblank_literal!("f3d:geometric_cylindrical_offset")),
             Some(NativeOption::Length(Dimension::Parameter(offset))),
-            vec![F3dLossCode::AssemblyDesignJointUnprojected.kind()]
+            vec![
+                F3dLossCode::AssemblyDesignJointUnprojected.kind(),
+                F3dLossCode::FeatureDesignOperandNative.kind()
+            ]
         )
     );
     assert_eq!(
@@ -517,7 +528,10 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         (
             JointKind::Concentric,
             None,
-            vec![F3dLossCode::AssemblyGeometricAlignmentNative.kind()]
+            vec![
+                F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+                F3dLossCode::FeatureDesignOperandNative.kind()
+            ]
         )
     );
 }
@@ -767,7 +781,7 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
         &HashMap::from([pl_ang, pl_conc, pl_len, pl_m0]),
         &geom_model,
     );
-    assert_eq!(losses.len(), 3, "{losses:?}");
+    assert_eq!(losses.len(), 6, "{losses:?}");
 
     let mut ir = CadIr::empty();
     ir.model.product_definitions = geom_model.model.definitions;
