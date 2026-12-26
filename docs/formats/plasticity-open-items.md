@@ -2,7 +2,7 @@
 
 # Plasticity open items
 
-### PL-5303. Embedded tessellated display mesh `bufferViews` layout
+### PL-5340. Embedded tessellated display mesh `bufferViews` layout
 
 **Question.** What exact binary layouts do the untyped `meshes[].primitives[]` sub-buffers (`groups`, `faces`, `faceOrder`, `edges`, `bboxes`) store inside the `BIN\0` chunk?
 
@@ -10,7 +10,7 @@
 
 **Need.** Build a single unit cube in Plasticity, save it as `.plasticity`, and compare the `meshes[].primitives[]` buffer view byte lengths and contents against the cube face and edge counts and known vertex coordinates.
 
-### PL-5303A. Non-body scene entries (`measurements`, `empties`, `images`, `objects`, `constructionPlanes`)
+### PL-5340A. Non-body scene entries (`measurements`, `empties`, `images`, `objects`, `constructionPlanes`)
 
 **Question.** What JSON schemas and optional `BIN\0` references do `measurements`, `empties`, `images`, `objects`, and `constructionPlanes` entries use?
 
@@ -18,7 +18,7 @@
 
 **Need.** Save minimal Plasticity documents containing one linear measurement, one empty, one reference image, and one construction plane, then record each entry's JSON keys and referenced `bufferViews`.
 
-### PL-5303B. Color space of `materials[].pbrMetallicRoughness.baseColorFactor`
+### PL-5340B. Color space of `materials[].pbrMetallicRoughness.baseColorFactor`
 
 **Question.** Are `baseColorFactor` RGB components stored in linear light or sRGB space, and how do clearcoat, specular, transmission, and IOR fields map to neutral appearance properties?
 
