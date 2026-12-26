@@ -4150,8 +4150,12 @@ merged face merges those names; otherwise it has no structured name. A name
 that mentions, at any depth, a feature that the state with the face does not
 depend on (`cadir-v11.md` §5.3), such as a flat pattern in the folded state or a
 sheet-metal row that stands after the state, is not stated in that state: the
-entry keeps its native name, and `design.state-name-native` names the feature.
-No list names another maker of the face in its place.
+entry keeps its native name. No list names another maker of the face in its
+place. Two readings withhold such a name without a loss: that of an inactive
+configuration, for a feature its last state does not depend on, and that of an
+earlier state, for a feature that the regeneration order places after the mark
+of the state or does not place. `design.state-name-native` names the features of
+the names that these readings leave and the state still cannot hold.
 
 A state stores the lists of its faces in its own name table: the native name of
 a face is the face's one `FACE_ID_2001` list, and the lists of a merged face
