@@ -332,61 +332,6 @@ pub(crate) fn decode(
                 }
                 losses.extend(std::mem::take(&mut doc_tables.losses));
 
-                let (wire_bodies, features, sketches) = shapes::decode_shapes_and_steps(
-                    ctx,
-                    &tree,
-                    &doc_tables,
-                    opened.header.format_version,
-                    &work,
-                    &mut ir,
-                    &mut losses,
-                )?;
-                if wire_bodies > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
-                        wire_bodies.to_string(),
-                    );
-                }
-                if features > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.feature_count"),
-                        features.to_string(),
-                    );
-                }
-                if sketches > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.sketch_count"),
-                        sketches.to_string(),
-                    );
-                }
-
-                structure::decode_structure(
-                    &StructureInputs {
-                        ctx,
-                        tree: &tree,
-                        doc_header: parsed_doc_header.as_ref(),
-                        tables: &doc_tables,
-                        format_version: opened.header.format_version,
-                        solid_hints: &[],
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
-
-                crate::sheets::project(
-                    &crate::sheets::ProjectEnv {
-                        ctx,
-                        token,
-                        tree: &tree,
-                        tables: &doc_tables,
-                        format_version: opened.header.format_version,
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
-
                 let solids_outcome = crate::solids::decode_solids(
                     ctx,
                     &tree,
@@ -466,6 +411,61 @@ pub(crate) fn decode(
                         );
                     }
                 }
+
+                let (wire_bodies, features, sketches) = shapes::decode_shapes_and_steps(
+                    ctx,
+                    &tree,
+                    &doc_tables,
+                    opened.header.format_version,
+                    &work,
+                    &mut ir,
+                    &mut losses,
+                )?;
+                if wire_bodies > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
+                        wire_bodies.to_string(),
+                    );
+                }
+                if features > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.feature_count"),
+                        features.to_string(),
+                    );
+                }
+                if sketches > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.sketch_count"),
+                        sketches.to_string(),
+                    );
+                }
+
+                structure::decode_structure(
+                    &StructureInputs {
+                        ctx,
+                        tree: &tree,
+                        doc_header: parsed_doc_header.as_ref(),
+                        tables: &doc_tables,
+                        format_version: opened.header.format_version,
+                        solid_hints: &[],
+                        work: &work,
+                    },
+                    &mut ir,
+                    &mut losses,
+                )?;
+
+                crate::sheets::project(
+                    &crate::sheets::ProjectEnv {
+                        ctx,
+                        token,
+                        tree: &tree,
+                        tables: &doc_tables,
+                        format_version: opened.header.format_version,
+                        work: &work,
+                    },
+                    &mut ir,
+                    &mut losses,
+                )?;
 
                 let inv = inventory_payloads(&tree, &work)?;
                 attributes.insert(

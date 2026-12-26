@@ -20,10 +20,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NativeName};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, NameEntry, NameKind, NameTable, NativeName, TopoName,
+};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -39,7 +41,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, Hand, NativeOptions, SolidOutput, Thickness,
 };
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, SetSelection,
@@ -209,6 +211,9 @@ pub(crate) fn decode_shapes_and_steps(
         record_to_feature: HashMap::new(),
         body_by_key: index_existing_bodies(ir),
         emitted_wire_bodies: Vec::new(),
+        claimed_bodies: BTreeSet::new(),
+        claimed_body_ids: Vec::new(),
+        body_names: BTreeMap::new(),
         pio_formats: collect_pio_formats(tree, format_version),
         visited_records: BTreeSet::new(),
     };
@@ -262,8 +267,11 @@ struct ShapesDecoder<'a, 'b, 'c> {
     sketches: Vec<Sketch>,
     sketch_entities: Vec<SketchEntity<Planar>>,
     record_to_feature: HashMap<u32, FeatureId>,
-    body_by_key: HashMap<String, BodyId>,
+    body_by_key: HashMap<String, Vec<BodyId>>,
     emitted_wire_bodies: Vec<BodyId>,
+    claimed_bodies: BTreeSet<String>,
+    claimed_body_ids: Vec<BodyId>,
+    body_names: BTreeMap<EntityRef, NameEntry>,
     pio_formats: HashMap<u32, PioKind>,
     visited_records: BTreeSet<u32>,
 }
@@ -311,13 +319,13 @@ impl ShapesDecoder<'_, '_, '_> {
         }
         match rt {
             kind::EXTRUDE => {
-                self.emit_extrude(rec, depth)?;
+                self.emit_extrude(rec, depth, false)?;
             }
             kind::SWEEP => {
-                self.emit_sweep(rec, depth)?;
+                self.emit_sweep(rec, depth, false)?;
             }
             kind::MULTIPLE_EXTRUDE => {
-                self.emit_multiple_extrude(rec, depth)?;
+                self.emit_multiple_extrude(rec, depth, false)?;
             }
             kind::CSG_SOLID => {
                 self.emit_csg_solid(rec, depth)?;
@@ -492,6 +500,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         rec: Record<'_>,
         _depth: usize,
+        is_hidden_operand: bool,
     ) -> Result<Option<FeatureId>, CodecError> {
         let payload = rec.payload();
         if payload.len() != self.ab + 0xb8 || !self.work.charge() {
@@ -519,8 +528,9 @@ impl ShapesDecoder<'_, '_, '_> {
         }
         let stem = record_identity_stem(rec);
         let sketch_id = self.push_sketch_feature(&stem, frame, &profiles)?;
-        let has_body = self.has_parasolid_body_child(rec.index());
-        if !has_body {
+        let has_body =
+            self.body_by_key.contains_key(&stem) || self.has_parasolid_body_child(rec.index());
+        if !has_body && !is_hidden_operand {
             self.stats.missing_extrude_bodies += 1;
         }
         let feat_id = self.push_feature(
@@ -546,6 +556,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 source_settings: NativeOptions::new(),
             })),
         );
+        self.record_feature_bodies(&feat_id, &stem);
         self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
@@ -554,6 +565,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         rec: Record<'_>,
         _depth: usize,
+        is_hidden_operand: bool,
     ) -> Result<Option<FeatureId>, CodecError> {
         let payload = rec.payload();
         if payload.len() != self.ab + 0xb8 || !self.work.charge() {
@@ -616,7 +628,9 @@ impl ShapesDecoder<'_, '_, '_> {
                 spine_point: None,
             });
         }
-        if !self.has_parasolid_body_child(rec.index()) {
+        let has_body =
+            self.body_by_key.contains_key(&stem) || self.has_parasolid_body_child(rec.index());
+        if !has_body && !is_hidden_operand {
             self.stats.missing_mxtrd_bodies += 1;
         }
         let feat_id = self.push_feature(
@@ -645,6 +659,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 source_settings: NativeOptions::new(),
             })),
         );
+        self.record_feature_bodies(&feat_id, &stem);
         self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
@@ -653,6 +668,7 @@ impl ShapesDecoder<'_, '_, '_> {
         &mut self,
         rec: Record<'_>,
         _depth: usize,
+        is_hidden_operand: bool,
     ) -> Result<Option<FeatureId>, CodecError> {
         let payload = rec.payload();
         if payload.len() != self.ab + 0xd8 || !self.work.charge() {
@@ -679,10 +695,12 @@ impl ShapesDecoder<'_, '_, '_> {
         let axis_x = self
             .find_sweep_axis_x(rec.index(), &profiles)
             .unwrap_or(0.0);
-        if !self.has_parasolid_body_child(rec.index()) {
+        let stem = record_identity_stem(rec);
+        let has_body =
+            self.body_by_key.contains_key(&stem) || self.has_parasolid_body_child(rec.index());
+        if !has_body && !is_hidden_operand {
             self.stats.missing_sweep_bodies += 1;
         }
-        let stem = record_identity_stem(rec);
         let sketch_id = self.push_sketch_feature(&stem, frame.clone(), &profiles)?;
         let axis_origin = FinitePoint3::new(Point3::new(
             frame.origin.get().x + axis_x * frame.x_axis.as_raw().x,
@@ -747,6 +765,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }))
         };
         let feat_id = self.push_feature(&stem, op);
+        self.record_feature_bodies(&feat_id, &stem);
         self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
@@ -766,6 +785,8 @@ impl ShapesDecoder<'_, '_, '_> {
         }
         let opcode = payload[self.ab + 0xf1];
         let stem = record_identity_stem(rec);
+        let parent_has_body =
+            self.body_by_key.contains_key(&stem) || self.has_parasolid_body_child(rec.index());
 
         // Emit operand children first so they precede this CSG feature in tree order.
         let mut operand_features = Vec::new();
@@ -775,17 +796,19 @@ impl ShapesDecoder<'_, '_, '_> {
             };
             match child.rec_type() {
                 kind::EXTRUDE => {
-                    if let Some(fid) = self.emit_extrude(child, depth + 1)? {
+                    if let Some(fid) = self.emit_extrude(child, depth + 1, parent_has_body)? {
                         operand_features.push(fid);
                     }
                 }
                 kind::SWEEP => {
-                    if let Some(fid) = self.emit_sweep(child, depth + 1)? {
+                    if let Some(fid) = self.emit_sweep(child, depth + 1, parent_has_body)? {
                         operand_features.push(fid);
                     }
                 }
                 kind::MULTIPLE_EXTRUDE => {
-                    if let Some(fid) = self.emit_multiple_extrude(child, depth + 1)? {
+                    if let Some(fid) =
+                        self.emit_multiple_extrude(child, depth + 1, parent_has_body)?
+                    {
                         operand_features.push(fid);
                     }
                 }
@@ -920,7 +943,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }))
             }
             0x1a => {
-                let bodies = self.body_by_key.get(&stem).map(|id| vec![id.clone()]);
+                let bodies = self.body_by_key.get(&stem).cloned();
                 FeatureOperation::Stored {
                     bodies,
                     tessellations: Vec::new(),
@@ -939,6 +962,7 @@ impl ShapesDecoder<'_, '_, '_> {
         };
 
         let feat_id = self.push_feature(&stem, op);
+        self.record_feature_bodies(&feat_id, &stem);
         self.record_to_feature.insert(rec.index(), feat_id.clone());
         Ok(Some(feat_id))
     }
@@ -946,9 +970,9 @@ impl ShapesDecoder<'_, '_, '_> {
     fn emit_stored_or_native(&mut self, rec: Record<'_>, kind_tag: &str, stat_key: &'static str) {
         *self.stats.unverified_steps.entry(stat_key).or_default() += 1;
         let stem = record_identity_stem(rec);
-        let op = if let Some(body_id) = self.body_by_key.get(&stem) {
+        let op = if let Some(bodies) = self.body_by_key.get(&stem).cloned() {
             FeatureOperation::Stored {
-                bodies: Some(vec![body_id.clone()]),
+                bodies: Some(bodies),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
                 native_options: NativeOptions::new(),
@@ -961,6 +985,7 @@ impl ShapesDecoder<'_, '_, '_> {
             )
         };
         let feat_id = self.push_feature(&stem, op);
+        self.record_feature_bodies(&feat_id, &stem);
         self.record_to_feature.insert(rec.index(), feat_id);
     }
 
@@ -1076,6 +1101,31 @@ impl ShapesDecoder<'_, '_, '_> {
         id
     }
 
+    fn record_feature_bodies(&mut self, feat_id: &FeatureId, stem: &str) {
+        let Some(bodies) = self.body_by_key.get(stem) else {
+            return;
+        };
+        let multi = bodies.len() > 1;
+        for (idx, id) in bodies.iter().enumerate() {
+            if self.claimed_bodies.insert(id.as_str().to_owned()) {
+                self.claimed_body_ids.push(id.clone());
+            }
+            let index = if multi { u32::try_from(idx).ok() } else { None };
+            self.body_names
+                .entry(EntityRef::Body(id.clone()))
+                .or_insert_with(|| NameEntry {
+                    name: Some(TopoName::Generated {
+                        kind: NameKind::Body,
+                        feature: feat_id.clone(),
+                        role: Some(GenerationRole::Body),
+                        generator: None,
+                        index,
+                    }),
+                    native: None,
+                });
+        }
+    }
+
     fn install_timeline(&mut self, ir: &mut CadIr) {
         let def_id = if let Some(first) = ir.model.product_definitions.first() {
             first.id.clone()
@@ -1102,13 +1152,51 @@ impl ShapesDecoder<'_, '_, '_> {
         ir.design.features.append(&mut self.features);
         ir.design.sketches.append(&mut self.sketches);
         ir.design.sketch_entities.append(&mut self.sketch_entities);
-        let unproduced = std::mem::take(&mut self.emitted_wire_bodies);
+        if !self.body_names.is_empty() {
+            let mut names = std::mem::take(&mut ir.design.names).into_entries();
+            for (entity, entry) in std::mem::take(&mut self.body_names) {
+                names.entry(entity).or_insert(entry);
+            }
+            ir.design.names = NameTable::from(names);
+        }
+        let mut unproduced = std::mem::take(&mut self.emitted_wire_bodies);
+        let mut seen: BTreeSet<String> = unproduced
+            .iter()
+            .map(|b| b.as_str().to_owned())
+            .chain(self.claimed_bodies.iter().cloned())
+            .collect();
+        if let Some(root_def) = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|def| def.id == def_id)
+        {
+            for body_id in &root_def.bodies {
+                if seen.insert(body_id.as_str().to_owned()) {
+                    unproduced.push(body_id.clone());
+                }
+            }
+        }
+        let claimed = std::mem::take(&mut self.claimed_body_ids);
+        let current = if claimed.is_empty() {
+            Vec::new()
+        } else {
+            vec![CurrentState {
+                at: Position::After(Member::Container(container_id.clone())),
+                bodies: claimed,
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            }]
+        };
         if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
             scope.roots.push(container_id);
+            scope.current.extend(current);
             scope.unproduced.extend(unproduced);
         } else {
             let mut scope = DesignScope::new(def_id);
             scope.roots.push(container_id);
+            scope.current = current;
             scope.unproduced.extend(unproduced);
             ir.design.scopes.push(scope);
         }
@@ -1358,15 +1446,28 @@ fn record_identity_stem(rec: Record<'_>) -> String {
     format!("o{}", rec.index())
 }
 
-fn index_existing_bodies(ir: &CadIr) -> HashMap<String, BodyId> {
-    let mut map = HashMap::new();
+fn index_existing_bodies(ir: &CadIr) -> HashMap<String, Vec<BodyId>> {
+    let mut map: HashMap<String, Vec<BodyId>> = HashMap::new();
     for body in &ir.geometry.bodies {
         let s = body.id.as_str();
-        if let Some(rest) = s
-            .split(':')
-            .find(|part| part.starts_with('u') && part.len() == 33)
+        let Some(rest) = s.split(':').nth(1) else {
+            continue;
+        };
+        let stem = match rest.rsplit_once('-') {
+            Some((prefix, suffix))
+                if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                prefix
+            }
+            _ => rest,
+        };
+        if (stem.starts_with('u') && stem.len() == 33)
+            || (stem.starts_with('r') && stem.len() > 1)
+            || (stem.starts_with('o') && stem.len() > 1)
         {
-            map.insert(rest.to_owned(), body.id.clone());
+            map.entry(stem.to_owned())
+                .or_default()
+                .push(body.id.clone());
         }
     }
     map

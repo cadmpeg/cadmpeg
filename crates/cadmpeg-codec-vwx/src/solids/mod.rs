@@ -15,6 +15,7 @@
 
 pub(crate) mod parasolid;
 pub(crate) mod primitives;
+pub(crate) mod profile_brep;
 #[cfg(test)]
 mod tests;
 
@@ -29,8 +30,12 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
+use crate::curves::{self, Shape2d};
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordTree};
+
+/// Pitch magnitude below which a sweep (`34`) is treated as a pure revolution.
+const ZERO_PITCH_TOL: f64 = 1.0e-9;
 
 /// Helper group tags skipped during 3D geometry extraction.
 const SKIP_GROUP_TAGS: &[[u8; 4]] = &[
@@ -124,6 +129,7 @@ struct SolidsWalker<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
     tree: &'a RecordTree<'a>,
     layout: BodyVersionLayout,
+    format_version: u32,
     work: &'a WorkBudget,
     ir: &'a mut CadIr,
     source_fidelity: &'a mut SourceFidelity,
@@ -179,6 +185,7 @@ pub(crate) fn decode_solids<'a>(
         ctx,
         tree,
         layout,
+        format_version,
         work,
         ir,
         source_fidelity,
@@ -293,37 +300,43 @@ impl SolidsWalker<'_, '_> {
 
             kind::EXTRUDE => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                if bodies.is_empty() {
-                    self.missing.extrude_24 += 1;
-                    return Ok(());
-                }
                 let local = self.read_object_matrix(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
+                if bodies.is_empty() {
+                    if !self.try_build_extrude(rec, placed, owner_layer, owner_symdef) {
+                        self.missing.extrude_24 += 1;
+                    }
+                    return Ok(());
+                }
                 self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef)
             }
 
             kind::SWEEP => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                if bodies.is_empty() {
-                    self.missing.sweep_34 += 1;
-                    return Ok(());
-                }
                 let local = self.read_object_matrix(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
+                if bodies.is_empty() {
+                    if !self.try_build_sweep(rec, placed, owner_layer, owner_symdef) {
+                        self.missing.sweep_34 += 1;
+                    }
+                    return Ok(());
+                }
                 self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef)
             }
 
             kind::MULTIPLE_EXTRUDE => {
                 let bodies = self.collect_direct_114_sec19(idx);
+                let local = self.read_object_matrix(rec);
+                let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
-                    self.missing.multiple_extrude_38 += 1;
+                    if !self.try_build_multiple_extrude(rec, placed, owner_layer, owner_symdef) {
+                        self.missing.multiple_extrude_38 += 1;
+                    }
                     return Ok(());
                 }
-                let local = self.read_object_matrix(rec);
                 if local.is_some_and(|m| m != Transform::identity()) {
                     self.missing.multi_extrude_local_38 += 1;
                 }
-                let placed = self.compose_or_warn(rec, parent_transform, local);
                 self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef)
             }
 
@@ -737,6 +750,214 @@ impl SolidsWalker<'_, '_> {
         primitives::read_matrix_12(raw, mat_off)
     }
 
+    fn collect_profile_shapes(&self, owner_idx: u32) -> (Vec<Shape2d>, Option<f64>) {
+        let mut profiles = Vec::new();
+        let mut locus_x = None;
+        for child_idx in self.tree.children(owner_idx) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if !curves::is_shape_2d(child.rec_type()) {
+                continue;
+            }
+            if let Ok(Some(shape)) =
+                curves::read_shape_2d(self.tree, child, self.format_version, self.work)
+            {
+                if child.rec_type() == kind::LOCUS {
+                    if locus_x.is_none() {
+                        locus_x = shape.point.map(|p| p[0]);
+                    }
+                    continue;
+                }
+                profiles.push(shape);
+            }
+        }
+        (profiles, locus_x)
+    }
+
+    fn try_build_extrude(
+        &mut self,
+        rec: Record<'_>,
+        placement: Option<Transform>,
+        owner_layer: Option<u32>,
+        owner_symdef: Option<u32>,
+    ) -> bool {
+        let raw = rec.raw_bytes();
+        let (Some(bot), Some(top)) = (
+            self.layout
+                .ab
+                .checked_add(0xa4)
+                .and_then(|off| cadmpeg_core::decode::View::f64_le_at(raw, off)),
+            self.layout
+                .ab
+                .checked_add(0xac)
+                .and_then(|off| cadmpeg_core::decode::View::f64_le_at(raw, off)),
+        ) else {
+            return false;
+        };
+        let (profiles, _) = self.collect_profile_shapes(rec.index());
+        if profiles.is_empty() {
+            return false;
+        }
+        let base_scope = object_scope(rec);
+        let multi = profiles.len() > 1;
+        let mut emitted_any = false;
+        let mut failed = 0_usize;
+        for (pos, shape) in profiles.iter().enumerate() {
+            let scope = if multi {
+                format!("{base_scope}-{pos}")
+            } else {
+                base_scope.clone()
+            };
+            match profile_brep::build_extrude_one(
+                &scope,
+                shape,
+                bot,
+                top,
+                placement,
+                self.work,
+                &mut self.ir.geometry,
+            ) {
+                Ok(body_id) => {
+                    self.record_body(rec, owner_layer, owner_symdef, body_id);
+                    emitted_any = true;
+                }
+                Err(msg) => {
+                    failed += 1;
+                    self.losses
+                        .push(VwxLossCode::SolidCacheMissing.note(format!(
+                            "record {} (type 24) profile {pos}: cannot reconstruct extruded body: {msg}",
+                            rec.index()
+                        )));
+                }
+            }
+        }
+        emitted_any || failed > 0
+    }
+
+    fn try_build_sweep(
+        &mut self,
+        rec: Record<'_>,
+        placement: Option<Transform>,
+        owner_layer: Option<u32>,
+        owner_symdef: Option<u32>,
+    ) -> bool {
+        let raw = rec.raw_bytes();
+        let ab = self.layout.ab;
+        let read_f64 = |rel: usize| {
+            ab.checked_add(rel)
+                .and_then(|off| cadmpeg_core::decode::View::f64_le_at(raw, off))
+        };
+        let (Some(bot), Some(pitch), Some(start_deg), Some(arc_deg)) = (
+            read_f64(0xa4),
+            read_f64(0xb4),
+            read_f64(0xc4),
+            read_f64(0xcc),
+        ) else {
+            return false;
+        };
+        if !pitch.is_finite() || pitch.abs() > ZERO_PITCH_TOL {
+            return false;
+        }
+        let (profiles, locus_x) = self.collect_profile_shapes(rec.index());
+        if profiles.is_empty() {
+            return false;
+        }
+        let axis_x = locus_x.unwrap_or_else(|| min_profile_x(&profiles));
+        if !axis_x.is_finite() {
+            return false;
+        }
+        let base_scope = object_scope(rec);
+        let multi = profiles.len() > 1;
+        let mut emitted_any = false;
+        let mut failed = 0_usize;
+        for (pos, shape) in profiles.iter().enumerate() {
+            let scope = if multi {
+                format!("{base_scope}-{pos}")
+            } else {
+                base_scope.clone()
+            };
+            match profile_brep::build_sweep_one(
+                &scope,
+                shape,
+                profile_brep::SweepParams {
+                    axis_x,
+                    z_offset: bot,
+                    angles_deg: [start_deg, arc_deg],
+                    placement,
+                },
+                self.work,
+                &mut self.ir.geometry,
+            ) {
+                Ok(body_id) => {
+                    self.record_body(rec, owner_layer, owner_symdef, body_id);
+                    emitted_any = true;
+                }
+                Err(msg) => {
+                    failed += 1;
+                    self.losses
+                        .push(VwxLossCode::SolidCacheMissing.note(format!(
+                            "record {} (type 34) profile {pos}: cannot reconstruct revolved body: {msg}",
+                            rec.index()
+                        )));
+                }
+            }
+        }
+        emitted_any || failed > 0
+    }
+
+    fn try_build_multiple_extrude(
+        &mut self,
+        rec: Record<'_>,
+        placement: Option<Transform>,
+        owner_layer: Option<u32>,
+        owner_symdef: Option<u32>,
+    ) -> bool {
+        let mut shapes = Vec::new();
+        let mut grid42 = None;
+        for child_idx in self.tree.children(rec.index()) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() == kind::PROFILE_GRID {
+                grid42 = profile_brep::parse_grid_42(
+                    child.raw_bytes(),
+                    self.layout.header_len,
+                    self.layout.is_v195_or_199,
+                );
+            } else if curves::is_shape_2d(child.rec_type()) {
+                if let Ok(Some(shape)) =
+                    curves::read_shape_2d(self.tree, child, self.format_version, self.work)
+                {
+                    shapes.push(shape);
+                }
+            }
+        }
+        let scope = object_scope(rec);
+        match profile_brep::build_multiple_extrude(
+            &scope,
+            &shapes,
+            grid42.as_ref(),
+            placement,
+            self.work,
+            &mut self.ir.geometry,
+        ) {
+            Ok(Some(body_id)) => {
+                self.record_body(rec, owner_layer, owner_symdef, body_id);
+                true
+            }
+            Ok(None) => false,
+            Err(msg) => {
+                self.losses
+                    .push(VwxLossCode::SolidCacheMissing.note(format!(
+                        "record {} (type 38): cannot reconstruct multiple extrude body: {msg}",
+                        rec.index()
+                    )));
+                false
+            }
+        }
+    }
+
     fn compose_or_warn(
         &mut self,
         rec: Record<'_>,
@@ -833,6 +1054,17 @@ impl SolidsWalker<'_, '_> {
             )));
         }
     }
+}
+
+fn min_profile_x(profiles: &[Shape2d]) -> f64 {
+    let mut min_x = f64::INFINITY;
+    for shape in profiles {
+        for seg in &shape.segments {
+            let (seg_min, _) = profile_brep::segment_x_range(seg.curve);
+            min_x = min_x.min(seg_min);
+        }
+    }
+    min_x
 }
 
 /// Computes the deterministic source scope for an owning object record.

@@ -195,6 +195,7 @@ Drawn-object payloads begin at offset `header_len` with a common `0x18`-byte att
   - Kind `2`: quadratic B-spline curve with control point stored at `(aux_x, aux_y)`.
   - Kind `3`: circular arc fillet corner with radius at `+0x14` (or maximum fitting radius when zero); when followed by a curve vertex whose anchor lies past the tangent exit, a straight segment bridges the gap.
   - Kind `4`: circular arc passing through `(prev_anchor, vertex, next_anchor)`.
+  - Bytes `+0x14..+0x24` carry meaningful floating-point values only for vertex kind `2` (`aux_y`, `aux_x`) and kind `3` (`radius`); other kinds may contain unused padding bytes (including `NaN`).
   - Child type `21` records represent interior holes of the parent polyline.
 
 ### 6.2 Modelling steps
@@ -280,6 +281,11 @@ A type `114` record stores a slot table prefixed by 6 bytes `(u16 LE slot_header
   - Type `95` stores the matrix at `ab + 0x08`.
   - Type `86` stores the matrix at `0xe4` (`195` and `199`), `0xec` (`203`), or `0xf0` (`210` through `232`), and composes onto descendant objects and direct section `19` caches.
 - **Multiple cached bodies:** extrudes (type `24`) and sweeps (type `34`) can carry more than one direct type `114` section `19` child (one per disjoint profile component).
+- **Profile reconstruction when section `19` is absent:**
+  - **Extrudes (type `24`):** bottom and top heights (`f64` LE) sit at `ab + 0xa4` and `ab + 0xac`. A polygon (type `5`) with closed flag `0` produces an open `BodyKind::Sheet` even when its final vertex repeats its first vertex; closed polygons (`cl == 1`), rectangles, ovals, rounded rectangles, closed polylines (with optional child polyline holes), and full circles produce `BodyKind::Solid` bodies with planar caps and `Plane`, `Cylinder`, or extruded `NurbsSurface` side faces. Open profiles produce `BodyKind::Sheet` bodies.
+  - **Sweeps (type `34`):** local axis Z offset (`bot`), pitch, start angle (`start_deg`), and sweep arc (`arc_deg`) sit as `f64` LE values at `ab + 0xa4`, `ab + 0xb4`, `ab + 0xc4`, and `ab + 0xcc`. The revolution axis is parallel to local `+Y` at `(axis_x, 0, bot)` where `axis_x` is the child locus (type `17`) X coordinate or else the exact minimum X over the profile curve points. Each profile point `(x, y)` maps to `(axis_x + (x - axis_x) * sin(a), y, bot + (x - axis_x) * cos(a))` for `a` in `[start_deg, start_deg + arc_deg]`. Zero-pitch sweeps emit exact `Plane`, `Cylinder`, `Cone`, `Sphere`, `Torus`, or revolved `NurbsSurface` faces; open profiles produce `BodyKind::Sheet` even when both endpoints lie on the axis. Full-turn sweeps tolerate small over-sweeps around `360°`. Pitched sweeps and profiles that cross the revolution axis remain `vwx:solid.cache-missing`.
+  - **Multiple extrudes (type `38`):** child type `42` profile point grids store `u16` LE `(ppr, rings)` at `header_len + 0x1c` and `header_len + 0x1e`, followed by `ppr * rings` `3 x f64` LE points at `header_len + 0x20` (`195` and `199`) or `header_len + 0x22` (`203` through `232`). When `rings == 2`, entries alternate `(top_i, bot_i)` vertex pairs. Planar polygonal frustums (two rectangles or two polygons with planar side quads) and pyramids (a polygon paired with a locus, where the top ring collapses to an apex) reconstruct exact planar-face solids; other configurations remain `vwx:solid.cache-missing`.
+  - Reconstructed bodies share the same identity (`u<uuid_hex>`, `r<ref_num>`, or `o<index>`), ownership, placement matrix, and `design.names` generated-body link as cached section `19` bodies.
 - **Groups and symbol definitions:** group records (type `11`) carry no 3D transform. Bodies inside symbol definitions (type `16`) belong to the definition once and are not copied per symbol instance (type `15`).
 - **Layer elevation:** layer elevation is already applied to 3D object placement matrices and is not added again.
 - **Skipped helper subtrees:**

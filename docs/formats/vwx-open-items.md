@@ -18,13 +18,13 @@
 
 **Need.** Save minimal documents with translated and rotated multiple extrudes carrying cached section `19` bodies and compare decoded bounds against the stored 3D box and plan box.
 
-### VW-15. Procedural extrudes, sweeps, and multiple extrudes without section 19 caches
+### VW-15. Remaining procedural solids without section 19 caches
 
-**Question.** How should extrudes (type `24`), sweeps (type `34`), and multiple extrudes (type `38`) without a cached section `19` Parasolid body be reconstructed from their profile and operation records?
+**Question.** How should pitched sweeps (type `34`), non-polygonal or non-planar multiple extrudes (type `38`), self-crossing sweeps, and CSG solids (type `84`) without a cached section `19` Parasolid body be reconstructed?
 
-**Known.** The solid decoder reports `vwx:solid.cache-missing` with the per-type record count when no section `19` cache is present.
+**Known.** Extrudes (type `24`), zero-pitch sweeps (type `34`) whose profiles stay on one side of the revolution axis, and proven planar polygonal multiple extrudes (type `38` with `GRID42` `rings == 2` frustums and apex-collapsed pyramids) reconstruct exact B-rep solids and sheets from their profiles and parameters. Unhandled records report `vwx:solid.cache-missing`: helical pitched sweeps, sweeps whose profiles cross or lie wholly on the revolution axis, zero-area degenerate extrudes, non-polygonal or non-planar multiple extrudes, and CSG solids without section `19` caches. Filled arc profiles (type `6` with fill enabled) inside sweeps are also still read as open arcs rather than pie wedges.
 
-**Need.** Decode each operation's profile geometry, height, sweep angle, pitch, and vector fields and build the corresponding swept or extruded B-rep solids.
+**Need.** Establish exact reconstruction rules for non-polygonal and non-planar multiple extrudes, helical pitched sweeps, filled-arc sweep profiles, and CSG evaluation when no section `19` cache exists.
 
 ### VW-16. Type 25 3D polygon open versus closed flag
 

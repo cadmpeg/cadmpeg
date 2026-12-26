@@ -891,3 +891,157 @@ fn scales_polar_nurbs_axial_poles_only() {
     assert_eq!(scaled.knots(), polar.knots());
     assert_eq!(scaled.periodic(), polar.periodic());
 }
+
+fn build_closed_poly5(
+    layout: RecordHeaderLayout,
+    format_version: u32,
+    parent: u64,
+    pts_xy: &[[f64; 2]],
+) -> Vec<u8> {
+    let abr = ab_rel(layout, format_version);
+    let mut payload = vec![0_u8; abr];
+    payload.push(0); // flags
+    payload.push(1); // closed
+    payload.extend_from_slice(&u16::try_from(pts_xy.len()).unwrap().to_le_bytes());
+    for pt in pts_xy {
+        payload.extend_from_slice(&pt[1].to_le_bytes()); // y first
+        payload.extend_from_slice(&pt[0].to_le_bytes()); // x second
+    }
+    build_record(layout, kind::POLYGON, 0, 0, parent, [0; 16], &payload)
+}
+
+#[test]
+fn reconstructs_missing_extrude_sweep_and_suppresses_csg_operand_loss() {
+    use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+
+    let ver = FORMAT_V210;
+    let layout = RecordHeaderLayout::V200;
+    let abr = ab_rel(layout, ver);
+    let layer = build_layer_record(layout, ver, 1, ROOT_ADDR, 1, 0, 0.0, 1.0, "L", "", "");
+
+    // 1. Extrude (type 24) without section 19, with closed polygon child.
+    let mut ext_pl = vec![0_u8; abr + 0xb8];
+    for (i, v) in identity_mat().into_iter().enumerate() {
+        ext_pl[abr + 0x40 + i * 8..abr + 0x40 + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    ext_pl[abr + 0xa4..abr + 0xac].copy_from_slice(&0.0_f64.to_le_bytes());
+    ext_pl[abr + 0xac..abr + 0xb4].copy_from_slice(&10.0_f64.to_le_bytes());
+    let ext = build_record(layout, kind::EXTRUDE, 0, 0, LAYER_ADDR, uuid(80), &ext_pl);
+    let ext_poly = build_closed_poly5(
+        layout,
+        ver,
+        0x7001,
+        &[[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [0.0, 4.0]],
+    );
+
+    // 2. Zero-pitch sweep (type 34) without section 19, with off-axis closed polygon child.
+    let mut swp_pl = vec![0_u8; abr + 0xd8];
+    for (i, v) in identity_mat().into_iter().enumerate() {
+        swp_pl[abr + 0x40 + i * 8..abr + 0x40 + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    swp_pl[abr + 0xa4..abr + 0xac].copy_from_slice(&0.0_f64.to_le_bytes()); // bot
+    swp_pl[abr + 0xb4..abr + 0xbc].copy_from_slice(&0.0_f64.to_le_bytes()); // pitch
+    swp_pl[abr + 0xc4..abr + 0xcc].copy_from_slice(&0.0_f64.to_le_bytes()); // start_deg
+    swp_pl[abr + 0xcc..abr + 0xd4].copy_from_slice(&360.0_f64.to_le_bytes()); // arc_deg
+    let swp = build_record(layout, kind::SWEEP, 0, 0, LAYER_ADDR, uuid(81), &swp_pl);
+    let swp_poly = build_closed_poly5(
+        layout,
+        ver,
+        0x7002,
+        &[[2.0, 0.0], [5.0, 0.0], [5.0, 4.0], [2.0, 4.0]],
+    );
+
+    // 3. CSG solid (type 84) with a section-19 cache wrapping a missing-cache operand extrude.
+    let ps = finish_transmit_stream(circle_wire_stream(WireCircle {
+        curve: b'+',
+        fin: b'+',
+        ring: false,
+    }));
+    let csg = build_drawn_with_mat(
+        layout,
+        ver,
+        kind::CSG_SOLID,
+        LAYER_ADDR,
+        uuid(82),
+        identity_mat(),
+    );
+    let csg_cache = build_body_114(layout, ver, 0x7003, &ps);
+    let csg_op = build_record(layout, kind::EXTRUDE, 0, 0, 0x7003, uuid(83), &ext_pl);
+    let csg_op_poly = build_closed_poly5(
+        layout,
+        ver,
+        0x7004,
+        &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+    );
+
+    // 4. Pitched sweep (type 34) without section 19 keeps SolidCacheMissing.
+    let mut pitch_pl = swp_pl.clone();
+    pitch_pl[abr + 0xb4..abr + 0xbc].copy_from_slice(&5.0_f64.to_le_bytes());
+    let pitched = build_record(layout, kind::SWEEP, 0, 0, LAYER_ADDR, uuid(84), &pitch_pl);
+    let pitched_poly = build_closed_poly5(
+        layout,
+        ver,
+        0x7005,
+        &[[2.0, 0.0], [4.0, 0.0], [4.0, 3.0], [2.0, 3.0]],
+    );
+
+    let recs = vec![
+        layer,
+        ext,
+        ext_poly,
+        end_rec(layout, 0x7001),
+        swp,
+        swp_poly,
+        end_rec(layout, 0x7002),
+        csg,
+        csg_cache,
+        csg_op,
+        csg_op_poly,
+        end_rec(layout, 0x7004),
+        end_rec(layout, 0x7003),
+        pitched,
+        pitched_poly,
+        end_rec(layout, 0x7005),
+        end_rec(layout, LAYER_ADDR),
+        end_rec(layout, ROOT_ADDR),
+    ];
+    let decoded = decode_fixture(ver, &recs);
+    assert_valid(decoded.ir());
+    let missing_losses: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| VwxLossCode::SolidCacheMissing.matches(l))
+        .collect();
+    assert_eq!(
+        missing_losses.len(),
+        1,
+        "only the pitched sweep should report solid.cache-missing, got {missing_losses:?}"
+    );
+    let solid_bodies: Vec<_> = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .filter(|b| b.kind == BodyKind::Solid)
+        .collect();
+    assert_eq!(solid_bodies.len(), 2, "rebuilt extrude + rebuilt sweep");
+    for sb in solid_bodies {
+        let entry = decoded
+            .ir()
+            .design
+            .names
+            .entries()
+            .get(&EntityRef::Body(sb.id.clone()))
+            .expect("rebuilt body must be named by its modelling step");
+        assert!(matches!(
+            &entry.name,
+            Some(TopoName::Generated {
+                kind: NameKind::Body,
+                role: Some(GenerationRole::Body),
+                ..
+            })
+        ));
+    }
+}
