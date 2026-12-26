@@ -5645,7 +5645,7 @@ struct BesidePrereqs {
 }
 
 enum SingleBrepSlot {
-    Stream(ModelStream),
+    Stream(Box<ModelStream>),
     Beside(Box<BesidePrereqs>),
 }
 
@@ -6054,7 +6054,7 @@ impl SelectedBreps {
                     if is_brep {
                         self.stream(local, scan, breps[0])
                             .ok()
-                            .map(SingleBrepSlot::Stream)
+                            .map(|stream| SingleBrepSlot::Stream(Box::new(stream)))
                     } else {
                         decode_beside(local, scan, self.prereq_mode)
                             .ok()
@@ -6066,7 +6066,7 @@ impl SelectedBreps {
             if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
                 if ctx.commit_fork(&stream_fork) {
                     if let SingleBrepSlot::Stream(stream) = stream_fork.value {
-                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
+                        return (vec![Ok(*stream)], Some(PendingBeside::Single(beside_fork)));
                     }
                 }
             }
