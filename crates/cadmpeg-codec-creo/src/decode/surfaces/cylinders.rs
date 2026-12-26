@@ -448,6 +448,16 @@ pub(in super::super) fn transfer_split_outline_cylinders(
     Ok(transferred)
 }
 
+fn plane_contains(point: [f64; 3], plane: PlaneEquation) -> bool {
+    let scale = point
+        .into_iter()
+        .chain(plane.origin)
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
+        <= EPS_CYLINDER_POSITION * scale
+}
+
 fn round_edge_cylinder_frame(
     envelope: crate::surface::Type24RoundEdgeEnvelope,
     radius: f64,
@@ -462,15 +472,6 @@ fn round_edge_cylinder_frame(
     }
     let close_to_radius =
         |value: f64| (value - radius).abs() <= EPS_CYLINDER_GEOMETRY * radius.max(1.0);
-    let plane_contains = |point: [f64; 3], plane: PlaneEquation| {
-        let scale = point
-            .into_iter()
-            .chain(plane.origin)
-            .map(f64::abs)
-            .fold(1.0, f64::max);
-        (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
-            <= EPS_CYLINDER_POSITION * scale
-    };
     let distance_from_axis = |point: [f64; 3], origin: [f64; 3], axis: [f64; 3]| {
         let relative = std::array::from_fn(|index| point[index] - origin[index]);
         let radial =
@@ -727,15 +728,6 @@ fn perpendicular_round_edge_cylinder_frame(
 ) -> Result<crate::surface::PositionalCylinderFrame, PerpendicularRoundEdgeFailure> {
     let [first, second] = envelope.vertices;
     let delta = std::array::from_fn::<_, 3, _>(|index| second[index] - first[index]);
-    let plane_contains = |point: [f64; 3], plane: PlaneEquation| {
-        let scale = point
-            .into_iter()
-            .chain(plane.origin)
-            .map(f64::abs)
-            .fold(1.0, f64::max);
-        (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
-            <= EPS_CYLINDER_POSITION * scale
-    };
     let mut radius: Option<f64> = None;
     let mut has_perpendicular_support_pair = false;
     let mut has_endpoint_incidence = false;
@@ -989,7 +981,12 @@ pub(in super::super) fn transfer_positional_cylinders(
         round_edge_support_planes.insert(surface_id, planes);
     }
     let mut summary = PositionalCylinderTransferSummary::default();
-    let held = ExactIdPositions::new(ir.geometry.surfaces.iter().map(|surface| surface.id.as_str()));
+    let held = ExactIdPositions::new(
+        ir.geometry
+            .surfaces
+            .iter()
+            .map(|surface| surface.id.as_str()),
+    );
     for record in &scan.surfaces.parameters {
         if parameters.get(record.surface_id) != Some(record) {
             continue;

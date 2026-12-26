@@ -49,18 +49,7 @@ fn existing_plane_agrees_with_topology(
 ) -> Option<bool> {
     match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some(
-                agreed_plane(&[
-                    PlaneEquation {
-                        origin: [origin.x, origin.y, origin.z],
-                        normal: [normal.x, normal.y, normal.z],
-                    },
-                    topology,
-                ])
-                .is_some(),
-            )
+            Some(agreed_plane(&[PlaneEquation::of(plane_surface), topology]).is_some())
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
         _ => Some(false),
@@ -563,9 +552,7 @@ fn topology_bound_cylinder_reversed(
     for lp in loops {
         let mut polygon: Vec<[f64; 2]> = Vec::new();
         for half_edge in lp.half_edges() {
-            let binding = incidence.get(half_edge)?;
-            let start = *solved_vertices.get(&binding.start_vertex_id.get())?;
-            let end = *solved_vertices.get(&binding.end_vertex_id?.get())?;
+            let [start, end] = incidence.get(half_edge)?.ends(solved_vertices)?;
             let start_uv = surface_uv(geometry, start)?;
             let end_uv = surface_uv(geometry, end)?;
             let paths: Vec<_> = scan
@@ -829,12 +816,7 @@ pub(in crate::decode) fn placed_carriers(
             if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
                 source_carriers.surface_geometry(surface)
             {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                let plane = PlaneEquation {
-                    origin: [origin.x, origin.y, origin.z],
-                    normal: [normal.x, normal.y, normal.z],
-                };
+                let plane = PlaneEquation::of(plane_surface);
                 let agreed = match carriers.get(&row.id) {
                     Some(CarrierEquation::Plane(existing)) => agreed_plane(&[*existing, plane]),
                     Some(_) => None,
@@ -951,12 +933,7 @@ fn positional_cylinder_carrier(
 pub(in crate::decode) fn surface_carrier(geometry: &SurfaceGeometry) -> Option<CarrierEquation> {
     match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some(CarrierEquation::Plane(PlaneEquation {
-                origin: [origin.x, origin.y, origin.z],
-                normal: [normal.x, normal.y, normal.z],
-            }))
+            Some(CarrierEquation::Plane(PlaneEquation::of(plane_surface)))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
             let origin = cylinder_surface.origin().get();

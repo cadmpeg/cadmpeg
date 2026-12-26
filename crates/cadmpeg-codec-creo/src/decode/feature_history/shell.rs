@@ -35,12 +35,7 @@ fn oriented_plane(ir: &CadIr, carriers: &SourceUnitCarriers, id: u32) -> Option<
     else {
         return None;
     };
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    Some(PlaneEquation {
-        origin: [origin.x, origin.y, origin.z],
-        normal: [normal.x, normal.y, normal.z],
-    })
+    Some(PlaneEquation::of(plane))
 }
 
 pub(super) fn removed_faces(

@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::{ConeSurface, LineCurve};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::{
     plane_cone, plane_cylinder, plane_plane, CylinderSection, CylinderSectionLimits,
@@ -37,6 +37,13 @@ pub(in crate::decode) struct PlaneEquation {
 }
 
 impl PlaneEquation {
+    pub(in crate::decode) fn of(plane: &PlaneSurface) -> Self {
+        Self {
+            origin: plane.origin().get().into(),
+            normal: (*plane.frame().axis().as_raw()).into(),
+        }
+    }
+
     pub(in crate::decode) fn directed(self) -> Option<(Point3, UnitVector3)> {
         Some((Point3::from(self.origin), unit_direction(self.normal)?))
     }

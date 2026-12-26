@@ -15,7 +15,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
+use cadmpeg_ir::topology::{
+    Body, Coedge, Edge, EdgeCarrier, Face, IncreasingParameterInterval, Point, Vertex,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
@@ -332,6 +334,32 @@ impl SourceUnitCarriers {
         };
         self.admit_curve(ctx, ir, curve)?;
         Ok(true)
+    }
+
+    /// Gives a stored curve row the carrier that its boundary proves: at
+    /// `position` where the model holds the curve, else as a new curve.
+    pub(super) fn settle_row_curve(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        position: Option<usize>,
+        (id, geometry, range): (CurveId, CurveGeometry, Option<IncreasingParameterInterval>),
+        record: CarrierRecord<'_>,
+    ) -> Result<(), CodecError> {
+        let source_object = record.annotated(annotations, &id, false)?;
+        if let Some(position) = position {
+            let curve = &mut ir.geometry.curves[position];
+            curve.parameter_range = range.or(curve.parameter_range);
+            return self.replace_curve_geometry(ctx, curve, geometry);
+        }
+        let curve = Curve {
+            id,
+            geometry,
+            parameter_range: range,
+            source_object: Some(source_object),
+        };
+        self.admit_curve(ctx, ir, curve)
     }
 
     pub(super) fn holds_surface(&self, id: &SurfaceId) -> bool {

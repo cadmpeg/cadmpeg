@@ -175,6 +175,14 @@ pub(crate) struct HalfEdgeVertexIncidence {
     pub(crate) end_vertex_id: Option<NonZeroU32>,
 }
 
+impl HalfEdgeVertexIncidence {
+    /// The solved points of the start and the end vertex.
+    pub(crate) fn ends(&self, points: &BTreeMap<u32, [f64; 3]>) -> Option<[[f64; 3]; 2]> {
+        let point = |vertex: NonZeroU32| points.get(&vertex.get()).copied();
+        Some([point(self.start_vertex_id)?, point(self.end_vertex_id?)?])
+    }
+}
+
 fn curve_sides<'a, T>(
     incidence: &'a [HalfEdgeVertexIncidence],
     stated: impl Fn(&'a HalfEdgeVertexIncidence) -> T,

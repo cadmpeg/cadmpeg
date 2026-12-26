@@ -1702,12 +1702,7 @@ struct ProjectedRing {
 
 impl FaceBoundary<'_> {
     fn ends(&self, half_edge: &HalfEdgeId) -> Option<[[f64; 3]; 2]> {
-        let binding = self.incidence.get(half_edge)?;
-        let point = |vertex: std::num::NonZeroU32| self.vertices.get(&vertex.get()).copied();
-        Some([
-            point(binding.start_vertex_id)?,
-            point(binding.end_vertex_id?)?,
-        ])
+        self.incidence.get(half_edge)?.ends(self.vertices)
     }
 
     fn projected_ring(&self, lp: &crate::topology::Loop) -> Option<ProjectedRing> {
@@ -3909,34 +3904,25 @@ pub(in super::super) fn transfer_native_brep(
             if let Some((geometry, witness, pcurves)) = admitted {
                 let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
                 let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
-                let range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
-                if let Some(position) = position {
-                    let candidate = &mut ir.geometry.curves[position];
-                    source_carriers.replace_curve_geometry(ctx, candidate, geometry)?;
-                    candidate.parameter_range = range;
-                } else {
+                if position.is_none() {
                     model_curves.admit(id.as_str(), ir.geometry.curves.len());
-                    source_carriers.admit_curve(
-                        ctx,
-                        ir,
-                        Curve {
-                            id: id.clone(),
-                            geometry,
-                            parameter_range: range,
-                            source_object: Some(crate::identity::source_object(format_args!(
-                                "{section_name}:{}",
-                                row.id
-                            ))?),
-                        },
-                    )?;
                 }
-                annotate(
+                source_carriers.settle_row_curve(
+                    ctx,
+                    ir,
                     annotations,
-                    &id,
-                    section_name,
-                    cadmpeg_core::decode::u64_from_index(row.offset),
-                    witness,
-                    Exactness::Derived,
+                    position,
+                    (
+                        id,
+                        geometry,
+                        cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+                    ),
+                    CarrierRecord {
+                        section: section_name,
+                        offset: row.offset,
+                        tag: witness,
+                        object: format_args!("{section_name}:{}", row.id),
+                    },
                 )?;
                 settle_sampled_path_losses(losses, row.id);
                 for (face, pcurve) in faces.into_iter().zip(pcurves) {
@@ -4001,35 +3987,21 @@ pub(in super::super) fn transfer_native_brep(
                 Some(Ok(generator)) => {
                     let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
                     let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
-                    if let Some(position) = position {
-                        source_carriers.replace_curve_geometry(
-                            ctx,
-                            &mut ir.geometry.curves[position],
-                            generator,
-                        )?;
-                    } else {
+                    if position.is_none() {
                         model_curves.admit(id.as_str(), ir.geometry.curves.len());
-                        source_carriers.admit_curve(
-                            ctx,
-                            ir,
-                            Curve {
-                                id: id.clone(),
-                                geometry: generator,
-                                parameter_range: None,
-                                source_object: Some(crate::identity::source_object(format_args!(
-                                    "{section_name}:{}",
-                                    row.id
-                                ))?),
-                            },
-                        )?;
                     }
-                    annotate(
+                    source_carriers.settle_row_curve(
+                        ctx,
+                        ir,
                         annotations,
-                        &id,
-                        section_name,
-                        cadmpeg_core::decode::u64_from_index(row.offset),
-                        "stored_revolution_generator",
-                        Exactness::Derived,
+                        position,
+                        (id, generator, None),
+                        CarrierRecord {
+                            section: section_name,
+                            offset: row.offset,
+                            tag: "stored_revolution_generator",
+                            object: format_args!("{section_name}:{}", row.id),
+                        },
                     )?;
                     model_curve_counts.insert(row.id, 1);
                     proved_generators.insert(row.id);
@@ -4955,12 +4927,7 @@ pub(in super::super) fn transfer_native_brep(
                     let refusal_cell = &mut refusal;
                     let native_selection = if let Some(candidates) = native_candidates {
                         let inputs = (|| {
-                            let binding = incidence.get(half_edge)?;
-                            let end = binding.end_vertex_id?;
-                            let traversal = [
-                                solved_vertices[&binding.start_vertex_id.get()],
-                                solved_vertices[&end.get()],
-                            ];
+                            let traversal = incidence.get(half_edge)?.ends(solved_vertices)?;
                             let surface = &ir.geometry.surfaces[face_surface?];
                             Some((source_carriers.surface_geometry(surface), traversal))
                         })();

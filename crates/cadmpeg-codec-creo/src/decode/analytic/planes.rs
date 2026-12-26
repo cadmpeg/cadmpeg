@@ -390,12 +390,7 @@ pub(in crate::decode) fn reconciled_model_plane(
         (None, None) => None,
         (Some(surface), None) => match source_carriers.surface_geometry(surface) {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                Some(PlaneEquation {
-                    origin: [origin.x, origin.y, origin.z],
-                    normal: [normal.x, normal.y, normal.z],
-                })
+                Some(PlaneEquation::of(plane_surface))
             }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
             _ => return None,

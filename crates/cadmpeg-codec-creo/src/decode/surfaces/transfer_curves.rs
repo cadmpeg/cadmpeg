@@ -953,30 +953,24 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                         crate::surface::SurfaceKind::Extrusion(_),
                         crate::surface::SurfaceKind::Plane,
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-                    ) => {
-                        let origin = plane_surface.origin().get();
-                        let normal = plane_surface.frame().axis().as_raw();
-                        let plane = PlaneEquation {
-                            origin: [origin.x, origin.y, origin.z],
-                            normal: [normal.x, normal.y, normal.z],
-                        };
-                        extrusion_plane_boundary_curve(nurbs, first.id, plane, losses)
-                    }
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+                    ) => extrusion_plane_boundary_curve(
+                        nurbs,
+                        first.id,
+                        PlaneEquation::of(plane),
+                        losses,
+                    ),
                     (
                         crate::surface::SurfaceKind::Plane,
                         crate::surface::SurfaceKind::Extrusion(_),
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface_2)),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                    ) => {
-                        let origin = plane_surface_2.origin();
-                        let normal = plane_surface_2.frame().axis().as_raw();
-                        let plane = PlaneEquation {
-                            origin: [origin.x, origin.y, origin.z],
-                            normal: [normal.x, normal.y, normal.z],
-                        };
-                        extrusion_plane_boundary_curve(nurbs, second.id, plane, losses)
-                    }
+                    ) => extrusion_plane_boundary_curve(
+                        nurbs,
+                        second.id,
+                        PlaneEquation::of(plane),
+                        losses,
+                    ),
                     (
                         crate::surface::SurfaceKind::Extrusion(_),
                         crate::surface::SurfaceKind::Extrusion(_),
