@@ -39,7 +39,7 @@ fn complementary_semicircle_range_is_proved_from_partner() {
     ir.geometry
         .curves
         .push(unit_circle_curve(11, Some([0.0, std::f64::consts::PI])));
-    let model_curves = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let model_curves = crate::uniqueness::NumberedIdentityPositions::new(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );

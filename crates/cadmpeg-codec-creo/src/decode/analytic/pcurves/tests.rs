@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::equations::{CarrierEquation, PlaneEquation};
+use super::super::equations::CarrierEquation;
 use super::{
     map_two_chart_endpoint_sets, mapped_two_chart_endpoint_sets, mirrored_support_apex_cone,
     pcurve_edge_endpoint_evidence_with_carriers, pcurve_edge_endpoint_evidence_with_diagnostics,
@@ -9,6 +9,7 @@ use super::{
     PcurveCarrierStatus, PcurveCarrierUnknownReason, PcurveEndpointDiagnostics,
     PcurveEndpointEvidence, TwoChartEndpointSets, TwoChartMapping,
 };
+use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;

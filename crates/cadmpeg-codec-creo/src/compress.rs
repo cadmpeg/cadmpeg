@@ -4,9 +4,18 @@
 use crate::layout::unix_compress_header as unix_compress;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::Cause;
+
+pub(crate) const UNIX_COMPRESS_MAGIC: &[u8] = &unix_compress::MAGIC_VALUE;
 
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
+
+pub(crate) struct SectionExpansionLoss {
+    pub(crate) section_offset: usize,
+    pub(crate) message: String,
+    pub(crate) cause: Cause,
+}
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
