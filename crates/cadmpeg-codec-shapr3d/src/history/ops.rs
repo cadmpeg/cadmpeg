@@ -264,13 +264,16 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     let draft = ctx
         .param_literal(step, 2)
         .and_then(TypedValue::as_angle_rad)
-        .filter(|rad| rad.abs() > 0.0)
         .and_then(Angle::new)
-        .map(|angle| ExtrudeDraft {
-            end: Some(Dimension::Literal(angle)),
-            start: None,
-            neutral: None,
-            holes: None,
+        .and_then(|angle| {
+            ExtrudeDraft::for_span(
+                span.as_ref(),
+                Some(Dimension::Literal(angle)),
+                None,
+                false,
+                None,
+                None,
+            )
         });
 
     let mode = ctx

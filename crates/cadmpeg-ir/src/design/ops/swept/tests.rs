@@ -109,3 +109,108 @@ fn reversal_against_normal_accepts_the_profile_normal_cone() {
         None
     );
 }
+
+#[test]
+fn extrude_draft_for_span_enforces_span_and_zero_invariants() {
+    use crate::design::options::SymmetricMeasure;
+    let angle = |rad| Dimension::Literal(Angle::new(rad).expect("angle"));
+    let depth = |mm| Dimension::Literal(Length::new(mm).expect("length"));
+    let param = Dimension::Parameter(id("parameter", 1));
+    let one_side = Span::one_side(Limit::Amount(depth(10.0)));
+    let two_side = Span::between(Limit::Amount(depth(5.0)), Limit::Amount(depth(10.0)));
+    let sym_amount = Span::symmetric(depth(10.0), SymmetricMeasure::Total);
+    let sym_through = Span::<Length>::each_side(Limit::ThroughAll);
+
+    assert_eq!(
+        ExtrudeDraft::for_span(Some(&one_side), None, None, false, None, None),
+        None
+    );
+    assert_eq!(
+        ExtrudeDraft::for_span(Some(&one_side), Some(angle(0.0)), None, false, None, None),
+        None
+    );
+    assert_eq!(
+        ExtrudeDraft::for_span(
+            Some(&two_side),
+            Some(angle(0.0)),
+            Some(angle(0.0)),
+            false,
+            None,
+            None
+        ),
+        None
+    );
+    assert!(ExtrudeDraft::for_span(
+        Some(&one_side),
+        Some(param.clone()),
+        None,
+        false,
+        None,
+        None
+    )
+    .is_some());
+    assert_eq!(
+        ExtrudeDraft::for_span(
+            Some(&one_side),
+            Some(angle(0.1)),
+            Some(angle(0.2)),
+            false,
+            Some(DraftNeutral::Origin),
+            None,
+        ),
+        Some(ExtrudeDraft {
+            end: Some(angle(0.1)),
+            start: None,
+            neutral: Some(DraftNeutral::Origin),
+            holes: None,
+        })
+    );
+    assert_eq!(
+        ExtrudeDraft::for_span(
+            Some(&sym_amount),
+            Some(angle(0.1)),
+            Some(angle(0.2)),
+            true,
+            None,
+            None,
+        ),
+        Some(ExtrudeDraft {
+            end: Some(angle(0.1)),
+            start: None,
+            neutral: None,
+            holes: None,
+        })
+    );
+    assert_eq!(
+        ExtrudeDraft::for_span(
+            Some(&sym_through),
+            Some(angle(0.1)),
+            None,
+            true,
+            Some(DraftNeutral::Origin),
+            Some(HoleDraft::WithRegion),
+        ),
+        Some(ExtrudeDraft {
+            end: Some(angle(0.1)),
+            start: Some(angle(0.1)),
+            neutral: Some(DraftNeutral::Origin),
+            holes: Some(HoleDraft::WithRegion),
+        })
+    );
+    assert_eq!(
+        ExtrudeDraft::for_span(
+            Some(&two_side),
+            Some(angle(0.1)),
+            Some(angle(0.0)),
+            false,
+            None,
+            None,
+        ),
+        Some(ExtrudeDraft {
+            end: Some(angle(0.1)),
+            start: Some(angle(0.0)),
+            neutral: None,
+            holes: None,
+        })
+    );
+}

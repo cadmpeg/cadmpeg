@@ -328,21 +328,14 @@ fn stated_draft(
             Some(stating.dimension(side.names.taper, value, value.get()))
         })
     };
-    let mirrored = matches!(read.extent, ReadExtent::Symmetric { .. })
-        && matches!(span, Some(Span::Between { .. }));
-    let end = draft(first);
-    let start = draft(if mirrored { first } else { second });
-    (end.is_some() || start.is_some()).then_some(ExtrudeDraft {
-        end,
-        start,
-        neutral: None,
-        holes: if part_extrusion {
-            read.inner_wire_taper.map(|mode| match mode {
-                ReadInnerTaper::Inverted => HoleDraft::WithRegion,
-                ReadInnerTaper::SameAsOuter => HoleDraft::WithOuter,
-            })
-        } else {
-            Some(HoleDraft::WithOuter)
-        },
-    })
+    let symmetric = matches!(read.extent, ReadExtent::Symmetric { .. });
+    let holes = if part_extrusion {
+        read.inner_wire_taper.map(|mode| match mode {
+            ReadInnerTaper::Inverted => HoleDraft::WithRegion,
+            ReadInnerTaper::SameAsOuter => HoleDraft::WithOuter,
+        })
+    } else {
+        Some(HoleDraft::WithOuter)
+    };
+    ExtrudeDraft::for_span(span, draft(first), draft(second), symmetric, None, holes)
 }

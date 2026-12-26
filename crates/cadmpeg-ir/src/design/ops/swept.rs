@@ -311,6 +311,50 @@ pub struct ExtrudeDraft {
     pub holes: Option<HoleDraft>,
 }
 
+impl ExtrudeDraft {
+    /// Construct an [`ExtrudeDraft`] matching `span`'s invariants:
+    ///
+    /// - Under [`Span::Symmetric`] or a [`Span::Between`] whose `start` is
+    ///   [`Limit::AtOrigin`], `start` is cleared to `None`.
+    /// - When `symmetric` is true and `span` is [`Span::Between`] with a
+    ///   non-`AtOrigin` `start` (such as symmetric through-all), `start`
+    ///   duplicates `end`.
+    /// - Returns `None` when neither side is stated or every stated side is a
+    ///   literal zero angle (§2.4).
+    #[must_use]
+    pub fn for_span(
+        span: Option<&Span<Length>>,
+        end: Option<Dimension<Angle>>,
+        start: Option<Dimension<Angle>>,
+        symmetric: bool,
+        neutral: Option<DraftNeutral>,
+        holes: Option<HoleDraft>,
+    ) -> Option<Self> {
+        let starts_at_origin = matches!(
+            span,
+            Some(Span::Between { start, .. }) if matches!(**start, Limit::AtOrigin)
+        );
+        let between_both = matches!(span, Some(Span::Between { .. })) && !starts_at_origin;
+        let start = if symmetric && between_both {
+            end.clone()
+        } else if matches!(span, Some(Span::Symmetric { .. })) || starts_at_origin {
+            None
+        } else {
+            start
+        };
+        let drafted = [&end, &start]
+            .into_iter()
+            .flatten()
+            .any(|angle| !matches!(angle, Dimension::Literal(angle) if angle.get() == 0.0));
+        drafted.then_some(Self {
+            end,
+            start,
+            neutral,
+            holes,
+        })
+    }
+}
+
 /// The plane at which a drafted extrude's cross-section equals its profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

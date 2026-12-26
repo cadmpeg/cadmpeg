@@ -724,16 +724,9 @@ impl Reader<'_> {
             let second = second.and_then(|narrows| self.draft_side("D4", narrows));
             (first, second)
         };
-        if end.is_none() && start.is_none() {
-            return None;
-        }
+        let draft = ExtrudeDraft::for_span(Some(span), end, start, false, None, None)?;
         self.inferred("definition.operation.value.draft");
-        Some(ExtrudeDraft {
-            end,
-            start,
-            neutral: None,
-            holes: None,
-        })
+        Some(draft)
     }
 
     fn draft_angle(&self, name: &str) -> Option<f64> {

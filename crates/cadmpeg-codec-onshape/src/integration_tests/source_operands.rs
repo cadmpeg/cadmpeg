@@ -241,6 +241,26 @@ fn symmetric_draft_uses_the_span_rule_and_clears_the_legacy_loss() {
 }
 
 #[test]
+fn zero_literal_extrude_draft_is_omitted() {
+    let bytes = part_studio("plate-fillet", |document| {
+        let extrude = &mut document["features"][1];
+        rows(extrude).extend([
+            json!({"parameterId":"hasDraft","value":true}),
+            json!({"parameterId":"draftAngle","expression":"0 deg"}),
+            json!({"parameterId":"draftPullDirection","value":true}),
+        ]);
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Plate");
+    assert!(
+        operation["value"].get("draft").is_none(),
+        "unexpected zero draft: {:?}",
+        operation["value"].get("draft")
+    );
+    validate(result);
+}
+
+#[test]
 fn an_explicit_sketch_hole_start_is_charged_without_losing_the_bore() {
     for start in ["PART", "SKETCH"] {
         let bytes = part_studio("hole-forms", |document| {
