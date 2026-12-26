@@ -569,6 +569,7 @@ fn consumed_pair_with(
     let mut head_consumed = BTreeMap::new();
     crate::test_support::with_decode_context(|ctx| {
         let reader = Reader {
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,
@@ -658,6 +659,7 @@ fn with_reader<T>(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
     );
     read(&Reader {
+        pose_gap: &mut None,
         workers,
         projected_ends: 0,
         ctx,
