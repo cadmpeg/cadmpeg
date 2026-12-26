@@ -145,7 +145,7 @@ fn a_directrix_along_a_spline_parameter_is_exact() {
             eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &tensor, 1.25, 1.0)
                 .expect("curve point")
                 .get();
-        let expected = on_curve.translated(Vector3::new(0.0, 0.0, 1.0), 0.5);
+        let expected = on_curve.translated(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0), 0.5);
         assert!(point.distance(expected) < 1e-12, "{point:?}");
     });
 }
