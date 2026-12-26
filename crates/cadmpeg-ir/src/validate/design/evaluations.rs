@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 
 use super::parameters;
-use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
 use super::selections::check_path;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{builds_tool_body, Feature, FeatureOperation};
 use crate::design::ids::ConfigurationId;
+use crate::design::records::{DesignRecords, MemberKey, OfKey, PositionKey};
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain::ArenaChains;

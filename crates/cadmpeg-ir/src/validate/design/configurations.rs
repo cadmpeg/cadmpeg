@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::records::DesignRecords;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DefinitionOverride, FeatureStateOverride,
     OccurrenceOverride, Overrides, ParameterOverride, PartNumber,
@@ -16,6 +15,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::ids::ConfigurationId;
 use crate::design::ops::body::TransformStep;
 use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
+use crate::design::records::DesignRecords;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::Anchor;

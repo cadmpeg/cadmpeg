@@ -7,7 +7,6 @@ use cadmpeg_core::matching;
 use std::collections::BTreeSet;
 
 use super::super::frames;
-use super::super::records::DesignRecords;
 use crate::design::construction::{kinds, Construction, InputReference, Relation};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
@@ -22,6 +21,7 @@ use crate::design::ops::dressup::{
 };
 use crate::design::ops::shared::Limit;
 use crate::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, SpatialCurve};
+use crate::design::records::DesignRecords;
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };

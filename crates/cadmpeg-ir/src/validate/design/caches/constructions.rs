@@ -23,7 +23,6 @@ use std::f64::consts::PI;
 
 use super::super::frames::{self, held_by, relative, Placement};
 use super::super::matching::StateTopology;
-use super::super::records::DesignRecords;
 use super::super::warning;
 use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
@@ -32,6 +31,7 @@ use crate::design::construction::{
     InputReference, PlaneValue, PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::dimension::{Bound, Dimension};
+use crate::design::records::DesignRecords;
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};

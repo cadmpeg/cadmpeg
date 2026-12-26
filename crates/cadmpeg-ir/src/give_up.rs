@@ -1245,7 +1245,7 @@ fn orphans(
 }
 
 fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, CodecError> {
-    let mut unreached = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
+    let mut unreached = crate::geometry::carrier_use::unreached_carriers(ctx, ir)?;
     if ir.fragment {
         return Ok(unreached);
     }

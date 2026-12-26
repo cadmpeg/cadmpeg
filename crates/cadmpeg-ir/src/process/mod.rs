@@ -17,6 +17,7 @@ pub mod feature;
 pub mod groups;
 pub mod limits;
 pub mod operation;
+pub(crate) mod records;
 pub mod settings;
 pub mod setup;
 pub mod state;

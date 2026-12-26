@@ -15,7 +15,7 @@ use crate::design::options::{BooleanOp, SectionCondition, Solidify};
 use crate::design::selection::SetSelection;
 use crate::report::check::{Check, Finding};
 
-use super::super::records::DesignRecords;
+use crate::design::records::DesignRecords;
 
 pub(super) fn check_patch(
     index: &DesignRecords<'_>,

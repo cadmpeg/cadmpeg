@@ -8,6 +8,7 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::parameter::{Deviations, Tolerance};
+use crate::design::records::DesignRecords;
 use crate::design::scope::OccurrenceDesign;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
@@ -22,7 +23,6 @@ use crate::validate::design::fixture::{
     arrangement, assert_finding, assert_no_design_finding, design_findings, document, feature, id,
     parameter,
 };
-use crate::validate::design::records::DesignRecords;
 
 #[test]
 fn a_scope_names_an_active_configuration_of_its_own() {

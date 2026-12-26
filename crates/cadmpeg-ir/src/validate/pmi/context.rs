@@ -13,6 +13,7 @@ use cadmpeg_core::collections::insert_consistent;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
+use crate::design::records::{DesignRecords, MemberKey};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
 use crate::ids::BodyId;
@@ -22,7 +23,6 @@ use crate::products::ProductDefinition;
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
 use crate::topology::{LoopBoundary, ShellMember};
-use crate::validate::design::records::{DesignRecords, MemberKey};
 
 pub(super) enum Agreement<'a> {
     None,

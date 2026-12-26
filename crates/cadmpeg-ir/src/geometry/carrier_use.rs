@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What uses a carrier, and the removal of the carriers that nothing uses.
+//! What uses a carrier, the carriers that nothing reaches, and the removal of
+//! the carriers that nothing uses.
 
 use std::collections::HashMap;
 
@@ -13,6 +14,7 @@ use super::{
 use crate::appearance::AppearanceTarget;
 use crate::document::{CadIr, Topology};
 use crate::ids::Identity;
+use crate::index::identities::BorrowedIdentities;
 use crate::index::FastBuildHasher;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
@@ -412,6 +414,163 @@ pub fn drop_unused_carriers(
     ir.geometry.procedural_surfaces.retain(|_| kept());
     ir.geometry.procedural_curves.retain(|_| kept());
     Ok(dropped)
+}
+
+pub(crate) fn unreached_carriers(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> Result<std::collections::BTreeSet<String>, CodecError> {
+    if ir.fragment {
+        return Ok(std::collections::BTreeSet::new());
+    }
+    Ok(unreached(
+        ctx,
+        crate::native::view::NativeView::new(ir, None),
+        &ir.geometry,
+    )?
+    .into_iter()
+    .map(|carrier| {
+        let (CarrierUse::Surface(id)
+        | CarrierUse::Curve(id)
+        | CarrierUse::Pcurve(id)
+        | CarrierUse::Point(id)) = carrier;
+        id.to_owned()
+    })
+    .collect())
+}
+
+struct ReachedCarriers<'a> {
+    carriers: BorrowedIdentities<'a, ReachedCarrier<'a>>,
+    pending: Vec<&'a Curve>,
+}
+
+struct ReachedCarrier<'a> {
+    reached: bool,
+    curve: Option<&'a Curve>,
+}
+
+impl<'a> ReachedCarriers<'a> {
+    fn add(&mut self, id: &'a str, curve: Option<&'a Curve>, reached: bool) {
+        self.carriers.insert(
+            id,
+            ReachedCarrier {
+                reached: false,
+                curve,
+            },
+        );
+        if reached {
+            self.reach(id);
+        }
+    }
+
+    fn reach(&mut self, id: &str) {
+        if let Some(carrier) = self.carriers.get_mut(id) {
+            if !carrier.reached {
+                carrier.reached = true;
+                self.pending.extend(carrier.curve);
+            }
+        }
+    }
+
+    fn is_reached(&self, id: &str) -> bool {
+        self.carriers.get(id).is_some_and(|carrier| carrier.reached)
+    }
+}
+
+/// The surfaces, curves, pcurves, and points of `geometry` that nothing
+/// reaches, in that order, each in arena order.
+pub(crate) fn unreached<'a>(
+    ctx: &DecodeContext<'_>,
+    view: crate::native::view::NativeView<'_>,
+    geometry: &'a crate::document::Topology,
+) -> Result<Vec<CarrierUse<'a>>, CodecError> {
+    let mut carriers = ReachedCarriers {
+        carriers: BorrowedIdentities::new(),
+        pending: Vec::new(),
+    };
+    for surface in &geometry.surfaces {
+        carriers.add(surface.id.as_str(), None, surface.source_object.is_some());
+    }
+    for curve in &geometry.curves {
+        let reached = curve.source_object.is_some();
+        carriers.add(curve.id.as_str(), Some(curve), reached);
+    }
+    view.for_each(|_, arena, records| {
+        if arena == "unknowns" {
+            for record in records.records() {
+                for link in record.links() {
+                    carriers.reach(link.as_ref());
+                }
+            }
+        }
+    });
+    for pcurve in &geometry.pcurves {
+        carriers.add(pcurve.id.as_str(), None, false);
+    }
+    for point in &geometry.points {
+        carriers.add(point.id.as_str(), None, point.source_object.is_some());
+    }
+    visit_uses(view.ir, geometry, |use_| {
+        let (CarrierUse::Surface(id)
+        | CarrierUse::Curve(id)
+        | CarrierUse::Pcurve(id)
+        | CarrierUse::Point(id)) = use_;
+        carriers.reach(id);
+    });
+    let owners = BorrowedIdentities::build(|add| {
+        for surface in &geometry.surfaces {
+            if let Some(construction) = surface.geometry.procedural_construction() {
+                add(construction.as_str(), surface.id.as_str());
+            }
+        }
+        for curve in &geometry.curves {
+            if let Some(construction) = curve.geometry.procedural_construction() {
+                add(construction.as_str(), curve.id.as_str());
+            }
+        }
+    });
+    let constructions = (geometry
+        .procedural_surfaces
+        .iter()
+        .map(Carrier::ProceduralSurface))
+    .chain(
+        geometry
+            .procedural_curves
+            .iter()
+            .map(Carrier::ProceduralCurve),
+    );
+    for construction in constructions {
+        if let Some(owner) = owners.get_unique(construction.id().as_str()) {
+            carriers.reach(owner);
+        }
+        construction.visit_references(ctx, &mut |id| {
+            carriers.reach(id);
+            Ok(())
+        })?;
+    }
+    while let Some(curve) = carriers.pending.pop() {
+        Carrier::Curve(curve).visit_references(ctx, &mut |id| {
+            carriers.reach(id);
+            Ok(())
+        })?;
+    }
+    let mut unreached = Vec::new();
+    macro_rules! collect_unreached {
+        ($arena:ident, $use:ident) => {
+            for entity in &geometry.$arena {
+                let id = entity.id.as_str();
+                if !carriers.is_reached(id) {
+                    unreached.push(CarrierUse::$use(id));
+                }
+            }
+        };
+    }
+    collect_unreached!(surfaces, Surface);
+    collect_unreached!(curves, Curve);
+    collect_unreached!(pcurves, Pcurve);
+    collect_unreached!(points, Point);
+
+    Ok(unreached)
 }
 
 #[cfg(test)]

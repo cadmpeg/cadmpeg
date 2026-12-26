@@ -23,7 +23,7 @@ use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
 use super::ops::picks::share_pick;
-use super::records::MemberKey;
+use crate::design::records::MemberKey;
 
 pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleId> {
     match kind {

@@ -12,11 +12,11 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use super::super::{Arena, Located};
 use super::graph::Marks;
 use super::{Applied, State};
 use crate::document::Topology;
 use crate::index::FastBuildHasher;
-use crate::validate::design::resolved::{Arena, Located};
 
 const fn is_geometry(arena: Arena) -> bool {
     matches!(
@@ -68,7 +68,7 @@ impl<'a> State<'a> {
         self.graph.record_name(id)
     }
 
-    pub(in crate::validate::design::resolved) fn changed_vertices(
+    pub(in crate::design::states) fn changed_vertices(
         &self,
         applied: &Applied,
     ) -> BTreeSet<&'a str> {
@@ -140,10 +140,7 @@ impl<'a> State<'a> {
         vertices
     }
 
-    pub(in crate::validate::design::resolved) fn adjacent_vertices(
-        &self,
-        vertex: &str,
-    ) -> Vec<&'a str> {
+    pub(in crate::design::states) fn adjacent_vertices(&self, vertex: &str) -> Vec<&'a str> {
         let Some(vertex) = self.graph.id(vertex) else {
             return Vec::new();
         };
@@ -153,7 +150,7 @@ impl<'a> State<'a> {
             .collect()
     }
 
-    pub(in crate::validate::design::resolved) fn compared_topology(
+    pub(in crate::design::states) fn compared_topology(
         &self,
         vertices: &BTreeSet<&str>,
     ) -> Topology {
@@ -222,7 +219,7 @@ impl<'a> State<'a> {
         super::topology(ids.iter().filter_map(|id| self.held(id)))
     }
 
-    pub(in crate::validate::design::resolved) fn vertex_count(&self) -> usize {
+    pub(in crate::design::states) fn vertex_count(&self) -> usize {
         self.vertices
     }
 }

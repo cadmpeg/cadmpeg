@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use super::super::records::{DesignRecords, MemberKey};
 use super::super::warning;
 use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
@@ -21,6 +20,7 @@ use crate::design::ops::sketch::{
     BlockInstance, DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve,
     SketchConstraint, SketchEntity, SketchRelation, SketchSpace,
 };
+use crate::design::records::{DesignRecords, MemberKey};
 use crate::design::sketch_measure::Shape;
 use crate::math::portable::Portable;
 use crate::report::check::Finding;

@@ -50,8 +50,13 @@ use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
 };
 use crate::codec::loss::DecodeLossCode;
+use crate::design::states::visit::{visit_resolved_states, StateView};
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
+use crate::eval::carrier_ends::{
+    compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
+    VertexComparison,
+};
 use crate::eval::decode::{curve_point, surface_point_solved};
 use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -63,12 +68,6 @@ use crate::provenance::Exactness;
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
 use crate::topology::{IncreasingParameterInterval, Vertex};
-use crate::validate::design::resolved::visit::StateView;
-use crate::validate::geometry_consistency::{
-    compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
-    VertexComparison,
-};
-use crate::validate::process::evaluations::visit_resolved_states;
 use crate::CadIr;
 
 const CARRIER_DISTANCE_FACTOR: f64 = 2.0;

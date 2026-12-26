@@ -15,13 +15,13 @@ use crate::design::evaluation::{Evaluation, StateBase, StateDelta};
 use crate::process::state::{ProcessBase, ProcessState};
 
 #[derive(Clone, Copy)]
-pub(super) enum Stored<'a> {
+pub(crate) enum Stored<'a> {
     Evaluation(&'a Evaluation),
     Process(&'a ProcessState),
 }
 
 impl<'a> Stored<'a> {
-    pub(super) fn delta(self) -> Option<&'a StateDelta> {
+    pub(crate) fn delta(self) -> Option<&'a StateDelta> {
         match self {
             Self::Evaluation(evaluation) => {
                 evaluation.content.as_ref().map(|content| &content.delta)
@@ -39,7 +39,7 @@ impl<'a> Stored<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Bottom<'a> {
+pub(crate) enum Bottom<'a> {
     Empty,
     Current(&'a str, PositionKey<'a>),
 }
@@ -103,14 +103,14 @@ impl<'a> Firsts<'a> {
     }
 }
 
-pub(super) struct Forest<'a> {
+pub(crate) struct Forest<'a> {
     records: Vec<Stored<'a>>,
     checked: Vec<bool>,
     parents: Vec<Option<Parent<'a>>>,
 }
 
 impl<'a> Forest<'a> {
-    pub(super) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
+    pub(crate) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
         let parents = evaluation_parents(evaluations);
         Self {
             records: evaluations.iter().map(Stored::Evaluation).collect(),
@@ -122,7 +122,7 @@ impl<'a> Forest<'a> {
         }
     }
 
-    pub(super) fn of_process_states(
+    pub(crate) fn of_process_states(
         evaluations: &'a [Evaluation],
         states: &'a [ProcessState],
         scope: impl Fn(&ProcessState) -> Option<&'a str>,
@@ -190,7 +190,7 @@ impl<'a> Forest<'a> {
         matches!(self.checked.as_slice().get(at), Some(true))
     }
 
-    pub(super) fn walk(
+    pub(crate) fn walk(
         &self,
         mut bottom: impl FnMut(Bottom<'a>) -> Result<Option<State<'a>>, CodecError>,
         mut visit: impl FnMut(usize, Stored<'a>, &mut State<'a>) -> Result<(), CodecError>,
@@ -205,7 +205,7 @@ impl<'a> Forest<'a> {
         Ok(())
     }
 
-    pub(super) fn branches(&self) -> (BTreeMap<Bottom<'a>, Vec<usize>>, Vec<Vec<usize>>) {
+    pub(crate) fn branches(&self) -> (BTreeMap<Bottom<'a>, Vec<usize>>, Vec<Vec<usize>>) {
         let mut needed = self.checked.clone();
         for at in 0..self.records.len() {
             if !self.is_checked(at) {
@@ -238,7 +238,7 @@ impl<'a> Forest<'a> {
         (bottoms, children)
     }
 
-    pub(super) fn walk_roots(
+    pub(crate) fn walk_roots(
         &self,
         mut state: State<'a>,
         roots: &[usize],

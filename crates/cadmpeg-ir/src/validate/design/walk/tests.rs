@@ -38,6 +38,7 @@ use crate::design::ops::sketch::{
 use crate::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use crate::design::options::{NativeOption, NativeOptions, SolidOutput};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
+use crate::design::records::DesignRecords;
 use crate::design::selection::{
     Anchor, BoundaryUse, Fragment, Members, PickDomain, PickTarget, Picked, Picks, RuleTerm,
     Selection, SelectionRule, SketchRegion,
@@ -54,7 +55,6 @@ use crate::units::FinitePoint3;
 use crate::validate::design::index::DesignIndex;
 use crate::validate::design::ops::check_native_keys;
 use crate::validate::design::ops::sketches::check_region_pick;
-use crate::validate::design::records::DesignRecords;
 
 fn id<T: DeserializeOwned>(raw: &str) -> T {
     cadmpeg_core::serde_erase::from_json_value(&Value::String(format!("test:design:id#{raw}")))

@@ -4,10 +4,10 @@
 //! operation's resolved frame (D55), and each cycle's depth against its stock
 //! level minus the z of its point (§7.8). Each disagreement is a Warning.
 
-use super::records::ProcessRecords;
 use super::warning;
 use crate::design::evaluation::EvaluationStatus;
 use crate::process::cycle::{Cycle, CycleKind};
+use crate::process::records::ProcessRecords;
 use crate::process::toolpath::{Motion, Toolpath, ToolpathContent};
 use crate::report::check::Finding;
 use crate::transform::Transform;

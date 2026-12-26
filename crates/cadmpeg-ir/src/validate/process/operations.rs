@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::records::ProcessRecords;
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::ids::ToolId;
 use crate::design::names::NameKind;
@@ -20,6 +19,7 @@ use crate::process::operation::{
     DrillingClass, GeometryRole, GeometrySource, MillingClass, Operation, OperationClass,
     OperationKind, ToolAxisControl, Tooling, TurningClass,
 };
+use crate::process::records::ProcessRecords;
 use crate::process::settings::{LineTurn, PlungeKind};
 use crate::process::stock::{Wcs, WcsOrientation, WcsOrigin};
 use crate::process::technology::{StepRule, TabPlacement, Technology};

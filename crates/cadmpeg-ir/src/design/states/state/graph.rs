@@ -21,7 +21,7 @@ use crate::index::{FastBuildHasher, ModelIndex};
 
 const BLOCK: usize = 4096;
 
-pub(in crate::validate::design::resolved) struct RefGraph<'a> {
+pub(crate) struct RefGraph<'a> {
     records: Vec<&'a str>,
     others: Vec<Box<str>>,
     index: FlatStrMap<'a, u32>,
@@ -47,7 +47,7 @@ fn index_u32(value: usize) -> Result<u32, CodecError> {
 }
 
 impl<'a> RefGraph<'a> {
-    pub(in crate::validate::design::resolved) fn new(
+    pub(crate) fn new(
         ctx: &DecodeContext<'_>,
         topologies: impl IntoIterator<Item = &'a Topology>,
         ids: Option<&ModelIndex<'_>>,
@@ -184,19 +184,19 @@ impl<'a> RefGraph<'a> {
         })
     }
 
-    pub(in crate::validate::design::resolved) fn record_count(&self) -> usize {
+    pub(in crate::design::states) fn record_count(&self) -> usize {
         self.records.len()
     }
 
-    pub(in crate::validate::design::resolved) fn len(&self) -> usize {
+    pub(in crate::design::states) fn len(&self) -> usize {
         self.records.len() + self.others.len()
     }
 
-    pub(in crate::validate::design::resolved) fn id(&self, id: &str) -> Option<u32> {
+    pub(in crate::design::states) fn id(&self, id: &str) -> Option<u32> {
         self.index.get(id).copied()
     }
 
-    pub(in crate::validate::design::resolved) fn name(&self, id: u32) -> &str {
+    pub(in crate::design::states) fn name(&self, id: u32) -> &str {
         let at = index_from_u32(id);
         match at.checked_sub(self.records.len()) {
             Some(other) => &self.others[other],
@@ -204,34 +204,31 @@ impl<'a> RefGraph<'a> {
         }
     }
 
-    pub(in crate::validate::design::resolved) fn record_name(&self, id: u32) -> Option<&'a str> {
+    pub(crate) fn record_name(&self, id: u32) -> Option<&'a str> {
         self.records.get(index_from_u32(id)).copied()
     }
 
-    pub(in crate::validate::design::resolved) fn first_slot(
-        &self,
-        topology: &Topology,
-    ) -> Option<u32> {
+    pub(crate) fn first_slot(&self, topology: &Topology) -> Option<u32> {
         self.starts
             .get(&std::ptr::from_ref(topology).addr())
             .copied()
     }
 
-    pub(in crate::validate::design::resolved) fn located(&self, slot: u32) -> Located<'a> {
+    pub(crate) fn located(&self, slot: u32) -> Located<'a> {
         self.located[index_from_u32(slot)]
     }
 
-    pub(in crate::validate::design::resolved) fn own(&self, slot: u32) -> u32 {
+    pub(crate) fn own(&self, slot: u32) -> u32 {
         self.own[index_from_u32(slot)]
     }
 
-    pub(in crate::validate::design::resolved) fn targets(&self, slot: u32) -> &[u32] {
+    pub(in crate::design::states) fn targets(&self, slot: u32) -> &[u32] {
         let at = index_from_u32(slot);
         let start = if at == 0 { 0 } else { self.ends[at - 1] };
         &self.targets[index_from_u32(start)..index_from_u32(self.ends[at])]
     }
 
-    pub(in crate::validate::design::resolved) fn referrers(&self, id: u32) -> &[u32] {
+    pub(in crate::design::states) fn referrers(&self, id: u32) -> &[u32] {
         let at = index_from_u32(id);
         let start = if at == 0 {
             0
@@ -241,7 +238,7 @@ impl<'a> RefGraph<'a> {
         &self.referrers[index_from_u32(start)..index_from_u32(self.referrer_ends[at])]
     }
 
-    pub(in crate::validate::design::resolved) fn leaves(&self, id: u32) -> bool {
+    pub(in crate::design::states) fn leaves(&self, id: u32) -> bool {
         self.leaves
             .get(index_from_u32(id))
             .copied()
@@ -435,7 +432,7 @@ pub(super) struct Marks {
 }
 
 impl Marks {
-    pub(in crate::validate::design::resolved) fn new(len: usize) -> Self {
+    pub(in crate::design::states) fn new(len: usize) -> Self {
         let mut words = SPARE
             .with(|spare| spare.borrow_mut().pop())
             .unwrap_or_default();
@@ -446,7 +443,7 @@ impl Marks {
         }
     }
 
-    pub(in crate::validate::design::resolved) fn insert(&mut self, id: u32) -> bool {
+    pub(in crate::design::states) fn insert(&mut self, id: u32) -> bool {
         let (word, bit) = (index_from_u32(id / 64), 1_u64 << (id % 64));
         let Some(slot) = self.words.get_mut(word) else {
             return false;
@@ -461,7 +458,7 @@ impl Marks {
         true
     }
 
-    pub(in crate::validate::design::resolved) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+    pub(in crate::design::states) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         let mut touched = self.touched.clone();
         touched.sort_unstable();
         touched.into_iter().flat_map(move |word| {

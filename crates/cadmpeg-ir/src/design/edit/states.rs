@@ -1265,7 +1265,7 @@ impl CadIr {
                     record.visit_identity_references(ctx, &mut |target| {
                         let inside = held.contains(target);
                         if ((!inside && own.contains(target))
-                            || crate::validate::design::resolved::leaves_state(
+                            || crate::design::states::leaves_state(
                                 inside, target, &topology, &index,
                             ))
                             && !seen_open.contains(target)

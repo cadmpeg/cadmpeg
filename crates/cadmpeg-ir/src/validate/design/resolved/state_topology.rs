@@ -19,7 +19,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 
-use super::state::{Applied, RegionRecords, State};
+use crate::design::states::state::{Applied, RegionRecords, State};
 use crate::document::Topology;
 use crate::native::view::NativeView;
 use crate::report::check::{Check, Finding};

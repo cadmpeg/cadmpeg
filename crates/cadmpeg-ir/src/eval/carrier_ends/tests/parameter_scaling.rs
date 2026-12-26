@@ -23,7 +23,7 @@ fn numerical_audit_mapped_pcurve_search_ignores_knot_units() {
     });
     let index = ModelIndex::new_model_only(&ir);
     let context = SurfacePcurveContext {
-        model: crate::validate::geometry_consistency::PassEvaluator {
+        model: crate::eval::carrier_ends::PassEvaluator {
             index: &index,
             pass: &crate::eval::admission::ModelEvaluationPass::new(),
         },

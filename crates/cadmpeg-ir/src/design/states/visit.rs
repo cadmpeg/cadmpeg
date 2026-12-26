@@ -12,8 +12,9 @@ use super::super::records::DesignRecords;
 use super::state::{Applied, RefGraph, State};
 use super::walk::{Forest, Stored};
 use super::{delta_records, Resolver};
-use crate::document::Topology;
+use crate::document::{CadIr, Topology};
 use crate::index::FastBuildHasher;
+use crate::process::records::{setup_of_state, ProcessRecords};
 use crate::process::state::ProcessState;
 
 pub(crate) struct StateView<'s, 'a> {
@@ -78,7 +79,22 @@ impl<'a> StateView<'_, 'a> {
     }
 }
 
-pub(in crate::validate) fn visit_states<'a>(
+pub(crate) fn visit_resolved_states(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
+) -> Result<(), ResourceLimit> {
+    let design = std::sync::Arc::new(DesignRecords::new(ir));
+    let records = ProcessRecords::new(design.clone());
+    visit_states(
+        ctx,
+        &design,
+        |state| setup_of_state(&records, state).and_then(|setup| records.scope_of_setup(setup)),
+        visit,
+    )
+}
+
+fn visit_states<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'a>,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,

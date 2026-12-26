@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::records::ProcessRecords;
 use super::walk::Walked;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
+use crate::process::records::ProcessRecords;
 use crate::report::check::Finding;
 
 pub(super) fn check_bindings(

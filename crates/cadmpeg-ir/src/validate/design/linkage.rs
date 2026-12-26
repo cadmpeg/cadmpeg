@@ -5,7 +5,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::records::DesignRecords;
+use crate::design::records::DesignRecords;
 use crate::document::{CadIr, ScopeViolation};
 use crate::index::ModelIndex;
 use crate::native_refs;

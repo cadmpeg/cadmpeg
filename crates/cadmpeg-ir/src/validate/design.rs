@@ -39,9 +39,8 @@ mod parameter_tests;
 mod parameters;
 mod picked;
 mod programs;
-pub(super) mod records;
 mod references;
-pub(crate) mod resolved;
+pub(super) mod resolved;
 pub(super) mod selections;
 mod sheet_metal;
 mod sheets;
@@ -60,6 +59,7 @@ use cadmpeg_core::CodecError;
 
 use crate::design::configuration::Overrides;
 use crate::design::feature::{Feature, FeatureDefinition};
+use crate::design::records::{DesignRecords, MemberKey};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::index::ModelIndex;
@@ -71,7 +71,6 @@ use crate::report::{
 use super::record_finding;
 use index::DesignIndex;
 use matching::Matchers;
-use records::MemberKey;
 use walk::{BoundDimension, Collect, SelectionView};
 
 use crate::design::construction::ConstructionView;
@@ -119,7 +118,7 @@ struct Held<'a> {
 
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
-    records: std::sync::Arc<records::DesignRecords<'a>>,
+    records: std::sync::Arc<DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,

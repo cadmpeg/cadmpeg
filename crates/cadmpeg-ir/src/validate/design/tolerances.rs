@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use super::records::DesignRecords;
 use crate::design::parameter::{DesignParameter, Deviations, ParameterValue, Tolerance};
+use crate::design::records::DesignRecords;
 use crate::design::units::{Quantity, ValueKind};
 use crate::pmi::{LimitsAndFits, PmiQuantity};
 use crate::products::{AngularGeneral, GeneralTolerance, LinearGeneral};

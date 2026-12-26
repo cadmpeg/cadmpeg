@@ -13,8 +13,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
-use super::records::DesignRecords;
-use super::records::MemberKey;
 use super::selections::check_path;
 use super::walk::Expressions;
 use crate::design::configuration::ParameterOverride;
@@ -25,6 +23,8 @@ use crate::design::feature::Feature;
 use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::program::{ProgramBody, Statement};
+use crate::design::records::DesignRecords;
+use crate::design::records::MemberKey;
 use crate::design::selection::{Anchor, Picks, StepRef};
 use crate::design::units::ValueKind;
 use crate::design::walk::{ExpressionPlace, Walk};

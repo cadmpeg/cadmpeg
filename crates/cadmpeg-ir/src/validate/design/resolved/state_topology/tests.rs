@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::evaluation::{EvaluationStatus, StateBase};
+use crate::design::records::DesignRecords;
 use crate::document::{CadIr, Topology};
 use crate::geometry::analytic::CircleCurve;
 use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -13,7 +14,6 @@ use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, design_findings, document, family_findings, id,
     set_base,
 };
-use crate::validate::design::records::DesignRecords;
 
 fn delta(ir: &mut CadIr) -> &mut Topology {
     &mut ir.design.evaluations[0]

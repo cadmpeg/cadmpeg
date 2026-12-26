@@ -92,6 +92,7 @@ pub mod normal_pair;
 mod analytic_partials;
 mod basis;
 mod bezier;
+pub mod carrier_ends;
 pub mod composition_bounds;
 mod contact_track;
 mod depth;

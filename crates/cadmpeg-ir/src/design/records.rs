@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Lookups over the design layer that the part 10 rules share.
+//! Lookups over the design layer that the part 10 rules and resolved states
+//! share.
 //!
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
-use crate::validate::by_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<K> = HashSet<K, FastBuildHasher>;
+
+pub(crate) fn by_id<'a, T>(
+    records: &'a [T],
+    id: impl Fn(&'a T) -> &'a str,
+) -> BTreeMap<&'a str, &'a T> {
+    let mut index = BTreeMap::new();
+    for record in records {
+        index.entry(id(record)).or_insert(record);
+    }
+    index
+}
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -30,20 +41,20 @@ use crate::document::CadIr;
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(in crate::validate) enum MemberKey<'a> {
+pub(crate) enum MemberKey<'a> {
     Feature(&'a str),
     Container(&'a str),
 }
 
 impl<'a> MemberKey<'a> {
-    pub(in crate::validate) fn of(member: &'a Member) -> Self {
+    pub(crate) fn of(member: &'a Member) -> Self {
         match member {
             Member::Feature(id) => Self::Feature(id.as_str()),
             Member::Container(id) => Self::Container(id.as_str()),
         }
     }
 
-    pub(in crate::validate) const fn id(self) -> &'a str {
+    pub(crate) const fn id(self) -> &'a str {
         match self {
             Self::Feature(id) | Self::Container(id) => id,
         }
@@ -60,13 +71,13 @@ impl fmt::Display for MemberKey<'_> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(in crate::validate) enum PositionKey<'a> {
+pub(crate) enum PositionKey<'a> {
     Start(&'a str),
     After(MemberKey<'a>),
 }
 
 impl<'a> PositionKey<'a> {
-    pub(in crate::validate) fn of(position: &'a Position) -> Self {
+    pub(crate) fn of(position: &'a Position) -> Self {
         match position {
             Position::Start(id) => Self::Start(id.as_str()),
             Position::After(member) => Self::After(MemberKey::of(member)),
@@ -90,13 +101,13 @@ impl fmt::Display for PositionKey<'_> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::validate) enum OfKey<'a> {
+pub(crate) enum OfKey<'a> {
     State(PositionKey<'a>),
     Tool(&'a str),
 }
 
 impl<'a> OfKey<'a> {
-    pub(in crate::validate) fn of(of: &'a Evaluated) -> Self {
+    pub(crate) fn of(of: &'a Evaluated) -> Self {
         match of {
             Evaluated::State(position) => Self::State(PositionKey::of(position)),
             Evaluated::Tool(feature) => Self::Tool(feature.as_str()),
@@ -111,26 +122,26 @@ struct ScopeEvaluations<'a> {
     after_container: FastMap<&'a str, Vec<&'a str>>,
 }
 
-pub(in crate::validate) struct DesignRecords<'a> {
-    pub(in crate::validate) ir: &'a CadIr,
-    pub(in crate::validate) scopes: BTreeMap<&'a str, &'a DesignScope>,
-    pub(in crate::validate) containers: BTreeMap<&'a str, &'a Container>,
-    pub(in crate::validate) features: BTreeMap<&'a str, &'a Feature>,
-    pub(in crate::validate) configurations: BTreeMap<&'a str, &'a DesignConfiguration>,
-    pub(in crate::validate) arrangements: BTreeMap<&'a str, &'a Arrangement>,
-    pub(in crate::validate) evaluations: BTreeMap<&'a str, &'a Evaluation>,
-    pub(in crate::validate) parameters: BTreeMap<&'a str, &'a DesignParameter>,
-    pub(in crate::validate) sketches: BTreeMap<&'a str, &'a Sketch>,
-    pub(in crate::validate) spatial_sketches: BTreeMap<&'a str, &'a SpatialSketch>,
-    pub(in crate::validate) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
-    pub(in crate::validate) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
-    pub(in crate::validate) definitions: BTreeMap<&'a str, &'a ProductDefinition>,
-    pub(in crate::validate) occurrences: BTreeMap<&'a str, &'a Occurrence>,
-    pub(in crate::validate) parents: BTreeMap<MemberKey<'a>, &'a str>,
+pub(crate) struct DesignRecords<'a> {
+    pub(crate) ir: &'a CadIr,
+    pub(crate) scopes: BTreeMap<&'a str, &'a DesignScope>,
+    pub(crate) containers: BTreeMap<&'a str, &'a Container>,
+    pub(crate) features: BTreeMap<&'a str, &'a Feature>,
+    pub(crate) configurations: BTreeMap<&'a str, &'a DesignConfiguration>,
+    pub(crate) arrangements: BTreeMap<&'a str, &'a Arrangement>,
+    pub(crate) evaluations: BTreeMap<&'a str, &'a Evaluation>,
+    pub(crate) parameters: BTreeMap<&'a str, &'a DesignParameter>,
+    pub(crate) sketches: BTreeMap<&'a str, &'a Sketch>,
+    pub(crate) spatial_sketches: BTreeMap<&'a str, &'a SpatialSketch>,
+    pub(crate) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
+    pub(crate) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
+    pub(crate) definitions: BTreeMap<&'a str, &'a ProductDefinition>,
+    pub(crate) occurrences: BTreeMap<&'a str, &'a Occurrence>,
+    pub(crate) parents: BTreeMap<MemberKey<'a>, &'a str>,
     feature_parents: FastMap<&'a str, &'a str>,
     container_parents: FastMap<&'a str, &'a str>,
-    pub(in crate::validate) roots: BTreeMap<&'a str, &'a str>,
-    pub(in crate::validate) scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
+    pub(crate) roots: BTreeMap<&'a str, &'a str>,
+    pub(crate) scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
     occurrence_owners: FastMap<&'a str, &'a str>,
     state_scopes: OnceLock<FastMap<&'a str, &'a str>>,
     container_scopes: OnceLock<FastMap<&'a str, (&'a str, usize)>>,
@@ -152,14 +163,14 @@ pub(in crate::validate) struct DesignRecords<'a> {
 /// `container` that `before` precedes (§5.3): `After` the nearest feature of
 /// `before`, else `Start(container)`. A container member has no result in
 /// its parent.
-pub(super) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
+pub(crate) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
     Member::last_feature(before).map_or(PositionKey::Start(container), |member| {
         PositionKey::After(MemberKey::of(member))
     })
 }
 
 impl<'a> DesignRecords<'a> {
-    pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
+    pub(crate) fn new(ir: &'a CadIr) -> Self {
         let design = &ir.design;
         let mut parents = BTreeMap::new();
         let mut feature_parents = FastMap::default();
@@ -247,15 +258,13 @@ impl<'a> DesignRecords<'a> {
         }
     }
 
-    pub(in crate::validate) fn occurrence_owner(&self, occurrence: &str) -> Option<&'a str> {
+    pub(crate) fn occurrence_owner(&self, occurrence: &str) -> Option<&'a str> {
         self.occurrence_owners.get(occurrence).copied()
     }
 
     /// The features that name each occurrence, in feature order, each with
     /// how it names it and whether it is a `Place` (§6.7).
-    pub(in crate::validate) fn occurrence_namers(
-        &self,
-    ) -> BTreeMap<&'a str, Vec<(&'a str, Namer, bool)>> {
+    pub(crate) fn occurrence_namers(&self) -> BTreeMap<&'a str, Vec<(&'a str, Namer, bool)>> {
         let mut named: BTreeMap<&str, Vec<(&str, Namer, bool)>> = BTreeMap::new();
         for feature in &self.ir.design.features {
             let id = feature.id.as_str();
@@ -274,14 +283,14 @@ impl<'a> DesignRecords<'a> {
         named
     }
 
-    pub(in crate::validate) fn member_exists(&self, member: MemberKey<'_>) -> bool {
+    pub(crate) fn member_exists(&self, member: MemberKey<'_>) -> bool {
         match member {
             MemberKey::Feature(id) => self.features.contains_key(id),
             MemberKey::Container(id) => self.containers.contains_key(id),
         }
     }
 
-    pub(in crate::validate) fn members_unstated(&self) -> bool {
+    pub(crate) fn members_unstated(&self) -> bool {
         self.scopes.values().any(|scope| scope.unstated.is_some())
             || self
                 .containers
@@ -330,14 +339,14 @@ impl<'a> DesignRecords<'a> {
         })
     }
 
-    pub(in crate::validate) fn parent_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
+    pub(crate) fn parent_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
         match member {
             MemberKey::Feature(id) => self.feature_parents.get(id).copied(),
             MemberKey::Container(id) => self.container_parents.get(id).copied(),
         }
     }
 
-    pub(in crate::validate) fn scope_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
+    pub(crate) fn scope_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
         let container = match member {
             MemberKey::Container(id) => id,
             MemberKey::Feature(id) => self.feature_parents.get(id).copied()?,
@@ -347,10 +356,7 @@ impl<'a> DesignRecords<'a> {
             .map(|&(scope, _)| scope)
     }
 
-    pub(in crate::validate) fn container_of(
-        &self,
-        position: PositionKey<'_>,
-    ) -> Option<&'a Container> {
+    pub(crate) fn container_of(&self, position: PositionKey<'_>) -> Option<&'a Container> {
         let id = match position {
             PositionKey::Start(id) => id,
             PositionKey::After(MemberKey::Feature(id)) => self.feature_parents.get(id).copied()?,
@@ -364,7 +370,7 @@ impl<'a> DesignRecords<'a> {
     /// Whether `position` is `After(Container(c))` for a container `c` that
     /// states no rollback and may be ordered, the one spelling of the state
     /// at it (§5.3).
-    pub(in crate::validate) fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
+    pub(crate) fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
         matches!(
             position,
             PositionKey::After(MemberKey::Container(id))
@@ -380,9 +386,7 @@ impl<'a> DesignRecords<'a> {
     /// the container; `After(Container(c))` where the rollback is unstated.
     /// `None` for an unordered container, or where `Before` names no member
     /// of it.
-    pub(in crate::validate) fn rollback_position(
-        container: &'a Container,
-    ) -> Option<PositionKey<'a>> {
+    pub(crate) fn rollback_position(container: &'a Container) -> Option<PositionKey<'a>> {
         let Container::Ordered { id, rollback, .. } = container else {
             return None;
         };
@@ -397,7 +401,7 @@ impl<'a> DesignRecords<'a> {
     /// `scope`. `None` where the chain is not known (§5.1, §5.11): one of the
     /// configurations is marked, or the base is read of a marked scope, whose
     /// active configuration may not be stated.
-    pub(in crate::validate) fn configuration_chain(
+    pub(crate) fn configuration_chain(
         &self,
         scope: Option<&str>,
         configuration: Option<&str>,
@@ -415,13 +419,13 @@ impl<'a> DesignRecords<'a> {
         chain.marked().is_none().then_some(chain.levels)
     }
 
-    pub(in crate::validate) fn prototype(&self, occurrence: &str) -> Option<&'a str> {
+    pub(crate) fn prototype(&self, occurrence: &str) -> Option<&'a str> {
         self.occurrences
             .get(occurrence)
             .map(|occurrence| occurrence.prototype.as_str())
     }
 
-    pub(in crate::validate) fn has_configurations(&self, scope: &str) -> bool {
+    pub(crate) fn has_configurations(&self, scope: &str) -> bool {
         self.scope_configurations.contains_key(scope)
     }
 
@@ -429,7 +433,7 @@ impl<'a> DesignRecords<'a> {
     /// `arrangement`, nearest first: the arrangement's, then those of the
     /// configuration and its parents (§5.1, §5.10, §5.11). `None` where they
     /// are not known.
-    pub(in crate::validate) fn feature_overrides<'f>(
+    pub(crate) fn feature_overrides<'f>(
         &'f self,
         feature: &FeatureId,
         configuration: Option<&str>,
@@ -454,7 +458,7 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    pub(in crate::validate) fn definition_in<'f>(
+    pub(crate) fn definition_in<'f>(
         &'f self,
         feature: &'f Feature,
         configuration: Option<&str>,
@@ -497,7 +501,7 @@ impl<'a> DesignRecords<'a> {
         })
     }
 
-    pub(super) fn state_scope(&self, owner: &str) -> Option<&'a str> {
+    pub(crate) fn state_scope(&self, owner: &str) -> Option<&'a str> {
         let scopes = self.state_scopes.get_or_init(|| {
             let mut scopes = FastMap::default();
             for &scope in self.scopes.keys() {
@@ -511,7 +515,7 @@ impl<'a> DesignRecords<'a> {
     }
 
     /// The scope's definition and the definitions it spans (§5.1).
-    pub(in crate::validate) fn spanned_definitions(&self, scope: &str) -> Arc<BTreeSet<&'a str>> {
+    pub(crate) fn spanned_definitions(&self, scope: &str) -> Arc<BTreeSet<&'a str>> {
         if let Some(cached) = self
             .spanned
             .lock()
@@ -573,19 +577,19 @@ impl<'a> DesignRecords<'a> {
 
     /// Whether the document lets the scope span `definition` (§5.1): it spans
     /// it, or spans a marked definition, which may place it.
-    pub(in crate::validate) fn may_span(&self, scope: &str, definition: &str) -> bool {
+    pub(crate) fn may_span(&self, scope: &str, definition: &str) -> bool {
         let spanned = self.spanned_definitions(scope);
         spanned.contains(definition) || self.spans_marked(&spanned)
     }
 
-    pub(in crate::validate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
+    pub(crate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
         spanned
             .iter()
             .filter_map(|definition| self.definitions.get(definition))
             .any(|definition| definition.unstated.is_some())
     }
 
-    pub(in crate::validate) fn moved_occurrences(&self) -> &BTreeSet<&'a str> {
+    pub(crate) fn moved_occurrences(&self) -> &BTreeSet<&'a str> {
         self.moved.get_or_init(|| {
             self.ir
                 .design
@@ -598,7 +602,7 @@ impl<'a> DesignRecords<'a> {
         })
     }
 
-    pub(in crate::validate) fn prototype_is_replaced(&self, occurrence: &str) -> bool {
+    pub(crate) fn prototype_is_replaced(&self, occurrence: &str) -> bool {
         self.replaced
             .get_or_init(|| {
                 self.ir
@@ -613,7 +617,7 @@ impl<'a> DesignRecords<'a> {
             .contains(occurrence)
     }
 
-    pub(in crate::validate) fn is_placed(&self, definition: &str) -> bool {
+    pub(crate) fn is_placed(&self, definition: &str) -> bool {
         self.all_placed
             .get_or_init(|| {
                 self.ir
@@ -626,7 +630,7 @@ impl<'a> DesignRecords<'a> {
             .contains(definition)
     }
 
-    pub(in crate::validate) fn has_transformed_body(&self, body: &str) -> bool {
+    pub(crate) fn has_transformed_body(&self, body: &str) -> bool {
         self.transformed_bodies
             .get_or_init(|| {
                 self.ir
@@ -640,11 +644,7 @@ impl<'a> DesignRecords<'a> {
             .contains(body)
     }
 
-    pub(in crate::validate) fn state_evaluations(
-        &self,
-        scope: &str,
-        position: PositionKey<'_>,
-    ) -> &[&'a str] {
+    pub(crate) fn state_evaluations(&self, scope: &str, position: PositionKey<'_>) -> &[&'a str] {
         let Some(by_pos) = self
             .evaluations_by_scope_position
             .get_or_init(|| {
@@ -680,7 +680,7 @@ impl<'a> DesignRecords<'a> {
         list.map_or(&[], Vec::as_slice)
     }
 
-    pub(in crate::validate) fn owned_sketches(&self, owner: &str) -> &[&'a Sketch] {
+    pub(crate) fn owned_sketches(&self, owner: &str) -> &[&'a Sketch] {
         grouped(
             &self.sketches_by_owner,
             &self.ir.design.sketches,
@@ -689,10 +689,7 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    pub(in crate::validate) fn sketch_constraints(
-        &self,
-        sketch: &str,
-    ) -> &[&'a SketchConstraint<Planar>] {
+    pub(crate) fn sketch_constraints(&self, sketch: &str) -> &[&'a SketchConstraint<Planar>] {
         grouped(
             &self.constraints_by_sketch,
             &self.ir.design.sketch_constraints,
@@ -701,10 +698,7 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    pub(in crate::validate) fn sketch_entities_of(
-        &self,
-        sketch: &str,
-    ) -> &[&'a SketchEntity<Planar>] {
+    pub(crate) fn sketch_entities_of(&self, sketch: &str) -> &[&'a SketchEntity<Planar>] {
         grouped(
             &self.entities_by_sketch,
             &self.ir.design.sketch_entities,

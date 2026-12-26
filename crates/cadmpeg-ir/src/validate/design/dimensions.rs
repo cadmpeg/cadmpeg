@@ -13,12 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::records::{DesignRecords, MemberKey};
 use super::walk::BoundDimension;
 use super::Held;
 use crate::design::dimension::{Bound, Dimension};
 use crate::design::ops::sketch::{RadialMeasure, SketchConstraint, SketchRelation, SketchSpace};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
+use crate::design::records::{DesignRecords, MemberKey};
 use crate::design::units::ValueKind;
 use crate::report::check::Finding;
 
