@@ -11150,7 +11150,34 @@ anchor = "and at 88 bytes after it in the compact two-lane Sweep scope"
 
 [[record.gap]]
 offset = 4
-size = 84
+size = 34
+note = "Lead bytes, solid flag and three f64 values of the scope body."
+
+[[record.field]]
+name = "against_reference"
+offset = 38
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked reference at 38 names the `AgainstDistance` owner"
+
+[[record.field]]
+name = "against_rail_null"
+offset = 49
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a zero byte is at 49"
+
+[[record.field]]
+name = "along_reference"
+offset = 50
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked reference at 50 names the `AlongDistance` owner"
+
+[[record.gap]]
+offset = 61
+size = 27
 note = "Marked references of the scope body."
 
 [[record.field]]

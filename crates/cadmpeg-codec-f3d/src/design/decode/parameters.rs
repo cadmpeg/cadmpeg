@@ -1648,9 +1648,9 @@ const LAST_THREAD_OWNER_ORDINAL: u32 = 1;
 /// each with its compact-trailer flag.
 ///
 /// An owner frame is admitted when its entity has one type registration, it
-/// parses as a 103- or 104-byte parameter owner, it is the only indexed frame
-/// with that extent, and its owning scope is uniquely registered with
-/// one primary frame.
+/// parses as a 103- or 104-byte parameter owner, or as the 303-byte owner of a
+/// Pipe scope with typed references, it is the only indexed frame with that
+/// extent, and its owning scope is uniquely registered with one primary frame.
 fn standalone_scalar_owners(
     scan: &ContainerScan,
     entry_name: &str,
@@ -1698,7 +1698,7 @@ fn standalone_scalar_owners(
         let Some(&(1, thread)) = scope_frames.get(&u64::from(parsed.scope_record_index)) else {
             continue;
         };
-        if !matches!(parsed.frame_length, 103 | 104)
+        if !(matches!(parsed.frame_length, 103 | 104) || (!thread && parsed.frame_length == 303))
             || (thread && parsed.local_ordinal > LAST_THREAD_OWNER_ORDINAL)
             || records
                 .frames(parsed.record_index)

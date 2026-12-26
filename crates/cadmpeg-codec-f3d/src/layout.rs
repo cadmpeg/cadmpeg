@@ -3176,8 +3176,6 @@ pub(crate) mod six_lane_sweep_controls {
     pub(crate) const LEAD_WORD: usize = 5;
     /// Offset of `zero_pair` (`bytes[2]`). Spec §3.1.
     pub(crate) const ZERO_PAIR: usize = 9;
-    /// Offset of `solid_flag` (`u8`). Spec §3.1.
-    pub(crate) const SOLID_FLAG: usize = 11;
     /// Offset of `rail_scaling_first` (`u8`). Spec §3.1.
     pub(crate) const RAIL_SCALING_FIRST: usize = 12;
     /// Offset of `rail_scaling_second` (`u8`). Spec §3.1.
@@ -3230,6 +3228,12 @@ pub(crate) mod short_six_lane_sweep_controls {
 /// Offsets are relative to the result-operation u32 of the Sweep scope.
 /// ```
 pub(crate) mod two_lane_sweep_controls {
+    /// Offset of `against_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const AGAINST_REFERENCE: usize = 38;
+    /// Offset of `against_rail_null` (`u8`). Spec §3.1.
+    pub(crate) const AGAINST_RAIL_NULL: usize = 49;
+    /// Offset of `along_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ALONG_REFERENCE: usize = 50;
     /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ORIENTATION: usize = 88;
     /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
@@ -3334,16 +3338,12 @@ pub(crate) mod fixed_pipe_operation_prefix {
 /// Offsets are relative to the byte after the two opaque bytes of the compact or legacy Pipe prefix of a Pipe without a point-selection pair.
 /// ```
 pub(crate) mod pipe_section_frame {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 71;
     /// Offset of `zero_byte` (`u8`). Spec §3.1.
     pub(crate) const ZERO_BYTE: usize = 55;
     /// Stated value of `zero_byte` (`u8`). Spec §3.1.
     pub(crate) const ZERO_BYTE_VALUE: u8 = 0;
     /// Offset of `path_group_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const PATH_GROUP_REFERENCE: usize = 56;
-    /// Offset of `shape` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const SHAPE: usize = 67;
 }
 
 /// Byte offsets for the `legacy_pipe_operation_prefix` record.
