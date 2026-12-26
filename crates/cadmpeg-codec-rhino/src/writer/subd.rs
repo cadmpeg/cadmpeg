@@ -585,6 +585,7 @@ fn sector_coefficient(
     vertex: u32,
 ) -> Result<f64, CodecError> {
     const CORNER_STEP: f64 = std::f64::consts::PI / 36.0;
+    const HALF_COSINE_SPREAD: f64 = 1.0e-6;
     let edges = cage.edges();
     let tag = cage.vertices()[position(vertex)?].tag;
     if edges[edge].tag == SubdEdgeTag::Crease || tag == SubdVertexTag::Smooth {
@@ -631,7 +632,7 @@ fn sector_coefficient(
     };
     let cosine = (angle / f64::from(count_u32(faces.len())?)).portable_cos();
     let halves = (2.0 * cosine).round() / 2.0;
-    let cosine = if (cosine - halves).abs() <= 1.0e-6 {
+    let cosine = if (cosine - halves).abs() <= HALF_COSINE_SPREAD {
         halves
     } else {
         cosine

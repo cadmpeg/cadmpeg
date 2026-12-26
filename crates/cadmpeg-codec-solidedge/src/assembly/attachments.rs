@@ -53,7 +53,7 @@ fn valid_homogeneous_placement(bytes: &[u8], at: usize) -> Option<usize> {
     }
     // CADIR rows are the columns of the stored rotation (§9.2).
     let rows = std::array::from_fn(|j| [m[j], m[4 + j], m[8 + j], m[12 + j]]);
-    super::rigid(Transform::affine(rows)?)?;
+    crate::placement::rigid(Transform::affine(rows)?)?;
     at.checked_add(MATRIX_LEN)
 }
 

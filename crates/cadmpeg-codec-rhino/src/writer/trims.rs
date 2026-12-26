@@ -7,7 +7,6 @@ use std::cell::OnceCell;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::point_uses::{departure_from_point, span_samples, Departure};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{nurbs_surface_point, pcurve_uv};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{parameter_in_domain, Point2, Point3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_lower::point_uses::{departure_from_point, span_samples, Departure};
 
 use super::model::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use super::EPS_WRITE_DEGENERATE;

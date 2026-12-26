@@ -335,52 +335,105 @@ impl SmallSeen {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct OwnedDef<'a> {
+    pub(super) start: usize,
+    pub(super) end: Option<usize>,
+    pub(super) name: &'a str,
+    pub(super) has_direct_marker: bool,
+}
+
+impl OwnedDef<'_> {
+    const EMPTY: Self = Self {
+        start: 0,
+        end: None,
+        name: "",
+        has_direct_marker: false,
+    };
+}
+
 pub(super) struct OwnedDefs<'a> {
-    inline: [(usize, &'a str); 8],
+    inline: [OwnedDef<'a>; 8],
     inline_len: usize,
-    overflow: Vec<(usize, &'a str)>,
+    overflow: Vec<OwnedDef<'a>>,
 }
 
 impl<'a> OwnedDefs<'a> {
     pub(super) fn collect(toks: &'a [Token]) -> Option<Self> {
         let mut defs = Self {
-            inline: [(0, ""); 8],
+            inline: [OwnedDef::EMPTY; 8],
             inline_len: 0,
             overflow: Vec::new(),
         };
         let mut depth = 0usize;
+        let mut current_def: Option<usize> = None;
         for (pos, token) in toks.iter().enumerate() {
             match token {
                 Token::SubtypeOpen => {
                     if depth == 0 {
                         if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1)
                         {
-                            defs.push((pos, name.as_str()));
+                            let idx = defs.push(OwnedDef {
+                                start: pos,
+                                end: None,
+                                name: name.as_str(),
+                                has_direct_marker: false,
+                            });
+                            current_def = Some(idx);
+                        } else {
+                            current_def = None;
                         }
                     }
                     depth += 1;
                 }
-                Token::SubtypeClose => depth = depth.checked_sub(1)?,
+                Token::SubtypeClose => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        if let Some(idx) = current_def.take() {
+                            defs.get_mut(idx).end = Some(pos);
+                        }
+                    }
+                }
+                Token::Ident(name) if depth == 1 && (name == "nubs" || name == "nurbs") => {
+                    if let Some(idx) = current_def {
+                        defs.get_mut(idx).has_direct_marker = true;
+                    }
+                }
                 _ => {}
             }
         }
         Some(defs)
     }
 
-    fn push(&mut self, item: (usize, &'a str)) {
+    fn push(&mut self, item: OwnedDef<'a>) -> usize {
         if !self.overflow.is_empty() {
+            let idx = self.overflow.len();
             self.overflow.push(item);
+            idx
         } else if self.inline_len < self.inline.len() {
-            self.inline[self.inline_len] = item;
+            let idx = self.inline_len;
+            self.inline[idx] = item;
             self.inline_len += 1;
+            idx
         } else {
             self.overflow = Vec::with_capacity(self.inline.len() + 4);
             self.overflow.extend_from_slice(&self.inline);
+            let idx = self.overflow.len();
             self.overflow.push(item);
+            idx
         }
     }
 
-    pub(super) fn as_slice(&self) -> &[(usize, &'a str)] {
+    #[inline]
+    fn get_mut(&mut self, idx: usize) -> &mut OwnedDef<'a> {
+        if self.overflow.is_empty() {
+            &mut self.inline[idx]
+        } else {
+            &mut self.overflow[idx]
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[OwnedDef<'a>] {
         if self.overflow.is_empty() {
             &self.inline[..self.inline_len]
         } else {
@@ -390,17 +443,16 @@ impl<'a> OwnedDefs<'a> {
 
     #[cfg(test)]
     fn into_vec(self) -> Vec<(usize, &'a str)> {
-        if self.overflow.is_empty() {
-            self.inline[..self.inline_len].to_vec()
-        } else {
-            self.overflow
-        }
+        self.as_slice()
+            .iter()
+            .map(|def| (def.start, def.name))
+            .collect()
     }
 
     pub(super) fn construction_subtype(&self) -> Option<String> {
         self.as_slice()
             .iter()
-            .map(|(_, name)| *name)
+            .map(|def| def.name)
             .find(|name| *name != "ref")
             .map(|name| canonical_intcurve_kind(name).to_owned())
     }
@@ -420,9 +472,36 @@ pub(super) fn find_owned_subtype_marker<'n>(
     names.iter().copied().find_map(|name| {
         slice
             .iter()
-            .find(|(_, owned_name)| *owned_name == name)
-            .map(|(start, _)| (*start, name))
+            .find(|def| def.name == name)
+            .map(|def| (def.start, name))
     })
+}
+
+pub(super) fn find_owned_subtype_def<'t, 'n>(
+    toks: &'t [Token],
+    names: &[&'n str],
+) -> Option<(usize, &'n str, Option<SubtypeScope<'t>>)> {
+    let owned = OwnedDefs::collect(toks)?;
+    let slice = owned.as_slice();
+    let (def, name) = names.iter().copied().find_map(|name| {
+        slice
+            .iter()
+            .find(|def| def.name == name)
+            .map(|def| (*def, name))
+    })?;
+    let scope = def
+        .end
+        .and_then(|end| toks.get(def.start..=end))
+        .map(|tokens| SubtypeScope { tokens });
+    Some((def.start, name, scope))
+}
+
+pub(super) fn find_owned_subtype_scope<'t, 'n>(
+    toks: &'t [Token],
+    names: &[&'n str],
+) -> Option<(usize, &'n str, SubtypeScope<'t>)> {
+    let (start, name, scope) = find_owned_subtype_def(toks, names)?;
+    Some((start, name, scope?))
 }
 
 /// The construction `toks` is, under its modern name: the first subtype
@@ -491,19 +570,19 @@ pub(super) fn cache_scope_from_owned<'t>(
 ) -> Option<(usize, &'t [Token])> {
     let mut constructions = 0usize;
     let mut cache_bearing = None;
-    for &(start, name) in owned.as_slice() {
-        if name == "ref" {
+    for def in owned.as_slice() {
+        if def.name == "ref" {
             continue;
         }
         constructions += 1;
-        let Some(scope) = subtype_span(toks, start) else {
+        let Some(end) = def.end else {
             continue;
         };
-        if !scope.owned_marker_positions().is_empty() {
+        if def.has_direct_marker {
             if cache_bearing.is_some() {
                 return None;
             }
-            cache_bearing = Some((start, scope.tokens()));
+            cache_bearing = Some((def.start, toks.get(def.start..=end)?));
         }
     }
     match (cache_bearing, constructions) {
@@ -536,11 +615,12 @@ pub(super) fn find_owned_intcurve_subtype(toks: &[Token], modern: &str) -> Optio
 
 /// A balanced subtype scope in token space.
 ///
-/// `subtype_span` is the only constructor: the field is private and the type
-/// has no `From` and no `Deref`. Every value therefore states one scope whose
-/// every `SubtypeClose` has a matching open within the span, and whose final
-/// token is the close that balances it. The walks that refuse an unbalanced
-/// stream are total over this type.
+/// The field is private and the type has no `From` and no `Deref`; only
+/// balanced-scope constructors in this module (`subtype_span`,
+/// `find_owned_subtype_def`, and `SubtypeTable::span`) construct it. Every
+/// value therefore states one scope whose every `SubtypeClose` has a matching
+/// open within the span, and whose final token is the close that balances it.
+/// The walks that refuse an unbalanced stream are total over this type.
 ///
 /// The fields are not reachable from another module:
 ///
@@ -567,11 +647,11 @@ impl<'a> SubtypeScope<'a> {
     /// first of these is the identifier that names it, and the rest are the
     /// fields the construction states.
     ///
-    /// Total: `subtype_span` is the only constructor. It refuses unless the
-    /// token at `start` is the scope's own `SubtypeOpen`, and it builds
-    /// `tokens` as `toks[start..=pos]` with `pos > start`, so the slice holds
-    /// at least the opening and the closing delimiter and this range is in
-    /// bounds. The proof is the constructor's, not the caller's.
+    /// Total: only balanced-scope constructors in this module build this type.
+    /// Each refuses unless the token at `start` is the scope's own
+    /// `SubtypeOpen` and `pos > start` is its matching `SubtypeClose`, so the
+    /// slice holds at least the opening and closing delimiters and this range
+    /// is in bounds. The proof is the constructor's, not the caller's.
     pub fn interior(&self) -> &'a [Token] {
         &self.tokens[1..self.tokens.len() - 1]
     }
@@ -1506,5 +1586,140 @@ mod tests {
                 serial.span(idx).expect("serial span").tokens()
             );
         }
+    }
+
+    #[test]
+    fn one_pass_owned_defs_matches_subtype_span_and_walk_owned_markers() {
+        fn ref_cache_scope(toks: &[Token]) -> Option<(usize, &[Token])> {
+            let defs = super::owned_subtype_defs(toks)?;
+            let mut constructions = 0usize;
+            let mut cache_bearing = None;
+            for (start, name) in defs {
+                if name == "ref" {
+                    continue;
+                }
+                constructions += 1;
+                let Some(scope) = super::subtype_span(toks, start) else {
+                    continue;
+                };
+                if !scope.owned_marker_positions().is_empty() {
+                    if cache_bearing.is_some() {
+                        return None;
+                    }
+                    cache_bearing = Some((start, scope.tokens()));
+                }
+            }
+            match (cache_bearing, constructions) {
+                (Some(scope), _) => Some(scope),
+                (None, 0) => Some((0, toks)),
+                (None, _) => None,
+            }
+        }
+
+        // Case 1: nested marker only (not direct) + direct marker in second def + ref def.
+        let mut many_defs = vec![
+            Token::SubtypeOpen,
+            ident("ref"),
+            Token::Long(0),
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            ident("nested_only"),
+            Token::SubtypeOpen,
+            ident("child"),
+            ident("nubs"),
+            Token::SubtypeClose,
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            ident("direct_cache"),
+            Token::Long(1),
+            ident("nurbs"),
+            Token::SubtypeClose,
+        ];
+        // Push 8 more empty defs to also exercise the overflow Vec (> 8 inline entries).
+        for idx in 0..8_i64 {
+            many_defs.extend([
+                Token::SubtypeOpen,
+                ident("extra_def"),
+                Token::Long(idx),
+                Token::SubtypeClose,
+            ]);
+        }
+
+        // Case 2: two cache-bearing defs -> ambiguous (None).
+        let ambiguous = vec![
+            Token::SubtypeOpen,
+            ident("first"),
+            ident("nubs"),
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            ident("second"),
+            ident("nurbs"),
+            Token::SubtypeClose,
+        ];
+
+        // Case 3: unclosed top-level def -> end == None, cache_scope == None.
+        let unclosed = vec![Token::SubtypeOpen, ident("unclosed"), ident("nubs")];
+
+        // Case 4: source-less (no non-ref defs) -> (0, toks).
+        let sourceless = vec![
+            Token::SubtypeOpen,
+            ident("ref"),
+            Token::Long(3),
+            Token::SubtypeClose,
+            ident("nubs"),
+        ];
+
+        // Case 5: def whose own name is "nubs".
+        let named_nubs = vec![Token::SubtypeOpen, ident("nubs"), Token::SubtypeClose];
+
+        for case in [many_defs, ambiguous, unclosed, sourceless, named_nubs] {
+            let owned = super::OwnedDefs::collect(&case).expect("balanced or unclosed");
+            for def in owned.as_slice() {
+                let expected_scope = super::subtype_span(&case, def.start);
+                match (def.end, expected_scope) {
+                    (Some(end), Some(scope)) => {
+                        assert_eq!(&case[def.start..=end], scope.tokens());
+                        assert_eq!(
+                            def.has_direct_marker,
+                            !scope.owned_marker_positions().is_empty()
+                        );
+                    }
+                    (None, None) => {}
+                    other => panic!("mismatch between 1-pass OwnedDef and subtype_span: {other:?}"),
+                }
+            }
+            assert_eq!(
+                super::cache_scope_from_owned(&case, &owned),
+                ref_cache_scope(&case)
+            );
+        }
+    }
+
+    #[test]
+    fn unclosed_primary_subtype_name_does_not_fall_through_to_alias() {
+        let toks = [
+            Token::SubtypeOpen,
+            ident("loftsur"),
+            Token::Long(1),
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            ident("loft_spl_sur"),
+            Token::Long(2),
+        ];
+        // Priority order lists "loft_spl_sur" before "loftsur": the unclosed primary
+        // def wins selection and refuses rather than falling through to "loftsur".
+        assert_eq!(
+            super::find_owned_subtype_def(&toks, &["loft_spl_sur", "loftsur"]),
+            Some((4, "loft_spl_sur", None))
+        );
+        assert_eq!(
+            super::find_owned_subtype_scope(&toks, &["loft_spl_sur", "loftsur"]),
+            None
+        );
+        // When only the closed alias is queried, its balanced scope is returned.
+        let (start, name, scope) =
+            super::find_owned_subtype_scope(&toks, &["loftsur"]).expect("closed alias");
+        assert_eq!((start, name), (0, "loftsur"));
+        assert_eq!(scope.tokens(), &toks[0..=3]);
     }
 }

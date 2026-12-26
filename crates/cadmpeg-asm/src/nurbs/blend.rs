@@ -41,8 +41,7 @@ pub(super) fn cyl_spl_sur(
     toks: &[Token],
     resolver: Option<&SubtypeTable>,
 ) -> Option<DecodedProceduralSurface> {
-    let (start, _) = toks::find_owned_subtype_marker(toks, &EXTRUSION_NAMES)?;
-    let scope = toks::subtype_span(toks, start)?;
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &EXTRUSION_NAMES)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     // The revision-gated layout stores the directrix as a nested intcurve scope
@@ -167,8 +166,7 @@ pub(crate) struct ExtrusionFields {
 }
 
 pub(crate) fn extrusion_fields(toks: &[Token]) -> Option<ExtrusionFields> {
-    let (start, _) = toks::find_owned_subtype_marker(toks, &EXTRUSION_NAMES)?;
-    toks::subtype_span(toks, start)?;
+    let (start, _, _) = toks::find_owned_subtype_scope(toks, &EXTRUSION_NAMES)?;
     let first = start + 2;
     compact_extrusion(&mut Cur::at(toks, first))?;
     Some(ExtrusionFields {
@@ -703,7 +701,7 @@ pub(super) fn var_blend_spl_sur(
     use cadmpeg_ir::geometry::variable_blends::{
         VariableBlendCrossSection, VariableBlendSurfaceSubtype,
     };
-    let (start, name) = toks::find_owned_subtype_marker(toks, VARIABLE_BLEND_NAMES)?;
+    let (start, name, scope) = toks::find_owned_subtype_scope(toks, VARIABLE_BLEND_NAMES)?;
     let subtype = match name {
         "var_blend_spl_sur" | "varblendsplsur" => VariableBlendSurfaceSubtype::VariableBlend,
         "srf_srf_v_bl_spl_sur" | "srfsrfblndsur" => VariableBlendSurfaceSubtype::SurfaceSurface,
@@ -712,7 +710,7 @@ pub(super) fn var_blend_spl_sur(
         "sfcv_free_bl_spl_sur" | "sfcvfreeblndsur" => VariableBlendSurfaceSubtype::SurfaceCurveFree,
         _ => return None,
     };
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let revision = cur.take_long()?;
     if revision == 0 {
@@ -1169,8 +1167,8 @@ pub(super) fn vertex_blend_spl_sur(
     resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["VBL_SURF", "vertexblendsur"];
-    let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     // The revision-gated layout stores the revision integer before the
     // boundary count; boundary names are ident tokens and boundary payloads
@@ -1228,8 +1226,8 @@ const ROLLING_BALL_NAMES: [&str; 6] = [
 ];
 
 pub(crate) fn rolling_ball_radii_fields(toks: &[Token]) -> Option<[usize; 2]> {
-    let (start, _) = toks::find_owned_subtype_marker(toks, &ROLLING_BALL_NAMES)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (start, _, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if cur.take_long().is_some() {
         blend_head(&mut cur, SupportCaches::Skip)?.ok()?;
@@ -1245,9 +1243,9 @@ pub(super) fn full_rb_blend_spl_sur(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
-    let (start, name) = toks::find_owned_subtype_marker(toks, &ROLLING_BALL_NAMES)?;
+    let (_, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
     let has_third = name == "sss_blend_spl_sur" || name == "sssblndsur";
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let revision = PositiveI64::new(cur.take_long()?)?;
     let BlendHead {
@@ -1371,8 +1369,8 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
 
 pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["rb_blend_spl_sur", "rbblnsur", "pipe_spl_sur", "pipesur"];
-    let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
-    let span = toks::subtype_span(toks, start)?.tokens();
+    let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
+    let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let CompactRollingBallHead {
         supports,

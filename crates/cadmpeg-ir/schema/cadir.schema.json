@@ -54071,6 +54071,34 @@
           "additionalProperties": false
         },
         {
+          "description": "A bend child that joins its preceding wall to no edge and leaves the\nbody unchanged.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unchanged_bend"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "plate": {
+                  "description": "The preceding wall.",
+                  "$ref": "#/$defs/FeatureId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "plate"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A corner child that preserves its preceding bend's geometry and topology.",
           "type": "object",
           "properties": {

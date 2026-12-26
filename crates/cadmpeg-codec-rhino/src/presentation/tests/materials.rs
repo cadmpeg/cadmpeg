@@ -126,10 +126,10 @@ fn a_material_keeps_the_channel_of_each_uuid() {
         &mut Vec::new(),
     )
     .expect("a material with one channel");
-    let record = serde_json::to_value(&material).expect("a native record");
+    let record = cadmpeg_core::serde_erase::json::to_value(&material).expect("a native record");
     assert_eq!(
         record["channels"],
-        serde_json::json!([{
+        cadmpeg_core::json!([{
             "source_uuid": "44444444-4444-4444-4444-444444444444",
             "channel": 7,
         }])

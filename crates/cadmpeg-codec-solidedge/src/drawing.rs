@@ -2,7 +2,6 @@
 //! Working sheets from the drawing sheet group.
 use crate::assembly::{site_document, SITE_CLASSES};
 use crate::container::DocStreams;
-use crate::extents::DIMENSION_CLASS;
 use crate::layout::{
     sheet_dimension_pair as dim, sheet_long_dimension_prefix as long_dim,
     sheet_long_name_prefix as long_name, sheet_name_header as name, sheet_name_locator as locator,
@@ -11,7 +10,8 @@ use crate::layout::{
     working_sheet_reference_prefix as refs,
 };
 use crate::loss::SolidEdgeLossCode as Loss;
-use crate::psm::{open_document_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
+use crate::psm::{open_document_maps, Cluster, TypeTable};
+use crate::slots::DIMENSION_CLASS;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
@@ -27,21 +27,6 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(crate) fn is_drawing<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &DocStreams<'_, 'a>,
-) -> Result<bool, CodecError> {
-    let Some(entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
-        return Ok(false);
-    };
-    let bytes = match snapshot.open(ctx, entry) {
-        Ok(bytes) => bytes,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(false),
-    };
-    Ok(TypeTable::parse(bytes.window()).is_some_and(|types| types.has_class("JSheets Object")))
-}
 
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
@@ -890,8 +875,8 @@ fn dimensions(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    if crate::features::holds_assumed_class(cluster, types, |class| class == DIMENSION_CLASS) {
-        crate::features::charge_legacy_operands(losses);
+    if crate::feature_list::holds_assumed_class(cluster, types, |class| class == DIMENSION_CLASS) {
+        crate::feature_list::charge_legacy_operands(losses);
     }
     let links = Attachments::new(cluster, types, losses);
     let is_member = |object: u32| {

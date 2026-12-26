@@ -208,6 +208,14 @@ pub(crate) enum F3dLossCode {
     RootInstanceDefinitionUnbound,
     LocalOccurrenceEnvelopeSuperseded,
     LocalOccurrenceEnvelopeNative,
+    /// Occurrences that a Remove takes out of the design, stated as suppressed.
+    RemovedOccurrenceSuppressed,
+    /// The same, where the effect, the timeline membership or the stored form
+    /// of the Remove is assumed.
+    RemovedOccurrenceAssumed,
+    /// A Remove record that suppresses no occurrence, although no state of it
+    /// is read as inactive.
+    RemovedOccurrenceNative,
     OccurrenceVisibilityNative,
     LocalComponentPathNative,
     LocalOccurrenceTypeUnregistered,
@@ -522,6 +530,7 @@ pub(crate) enum F3dLossCode {
     HistoryNewComponentUnread,
     HistoryNewComponentStepFlagAssumed,
     HistoryNewComponentFormAssumed,
+    HistoryExternalDeriveLayoutAssumed,
     HistoryStateUnread,
     HistoryStatesUnread,
     HistoryStateBodyOmitted,
@@ -618,6 +627,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
+    /// An Extrude starts in the plane through the vertex or the sketch point
+    /// that its start group selects (DR-480).
+    FeatureExtrudeStartPointAssumed,
     FeatureExtrudeStartOffsetDirectionAssumed,
     /// An Extrude whose stored profile normal is opposite to its Sketch runs to
     /// the side of its stored caps, against its signed distance (DR-4697).
@@ -823,11 +835,11 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     FeatureSplitSketchNormalAssumed,
     FeatureSelectionSketchOrBodyAssumed,
-    /// A `DerivedContext` record that a feature links is read in the form
-    /// that the version of its base type is assumed to select. The document
-    /// that it names is read as the source of its derive, and a body element
-    /// with the source identity of the root component element as a body in
-    /// it. Records are read as naming one
+    /// A derive record that a feature links is read in the form that the
+    /// version of its type, or of its base type, is assumed to select. The
+    /// document that it names is read as the source of its derive, and a body
+    /// element with the source identity of the root component element as a
+    /// body in it. Records are read as naming one
     /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
@@ -1187,6 +1199,9 @@ impl F3dLossCode {
             Self::SavedFreeEdgeBodyUnowned => "assembly.saved-free-edge-body-unowned",
             Self::LocalOccurrenceEnvelopeNative => "assembly.local-occurrence-envelope-native",
             Self::OccurrenceVisibilityNative => "assembly.occurrence-visibility-native",
+            Self::RemovedOccurrenceSuppressed => "assembly.removed-occurrence-suppressed",
+            Self::RemovedOccurrenceAssumed => "assembly.removed-occurrence-assumed",
+            Self::RemovedOccurrenceNative => "assembly.removed-occurrence-native",
             Self::LocalComponentPathNative => "assembly.local-component-path-native",
             Self::LocalOccurrenceSourceUnregistered => {
                 "assembly.local-occurrence-source-unregistered"
@@ -1577,6 +1592,7 @@ impl F3dLossCode {
             Self::HistoryNewComponentUnread => "history.new-component-unread",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryNewComponentFormAssumed => "history.new-component-form-assumed",
+            Self::HistoryExternalDeriveLayoutAssumed => "history.external-derive-layout-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -1706,6 +1722,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeStartFaceAbsentAssumed => {
                 "feature.extrude-start-face-absent-assumed"
             }
+            Self::FeatureExtrudeStartPointAssumed => "feature.extrude-start-point-assumed",
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
             }
@@ -2438,6 +2455,9 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::RemovedOccurrenceSuppressed
+            | Self::RemovedOccurrenceAssumed
+            | Self::RemovedOccurrenceNative
             | Self::LocalOccurrenceEnvelopeNative
             | Self::OccurrenceVisibilityNative
             | Self::LocalComponentPathNative
@@ -2679,6 +2699,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -2761,6 +2782,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
+            | Self::FeatureExtrudeStartPointAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
@@ -3450,6 +3472,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3527,6 +3550,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
+            | Self::FeatureExtrudeStartPointAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
@@ -3808,6 +3832,9 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::RemovedOccurrenceSuppressed
+            | Self::RemovedOccurrenceAssumed
+            | Self::RemovedOccurrenceNative
             | Self::LocalOccurrenceCarrierAssumed
             | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceTypeUnregistered
@@ -4158,6 +4185,9 @@ mod tests {
                 "assembly.root-instance-definition-unbound",
                 "assembly.local-occurrence-envelope-superseded",
                 "assembly.local-occurrence-envelope-native",
+                "assembly.removed-occurrence-suppressed",
+                "assembly.removed-occurrence-assumed",
+                "assembly.removed-occurrence-native",
                 "assembly.occurrence-visibility-native",
                 "assembly.local-component-path-native",
                 "assembly.local-occurrence-type-unregistered",
@@ -4440,6 +4470,7 @@ mod tests {
                 "history.new-component-unread",
                 "history.new-component-step-flag-assumed",
                 "history.new-component-form-assumed",
+                "history.external-derive-layout-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
@@ -4524,6 +4555,7 @@ mod tests {
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
+                "feature.extrude-start-point-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
                 "feature.extrude-opposed-normal-assumed",

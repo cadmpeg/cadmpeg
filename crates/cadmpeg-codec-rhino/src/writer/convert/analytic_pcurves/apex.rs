@@ -5,7 +5,6 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::revolved::RevolvedProfile;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
@@ -15,6 +14,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, LoopBoundary, LoopRing, Sense,
 };
+use cadmpeg_lower::parameter_line::ParameterLine;
 
 use super::{is_bare_ring, position, stated_write_tolerance, FaceChart, Path, Trace};
 use crate::writer::EPS_WRITE_DEGENERATE;

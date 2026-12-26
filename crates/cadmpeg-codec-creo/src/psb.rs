@@ -7,7 +7,7 @@
 //! stream.
 #![deny(clippy::disallowed_methods)]
 
-use crate::scalar;
+use cadmpeg_core::bytes::assemble_f64_be;
 use cadmpeg_core::decode::View;
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
@@ -321,7 +321,7 @@ pub(crate) fn short_form_float(data: &[u8], offset: usize) -> Option<(f64, usize
     }
     // Reconstructed IEEE-754 bytes, not a contiguous file window: byte0 comes
     // from the prefix table, then XX and a fill derived from YY.
-    Some((scalar::be_f64(ieee), offset + 3))
+    Some((assemble_f64_be(ieee), offset + 3))
 }
 
 pub(crate) struct Cursor<'a> {

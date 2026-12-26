@@ -89,11 +89,7 @@ fn feature_at(ordinal: u32, references: &[u32]) -> PmDcFeature {
     )
 }
 
-fn class_label(
-    ordinal: u32,
-    owner: u32,
-    class: super::ClassId,
-) -> crate::feature::PmDcFeatureLabel {
+fn class_label(ordinal: u32, owner: u32, class: super::ClassId) -> crate::label::PmDcFeatureLabel {
     json::from_value(cadmpeg_core::json!({
         "id": format!("inventor:pmdc:feature-label#generated-{ordinal}"),
         "segment_token": "generated", "record_ordinal": ordinal,
