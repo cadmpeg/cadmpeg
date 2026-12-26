@@ -467,7 +467,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** What do the angular and parameter error fields of an `INTERSECTION` chart store, and when does a tolerant edge widen its tolerance past the document tolerance?
 
-**Known.** `solidedge.md` retains `INTERSECTION` constructions and moves their chart caches onto their support surfaces, charging `curve.intersection-chart-reduced` because the chart's angular and parameter error fields have no neutral mapping. Tolerant edges whose model-space carrier is sampled through a support surface charge `curve.edge-carrier-sampled`, and edges whose carrier departs from its support surfaces or curve by more than the document tolerance widen their stated edge tolerance with `edge.tolerance-widened`.
+**Known.** `solidedge.md` retains `INTERSECTION` constructions and moves their chart caches onto their support surfaces, charging `curve.intersection-chart-reduced` because the chart's angular and parameter error fields have no neutral mapping. A chart on a constant-radius blend keeps its stored points and gets new points between them. Tolerant edges whose model-space carrier is sampled through a support surface charge `curve.edge-carrier-sampled`, and edges whose carrier departs from its support surfaces or curve by more than the document tolerance widen their stated edge tolerance with `edge.tolerance-widened`.
 
 **Need.** Save a part with a high-curvature free-form intersection edge at two different model tolerances. Compare the chart error fields, edge tolerance, and sampled carrier deviation against exported reference geometry.
 

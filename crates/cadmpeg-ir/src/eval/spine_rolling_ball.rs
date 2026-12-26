@@ -36,6 +36,20 @@ const SECTION_RESIDUAL: f64 = 1.0e-10;
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
+/// Steps of an intersection solve in which each foot on a rolling ball is itself
+/// a section solve.
+const BALL_INTERSECTION_ITERATIONS: usize = 16;
+/// Distance in millimetres from a ball's contact to another surface within which
+/// the ball touches that surface.
+const RAIL_DISTANCE: f64 = 1.0e-8;
+/// Pairs of support sides on which a ball can roll.
+const BALL_STARTS: usize = 4;
+/// Fraction of the radius within which one pair of support sides must fit a
+/// point, and by which it must fit better than each other pair, before the solve
+/// tries it first for later points.
+const BALL_SIDE_MARGIN: f64 = 1.0e-3;
+/// Sine of the angle between two directions below which they count as parallel.
+const PARALLEL_SINE: f64 = 1.0e-6;
 const NURBS_ITERATIONS: usize = 32;
 const SPINE_SEARCH_STEPS: usize = 128;
 const SPINE_BISECTIONS: usize = 48;
@@ -584,33 +598,466 @@ pub fn surface_intersection_point_near<'surface>(
     seed: Point3,
     beside: Point3,
 ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
-    let supports = supports.map(|geometry| {
+    let mut supports = supports.map(|geometry| {
         let mut support = Support::from_section(admission, geometry.into());
         support.nappe = support.nappe_at(beside);
         support
     });
-    Ok(intersection_point_with_tangent(supports, seed)?
-        .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
+    Ok(intersection_point_with_tangent(
+        SECTION_ITERATIONS,
+        |side, point| supports[side].foot_and_normal(point),
+        seed,
+    )?
+    .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
+}
+
+/// Two surfaces of a model under successive intersection solves. Each solve
+/// starts its searches from the parameters of the previous one, so that seeds
+/// along one curve do not scan the surfaces again.
+pub struct SurfaceIntersection<'surface, 'ctx, 'arena> {
+    admission: admission::EvaluationAdmission<'ctx, 'arena>,
+    operands: [Operand<'surface, 'ctx, 'arena>; 2],
+    /// The operand that is a rolling ball and the side of it that rolls on the
+    /// other operand, once a point has shown it.
+    rail: Option<(usize, usize)>,
+    /// Whether a point has shown that the surfaces cross.
+    crosses: bool,
+}
+
+impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
+    /// The pair of `surfaces`. A constant circular blend without a solved
+    /// carrier is read as the envelope of its ball; another surface is read as
+    /// [`support_geometry`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the admission failure, or `NoValue` for a missing carrier.
+    pub fn of_model(
+        admission: admission::EvaluationAdmission<'ctx, 'arena>,
+        index: &crate::index::ModelIndex<'surface>,
+        surfaces: &[SurfaceId; 2],
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let [first, second] = surfaces;
+        Ok(Self {
+            admission,
+            operands: [
+                Operand::of_model(admission, index, first)?,
+                Operand::of_model(admission, index, second)?,
+            ],
+            rail: None,
+            crosses: false,
+        })
+    }
+
+    /// Whether one of the surfaces is read as the envelope of a rolling ball.
+    #[must_use]
+    pub fn has_rolling_ball(&self) -> bool {
+        self.operands
+            .iter()
+            .any(|operand| matches!(operand, Operand::Ball(_)))
+    }
+
+    /// The point on both surfaces nearest `seed`: the ball's contact where a ball
+    /// rolls on the other surface, and otherwise the intersection. `None` when
+    /// the solve does not converge or the surfaces meet tangentially elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// Returns the admission failure, or `NoValue` for a support that has no
+    /// normal.
+    pub fn point_near(
+        &mut self,
+        seed: Point3,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        if let Some((operand, side)) = self.rail {
+            return self.rail_contact(operand, side, seed);
+        }
+        if !self.crosses {
+            for (operand, side) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let contact = match self.rail_contact(operand, side, seed) {
+                    Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => None,
+                    contact => contact?,
+                };
+                if contact.is_some() {
+                    self.rail = Some((operand, side));
+                    return Ok(contact);
+                }
+            }
+        }
+        let iterations = if self.has_rolling_ball() {
+            BALL_INTERSECTION_ITERATIONS
+        } else {
+            SECTION_ITERATIONS
+        };
+        let (admission, operands) = (self.admission, &mut self.operands);
+        let crossing = intersection_point_with_tangent(
+            iterations,
+            |side, point| {
+                admission.model_step()?;
+                operands[side].foot_and_normal(point)
+            },
+            seed,
+        )?
+        .and_then(|(point, tangent)| tangent.map(|_| point));
+        self.crosses |= crossing.is_some();
+        Ok(crossing)
+    }
+
+    /// The contact on `side` of the ball `operand` in the section that holds
+    /// `seed`, where that contact touches the other operand. Two surface records
+    /// can state one support, so the geometry decides and not the identity.
+    fn rail_contact(
+        &mut self,
+        operand: usize,
+        side: usize,
+        seed: Point3,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        let [first, second] = &mut self.operands;
+        let (ball, other) = if operand == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let Operand::Ball(ball) = ball else {
+            return Ok(None);
+        };
+        self.admission.model_step()?;
+        let Some(section) = ball.section_near(seed, Some(side))? else {
+            return Ok(None);
+        };
+        let contact = section.contacts[side];
+        let (Some(arm), Some((foot, normal))) = (
+            unit(difference(contact, section.center)),
+            other.foot_and_normal(contact)?,
+        ) else {
+            return Ok(None);
+        };
+        Ok((difference(contact, foot).norm() <= RAIL_DISTANCE
+            && normal.cross(arm).norm() <= PARALLEL_SINE)
+            .then_some(contact))
+    }
+}
+
+/// One surface of an intersection solve.
+enum Operand<'surface, 'ctx, 'arena> {
+    Surface(Box<Support<'surface, 'ctx, 'arena>>),
+    Ball(Box<RollingBall<'surface, 'ctx, 'arena>>),
+}
+
+impl<'surface, 'ctx, 'arena> Operand<'surface, 'ctx, 'arena> {
+    fn of_model(
+        admission: admission::EvaluationAdmission<'ctx, 'arena>,
+        index: &crate::index::ModelIndex<'surface>,
+        surface: &SurfaceId,
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let support = |surface: &SurfaceId| {
+            support_geometry(admission, index, surface)
+                .map(|geometry| Support::from_section(admission, geometry))
+        };
+        Ok(match constant_blend(admission, index, surface)? {
+            Some(([first, second], radius)) => Self::Ball(Box::new(RollingBall {
+                supports: [support(first)?, support(second)?],
+                radius,
+                starts: [None; 3],
+            })),
+            None => Self::Surface(Box::new(support(surface)?)),
+        })
+    }
+
+    fn foot_and_normal(
+        &mut self,
+        point: Point3,
+    ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
+        match self {
+            Self::Surface(support) => support.foot_and_normal(point),
+            Self::Ball(ball) => {
+                let Some(section) = ball.section_near(point, None)? else {
+                    return Ok(None);
+                };
+                Ok(unit(difference(point, section.center))
+                    .map(|outward| (offset(section.center, &[(ball.radius, outward)]), outward)))
+            }
+        }
+    }
+}
+
+/// A ball of constant radius that rolls on two supports.
+struct RollingBall<'surface, 'ctx, 'arena> {
+    supports: [Support<'surface, 'ctx, 'arena>; 2],
+    radius: f64,
+    /// The sides of the supports that last fitted a point clearly best, as an
+    /// index of the starts of [`RollingBall::start_at`], for each anchor and for
+    /// no anchor.
+    starts: [Option<usize>; 3],
+}
+
+/// The search parameters of the two supports of a ball.
+type SupportParameters = [Option<[f64; 2]>; 2];
+
+/// A section solved for one pair of support sides.
+struct BallFit {
+    /// Distance of the point from the section's contact or from its ball.
+    miss: f64,
+    section: RollingBallSection,
+    parameters: SupportParameters,
+}
+
+impl RollingBall<'_, '_, '_> {
+    /// The section whose plane holds `point`, or holds it through the contact
+    /// on the support `anchor`. The pair of support sides that last fitted a
+    /// point clearly best is tried first. Where it does not fit `point`, the
+    /// solve tries every pair and takes the section that passes nearest `point`,
+    /// and keeps the last pair where no other pair is clearly nearer. Balls on
+    /// both sides of a support touch at its contact, so a point there does not
+    /// settle the side.
+    fn section_near(
+        &mut self,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+        let mode = anchor.unwrap_or(2);
+        let margin = BALL_SIDE_MARGIN * self.radius;
+        let entry = self.parameters();
+        let mut fits: [Option<BallFit>; BALL_STARTS] = [const { None }; BALL_STARTS];
+        let hint = self.starts[mode];
+        if let Some(start) = hint {
+            let fit = self.fit_from(start, point, anchor)?;
+            if let Some(fit) = fit {
+                if fit.miss <= margin {
+                    return Ok(Some(fit.section));
+                }
+                fits[start] = Some(fit);
+            }
+        }
+        for support in &mut self.supports {
+            support.nappe = support.nappe.or_else(|| support.nappe_at(point));
+        }
+        let mut runner_up = f64::INFINITY;
+        let mut best: Option<(usize, f64)> = None;
+        for (start, fit) in fits.iter_mut().enumerate() {
+            if hint != Some(start) {
+                self.set_parameters(entry);
+                *fit = self.fit_from(start, point, anchor)?;
+            }
+            let Some(miss) = fit.as_ref().map(|fit| fit.miss) else {
+                continue;
+            };
+            match best {
+                Some((_, nearest)) if miss >= nearest => runner_up = runner_up.min(miss),
+                previous => {
+                    runner_up = previous.map_or(f64::INFINITY, |(_, nearest)| nearest);
+                    best = Some((start, miss));
+                }
+            }
+        }
+        let Some((nearest, miss)) = best else {
+            self.set_parameters(entry);
+            return Ok(None);
+        };
+        if miss <= margin && runner_up.is_finite() && runner_up - miss > margin {
+            self.starts[mode] = Some(nearest);
+        }
+        let kept = self.starts[mode]
+            .filter(|start| {
+                fits[*start]
+                    .as_ref()
+                    .is_some_and(|fit| fit.miss <= miss + margin)
+            })
+            .unwrap_or(nearest);
+        Ok(fits[kept].take().map(|fit| {
+            self.set_parameters(fit.parameters);
+            fit.section
+        }))
+    }
+
+    /// The section solved from `start`, or `None` where that pair of support
+    /// sides has none.
+    fn fit_from(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<BallFit>, EvaluationFailure<Point3>> {
+        let section = match self.section_from(start, point, anchor) {
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => None,
+            section => section?,
+        };
+        Ok(section.map(|section| BallFit {
+            miss: match anchor {
+                Some(side) => difference(section.contacts[side], point).norm(),
+                None => (difference(point, section.center).norm() - self.radius).abs(),
+            },
+            section,
+            parameters: self.parameters(),
+        }))
+    }
+
+    fn parameters(&self) -> SupportParameters {
+        self.supports.each_ref().map(|support| support.parameters)
+    }
+
+    fn set_parameters(&mut self, parameters: SupportParameters) {
+        for (support, parameters) in self.supports.iter_mut().zip(parameters) {
+            support.parameters = parameters;
+        }
+    }
+
+    fn section_from(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+        let Some(center) = self.start_at(start, point, anchor)? else {
+            return Ok(None);
+        };
+        let [first, second] = &mut self.supports;
+        let (Some(first_foot), Some(second_foot)) =
+            (first.closest_foot(center)?, second.closest_foot(center)?)
+        else {
+            return Ok(None);
+        };
+        // Parallel arms leave the section plane undefined.
+        let Some(tangent) = NormalPair::from_contacts(center, [first_foot, second_foot])
+            .map(|(normals, _)| normals.cross())
+            .filter(|cross| cross.norm() > PARALLEL_SINE)
+        else {
+            return Ok(None);
+        };
+        Ok(anchored_rolling_ball_section(
+            |side, position| {
+                let support = &mut self.supports[side];
+                support.admission.model_step()?;
+                support.closest_foot(position)
+            },
+            center,
+            point,
+            anchor,
+            tangent,
+            self.radius,
+        )?
+        .filter(|section| hold_contacts(&self.supports, section)))
+    }
+
+    /// The first estimate of the ball center near `point`. Bit 0 and bit 1 of
+    /// `start` select the side of each support. With an anchor or an edge
+    /// support, one surface places the ball and bit 0 selects its side.
+    fn start_at(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        let reach = |bit: usize| {
+            if start & bit == 0 {
+                self.radius
+            } else {
+                -self.radius
+            }
+        };
+        let [first_reach, second_reach] = [reach(1), reach(2)];
+        let placing = anchor.or_else(|| {
+            self.supports
+                .iter()
+                .position(|support| support.edge.is_some())
+                .map(|edge| 1 - edge)
+        });
+        if let Some(side) = placing {
+            if start & 2 != 0 {
+                return Ok(None);
+            }
+            return Ok(self.supports[side]
+                .foot_and_normal(point)?
+                .map(|(foot, normal)| offset(foot, &[(first_reach, normal)])));
+        }
+        let [first, second] = &mut self.supports;
+        let (Some((first_foot, first_normal)), Some((second_foot, second_normal))) = (
+            first.foot_and_normal(point)?,
+            second.foot_and_normal(point)?,
+        ) else {
+            return Ok(None);
+        };
+        // The center lies one radius from the tangent plane at each foot, in the
+        // plane through the point that both normals span.
+        let cosine = first_normal.dot(second_normal);
+        let determinant = 1.0 - cosine * cosine;
+        if determinant < SECTION_MIN_DETERMINANT {
+            return Ok(None);
+        }
+        let first_lift = first_reach - difference(point, first_foot).dot(first_normal);
+        let second_lift = second_reach - difference(point, second_foot).dot(second_normal);
+        Ok(Some(offset(
+            point,
+            &[
+                (
+                    (first_lift - cosine * second_lift) / determinant,
+                    first_normal,
+                ),
+                (
+                    (second_lift - cosine * first_lift) / determinant,
+                    second_normal,
+                ),
+            ],
+        )))
+    }
+}
+
+/// The supports and the radius of the constant circular blend that `surface`
+/// states without a solved carrier. A blend of zero radius is an edge.
+fn constant_blend<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    surface: &SurfaceId,
+) -> Result<Option<([&'ir SurfaceId; 2], f64)>, EvaluationFailure<Point3>> {
+    let solved = index
+        .surfaces(surface.as_str(), admission)
+        .map_err(EvaluationFailure::from)?
+        .is_some_and(|owner| owner.geometry.solved().is_some());
+    let procedural = index
+        .procedural_surface_for_surface(surface.as_str(), admission)
+        .map_err(EvaluationFailure::from)?;
+    let Some(crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(payload)) =
+        procedural.map(crate::geometry::ProceduralSurface::definition)
+    else {
+        return Ok(None);
+    };
+    let (BlendRadiusLaw::Constant { signed_radius }, [Some(first), Some(second)]) =
+        (payload.radius(), payload.supports())
+    else {
+        return Ok(None);
+    };
+    let radius = signed_radius.get().abs();
+    Ok(
+        (!solved && radius > 0.0 && *payload.cross_section() == BlendCrossSection::Circular)
+            .then_some(([&first.surface, &second.surface], radius)),
+    )
 }
 
 fn intersection_point(
-    supports: [Support<'_, '_, '_>; 2],
+    mut supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
-    Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
+    Ok(intersection_point_with_tangent(
+        SECTION_ITERATIONS,
+        |side, point| supports[side].foot_and_normal(point),
+        seed,
+    )?
+    .map(|(point, _)| point))
 }
 
+/// The point and optional unit tangent of the intersection of two surfaces
+/// nearest `seed`, within `iterations` steps. `foot` gives the closest point and
+/// the unit normal of one of the surfaces.
 fn intersection_point_with_tangent(
-    mut supports: [Support<'_, '_, '_>; 2],
+    iterations: usize,
+    mut foot: impl FnMut(usize, Point3) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>>,
     seed: Point3,
 ) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let mut point = seed;
-    for _ in 0..SECTION_ITERATIONS {
-        let [first_support, second_support] = &mut supports;
-        let (Some((first, first_normal)), Some((second, second_normal))) = (
-            first_support.foot_and_normal(point)?,
-            second_support.foot_and_normal(point)?,
-        ) else {
+    for _ in 0..iterations {
+        let (Some((first, first_normal)), Some((second, second_normal))) =
+            (foot(0, point)?, foot(1, point)?)
+        else {
             return Ok(None);
         };
         let normals = NormalPair::new([first_normal, second_normal]);

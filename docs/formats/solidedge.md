@@ -3552,7 +3552,37 @@ polyline can depart from the supports by more than the body's linear
 resolution. Each vertex of an edge lies on that intersection within the
 stated tolerances of the vertex and the edge, and so can lie off the polyline
 by the polyline's departure. The chart may stop short of a vertex or run past
-it. Limit records carry a type character and a counted
+it.
+
+Where a support is a BLEND_SURF or its BLEND_BOUND, the intersection has one of
+two forms. If the other support is a surface on which the ball rolls, the two
+surfaces are tangent along the edge, and the edge is the path of the ball's
+contact with that surface (a rail). Each point of a rail is the point of the
+support closest to a ball centre, and that centre is one blend radius from both
+supports of the blend. If the other support is another surface, the edge is the
+section of the ball's envelope with it. The other support of a rail can be a
+surface node that is not the support node of the blend but states the same
+surface. Thus the decoder finds a rail from the geometry: the contact lies on
+the other support and the two normals are parallel.
+
+The decoder moves a chart onto its supports and adds points to its chords. The
+supports are analytic surfaces, B-surfaces, swept surfaces, offsets of swept
+surfaces, and constant-radius blends. Where a support is a swept surface, an
+offset of one, or a blend, these rules apply:
+
+- The end points of the chart stay as stored. With a blend, all stored points
+  stay. The stated departure includes the distance of these points from the
+  intersection.
+- A chart that stops short of an edge vertex continues to that vertex. If the
+  vertex is further from the intersection than both the stated fit bound and the
+  departure of the stored chart, the chart ends on the intersection beside it.
+- The chart stays as stored if one of its points does not reach both supports,
+  if a moved chord advances by less than a tenth of the stored chord, or if the
+  result departs further from the intersection than the stored chart.
+- A blend that rolls on another blend of nonzero radius, or between parallel
+  supports, has no refined chart.
+
+Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 

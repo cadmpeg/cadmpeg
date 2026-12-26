@@ -113,7 +113,7 @@ pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
     spine_rolling_ball_domain, support_geometry, surface_intersection_point_near, SectionSupport,
-    SmoothChart,
+    SmoothChart, SurfaceIntersection,
 };
 mod sweep_law;
 #[cfg(test)]
