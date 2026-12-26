@@ -5,7 +5,7 @@
 //! turns an edge along its curve afterwards.
 
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_parasolid::test_support::{carrier, xt_nodes::XtNodes};
+use cadmpeg_parasolid::test_support::{parasolid::parasolid_with_body, xt_nodes::XtNodes};
 
 use super::decode;
 use crate::test_support::transmit_file;
@@ -113,7 +113,11 @@ fn direction(
         };
         nodes.trimmed_curve(75, 70, trim.map(at), trim);
     }
-    let stream = carrier::stream("SCH_3201255_32001_13006", &nodes.stream_body());
+    let stream = parasolid_with_body(
+        ": TRANSMIT FILE created by test",
+        "SCH_3201255_32001_13006",
+        &nodes.stream_body(),
+    );
     let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
     let model = &decoded.ir().geometry;
     let edge = model
