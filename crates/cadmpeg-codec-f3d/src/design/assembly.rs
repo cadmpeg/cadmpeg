@@ -16,6 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::components::ComponentInserts;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::{
@@ -998,22 +999,22 @@ pub(crate) fn project_assembly_joints_with_paths(
         }
     }
     let mut joints = BTreeMap::<String, ScopeJoint>::new();
-    let mut unprojected = 0_usize;
-    let mut partial_alignments = 0_usize;
+    let mut unprojected = NamedRecords::default();
+    let mut partial_alignments = NamedRecords::default();
     let mut undecoded_motions = std::collections::BTreeSet::new();
-    let mut undecoded_motion_count = 0_usize;
-    let mut unread_motion_count = 0_usize;
-    let mut paired_joints = 0_usize;
-    let mut root_contexts = 0_usize;
-    let mut unprojected_members = 0_usize;
-    let mut resting_joints = 0_usize;
-    let mut malformed_rest_joints = 0_usize;
-    let mut native_angular_limits = 0_usize;
-    let mut assumed_active = 0_usize;
-    let mut native_states = 0_usize;
-    let mut assumed_connector_operands = 0_usize;
-    let mut assumed_additional_owner_motion = 0_usize;
-    let mut assumed_path_words = 0_usize;
+    let mut undecoded_motion_joints = NamedRecords::default();
+    let mut unread_motion_joints = NamedRecords::default();
+    let mut paired_joints = NamedRecords::default();
+    let mut root_contexts = NamedRecords::default();
+    let mut unprojected_members = NamedRecords::default();
+    let mut resting_joints = NamedRecords::default();
+    let mut malformed_rest_joints = NamedRecords::default();
+    let mut native_angular_limits = NamedRecords::default();
+    let mut assumed_active = NamedRecords::default();
+    let mut native_states = NamedRecords::default();
+    let mut assumed_connector_operands = NamedRecords::default();
+    let mut assumed_additional_owner_motion = NamedRecords::default();
+    let mut assumed_path_words = NamedRecords::default();
     for scope in scopes {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -1026,11 +1027,11 @@ pub(crate) fn project_assembly_joints_with_paths(
                         alignment.additional_owner_run.as_ref().is_some_and(|run| run.count.value != 0)
                     })
                 {
-                    assumed_additional_owner_motion += 1;
+                    assumed_additional_owner_motion.push(&scope.id);
                 }
                 let native_connectors = joint.has_native_connector();
                 if native_connectors {
-                    assumed_connector_operands += 1;
+                    assumed_connector_operands.push(&scope.id);
                 }
                 let projected_paths = scope
                     .assembly_alignment()
@@ -1050,7 +1051,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                                 && !names_component_body_context(path, stream, naming_spaces)
                         })
                 }) {
-                    root_contexts += 1;
+                    root_contexts.push(&scope.id);
                 }
                 let paired = projected_paths
                     .and_then(|alignment| alignment.operand_path_refs())
@@ -1060,7 +1061,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                             .any(|path| !path.occurrence_lists().is_empty())
                     });
                 if paired {
-                    paired_joints += 1;
+                    paired_joints.push(&scope.id);
                 }
                 let nonzero_word = |path: &DesignAssemblyOperandPath| {
                     path.identity_pair_words()
@@ -1075,25 +1076,25 @@ pub(crate) fn project_assembly_joints_with_paths(
                             member.qualifier.occurrence_path().is_some_and(nonzero_word)
                         })
                 }) {
-                    assumed_path_words += 1;
+                    assumed_path_words.push(&scope.id);
                 }
                 joint.sense = projected_frame_sense(scope);
                 if motion.is_some_and(conflicting_rotation_limits) {
-                    native_angular_limits += 1;
+                    native_angular_limits.push(&scope.id);
                 }
                 if motion.is_none()
                     && scope
                         .assembly_alignment()
                         .is_some_and(|alignment| alignment.additional_owner_run.is_some())
                 {
-                    unread_motion_count += 1;
+                    unread_motion_joints.push(&scope.id);
                 }
                 if let JointForm::Motion(ScopeMotion {
                     kind: JointMotion::Native(codes),
                     ..
                 }) = &joint.form
                 {
-                    undecoded_motion_count += 1;
+                    undecoded_motion_joints.push(&scope.id);
                     undecoded_motions.insert(codes.as_str().to_owned());
                 }
                 let lanes = || {
@@ -1102,10 +1103,10 @@ pub(crate) fn project_assembly_joints_with_paths(
                     })
                 };
                 if lanes().any(|lanes| lanes.rest_malformed) {
-                    malformed_rest_joints += 1;
+                    malformed_rest_joints.push(&scope.id);
                 }
                 if lanes().any(|lanes| lanes.rest.is_some_and(|rest| rest.flag == 1)) {
-                    resting_joints += 1;
+                    resting_joints.push(&scope.id);
                 }
                 joints.entry(joint.id.as_str().to_owned()).or_insert(joint);
                 let members =
@@ -1114,17 +1115,24 @@ pub(crate) fn project_assembly_joints_with_paths(
                 if activation.is_none()
                     && scope.stated_suppression().or(scope.configured_suppression) != Some(true)
                 {
-                    assumed_active += 1 + members.joints.len();
+                    assumed_active.push(&scope.id);
+                    for member in &members.joints {
+                        assumed_active.push(member.id.as_str());
+                    }
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value
                         || activation.locked.is_some_and(|lock| lock.value)
                         || !activation.light_bulb.value
                 }) {
-                    native_states += 1;
+                    native_states.push(&scope.id);
                 }
-                paired_joints += members.paired;
-                unprojected_members += members.unprojected;
+                for joint in &members.paired {
+                    paired_joints.push(joint);
+                }
+                for ordinal in members.unprojected {
+                    unprojected_members.push(&format!("{} member ordinal {ordinal}", scope.id));
+                }
                 for member in members.joints {
                     joints
                         .entry(member.id.as_str().to_owned())
@@ -1133,104 +1141,124 @@ pub(crate) fn project_assembly_joints_with_paths(
             }
             Ok(None) => {
                 if scope.assembly_alignment().is_some_and(|alignment| alignment.frame_sense.is_some() && matches!(alignment.form, Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. }))) {
-                    partial_alignments += 1;
+                    partial_alignments.push(&scope.id);
                 }
             }
-            Err(_) => unprojected += 1,
+            Err(_) => unprojected.push(&scope.id),
         }
     }
     let mut losses = Vec::new();
-    if assumed_additional_owner_motion != 0 {
-        losses.push(F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.note(format!(
-            "{assumed_additional_owner_motion} Design assembly relation(s) assume no extra neutral motion constraints from their counted owner runs; the decoded joint motion supplies the relation with a fixed fallback. Additional owner roles and values remain native, and source parameter expressions remain feature source properties."
-        )));
+    if !assumed_additional_owner_motion.is_empty() {
+        losses.push(F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.note_records(
+            &assumed_additional_owner_motion,
+            "Design assembly relation(s) assume no extra neutral motion constraints from their counted owner runs; the decoded joint motion supplies the relation with a fixed fallback. Additional owner roles and values remain native, and source parameter expressions remain feature source properties.",
+        ));
     }
-    if assumed_connector_operands != 0 {
-        losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note(format!(
-            "{assumed_connector_operands} Design assembly joint(s) use native scope identities and connector element paths with missing document containers; the operand context is assumed."
-        )));
-        losses.push(F3dLossCode::AssemblyMotionBindingAssumed.note(format!(
-            "{assumed_connector_operands} Design assembly joint(s) use adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed."
-        )));
+    if !assumed_connector_operands.is_empty() {
+        losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note_records(
+            &assumed_connector_operands,
+            "Design assembly joint(s) use native scope identities and connector element paths with missing document containers; the operand context is assumed.",
+        ));
+        losses.push(F3dLossCode::AssemblyMotionBindingAssumed.note_records(
+            &assumed_connector_operands,
+            "Design assembly joint(s) use adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+        ));
     }
-    if partial_alignments != 0 {
-        losses.push(F3dLossCode::AssemblyAlignmentPartial.note(format!(
-            "{partial_alignments} Design assembly joint scope(s) were retained natively with partial alignment: joint motion binding, tail activation state or operand paths are unresolved."
-        )));
+    if !partial_alignments.is_empty() {
+        losses.push(F3dLossCode::AssemblyAlignmentPartial.note_records(
+            &partial_alignments,
+            "Design assembly joint scope(s) were retained natively with partial alignment: joint motion binding, tail activation state or operand paths are unresolved.",
+        ));
     }
-    if undecoded_motion_count != 0 {
+    if !undecoded_motion_joints.is_empty() {
         let reasons = undecoded_motions.into_iter().collect::<Vec<_>>().join("; ");
-        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note(format!(
-            "{undecoded_motion_count} Design assembly joint(s) have a motion that does not map to a joint kind ({reasons})."
-        )));
+        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note_records(
+            &undecoded_motion_joints,
+            &format!("Design assembly joint(s) have a motion that does not map to a joint kind ({reasons})."),
+        ));
     }
-    if unread_motion_count != 0 {
-        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note(format!(
-            "{unread_motion_count} Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded."
-        )));
+    if !unread_motion_joints.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note_records(
+            &unread_motion_joints,
+            "Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded.",
+        ));
     }
-    if native_angular_limits != 0 {
-        losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
-            "{native_angular_limits} projected Design assembly joint(s) retain stored angular limits natively because the freedom entry and the joint record store different maxima."
-        )));
+    if !native_angular_limits.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note_records(
+            &native_angular_limits,
+            "projected Design assembly joint(s) retain stored angular limits natively because the freedom entry and the joint record store different maxima.",
+        ));
     }
-    if malformed_rest_joints != 0 {
-        losses.push(F3dLossCode::AssemblyJointRestUnprojected.note(format!(
-            "{malformed_rest_joints} projected Design assembly joint(s) have a stored rest that is malformed; the rest was refused and the limit lanes were retained."
-        )));
+    if !malformed_rest_joints.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointRestUnprojected.note_records(
+            &malformed_rest_joints,
+            "projected Design assembly joint(s) have a stored rest that is malformed; the rest was refused and the limit lanes were retained.",
+        ));
     }
     let mut design_stated = Vec::new();
-    if resting_joints != 0 {
-        design_stated.push(F3dLossCode::AssemblyJointRestUnprojected.note(format!(
-            "{resting_joints} projected Design assembly joint(s) enable a rest position; the neutral joint does not carry it, which is retained natively."
-        )));
+    if !resting_joints.is_empty() {
+        design_stated.push(F3dLossCode::AssemblyJointRestUnprojected.note_records(
+            &resting_joints,
+            "projected Design assembly joint(s) enable a rest position; the neutral joint does not carry it, which is retained natively.",
+        ));
     }
-    if root_contexts != 0 {
-        losses.push(F3dLossCode::AssemblyRootPathIdentitiesNative.note(format!(
-            "{root_contexts} projected Design assembly joint scope(s) retain root operand identity GUIDs natively; the second GUID is the body context of no component."
-        )));
+    if !root_contexts.is_empty() {
+        losses.push(F3dLossCode::AssemblyRootPathIdentitiesNative.note_records(
+            &root_contexts,
+            "projected Design assembly joint scope(s) retain root operand identity GUIDs natively; the second GUID is the body context of no component.",
+        ));
     }
-    if paired_joints != 0 {
-        losses.push(F3dLossCode::AssemblyOperandPathPairsNative.note(format!(
-            "{paired_joints} projected Design assembly joint(s) have operand paths with occurrence identity lists whose effect on the joint is not known; the lists are retained natively."
-        )));
+    if !paired_joints.is_empty() {
+        losses.push(F3dLossCode::AssemblyOperandPathPairsNative.note_records(
+            &paired_joints,
+            "projected Design assembly joint(s) have operand paths with occurrence identity lists whose effect on the joint is not known; the lists are retained natively.",
+        ));
     }
-    if unprojected != 0 {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-            "{unprojected} Design assembly joint scope(s) were retained natively: their operands, connector frames, limits, or alignment values do not project."
-        )));
+    if !unprojected.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
+            &unprojected,
+            "Design assembly joint scope(s) were retained natively: their operands, connector frames, limits, or alignment values do not project.",
+        ));
     }
-    if unprojected_members != 0 {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-            "{unprojected_members} rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair."
-        )));
+    if !unprojected_members.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
+            &unprojected_members,
+            "rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.",
+        ));
     }
     let (linked, unbound_links) = motion_link::project(scopes, motions, paths, &mut joints);
-    if unbound_links != 0 {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-            "{unbound_links} MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations."
-        )));
+    if !unbound_links.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
+            &unbound_links.into_iter().collect(),
+            "MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations.",
+        ));
     }
-    if linked != 0 {
-        losses.push(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note(format!(
-            "{linked} MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590)."
-        )));
+    if !linked.is_empty() {
+        losses.push(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note_records(
+            &linked.iter().copied().collect(),
+            "MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590).",
+        ));
     }
-    assumed_active += linked;
-    if assumed_active != 0 {
-        losses.push(F3dLossCode::AssemblyJointActivationAssumed.note(format!(
-            "{assumed_active} projected Design assembly joint(s) are assumed active: no suppression byte of their motion records was read."
-        )));
+    for scope in linked {
+        assumed_active.push(scope);
     }
-    if native_states != 0 {
-        design_stated.push(F3dLossCode::AssemblyJointStateNative.note(format!(
-            "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes."
-        )));
+    if !assumed_active.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointActivationAssumed.note_records(
+            &assumed_active,
+            "projected Design assembly joint(s) are assumed active: no suppression byte of their motion records was read.",
+        ));
     }
-    if assumed_path_words != 0 {
-        losses.push(F3dLossCode::AssemblyOperandPathWordAssumed.note(format!(
-            "{assumed_path_words} projected Design assembly joint(s) read an operand path with a nonzero identity-pair word; the word is assumed to leave the selected occurrences unchanged."
-        )));
+    if !native_states.is_empty() {
+        design_stated.push(F3dLossCode::AssemblyJointStateNative.note_records(
+            &native_states,
+            "projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes.",
+        ));
+    }
+    if !assumed_path_words.is_empty() {
+        losses.push(F3dLossCode::AssemblyOperandPathWordAssumed.note_records(
+            &assumed_path_words,
+            "projected Design assembly joint(s) read an operand path with a nonzero identity-pair word; the word is assumed to leave the selected occurrences unchanged.",
+        ));
     }
     AssemblyJointProjection {
         joints: joints.into_values().collect(),
@@ -1516,8 +1544,8 @@ fn project_assembly_joint(
 #[derive(Default)]
 struct RigidGroupMemberJoints {
     joints: Vec<ScopeJoint>,
-    paired: usize,
-    unprojected: usize,
+    paired: Vec<String>,
+    unprojected: Vec<usize>,
 }
 
 fn rigid_group_member_joints(
@@ -1547,7 +1575,7 @@ fn rigid_group_member_joints(
     let first_frame = super::components::neutral_transform(first.frame.transform.rows());
     let (Some(angle), [Some(x), Some(y), Some(z)], Ok(first_frame)) = (angle, offset, first_frame)
     else {
-        projected.unprojected = alignment.additional_members.len();
+        projected.unprojected = (2..alignment.additional_members.len() + 2).collect();
         return projected;
     };
     let first_paired = first
@@ -1567,7 +1595,7 @@ fn rigid_group_member_joints(
         let member_frame = super::components::neutral_transform(member.frame.transform.rows());
         let (Some([first_operand, member_operand]), Ok(member_frame)) = (operands, member_frame)
         else {
-            projected.unprojected += 1;
+            projected.unprojected.push(ordinal + 2);
             continue;
         };
         let joint = ScopeJoint {
@@ -1601,7 +1629,7 @@ fn rigid_group_member_joints(
                 .occurrence_path()
                 .is_some_and(|path| !path.occurrence_lists().is_empty())
         {
-            projected.paired += 1;
+            projected.paired.push(joint.id.as_str().to_owned());
         }
         projected.joints.push(joint);
     }
@@ -2710,7 +2738,16 @@ mod tests {
         );
         let unstated = crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind();
         assert_eq!(activation.code, unstated);
-        assert_eq!(loss.message, "2 rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.");
+        let members = super::rigid_group_member_joints(
+            &null_group[0],
+            cadmpeg_f3d_native::ids::native_stream(&null_group[0].id).unwrap(),
+            &std::collections::BTreeMap::new(),
+            &null_group,
+            &inserts,
+            &super::super::components::paths::LocalOccurrencePaths::default(),
+        );
+        assert_eq!(members.unprojected, [2, 3]);
+        assert!(members.paired.is_empty());
         let occurrences = instances(&table.references[..1]);
         let bindings = super::super::components::paths::LocalOccurrencePaths::new(
             &[],
