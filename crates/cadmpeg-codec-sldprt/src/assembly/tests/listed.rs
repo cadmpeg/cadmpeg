@@ -997,6 +997,11 @@ fn a_flexible_sub_assembly_refers_to_the_configuration_of_its_document() {
             })
             .expect("a configuration");
         assert_eq!(read.as_str(), expected);
+        let flexible = message(
+            &projection,
+            SldprtLossCode::AssemblyFlexiblePlacementsNotTransferred,
+        );
+        assert_eq!(flexible.contains("`Sub-1`"), stored != expected, "{stored}");
     }
 }
 

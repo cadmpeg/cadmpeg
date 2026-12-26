@@ -132,6 +132,7 @@ struct Tally {
     virtual_components: Vec<String>,
     stateless: Vec<String>,
     assumed: Vec<String>,
+    flexible: Vec<String>,
 }
 
 struct Project<'a> {
@@ -179,6 +180,9 @@ impl Project<'_> {
         }
         if state.is_some_and(|state| !state.of_assembly) {
             self.tally.assumed.push(entry.name.clone());
+        }
+        if placed.flexible {
+            self.tally.flexible.push(entry.name.clone());
         }
         let ordinal = u32::try_from(ordinal)
             .map_err(|_| CodecError::malformed("SolidWorks component ordinal exceeds u32"))?;
@@ -346,6 +350,16 @@ impl Project<'_> {
                 tally.assumed.len(),
                 named(&tally.assumed)
             )));
+        }
+        if !tally.flexible.is_empty() {
+            native.push_loss(
+                SldprtLossCode::AssemblyFlexiblePlacementsNotTransferred.note(format!(
+                    "{} component(s) are flexible sub-assemblies. The placements that this \
+                     assembly gives to the components in them are not transferred: {}.",
+                    tally.flexible.len(),
+                    named(&tally.flexible)
+                )),
+            );
         }
         if tally.placed > 0 {
             native.push_loss(SldprtLossCode::AssemblyComponentBomUnread.note(format!(

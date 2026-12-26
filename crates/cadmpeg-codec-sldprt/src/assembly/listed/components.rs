@@ -68,6 +68,8 @@ pub(super) struct Placed {
     /// The number of the document object, when the record refers to one.
     pub(super) document: Option<u32>,
     pub(super) configuration: String,
+    /// Whether the component is a flexible sub-assembly.
+    pub(super) flexible: bool,
     pub(super) stamp: Option<u32>,
 }
 
@@ -246,13 +248,14 @@ fn opener(payload: &[u8], at: usize) -> Option<Opener> {
 }
 
 /// The configuration of the document that a component's configuration name
-/// gives. A flexible sub-assembly has a suffix with a number of its own.
-fn document_configuration(name: &str) -> &str {
+/// gives, and whether the component is a flexible sub-assembly, which has a
+/// suffix with a number of its own.
+fn document_configuration(name: &str) -> (&str, bool) {
     name.rsplit_once(FLEXIBLE)
         .filter(|(_, number)| {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         })
-        .map_or(name, |(configuration, _)| configuration)
+        .map_or((name, false), |(configuration, _)| (configuration, true))
 }
 
 /// Where the placement starts behind a comment that ends at `end`, for each
@@ -297,6 +300,7 @@ fn placed(
     let Some((configuration, end)) = text(ctx, payload, end + document_tail::CONFIGURATION)? else {
         return Ok(None);
     };
+    let (name, flexible) = document_configuration(&configuration);
     Ok(Some((
         Placed {
             transform,
@@ -304,7 +308,8 @@ fn placed(
                 Tag::Object(number) if number != 0 => Some(number),
                 _ => None,
             },
-            configuration: document_configuration(&configuration).to_owned(),
+            configuration: name.to_owned(),
+            flexible,
             stamp: View::u32_le_at(payload, end + configuration_tail::STAMP),
         },
         end,
