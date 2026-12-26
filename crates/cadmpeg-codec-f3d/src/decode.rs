@@ -2303,7 +2303,7 @@ impl<'a> F3dDecodeSession<'a> {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
             Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => beside,
+                SingleBrepSlot::Beside(beside) => *beside,
                 SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
             },
             _ => decode_beside(self.ctx, self.scan, mode)?,
@@ -5661,8 +5661,8 @@ struct BesidePrereqs {
 }
 
 enum SingleBrepSlot {
-    Stream(ModelStream),
-    Beside(BesidePrereqs),
+    Stream(Box<ModelStream>),
+    Beside(Box<BesidePrereqs>),
 }
 
 enum PendingBeside {
@@ -6070,11 +6070,11 @@ impl SelectedBreps {
                     if is_brep {
                         self.stream(local, scan, breps[0])
                             .ok()
-                            .map(SingleBrepSlot::Stream)
+                            .map(|stream| SingleBrepSlot::Stream(Box::new(stream)))
                     } else {
                         decode_beside(local, scan, self.prereq_mode)
                             .ok()
-                            .map(SingleBrepSlot::Beside)
+                            .map(|beside| SingleBrepSlot::Beside(Box::new(beside)))
                     }
                 },
             );
@@ -6082,7 +6082,7 @@ impl SelectedBreps {
             if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
                 if ctx.commit_fork(&stream_fork) {
                     if let SingleBrepSlot::Stream(stream) = stream_fork.value {
-                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
+                        return (vec![Ok(*stream)], Some(PendingBeside::Single(beside_fork)));
                     }
                 }
             }
