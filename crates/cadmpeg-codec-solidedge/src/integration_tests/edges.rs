@@ -333,7 +333,7 @@ fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
         nodes
             .planar_nurbs_curve(
                 101,
-                102,
+                110,
                 1,
                 &[[shift, 0.0], [shift, -0.004]],
                 &[0.0, 1.0],
