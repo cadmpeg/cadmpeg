@@ -83,7 +83,7 @@ impl<'a> Document<'a> {
         else {
             return Ok(Transform::identity());
         };
-        if let Some(frame) = crate::placement::placement_matrix(property)? {
+        if let Some(frame) = crate::placement::own_placement_matrix(property)? {
             return Ok(frame.transform());
         }
         let Some(shape) = self
@@ -487,7 +487,7 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
             .any(|link| link.object().is_some())
     });
     let placement = match property("Placement") {
-        Some(placement) => match crate::placement::placement_matrix(placement).ok()? {
+        Some(placement) => match crate::placement::own_placement_matrix(placement).ok()? {
             Some(frame) => frame,
             None if property("Shape").is_none() => FiniteFrame::default(),
             None => return None,

@@ -80,7 +80,7 @@ pub(super) fn decode_result(
     try_decode_result(objects, payloads).expect("placed shape archive")
 }
 
-fn try_decode_result(
+pub(super) fn try_decode_result(
     objects: &[(&str, &str, Vec<String>)],
     payloads: &[(impl AsRef<str>, impl AsRef<[u8]>)],
 ) -> Result<cadmpeg_ir::DecodeResult, cadmpeg_ir::DecodeFailure> {

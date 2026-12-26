@@ -158,7 +158,8 @@ A missing unrelated file attachment does not supply admitted side-entry data. A 
 A `Property` contains its runtime-type-specific value XML. A `_Property` has no persisted value.
 A transient `Placement` restores the rigid root location of the object's stored `Shape`, or the
 identity when the object has no `Shape`; a stored `LinkPlacement` or `Placement` alias supplies a
-link's placement.
+link's placement. The rule covers only the object's own placement. A transient `AttachmentOffset`,
+and a transient placement or offset of a joint, has no known value.
 Status and dynamic-property metadata are optional record attributes. Property container dispatch
 does not depend on `SchemaVersion`, `FileVersion`, or `ProgramVersion`.
 

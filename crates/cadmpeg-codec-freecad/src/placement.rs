@@ -13,12 +13,25 @@ pub(crate) fn placement_matrix(
     property: &PropertyRecord,
 ) -> Result<Option<FiniteFrame>, CodecError> {
     match placement_matrix_value(property) {
-        Ok(value) => Ok(value),
+        Ok(value) => Ok(Some(value)),
         Err(issue) => Err(CodecError::malformed(format_args!(
             "placement property {} {issue}",
             property.id
         ))),
     }
+}
+
+/// The frame an object's own `Placement` or `LinkPlacement` stores, and `None`
+/// where the property is transient and has no saved value. Only a caller that
+/// restores the position from elsewhere reads it; every other placement
+/// property needs its value, which [`placement_matrix`] checks.
+pub(crate) fn own_placement_matrix(
+    property: &PropertyRecord,
+) -> Result<Option<FiniteFrame>, CodecError> {
+    if property.type_name == "App::PropertyPlacement" && property.is_transient() {
+        return Ok(None);
+    }
+    placement_matrix(property)
 }
 
 #[derive(Clone, Copy)]
@@ -50,29 +63,20 @@ impl std::fmt::Display for PlacementIssue {
     }
 }
 
-fn placement_matrix_value(
-    property: &PropertyRecord,
-) -> Result<Option<FiniteFrame>, PlacementIssue> {
-    placement_value_components(property)?
-        .map(|values| {
-            placement_components_admitted(FiniteVector::from(values))
-                .ok_or(PlacementIssue::Rotation)
-        })
-        .transpose()
+fn placement_matrix_value(property: &PropertyRecord) -> Result<FiniteFrame, PlacementIssue> {
+    let values = FiniteVector::from(placement_value_components(property)?);
+    placement_components_admitted(values).ok_or(PlacementIssue::Rotation)
 }
 
 pub(crate) fn placement_values(property: &PropertyRecord) -> Option<[FiniteReal; 7]> {
-    placement_value_components(property).ok().flatten()
+    placement_value_components(property).ok()
 }
 
 fn placement_value_components(
     property: &PropertyRecord,
-) -> Result<Option<[FiniteReal; 7]>, PlacementIssue> {
+) -> Result<[FiniteReal; 7], PlacementIssue> {
     if property.type_name != "App::PropertyPlacement" {
         return Err(PlacementIssue::RuntimeType);
-    }
-    if property.is_transient() {
-        return Ok(None);
     }
     if property.values().len() != 1 {
         return Err(PlacementIssue::ValueCount);
@@ -116,11 +120,11 @@ fn placement_value_components(
     };
     let [px, py, pz] = position;
     let [q0, q1, q2, q3] = quaternion;
-    Ok(Some([px, py, pz, q0, q1, q2, q3]))
+    Ok([px, py, pz, q0, q1, q2, q3])
 }
 
 pub(crate) fn placement_matrix_unreported(property: &PropertyRecord) -> Option<FiniteFrame> {
-    placement_matrix_value(property).ok().flatten()
+    placement_matrix_value(property).ok()
 }
 
 pub(crate) fn placement_components(values: &[f64]) -> Option<FiniteFrame> {

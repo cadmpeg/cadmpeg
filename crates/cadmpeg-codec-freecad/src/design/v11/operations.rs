@@ -390,7 +390,7 @@ impl Stating<'_> {
 
     fn placement(&self) -> Option<Transform> {
         match self.context.source.property(self.object, "Placement") {
-            Some(property) => match crate::placement::placement_matrix(property).ok()? {
+            Some(property) => match crate::placement::own_placement_matrix(property).ok()? {
                 Some(frame) => Some(frame.transform()),
                 None if self.context.source.property(self.object, "Shape").is_none() => {
                     Some(Transform::identity())

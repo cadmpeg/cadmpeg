@@ -4,7 +4,7 @@
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
-use crate::placement::{placement_components, placement_matrix};
+use crate::placement::{own_placement_matrix, placement_components};
 use crate::real_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
@@ -629,7 +629,7 @@ fn object_placement<'a>(
     deferred: &mut Vec<Deferred>,
 ) -> Result<Placed<'a>, CodecError> {
     let frame = |property: &'a PropertyRecord| {
-        placement_matrix(property).map(|frame| frame.map(|frame| (property, frame)))
+        own_placement_matrix(property).map(|frame| frame.map(|frame| (property, frame)))
     };
     stored(owned, "LinkTransform", |property| {
         bool_value(property, "LinkTransform")
@@ -666,7 +666,7 @@ fn object_placement<'a>(
             .copied()
             .find(|property| {
                 matches!(property.name.as_str(), "Placement" | "LinkPlacement")
-                    && matches!(placement_matrix(property), Ok(None))
+                    && matches!(own_placement_matrix(property), Ok(None))
             })
             .filter(|_| !owned.iter().any(|property| property.name == "Shape"))
             .map_or(Placed::Unstated, |property| {
@@ -1033,7 +1033,7 @@ fn project(
             .map_or(&[][..], Vec::as_slice);
         let transient_placement = owned.iter().any(|property| {
             matches!(property.name.as_str(), "Placement" | "LinkPlacement")
-                && matches!(placement_matrix(property), Ok(None))
+                && matches!(own_placement_matrix(property), Ok(None))
         });
         if transient_placement {
             unplaced.insert(owner);
@@ -1129,8 +1129,9 @@ fn project(
         let is_product = matches!(record.node, ProductNode::Array(_));
         let own_placement = record
             .local_transform()
-            .filter(|_| !is_product)
             .map(FiniteFrame::transform)
+            .or_else(|| placements_by_object.get(record.object.as_str()).copied())
+            .filter(|_| !is_product)
             .unwrap_or_default();
         let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
         let prototype_transform = linked_prototype_transform(

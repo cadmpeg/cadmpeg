@@ -5,7 +5,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::transform::Transform;
 
 use super::shape_placement::{
-    assert_world, decode_result, located_vertex, shape, world_vertices, Frame,
+    assert_world, decode_result, located_vertex, shape, try_decode_result, world_vertices, Frame,
 };
 use crate::test_support::link_list_property;
 
@@ -194,4 +194,102 @@ fn unreadable_shape_leaves_transient_placement_unknown_with_a_reason() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("Body:Placement given up")));
+}
+
+#[test]
+fn transient_link_with_a_shape_is_placed_by_its_shape_root() {
+    let origin = Frame::new([0.0; 3], false);
+    let moved = Frame::new([10.0, 20.0, 30.0], true);
+    let target = r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Source"/></Property>"#;
+    for placement in ["LinkPlacement", "Placement"] {
+        let result = decode_result(
+            &[
+                (
+                    "Source",
+                    "Part::Feature",
+                    vec![shape("Source"), origin.property("Placement")],
+                ),
+                (
+                    "Link",
+                    "App::Link",
+                    vec![target.to_owned(), shape("Link"), transient(placement)],
+                ),
+            ],
+            &[
+                ("Source.Shape.brp", located_vertex(&origin, [1.0, 0.0, 0.0])),
+                ("Link.Shape.brp", located_vertex(&moved, [1.0, 0.0, 0.0])),
+            ],
+        );
+        assert_no_placement_loss(&result);
+        assert_eq!(
+            occurrence_transform(&result, "Link")
+                .expect("restored link placement")
+                .affine_rows(),
+            [
+                [0.0, -1.0, 0.0, 10.0],
+                [1.0, 0.0, 0.0, 20.0],
+                [0.0, 0.0, 1.0, 30.0],
+            ],
+            "{placement}"
+        );
+    }
+}
+
+#[test]
+fn transient_attachment_offset_is_reported() {
+    let result = decode_result(
+        &[(
+            "Sketch",
+            "Sketcher::SketchObject",
+            vec![
+                r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="0"/></Property>"#.to_owned(),
+                transient("AttachmentOffset"),
+            ],
+        )],
+        &NO_ENTRIES,
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("Sketch:AttachmentOffset")
+                && loss.message.contains("requires one placement value")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn transient_joint_placements_are_malformed() {
+    let base = || ("Base", "Assembly::AssemblyObject", Vec::new());
+    let pair = |unsaved: &str| {
+        let mut properties = vec![
+            r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>"#.to_owned(),
+            r#"<Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#.to_owned(),
+            r#"<Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Base"/></Property>"#.to_owned(),
+        ];
+        properties.push(transient(unsaved));
+        properties
+    };
+    let grounded = vec![
+        r#"<Property name="ObjectToGround" type="App::PropertyLink"><Link value="Base"/></Property>"#.to_owned(),
+        transient("Placement"),
+    ];
+    let joints = ["Placement1", "Placement2", "Offset1", "Offset2"]
+        .map(|unsaved| (unsaved, pair(unsaved)))
+        .into_iter()
+        .chain([("Placement", grounded)]);
+    for (unsaved, properties) in joints {
+        let error = try_decode_result(
+            &[base(), ("Joint", "App::FeaturePython", properties)],
+            &NO_ENTRIES,
+        )
+        .expect_err(unsaved)
+        .to_string();
+        assert!(
+            error.contains(&format!("Joint:{unsaved}"))
+                && error.contains("requires one placement value"),
+            "{error}"
+        );
+    }
 }
