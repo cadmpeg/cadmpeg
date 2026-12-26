@@ -298,6 +298,9 @@ pub(crate) struct MatrixContext {
     pub(crate) precision: RealPrecision,
     pub(crate) minimum_resolution_mm: f64,
     pub(crate) maximum_coordinate_mm: Option<f64>,
+    /// The largest distance from the origin of a point that the entity states
+    /// in its definition space.
+    pub(crate) definition_reach_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -319,6 +322,11 @@ pub(crate) struct NumericLimits {
 
 /// Field 24 value that names no drafting standard.
 const DEFAULT_DRAFTING_STANDARD: i64 = 0;
+const SOLIDWORKS_RESOLUTION_METRES: f64 = 1e-8;
+const SOLIDWORKS_MAXIMUM_COORDINATE_MM: f64 = 499_990.0;
+/// Half a unit in the 15th digit that `SolidWorks` writes, as a ratio.
+const SOLIDWORKS_MAXIMUM_COORDINATE_ROUNDING: f64 = 5e-15;
+const MILLIMETRES_PER_METRE: f64 = 1000.0;
 const FIELD_SENDER_PRODUCT: usize = 2;
 const FIELD_FILE_NAME: usize = 3;
 const FIELD_NATIVE_SYSTEM: usize = 4;
@@ -1199,6 +1207,45 @@ impl Resolution {
         }
     }
 
+    /// `SolidWorks` converts field 20 to the model unit and states field 19 in
+    /// metres, so its field 19 reads `1E-008` in a file of any unit.
+    fn solidworks_metre_resolution(
+        &mut self,
+        native_system: Option<&str>,
+        length_factor_mm: Option<PositiveReal>,
+        maximum_coordinate: Option<PositiveReal>,
+        minimum_resolution: NonNegativeReal,
+    ) -> NonNegativeReal {
+        let (Some(length_factor_mm), Some(maximum_coordinate)) =
+            (length_factor_mm, maximum_coordinate)
+        else {
+            return minimum_resolution;
+        };
+        let maximum_mm = maximum_coordinate.get() * length_factor_mm.get();
+        if !native_system.is_some_and(|system| system.starts_with("SolidWorks"))
+            || minimum_resolution.get() != SOLIDWORKS_RESOLUTION_METRES
+            || (maximum_mm - SOLIDWORKS_MAXIMUM_COORDINATE_MM).abs()
+                > SOLIDWORKS_MAXIMUM_COORDINATE_MM * SOLIDWORKS_MAXIMUM_COORDINATE_ROUNDING
+        {
+            return minimum_resolution;
+        }
+        let Some(resolution) = NonNegativeReal::new(
+            SOLIDWORKS_RESOLUTION_METRES * MILLIMETRES_PER_METRE / length_factor_mm.get(),
+        ) else {
+            return minimum_resolution;
+        };
+        self.losses
+            .push(IgesLossCode::GlobalResolutionUnitAssumed.note(format!(
+            "IGES Global field {} ({}) is read in metres: SolidWorks states {:e} in every model \
+                 unit and converts only field {}",
+            FIELD_MINIMUM_RESOLUTION + 1,
+            field_name(FIELD_MINIMUM_RESOLUTION),
+            minimum_resolution.get(),
+            FIELD_MAXIMUM_COORDINATE + 1,
+        )));
+        resolution
+    }
+
     fn line_weight_scale(&mut self, global_table: GlobalTable) -> Option<LineWeightScale> {
         let supplied_gradations = self.supplied_integer(FIELD_LINE_WEIGHT_GRADATIONS);
         let gradations_was_supplied = !matches!(&supplied_gradations, Supplied::Absent);
@@ -1501,6 +1548,12 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
     resolution.metadata_date(FIELD_GENERATION_DATE, global_table);
     let minimum_resolution = resolution.minimum_resolution(global_table);
     let maximum_coordinate = resolution.maximum_coordinate(global_table);
+    let minimum_resolution = resolution.solidworks_metre_resolution(
+        native_system.as_deref(),
+        length_factor_mm,
+        maximum_coordinate,
+        minimum_resolution,
+    );
     let author = resolution.metadata_string(FIELD_AUTHOR, global_table);
     let organization = resolution.metadata_string(FIELD_ORGANIZATION, global_table);
     let drafting_standard =
@@ -1759,6 +1812,7 @@ impl ProjectedGlobal {
             precision: self.precision,
             minimum_resolution_mm: self.minimum_resolution_mm,
             maximum_coordinate_mm: self.maximum_coordinate_mm,
+            definition_reach_mm: None,
         }
     }
 

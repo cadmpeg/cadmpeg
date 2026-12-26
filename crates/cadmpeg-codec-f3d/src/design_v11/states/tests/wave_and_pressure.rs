@@ -146,7 +146,7 @@ fn t25_1t_and_16t_both_populate_and_hit_memo_with_exact_work_accounting() {
         .expect("p2");
         let hits = settled.memo.hits();
         let mat = settled
-            .materialize(|_, _| panic!("resident"))
+            .materialize(&design.ir.geometry, |_, _| panic!("resident"))
             .expect("materialize");
         let PreparedOutcome::Projected(proj) = mat.outcome else {
             panic!("expected Projected");
@@ -306,7 +306,7 @@ fn t25_tight_ledger_reservation_denied_later_fork_eviction_and_digest_cache() {
     );
     let one_walk_approx = (total_6_walks / 6).max(1);
     let PreparedOutcome::Projected(proj_1t) = p1_1t
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat 1t")
         .outcome
     else {
@@ -348,7 +348,7 @@ fn t25_tight_ledger_reservation_denied_later_fork_eviction_and_digest_cache() {
         "speculative waves must launch under tight ledger"
     );
     let PreparedOutcome::Projected(proj_par) = p1_par
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat par")
         .outcome
     else {
@@ -472,7 +472,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
     };
     let p1_1t = *p1_1t;
     let PreparedOutcome::Projected(proj_1t) = p1_1t
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat 1t")
         .outcome
     else {
@@ -501,7 +501,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
     };
     let p1_16t = *p1_16t;
     let PreparedOutcome::Projected(proj_16t) = p1_16t
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat 16t")
         .outcome
     else {
@@ -540,7 +540,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
         "tight ledger must trigger speculative denial or later-fork eviction"
     );
     let PreparedOutcome::Projected(proj_tight) = p1_tight
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat tight")
         .outcome
     else {
@@ -584,7 +584,9 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
             first: StoredTargetMeta::default(),
             unnamed: false,
             changes: vec![StoredChange::Stepped {
-                delta: Some(Arc::new(d)),
+                delta: Some(Arc::new(
+                    super::super::steps::CompactChangeDelta::from_state_delta(d),
+                )),
                 target: StoredTargetMeta::default(),
             }],
             stops_at: None,
@@ -744,7 +746,7 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
     )
     .expect("base p2");
     let PreparedOutcome::Projected(base_proj) = base_settled
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat base")
         .outcome
     else {
@@ -800,7 +802,9 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
         tight_settled.arena.live_count()
     );
     let PreparedOutcome::Projected(tight_proj) = tight_settled
-        .materialize(|_, _| panic!("winning Pass 2 must be Resident"))
+        .materialize(&design.ir.geometry, |_, _| {
+            panic!("winning Pass 2 must be Resident")
+        })
         .expect("mat tight")
         .outcome
     else {

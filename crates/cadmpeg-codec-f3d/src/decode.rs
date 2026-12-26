@@ -372,6 +372,7 @@ struct DesignProjectionGaps {
     withheld_equal_ellipse_groups: usize,
     one_operand_offset_frames: usize,
     native_dimensions: usize,
+    assumed_unit_sketch_placements: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
     unprojected_sketch_curves: usize,
@@ -675,6 +676,17 @@ fn design_projection_gaps(
         withheld_equal_ellipse_groups,
         one_operand_offset_frames,
         native_dimensions,
+        assumed_unit_sketch_placements: native
+            .design_sketch_placements
+            .iter()
+            .filter(|placement| projected_sketch_refs.contains(placement.id.as_str()))
+            .filter(|placement| {
+                matches!(
+                    placement.frame.form(),
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeLegacy325(_)
+                ) && placement.transform()[..3].iter().any(|row| row[3] != 0.0)
+            })
+            .count(),
         unprojected_sketch_placements: native
             .design_sketch_placements
             .iter()
@@ -1366,6 +1378,14 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch dimension(s) retain native operands because no unique neutral dimension was resolved.",
             gaps.native_dimensions
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchPlacementUnitAssumed,
+        gaps.assumed_unit_sketch_placements,
+        format_args!(
+            "{} Sketch placement frame(s) of 325 bytes have a translation that is read in centimetres.",
+            gaps.assumed_unit_sketch_placements
         ),
     )?;
     push(

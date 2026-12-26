@@ -46,6 +46,7 @@ mod groups;
 mod header;
 mod index;
 mod management;
+mod measures;
 mod ownership;
 mod placement2;
 mod plant_dimensions;
@@ -486,11 +487,12 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_pmi_decode")?;
+        let mut aspects = pmi::Aspects::new(exchange, &topology.value, &session.ir, session.ctx)?;
         let mut pmi = pmi::decode(
             exchange,
             &geometry.value,
-            &topology.value,
             &product.value.product_definition_ids_by_shape,
+            &mut aspects,
             &mut session.ir,
             session.ctx,
         )?;
@@ -514,8 +516,8 @@ fn decode_exchange_mode(
         )?;
         let mut user_attributes = user_attributes::decode(
             exchange,
-            &product.value.product_definition_ids_by_shape,
-            &product.value.prototypes_by_definition,
+            &product.value,
+            &mut aspects,
             &mut session.ir,
             session.ctx,
         )?;

@@ -33,6 +33,7 @@ mod shape_contents;
 mod shared_objects;
 mod tree;
 mod units;
+mod vba;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
