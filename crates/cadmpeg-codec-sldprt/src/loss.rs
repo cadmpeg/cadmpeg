@@ -495,6 +495,9 @@ pub(crate) enum SldprtLossCode {
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
     DesignFilletDistanceSideAssumed,
+    /// Split lines whose projection the decoder takes to run both ways or one way
+    /// along the normal of the sketch, by one byte.
+    DesignSplitLineDirectionAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -971,6 +974,7 @@ impl SldprtLossCode {
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
+            Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1358,6 +1362,7 @@ impl SldprtLossCode {
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
+            | Self::DesignSplitLineDirectionAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1598,6 +1603,7 @@ impl SldprtLossCode {
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
+            | Self::DesignSplitLineDirectionAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2265,6 +2271,7 @@ mod tests {
                 "design.planar-boundary-defining-paths",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
+                "design.split-line-direction-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
