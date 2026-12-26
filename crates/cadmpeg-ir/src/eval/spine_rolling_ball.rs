@@ -46,7 +46,7 @@ const RAIL_DISTANCE: f64 = 1.0e-8;
 const BALL_STARTS: usize = 4;
 /// Fraction of the radius within which one pair of support sides must fit a
 /// point, and by which it must fit better than each other pair, before the solve
-/// keeps it.
+/// tries it first for later points.
 const BALL_SIDE_MARGIN: f64 = 1.0e-3;
 /// Sine of the angle between two directions below which they count as parallel.
 const PARALLEL_SINE: f64 = 1.0e-6;
@@ -785,9 +785,9 @@ impl<'surface, 'ctx, 'arena> Operand<'surface, 'ctx, 'arena> {
 struct RollingBall<'surface, 'ctx, 'arena> {
     supports: [Support<'surface, 'ctx, 'arena>; 2],
     radius: f64,
-    /// The sides of the supports on which the ball rolls, as an index of the
-    /// starts of [`RollingBall::start_at`], for each anchor and for no anchor.
-    /// They do not change along a curve.
+    /// The sides of the supports that last fitted a point clearly best, as an
+    /// index of the starts of [`RollingBall::start_at`], for each anchor and for
+    /// no anchor.
     starts: [Option<usize>; 3],
 }
 
@@ -798,68 +798,98 @@ type SupportParameters = [Option<[f64; 2]>; 2];
 struct BallFit {
     /// Distance of the point from the section's contact or from its ball.
     miss: f64,
-    start: usize,
     section: RollingBallSection,
     parameters: SupportParameters,
 }
 
 impl RollingBall<'_, '_, '_> {
     /// The section whose plane holds `point`, or holds it through the contact
-    /// on the support `anchor`. Until one pair of support sides fits a point
-    /// clearly best, each solve tries every pair and takes the section that
-    /// passes nearest `point`. Balls on both sides of a support touch at its
-    /// contact, so a point there does not settle the side.
+    /// on the support `anchor`. The pair of support sides that last fitted a
+    /// point clearly best is tried first. Where it does not fit `point`, the
+    /// solve tries every pair and takes the section that passes nearest `point`,
+    /// and keeps the last pair where no other pair is clearly nearer. Balls on
+    /// both sides of a support touch at its contact, so a point there does not
+    /// settle the side.
     fn section_near(
         &mut self,
         point: Point3,
         anchor: Option<usize>,
     ) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
         let mode = anchor.unwrap_or(2);
-        if let Some(start) = self.starts[mode] {
-            return self.section_from(start, point, anchor);
+        let margin = BALL_SIDE_MARGIN * self.radius;
+        let entry = self.parameters();
+        let mut fits: [Option<BallFit>; BALL_STARTS] = [const { None }; BALL_STARTS];
+        let hint = self.starts[mode];
+        if let Some(start) = hint {
+            let fit = self.fit_from(start, point, anchor)?;
+            if let Some(fit) = fit {
+                if fit.miss <= margin {
+                    return Ok(Some(fit.section));
+                }
+                fits[start] = Some(fit);
+            }
         }
         for support in &mut self.supports {
             support.nappe = support.nappe.or_else(|| support.nappe_at(point));
         }
-        let entry = self.parameters();
         let mut runner_up = f64::INFINITY;
-        let mut best: Option<BallFit> = None;
-        for start in 0..BALL_STARTS {
-            self.set_parameters(entry);
-            let section = match self.section_from(start, point, anchor) {
-                Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => None,
-                section => section?,
-            };
-            let Some(section) = section else {
-                continue;
-            };
-            let miss = match anchor {
-                Some(side) => difference(section.contacts[side], point).norm(),
-                None => (difference(point, section.center).norm() - self.radius).abs(),
-            };
-            if best.as_ref().is_some_and(|best| miss >= best.miss) {
-                runner_up = runner_up.min(miss);
-                continue;
+        let mut best: Option<(usize, f64)> = None;
+        for (start, fit) in fits.iter_mut().enumerate() {
+            if hint != Some(start) {
+                self.set_parameters(entry);
+                *fit = self.fit_from(start, point, anchor)?;
             }
-            if let Some(previous) = best.replace(BallFit {
-                miss,
-                start,
-                section,
-                parameters: self.parameters(),
-            }) {
-                runner_up = previous.miss;
+            let Some(miss) = fit.as_ref().map(|fit| fit.miss) else {
+                continue;
+            };
+            match best {
+                Some((_, nearest)) if miss >= nearest => runner_up = runner_up.min(miss),
+                previous => {
+                    runner_up = previous.map_or(f64::INFINITY, |(_, nearest)| nearest);
+                    best = Some((start, miss));
+                }
             }
         }
-        let Some(best) = best else {
+        let Some((nearest, miss)) = best else {
             self.set_parameters(entry);
             return Ok(None);
         };
-        self.set_parameters(best.parameters);
-        let margin = BALL_SIDE_MARGIN * self.radius;
-        if best.miss <= margin && runner_up - best.miss > margin {
-            self.starts[mode] = Some(best.start);
+        if miss <= margin && runner_up.is_finite() && runner_up - miss > margin {
+            self.starts[mode] = Some(nearest);
         }
-        Ok(Some(best.section))
+        let kept = self.starts[mode]
+            .filter(|start| {
+                fits[*start]
+                    .as_ref()
+                    .is_some_and(|fit| fit.miss <= miss + margin)
+            })
+            .unwrap_or(nearest);
+        Ok(fits[kept].take().map(|fit| {
+            self.set_parameters(fit.parameters);
+            fit.section
+        }))
+    }
+
+    /// The section solved from `start`, or `None` where that pair of support
+    /// sides has none.
+    fn fit_from(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<BallFit>, EvaluationFailure<Point3>> {
+        let section = match self.section_from(start, point, anchor) {
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => None,
+            section => section?,
+        };
+        Ok(section.map(|section| BallFit {
+            miss: match anchor {
+                Some(side) => difference(section.contacts[side], point).norm(),
+                None => (difference(point, section.center).norm() - self.radius).abs(),
+            },
+            section,
+            parameters: self.parameters(),
+        }))
     }
 
     fn parameters(&self) -> SupportParameters {

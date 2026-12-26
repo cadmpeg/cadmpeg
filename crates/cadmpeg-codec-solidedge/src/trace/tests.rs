@@ -773,6 +773,44 @@ fn stored_point_off_a_blend_stays_and_widens_the_departure() {
     ctx.finish_session().expect("session");
 }
 
+/// The first stored point lies nearer to the ball on the other side of the wall
+/// than to the ball of the blend. The later points lie on the blend.
+#[test]
+fn a_first_point_beyond_the_wall_does_not_move_the_chart_to_the_other_side() {
+    let arena = DecodeArena::new();
+    let ctx = context(&arena);
+    let mut ir = CadIr::empty();
+    let blend = corner_blend(&mut ir, 1.0);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let cap = push_solved(
+        &mut ir,
+        4,
+        upright_plane(Point3::new(0.0, 0.0, 0.0), Vector3::new(half, -half, 0.0)),
+    );
+    let on_blend = |x: f64| {
+        let arm = BALL_RADIUS_MM - x;
+        let height = BALL_RADIUS_MM - (BALL_RADIUS_MM.powi(2) - arm.powi(2)).sqrt();
+        Point3::new(x, x, height)
+    };
+    let first = Point3::new(-0.004, -0.004, 4.8);
+    let stored = vec![first, on_blend(0.05), on_blend(0.2)];
+    let chart = stored_chart(stored.clone(), BLEND_FIT_MM);
+    for pair in [[blend.clone(), cap.clone()], [cap, blend]] {
+        let traced = refine_in(&ctx, &ir, &pair, &chart, None).expect("refined");
+        let points = points_of(&traced);
+        assert!(stored.iter().all(|point| points.contains(point)));
+        assert!(points.len() > stored.len());
+        for point in points.iter().filter(|point| **point != first) {
+            let arm = (point.x - BALL_RADIUS_MM).hypot(point.z - BALL_RADIUS_MM);
+            assert!((arm - BALL_RADIUS_MM).abs() < EPS_ON_SURFACE_MM);
+            assert!((point.y - point.x).abs() < EPS_ON_SURFACE_MM);
+        }
+        // Each chord departs by at most the target or by the miss of its end.
+        assert!(traced.departure <= first.distance(on_blend(0.004)) + SWEPT_TARGET_MM);
+    }
+    ctx.finish_session().expect("session");
+}
+
 #[test]
 fn blend_that_the_other_support_does_not_meet_keeps_the_chart() {
     let arena = DecodeArena::new();
