@@ -11,6 +11,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     ContainerClusterTableAssumed,
+    ContainerStreamsUndecoded,
     DrawingSheetFramingAssumed,
     DrawingSheetReferenceUnresolved,
     DrawingSheetPrefixUnread,
@@ -245,6 +246,7 @@ pub(crate) enum SolidEdgeLossCode {
     DisplayMeshVertexColorUnread,
     DisplayMeshFaceUnbound,
     DisplayMeshSizeOverstated,
+    FeatureNotAppliedAssumed,
 }
 }
 
@@ -382,6 +384,10 @@ impl SolidEdgeLossCode {
             Self::ContainerClusterTableAssumed => (
                 "container.cluster-table-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::ContainerStreamsUndecoded => (
+                "container.streams-undecoded",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FamilyReplacementAssumed => {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
@@ -1031,6 +1037,10 @@ impl SolidEdgeLossCode {
             ),
             Self::DisplayMeshSizeOverstated => (
                 "display.mesh-size-overstated",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureNotAppliedAssumed => (
+                "feature.not-applied-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
         };

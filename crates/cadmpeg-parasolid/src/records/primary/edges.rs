@@ -2,7 +2,6 @@
 
 use super::PrimaryRecords;
 use crate::xmt::NonNullXmt;
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// The frame of one type-16 EDGE node.
@@ -15,23 +14,16 @@ pub struct EdgeFrame {
 impl PrimaryRecords<'_> {
     /// Frames of the type-16 EDGE nodes in stream order.
     pub(crate) fn edge_frames(&self) -> Vec<EdgeFrame> {
-        let mut seen = BTreeSet::new();
-        let mut duplicates = BTreeSet::new();
-        for record in self.records.iter().filter(|r| r.definition.kind == 16) {
-            let xmt = u32::from(record.xmt);
-            if !seen.insert(xmt) {
-                duplicates.insert(xmt);
-            }
-        }
-        self.records
+        let edges = self
+            .records
             .iter()
-            .filter(|record| record.definition.kind == 16)
+            .filter(|record| record.definition.kind == 16);
+        let unique = cadmpeg_core::decode::unique_keys(edges.clone().map(|record| record.xmt));
+        edges
             .map(|record| EdgeFrame {
                 xmt: record.xmt,
                 range: record.range.clone(),
-                fixed_fields_at: if self.matches_base(record)
-                    && !duplicates.contains(&u32::from(record.xmt))
-                {
+                fixed_fields_at: if self.matches_base(record) && unique.contains(&record.xmt) {
                     record.fields.first().map(|field| field.start)
                 } else {
                     None
