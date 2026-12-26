@@ -5008,20 +5008,15 @@ fn decode_pcurves(
                         )?;
                         crate::curves::exact_nurbs(curve, trim.source_range.start)
                     })();
-                match decoded {
-                    Ok(joined) => {
-                        warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                        slot.insert(Some(joined.curve))
-                    }
-                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
-                    Err(error) => {
-                        warnings.push_coded(
-                            crate::loss::RhinoLossCode::TrimPcurveDropped,
-                            format_args!("trim {index} C2 omitted: {error}"),
-                        );
-                        slot.insert(None)
-                    }
-                }
+                let joined = warnings.optional(
+                    decoded,
+                    crate::loss::RhinoLossCode::TrimPcurveDropped,
+                    format_args!("trim {index} C2 omitted"),
+                )?;
+                slot.insert(joined.map(|joined| {
+                    warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
+                    joined.curve
+                }))
             }
         };
         let Some(nurbs) = nurbs else {
