@@ -692,17 +692,10 @@ fn widen_to_edge_ends(
     Ok(())
 }
 
-fn brep_pieces(
-    ctx: &DecodeContext<'_>,
-    compounds: &convert::CompoundIndex<'_>,
-    scope: &BrepScope,
-    ranged: &CadIr,
-    refused: &BTreeMap<String, String>,
-) -> Result<(Vec<BrepScope>, convert::ScopeFindings), CodecError> {
+fn brep_pieces(scope: &BrepScope, converted: &mut convert::ConvertedScope) -> Vec<BrepScope> {
     use cadmpeg_ir::topology::BodyKind;
 
-    let convert::ConvertedScope { mut ir, findings } =
-        convert::convert_scope(ctx, compounds, ranged, refused)?;
+    let convert::ConvertedScope { ir, findings } = converted;
     if !findings.dropped.is_empty() || !findings.unjoined.is_empty() {
         for body in &mut ir.geometry.bodies {
             if body.kind == BodyKind::Solid {
@@ -710,6 +703,7 @@ fn brep_pieces(
             }
         }
     }
+    let ir = &*ir;
     let geometry = &ir.geometry;
     let (Some(body), Some(region), Some(shell)) = (
         geometry.bodies.first(),
@@ -725,9 +719,9 @@ fn brep_pieces(
             curves: BTreeSet::new(),
             pcurves: BTreeSet::new(),
         };
-        return Ok((vec![piece], findings));
+        return vec![piece];
     };
-    let index = TopologyIndex::new(&ir);
+    let index = TopologyIndex::new(ir);
     let components = disjoint_set::groups(&connected_faces(
         &geometry.faces,
         &geometry.loops,
@@ -736,7 +730,7 @@ fn brep_pieces(
         Join::Edge,
     ));
     let single = components.len() == 1;
-    let pieces = components
+    components
         .into_iter()
         .map(|component| {
             let faces: Vec<_> = component
@@ -748,10 +742,9 @@ fn brep_pieces(
             } else {
                 faces[0].id.as_str().to_owned()
             };
-            brep_scope(&ir, &index, identity, body, region, &shell.id, &faces)
+            brep_scope(ir, &index, identity, body, region, &shell.id, &faces)
         })
-        .collect();
-    Ok((pieces, findings))
+        .collect()
 }
 
 fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
@@ -872,56 +865,74 @@ fn scope_write(
     face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<ScopeWrite, CodecError> {
     let (first, first_ranges) = range_edges(ctx, model, &scope.ir, &BTreeSet::new())?;
-    let ranging = faces_on_ranged_edges(&scope.ir, &first);
+    let mut trims = model::TrimChecks::new(faces_on_ranged_edges(&scope.ir, &first));
     let first_ranged = ranged_edges(&first);
     let mut refused = BTreeMap::<String, String>::new();
+    let mut converted = convert::convert_scope(ctx, compounds, &first, &refused)?;
+    let mut source: Cow<'_, CadIr> = Cow::Borrowed(&*first);
+    let mut ranges = first_ranges.clone();
     loop {
-        let replanned;
-        let (ranged, ranges) = if refused.is_empty() {
-            (&*first, first_ranges.clone())
-        } else {
-            let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
-            let (ranged, ranges) = range_edges(ctx, model, &scope.ir, &held)?;
-            let kept = ranged_edges(&ranged);
-            if first_ranged
-                .iter()
-                .all(|edge| held.contains(edge) || kept.contains(edge))
-            {
-                replanned = ranged;
-                (&*replanned, ranges)
-            } else {
-                (&*first, first_ranges.clone())
-            }
-        };
-        let (pieces, findings) = brep_pieces(ctx, compounds, scope, ranged, &refused)?;
-        let pieces = pieces
+        let pieces = brep_pieces(scope, &mut converted)
             .into_iter()
             .map(|piece| {
-                match brep_record(ctx, &piece, archive_version, &ranging, style, face_styles) {
+                match brep_record(ctx, &piece, archive_version, &trims, style, face_styles) {
                     Err(error @ CodecError::ResourceLimit(_)) => Err(error),
                     record => Ok((piece, record)),
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let before = refused.len();
+        let mut missed = BTreeMap::<String, String>::new();
         for (_, record) in &pieces {
             let Ok((_, _, misses, _)) = record else {
                 continue;
             };
             for miss in misses {
-                refused
-                    .entry(miss.face.clone())
-                    .or_insert_with(|| miss.reason.clone());
+                if !refused.contains_key(&miss.face) {
+                    missed
+                        .entry(miss.face.clone())
+                        .or_insert_with(|| miss.reason.clone());
+                }
             }
         }
-        if refused.len() == before {
+        if missed.is_empty() {
             return Ok(ScopeWrite {
                 pieces,
-                findings,
+                findings: converted.findings,
                 ranges,
             });
         }
+        refused.extend(missed.clone());
+        let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
+        let (replanned, plan) = range_edges(ctx, model, &scope.ir, &held)?;
+        let kept = ranged_edges(&replanned);
+        let (next, plan) = if first_ranged
+            .iter()
+            .all(|edge| held.contains(edge) || kept.contains(edge))
+        {
+            (replanned, plan)
+        } else {
+            (Cow::Borrowed(&*first), first_ranges.clone())
+        };
+        ranges = plan;
+        if same_but_edges(&source, &next, &held) {
+            converted.refuse(&missed);
+        } else {
+            converted = convert::convert_scope(ctx, compounds, &next, &refused)?;
+            trims.forget();
+            source = next;
+        }
     }
+}
+
+/// Whether two rangings of one scope differ at most in the edges `held`.
+fn same_but_edges(left: &CadIr, right: &CadIr, held: &BTreeSet<String>) -> bool {
+    let (left, right) = (&left.geometry, &right.geometry);
+    left.vertices == right.vertices
+        && left
+            .edges
+            .iter()
+            .zip(&right.edges)
+            .all(|(left, right)| left == right || held.contains(left.id.as_str()))
 }
 
 fn ranged_edges(ir: &CadIr) -> BTreeSet<String> {
@@ -960,7 +971,7 @@ fn brep_record(
     ctx: &DecodeContext<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
-    measured: &BTreeSet<String>,
+    trims: &model::TrimChecks,
     style: materials::ObjectStyle,
     face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<BrepRecord, CodecError> {
@@ -975,8 +986,7 @@ fn brep_record(
         }
         None => &scope.ir,
     };
-    let mut model =
-        WritableModel::try_new(ctx, ir, measured, archive_version.uses_face_array_v2())?;
+    let mut model = WritableModel::try_new(ctx, ir, trims, archive_version.uses_face_array_v2())?;
     model.losses.extend(dropped_tolerances);
     let bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
     let payload = brep_payload(ctx, &model, archive_version, face_styles)?;
@@ -2534,7 +2544,17 @@ fn planar_solid_orientation(model: &WritableModel<'_>) -> i32 {
         let rings = face
             .loops
             .iter()
-            .map(|coedge| model.vertices[model.endpoints(*coedge).0].point)
+            .map(|loop_| {
+                let mut ring = model.loops[*loop_]
+                    .coedges
+                    .iter()
+                    .map(|coedge| local(model.vertices[model.endpoints(*coedge).0].point))
+                    .collect::<Vec<_>>();
+                if face.source.sense == cadmpeg_ir::topology::Sense::Reversed {
+                    ring.reverse();
+                }
+                ring
+            })
             .collect::<Vec<_>>();
         if volume.add_face(&rings, None).is_none() {
             return 0;
