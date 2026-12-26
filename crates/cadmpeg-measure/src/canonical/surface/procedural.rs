@@ -19,7 +19,6 @@ use crate::reason::UnavailableReason;
 // resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
 const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
 
-// resource-cap: PROCEDURAL_INVERSION_TRIALS = 4
 const PROCEDURAL_INVERSION_TRIALS: usize = 8;
 
 // resource-cap: MAX_PROCEDURAL_INVERSION_STARTS = 4

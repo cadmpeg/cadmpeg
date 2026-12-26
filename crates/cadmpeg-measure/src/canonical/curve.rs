@@ -26,7 +26,6 @@ use crate::report::CurveKind;
 // resource-cap: MAX_FOOT_POINT_STEPS = 4
 const MAX_FOOT_POINT_STEPS: usize = 16;
 
-// resource-cap: FOOT_POINT_TRIALS = 4
 const FOOT_POINT_TRIALS: usize = 8;
 
 #[derive(Debug, Clone)]

@@ -31,7 +31,6 @@ const PROCEDURAL_FOOT_STEPS: usize = 24;
 
 const PROCEDURAL_FOOT_TRIALS: usize = 8;
 
-// resource-cap: PROCEDURAL_FOOT_STARTS = 4
 const PROCEDURAL_FOOT_STARTS: usize = 4;
 
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;

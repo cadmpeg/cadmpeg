@@ -40,7 +40,6 @@ const MAX_CANAL_CENTRE_STEPS: usize = 32;
 // resource-cap: MAX_CANAL_FOOT_STEPS = 4
 const MAX_CANAL_FOOT_STEPS: usize = 32;
 
-// resource-cap: CANAL_FOOT_TRIALS = 4
 const CANAL_FOOT_TRIALS: usize = 8;
 
 const CANAL_INVERSION_SPINE_GRID: u32 = 16;

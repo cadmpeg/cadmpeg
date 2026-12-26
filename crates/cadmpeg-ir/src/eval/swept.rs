@@ -21,8 +21,8 @@ use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 use std::convert::Infallible;
 
-// resource-cap: MAX_OFFSET_DEPTH = 2
 /// Most offsets between an offset surface and its base.
+// resource-cap: MAX_OFFSET_DEPTH = 2
 pub const MAX_OFFSET_DEPTH: usize = 64;
 
 const SEED_INTERVALS: usize = 16;

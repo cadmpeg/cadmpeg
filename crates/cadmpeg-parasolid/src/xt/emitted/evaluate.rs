@@ -289,7 +289,6 @@ fn nurbs_surface_normal(
 
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
-// resource-cap: LOCAL_FOOT_TRIALS = 4
 const LOCAL_FOOT_TRIALS: usize = 8;
 /// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
 /// foot projection switches to Hessian steps.
