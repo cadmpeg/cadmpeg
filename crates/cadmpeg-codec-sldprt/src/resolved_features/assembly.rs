@@ -146,6 +146,7 @@ pub(crate) fn lanes(
     let mut walked_patterns = WalkedPatterns::new();
     let mut base_bodies = Vec::new();
     let mut sheet_allowances = Vec::new();
+    let mut scales_by_lane = Vec::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -215,7 +216,7 @@ pub(crate) fn lanes(
                 }
             }
             exact.measured_lengths.insert(lane.id.clone(), lengths);
-            super::scale_tail::store_scales(scales, histories, losses);
+            scales_by_lane.push(scales);
             for cabinet in tails.cabinets {
                 let mut features = histories
                     .iter_mut()
@@ -275,12 +276,17 @@ pub(crate) fn lanes(
             }
         }
         if !has_explicit_lanes {
-            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
-            super::scale_tail::store_scales(scales, histories, losses);
+            scales_by_lane.push(super::scale_tail::lane_scales(Vec::new(), &lane, losses));
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
     }
+    super::scale_tail::store_scales(
+        result.iter().zip(scales_by_lane),
+        crate::decode::active_slot(scan, histories),
+        histories,
+        losses,
+    );
     Ok((
         result,
         exact,

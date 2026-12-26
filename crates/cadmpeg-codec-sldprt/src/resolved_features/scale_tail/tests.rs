@@ -1,4 +1,4 @@
-use super::{final_scale, lane_scales};
+use super::{final_scale, lane_scales, parse_tail};
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputClass, FeatureInputName};
@@ -93,13 +93,18 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
 fn scale_factors_require_one_history_feature_of_the_name() {
     use crate::test_support::datums::plane_record;
     use crate::test_support::history::history;
-    for duplicate in [false, true] {
-        let mut scale = plane_record("Scale1", 1, 0, None);
-        scale.input_class = Some("moScale_c".into());
-        let mut features = vec![scale];
-        if duplicate {
-            features.push(plane_record("Scale1", 2, 1, None));
-        }
+    let record = |source: u32, class: Option<&str>| {
+        let mut record = plane_record("Scale1", source, source, None);
+        record.input_class = class.map(str::to_owned);
+        record
+    };
+    for (second, stated) in [
+        (None, [true, false]),
+        (Some(None), [true, false]),
+        (Some(Some("moScale_c")), [false, false]),
+    ] {
+        let mut features = vec![record(1, Some("moScale_c"))];
+        features.extend(second.map(|class| record(2, class)));
         let mut histories = vec![history(features)];
         let lane = lane(Vec::new());
         let walked = vec![ScaleTail {
@@ -108,17 +113,73 @@ fn scale_factors_require_one_history_feature_of_the_name() {
         }];
         let mut losses = Vec::new();
         let scales = lane_scales(walked, &lane, &mut losses);
-        super::store_scales(scales, &mut histories, &mut losses);
-        assert!(losses.is_empty());
-        for feature in &histories[0].features {
+        super::store_scales(
+            [(&lane, scales)].into_iter(),
+            None,
+            &mut histories,
+            &mut losses,
+        );
+        let refused = !stated.contains(&true);
+        let duplicate = SldprtLossCode::FeatureScaleNameDuplicate.kind();
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        assert_eq!(codes, vec![&duplicate; usize::from(refused)]);
+        for (feature, stated) in histories[0].features.iter().zip(stated) {
             assert_eq!(
                 feature.properties.get("ScaleFactors").map(String::as_str),
-                if duplicate { None } else { Some("3,3,3") }
+                stated.then_some("3,3,3")
             );
             assert_eq!(
                 feature.properties.get("ScaleCenter").map(String::as_str),
-                if duplicate { None } else { Some("Origin") }
+                stated.then_some("Origin")
             );
         }
     }
+}
+
+#[test]
+fn the_stream_of_the_active_configuration_states_the_scale() {
+    use crate::test_support::datums::plane_record;
+    use crate::test_support::history::history;
+    let stream = |slot: &str| crate::records::FeatureInputLane {
+        id: format!("lane-{slot}"),
+        configuration: Some(slot.into()),
+        ..lane(Vec::new())
+    };
+    let lanes = ["0", "1"].map(stream);
+    for (active, stated, assumed) in [
+        (Some(0), "2,2,2", false),
+        (Some(1), "3,3,3", false),
+        (None, "2,2,2", true),
+    ] {
+        let mut histories = vec![history(vec![plane_record("Scale1", 1, 0, None)])];
+        let mut losses = Vec::new();
+        let scales = [2.0, 3.0].map(|factor| {
+            vec![(
+                "Scale1".to_owned(),
+                scaled([factor; 3], ScaleCenter::Origin),
+            )]
+        });
+        super::store_scales(
+            lanes.iter().zip(scales),
+            active,
+            &mut histories,
+            &mut losses,
+        );
+        let properties = &histories[0].features[0].properties;
+        assert_eq!(
+            properties.get("ScaleFactors").map(String::as_str),
+            Some(stated)
+        );
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        let assumption = SldprtLossCode::FeatureStreamReadingAssumed.kind();
+        assert_eq!(codes, vec![&assumption; usize::from(assumed)]);
+    }
+}
+
+#[test]
+fn both_readers_of_a_tail_take_a_negative_factor() {
+    let bytes = stream([-0.5; 3], &[]);
+    assert_eq!(read(&bytes), Some(scaled([-0.5; 3], ScaleCenter::Centroid)));
+    let tail = parse_tail(&bytes, 36).expect("the same tail inside a stream");
+    assert_eq!(tail.factors, [-0.5; 3]);
 }

@@ -139,6 +139,14 @@ pub(crate) struct Scale {
     pub(crate) bodies: Option<Vec<u32>>,
 }
 
+impl Scale {
+    /// Whether three numbers state scale factors. A negative factor reflects;
+    /// zero, a subnormal number and a number that is not finite are no factor.
+    pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
+        factors.into_iter().all(f64::is_normal)
+    }
+}
+
 /// The point a `moScale_c` object scales about, by its center word
 /// (sldprt.md §2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

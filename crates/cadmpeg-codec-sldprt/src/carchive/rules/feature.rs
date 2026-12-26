@@ -3472,26 +3472,23 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
     r.u32()?;
-    let mut k = Vec::new();
-    for _ in 0..3 {
-        k.push(V::from(r.f64()?));
-    }
+    let factors = [r.f64()?, r.f64()?, r.f64()?];
     let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
         return Err(bad("scale center word"));
     };
     r.expect_zeros(2, "scale u16 0")?;
-    if let [Some(x), Some(y), Some(z)] = [k[0].as_f64(), k[1].as_f64(), k[2].as_f64()] {
+    if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
             name: name.map(str::to_owned),
             scale: crate::carchive::reader::Scale {
-                factors: [x, y, z],
+                factors,
                 center,
                 bodies: None,
             },
         });
     }
     scaled_bodies(r)?;
-    Ok(k)
+    Ok(factors.map(V::from).to_vec())
 }
 
 /// The bytes of a `moScale_c` after its flag word and u16 `0`: a u16 body

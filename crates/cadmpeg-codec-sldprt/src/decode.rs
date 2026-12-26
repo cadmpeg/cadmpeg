@@ -3023,12 +3023,13 @@ fn build_ir(
             crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
     }
     if modeling || ctx.wants_native("sldprt") {
+        let active = active_slot(scan, &histories);
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
             &design_classes.scene,
             &mut pmi_losses,
-            active_slot(scan, &histories),
+            active,
             |lane| {
                 let mut configs = supplemental_config_lanes.iter();
                 let config = configs.find(|config| config.configuration == lane.configuration);
@@ -4958,7 +4959,7 @@ fn mark_active_configuration(
 
 /// The slot of the active configuration. A part without a manifest whose
 /// history holds one configuration has that one active.
-fn active_slot(
+pub(crate) fn active_slot(
     scan: &ContainerScan<'_>,
     histories: &[crate::records::FeatureHistory],
 ) -> Option<usize> {

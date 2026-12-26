@@ -14,6 +14,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::stream_votes::StreamVotes;
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
 use crate::classification::{classify, FeatureClass};
 use crate::layout::scale_body_reference as body_ref;
@@ -113,14 +114,13 @@ pub(crate) fn final_scale(
     sole(fits)
 }
 
-/// The three factors at `at`. A negative factor reflects; zero, a subnormal
-/// number and a number that is not finite are no factor.
+/// The three factors at `at`.
 fn stored_factors(payload: &[u8], at: usize) -> Option<[f64; 3]> {
     let mut factors = [0.0; 3];
     for (index, factor) in factors.iter_mut().enumerate() {
-        *factor = View::f64_le_at(payload, at + index * 8).filter(|factor| factor.is_normal())?;
+        *factor = View::f64_le_at(payload, at + index * 8)?;
     }
-    Some(factors)
+    Scale::is_stated(factors).then_some(factors)
 }
 
 pub(crate) fn lane_scales(
@@ -647,12 +647,24 @@ fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
-pub(crate) fn store_scales(
-    scales: Vec<(String, Scale)>,
+/// Stores each scale that the feature-input streams name on its history feature.
+pub(crate) fn store_scales<'a>(
+    streams: impl Iterator<Item = (&'a FeatureInputLane, Vec<(String, Scale)>)>,
+    active: Option<usize>,
     histories: &mut [crate::records::FeatureHistory],
     losses: &mut Vec<LossNote>,
 ) {
-    for (name, scale) in scales {
+    let mut readings = BTreeMap::<_, Vec<_>>::new();
+    for (lane, scales) in streams {
+        for (name, scale) in scales {
+            readings.entry(name).or_default().push((lane, Some(scale)));
+        }
+    }
+    let mut votes = StreamVotes::new(active);
+    for (name, readings) in readings {
+        let Some(scale) = votes.settle(name.as_str(), &readings) else {
+            continue;
+        };
         let mut features = histories
             .iter_mut()
             .flat_map(|history| &mut history.features)
@@ -688,6 +700,7 @@ pub(crate) fn store_scales(
             }
         }
     }
+    losses.extend(votes.loss());
 }
 
 #[cfg(test)]
