@@ -23,6 +23,16 @@ fn placed_on(
     (offset, angle): ([f64; 3], f64),
     lanes: DesignJointLimitLanes,
 ) -> (JointOffset, AxisLimits, Vec<LossNote>) {
+    placed_within(second, code, sense, (offset, angle, None), lanes)
+}
+
+fn placed_within(
+    second: Operand,
+    code: u32,
+    sense: Option<DesignJointFrameSense>,
+    (offset, angle, limits): ([f64; 3], f64, Option<ScopeLimits>),
+    lanes: DesignJointLimitLanes,
+) -> (JointOffset, AxisLimits, Vec<LossNote>) {
     let motion = motion(70, &[code], Some(lanes));
     let mut joint = joint(
         "placed",
@@ -31,7 +41,7 @@ fn placed_on(
             kind: motion.kind(),
             angle: finite(angle),
             offset: offset.map(finite),
-            limits: None,
+            limits,
         }),
         [connector(on("a"), STORED), connector(second, STORED)],
     );
@@ -138,6 +148,45 @@ fn a_range_and_a_rest_count_from_the_offset_position() {
                 crate::test_support::loss_codes(&losses),
                 charge.into_iter().collect::<Vec<_>>(),
                 "code {code} {sense:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_scope_range_equal_to_the_stated_range_is_no_second_range() {
+    for (sense, stated) in [(ALIGNED, [-2.25, -0.25]), (OPPOSED, [0.25, 2.25])] {
+        for (maximum, assumed) in [(1.5, false), (1.25, true)] {
+            let scope = ScopeLimits {
+                kind: DesignAssemblyLimitKind::Angular,
+                minimum: finite(-0.5),
+                maximum: finite(maximum),
+            };
+            let (_, limits, losses) = placed_within(
+                on("b"),
+                2,
+                sense,
+                ([4.0, 6.0, 8.0], 0.75, Some(scope)),
+                lanes((1, 1), -0.5, 1.5, None),
+            );
+            assert_eq!(
+                limits,
+                AxisLimits::Rotation {
+                    axis: FrameAxis::Z,
+                    limits: Some(Bounds {
+                        min: Some(angle(stated[0])),
+                        max: Some(angle(stated[1])),
+                    }),
+                    rest: None,
+                }
+            );
+            assert_eq!(
+                crate::test_support::loss_codes(&losses),
+                assumed
+                    .then(|| F3dLossCode::AssemblyJointLimitsAssumed.kind())
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                "{sense:?} {maximum}"
             );
         }
     }

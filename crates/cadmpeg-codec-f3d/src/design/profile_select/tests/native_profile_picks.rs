@@ -352,23 +352,18 @@ fn each_loft_section_that_meets_the_arrangement_cap_is_counted() {
     let work = super::super::ProfileGeometryWork::with_arrangement_work(0);
     let (bound, _, _) = bind_loft_with(&work, 2, ANNULUS, ONCE);
     assert!(bound.profiles.is_empty());
-    let capped = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+    assert_eq!(work.counts()[1], 2);
+    let losses = work.losses();
+    assert_eq!(
         losses
             .iter()
             .filter(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind())
-            .map(|loss| loss.message.clone())
-            .collect::<Vec<_>>()
-    };
-    let messages = capped(&work.losses());
-    let [message] = messages.as_slice() else {
-        panic!("one capped loss: {messages:?}");
-    };
-    assert!(
-        message.starts_with("2 extrude profile selection(s)"),
-        "{message}"
+            .count(),
+        1
     );
     work.finish_selection();
-    assert_eq!(capped(&work.losses()), messages);
+    assert_eq!(work.counts()[1], 2);
+    assert_eq!(work.losses(), losses);
 }
 
 #[test]

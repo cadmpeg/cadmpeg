@@ -40,7 +40,7 @@ pub(super) fn validate_edge_operands<'a>(
                     operands,
                     &native.design_parameter_scopes,
                     &native.construction_recipes,
-                    history::binding_histories::BindingHistories::Shared(histories),
+                    histories,
                     scope_histories,
                 )?,
             );
@@ -114,7 +114,9 @@ pub(super) fn validate_edge_operands<'a>(
                     == Some(&operand.record_index())
         }) && header.is_some_and(|header| {
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
-        }) && (operand
+        }) && (design::decode::operands::recipe_operands::prefix_lies_in_one_record(
+            &operand.recipe_prefix_bytes,
+        ) || operand
             .next_record_index
             .checked_sub(operand.recipe_record_index())
             .and_then(|delta| delta.checked_add(3))

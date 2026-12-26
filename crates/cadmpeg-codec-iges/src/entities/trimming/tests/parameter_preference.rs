@@ -164,9 +164,14 @@ fn a_pcurve_past_a_support_bound_by_less_than_the_resolution_is_kept() {
 
 #[test]
 fn a_pcurve_past_a_support_bound_by_the_resolution_leaves_the_domain() {
-    for (preference, faces) in [(2, 1), (3, 0)] {
+    for preference in 0..=3 {
         let result = passing_the_lower_bound(preference, "0.1978");
-        assert_eq!(result.ir().geometry.faces.len(), faces);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        let coedge = crate::test_support::test_lookups::coedge_by_id(
+            result.ir(),
+            "iges:model:coedge#D9:0:0",
+        );
+        assert!(coedge.pcurves.is_empty());
         assert!(
             reported_count(
                 result.report(),

@@ -4,7 +4,6 @@
 
 use super::own_name::change_boundary;
 use super::prior_feature::{deletion_topologies, without_face};
-use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
@@ -12,10 +11,12 @@ use crate::test_support::history::{
     tetrahedron_topology, two_tetrahedra_topology,
 };
 use cadmpeg_f3d_native::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalTopology,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
@@ -31,6 +32,7 @@ fn bind_between(
         &[],
     )
 }
+
 pub(super) fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
@@ -51,6 +53,17 @@ pub(super) fn bind_member(
     scope: &DesignParameterScope,
     members: &[u32],
     operand: DesignFaceOperand,
+    states: (AsmHistoricalTopology, AsmHistoricalTopology),
+    updated: &[i64],
+) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    bind_recipe_member(scope, members, (operand, &[]), states, updated)
+}
+
+/// [`bind_member`] for an operand whose recipe is one of `recipes`.
+pub(super) fn bind_recipe_member(
+    scope: &DesignParameterScope,
+    members: &[u32],
+    (operand, recipes): (DesignFaceOperand, &[ConstructionRecipe]),
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     updated: &[i64],
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
@@ -93,8 +106,8 @@ pub(super) fn bind_member(
             &mut operands,
             std::slice::from_ref(scope),
             std::slice::from_ref(&group),
-            &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            recipes,
+            std::slice::from_ref(&history),
             &HashMap::from([(scope.id.clone(), history.id.clone())]),
         )
     })
@@ -104,6 +117,22 @@ pub(super) fn bind_member(
         operand.resolved_face_slots,
         losses.into_iter().map(|loss| loss.code).collect(),
     )
+}
+
+pub(super) fn named_in_part(
+    faces: &[i64],
+) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
+    let mut operand = face_operand_21(1, &[0, -1, 3]);
+    change_boundary(&mut operand, 103);
+    for reference in &mut operand.recipe_references {
+        reference.token = "gone".into();
+    }
+    operand.recipe_references[0].token = "own".into();
+    let tags = faces
+        .iter()
+        .map(|face| face_name_tag(*face, "own", &[0, 7]))
+        .collect();
+    (operand, tags)
 }
 pub(super) fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();

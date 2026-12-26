@@ -2470,7 +2470,7 @@ fn compact_component_reference_list_at(
     compact_component_reference_list(payload, marker, true)
 }
 
-fn compact_component_reference_list(
+pub(super) fn compact_component_reference_list(
     payload: &[u8],
     marker: usize,
     require_distinct_framing: bool,

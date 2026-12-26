@@ -45,10 +45,7 @@ pub(crate) fn type_counts<'a>(
 ) {
     let mut by_id = HashMap::new();
     for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|found| *found = None)
-            .or_insert(Some(scope));
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
     }
     for feature in features {
         let Some(Some(scope)) = feature
@@ -465,12 +462,7 @@ fn run(
         Quantity::LENGTH,
         stored.owner_record_indices[axis + 2],
     );
-    let count = source
-        .owner(stored.owner_record_indices[axis], &ValueKind::Integer)
-        .filter(|parameter| parameter.value == Some(ParameterValue::Integer(i64::from(count))))
-        .map_or(Dimension::Literal(count), |parameter| {
-            Dimension::Parameter(parameter.id.clone())
-        });
+    let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {
         Some(record) => {
             let mut pick = source

@@ -54,12 +54,14 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::Color;
 
 pub(crate) mod compact;
 pub(crate) mod rmfastload;
 use compact::{CompactIndexAtom, LocatedCompactIndex, NullableCompactIndex};
 pub(crate) mod color;
 use color::{ColorComponent, PaletteIndex, BACKGROUND_NAME, PALETTE_SIZE};
+use registry::registry_token_at;
 pub(crate) mod body_scalar_triple;
 pub(crate) mod branch_items;
 pub(crate) mod discriminators;
@@ -228,6 +230,17 @@ pub(crate) struct ColorTable<'a> {
     pub(crate) definitions: [ColorTableDefinition<'a>; PALETTE_SIZE],
 }
 
+impl ColorTable<'_> {
+    /// The opaque neutral color of one index.
+    pub(crate) fn color(&self, index: PaletteIndex) -> Option<Color> {
+        let definition = self.definitions.get(usize::from(index.value()) - 1)?;
+        let [red, green, blue] = definition
+            .components
+            .map(|(component, _)| f64::from(component.value()));
+        Color::new(red, green, blue, 1.0)
+    }
+}
+
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {
     (0..3)
         .map(|_| {
@@ -258,105 +271,105 @@ fn color_name_frame(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
     Some((std::str::from_utf8(text).ok()?, byte_len))
 }
 
-const COLOR_TABLE_NAME_HEADER: [u8; 4] = [0x02, 0x80, 0xd9, 0x01];
-const COLOR_TABLE_DEFINITION_PREAMBLE: [u8; 21] = [
-    0x02, 0x14, 0xff, 0x06, 0x00, 0xf0, 0x02, 0x80, 0x9d, 0x80, 0xc7, 0x00, 0xc0, 0x13, 0x0a, 0xc6,
-    0x01, 0x80, 0xd9, 0x80, 0xc8,
-];
+/// The start of the name roster: a counted list whose first entry is the
+/// background name.
+const COLOR_NAME_ROSTER: &[u8] = &[0x02, 0x80, 0xd9, 0x01];
+/// The fixed bytes of the palette record, through its entry count of 217.
+const COLOR_TABLE_ENTRIES: &[u8] = &[0x00, 0xc0, 0x13, 0x0a, 0xc6, 0x01, 0x80, 0xd9];
+const COLOR_TABLE_ENTRY_COUNT: usize = PALETTE_SIZE + 1;
 
-fn color_table_end(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start..start + COLOR_TABLE_NAME_HEADER.len()) != Some(&COLOR_TABLE_NAME_HEADER) {
-        return None;
+/// The name rosters of one section, in order. No name holds the first byte of
+/// a roster, so reading them all takes one pass.
+struct ColorNameRosters<'a>(Vec<(usize, Option<Vec<&'a str>>)>);
+
+impl<'a> ColorNameRosters<'a> {
+    fn read(bytes: &'a [u8]) -> Self {
+        Self(
+            memchr::memmem::find_iter(bytes, COLOR_NAME_ROSTER)
+                .map(|start| {
+                    let mut at = start + COLOR_NAME_ROSTER.len();
+                    let names = (0..COLOR_TABLE_ENTRY_COUNT)
+                        .map(|_| {
+                            let (name, width) = color_name_frame(bytes, at)?;
+                            at += width;
+                            Some(name)
+                        })
+                        .collect();
+                    (start, names)
+                })
+                .collect(),
+        )
     }
-    let mut at = start + COLOR_TABLE_NAME_HEADER.len();
-    for ordinal in 0..=216 {
-        let (name, width) = color_name_frame(bytes, at)?;
-        if ordinal == 0 && name != BACKGROUND_NAME {
+
+    /// The name of entry `ordinal` in the last roster before `offset`.
+    fn name(&self, offset: usize, ordinal: usize) -> Option<&'a str> {
+        let last = self
+            .0
+            .partition_point(|(start, _)| *start < offset)
+            .checked_sub(1)?;
+        self.0.get(last)?.1.as_ref()?.get(ordinal).copied()
+    }
+}
+
+/// The palette whose entries start at `first`.
+fn color_table_at<'a>(
+    bytes: &'a [u8],
+    rosters: &ColorNameRosters<'a>,
+    first: usize,
+) -> Option<ColorTable<'a>> {
+    let mut at = first;
+    let class = bytes.get(at..at + registry_token_at(bytes, at)?.width())?;
+    let mut entry = |ordinal: usize| {
+        let offset = at;
+        if !bytes.get(at..)?.starts_with(class) {
             return None;
         }
-        at += width;
-    }
-    if bytes.get(at..at + COLOR_TABLE_DEFINITION_PREAMBLE.len())
-        != Some(&COLOR_TABLE_DEFINITION_PREAMBLE)
-    {
-        return None;
-    }
-    at += COLOR_TABLE_DEFINITION_PREAMBLE.len();
-    for _ in 0..3 {
-        at += ColorComponent::read(bytes.get(at..)?)?.raw().len();
-    }
-    for color_index in PaletteIndex::all() {
-        if bytes.get(at) != Some(&0x05) {
+        at += class.len();
+        let components = color_components(bytes, &mut at)?;
+        let name = match bytes.get(at)? {
+            // The name is in the entry.
+            0x03 => {
+                let (name, width) = color_name_frame(bytes, at + 1)?;
+                at += 1 + width;
+                name
+            }
+            // The entry names its roster entry.
+            0x05 => {
+                let token = registry_token_at(bytes, at + 1)?;
+                if usize::try_from(token.value()).ok()?.checked_sub(1)? != ordinal {
+                    return None;
+                }
+                at += 1 + token.width();
+                rosters.name(first, ordinal)?
+            }
+            _ => return None,
+        };
+        if bytes.get(at) != Some(&0x01) {
             return None;
         }
         at += 1;
-        let (token, width) = color_index.definition_token();
-        if bytes.get(at..at + width) != Some(&token[..width]) {
-            return None;
-        }
-        at += width;
-        if bytes.get(at..at + 3) != Some(&[0x01, 0x80, 0xc8]) {
-            return None;
-        }
-        at += 3;
-        for _ in 0..3 {
-            at += ColorComponent::read(bytes.get(at..)?)?.raw().len();
-        }
-    }
-    Some(at)
-}
-
-fn color_table_at(bytes: &[u8], start: usize) -> Option<ColorTable<'_>> {
-    let mut at = start + COLOR_TABLE_NAME_HEADER.len();
-    let mut names = [""; 217];
-    for slot in &mut names {
-        let (name, width) = color_name_frame(bytes, at)?;
-        *slot = name;
-        at += width;
-    }
-    at += COLOR_TABLE_DEFINITION_PREAMBLE.len();
-    let background = color_components(bytes, &mut at)?;
-    let mut definitions = std::array::from_fn(|_| ColorTableDefinition {
-        name: "",
-        components: background,
-        offset: start,
-    });
-    for color_index in PaletteIndex::all() {
-        let offset = at;
-        at += 1 + color_index.definition_token().1 + 3;
-        let components = color_components(bytes, &mut at)?;
-        definitions[usize::from(color_index.value()) - 1] = ColorTableDefinition {
-            name: names[usize::from(color_index.value())],
+        Some(ColorTableDefinition {
+            name,
             components,
             offset,
-        };
-    }
+        })
+    };
+    let background = entry(0).filter(|entry| entry.name == BACKGROUND_NAME)?;
+    let definitions = (1..COLOR_TABLE_ENTRY_COUNT)
+        .map(entry)
+        .collect::<Option<Vec<_>>>()?;
     Some(ColorTable {
-        offset: start,
-        background,
-        definitions,
+        offset: background.offset,
+        background: background.components,
+        definitions: definitions.try_into().ok()?,
     })
 }
 
 pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
-    let mut tables = Vec::new();
-    let mut start = 0;
-    while start + COLOR_TABLE_NAME_HEADER.len() <= bytes.len() {
-        if bytes.get(start..start + COLOR_TABLE_NAME_HEADER.len()) != Some(&COLOR_TABLE_NAME_HEADER)
-        {
-            start += 1;
-            continue;
-        }
-        let Some(end) = color_table_end(bytes, start) else {
-            start += 1;
-            continue;
-        };
-        if let Some(table) = color_table_at(bytes, start) {
-            tables.push(table);
-        }
-        start = end;
-    }
-    tables
+    let rosters = ColorNameRosters::read(bytes);
+    memchr::memmem::find_iter(bytes, COLOR_TABLE_ENTRIES)
+        .filter_map(|start| color_table_at(bytes, &rosters, start + COLOR_TABLE_ENTRIES.len()))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

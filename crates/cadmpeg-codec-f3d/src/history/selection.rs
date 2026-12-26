@@ -601,13 +601,18 @@ impl HistoricalIdentityIndex {
         {
             return Self::default();
         }
-        let ambiguous_states = ambiguous_history_state_ids(histories);
+        let unique_states = cadmpeg_core::decode::unique_keys(
+            histories
+                .iter()
+                .flat_map(|history| history.states())
+                .map(|state| state.state_id),
+        );
         let mut identities = FastMap::<i64, HistoricalIdentityMembership>::default();
         let mut revisions = FastMap::<i64, HistoricalRevisionMembership>::default();
         for (history, query) in histories.iter().zip(memberships) {
             for (index, version) in &query.revisions {
                 let state = &history.states()[*index];
-                if ambiguous_states.contains(&state.state_id) {
+                if !unique_states.contains(&state.state_id) {
                     continue;
                 }
                 let membership = revisions.entry(version.record_ref).or_default();
@@ -657,8 +662,7 @@ impl HistoricalIdentityIndex {
         for (history, query) in histories.iter().zip(memberships) {
             for &(index, entity_ref, kind) in &query.entities {
                 let state = &history.states()[index];
-                if ambiguous_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref)
-                {
+                if !unique_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref) {
                     continue;
                 }
                 let membership = identities.entry(entity_ref).or_default();
@@ -684,7 +688,7 @@ impl HistoricalIdentityIndex {
         let mut state_positions = FastMap::default();
         if let [history] = histories {
             for (index, state) in history.states().iter().enumerate() {
-                if !ambiguous_states.contains(&state.state_id) {
+                if unique_states.contains(&state.state_id) {
                     state_positions.insert(state.state_id, index);
                 }
             }
@@ -750,17 +754,6 @@ pub(super) fn historical_selection_identity_kind(
     local_id: u64,
 ) -> Option<(AsmHistoricalEntityKind, i64, Vec<i64>)> {
     HistoricalIdentityIndex::build(histories, [local_id]).selection_identity_kind(local_id)
-}
-
-fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
-    let mut unique = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for state in histories.iter().flat_map(|history| history.states()) {
-        if !unique.insert(state.state_id) {
-            ambiguous.insert(state.state_id);
-        }
-    }
-    ambiguous
 }
 
 fn component_histories<'a>(
@@ -980,10 +973,11 @@ pub(crate) fn bind_selection_history(
     let mut states = FastMap::default();
     for (history_index, history) in histories.iter().enumerate() {
         for (state_index, state) in history.states().iter().enumerate() {
-            states
-                .entry(state.state_id)
-                .and_modify(|value| *value = None)
-                .or_insert(Some((history_index, state_index)));
+            cadmpeg_core::decode::insert_unique(
+                &mut states,
+                state.state_id,
+                (history_index, state_index),
+            );
         }
     }
     let operand_targets = operands
@@ -1044,7 +1038,7 @@ pub(crate) fn bind_selection_history(
         }
     }
     let edge_batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         edge_jobs,
         true,
         |histories,
@@ -1419,14 +1413,7 @@ pub(super) fn prepare_mirror_selection_planes(
         .enumerate()
         .map(|(idx, history)| (std::ptr::from_ref(history), idx))
         .collect();
-    let scopes_of_plane_entities = scopes
-        .iter()
-        .filter_map(|scope| {
-            let entity = scope.work_plane_frame()?.work_plane_entity?;
-            let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
-            Some(((stream.to_owned(), entity), scope.record_index))
-        })
-        .collect::<HashMap<_, _>>();
+    let entity_scopes = crate::design::datum::entity_scopes::EntityScopes::new(scopes);
 
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).map(str::to_owned);
@@ -1527,14 +1514,8 @@ pub(super) fn prepare_mirror_selection_planes(
                 crate::design::decode::meta::OriginClassification::NotOrigin
                     if construction_plane_identity =>
                 {
-                    let Some(scope_record_index) = u32::try_from(operand.primary_identity)
-                        .ok()
-                        .and_then(|identity| {
-                            scopes_of_plane_entities
-                                .get(&(stream.to_owned(), identity))
-                                .copied()
-                                .or_else(|| identity.checked_add(1))
-                        })
+                    let Some(scope_record_index) = entity_scopes
+                        .work_plane(stream, operand.primary_identity)
                         .filter(|record| {
                             construction
                                 .plane_scope_record_index
@@ -1730,7 +1711,7 @@ pub(crate) fn bind_mirror_selection_planes(
         design_types,
     );
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
@@ -2566,10 +2547,7 @@ pub(super) fn prepare_edge_identity_history<'a>(
     let multi_history = histories.len() > 1;
     let mut history_indices = FastMap::default();
     for (index, history) in histories.iter().enumerate() {
-        history_indices
-            .entry(history.id.as_str())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(index));
+        cadmpeg_core::decode::insert_unique(&mut history_indices, history.id.as_str(), index);
     }
     let mut pre_entries = Vec::with_capacity(operands.len());
     let mut distinct_histories = FastSet::default();
@@ -2908,17 +2886,13 @@ pub(crate) fn bind_edge_identity_history(
     operands: &mut [DesignEdgeIdentityOperand],
     _identities: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    histories: super::binding_histories::BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
     lineage_scopes: &HashSet<String>,
 ) {
-    let Some((plan, jobs)) = prepare_edge_identity_history(
-        operands,
-        scopes,
-        histories.get(),
-        scope_histories,
-        lineage_scopes,
-    ) else {
+    let Some((plan, jobs)) =
+        prepare_edge_identity_history(operands, scopes, histories, scope_histories, lineage_scopes)
+    else {
         return;
     };
     let batches = super::binding_histories::visit_histories_with_topology(
@@ -3011,10 +2985,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
             face.class_tag.as_str(),
             u64::from(face.recipe_record_index()),
         );
-        bounded
-            .entry(key)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(face));
+        cadmpeg_core::decode::insert_unique(&mut bounded, key, face);
     }
     for operand in operands {
         operand.resolved_edge_slots.clear();

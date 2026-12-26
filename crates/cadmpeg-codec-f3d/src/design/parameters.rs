@@ -74,21 +74,14 @@ pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
     false
 }
 
-pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> usize {
-    parameters
-        .iter()
-        .filter(|parameter| {
-            parameter.text_value().is_none()
-                && parameter
-                    .unit()
-                    .map(|field| field.value.as_str())
-                    .is_some_and(|unit| {
-                        !design_length_unit(unit)
-                            && !design_angle_unit(unit)
-                            && !design_no_unit(unit)
-                    })
-        })
-        .count()
+pub(crate) fn has_untyped_unit(parameter: &DesignParameter) -> bool {
+    parameter.text_value().is_none()
+        && parameter
+            .unit()
+            .map(|field| field.value.as_str())
+            .is_some_and(|unit| {
+                !design_length_unit(unit) && !design_angle_unit(unit) && !design_no_unit(unit)
+            })
 }
 
 #[derive(Default)]
@@ -569,17 +562,11 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
         let name = parameter.name.as_str();
         match &parameter.owner {
             Owner::Feature(feature) => {
-                local
-                    .entry((stream, feature, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut local, (stream, feature, name), index);
                 owned.entry((stream, name)).or_default().push(index);
             }
             Owner::Document => {
-                document
-                    .entry((stream, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut document, (stream, name), index);
             }
             Owner::Unresolved(_) => {}
         }

@@ -157,6 +157,15 @@ const TWO_NAMES: [Names<'static>; 3] = [
 ];
 
 #[test]
+fn a_pipe_recipe_names_its_path_edge() {
+    for (program, edge) in [(&FREE_EDGE[..], FREE[0]), (&TWO_FACES[..], COMMON)] {
+        let before = sheet(&[FREE[0], COMMON]);
+        let selected = selected_in(DesignFeatureKind::Pipe, program, &REFERENCES, before);
+        assert_eq!(selected, (Some(edge), Vec::new()));
+    }
+}
+
+#[test]
 fn the_first_design_reference_selects_among_equal_evidence() {
     for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
         let selected = selected_in(kind, &FREE_EDGE, &TWO_NAMES, sheet_with_second_names(60));

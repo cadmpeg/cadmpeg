@@ -9,6 +9,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 use cadmpeg_f3d_native::records::hidden_occurrences::{
@@ -239,16 +240,75 @@ pub(crate) fn apply_hidden_occurrences(
     references: &[XrefReference],
     hidden: &[DesignHiddenOccurrence],
     components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
-) -> usize {
-    if hidden.is_empty() {
-        return 0;
+) -> NamedRecords {
+    let targets = hidden
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.part == HiddenPart::Target)
+        .collect::<Vec<_>>();
+    let paths = targets
+        .iter()
+        .map(|(_, entry)| CarrierPath {
+            stream: &entry.stream,
+            target: entry.target,
+            ancestors: &entry.ancestors,
+        })
+        .collect::<Vec<_>>();
+    let mut bound = BTreeSet::new();
+    let mut named = BTreeSet::new();
+    occurrences_of_paths(
+        occurrences,
+        parents_of,
+        carriers,
+        references,
+        &paths,
+        components,
+        |position, path| {
+            bound.insert(targets[path].0);
+            named.insert(position);
+        },
+    );
+    for position in named {
+        occurrences[position].visible = Some(false);
     }
-    let by_id = carrier_records(carriers, references);
+    hidden
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !bound.contains(index))
+        .map(|(_, entry)| entry.id.as_str())
+        .collect()
+}
+
+pub(crate) fn native_visibility_loss(
+    records: &NamedRecords,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (!records.is_empty()).then(|| {
+        crate::loss::F3dLossCode::OccurrenceVisibilityNative.note_records(
+            records,
+            "hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected.",
+        )
+    })
+}
+
+/// An occurrence path of a Design stream by its carrier records.
+#[derive(Clone, Copy)]
+pub(super) struct CarrierPath<'a> {
+    pub(super) stream: &'a str,
+    pub(super) target: u32,
+    pub(super) ancestors: &'a [u32],
+}
+
+/// The occurrences that place the root component of a Design stream, each with
+/// the root instance records of that component.
+pub(super) fn stream_roots<'a>(
+    occurrences: &[cadmpeg_ir::products::Occurrence],
+    components: &'a std::collections::BTreeMap<String, super::components::StreamComponents>,
+) -> HashMap<cadmpeg_ir::ids::OccurrenceId, Vec<(&'a str, u32)>> {
     let present: BTreeSet<_> = occurrences
         .iter()
         .map(|occurrence| &occurrence.id)
         .collect();
-    let roots: HashMap<_, Vec<_>> = components
+    components
         .iter()
         .filter_map(|(stream, entries)| {
             let root = entries.roots.get(&entries.root_component?)?;
@@ -266,7 +326,33 @@ pub(crate) fn apply_hidden_occurrences(
                     .collect(),
             ))
         })
-        .collect();
+        .collect()
+}
+
+/// Give `name` each occurrence that `paths` name and the position of its path. An
+/// occurrence is named when it instantiates the path's target carrier, a
+/// local occurrence carrier or the placement carrier of an external
+/// reference, and, for each ancestor of the path, one of its containing
+/// occurrences instantiates that ancestor carrier. A path with an ancestor
+/// that has no admitted occurrence names nothing.
+/// `parents_of` names the occurrence each nested occurrence sits in.
+pub(super) fn occurrences_of_paths(
+    occurrences: &[cadmpeg_ir::products::Occurrence],
+    parents_of: &std::collections::BTreeMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        cadmpeg_ir::ids::OccurrenceId,
+    >,
+    carriers: &[DesignComponentOccurrence],
+    references: &[XrefReference],
+    paths: &[CarrierPath<'_>],
+    components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
+    mut name: impl FnMut(usize, usize),
+) {
+    if paths.is_empty() {
+        return;
+    }
+    let by_id = carrier_records(carriers, references);
+    let roots = stream_roots(occurrences, components);
     let carrier_of = |occurrence: &cadmpeg_ir::products::Occurrence| {
         occurrence
             .native_ref
@@ -282,11 +368,21 @@ pub(crate) fn apply_hidden_occurrences(
         .enumerate()
         .map(|(position, occurrence)| (occurrence.id.clone(), position))
         .collect();
-    let mut chosen = Vec::new();
-    let mut bound = BTreeSet::new();
+    let mut paths_of: HashMap<(&str, u32), Vec<usize>> = HashMap::new();
+    for (index, path) in paths.iter().enumerate() {
+        paths_of
+            .entry((path.stream, path.target))
+            .or_default()
+            .push(index);
+    }
     for (position, occurrence) in occurrences.iter().enumerate() {
-        let identities = carrier_of(occurrence);
-        if identities.is_empty() {
+        let candidates = carrier_of(occurrence)
+            .into_iter()
+            .filter_map(|identity| paths_of.get(&identity))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if candidates.is_empty() {
             continue;
         }
         let mut ancestors = Vec::new();
@@ -301,29 +397,17 @@ pub(crate) fn apply_hidden_occurrences(
             current = &occurrences[next];
             ancestors.extend(carrier_of(current));
         }
-        let mut named = false;
-        for (index, entry) in hidden.iter().enumerate() {
-            if entry.part == HiddenPart::Target
-                && identities
-                    .iter()
-                    .any(|&(stream, record)| entry.stream == stream && entry.target == record)
-                && entry
-                    .ancestors
-                    .iter()
-                    .all(|ancestor| ancestors.contains(&(entry.stream.as_str(), *ancestor)))
+        for index in candidates {
+            let path = &paths[index];
+            if path
+                .ancestors
+                .iter()
+                .all(|ancestor| ancestors.contains(&(path.stream, *ancestor)))
             {
-                bound.insert(index);
-                named = true;
+                name(position, index);
             }
         }
-        if named {
-            chosen.push(position);
-        }
     }
-    for position in chosen {
-        occurrences[position].visible = Some(false);
-    }
-    hidden.len() - bound.len()
 }
 
 #[cfg(test)]

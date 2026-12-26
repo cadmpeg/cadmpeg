@@ -174,6 +174,7 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
@@ -273,8 +274,12 @@ struct BindingSite {
     record: Option<(usize, u32)>,
 }
 
+fn component_name(bulk_name: &str, entity: u64) -> String {
+    format!("component {entity} of {bulk_name}")
+}
+
 fn insert_component_naming_space(
-    state: (&mut ComponentBindings, &mut usize),
+    state: (&mut ComponentBindings, &mut NamedRecords),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
@@ -310,13 +315,15 @@ fn insert_component_naming_space(
         return Ok(());
     }
     if name.is_some() {
-        *reference_contexts += bindings
+        for _ in bindings
             .iter()
             .filter(|(binding, _)| binding.name.is_none())
-            .count();
+        {
+            reference_contexts.push(&component_name(bulk_name, component_record_index));
+        }
         bindings.retain(|(binding, _)| binding.name.is_some());
     } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
-        *reference_contexts += 1;
+        reference_contexts.push(&component_name(bulk_name, component_record_index));
         return Ok(());
     }
     let new_name = name.as_ref().map(|(name, _)| name);
@@ -433,8 +440,8 @@ fn linked_component_binding(
 #[derive(Debug)]
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
-    pub(crate) unbound: usize,
-    pub(crate) reference_contexts: usize,
+    pub(crate) unbound: NamedRecords,
+    pub(crate) reference_contexts: NamedRecords,
 }
 
 fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
@@ -466,7 +473,7 @@ fn registered_components<'a>(
 ) -> impl Iterator<Item = u64> + 'a {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -484,8 +491,8 @@ pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
-    let mut unbound = 0;
-    let mut reference_contexts = 0;
+    let mut unbound = NamedRecords::default();
+    let mut reference_contexts = NamedRecords::default();
     for meta_entry in scan
         .entries
         .iter()
@@ -662,10 +669,13 @@ pub(crate) fn decode_component_naming_spaces(
                 component_name_after_context_uuid(bytes, uuid_offset),
             )?;
         }
-        unbound += component_entities
+        let missing = component_entities
             .iter()
             .filter(|entity| !by_component.contains_key(entity))
-            .count();
+            .collect::<std::collections::BTreeSet<_>>();
+        for entity in missing {
+            unbound.push(&component_name(bulk_name, *entity));
+        }
         out.extend(by_component.into_values().flatten().map(|(space, _)| space));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -952,11 +962,13 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = FastMap::<u64, usize>::default();
-    for entity_id in meta.types.iter().flat_map(|row| row.entities.values()) {
-        *registered.entry(*entity_id).or_default() += 1;
-    }
-    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&1));
+    let registered: FastMap<_, _> =
+        cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
+            row.entities
+                .values()
+                .map(move |&entity_id| (entity_id, row))
+        }));
+    frames.retain(|frame| registered.contains_key(&frame.entity_id));
     frames
 }
 
@@ -1209,7 +1221,7 @@ pub(crate) fn stream_types_by_entity<'a>(
     StreamTypes::Cached { types, by_entity }
 }
 
-const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
+pub(crate) const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
 const ORIGIN_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1341,7 +1353,7 @@ pub(crate) fn classify_origin_entity(
 ) -> OriginClassification {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return OriginClassification::Unknown;
     };
@@ -1430,7 +1442,7 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1455,7 +1467,7 @@ pub(crate) fn component_origins(
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1532,7 +1544,7 @@ pub(crate) fn is_construction_axis_entity(
 fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .is_some_and(|entry| {
             with_origin_summary(types, &entry, |summary| {
                 summary.roles.get(&identity) == Some(&role)
@@ -1555,37 +1567,20 @@ pub(super) fn stream_types_by_class_tag<'a>(
 }
 
 pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> bool {
-    let Some(prefix) = bulk_entry_name.strip_suffix("BulkStream.dat") else {
-        return false;
-    };
-    let Some(encoded) = scope
-        .strip_prefix("f3d:")
-        .and_then(|scope| scope.strip_suffix("MetaStream.dat"))
-    else {
-        return false;
-    };
-    let mut observed = encoded.bytes().peekable();
-    for character in prefix.chars() {
-        if character == '@' && observed.next_if_eq(&b'@').is_some() {
-            continue;
-        }
-        let mut buffer = [0; 4];
-        let bytes = character.encode_utf8(&mut buffer).as_bytes();
-        if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            for byte in bytes {
-                if observed.next() != Some(b'%')
-                    || observed.next() != Some(HEX[usize::from(byte >> 4)])
-                    || observed.next() != Some(HEX[usize::from(byte & 0x0f)])
-                {
-                    return false;
-                }
-            }
-        } else if !bytes.iter().all(|byte| observed.next() == Some(*byte)) {
-            return false;
-        }
-    }
-    observed.next().is_none()
+    scope
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
+        .is_some_and(|encoded| encoded_meta_matches_bulk(encoded, bulk_entry_name))
+}
+
+/// Whether `encoded`, the percent-encoded entry name of a `MetaStream.dat`,
+/// names the partner of `bulk_entry_name`.
+pub(crate) fn encoded_meta_matches_bulk(encoded: &str, bulk_entry_name: &str) -> bool {
+    encoded
+        .strip_suffix("MetaStream.dat")
+        .zip(bulk_entry_name.strip_suffix("BulkStream.dat"))
+        .is_some_and(|(encoded, prefix)| {
+            cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
+        })
 }
 
 pub(crate) fn local_reference(

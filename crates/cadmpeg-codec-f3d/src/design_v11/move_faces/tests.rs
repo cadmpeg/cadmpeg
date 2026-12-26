@@ -265,3 +265,78 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     assert!(picks.iter().all(|pick| pick.witness.is_some()));
     assert!(!stated.lost("the moved faces"));
 }
+
+/// The transition from state 1 to state 2 that moves cone 3 and plane 5 by 1 mm
+/// along z, and that stores the cone face 4 again as face 6.
+fn cone_transition() -> cadmpeg_f3d_native::history_records::AsmHistory {
+    use cadmpeg_f3d_native::history_records::{
+        AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalPlane,
+        AsmHistoricalTopology,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let state = |state_id: i64, link, rebuilt: i64, height: f64| {
+        let [cone, still, plane] = [3, rebuilt, 5].map(|face| 100 * state_id + face);
+        let mut faces = [(3, cone), (rebuilt, still), (5, plane)];
+        faces.sort_unstable();
+        let mut state = crate::test_support::history::linked_state(state_id, link);
+        state.1 = Some(AsmHistoricalTopology {
+            faces: faces.map(|(face, _)| face).to_vec().into(),
+            surfaces: faces.map(|(_, surface)| surface).to_vec().into(),
+            face_surfaces: faces
+                .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+                .to_vec()
+                .into(),
+            surface_cones: [(cone, height), (still, 40.0)]
+                .map(|(surface, z)| AsmHistoricalCone {
+                    surface,
+                    apex: Point3::new(0.0, 0.0, z),
+                    axis,
+                    half_angle: 0.5,
+                })
+                .to_vec()
+                .into(),
+            surface_planes: vec![AsmHistoricalPlane {
+                surface: plane,
+                origin: Point3::new(0.0, 0.0, height),
+                normal: axis,
+            }]
+            .into(),
+            ..AsmHistoricalTopology::default()
+        });
+        state.2 = faces
+            .map(|(entity_ref, _)| AsmEntityVersion {
+                entity_ref,
+                record_ref: state_id,
+            })
+            .to_vec();
+        state
+    };
+    let states = vec![state(2, Some(1), 6, 8.0), state(1, None, 4, 7.0)];
+    crate::test_support::history::history("history".into(), 0, None, false, states)
+}
+
+#[test]
+fn a_moved_cone_is_selected_after_the_projection_rows_are_discarded() {
+    let mut rows = IDENTITY;
+    rows[2][3] = 0.1;
+    let mut scope = move_scope(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let members = group(0, GROUP_RECORD, &[101, 102], DesignOperandRole::ROLE_0X10);
+    let mut document = Document::new([scope]).groups([members]);
+    document.records.histories.push(cone_transition());
+    crate::history::discard_projection_caches(&mut document.records.histories);
+    let stated = document.stated();
+    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
+        panic!("expected a face move")
+    };
+    assert_eq!(names(&moved.faces), [3, 5]);
+    let unbound = F3dLossCode::FeatureMoveFaceSelectionUnbound.kind();
+    assert!(stated.losses.iter().all(|loss| loss.code != unbound));
+}

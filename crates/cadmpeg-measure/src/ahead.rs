@@ -32,11 +32,11 @@ use crate::failure::Measure;
 use crate::quadrature::{gauss_kronrod_nodes, integrate_ahead, Ahead, Integral, Target};
 use crate::{fast_map, FastMap};
 
-const SPLITS_IN_ORDER: usize = 64;
+const SPLITS_IN_ORDER: usize = 16;
 
-const CANAL_SPLITS_IN_ORDER: usize = 2;
+const CANAL_SPLITS_IN_ORDER: usize = 1;
 
-const NODES_PER_THREAD: usize = 8;
+const NODES_PER_THREAD: usize = 4;
 
 const WORKER_STACK_BYTES: usize = 8 << 20;
 

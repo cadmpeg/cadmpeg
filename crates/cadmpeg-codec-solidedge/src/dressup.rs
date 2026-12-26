@@ -26,22 +26,21 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
     StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
 };
-use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::extents::ScalarSlot::{Double, JDim, Measure};
 use crate::extents::{
-    dimension_slot, double_slot, is, measure_slot, named, named_of_class, real_at, slot,
-    DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT, MM_PER_M,
-    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    is, named, named_of_class, real_at, simple_limit, slot, FeatureSlots, DOUBLE_CLASS,
+    KIND_AFTER_NAME_HOLE, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{project_part_functions, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
@@ -85,6 +84,8 @@ const CHAMFER_REFERENCE_AFTER_NAME: usize = chamfer_slots::REFERENCE;
 const CHAMFER_EDGES_AFTER_NAME: usize = chamfer_slots::EDGES;
 const CHAMFER_FIRST_AFTER_NAME: usize = chamfer_slots::FIRST;
 const CHAMFER_SECOND_AFTER_NAME: usize = chamfer_slots::SECOND;
+/// Bytes from the edge slot of one chamfer set to that of the next.
+const CHAMFER_STRIDE: usize = 20;
 
 /// Bytes from the end of a function name to each thin-wall slot (§7.5).
 const THINWALL_TYPE_AFTER_NAME: usize = thin_wall_slots::KIND;
@@ -150,36 +151,6 @@ fn angle(radians: f64, what: &str) -> Result<Dimension<InteriorAngle>, String> {
         .ok_or_else(|| format!("the {what} {radians} is not between 0 and pi"))
 }
 
-fn optional_dimension_slot(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<Option<f64>, String> {
-    let id = slot(object, end, after)?;
-    if id == 0 {
-        return Ok(None);
-    }
-    dimension_slot(cluster, types, object, end, after, what).map(Some)
-}
-
-fn optional_measure_slot(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<Option<f64>, String> {
-    let id = slot(object, end, after)?;
-    if id == 0 {
-        return Ok(None);
-    }
-    measure_slot(cluster, types, object, end, after, what).map(Some)
-}
-
 fn is_proxy(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -187,11 +158,8 @@ fn is_proxy(
     end: usize,
     after: usize,
 ) -> bool {
-    slot(object, end, after).is_ok_and(|id| {
-        cluster
-            .object(id)
-            .is_some_and(|found| types.class_name(found.form, found.flags) == Some(PROXY_CLASS))
-    })
+    slot(object, end, after)
+        .is_ok_and(|id| cluster.object_of_class(types, id, PROXY_CLASS).is_some())
 }
 
 fn edges_of<O: MemberOrder>(
@@ -286,12 +254,9 @@ fn profile_bore_diameter(
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut found: Option<f64> = None;
     for id in members {
-        let Some(member) = cluster.object(id) else {
+        let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
         };
-        if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
-            continue;
-        }
         if member.bytes.len() <= hole_2d::BORE_DIAMETER {
             continue;
         }
@@ -391,15 +356,9 @@ fn variable_size(
         } else {
             return Err(format!("vertex {j} is not an end of the edge"));
         };
-        let radius = optional_dimension_slot(
-            cluster,
-            types,
-            object,
-            end,
-            stride(radii_at, j, ROUND_STRIDE)?,
-            "vertex radius",
-        )?
-        .ok_or_else(|| format!("vertex {j} has no radius"))?;
+        let radius = FeatureSlots::new(cluster, types, object, end)
+            .optional_nonzero_scalar(stride(radii_at, j, ROUND_STRIDE)?, "vertex radius", JDim)?
+            .ok_or_else(|| format!("vertex {j} has no radius"))?;
         let value = NonNegativeLength::new(radius * MM_PER_M)
             .ok_or_else(|| format!("the vertex radius {radius} is not a length"))?;
         points.push((fraction, value));
@@ -459,12 +418,9 @@ fn positions(
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut count = 0_usize;
     for id in members {
-        let Some(member) = cluster.object(id) else {
+        let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
         };
-        if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
-            continue;
-        }
         for at in [hole_2d::X, hole_2d::Y] {
             let value = real_at(&member, at, "hole position")?;
             if !value.is_finite() {
@@ -549,15 +505,13 @@ fn hole(
         None => prop_diameter,
     };
     let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
+    let slots = FeatureSlots::new(cluster, types, object, end);
     let read_head_diameter = || real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter");
     let read_head_depth = || -> Result<f64, String> {
-        match optional_measure_slot(
-            cluster,
-            types,
-            object,
-            end,
+        match slots.optional_nonzero_scalar(
             HOLE_COUNTERBORE_DEPTH_AFTER_NAME,
             "counterbore depth",
+            Measure,
         )? {
             Some(depth) => Ok(depth),
             None => real_at(&prop, hole_prop_data::HEAD_DEPTH, "counterbore depth"),
@@ -575,13 +529,10 @@ fn hole(
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
             let head_diameter = read_head_diameter()?;
-            let radians = match optional_dimension_slot(
-                cluster,
-                types,
-                object,
-                end,
+            let radians = match slots.optional_nonzero_scalar(
                 HOLE_SINK_ANGLE_AFTER_NAME,
                 "countersink angle",
+                JDim,
             )? {
                 Some(radians) => radians,
                 None => {
@@ -628,41 +579,17 @@ fn hole(
             }
         }
     }
-    let kind = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        KIND_AFTER_NAME_HOLE,
-        "extent kind",
-    )?;
-    let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME_HOLE, "side")?;
-    let extent = if is(kind, KIND_THROUGH_ALL) {
-        Limit::ThroughAll
-    } else if is(kind, KIND_FINITE) {
-        let depth = match optional_measure_slot(
-            cluster,
-            types,
-            object,
-            end,
-            HOLE_DEPTH_AFTER_NAME,
-            "hole depth",
-        )? {
-            Some(depth) => depth,
-            None => real_at(&prop, hole_prop_data::DEPTH, "hole depth")?,
-        };
-        if depth <= 0.0 {
-            return Err(format!("the hole depth {depth} is not positive"));
-        }
-        Limit::Amount(Dimension::Literal(
-            Length::new(depth * MM_PER_M)
-                .ok_or_else(|| "the hole depth is not finite".to_owned())?,
-        ))
-    } else if is(kind, KIND_THROUGH_NEXT) {
-        Limit::Next
-    } else {
-        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
-    };
+    let kind = slots.scalar(KIND_AFTER_NAME_HOLE, "extent kind", Double)?;
+    let side = slots.scalar(SIDE_AFTER_NAME_HOLE, "side", Double)?;
+    let extent = simple_limit(
+        kind,
+        || match slots.optional_nonzero_scalar(HOLE_DEPTH_AFTER_NAME, "hole depth", Measure)? {
+            Some(depth) => Ok(depth),
+            None => real_at(&prop, hole_prop_data::DEPTH, "hole depth"),
+        },
+        "hole depth",
+    )?
+    .ok_or_else(|| format!("the extent kind {kind} is not 13, 14 or 16"))?;
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
             positions,
@@ -711,7 +638,7 @@ fn set_radius(
     }
     let (_, class) = named(cluster, types, id, "radius")?;
     let assumed = class == DOUBLE_CLASS;
-    let value = measure_slot(cluster, types, object, end, after, "radius")?;
+    let value = FeatureSlots::new(cluster, types, object, end).scalar(after, "radius", Measure)?;
     Ok(Some((value, assumed)))
 }
 
@@ -723,9 +650,57 @@ pub(crate) fn round_set_count(
     object: &Object<'_>,
     end: usize,
 ) -> usize {
+    proxy_run(
+        cluster,
+        types,
+        object,
+        end,
+        ROUND_PROXY_AFTER_NAME,
+        ROUND_STRIDE,
+    )
+}
+
+/// Number of consecutive edge-set proxy slots starting at `chamfer_slots::EDGES`
+/// after the function name ending at `end` (§7.4).
+pub(crate) fn chamfer_set_count(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> usize {
+    proxy_run(
+        cluster,
+        types,
+        object,
+        end,
+        CHAMFER_EDGES_AFTER_NAME,
+        CHAMFER_STRIDE,
+    )
+}
+
+/// Byte offset after the function name for the first setback of a chamfer with
+/// `count` edge sets (§7.4). `None` where the chamfer has no set.
+pub(crate) fn chamfer_first_offset(count: usize) -> Option<usize> {
+    stride(
+        CHAMFER_FIRST_AFTER_NAME,
+        count.checked_sub(1)?,
+        CHAMFER_STRIDE,
+    )
+    .ok()
+}
+
+/// Number of consecutive slots that name a topology proxy, `step` bytes apart
+/// from `base` after the function name ending at `end`.
+fn proxy_run(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    base: usize,
+    step: usize,
+) -> usize {
     let mut count = 0_usize;
-    while stride(ROUND_PROXY_AFTER_NAME, count, ROUND_STRIDE)
-        .is_ok_and(|after| is_proxy(cluster, types, object, end, after))
+    while stride(base, count, step).is_ok_and(|after| is_proxy(cluster, types, object, end, after))
     {
         let Some(next) = count.checked_add(1) else {
             break;
@@ -774,7 +749,8 @@ fn round(
         )?;
         let radius_at =
             round_radius_offset(count, k).ok_or_else(|| "a slot offset overflows".to_owned())?;
-        let kind = double_slot(cluster, types, object, end, kind_at, "set kind")?;
+        let kind =
+            FeatureSlots::new(cluster, types, object, end).scalar(kind_at, "set kind", Double)?;
         let size = if is(kind, SET_CONSTANT_RADIUS) {
             let (radius, assumed) = set_radius(cluster, types, object, end, radius_at)?
                 .ok_or_else(|| format!("set {k} has no radius"))?;
@@ -817,21 +793,27 @@ fn chamfer(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Read, String> {
-    let kind = double_slot(cluster, types, object, end, CHAMFER_TYPE_AFTER_NAME, "type")?;
-    if !is_proxy(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME) {
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let kind = slots.scalar(CHAMFER_TYPE_AFTER_NAME, "type", Double)?;
+    let count = chamfer_set_count(cluster, types, object, end);
+    let Some(first_at) = chamfer_first_offset(count) else {
         return Err("the edge slot names no topology proxy".to_owned());
+    };
+    let mut selections = Vec::new();
+    let mut stated = true;
+    for index in 0..count {
+        let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?;
+        let (edges, read) = edges_of(cluster, types, object, end, edges_at)?;
+        stated &= read;
+        selections.push(edges);
     }
-    let (edges, stated) = edges_of(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME)?;
-    let first = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
-        CHAMFER_FIRST_AFTER_NAME,
-        "first setback",
-    )?;
-    let second =
-        |what: &str| measure_slot(cluster, types, object, end, CHAMFER_SECOND_AFTER_NAME, what);
+    if count > 1 && !is(kind, CHAMFER_EQUAL) {
+        return Err(format!(
+            "the slots of a chamfer of type {kind} with several edge sets are not known"
+        ));
+    }
+    let first = slots.scalar(first_at, "first setback", Measure)?;
+    let second = |what: &str| slots.scalar(CHAMFER_SECOND_AFTER_NAME, what, Measure);
     let (size, reference) = if is(kind, CHAMFER_EQUAL) {
         (ChamferSize::Distance(length(first, "setback")?), None)
     } else if is(kind, CHAMFER_TWO_DISTANCES) {
@@ -859,13 +841,16 @@ fn chamfer(
     }
     Ok(Read {
         operation: FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets: vec![ChamferSet {
-                edges,
-                size: Some(size),
-                reference,
-                flip: None,
-                measure: None,
-            }],
+            sets: selections
+                .into_iter()
+                .map(|edges| ChamferSet {
+                    edges,
+                    size: Some(size.clone()),
+                    reference: reference.clone(),
+                    flip: None,
+                    measure: None,
+                })
+                .collect(),
             controls: BlendControls::default(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
@@ -883,26 +868,14 @@ fn thinwall(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Read, String> {
-    let kind = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        THINWALL_TYPE_AFTER_NAME,
-        "thin-wall type",
-    )?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let kind = slots.scalar(THINWALL_TYPE_AFTER_NAME, "thin-wall type", Double)?;
     if !is(kind, THINWALL_INWARD) {
         return Err(format!("the thin-wall type {kind} is not 4"));
     }
-    let thickness = optional_dimension_slot(
-        cluster,
-        types,
-        object,
-        end,
-        THINWALL_THICKNESS_AFTER_NAME,
-        "wall thickness",
-    )?
-    .ok_or_else(|| "the thickness slot names no object".to_owned())?;
+    let thickness = slots
+        .optional_nonzero_scalar(THINWALL_THICKNESS_AFTER_NAME, "wall thickness", JDim)?
+        .ok_or_else(|| "the thickness slot names no object".to_owned())?;
     let proxy = proxy_at(
         cluster,
         types,
@@ -939,7 +912,6 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     let sketch_frames: BTreeMap<SketchId, FrameValue> = ir
         .design
         .sketches
@@ -953,68 +925,73 @@ pub(crate) fn project(
     let mut threads = 0_usize;
     let mut depths = 0_usize;
     let mut radii = 0_usize;
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        matches!(
-            function,
-            "JMHoleFunction"
-                | "JMRoundFunction"
-                | "JMChamferFunction"
-                | "JMThinwallAssocFunctionNew"
-        )
-    }) {
-        let id = feature_id(object_id);
-        let read = match function {
-            "JMHoleFunction" => frame_of(ir, &sketch_frames, &id, &object, end)
-                .ok_or_else(|| "its profile is not a stated sketch".to_owned())
-                .and_then(|frame| hole(ir, &id, cluster, types, &object, end, &frame)),
-            "JMRoundFunction" => round(cluster, types, &object, end),
-            "JMChamferFunction" => chamfer(cluster, types, &object, end),
-            _ => thinwall(cluster, types, &object, end),
-        };
-        match read {
-            Ok(read) => {
-                let second_side_unstated = matches!(
-                    &read.operation,
-                    FeatureOperation::Hole(hole) if hole.native_options.contains_key(HOLE_SIDE_KEY)
-                );
-                if second_side_unstated {
-                    losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
-                        "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
-                    )));
-                }
-                if read.thread.standard_absent {
-                    losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
-                        "feature object {object_id:#x}: no thread standard name is stored; the \
-                         designation is placed in standard with size omitted"
-                    )));
-                }
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    let selection_unstated = read.selection_unread
-                        && matches!(
-                            read.operation,
-                            FeatureOperation::Fillet(_)
-                                | FeatureOperation::Chamfer(_)
-                                | FeatureOperation::Shell(_)
-                        );
-                    feature.definition.operation = read.operation;
-                    if read.thread.unread || second_side_unstated || selection_unstated {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                    selections += usize::from(read.selection_unread);
-                    threads += usize::from(read.thread.unread);
-                    depths += usize::from(read.thread.depth_assumed);
-                    radii += read.radii_assumed;
-                }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| {
+            matches!(
+                function,
+                "JMHoleFunction"
+                    | "JMRoundFunction"
+                    | "JMChamferFunction"
+                    | "JMThinwallAssocFunctionNew"
+            )
+        },
+        ir,
+        losses,
+        |feature, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let id = &feature.id;
+            let read = match function {
+                "JMHoleFunction" => frame_of(ir, &sketch_frames, id, object, end)
+                    .ok_or_else(|| "its profile is not a stated sketch".to_owned())
+                    .and_then(|frame| hole(ir, id, cluster, types, object, end, &frame)),
+                "JMRoundFunction" => round(cluster, types, object, end),
+                "JMChamferFunction" => chamfer(cluster, types, object, end),
+                _ => thinwall(cluster, types, object, end),
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
-                "feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays \
-                 unresolved"
-            ))),
-        }
-    }
+            .map_err(|reason| {
+                (
+                    SolidEdgeLossCode::FeatureDressupUnread,
+                    format!(
+                        "feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays \
+                         unresolved"
+                    ),
+                )
+            })?;
+            let second_side_unstated = matches!(
+                &read.operation,
+                FeatureOperation::Hole(hole) if hole.native_options.contains_key(HOLE_SIDE_KEY)
+            );
+            if second_side_unstated {
+                losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
+                    "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
+                )));
+            }
+            if read.thread.standard_absent {
+                losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
+                    "feature object {object_id:#x}: no thread standard name is stored; the \
+                     designation is placed in standard with size omitted"
+                )));
+            }
+            let selection_unstated = read.selection_unread
+                && matches!(
+                    read.operation,
+                    FeatureOperation::Fillet(_)
+                        | FeatureOperation::Chamfer(_)
+                        | FeatureOperation::Shell(_)
+                );
+            selections += usize::from(read.selection_unread);
+            threads += usize::from(read.thread.unread);
+            depths += usize::from(read.thread.depth_assumed);
+            radii += read.radii_assumed;
+            Ok((
+                read.operation,
+                read.thread.unread || second_side_unstated || selection_unstated,
+            ))
+        },
+    );
     if selections > 0 {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
             "{selections} feature(s) select edges or faces that are not read; each states an \

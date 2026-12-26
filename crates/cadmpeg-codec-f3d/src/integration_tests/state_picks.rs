@@ -187,6 +187,8 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
         count(F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed),
         2
     );
+    // Each face target stores the face-extend option 2.
+    assert_eq!(count(F3dLossCode::FeatureExtrudeFaceExtendAssumed), 6);
 }
 
 fn extrude_extent_picks(extrude: &Extrude) -> Vec<&Picked> {
@@ -203,11 +205,14 @@ fn extrude_extent_picks(extrude: &Extrude) -> Vec<&Picked> {
     }
     selections
         .into_iter()
-        .filter_map(|selection| match &selection.picks {
-            Picks::Named(members) => Some(members.as_slice()),
-            _ => None,
+        .flat_map(|selection| match &selection.picks {
+            Picks::Named(members) => members.as_slice().iter().collect::<Vec<_>>(),
+            Picks::Rule { terms, .. } => terms
+                .iter()
+                .flat_map(|term| term.seeds.as_slice())
+                .collect(),
+            Picks::Unread => Vec::new(),
         })
-        .flatten()
         .collect()
 }
 

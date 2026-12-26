@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the clauses of `Fillet`, `Chamfer` and circular-pattern axis
-//! edge recipes bind.
+//! Edges that the clauses of `Fillet`, `Chamfer`, `Sweep`, `Pipe`, `Loft` and
+//! circular-pattern axis edge recipes bind.
 
-use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -217,7 +216,7 @@ pub(super) fn bind_recipe_updating(
         std::slice::from_mut(&mut operand),
         &[scope],
         &[recipe],
-        BindingHistories::Shared(&[history]),
+        &[history],
         &owners,
     )
     .unwrap();
@@ -385,5 +384,49 @@ fn the_axis_recipe_of_a_circular_pattern_binds_the_closed_edge_that_the_pattern_
             assert!(operand.recipe_reference_contexts.is_empty());
             assert!(notes.is_empty());
         }
+    }
+}
+
+#[test]
+fn a_path_recipe_of_one_clause_binds_the_closed_edge_that_the_feature_keeps() {
+    let program = [-1, -1, 2, 0, -1, 1, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1];
+    let one = [(30, &[10][..], 6, 6), (TREATED, &FACES[..], 5, 5)];
+    let two = [(TREATED, &FACES[..], 5, 5), (34, &FACES[..], 6, 6)];
+    for (edges, expected) in [(one, Some(TREATED)), (two, None)] {
+        for kind in [
+            DesignFeatureKind::Sweep,
+            DesignFeatureKind::Pipe,
+            DesignFeatureKind::Loft,
+        ] {
+            let (operand, notes) = bind_recipe(
+                kind,
+                &program,
+                &ONE_NAME_EACH,
+                topology(&edges),
+                topology(&edges),
+            );
+            assert_eq!(operand.resolved_edge_slot, expected);
+            assert_eq!(notes, Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn a_path_recipe_without_clauses_binds_no_edge() {
+    let before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
+    for kind in [
+        DesignFeatureKind::Sweep,
+        DesignFeatureKind::Pipe,
+        DesignFeatureKind::Loft,
+    ] {
+        let (operand, notes) = bind_recipe(
+            kind,
+            &[-1, -1, 2, 0, -1, 1, -1, 0, -1],
+            &ONE_NAME_EACH,
+            before.clone(),
+            before.clone(),
+        );
+        assert_eq!(operand.recipe_structure, None);
+        assert_eq!((operand.resolved_edge_slot, notes), (None, Vec::new()));
     }
 }

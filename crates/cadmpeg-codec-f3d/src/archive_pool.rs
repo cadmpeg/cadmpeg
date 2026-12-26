@@ -8,7 +8,7 @@
 //! preserving each stream's [`ArchiveKey`], and rebuilds them on demand with
 //! zero charges against the caller's [`DecodeContext`].
 //!
-//! Header discovery ([`HistoryHeaderCache`]) is maintained independently of
+//! Header discovery (keyed by [`HistoryHeaderKey`]) is maintained independently of
 //! [`RawSabArchive`] outcomes so boundary-`0` and `history_boundary` scans
 //! keep their independent failure semantics.
 
@@ -27,11 +27,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::archive::EvictedArchiveReceipt;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::framing::{
-    HistoryFraming, HistoryHeaderCache, HistoryHeaderIndex, HistoryHeaderKey,
+    HistoryFraming, HistoryHeaderIndex, HistoryHeaderKey,
 };
 
 /// Default soft memory budget for one [`HistoryArchivePool`].
-pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 640 << 20;
+pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 1024 << 20;
+
+// resource-cap: MAX_UNPINNED_TIER1_BYTES = N
+pub(crate) const MAX_UNPINNED_TIER1_BYTES: u64 = 256 << 20;
 
 /// Logical identifier for one uncompressed history byte buffer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -106,7 +109,7 @@ struct PoolInner {
     identities: FastMap<ArchiveIdentity, ArchiveKey>,
     raw_buffers: FastMap<RawBufferKey, RawBufferSlot>,
     archives: FastMap<ArchiveKey, ArchiveSlot>,
-    headers: HistoryHeaderCache,
+    headers: FastMap<HistoryHeaderKey, Option<HistoryHeaderIndex>>,
     full_framings: FastMap<RawBufferKey, HistoryFraming>,
     tier1_evictions: u64,
     tier2_evictions: u64,
@@ -123,7 +126,7 @@ impl PoolInner {
             identities: FastMap::default(),
             raw_buffers: FastMap::default(),
             archives: FastMap::default(),
-            headers: HistoryHeaderCache::new(),
+            headers: FastMap::default(),
             full_framings: FastMap::default(),
             tier1_evictions: 0,
             tier2_evictions: 0,
@@ -231,12 +234,45 @@ impl PoolInner {
             }
         }
     }
+
+    /// LRU-evict unpinned Tier-1 raw byte buffers until total unpinned Tier-1
+    /// bytes fit within `cap`, preserving all pinned buffers and Tier-2 metadata.
+    fn evict_unpinned_tier1(&mut self, cap: u64) {
+        loop {
+            let unpinned_bytes = self
+                .raw_buffers
+                .values()
+                .filter(|slot| slot.pins == 0)
+                .filter_map(|slot| slot.bytes.as_ref().map(|b| u64_from_index(b.len())))
+                .try_fold(0_u64, u64::checked_add);
+            if unpinned_bytes.is_some_and(|total| total <= cap) {
+                break;
+            }
+            let victim = self
+                .raw_buffers
+                .iter()
+                .filter(|(_, slot)| slot.bytes.is_some() && slot.pins == 0)
+                .min_by_key(|(_, slot)| slot.last_used)
+                .map(|(k, _)| k.clone());
+            let Some(victim) = victim else {
+                break;
+            };
+            if let Some(slot) = self.raw_buffers.get_mut(&victim) {
+                slot.bytes = None;
+                slot.reservation.shrink(0);
+                if let Some(next) = self.tier1_evictions.checked_add(1) {
+                    self.tier1_evictions = next;
+                }
+            }
+        }
+    }
 }
 
 /// Shared two-tier pool of raw history buffers, parsed [`RawSabArchive`]s,
-/// and independent [`HistoryHeaderCache`] entries.
+/// and independent header-index cache entries.
 pub(crate) struct HistoryArchivePool {
     ledger: MemoryLedger,
+    unpinned_tier1_cap: u64,
     inner: Mutex<PoolInner>,
 }
 
@@ -265,10 +301,21 @@ impl HistoryArchivePool {
         Self::with_ledger(MemoryLedger::with_budget(bytes))
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_budget_and_unpinned_cap(bytes: u64, unpinned_tier1_cap: u64) -> Self {
+        Self {
+            ledger: MemoryLedger::with_budget(bytes),
+            unpinned_tier1_cap,
+            inner: Mutex::new(PoolInner::new()),
+        }
+    }
+
     #[must_use]
     pub(crate) fn with_ledger(ledger: MemoryLedger) -> Self {
         Self {
             ledger,
+            unpinned_tier1_cap: MAX_UNPINNED_TIER1_BYTES,
             inner: Mutex::new(PoolInner::new()),
         }
     }
@@ -431,12 +478,53 @@ impl HistoryArchivePool {
         })
     }
 
+    /// Return a cloned handle to a Tier-1 resident raw buffer if present,
+    /// updating LRU and hit stats without re-inflating or pinning.
+    pub(crate) fn get_raw_bytes(&self, key: &RawBufferKey) -> Option<Arc<[u8]>> {
+        let mut inner = self.lock();
+        let stamp = inner.tick();
+        if let Some(slot) = inner.raw_buffers.get_mut(key) {
+            if let Some(bytes) = slot.bytes.as_ref() {
+                slot.last_used = stamp;
+                let bytes = Arc::clone(bytes);
+                if let Some(next) = inner.raw_hits.checked_add(1) {
+                    inner.raw_hits = next;
+                }
+                return Some(bytes);
+            }
+        }
+        None
+    }
+
+    /// Immediately evict an unpinned Tier-1 raw buffer for `key`, preserving
+    /// any pinned buffer and Tier-2 [`RawSabArchive`] metadata.
+    pub(crate) fn release_raw_if_unpinned(&self, key: &RawBufferKey) -> bool {
+        let mut inner = self.lock();
+        let Some(slot) = inner.raw_buffers.get_mut(key) else {
+            return false;
+        };
+        if slot.pins != 0 || slot.bytes.is_none() {
+            return false;
+        }
+        slot.bytes = None;
+        slot.reservation.shrink(0);
+        if let Some(next) = inner.tier1_evictions.checked_add(1) {
+            inner.tier1_evictions = next;
+        }
+        true
+    }
+
     fn unpin_raw(&self, key: &RawBufferKey) {
         let mut inner = self.lock();
+        let mut reached_zero = false;
         if let Some(slot) = inner.raw_buffers.get_mut(key) {
             if let Some(next) = slot.pins.checked_sub(1) {
                 slot.pins = next;
+                reached_zero = next == 0;
             }
+        }
+        if reached_zero {
+            inner.evict_unpinned_tier1(self.unpinned_tier1_cap);
         }
     }
 
@@ -710,16 +798,31 @@ impl HistoryArchivePool {
             width,
             boundary,
         };
+        let cached_framing = {
+            let inner = self.lock();
+            if let Some(cached) = inner.headers.get(&cache_key) {
+                return cached.clone();
+            }
+            inner.full_framings.get(&raw_key).cloned()
+        };
+        let (computed_framing, parsed) = match cached_framing {
+            Some(scan) => {
+                let sliced = scan.slice_for_boundary(bytes, boundary);
+                let parsed = HistoryHeaderIndex::read_from_framing(bytes, width, &sliced);
+                (None, parsed)
+            }
+            None => {
+                let scan = HistoryFraming::scan(bytes, 0);
+                let sliced = scan.slice_for_boundary(bytes, boundary);
+                let parsed = HistoryHeaderIndex::read_from_framing(bytes, width, &sliced);
+                (Some(scan), parsed)
+            }
+        };
         let mut inner = self.lock();
-        if !inner.full_framings.contains_key(&raw_key) {
-            let scan = HistoryFraming::scan(bytes, 0);
-            inner.full_framings.insert(raw_key.clone(), scan);
+        if let Some(scan) = computed_framing {
+            inner.full_framings.entry(raw_key).or_insert(scan);
         }
-        let full_scan = inner.full_framings.get(&raw_key).cloned();
-        inner
-            .headers
-            .get_or_read(cache_key, bytes, full_scan.as_ref())
-            .cloned()
+        inner.headers.entry(cache_key).or_insert(parsed).clone()
     }
 
     /// Explicitly evict an unpinned Tier-2 archive to its [`EvictedArchiveReceipt`].
@@ -1275,5 +1378,124 @@ mod tests {
                 stats_after.archive_hits
             );
         });
+    }
+
+    #[test]
+    fn unpin_raw_evicts_unpinned_tier1_above_cap_and_release_raw_respects_pins() {
+        let bytes = DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let entry_len = u64_from_index(bytes.len());
+        // Total budget comfortably fits 4 entries + Tier-2 archive, while
+        // unpinned Tier-1 cap only allows 1 unpinned raw entry at a time.
+        let pool = Arc::new(HistoryArchivePool::with_budget_and_unpinned_cap(
+            entry_len * 16,
+            entry_len,
+        ));
+        let k0 = RawBufferKey::new("", "BREP.0.smbh");
+        let k1 = RawBufferKey::new("", "BREP.1.smbh");
+        let k2 = RawBufferKey::new("", "BREP.2.smbh");
+
+        // Build a Tier-2 archive for k0 to verify Tier-1 eviction preserves Tier-2 metadata.
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let identity0 = ArchiveIdentity {
+            raw: k0.clone(),
+            width: RefWidth::Eight,
+            history_boundary: 0,
+        };
+        let built0 = pool
+            .get_or_build(
+                &ctx,
+                &identity0,
+                &bytes,
+                ExecutionAuthority::GlobalCoordinator,
+            )
+            .unwrap();
+        assert!(matches!(built0, PooledArchiveOutcome::Built(_)));
+        drop(built0);
+        assert_eq!(pool.stats().resident_archives, 1);
+
+        // Pin k0, k1, k2 concurrently.
+        let lease0 = pool
+            .lease_raw_bytes(k0.clone(), ExecutionAuthority::GlobalCoordinator, || {
+                Ok(Arc::from(bytes.as_slice()))
+            })
+            .unwrap();
+        let lease1 = pool
+            .lease_raw_bytes(k1.clone(), ExecutionAuthority::GlobalCoordinator, || {
+                Ok(Arc::from(bytes.as_slice()))
+            })
+            .unwrap();
+        let lease2 = pool
+            .lease_raw_bytes(k2.clone(), ExecutionAuthority::GlobalCoordinator, || {
+                Ok(Arc::from(bytes.as_slice()))
+            })
+            .unwrap();
+        assert_eq!(pool.stats().resident_raw_buffers, 3);
+        // release_raw_if_unpinned must NOT evict pinned buffers.
+        assert!(!pool.release_raw_if_unpinned(&k0));
+        assert!(pool.is_raw_resident(&k0));
+
+        // Dropping lease0 leaves 1 unpinned buffer (within cap); dropping lease1
+        // pushes unpinned bytes to 2 * entry_len > cap, so LRU (k0) evicts immediately
+        // while pinned k2 and Tier-2 archive remain resident!
+        drop(lease0);
+        assert!(pool.is_raw_resident(&k0));
+        drop(lease1);
+        assert!(
+            !pool.is_raw_resident(&k0),
+            "oldest unpinned Tier-1 raw buffer must be evicted on unpin_raw"
+        );
+        assert!(pool.is_raw_resident(&k1));
+        assert!(pool.is_raw_resident(&k2));
+        assert_eq!(
+            pool.stats().resident_archives,
+            1,
+            "Tier-2 archive metadata must remain resident across Tier-1 unpinned eviction"
+        );
+
+        // Explicit release_raw_if_unpinned evicts unpinned k1 immediately, skips pinned k2.
+        assert!(pool.release_raw_if_unpinned(&k1));
+        assert!(!pool.is_raw_resident(&k1));
+        assert!(!pool.release_raw_if_unpinned(&k2));
+        drop(lease2);
+        assert!(pool.is_raw_resident(&k2));
+        assert!(pool.release_raw_if_unpinned(&k2));
+        assert!(!pool.is_raw_resident(&k2));
+    }
+
+    #[test]
+    fn header_index_lock_free_concurrent_scan_parity() {
+        let bytes = DesignScale {
+            states: 8,
+            bodies: 8,
+            faces_per_body: 2,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let expected_zero =
+            HistoryHeaderIndex::read(&bytes, RefWidth::Eight, 0).expect("boundary 0 header index");
+        let pool = Arc::new(HistoryArchivePool::new());
+        let results: Vec<_> = cadmpeg_core::parallelism::Schedule::at_once(8).map(16, |idx| {
+            let stream = if idx % 2 == 0 {
+                "BREP.shared.smbh"
+            } else {
+                "BREP.other.smbh"
+            };
+            let zero = pool.header_index("member.f3d", stream, RefWidth::Eight, 0, &bytes);
+            let missing =
+                pool.header_index("member.f3d", stream, RefWidth::Eight, bytes.len(), &bytes);
+            (zero, missing)
+        });
+        for (zero, missing) in results {
+            assert_eq!(zero.as_ref(), Some(&expected_zero));
+            assert!(missing.is_none());
+        }
     }
 }

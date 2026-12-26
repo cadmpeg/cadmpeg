@@ -405,7 +405,7 @@
           }
         },
         "severity": "info",
-        "message": "1 display override row(s) have no neutral occurrence at their alternating record-index path"
+        "message": "1 display override row(s) have no neutral occurrence at their alternating record-index path. Records: f3d:FusionAssetName[Active]/OGS.BlobFolder/OGS/DefaultScene/world:display-pose#0."
       }
     ],
     "notes": [

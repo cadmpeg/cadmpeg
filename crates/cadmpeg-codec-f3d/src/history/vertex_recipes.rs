@@ -345,7 +345,7 @@ pub(crate) fn bind_vertex_recipe_history(
 ) -> Result<Vec<LossNote>, CodecError> {
     let (plan, jobs) = prepare_vertex_recipe_history(scopes, timelines, histories, scope_histories);
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |_histories, _h, _s, topology, group, out: &mut Vec<Result<VertexRecipeOutcome, _>>| {
@@ -446,7 +446,7 @@ pub(crate) fn bind_edge_treatment_vertex_history(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let jobs = prepare_edge_treatment_vertex_history(operands, scopes, histories, scope_histories);
     let results = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |_histories, _history_index, _previous_index, topology, group, first_error| {

@@ -3,7 +3,6 @@
 //! vs `PerSide`) from unambiguous stored input and after evaluation states.
 
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use serde::de::DeserializeOwned;
@@ -734,10 +733,11 @@ impl<'a> StateSources<'a> {
             FastMap::with_capacity_and_hasher(design.features.len(), FastBuildHasher::default());
         for (scope, timeline) in timelines.iter().enumerate() {
             for (at, entry) in timeline.features.iter().enumerate() {
-                places
-                    .entry(entry.feature.as_str())
-                    .and_modify(|place| *place = None)
-                    .or_insert(Some((scope, at)));
+                cadmpeg_core::decode::insert_unique(
+                    &mut places,
+                    entry.feature.as_str(),
+                    (scope, at),
+                );
             }
             for problem in &timeline.problems {
                 if let TimelineProblem::RepeatedFeature(feature) = problem {
@@ -757,14 +757,7 @@ impl<'a> StateSources<'a> {
                         .map(ConfigurationId::as_str),
                     position,
                 );
-                match evaluations.entry(state) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(Some(at));
-                    }
-                    Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                }
+                cadmpeg_core::decode::insert_unique(&mut evaluations, state, at);
             }
         }
         let chains = StateChains::new(

@@ -162,9 +162,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             &[scope(42)],
             &[group(42, &[110])],
             &[],
-            crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(
-                &history,
-            )),
+            std::slice::from_ref(&history),
             &std::collections::HashMap::new(),
         )
     })
@@ -449,9 +447,7 @@ fn bind_bounded_shell_operand_with_aliases(
             &[scope(42)],
             &[group(42, &[110])],
             &[],
-            crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(
-                &history,
-            )),
+            std::slice::from_ref(&history),
             &std::collections::HashMap::new(),
         )
     })

@@ -223,7 +223,11 @@ fn single_planar_geometric_relationship_projects_coincident_with_occurrence_cont
         &HashMap::from([(rec, place)]),
         &geom_model,
     );
-    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(losses.len(), 2, "{losses:?}");
+    assert_eq!(
+        losses[1].code,
+        F3dLossCode::FeatureDesignOperandNative.kind()
+    );
     assert_eq!(
         losses[0].code,
         F3dLossCode::AssemblyGeometricAlignmentNative.kind()
@@ -384,8 +388,12 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
         losses.iter().map(|l| l.code.clone()).collect::<Vec<_>>(),
         vec![
             F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
             F3dLossCode::AssemblyDesignJointUnprojected.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
             F3dLossCode::AssemblyDesignJointUnprojected.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
         ]
     );
     let FeatureOperation::Joint(cyl_zero) = &features[0].definition.operation else {
@@ -509,7 +517,10 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         (
             JointKind::Native(nonblank_literal!("f3d:geometric_cylindrical_offset")),
             Some(NativeOption::Length(Dimension::Parameter(offset))),
-            vec![F3dLossCode::AssemblyDesignJointUnprojected.kind()]
+            vec![
+                F3dLossCode::AssemblyDesignJointUnprojected.kind(),
+                F3dLossCode::FeatureDesignOperandNative.kind()
+            ]
         )
     );
     assert_eq!(
@@ -517,7 +528,10 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         (
             JointKind::Concentric,
             None,
-            vec![F3dLossCode::AssemblyGeometricAlignmentNative.kind()]
+            vec![
+                F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+                F3dLossCode::FeatureDesignOperandNative.kind()
+            ]
         )
     );
 }
@@ -572,6 +586,92 @@ fn unresolved_occurrence_path_leaves_context_none_with_descent_loss() {
         panic!("expected Named");
     };
     assert_eq!(picks.as_slice()[0].context, None);
+}
+
+#[test]
+fn an_unplaced_geometric_relationship_component_is_charged_once() {
+    for owner_count in [0, 1, 2] {
+        let mut geom_model = GeometricModel::new();
+        for name in ["own", "own-second"].into_iter().take(owner_count) {
+            let id = super::occurrence(name);
+            geom_model.model.definitions[0].occurrences.push(id.clone());
+            geom_model
+                .model
+                .occurrences
+                .push(cadmpeg_ir::products::Occurrence::new(
+                    id,
+                    definition("unplaced"),
+                    None,
+                ));
+        }
+        let mut features = [geometric_feature("context", 100)];
+        features[0].component = Some(definition("unplaced"));
+        let (param, (rec, place)) =
+            scalar_parameter(&features[0].id, 301, "angle", 0.0, "rad", Vec::new());
+        let relationship = DesignGeometricRelationship {
+            operands: [30, 50].map(|record| DesignGeometricOperand {
+                locator: record + 1,
+                table: record + 2,
+                occurrence_path: vec![record],
+                pose: (record == 30).then(|| cadmpeg_ir::transform::Transform::identity().rows()),
+            }),
+            constraints: vec![DesignGeometricConstraint {
+                relation: 300,
+                form: DesignGeometricForm::Angular,
+                owner: 301,
+                sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
+            }],
+        };
+        let scopes = [relationship_scope(100, Some(relationship))];
+        let losses = run_projection(
+            &mut features,
+            &definition("root"),
+            &scopes,
+            &[param],
+            &HashMap::from([(rec, place)]),
+            &geom_model,
+        );
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            (owner_count != 1)
+                .then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
+                .into_iter()
+                .chain([F3dLossCode::FeatureDesignOperandNative.kind()])
+                .collect::<Vec<_>>(),
+            "{owner_count}"
+        );
+        assert_eq!(features[0].component, Some(definition("unplaced")));
+        let joint = super::the_joint(&features[0]);
+        assert_eq!(
+            joint.kind,
+            JointKind::Angle {
+                angle: Some(Dimension::Parameter(param_id("angle"))),
+                limits: None,
+            }
+        );
+        for (connector, target) in joint.connectors.iter().zip(["b", "a"]) {
+            let JointConnector::Entity(selection) = connector else {
+                panic!("an entity connector")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("named picks")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one pick")
+            };
+            assert_eq!(
+                pick.context,
+                Some(PickContext::InContext {
+                    assembly: cadmpeg_ir::design::selection::DefinitionRef {
+                        definition: definition("root"),
+                        configuration: None,
+                    },
+                    own: (owner_count == 1).then(|| super::path(&["own"])),
+                    target: Some(super::path(&[target])),
+                })
+            );
+        }
+    }
 }
 
 #[test]
@@ -683,7 +783,7 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
         &HashMap::from([pl_ang, pl_conc, pl_len, pl_m0]),
         &geom_model,
     );
-    assert_eq!(losses.len(), 3, "{losses:?}");
+    assert_eq!(losses.len(), 6, "{losses:?}");
 
     let mut ir = CadIr::empty();
     ir.model.product_definitions = geom_model.model.definitions;

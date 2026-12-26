@@ -39,11 +39,11 @@ use super::consumed::{PlannedWants, RankedWant};
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
-    poses_assumed, project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated,
-    unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob,
-    Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, ScopeCurrentView, StateOf,
-    Tail, Tails, Walk,
+    inferred_features, inherited_bodies, linked, mark_current, mark_removals, marked, omitted,
+    parts, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
+    unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry,
+    History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
+    ScopeCurrentView, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -118,10 +118,7 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
     let versions = Versions::new(&head, &Current::new(&current));
-    step(
-        &before, &after, &head, &current, &versions, None, &mut delta,
-    )
-    .expect("the step");
+    step(&before, &after, &head, &current, &versions, &mut delta).expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
 }
@@ -194,6 +191,20 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("component") => native("NewComponent"),
         _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
         _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
+        _ if name.starts_with("source") => FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: crate::design_v11::derived_context::derived_origin(
+                crate::design_v11::derived_context::LinkSource::Document(
+                    ProductDefinitionId::mint("test:model:definition#source")
+                        .expect("identity grammar"),
+                ),
+                None,
+                None,
+            ),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
         _ => family(OperationFamily::Extrude),
     }
@@ -299,49 +310,7 @@ fn project_blob(
     smbh: &[u8],
     body_states: &[i64],
 ) -> Vec<LossNote> {
-    let bytes = f3d_with_smbh(smbh);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("the archive opens");
-    let scan = crate::container::scan(&ctx, root).expect("the archive scans");
-    let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
-    let scope_histories = std::collections::HashMap::new();
-    let history_owners = std::collections::HashMap::new();
-    let walk = super::super::Walk {
-        histories: crate::design_v11::states::HistorySource::Member(&scan),
-        scope_histories: &scope_histories,
-        history_owners: &history_owners,
-        fidelity: &fidelity,
-    };
-    let body_states = super::histories(walk.histories)
-        .expect("the archive reads")
-        .unwrap_or_default()
-        .iter()
-        .flat_map(|history| {
-            body_states
-                .iter()
-                .filter_map(move |state| history.states.get(state).cloned())
-        })
-        .collect();
-    let records = super::super::records::Records {
-        body_states,
-        ..Default::default()
-    };
-    let mut losses = Vec::new();
-    let carried = project(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut design.ir,
-        (&records, &walk),
-        &design.scope,
-        tails,
-        &mut losses,
-    )
-    .expect("the states project")
-    .carried;
-    assert!(carried.is_empty());
-    losses
+    starts::project_scopes(design, tails, smbh, body_states, Vec::new()).0
 }
 
 #[test]
@@ -600,8 +569,6 @@ fn walks(
                         notes: records.notes.clone(),
                         helix_axes_assumed: records.helix_axes_assumed,
                         sequence: 0,
-                        dirty: None,
-                        prior: None,
                     });
                 stepper.state(found, records);
             }
@@ -638,8 +605,6 @@ fn records(records: Topology) -> StateRecords {
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     }
 }
 
@@ -798,6 +763,7 @@ fn run_stopping(
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        inferred: &mut BTreeSet::new(),
     };
     stops.extend(
         reader
@@ -1441,8 +1407,6 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
-                dirty: None,
-                prior: None,
             }),
         )],
     ))];

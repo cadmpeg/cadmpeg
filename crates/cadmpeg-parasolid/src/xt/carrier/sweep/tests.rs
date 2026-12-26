@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::linear_sweep_surface_parameters_with_index_and_budget;
+use super::{linear_sweep_surface_parameters_with_index_and_budget, scale_is_section_radius};
 use crate::test_support::inversion::invert_surface_point;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
     LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
@@ -146,4 +147,60 @@ fn a_seed_selects_the_angular_turn_of_an_ellipse_sweep() {
         invert(&ir, &offset, uv, Some(seed)).expect("the point inverts"),
         turned,
     );
+}
+
+fn scale_fits(section: &SolvedCurveGeometry, millimetres: f64) -> bool {
+    scale_is_section_radius(EvaluationAdmission::Standard, section, millimetres * 1.0e-3)
+        .expect("the evaluation stays within its limits")
+}
+
+/// `y = x²` over `-1 <= x <= 1` in two knot spans. Its curvature radius is
+/// `(1 + 4x²)^1.5 / 2`.
+fn parabola() -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(-1.0, 1.0, 0.0),
+                Point3::new(-0.5, 0.0, 0.0),
+                Point3::new(0.5, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .expect("valid section"),
+    )
+}
+
+#[test]
+fn a_spline_section_scale_is_its_least_radius_at_span_midpoints_or_at_ends() {
+    let section = parabola();
+    assert!(scale_fits(&section, 2.0_f64.sqrt()));
+    assert!(scale_fits(&section, 5.0_f64.powf(1.5) / 2.0));
+    assert!(!scale_fits(&section, 0.5));
+    assert!(!scale_fits(&section, 2.0_f64.sqrt() * (1.0 + 1.0e-6)));
+}
+
+#[test]
+fn a_conic_section_scale_is_its_least_radius() {
+    assert!(scale_fits(&ellipse(), 0.3 * 0.3 / 0.5));
+    assert!(!scale_fits(&ellipse(), 0.5 * 0.5 / 0.3));
+}
+
+#[test]
+fn a_straight_section_scale_is_ten_kilometres() {
+    let straight = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 4.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("valid section"),
+    );
+    assert!(scale_fits(&straight, 1.0e7));
+    assert!(!scale_fits(&straight, 1.0));
 }
