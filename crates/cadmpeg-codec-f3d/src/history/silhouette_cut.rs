@@ -2,6 +2,7 @@
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
 use super::topology_rows::plane_of_face;
+use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
@@ -167,19 +168,11 @@ fn holds_outline(
     plane: (Point3, UnitVector3),
     direction: Vector3,
 ) -> bool {
-    let loop_faces = topology
-        .face_loops
-        .iter()
-        .flat_map(|row| {
-            row.member_refs
-                .iter()
-                .map(move |loop_| (*loop_, row.owner_ref))
-        })
-        .collect::<HashMap<_, _>>();
+    let loop_faces = sole_owners(&topology.face_loops);
     let uses = topology
         .coedge_topology
         .iter()
-        .filter_map(|coedge| Some((coedge.edge, *loop_faces.get(&coedge.owner_loop)?)))
+        .filter_map(|coedge| Some((coedge.edge, (*loop_faces.get(&coedge.owner_loop)?)?)))
         .collect::<Vec<_>>();
     let cut_edges = uses
         .iter()

@@ -3,7 +3,9 @@
 //! plane faces, each the only face in its plane, whose boundary edges are
 //! straight.
 
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::index_from_u32;
@@ -11,9 +13,7 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalRow, AsmHistoricalTopology, HistoricalFaceSurface, SharedVec,
-};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, HistoricalFaceSurface};
 
 const EPS_IN_PLANE_MM: f64 = 1.0e-6;
 
@@ -186,52 +186,12 @@ impl EdgeFaces {
     }
 }
 
-#[inline]
-fn find_last_sorted_row<'a, T: AsmHistoricalRow, R>(
-    rows: &'a SharedVec<T>,
-    key: i64,
-    mut resolve: impl FnMut(&'a T) -> Option<R>,
-) -> Option<R> {
-    if let [flat] = rows.pages() {
-        let mut idx = flat.partition_point(|row| row.key() <= key);
-        while idx > 0 {
-            idx -= 1;
-            let row = &flat[idx];
-            if row.key() != key {
-                break;
-            }
-            if let Some(found) = resolve(row) {
-                return Some(found);
-            }
-        }
-        return None;
-    }
-    let mut idx = rows.partition_point(|row| row.key() <= key);
-    while idx > 0 {
-        idx -= 1;
-        let row = &rows[idx];
-        if row.key() != key {
-            break;
-        }
-        if let Some(found) = resolve(row) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-#[inline]
-fn last_sorted_row<T: AsmHistoricalRow>(rows: &SharedVec<T>, key: i64) -> Option<&T> {
-    find_last_sorted_row(rows, key, Some)
-}
-
 pub(super) struct PlainEdges<'a> {
     topology: &'a AsmHistoricalTopology,
     sides: FastMap<i64, Side>,
     faces_of_edge: FastMap<i64, EdgeFaces>,
     edges_of_face: FastMap<i64, Vec<i64>>,
-    ends_sorted: bool,
-    ends_fallback: OnceLock<FastMap<i64, [Point3; 2]>>,
+    ends: VertexPositions,
     closed: FastSet<i64>,
     alone: FastSet<i64>,
     plane_check: OnceLock<(PlaneOrder, Vec<Vec<Point3>>)>,
@@ -254,23 +214,14 @@ impl<'a> PlainEdges<'a> {
                 sides: FastMap::default(),
                 faces_of_edge: FastMap::default(),
                 edges_of_face: FastMap::default(),
-                ends_sorted: false,
-                ends_fallback: OnceLock::new(),
+                ends: VertexPositions::new(topology),
                 closed: FastSet::default(),
                 alone: FastSet::default(),
                 plane_check: OnceLock::new(),
                 has_unread_face: true,
             };
         }
-        let mut face_of_loop = FastMap::with_capacity_and_hasher(
-            topology.loop_coedges.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for face in &topology.face_loops {
-            for &owned in &face.member_refs {
-                face_of_loop.insert(owned, face.owner_ref);
-            }
-        }
+        let face_of_loop = sole_owners(&topology.face_loops);
         let mut sides = FastMap::with_capacity_and_hasher(
             topology.face_samples.len(),
             std::hash::BuildHasherDefault::default(),
@@ -289,7 +240,7 @@ impl<'a> PlainEdges<'a> {
             std::hash::BuildHasherDefault::default(),
         );
         for coedge in &topology.coedge_topology {
-            if let Some(&face) = face_of_loop.get(&coedge.owner_loop) {
+            if let Some(&Some(face)) = face_of_loop.get(&coedge.owner_loop) {
                 faces_of_edge
                     .entry(coedge.edge)
                     .and_modify(|existing| existing.push(face))
@@ -330,67 +281,17 @@ impl<'a> PlainEdges<'a> {
         for face in faces_of_surface.into_values().flatten() {
             alone.insert(face);
         }
-        let ends_sorted = topology.edge_vertices.in_key_order()
-            && topology.vertex_points.in_key_order()
-            && topology.point_positions.in_key_order();
         Self {
             topology,
             sides,
             faces_of_edge,
             edges_of_face,
-            ends_sorted,
-            ends_fallback: OnceLock::new(),
+            ends: VertexPositions::new(topology),
             closed,
             alone,
             plane_check: OnceLock::new(),
             has_unread_face: false,
         }
-    }
-
-    fn edge_ends(&self, edge: i64) -> Option<[Point3; 2]> {
-        if self.ends_sorted {
-            let vertex_pos = |vertex: i64| {
-                find_last_sorted_row(&self.topology.vertex_points, vertex, |binding| {
-                    last_sorted_row(&self.topology.point_positions, binding.carrier)
-                        .map(|point| point.position)
-                })
-            };
-            return find_last_sorted_row(&self.topology.edge_vertices, edge, |row| {
-                Some([vertex_pos(row.start_vertex)?, vertex_pos(row.end_vertex)?])
-            });
-        }
-        let ends = self.ends_fallback.get_or_init(|| {
-            let mut points = FastMap::with_capacity_and_hasher(
-                self.topology.point_positions.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            for held in &self.topology.point_positions {
-                points.insert(held.point, held.position);
-            }
-            let mut vertices = FastMap::with_capacity_and_hasher(
-                self.topology.vertex_points.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            for binding in &self.topology.vertex_points {
-                if let Some(&pos) = points.get(&binding.carrier) {
-                    vertices.insert(binding.entity, pos);
-                }
-            }
-            let mut map = FastMap::with_capacity_and_hasher(
-                self.topology.edge_vertices.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            for row in &self.topology.edge_vertices {
-                if let (Some(&start), Some(&end)) = (
-                    vertices.get(&row.start_vertex),
-                    vertices.get(&row.end_vertex),
-                ) {
-                    map.insert(row.edge, [start, end]);
-                }
-            }
-            map
-        });
-        ends.get(&edge).copied()
     }
 
     pub(super) fn contains(&self, edge: i64) -> bool {
@@ -447,7 +348,7 @@ impl<'a> PlainEdges<'a> {
             {
                 return None;
             }
-            corners.extend(self.edge_ends(edge)?);
+            corners.extend(self.ends.edge_ends(edge)?);
         }
         Some(corners)
     }

@@ -962,26 +962,10 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
                 Vector3::new(vector.x, 0.0, vector.y)
             }
         };
-        let loops =
-            cadmpeg_f3d_native::history_records::sole_relation_members(&after.face_loops, face)
-                .unwrap();
-        let coedges: Vec<_> = loops
-            .iter()
-            .flat_map(|loop_| {
-                cadmpeg_f3d_native::history_records::sole_relation_members(
-                    &after.loop_coedges,
-                    *loop_,
-                )
-                .unwrap()
-            })
-            .copied()
-            .collect();
-        let edges: Vec<_> = after
-            .coedge_topology
-            .iter()
-            .filter(|row| coedges.contains(&row.coedge))
-            .map(|row| row.edge)
-            .collect();
+        let edges: Vec<_> =
+            cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new(&after)
+                .stated_edges(face)
+                .collect();
         let vertices: Vec<_> = after
             .edge_vertices
             .iter()

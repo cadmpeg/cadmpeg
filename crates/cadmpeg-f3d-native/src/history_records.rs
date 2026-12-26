@@ -1898,13 +1898,6 @@ pub struct AsmHistoricalRelation {
     pub member_refs: Vec<i64>,
 }
 
-pub fn sole_relation_members(
-    rows: &SharedVec<AsmHistoricalRelation>,
-    owner: i64,
-) -> Option<&[i64]> {
-    sole(rows.iter().filter(|row| row.owner_ref == owner)).map(|row| row.member_refs.as_slice())
-}
-
 impl AsmHistoricalTopology {
     pub fn outward_normal(&self, slot: i64) -> Option<Vector3> {
         if !self.faces.contains(&slot) {

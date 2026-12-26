@@ -116,16 +116,15 @@ pub fn walk_bulletin_boards(
     Some(position)
 }
 
-fn materialize_slots<'v, T>(
-    versions: impl IntoIterator<Item = (&'v i64, &'v i64)>,
-    mut load: impl FnMut(i64, i64) -> Option<T>,
+/// The records of `slots` in slot order. `None` when there is no slot or
+/// `load` gives no record for one.
+pub fn materialize_slots<S: Ord, T>(
+    slots: impl IntoIterator<Item = S>,
+    load: impl FnMut(S) -> Option<T>,
 ) -> Option<Vec<T>> {
-    let mut versions: Vec<_> = versions.into_iter().collect();
-    versions.sort_unstable();
-    let records: Vec<_> = versions
-        .into_iter()
-        .map(|(&slot, &revision)| load(slot, revision))
-        .collect::<Option<_>>()?;
+    let mut slots: Vec<_> = slots.into_iter().collect();
+    slots.sort_unstable();
+    let records: Vec<_> = slots.into_iter().map(load).collect::<Option<_>>()?;
     (!records.is_empty()).then_some(records)
 }
 
@@ -139,7 +138,7 @@ pub fn materialize_record_refs<'v, 'a>(
     live: impl Fn(i64) -> bool,
     lookup: impl Fn(i64) -> Option<&'a Record>,
 ) -> Option<Vec<&'a Record>> {
-    materialize_slots(versions, |slot, revision| {
+    materialize_slots(versions, |(&slot, &revision)| {
         let record = lookup(revision)?;
         let dead = |token: &Token| matches!(token, Token::Ref(to) if *to >= 0 && !live(*to));
         (i64::try_from(record.index) == Ok(slot) && !record.tokens.iter().any(dead))
@@ -157,11 +156,10 @@ pub fn materialize_archived_records<'v>(
     authority: ExecutionAuthority,
 ) -> Option<Vec<ArchivedRecord>> {
     let archive = lease.archive();
-    materialize_slots(versions, |slot, revision| {
-        let key = archive.record_key(revision)?;
+    materialize_slots(versions, |(&slot, &revision)| {
+        let key = archive.key_at_slot(revision, slot)?;
         let closed = archive.nonneg_refs(key).iter().all(|to| live(to.get()));
-        (closed && archive.slot_of(key)?.get() == slot)
-            .then(|| lease.materialize_as(key, ledger, authority).ok())?
+        closed.then(|| lease.materialize_as(key, ledger, authority).ok())?
     })
 }
 

@@ -51,7 +51,7 @@ use crate::design::geometry::{
     profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
 };
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::{KeyedRows, Several};
+use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
@@ -1611,21 +1611,18 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 
     fn loop_owner_face(&self) -> &FastMap<i64, Option<i64>> {
-        self.loop_owner_face.get_or_init(|| {
-            use std::hash::BuildHasherDefault;
-            let mut map = FastMap::with_capacity_and_hasher(
-                self.topology.face_loops.len(),
-                BuildHasherDefault::default(),
-            );
-            let owners = self.topology.face_loops.iter().flat_map(|relation| {
-                relation
-                    .member_refs
-                    .iter()
-                    .map(|&loop_id| (loop_id, relation.owner_ref))
-            });
-            cadmpeg_core::decode::extend_unique(&mut map, owners);
-            map
-        })
+        self.loop_owner_face
+            .get_or_init(|| sole_owners(&self.topology.face_loops))
+    }
+
+    /// The faces that use `edge`, one for each coedge. `None` for a coedge
+    /// whose loop has no sole face.
+    fn edge_faces(&self, edge: i64) -> impl Iterator<Item = Option<i64>> + '_ {
+        let owners = self.loop_owner_face();
+        let coedges = self.coedges_by_edge().get(edge).unwrap_or_default();
+        coedges
+            .iter()
+            .map(|row| owners.get(&row.owner_loop).copied().flatten())
     }
 
     fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
@@ -1882,17 +1879,14 @@ fn edge_piece(
         }
     }
     let mut surfaces = Vec::new();
-    if let Some(coedges) = index.coedges_by_edge().get(edge) {
-        let loop_owners = index.loop_owner_face();
-        for row in coedges {
-            let owner = loop_owners.get(&row.owner_loop).copied().flatten()?;
-            if owner == face {
-                continue;
-            }
-            let surface = index.face_surface(owner).ok()??;
-            if !surfaces.contains(&surface) {
-                surfaces.push(surface);
-            }
+    for owner in index.edge_faces(edge) {
+        let owner = owner?;
+        if owner == face {
+            continue;
+        }
+        let surface = index.face_surface(owner).ok()??;
+        if !surfaces.contains(&surface) {
+            surfaces.push(surface);
         }
     }
     let mut cylinders = surfaces

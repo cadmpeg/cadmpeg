@@ -9,6 +9,7 @@ use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
@@ -497,10 +498,7 @@ fn resolve_vertex<'a>(
     )?;
     Ok(vertex.and_then(|vertex| {
         let resolution = DesignVertexResolution::new(state_id, vertex)?;
-        Some((
-            resolution,
-            unique_historical_vertex_position(vertex, topology)?,
-        ))
+        Some((resolution, VertexPositions::new(topology).position(vertex)?))
     }))
 }
 
@@ -586,26 +584,6 @@ pub(super) fn common_vertex<'a>(
     } else {
         None
     }
-}
-
-pub(super) fn unique_historical_vertex_position(
-    vertex: i64,
-    topology: &AsmHistoricalTopology,
-) -> Option<cadmpeg_ir::math::Point3> {
-    let mut bindings = topology
-        .vertex_points
-        .iter()
-        .filter(|binding| binding.entity == vertex);
-    let point = bindings.next()?.carrier;
-    if bindings.next().is_some() {
-        return None;
-    }
-    let mut positions = topology
-        .point_positions
-        .iter()
-        .filter(|position| position.point == point);
-    let position = positions.next()?.position;
-    (positions.next().is_none() && position.is_finite()).then_some(position)
 }
 
 pub(super) fn point_matches(

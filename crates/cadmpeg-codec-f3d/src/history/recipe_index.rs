@@ -2,7 +2,7 @@
 //! Index persistent recipe selectors once per immutable history snapshot.
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, FamilySlots};
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::sync::OnceLock;
 
@@ -113,35 +113,6 @@ fn discriminated_groups(
     groups
 }
 
-enum LiveSlots<'a> {
-    Sorted(&'a cadmpeg_f3d_native::history_records::PagedSlots),
-    Set(FastSet<i64>),
-}
-
-impl<'a> LiveSlots<'a> {
-    fn new(slots: &'a cadmpeg_f3d_native::history_records::PagedSlots) -> Self {
-        if slots.in_key_order() {
-            Self::Sorted(slots)
-        } else {
-            Self::Set(slots.iter().copied().collect())
-        }
-    }
-
-    #[inline]
-    fn contains(&self, slot: i64) -> bool {
-        match self {
-            Self::Sorted(slots) => {
-                if let [flat] = slots.pages() {
-                    flat.binary_search(&slot).is_ok()
-                } else {
-                    slots.binary_search(&slot).is_ok()
-                }
-            }
-            Self::Set(set) => set.contains(&slot),
-        }
-    }
-}
-
 pub(super) struct RecipeTopologyIndex<'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
     by_reference: FastMap<i64, Vec<usize>>,
@@ -150,8 +121,8 @@ pub(super) struct RecipeTopologyIndex<'a> {
 
 impl<'a> RecipeTopologyIndex<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let live_faces = LiveSlots::new(&topology.faces);
-        let live_edges = LiveSlots::new(&topology.edges);
+        let live_faces = FamilySlots::new(&topology.faces);
+        let live_edges = FamilySlots::new(&topology.edges);
         let mut by_reference: FastMap<i64, Vec<usize>> = FastMap::default();
         for (index, tag) in topology.persistent_subentity_tags.iter().enumerate() {
             if tag.design_references.is_empty() {

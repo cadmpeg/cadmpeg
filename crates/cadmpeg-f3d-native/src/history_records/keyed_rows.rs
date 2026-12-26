@@ -144,37 +144,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
 
     pub fn indexed(rows: &'a SharedVec<T>) -> Self {
         let mut keyed = Self::new(rows);
-        if keyed.rows.len() < 64 || keyed.order.is_some() {
-            return keyed;
-        }
-        let first = keyed.rows.get(0).key();
-        let span = keyed.rows.get(keyed.rows.len() - 1).key().abs_diff(first);
-        let Ok(count) = usize::try_from(span / 64 + 1) else {
-            return keyed;
-        };
-        if count > keyed.rows.len() / 2 {
-            return keyed;
-        }
-        let mut blocks = Vec::new();
-        drop(blocks.try_reserve(count));
-        for (rank, row) in keyed.rows.iter().enumerate() {
-            let offset = row.key().abs_diff(first);
-            let Ok(index) = usize::try_from(offset / 64) else {
-                return keyed;
-            };
-            while blocks.len() <= index {
-                blocks.push(RankBlock {
-                    first: rank,
-                    keys: 0,
-                });
-            }
-            let bit = 1_u64 << (offset % 64);
-            if blocks[index].keys & bit != 0 {
-                return keyed;
-            }
-            blocks[index].keys |= bit;
-        }
-        keyed.blocks = blocks;
+        keyed.blocks = rank_blocks(rows).unwrap_or_default();
         keyed
     }
 
@@ -195,18 +165,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     #[inline]
     pub fn rank(&self, key: i64) -> Option<usize> {
         if !self.blocks.is_empty() {
-            let first = self.rows.get(0).key();
-            if key < first {
-                return None;
-            }
-            let offset = key.abs_diff(first);
-            let block = self.blocks.get(usize::try_from(offset / 64).ok()?)?;
-            let bit = 1_u64 << (offset % 64);
-            if block.keys & bit == 0 {
-                return None;
-            }
-            let preceding = (block.keys & (bit - 1)).count_ones();
-            return Some(block.first + usize::try_from(preceding).ok()?);
+            return block_rank(&self.blocks, self.rows.get(0).key(), key);
         }
         let after = match &self.order {
             Some(order) => order.partition_point(|&row| self.rows.get(row).key() <= key),
@@ -284,10 +243,58 @@ fn key_order<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Vec<usize>> {
     })
 }
 
+/// The ranks of the keys of `rows`, one block for 64 key values. `None` where
+/// the table is small, sparse or not in key order, or repeats a key.
+fn rank_blocks<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Vec<RankBlock>> {
+    if rows.len() < 64 || !rows.in_key_order() {
+        return None;
+    }
+    let first = rows[0].key();
+    let span = rows[rows.len() - 1].key().abs_diff(first);
+    let count = usize::try_from(span / 64 + 1).ok()?;
+    if count > rows.len() / 2 {
+        return None;
+    }
+    let mut blocks = Vec::new();
+    drop(blocks.try_reserve(count));
+    for (rank, row) in rows.iter().enumerate() {
+        let offset = row.key().abs_diff(first);
+        let index = usize::try_from(offset / 64).ok()?;
+        while blocks.len() <= index {
+            blocks.push(RankBlock {
+                first: rank,
+                keys: 0,
+            });
+        }
+        let bit = 1_u64 << (offset % 64);
+        if blocks[index].keys & bit != 0 {
+            return None;
+        }
+        blocks[index].keys |= bit;
+    }
+    Some(blocks)
+}
+
+#[inline]
+fn block_rank(blocks: &[RankBlock], first: i64, key: i64) -> Option<usize> {
+    if key < first {
+        return None;
+    }
+    let offset = key.abs_diff(first);
+    let block = blocks.get(usize::try_from(offset / 64).ok()?)?;
+    let bit = 1_u64 << (offset % 64);
+    if block.keys & bit == 0 {
+        return None;
+    }
+    let preceding = (block.keys & (bit - 1)).count_ones();
+    Some(block.first + usize::try_from(preceding).ok()?)
+}
+
 /// The rows of a table that a cache owns, which it sorts at the first lookup.
 pub struct LazyKeyedRows<T> {
     rows: SharedVec<T>,
     order: OnceLock<Option<Vec<usize>>>,
+    blocks: OnceLock<Option<Vec<RankBlock>>>,
 }
 
 impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
@@ -295,20 +302,78 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         Self {
             rows: rows.clone(),
             order: OnceLock::new(),
+            blocks: OnceLock::new(),
         }
     }
 
-    pub fn sole(&self, key: i64) -> Option<&T> {
-        let order = self.order.get_or_init(|| key_order(&self.rows)).as_deref();
-        let at = |rank: usize| &self.rows[order.map_or(rank, |order| order[rank])];
-        let after = match order {
-            Some(order) => order.partition_point(|&row| self.rows[row].key() <= key),
-            None => self.rows.partition_point(|row| row.key() <= key),
-        };
-        let rank = after.checked_sub(1)?;
-        let repeated = rank > 0 && at(rank - 1).key() == key;
-        (at(rank).key() == key && !repeated).then(|| at(rank))
+    pub const fn rows(&self) -> &SharedVec<T> {
+        &self.rows
     }
+
+    fn order(&self) -> Option<&[usize]> {
+        self.order.get_or_init(|| key_order(&self.rows)).as_deref()
+    }
+
+    /// The rank in key order of the first row of `key`.
+    pub fn first_rank(&self, key: i64) -> Option<usize> {
+        let (rank, row) = match self.order() {
+            Some(order) => {
+                let rank = order.partition_point(|&row| self.rows[row].key() < key);
+                (rank, *order.get(rank)?)
+            }
+            None => {
+                let rank = self.rows.partition_point(|row| row.key() < key);
+                (rank, rank)
+            }
+        };
+        (self.rows.get(row)?.key() == key).then_some(rank)
+    }
+
+    /// Finds the keys of a dense table without a search from now on.
+    pub fn ensure_dense(&self) {
+        self.blocks.get_or_init(|| rank_blocks(&self.rows));
+    }
+
+    #[inline]
+    pub fn sole(&self, key: i64) -> Option<&T> {
+        if let Some(Some(blocks)) = self.blocks.get() {
+            return block_rank(blocks, self.rows[0].key(), key).map(|rank| &self.rows[rank]);
+        }
+        if let Some(order) = self.order() {
+            let after = order.partition_point(|&row| self.rows[row].key() <= key);
+            return last_if_sole(after, key, |rank| &self.rows[order[rank]]);
+        }
+        if let [flat] = self.rows.pages() {
+            let after = flat.partition_point(|row| row.key() <= key);
+            return last_if_sole(after, key, |rank| &flat[rank]);
+        }
+        let after = self.rows.partition_point(|row| row.key() <= key);
+        last_if_sole(after, key, |rank| &self.rows[rank])
+    }
+}
+
+/// The row before `after`, where it alone has `key`.
+#[inline]
+fn last_if_sole<'r, T: AsmHistoricalRow>(
+    after: usize,
+    key: i64,
+    at: impl Fn(usize) -> &'r T,
+) -> Option<&'r T> {
+    let rank = after.checked_sub(1)?;
+    let row = at(rank);
+    let repeated = rank > 0 && at(rank - 1).key() == key;
+    (row.key() == key && !repeated).then_some(row)
+}
+
+/// The owner of each member that `relations` name once.
+pub fn sole_owners(relations: &SharedVec<AsmHistoricalRelation>) -> FastMap<i64, Option<i64>> {
+    let members = relations.iter().flat_map(|relation| {
+        relation
+            .member_refs
+            .iter()
+            .map(|member| (*member, relation.owner_ref))
+    });
+    sized_unique_rows(relations.len(), members)
 }
 
 pub fn unique_rows<K: Eq + std::hash::Hash, V>(
@@ -332,7 +397,7 @@ pub fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
 #[cfg(test)]
 mod tests {
     use super::{KeyedRows, LazyKeyedRows, Several};
-    use crate::history_records::{AsmHistoricalCarrierBinding, SharedVec};
+    use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalRow, SharedVec};
 
     fn binding(entity: i64) -> AsmHistoricalCarrierBinding {
         AsmHistoricalCarrierBinding {
@@ -411,11 +476,24 @@ mod tests {
     fn a_table_that_a_cache_owns_gives_the_sole_rows_of_the_borrowed_one() {
         let ordered: SharedVec<_> = [3, 5, 5, 8, 9, 9, 9, 12].map(binding).into_iter().collect();
         let unordered: SharedVec<_> = [9, 5, 12, 9, 3, 8, 5, 9].map(binding).into_iter().collect();
-        for table in [&ordered, &unordered, &SharedVec::default()] {
+        let dense: SharedVec<_> = (0..128).map(|key| binding(1000 + key * 2)).collect();
+        for (table, keys) in [
+            (&ordered, 2..=13),
+            (&unordered, 2..=13),
+            (&SharedVec::default(), 2..=13),
+            (&dense, 999..=1256),
+        ] {
             let (owned, borrowed) = (LazyKeyedRows::new(table), KeyedRows::new(table));
-            for key in 2..=13 {
-                assert_eq!(owned.sole(key), borrowed.sole(key), "{key}");
-            }
+            let agree = || {
+                for key in keys.clone() {
+                    assert_eq!(owned.sole(key), borrowed.sole(key), "{key}");
+                    let first = (0..table.len()).find(|&rank| borrowed.at(rank).key() == key);
+                    assert_eq!(owned.first_rank(key), first, "{key}");
+                }
+            };
+            agree();
+            owned.ensure_dense();
+            agree();
         }
     }
 

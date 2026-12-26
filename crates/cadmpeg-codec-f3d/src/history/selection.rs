@@ -5,13 +5,14 @@ use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
-use super::topology_rows::{plane_of_face, sole_owners, surface_of_face};
+use super::topology_rows::{plane_of_face, surface_of_face};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
     EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     fast_map::{FastMap, FastSet},
@@ -2153,38 +2154,14 @@ pub(super) fn historical_mirror_coedge_plane(
     }
 
     let mut faces = BTreeSet::new();
+    let loop_of = sole_owners(&topology.loop_coedges);
+    let face_of = sole_owners(&topology.face_loops);
     for coedge_ref in radial_cycle {
-        let coedge = coedges.get(&coedge_ref)?;
-        let mut loop_relations = topology.loop_coedges.iter().filter(|relation| {
-            relation.owner_ref == coedge.owner_loop && relation.member_refs.contains(&coedge_ref)
-        });
-        let loop_relation = loop_relations.next()?;
-        if loop_relations.next().is_some()
-            || loop_relation
-                .member_refs
-                .iter()
-                .filter(|member| **member == coedge_ref)
-                .count()
-                != 1
-        {
+        let owner_loop = coedges.get(&coedge_ref)?.owner_loop;
+        if loop_of.get(&coedge_ref) != Some(&Some(owner_loop)) {
             return None;
         }
-        let mut face_relations = topology
-            .face_loops
-            .iter()
-            .filter(|relation| relation.member_refs.contains(&coedge.owner_loop));
-        let face_relation = face_relations.next()?;
-        if face_relations.next().is_some()
-            || face_relation
-                .member_refs
-                .iter()
-                .filter(|member| **member == coedge.owner_loop)
-                .count()
-                != 1
-        {
-            return None;
-        }
-        faces.insert(face_relation.owner_ref);
+        faces.insert((*face_of.get(&owner_loop)?)?);
     }
 
     let mut planes = Vec::new();

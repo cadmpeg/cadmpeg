@@ -8,7 +8,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
 use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalRelation, AsmHistoricalTopology, PagedSlots, SharedVec,
+    AsmHistoricalRelation, AsmHistoricalTopology, FamilySlots, SharedVec,
 };
 
 pub(super) fn terminal_edge_recipe_faces(
@@ -177,32 +177,6 @@ pub(super) fn shared_support_edges<'a>(
         })
 }
 
-struct SlotLookup<'a> {
-    slots: &'a PagedSlots,
-    sorted: bool,
-    fallback: std::cell::OnceCell<FastSet<i64>>,
-}
-
-impl<'a> SlotLookup<'a> {
-    fn new(slots: &'a PagedSlots) -> Self {
-        Self {
-            slots,
-            sorted: slots.in_key_order(),
-            fallback: std::cell::OnceCell::new(),
-        }
-    }
-
-    fn contains(&self, slot: i64) -> bool {
-        if self.sorted {
-            self.slots.binary_search(&slot).is_ok()
-        } else {
-            self.fallback
-                .get_or_init(|| self.slots.iter().copied().collect())
-                .contains(&slot)
-        }
-    }
-}
-
 fn scoped_owners(
     relations: &SharedVec<AsmHistoricalRelation>,
     needed: &FastSet<i64>,
@@ -231,7 +205,7 @@ pub(super) fn treatment_face_supports(
     if inserted_faces.is_empty() {
         return Vec::new();
     }
-    let preceding_surfaces = SlotLookup::new(&preceding.surfaces);
+    let preceding_surfaces = FamilySlots::new(&preceding.surfaces);
     let result_carriers = KeyedRows::new(&result.face_surfaces);
     let mut candidates = Vec::new();
     let mut candidate_edges = FastSet::<i64>::default();
@@ -251,8 +225,8 @@ pub(super) fn treatment_face_supports(
     if candidates.is_empty() {
         return Vec::new();
     }
-    let preceding_faces = SlotLookup::new(&preceding.faces);
-    let result_faces = SlotLookup::new(&result.faces);
+    let preceding_faces = FamilySlots::new(&preceding.faces);
+    let result_faces = FamilySlots::new(&result.faces);
     let preceding_carriers = KeyedRows::new(&preceding.face_surfaces);
     let result_face_loops = KeyedRows::new(&result.face_loops);
     let coedges = KeyedRows::new(&result.coedge_topology);

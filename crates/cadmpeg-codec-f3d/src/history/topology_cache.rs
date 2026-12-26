@@ -4,8 +4,8 @@ use super::cache::SnapshotCache;
 use super::selection::EdgeContextIndex;
 use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, LazyFaceBoundaries};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
-use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, PagedSlots};
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, LazyKeyedRows};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 #[cfg(test)]
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -13,54 +13,16 @@ use std::sync::{Arc, OnceLock};
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
 struct LazyBoundarySource {
-    faces: PagedSlots,
-    faces_order: OnceLock<Option<Vec<usize>>>,
+    faces: LazyKeyedRows<i64>,
     boundaries: LazyFaceBoundaries,
 }
 
 impl LazyBoundarySource {
     fn new(topology: &AsmHistoricalTopology) -> Self {
         Self {
-            faces: topology.faces.clone(),
-            faces_order: OnceLock::new(),
+            faces: LazyKeyedRows::new(&topology.faces),
             boundaries: LazyFaceBoundaries::new(topology),
         }
-    }
-
-    fn faces_order(&self) -> Option<&[usize]> {
-        self.faces_order
-            .get_or_init(|| {
-                (!self.faces.in_key_order()).then(|| {
-                    let mut order: Vec<usize> = (0..self.faces.len()).collect();
-                    order.sort_by_key(|&index| self.faces[index]);
-                    order
-                })
-            })
-            .as_deref()
-    }
-
-    fn face_rank(&self, face: i64) -> Option<usize> {
-        if let Some(order) = self.faces_order() {
-            let mut pos = order
-                .binary_search_by_key(&face, |&index| self.faces[index])
-                .ok()?;
-            while pos > 0 && self.faces[order[pos - 1]] == face {
-                pos -= 1;
-            }
-            return Some(pos);
-        }
-        if let [flat] = self.faces.pages() {
-            let mut pos = flat.binary_search(&face).ok()?;
-            while pos > 0 && flat[pos - 1] == face {
-                pos -= 1;
-            }
-            return Some(pos);
-        }
-        let mut pos = self.faces.binary_search(&face).ok()?;
-        while pos > 0 && self.faces[pos - 1] == face {
-            pos -= 1;
-        }
-        Some(pos)
     }
 
     fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
@@ -112,9 +74,12 @@ impl BoundaryEdges {
     pub(super) fn get(&self, face: i64) -> Option<&[i64]> {
         match &self.inner {
             BoundaryEdgesInner::Lazy { source, slots } => {
-                let rank = source.face_rank(face)?;
-                let slots = slots
-                    .get_or_init(|| (0..source.faces.len()).map(|_| OnceLock::new()).collect());
+                let rank = source.faces.first_rank(face)?;
+                let slots = slots.get_or_init(|| {
+                    (0..source.faces.rows().len())
+                        .map(|_| OnceLock::new())
+                        .collect()
+                });
                 slots[rank]
                     .get_or_init(|| source.compute_edges(face))
                     .as_deref()
@@ -134,6 +99,7 @@ impl BoundaryEdges {
                 let mut seen = FastSet::default();
                 source
                     .faces
+                    .rows()
                     .iter()
                     .copied()
                     .filter(|&face| seen.insert(face))

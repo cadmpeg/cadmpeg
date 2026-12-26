@@ -3,8 +3,8 @@
 //! and the binding of `Fillet` and `Chamfer` edges from their transitions.
 
 use super::blend_spine::{
-    blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, CylinderAxis,
-    EdgeGeometry, EdgeRows,
+    blend_spines, cylinder_axes, edge_points, plane_rows, BlendSpine, CylinderAxis, EdgeGeometry,
+    EdgeRows,
 };
 use super::tied_members::ReplacedEdges;
 use super::topology_cache::BoundaryEdges;
@@ -13,6 +13,7 @@ use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
@@ -89,7 +90,7 @@ struct BlendRows<'a> {
     output_boundaries: &'a BoundaryEdges,
     input_carriers: &'a FastMap<i64, Option<i64>>,
     input_points: FastMap<i64, Option<Point3>>,
-    input_ends: FastMap<i64, Option<[Point3; 2]>>,
+    input_ends: VertexPositions,
     output_points: FastMap<i64, Option<Point3>>,
     planes: FastMap<i64, Option<(Point3, Vector3)>>,
     owners: FastMap<i64, Vec<i64>>,
@@ -116,7 +117,7 @@ impl<'a> BlendRows<'a> {
             output_boundaries,
             input_carriers,
             input_points: edge_points(input),
-            input_ends: edge_ends(input),
+            input_ends: VertexPositions::new(input),
             output_points: edge_points(output),
             planes: plane_rows(input),
             owners,
@@ -143,7 +144,7 @@ impl<'a> BlendRows<'a> {
         let (low, high) = self.extent(blend_face, axis)?;
         let mut edges = Vec::new();
         for edge in shared {
-            let [start, end] = self.input_ends.get(edge).copied().flatten()?;
+            let [start, end] = self.input_ends.edge_ends(*edge)?;
             let (start, end) = (axis.position(start), axis.position(end));
             if start.min(end) > high + FILLET_BLEND_COVER_TOLERANCE
                 || start.max(end) < low - FILLET_BLEND_COVER_TOLERANCE

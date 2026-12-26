@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{
-    ArchiveKey, ArchiveLease, ArchivedRecord, ChunkSummary, ExecutionAuthority, MemoryLedger,
-    MemoryReservation, RevisionMeta,
+    materialize_slots, ArchiveKey, ArchiveLease, ArchivedRecord, ChunkSummary, ExecutionAuthority,
+    MemoryLedger, MemoryReservation, RevisionMeta,
 };
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{u64_from_index, work_units, DecodeContext, ResourceLimit, WorkBudget};
@@ -501,11 +501,8 @@ fn body_record_closure_from_lease(
     let mut incoming_containers: FastMap<i64, Vec<i64>> = FastMap::default();
     let mut incoming_attribs: FastMap<i64, Vec<i64>> = FastMap::default();
     for (&slot, &rev) in versions {
-        let key = archive.record_key(rev)?;
+        let key = archive.key_at_slot(rev, slot)?;
         let meta = archive.meta(key)?;
-        if meta.resolved_slot().get() != slot {
-            return None;
-        }
         for &target in archive.nonneg_refs(key) {
             if !versions.contains_key(&target.get()) {
                 return None;
@@ -584,18 +581,10 @@ fn body_record_closure_from_lease(
         }
     }
 
-    let mut slots: Vec<i64> = visited.into_iter().collect();
-    slots.sort_unstable();
-    let mut records = Vec::with_capacity(slots.len());
-    for slot in slots {
-        let rev = versions.get(&slot)?;
-        let key = archive.record_key(*rev)?;
-        if archive.slot_of(key)?.get() != slot {
-            return None;
-        }
-        records.push(lease.materialize_as(key, ledger, authority).ok()?);
-    }
-    Some(records)
+    materialize_slots(visited, |slot| {
+        let key = archive.key_at_slot(*versions.get(&slot)?, slot)?;
+        lease.materialize_as(key, ledger, authority).ok()
+    })
 }
 
 fn decode_kind_table(

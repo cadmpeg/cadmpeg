@@ -13,7 +13,7 @@ use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::face_points::FacePoints;
+use cadmpeg_f3d_native::history_records::face_points::{FacePoints, VertexPositions};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::{
     sketch_relations::SketchRelationOperand,
@@ -7442,6 +7442,7 @@ fn historical_entity_positions(
 ) -> Option<Vec<Point3>> {
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
+    let vertices = VertexPositions::new(topology);
     let mut positions = Vec::new();
     let mut edge_refs = Vec::new();
     match kind {
@@ -7491,9 +7492,7 @@ fn historical_entity_positions(
             }
         }
         AsmHistoricalEntityKind::Vertex => {
-            for point in historical_vertex_positions(topology, local_id) {
-                positions.push(point);
-            }
+            positions.extend(vertices.position(local_id));
         }
         AsmHistoricalEntityKind::Point => {
             for point in topology
@@ -7542,37 +7541,9 @@ fn historical_entity_positions(
         }
     }
     for edge_ref in edge_refs {
-        let edge = topology
-            .edge_vertices
-            .iter()
-            .find(|edge| edge.edge == edge_ref)?;
-        let mut start = historical_vertex_positions(topology, edge.start_vertex).peekable();
-        let mut end = historical_vertex_positions(topology, edge.end_vertex).peekable();
-        if start.peek().is_none() || end.peek().is_none() {
-            return None;
-        }
-        for point in start.chain(end) {
-            positions.push(point);
-        }
+        positions.extend(vertices.edge_ends(edge_ref)?);
     }
     (!positions.is_empty()).then_some(positions)
-}
-
-fn historical_vertex_positions(
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-    vertex_ref: i64,
-) -> impl Iterator<Item = Point3> + '_ {
-    topology
-        .vertex_points
-        .iter()
-        .filter(move |binding| binding.entity == vertex_ref)
-        .filter_map(|binding| {
-            topology
-                .point_positions
-                .iter()
-                .find(|point| point.point == binding.carrier)
-                .map(|point| point.position)
-        })
 }
 
 pub(super) fn point_on_sketch_curve(

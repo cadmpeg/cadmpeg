@@ -302,9 +302,9 @@ fn inserted_sides_agree(
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         for (edge, start, end) in loops.into_iter().flatten() {
-            if !edge_height_is_bounded(after, frame, edge, start, end, tolerance)
+            if !edge_height_is_bounded(&index, frame, edge, start, end, tolerance)
                 && !bounded_lateral_ellipse(
-                    after,
+                    &index,
                     binding.carrier,
                     edge,
                     frame,
@@ -313,7 +313,7 @@ fn inserted_sides_agree(
                     tolerance,
                 )
                 && !bounded_lateral_cylinder_cap(
-                    after,
+                    &index,
                     binding.carrier,
                     edge,
                     frame,
@@ -677,32 +677,16 @@ fn lateral_carrier_agrees(
     false
 }
 
-fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
-    let mut surfaces = HashSet::new();
-    for row in topology
-        .coedge_topology
-        .iter()
-        .filter(|row| row.edge == edge)
-    {
-        for face in topology
-            .face_loops
-            .iter()
-            .filter(|face| face.member_refs.contains(&row.owner_loop))
-        {
-            surfaces.extend(
-                topology
-                    .face_surfaces
-                    .iter()
-                    .filter(|binding| binding.entity == face.owner_ref)
-                    .map(|binding| binding.carrier),
-            );
-        }
-    }
-    surfaces
+fn edge_surfaces(index: &HistoricalTopologyIndex<'_>, edge: i64) -> HashSet<i64> {
+    index
+        .edge_faces(edge)
+        .flatten()
+        .filter_map(|face| index.face_surface(face).ok()?)
+        .collect()
 }
 
 fn bounded_lateral_cylinder_cap(
-    topology: &AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
     surface: i64,
     edge: i64,
     frame: &PlaneFrame,
@@ -710,6 +694,7 @@ fn bounded_lateral_cylinder_cap(
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
+    let topology = index.topology;
     let Some(lateral) = topology
         .surface_cylinders
         .iter()
@@ -717,7 +702,7 @@ fn bounded_lateral_cylinder_cap(
     else {
         return false;
     };
-    let surfaces = edge_surfaces(topology, edge);
+    let surfaces = edge_surfaces(index, edge);
     topology
         .surface_cylinders
         .iter()
@@ -759,7 +744,7 @@ fn bounded_lateral_cylinder_cap(
 }
 
 fn bounded_lateral_ellipse(
-    topology: &AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
     surface: i64,
     edge: i64,
     frame: &PlaneFrame,
@@ -767,6 +752,7 @@ fn bounded_lateral_ellipse(
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
+    let topology = index.topology;
     let Some(plane) = topology
         .surface_planes
         .iter()
@@ -779,7 +765,7 @@ fn bounded_lateral_ellipse(
         return false;
     }
     let tangent = tangent.scale(1.0 / tangent.norm());
-    let surfaces = edge_surfaces(topology, edge);
+    let surfaces = edge_surfaces(index, edge);
     for cylinder in topology
         .surface_cylinders
         .iter()
@@ -822,13 +808,14 @@ fn bounded_lateral_ellipse(
 }
 
 fn edge_height_is_bounded(
-    topology: &AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
     frame: &PlaneFrame,
     edge: i64,
     start: Point3,
     end: Point3,
     tolerance: f64,
 ) -> bool {
+    let topology = index.topology;
     let axis = topology
         .edge_curves
         .iter()
@@ -852,12 +839,9 @@ fn edge_height_is_bounded(
     if (frame.height(start) - frame.height(end)).abs() > tolerance {
         return false;
     }
-    let index = HistoricalTopologyIndex::new(topology);
-    topology.coedge_topology.iter().filter(|row| row.edge == edge).any(|row| {
-        topology.face_loops.iter().filter(|face| face.member_refs.contains(&row.owner_loop)).any(|face| {
-            matches!(parallel_plane(&index, face.owner_ref, frame.normal), ParallelPlane::At(point)
-                if (frame.height(point) - frame.height(start)).abs() <= tolerance)
-        })
+    index.edge_faces(edge).flatten().any(|face| {
+        matches!(parallel_plane(index, face, frame.normal), ParallelPlane::At(point)
+            if (frame.height(point) - frame.height(start)).abs() <= tolerance)
     })
 }
 

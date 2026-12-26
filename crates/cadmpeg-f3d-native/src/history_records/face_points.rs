@@ -89,8 +89,7 @@ pub struct LazyFaceBoundaries {
     pub face_loops: LazyKeyedRows<AsmHistoricalRelation>,
     pub loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
     pub coedges: LazyKeyedRows<AsmHistoricalCoedge>,
-    pub vertex_points: LazyKeyedRows<AsmHistoricalCarrierBinding>,
-    pub positions: LazyKeyedRows<AsmHistoricalPoint>,
+    pub vertices: VertexPositions,
 }
 
 impl LazyFaceBoundaries {
@@ -99,8 +98,7 @@ impl LazyFaceBoundaries {
             face_loops: LazyKeyedRows::new(&topology.face_loops),
             loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
             coedges: LazyKeyedRows::new(&topology.coedge_topology),
-            vertex_points: LazyKeyedRows::new(&topology.vertex_points),
-            positions: LazyKeyedRows::new(&topology.point_positions),
+            vertices: VertexPositions::new(topology),
         }
     }
 
@@ -116,6 +114,33 @@ impl LazyFaceBoundaries {
             |coedge| self.coedges.sole(coedge),
             visit,
         )
+    }
+}
+
+/// The positions of the vertices and the edge ends of a state, for the rows
+/// that are sole.
+pub struct VertexPositions {
+    edges: LazyKeyedRows<AsmHistoricalEdge>,
+    pub points: LazyKeyedRows<AsmHistoricalCarrierBinding>,
+    pub positions: LazyKeyedRows<AsmHistoricalPoint>,
+}
+
+impl VertexPositions {
+    pub fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self {
+            edges: LazyKeyedRows::new(&topology.edge_vertices),
+            points: LazyKeyedRows::new(&topology.vertex_points),
+            positions: LazyKeyedRows::new(&topology.point_positions),
+        }
+    }
+
+    pub fn position(&self, vertex: i64) -> Option<Point3> {
+        stored_position(vertex, |v| self.points.sole(v), |p| self.positions.sole(p))
+    }
+
+    pub fn edge_ends(&self, edge: i64) -> Option<[Point3; 2]> {
+        let [start, end] = ends(self.edges.sole(edge)?);
+        Some([self.position(start)?, self.position(end)?])
     }
 }
 
@@ -145,8 +170,11 @@ impl<'a> FacePoints<'a> {
     }
 
     pub fn sole_vertex_position(&self, vertex: i64) -> Option<Point3> {
-        let point = self.vertex_points.sole(vertex)?.carrier;
-        Some(self.positions.sole(point)?.position)
+        stored_position(
+            vertex,
+            |vertex| self.vertex_points.sole(vertex),
+            |point| self.positions.sole(point),
+        )
     }
 
     pub fn stated(&self, face: i64) -> Vec<Point3> {
@@ -199,9 +227,20 @@ impl<'a> FacePoints<'a> {
     }
 
     fn position(&self, vertex: i64) -> Option<Point3> {
-        let point = self.vertex_points.first(vertex)?.carrier;
-        Some(self.positions.first(point)?.position)
+        stored_position(
+            vertex,
+            |vertex| self.vertex_points.first(vertex),
+            |point| self.positions.first(point),
+        )
     }
+}
+
+fn stored_position<'t>(
+    vertex: i64,
+    point_of: impl Fn(i64) -> Option<&'t AsmHistoricalCarrierBinding>,
+    position_of: impl Fn(i64) -> Option<&'t AsmHistoricalPoint>,
+) -> Option<Point3> {
+    Some(position_of(point_of(vertex)?.carrier)?.position)
 }
 
 fn ends(edge: &AsmHistoricalEdge) -> [i64; 2] {

@@ -281,7 +281,7 @@ pub(super) fn historical_loop_boundary(
     }
     let mut points = Vec::new();
     for vertex in &vertices {
-        let Some(binding) = index.vertex_points.sole(vertex.vertex_slot) else {
+        let Some(binding) = index.vertices.points.sole(vertex.vertex_slot) else {
             return DesignHistoricalLoopBoundary::Vertices(vertices);
         };
 
@@ -292,7 +292,7 @@ pub(super) fn historical_loop_boundary(
     }
     let mut positions = Vec::new();
     for point in &points {
-        let Some(row) = index.positions.sole(point.point_slot) else {
+        let Some(row) = index.vertices.positions.sole(point.point_slot) else {
             return DesignHistoricalLoopBoundary::Points(points);
         };
 

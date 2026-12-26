@@ -5,9 +5,9 @@ use super::cache::SnapshotCache;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalRow,
-    AsmHistoricalTopology, PagedSlots, SharedVec,
+    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -111,152 +111,12 @@ struct BoundaryRecipe<'a> {
     candidates: BTreeSet<i64>,
 }
 
-struct DenseBlock {
-    first: usize,
-    keys: u64,
-}
-
-enum KeyStatus<T> {
-    Absent,
-    Sole(T),
-    Duplicate,
-}
-
-struct SortedTable<T> {
-    rows: SharedVec<T>,
-    order: OnceLock<Option<Vec<usize>>>,
-    dense: OnceLock<Option<Vec<DenseBlock>>>,
-}
-
-impl<T: AsmHistoricalRow> SortedTable<T> {
-    fn new(rows: &SharedVec<T>) -> Self {
-        Self {
-            rows: rows.clone(),
-            order: OnceLock::new(),
-            dense: OnceLock::new(),
-        }
-    }
-
-    fn order(&self) -> Option<&[usize]> {
-        self.order
-            .get_or_init(|| {
-                (!self.rows.in_key_order()).then(|| {
-                    let mut order: Vec<usize> = (0..self.rows.len()).collect();
-                    order.sort_by_key(|&index| self.rows[index].key());
-                    order
-                })
-            })
-            .as_deref()
-    }
-
-    fn ensure_dense(&self) {
-        self.dense.get_or_init(|| {
-            if self.rows.len() < 64 || !self.rows.in_key_order() {
-                return None;
-            }
-            let first = self.rows[0].key();
-            let span = self.rows[self.rows.len() - 1].key().abs_diff(first);
-            let count = usize::try_from(span / 64 + 1).ok()?;
-            if count > self.rows.len() / 2 {
-                return None;
-            }
-            let mut blocks = Vec::new();
-            drop(blocks.try_reserve(count));
-            for (rank, row) in self.rows.iter().enumerate() {
-                let offset = row.key().abs_diff(first);
-                let index = usize::try_from(offset / 64).ok()?;
-                while blocks.len() <= index {
-                    blocks.push(DenseBlock {
-                        first: rank,
-                        keys: 0,
-                    });
-                }
-                let bit = 1_u64 << (offset % 64);
-                if blocks[index].keys & bit != 0 {
-                    return None;
-                }
-                blocks[index].keys |= bit;
-            }
-            Some(blocks)
-        });
-    }
-
-    #[inline]
-    fn sole_status(&self, key: i64) -> KeyStatus<&T> {
-        if let Some(Some(blocks)) = self.dense.get() {
-            let first = self.rows[0].key();
-            if key < first {
-                return KeyStatus::Absent;
-            }
-            let offset = key.abs_diff(first);
-            let Some(block) = usize::try_from(offset / 64)
-                .ok()
-                .and_then(|idx| blocks.get(idx))
-            else {
-                return KeyStatus::Absent;
-            };
-            let bit = 1_u64 << (offset % 64);
-            if block.keys & bit == 0 {
-                return KeyStatus::Absent;
-            }
-            let Ok(preceding) = usize::try_from((block.keys & (bit - 1)).count_ones()) else {
-                return KeyStatus::Absent;
-            };
-            return KeyStatus::Sole(&self.rows[block.first + preceding]);
-        }
-        if let Some(order) = self.order() {
-            let Ok(pos) = order.binary_search_by_key(&key, |&index| self.rows[index].key()) else {
-                return KeyStatus::Absent;
-            };
-            let dup_left = pos > 0 && self.rows[order[pos - 1]].key() == key;
-            let dup_right = pos + 1 < order.len() && self.rows[order[pos + 1]].key() == key;
-            return if dup_left || dup_right {
-                KeyStatus::Duplicate
-            } else {
-                KeyStatus::Sole(&self.rows[order[pos]])
-            };
-        }
-        let pages = self.rows.pages();
-        if let [flat] = pages {
-            let Ok(idx) = flat.binary_search_by_key(&key, AsmHistoricalRow::key) else {
-                return KeyStatus::Absent;
-            };
-            let dup_left = idx > 0 && flat[idx - 1].key() == key;
-            let dup_right = idx + 1 < flat.len() && flat[idx + 1].key() == key;
-            return if dup_left || dup_right {
-                KeyStatus::Duplicate
-            } else {
-                KeyStatus::Sole(&flat[idx])
-            };
-        }
-        let Ok(idx) = self.rows.binary_search_by_key(&key, AsmHistoricalRow::key) else {
-            return KeyStatus::Absent;
-        };
-        let dup_left = idx > 0 && self.rows[idx - 1].key() == key;
-        let dup_right = idx + 1 < self.rows.len() && self.rows[idx + 1].key() == key;
-        if dup_left || dup_right {
-            KeyStatus::Duplicate
-        } else {
-            KeyStatus::Sole(&self.rows[idx])
-        }
-    }
-
-    #[inline]
-    fn sole(&self, key: i64) -> Option<&T> {
-        match self.sole_status(key) {
-            KeyStatus::Sole(row) => Some(row),
-            KeyStatus::Absent | KeyStatus::Duplicate => None,
-        }
-    }
-}
-
 struct RecipeSource {
-    faces: PagedSlots,
-    faces_order: OnceLock<Option<Vec<usize>>>,
-    face_loops: SortedTable<AsmHistoricalRelation>,
-    loop_coedges: SortedTable<AsmHistoricalRelation>,
-    coedges: SortedTable<AsmHistoricalCoedge>,
-    edge_vertices: SortedTable<AsmHistoricalEdge>,
+    faces: LazyKeyedRows<i64>,
+    face_loops: LazyKeyedRows<AsmHistoricalRelation>,
+    loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
+    coedges: LazyKeyedRows<AsmHistoricalCoedge>,
+    edge_vertices: LazyKeyedRows<AsmHistoricalEdge>,
 }
 
 type BoundarySlots = Box<[OnceLock<Option<Box<FaceBoundaryData>>>]>;
@@ -264,12 +124,11 @@ type BoundarySlots = Box<[OnceLock<Option<Box<FaceBoundaryData>>>]>;
 impl RecipeSource {
     fn new(topology: &AsmHistoricalTopology) -> Self {
         Self {
-            faces: topology.faces.clone(),
-            faces_order: OnceLock::new(),
-            face_loops: SortedTable::new(&topology.face_loops),
-            loop_coedges: SortedTable::new(&topology.loop_coedges),
-            coedges: SortedTable::new(&topology.coedge_topology),
-            edge_vertices: SortedTable::new(&topology.edge_vertices),
+            faces: LazyKeyedRows::new(&topology.faces),
+            face_loops: LazyKeyedRows::new(&topology.face_loops),
+            loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
+            coedges: LazyKeyedRows::new(&topology.coedge_topology),
+            edge_vertices: LazyKeyedRows::new(&topology.edge_vertices),
         }
     }
 
@@ -278,42 +137,6 @@ impl RecipeSource {
         self.loop_coedges.ensure_dense();
         self.coedges.ensure_dense();
         self.edge_vertices.ensure_dense();
-    }
-
-    fn faces_order(&self) -> Option<&[usize]> {
-        self.faces_order
-            .get_or_init(|| {
-                (!self.faces.in_key_order()).then(|| {
-                    let mut order: Vec<usize> = (0..self.faces.len()).collect();
-                    order.sort_by_key(|&index| self.faces[index]);
-                    order
-                })
-            })
-            .as_deref()
-    }
-
-    fn face_rank(&self, face: i64) -> Option<usize> {
-        if let Some(order) = self.faces_order() {
-            let mut pos = order
-                .binary_search_by_key(&face, |&index| self.faces[index])
-                .ok()?;
-            while pos > 0 && self.faces[order[pos - 1]] == face {
-                pos -= 1;
-            }
-            return Some(pos);
-        }
-        if let [flat] = self.faces.pages() {
-            let mut pos = flat.binary_search(&face).ok()?;
-            while pos > 0 && flat[pos - 1] == face {
-                pos -= 1;
-            }
-            return Some(pos);
-        }
-        let mut pos = self.faces.binary_search(&face).ok()?;
-        while pos > 0 && self.faces[pos - 1] == face {
-            pos -= 1;
-        }
-        Some(pos)
     }
 
     fn compute_face_boundary(
@@ -427,7 +250,7 @@ impl LazyBoundaries {
     #[inline]
     fn data_at(&self, rank: usize, face: i64) -> Option<&FaceBoundaryData> {
         let slots = self.slots.get_or_init(|| {
-            (0..self.source.faces.len())
+            (0..self.source.faces.rows().len())
                 .map(|_| OnceLock::new())
                 .collect()
         });
@@ -441,7 +264,7 @@ impl LazyBoundaries {
     }
 
     fn data(&self, face: i64) -> Option<&FaceBoundaryData> {
-        let rank = self.source.face_rank(face)?;
+        let rank = self.source.faces.first_rank(face)?;
         self.data_at(rank, face)
     }
 
@@ -508,10 +331,10 @@ impl LazyEdgeFaces {
     fn csr(&self) -> &Csr<i64> {
         self.built.get_or_init(|| {
             self.source.ensure_dense();
-            let mut pairs = Vec::with_capacity(self.source.coedges.rows.len());
-            if self.source.faces_order().is_none() {
+            let mut pairs = Vec::with_capacity(self.source.coedges.rows().len());
+            if self.source.faces.rows().in_key_order() {
                 let mut prev: Option<(i64, usize)> = None;
-                for (rank, &face) in self.source.faces.iter().enumerate() {
+                for (rank, &face) in self.source.faces.rows().iter().enumerate() {
                     let first_rank = match prev {
                         Some((last_face, first)) if last_face == face => first,
                         _ => {
@@ -526,7 +349,7 @@ impl LazyEdgeFaces {
                     }
                 }
             } else {
-                for &face in &self.source.faces {
+                for &face in self.source.faces.rows() {
                     if let Some(data) = self.boundaries.data(face) {
                         for &edge in &data.edges {
                             pairs.push((edge, face));
@@ -556,8 +379,8 @@ impl VertexMaps {
         endpoints: &LazyEndpoints,
     ) -> Self {
         source.ensure_dense();
-        let mut ve_pairs = Vec::with_capacity(source.edge_vertices.rows.len() * 2);
-        for row in &source.edge_vertices.rows {
+        let mut ve_pairs = Vec::with_capacity(source.edge_vertices.rows().len() * 2);
+        for row in source.edge_vertices.rows() {
             ve_pairs.push((row.start_vertex, row.edge));
             if row.end_vertex != row.start_vertex {
                 ve_pairs.push((row.end_vertex, row.edge));
@@ -581,12 +404,12 @@ impl VertexMaps {
         }
         let vertex_edges = Csr::from_sorted_pairs(dedup_ve);
 
-        let mut corner_pairs = Vec::with_capacity(source.coedges.rows.len());
+        let mut corner_pairs = Vec::with_capacity(source.coedges.rows().len());
         let mut ends_buf = Vec::new();
         let mut vertices_buf = Vec::new();
-        if source.faces_order().is_none() {
+        if source.faces.rows().in_key_order() {
             let mut prev: Option<(i64, usize)> = None;
-            for (rank, &face) in source.faces.iter().enumerate() {
+            for (rank, &face) in source.faces.rows().iter().enumerate() {
                 let first_rank = match prev {
                     Some((last_face, first)) if last_face == face => first,
                     _ => {
@@ -606,7 +429,7 @@ impl VertexMaps {
                 }
             }
         } else {
-            for &face in &source.faces {
+            for &face in source.faces.rows() {
                 if let Some(data) = boundaries.data(face) {
                     RecipeSource::compute_face_corners(
                         face,
@@ -1591,8 +1414,8 @@ mod prh16b_tests {
     }
 
     #[test]
-    fn value_lazy_endpoints_and_single_probe_sole_handle_dense_unsorted_and_duplicates() {
-        use super::{LazyEndpoints, RecipeSource, SortedTable};
+    fn edge_ends_are_those_of_the_sole_row_in_any_table_order() {
+        use super::{LazyEndpoints, RecipeSource};
         use cadmpeg_f3d_native::history_records::{
             AsmHistoricalEdge, AsmHistoricalTopology, SharedVec,
         };
@@ -1605,29 +1428,6 @@ mod prh16b_tests {
                 end_vertex: i + 1,
             })
             .collect();
-        let sorted_vec = SharedVec::from(rows.clone());
-        let sorted_table = SortedTable::new(&sorted_vec);
-        // Before dense build
-        for i in 0..128 {
-            assert_eq!(
-                sorted_table.sole(1000 + i * 2).map(|r| r.start_vertex),
-                Some(i)
-            );
-            assert_eq!(sorted_table.sole(1000 + i * 2 + 1), None);
-        }
-        // After dense RankBlock build
-        sorted_table.ensure_dense();
-        assert!(sorted_table.dense.get().is_some_and(Option::is_some));
-        for i in 0..128 {
-            assert_eq!(
-                sorted_table.sole(1000 + i * 2).map(|r| r.start_vertex),
-                Some(i)
-            );
-            assert_eq!(sorted_table.sole(1000 + i * 2 + 1), None);
-        }
-        assert_eq!(sorted_table.sole(999), None);
-        assert_eq!(sorted_table.sole(2000), None);
-
         // Duplicate key + unsorted order
         rows.push(AsmHistoricalEdge {
             edge: 1020,
@@ -1653,14 +1453,6 @@ mod prh16b_tests {
             assert_eq!(endpoints.get(1000), Some([0, 1]));
             assert_eq!(endpoints.get(1020), None);
             assert_eq!(endpoints.get(1021), None);
-            assert!(matches!(
-                source.edge_vertices.sole_status(1020),
-                super::KeyStatus::Duplicate
-            ));
-            assert!(matches!(
-                source.edge_vertices.sole_status(1021),
-                super::KeyStatus::Absent
-            ));
             source.ensure_dense();
             assert_eq!(endpoints.get(1000), Some([0, 1]));
             assert_eq!(endpoints.get(1020), None);

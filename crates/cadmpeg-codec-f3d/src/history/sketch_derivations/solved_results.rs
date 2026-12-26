@@ -10,6 +10,7 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::history::topology_cache::BoundaryEdges;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
 const EPS_RESULT_MATCH_MM: f64 = 1.0e-3;
@@ -28,42 +29,24 @@ pub(super) struct EdgeTraces(HashMap<i64, EdgeTrace>);
 
 impl EdgeTraces {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let positions = unique_index(
-            topology
-                .point_positions
-                .iter()
-                .map(|point| (point.point, point.position)),
-        );
-        let points = unique_index(
-            topology
-                .vertex_points
-                .iter()
-                .map(|binding| (binding.entity, binding.carrier)),
-        );
+        let vertices = VertexPositions::new(topology);
         let middles = unique_index(
             topology
                 .edge_samples
                 .iter()
                 .map(|sample| (sample.edge, (sample.interior, sample.tangent))),
         );
-        let vertices = unique_index(
-            topology
-                .edge_vertices
-                .iter()
-                .map(|edge| (edge.edge, [edge.start_vertex, edge.end_vertex])),
-        );
-        let position = |vertex: i64| *positions.get(&(*points.get(&vertex)?)?)?;
         Self(
             topology
                 .edges
                 .iter()
                 .filter_map(|&edge| {
-                    let [start, end] = (*vertices.get(&edge)?)?;
+                    let [start, end] = vertices.edge_ends(edge)?;
                     let (middle, tangent) = (*middles.get(&edge)?)?;
                     Some((
                         edge,
                         EdgeTrace {
-                            points: [position(start)?, middle, position(end)?],
+                            points: [start, middle, end],
                             tangent,
                         },
                     ))

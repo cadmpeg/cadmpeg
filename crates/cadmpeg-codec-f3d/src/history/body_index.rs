@@ -2,9 +2,9 @@
 //! Prove complete body membership and solid topology completeness from one
 //! immutable historical topology.
 
-use super::topology_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,

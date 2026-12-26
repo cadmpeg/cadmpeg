@@ -26,7 +26,7 @@ use cadmpeg_asm::brep::incremental::{
 };
 use cadmpeg_asm::brep::units::{Origins, TableDelta};
 use cadmpeg_asm::brep::{AsmBrep, LocalAsmBrep};
-use cadmpeg_asm::history::SlotVersions;
+use cadmpeg_asm::history::{materialize_slots, SlotVersions};
 use cadmpeg_asm::ids::BrepIdScope;
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab::Record;
@@ -38,7 +38,7 @@ use cadmpeg_ir::units::Tolerances;
 use super::retention::F3dRetentionState;
 use super::row_snapshot::RowSnapshot;
 use super::sketch_regions::SketchRegionState;
-use super::table::{StateArchive, TableRecord};
+use super::table::{StateArchive, VersionMap};
 
 /// The environment variable that turns the shadow oracle on outside tests.
 ///
@@ -614,7 +614,9 @@ impl F3dIncrementalDecoder {
         archive: StateArchive<'_>,
         source: &UnitSource<'_, '_>,
     ) -> Result<UnitDecodeResult, CodecError> {
-        let Some(table) = materialize_table_for_fallback(versions, archive) else {
+        let Some(table) = materialize_slots(versions.iter(), |(slot, revision)| {
+            archive.record(slot, revision)
+        }) else {
             return Err(CodecError::malformed("its record table is incomplete"));
         };
         self.invalidate_retention();
@@ -841,11 +843,7 @@ pub(super) fn build_full_slot_changes(
     versions: &SlotVersions,
     archive: StateArchive<'_>,
 ) -> Vec<AsmSlotChange> {
-    let mut slots: Vec<i64> = versions.keys().collect();
-    if versions.has_overflow() {
-        slots.sort_unstable();
-    }
-    build_delta_slot_changes(&slots, versions, archive)
+    build_delta_slot_changes(&versions.sorted_slots(), versions, archive)
 }
 
 /// Builds `AsmSlotChange`s for only the `O(Δ)` slots in `slots`.
@@ -860,73 +858,15 @@ pub(super) fn build_delta_slot_changes(
             changes.push(AsmSlotChange::Remove { slot });
             continue;
         };
-        let materialized = match archive {
-            StateArchive::Lease {
-                lease,
-                ledger,
-                authority,
-            } => {
-                let raw = lease.archive();
-                raw.record_key(revision)
-                    .filter(|&key| {
-                        raw.slot_of(key).map(cadmpeg_asm::history::SlotId::get) == Some(slot)
-                    })
-                    .and_then(|key| lease.materialize_as(key, ledger, authority).ok())
-                    .map(SlotRecord::from_archived)
-            }
-            StateArchive::Legacy(legacy) => legacy
-                .get(revision)
-                .filter(|record| i64::try_from(record.index).ok() == Some(slot))
-                .map(|record| SlotRecord::from_record(Arc::new(record.clone()))),
-        };
+        let materialized = archive.load(slot, revision, SlotRecord::from_archived, |record| {
+            SlotRecord::from_record(Arc::new(record.clone()))
+        });
         match materialized {
             Some(record) => changes.push(AsmSlotChange::Upsert { slot, record }),
             None => changes.push(AsmSlotChange::Unresolved { slot }),
         }
     }
     changes
-}
-
-/// Materializes the complete sorted record table on demand ONLY for rare
-/// `Purpose::State` fallback.
-fn materialize_table_for_fallback<'a>(
-    versions: &SlotVersions,
-    archive: StateArchive<'a>,
-) -> Option<Vec<TableRecord<'a>>> {
-    if versions.is_empty() {
-        return None;
-    }
-    let mut slots: Vec<i64> = versions.keys().collect();
-    if versions.has_overflow() {
-        slots.sort_unstable();
-    }
-    let mut out = Vec::with_capacity(slots.len());
-    for slot in slots {
-        let revision = versions.get(slot)?;
-        let record = match archive {
-            StateArchive::Lease {
-                lease,
-                ledger,
-                authority,
-            } => {
-                let raw = lease.archive();
-                let key = raw.record_key(revision)?;
-                if raw.slot_of(key)?.get() != slot {
-                    return None;
-                }
-                TableRecord::Archived(Arc::new(lease.materialize_as(key, ledger, authority).ok()?))
-            }
-            StateArchive::Legacy(legacy) => {
-                let record = legacy.get(revision)?;
-                if i64::try_from(record.index).ok() != Some(slot) {
-                    return None;
-                }
-                TableRecord::Borrowed(record)
-            }
-        };
-        out.push(record);
-    }
-    Some(out)
 }
 
 enum StepFailure {

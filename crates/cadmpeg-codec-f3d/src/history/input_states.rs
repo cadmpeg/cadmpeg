@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, VertexPositions};
 use cadmpeg_f3d_native::history_records::{
-    same_axis_line, sole_relation_members, AsmHistoricalRow, AsmHistoricalTopology,
-    HistoricalFaceSurface,
+    same_axis_line, AsmHistoricalRow, AsmHistoricalTopology, FamilySlots, HistoricalFaceSurface,
+    PagedSlots,
 };
 use cadmpeg_ir::design::selection::Witness;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -211,46 +212,16 @@ pub(super) fn visit_input_state_group(
         }
         return;
     }
-    let live_faces: FastSet<i64> = if topology.faces.in_key_order() {
-        wanted_faces
-            .iter()
-            .copied()
-            .filter(|slot| topology.faces.binary_search(slot).is_ok())
-            .collect()
-    } else {
-        topology
-            .faces
-            .iter()
-            .copied()
-            .filter(|slot| wanted_faces.contains(slot))
-            .collect()
+    let live = |family: &PagedSlots, wanted: &FastSet<i64>| -> FastSet<i64> {
+        let family = FamilySlots::new(family);
+        let slots = wanted.iter().copied();
+        slots.filter(|slot| family.contains(*slot)).collect()
     };
-    let live_edges: FastSet<i64> = if topology.edges.in_key_order() {
-        wanted_edges
-            .iter()
-            .copied()
-            .filter(|slot| topology.edges.binary_search(slot).is_ok())
-            .collect()
-    } else {
-        topology
-            .edges
-            .iter()
-            .copied()
-            .filter(|slot| wanted_edges.contains(slot))
-            .collect()
-    };
+    let live_faces = live(&topology.faces, &wanted_faces);
+    let live_edges = live(&topology.edges, &wanted_edges);
     let face_rows = fast_rows(&topology.face_samples, &live_faces);
     let edge_rows = fast_rows(&topology.edge_samples, &live_edges);
-    let end_rows = fast_rows(&topology.edge_vertices, &live_edges);
-    let vertices: FastSet<i64> = end_rows
-        .values()
-        .flat_map(|e| [e.start_vertex, e.end_vertex])
-        .collect();
-    let carriers = fast_rows(&topology.vertex_points, &vertices);
-    let points: FastSet<i64> = carriers.values().map(|b| b.carrier).collect();
-    let positions = fast_rows(&topology.point_positions, &points);
-    let vertex_pos =
-        |vertex: &i64| FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position);
+    let ends = VertexPositions::new(topology);
     let plain = group
         .iter()
         .any(|job| job.beveled)
@@ -263,11 +234,8 @@ pub(super) fn visit_input_state_group(
             .iter()
             .filter_map(|&(kind, slot)| match kind {
                 DesignGroupEntity::Edge => {
-                    let ends = end_rows.get(&slot).and_then(|ends| {
-                        Some([
-                            vertex_pos(&ends.start_vertex)?,
-                            vertex_pos(&ends.end_vertex)?,
-                        ])
+                    let ends = ends.edge_ends(slot).and_then(|[start, end]| {
+                        Some([FinitePoint3::new(start)?, FinitePoint3::new(end)?])
                     });
                     let is_plain = plain.is_some_and(|plain| plain.contains(slot));
                     edge(edge_rows.get(&slot)?, ends, is_plain)
@@ -771,15 +739,8 @@ fn drilled_with_direction(
     }) {
         return false;
     }
-    let face_edges = |face: i64| {
-        let loops = sole_relation_members(&topology.face_loops, face).unwrap_or_default();
-        topology
-            .coedge_topology
-            .iter()
-            .filter(|coedge| loops.contains(&coedge.owner_loop))
-            .map(|coedge| coedge.edge)
-            .collect::<BTreeSet<_>>()
-    };
+    let boundaries = FaceBoundaries::new(topology);
+    let face_edges = |face: i64| boundaries.stated_edges(face).collect::<BTreeSet<_>>();
     let rims = face_edges(face);
     let bores = topology
         .face_samples

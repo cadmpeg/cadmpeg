@@ -25,6 +25,42 @@ pub(super) enum StateArchive<'a> {
     Legacy(&'a HistoricalRecordArchive),
 }
 
+impl<'a> StateArchive<'a> {
+    /// The record of `revision` where it carries `slot`.
+    #[inline]
+    pub(super) fn load<T>(
+        self,
+        slot: i64,
+        revision: i64,
+        archived: impl FnOnce(ArchivedRecord) -> T,
+        borrowed: impl FnOnce(&'a Record) -> T,
+    ) -> Option<T> {
+        match self {
+            Self::Lease {
+                lease,
+                ledger,
+                authority,
+            } => {
+                let key = lease.archive().key_at_slot(revision, slot)?;
+                Some(archived(lease.materialize_as(key, ledger, authority).ok()?))
+            }
+            Self::Legacy(archive) => archive
+                .get(revision)
+                .filter(|record| i64::try_from(record.index) == Ok(slot))
+                .map(borrowed),
+        }
+    }
+
+    pub(super) fn record(self, slot: i64, revision: i64) -> Option<TableRecord<'a>> {
+        self.load(
+            slot,
+            revision,
+            |record| TableRecord::Archived(Arc::new(record)),
+            TableRecord::Borrowed,
+        )
+    }
+}
+
 /// One live record held by [`RecordTable`], either materialized on demand from
 /// an [`ArchiveLease`] or borrowed from a legacy [`HistoricalRecordArchive`].
 #[derive(Clone)]
@@ -368,27 +404,16 @@ impl<'a> RecordTable<'a> {
             if let Ok(pos) = self.unread.binary_search(&slot) {
                 self.unread.remove(pos);
             }
-            let record = versions.get_revision(slot).map(|revision| match archive {
-                StateArchive::Lease {
-                    lease,
-                    ledger,
-                    authority,
-                } => {
-                    let raw = lease.archive();
-                    let key = raw.record_key(revision)?;
-                    if raw.slot_of(key)?.get() != slot {
-                        return None;
+            let record = versions.get_revision(slot).map(|revision| {
+                let record = archive.record(slot, revision)?;
+                let refs = match archive {
+                    StateArchive::Lease { lease, .. } => {
+                        let raw = lease.archive();
+                        raw.record_key(revision).map(|key| raw.nonneg_refs(key))
                     }
-                    let materialized = lease.materialize_as(key, ledger, authority).ok()?;
-                    Some((
-                        TableRecord::Archived(Arc::new(materialized)),
-                        Some(raw.nonneg_refs(key)),
-                    ))
-                }
-                StateArchive::Legacy(archive) => archive
-                    .get(revision)
-                    .filter(|record| i64::try_from(record.index).ok() == Some(slot))
-                    .map(|record| (TableRecord::Borrowed(record), None)),
+                    StateArchive::Legacy(_) => None,
+                };
+                Some((record, refs))
             });
             let record = match record {
                 Some(Some((rec, precomputed_refs))) => {
