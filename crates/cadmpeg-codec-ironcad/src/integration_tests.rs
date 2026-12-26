@@ -887,7 +887,7 @@ fn parasolid_records_rewrite_into_framed_neutral_transmits() {
 #[test]
 fn scene_parts_are_placed_by_their_public_access_matrices() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 0);
     assert_eq!(count(&result, IronCadLossCode::PlacementBoundByOrder), 0);
     assert_eq!(count(&result, IronCadLossCode::PlacementUnbound), 0);
     assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
@@ -1057,7 +1057,7 @@ fn a_rotated_block_is_turned_30_degrees_about_z() {
 #[test]
 fn an_assembly_matrix_places_its_member_parts() {
     let result = decode("Assembly_moved.ics");
-    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 0);
     assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
     assert_placement(
         placement(&result, "Assembly1"),
@@ -1122,7 +1122,7 @@ fn a_member_assembly_is_placed_in_the_assembly_that_holds_it() {
         ),
     ] {
         let result = decode(name);
-        assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+        assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 0);
         assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
         assert_eq!(members(&result, None), ["Outer"]);
         assert_eq!(members(&result, Some("Outer")), ["PartC", "Inner"]);
@@ -1592,4 +1592,125 @@ fn legacy_v14_short_block_scene_decodes_sat_units_and_placement() {
         IDENTITY,
         [30.0, -20.0, 10.0],
     );
+}
+
+#[test]
+fn smartpaint_appearances_layers_and_empty_auxiliary_streams_project_cleanly() {
+    let result = decode(SCENE);
+    let model = &result.ir().model;
+    assert_eq!(model.appearances.len(), 2);
+    assert_eq!(model.appearance_bindings.len(), 5);
+    assert_eq!(model.presentation_layers.len(), 3);
+    let layer_summary: Vec<_> = model
+        .presentation_layers
+        .iter()
+        .map(|layer| (layer.name.as_str(), layer.visible))
+        .collect();
+    assert_eq!(
+        layer_summary,
+        [
+            ("Base", Some(true)),
+            ("BOM", Some(true)),
+            ("HiddenAnnotations", Some(false)),
+        ]
+    );
+    let pending = IronCadLossCode::SceneStreamsPending.note("").code;
+    for cleared in ["`PMIDraftDb`", "`Image Data`"] {
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == pending && loss.message.contains(cleared)));
+    }
+    assert!(
+        cadmpeg_ir::validate::validate_neutral(result.ir())
+            .unwrap()
+            .is_ok(),
+        "decoded scene with SmartPaint appearances and layers validates neutrally"
+    );
+}
+
+#[test]
+fn legacy_scene_decodes_embedded_image_assets_and_layers() {
+    let sat = minimal_sat_plane();
+    let mut sd = vec![0u8; 32];
+    let brep_start = u64::try_from(sd.len()).unwrap();
+    sd.extend_from_slice(&[0u8; 16]);
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&u32::try_from(sat.len()).unwrap().to_le_bytes());
+    sd.extend_from_slice(&sat);
+    let brep_end = u64::try_from(sd.len()).unwrap();
+    let place = legacy_placement_sd(0.0, 0.0, 0.0);
+    sd.extend_from_slice(&place);
+    let place_end = u64::try_from(sd.len()).unwrap();
+    sd.resize(sd.len().max(4096), 0);
+
+    let mut sc = legacy_sc_one_part(
+        0x88,
+        0x8003,
+        9,
+        "Plate",
+        (brep_start, brep_end),
+        (brep_end, place_end),
+    );
+    sc.resize(sc.len().max(4096), 0);
+    let mut pa = legacy_access_one_part(0xfffd, 9);
+    pa.resize(pa.len().max(4096), 0);
+    let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
+    dd.resize(dd.len().max(4096), 0);
+
+    // Raw version 3 Image Data holding one 2x1 RGB swatch.
+    let mut img = 3_u16.to_le_bytes().to_vec();
+    let img_path = b"C:\\textures\\swatch.tif";
+    img.push(u8::try_from(img_path.len()).unwrap());
+    img.extend_from_slice(img_path);
+    img.extend_from_slice(&2_u32.to_le_bytes());
+    img.extend_from_slice(&1_u32.to_le_bytes());
+    img.extend_from_slice(&3_u32.to_le_bytes());
+    img.extend_from_slice(&[10, 20, 30]);
+    img.extend_from_slice(&0_u32.to_le_bytes());
+    img.extend_from_slice(&[200, 100, 50, 10, 20, 30]);
+
+    // Raw legacy Shared Objects holding one layer.
+    let mut so = vec![0x0b, 0x00, 0x08, 0x00];
+    so.extend_from_slice(&[
+        0x3f, 0xd0, 0xe2, 0x3d, 0x2d, 0x92, 0xcf, 0x11, 0xac, 0x2e, 0x00, 0xa0, 0x24, 0x58, 0x1e,
+        0x5c,
+    ]);
+    so.extend_from_slice(&1_u32.to_le_bytes());
+    so.extend_from_slice(&0_u32.to_le_bytes());
+    so.push(4);
+    so.extend_from_slice(b"Base");
+    so.push(7);
+    so.extend_from_slice(b"Primary");
+    so.extend_from_slice(&4_u32.to_le_bytes());
+    so.extend_from_slice(&1_u32.to_le_bytes());
+    so.extend_from_slice(&0_u32.to_le_bytes());
+    so.extend_from_slice(&[0, 0, 255, 0]);
+
+    let bytes = synthetic_scene_cfb(&[
+        (crate::container::DOCUMENT_DATA, &dd),
+        (crate::container::PUBLIC_ACCESS, &pa),
+        (crate::container::SHAPE_CONTENTS, &sc),
+        (crate::container::SHAPE_DATA, &sd),
+        ("Image Data", &img),
+        ("Shared Objects", &so),
+    ]);
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().model.assets.len(), 1);
+    assert_eq!(
+        result.ir().model.assets[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("swatch.tif")
+    );
+    assert_eq!(result.ir().model.presentation_layers.len(), 1);
+    assert_eq!(result.ir().model.presentation_layers[0].name, "Base");
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
 }

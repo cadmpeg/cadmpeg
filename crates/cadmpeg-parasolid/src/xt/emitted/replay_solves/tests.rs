@@ -40,7 +40,7 @@ fn a_signed_zero_in_a_spine_knot_changes_the_fit_key() {
     let floor = plane();
     let key = |curve: &CurveGeometry| {
         InputKey::new(&BlendInputs {
-            spine: curve,
+            spine: &ProjectedSpine::new(curve),
             supports: [&floor, &floor],
             radius: 1.0,
             boundary: &[],
@@ -202,6 +202,7 @@ fn a_reused_cover_check_answers_for_its_own_allowance() {
         fit_tolerance: 0.0,
     };
     let spine = line();
+    let spine = ProjectedSpine::new(&spine);
     let points = [Point3::new(2.0, 5.0, 0.5), Point3::new(8.0, 5.0, 0.5)];
     let replay = ReplaySolves::default();
     let covers = |allowed| {
@@ -271,6 +272,7 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
         whole[2],
         whole[3],
     ];
+    let spine = ProjectedSpine::new(&spine);
     let inputs = |boundary| BlendInputs {
         spine: &spine,
         supports: [&floor, &wall],
@@ -669,4 +671,50 @@ fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
     assert_eq!(limit.operation, "rail-2");
     assert!(calls.lock().unwrap().contains(&0));
     assert!(!calls.lock().unwrap().contains(&1));
+}
+
+#[test]
+fn a_digest_scope_keeps_the_key_of_a_surface_and_restores_the_outer_scope() {
+    let axis =
+        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = |height: f64| {
+        let pole = |x, y| Point3::new(x, y, height);
+        NurbsSurface::new(
+            axis(),
+            axis(),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![pole(0.0, 0.0), pole(0.0, 1.0)],
+                    vec![pole(1.0, 0.0), pole(1.0, 1.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap()
+    };
+    let key = |surface: &NurbsSurface| {
+        let mut key = CompactInputKey::default();
+        key.nurbs_surface(surface).unwrap();
+        key
+    };
+    let digests = || {
+        SURFACE_DIGEST_CACHE
+            .with_borrow(|cache| cache.as_ref().map(|(_, _, digests)| digests.len()))
+    };
+    let [first, second] = [surface(0.0), surface(1.0)];
+    let plain = [key(&first), key(&second)];
+    {
+        let _outer = SurfaceDigestScope::for_surface(&first);
+        for _ in 0..2 {
+            assert_eq!([key(&first), key(&second)], plain);
+            assert_eq!(digests(), Some(1));
+        }
+        {
+            let _inner = SurfaceDigestScope::for_surface(&second);
+            assert_eq!(digests(), Some(0));
+            assert_eq!([key(&first), key(&second)], plain);
+        }
+        assert_eq!(digests(), Some(1));
+    }
+    assert_eq!(digests(), None);
 }

@@ -2186,6 +2186,13 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    pub(super) fn in_root_component(&self, scope: &DesignParameterScope) -> bool {
+        let owner = scope_component_uuid(scope);
+        let root =
+            native_stream(&scope.id).and_then(|stream| self.index.root_component_uuids.get(stream));
+        owner.is_some() && owner.as_ref() == root
+    }
+
     fn component_context(
         &self,
         home: &ProductDefinitionId,
@@ -2643,6 +2650,38 @@ impl<'a> Read<'a> {
         };
         let state = scope.previous_history_state_id()?;
         plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
+    }
+
+    /// The plane of the neutral faces that `group` selects: the plane of its one
+    /// face, or the plane of several faces that lie in it and have one outward
+    /// side.
+    pub(super) fn neutral_face_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<PlaneValue> {
+        if let Some(plane) = self.face_plane(scope, group) {
+            return Some(plane);
+        }
+        let [member] = group.members() else {
+            return None;
+        };
+        let state = scope.previous_history_state_id()?;
+        let faces = self.face(scope, member.value)?;
+        let mut planes = faces
+            .resolved_face_slots
+            .iter()
+            .map(|slot| plane_outward(Self::input(scope, state, DesignGroupEntity::Face, *slot)?));
+        let first = planes.next()??;
+        let normal = Vector3::from(first.normal);
+        planes
+            .all(|plane| {
+                plane.is_some_and(|plane| {
+                    super::coil::coplanar(&first, &plane)
+                        && normal.dot(Vector3::from(plane.normal)) > 0.0
+                })
+            })
+            .then_some(first)
     }
 
     pub(super) fn input(

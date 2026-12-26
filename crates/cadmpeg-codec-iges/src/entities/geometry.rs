@@ -798,7 +798,7 @@ pub(super) fn type126_declared_control_points(
             let number = record.number(index)?;
             *value = DeclaredInterval::around(
                 number,
-                record.number_uncertainty(index, number, precision),
+                record.decimal_token_rounding_uncertainty(index, number, precision),
             );
         }
         controls.push(coordinates);

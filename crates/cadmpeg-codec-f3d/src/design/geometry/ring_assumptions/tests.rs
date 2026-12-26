@@ -17,7 +17,7 @@ fn each_assumption_charges_its_own_loss() {
         one.charge(&work);
         work.finish_selection();
         let mut losses = work.losses();
-        losses.extend(work.coincident_losses([0; 2], &feature));
+        losses.extend(work.coincident_losses([0; 2], &format!("Feature {feature}")));
         assert_eq!(losses.len(), 1);
         codes.insert(format!("{:?}", losses[0].code));
     }
