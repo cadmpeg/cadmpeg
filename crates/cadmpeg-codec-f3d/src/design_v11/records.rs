@@ -33,6 +33,7 @@ use cadmpeg_f3d_native::records::dimensions::{
 };
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext;
 use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion;
 use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -428,6 +429,7 @@ declare_records! {
     persistent_design_links: PersistentDesignLink, load_persistent_design_links, |record| &record.id;
     design_feature_timelines: DesignFeatureTimeline, load_design_feature_timelines, |record| record.id();
     design_new_components: DesignNewComponent, load_design_new_components, |record| &record.id;
+    design_derived_contexts: DesignDerivedContext, load_design_derived_contexts, |record| &record.id;
     design_timeline_groups: DesignTimelineGroup, load_design_timeline_groups, |record| &record.id;
     design_types: SegmentType, load_design_types, |record| record.id();
     design_parameter_owners: DesignParameterOwner, load_design_parameter_owners, |record| record.id();

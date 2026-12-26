@@ -103,6 +103,7 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_construction_operand_groups",
     "design_construction_operand_identities",
     "design_decal_images",
+    "design_derived_contexts",
     "design_edge_identity_operands",
     "design_edge_operands",
     "design_edge_treatment_vertex_operands",

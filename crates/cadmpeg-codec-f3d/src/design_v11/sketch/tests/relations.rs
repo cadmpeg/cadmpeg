@@ -502,3 +502,111 @@ fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driv
         &constraint("gap")
     ));
 }
+
+#[test]
+fn a_reference_dimension_without_a_stored_value_is_charged_once() {
+    for spatial in [false, true] {
+        for (key, charged) in [("gap", false), ("absent", true)] {
+            let (mut model, incidence) = if spatial {
+                spatial_length(Some(false))
+            } else {
+                let mut model = model();
+                model.constraints = vec![SketchConstraint {
+                    driving: Some(false),
+                    ..related(
+                        "measured",
+                        SketchConstraintDefinition::Distance {
+                            entities: vec![eid("p0"), eid("p1")],
+                            parameter: bind(key),
+                        },
+                    )
+                }];
+                (model, super::super::Incidence::default())
+            };
+            if spatial {
+                let [constraint] = model.spatial_constraints.as_mut_slice() else {
+                    panic!("one dimension")
+                };
+                let SpatialSketchConstraintDefinition::LineLength { parameter, .. } =
+                    &mut constraint.definition
+                else {
+                    panic!("a line length")
+                };
+                *parameter = bind(key);
+            }
+            let (out, losses) = restated(&model, &incidence);
+            let [minted] = out.parameters.as_slice() else {
+                panic!("one driven parameter")
+            };
+            assert_eq!(minted.id, bind(key));
+            assert_eq!(minted.value.is_none(), charged);
+            assert_eq!(
+                losses
+                    .iter()
+                    .filter(|loss| loss.code == F3dLossCode::DesignSketchDimensionUnbound.kind())
+                    .count(),
+                usize::from(charged)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_spatial_dimension_binds_its_design_quantity_or_is_unbound() {
+    let (mut model, incidence) = spatial_length(None);
+    let [dimension] = model.spatial_constraints.as_mut_slice() else {
+        panic!("one dimension")
+    };
+    dimension.definition = SpatialSketchConstraintDefinition::Native {
+        native_kind: cadmpeg_core::nonblank_literal!("dimension"),
+        native_state: None,
+        parameter: Some(bind("absent")),
+        operands: Vec::new(),
+    };
+    let mut stored = length("absent", 7.0);
+    let crate::design::parameters::Value::Number { unit, .. } = &mut stored.value else {
+        panic!("a scalar")
+    };
+    *unit = Some("custom".to_owned());
+    let mut parameters = in_scope(&["width"]);
+    parameters.first_mut().unwrap().id = bind("absent");
+    let held = parameters.iter().collect::<Vec<_>>();
+    for bound in [true, false] {
+        let unordered = BTreeSet::new();
+        let mut scope = scope_with(
+            &model,
+            &incidence,
+            &unordered,
+            if bound { &held } else { &[] },
+        );
+        let records =
+            super::super::Records::new(&model, std::slice::from_ref(&stored), &mut Vec::new());
+        scope.records = &records;
+        let mut features = [unresolved_sketch(OWNER)];
+        let mut out = Sketches::default();
+        let mut losses = Vec::new();
+        project(&scope, &mut features, &mut out, &mut losses).unwrap();
+        let [stated] = out.spatial_constraints.as_slice() else {
+            panic!("one relation")
+        };
+        assert_eq!(stated.id.as_str(), constraint("length"));
+        let SketchRelation::Native { values, .. } = &stated.relation else {
+            panic!("a native dimension")
+        };
+        let expected = if bound {
+            vec![ScalarDimension::Length(Dimension::Parameter(bind(
+                "absent",
+            )))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(values, &expected);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::DesignSketchDimensionUnbound.kind())
+                .count(),
+            usize::from(!bound)
+        );
+    }
+}
