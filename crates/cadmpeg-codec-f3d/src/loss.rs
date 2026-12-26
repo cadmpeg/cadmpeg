@@ -140,6 +140,7 @@ pub(crate) enum F3dLossCode {
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
+    SketchPlacementUnitAssumed,
     SketchOffsetOneOperandAssumed,
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -1076,6 +1077,7 @@ impl F3dLossCode {
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
+            Self::SketchPlacementUnitAssumed => "sketch.placement-unit-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
@@ -2335,6 +2337,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3103,6 +3106,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -4023,6 +4027,7 @@ mod tests {
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
+                "sketch.placement-unit-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
