@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn plane_carrier_component_intersections_meet_the_carrier_circle() {
+    fn plane_carrier_component_intersections_meet_the_carrier_circle_once() {
         let (cone, sphere) = cone_sphere_circle_carriers();
         let plane = PlaneEquation {
             origin: [0.0; 3],
