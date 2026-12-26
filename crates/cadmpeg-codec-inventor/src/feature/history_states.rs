@@ -49,8 +49,10 @@ pub(crate) fn creates_body(kind: &str) -> bool {
 }
 pub(crate) const LOFT_TAG: &str = "loft";
 
-const SCHEMA_44_FAMILIES: [&str; 6] = [
+const SCHEMA_44_FAMILIES: [&str; 8] = [
     "INV_NMX_GEN_TAG",
+    "INV_NMX_BASE_TAG",
+    "INV_NMX_IMPORT_TAG",
     "INV_NMX_SWEEPGENERATED_TAG",
     "INV_NMX_FLANGE_TAG",
     "INV_NMX_BEND_TAG",
