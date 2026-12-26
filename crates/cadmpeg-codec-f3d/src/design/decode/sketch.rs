@@ -4199,6 +4199,8 @@ fn decode_sketch_curve_identities_with_frames(
     let mut unlisted = Vec::new();
     let mut unread_members = NamedRecords::default();
     let mut open_construction = NamedRecords::default();
+    let mut assumed_spline_layout = NamedRecords::default();
+    let mut typed_reference_curves = NamedRecords::default();
     let mut unread_fixed = NamedRecords::default();
     let mut other_colour = <[NamedRecords; 2]>::default();
     let mut out = Vec::new();
@@ -4257,6 +4259,11 @@ fn decode_sketch_curve_identities_with_frames(
         } else {
             None
         };
+        let id = design_record_id(
+            stream,
+            ":sketch-curve-identity#",
+            u64_from_index(frame.start),
+        );
         let (geometry, geometry_offset, slots, planar_z_noise) = parsed_geometry.map_or(
             (
                 None,
@@ -4265,6 +4272,12 @@ fn decode_sketch_curve_identities_with_frames(
                 None,
             ),
             |parsed| {
+                if parsed.spline_layout_assumed {
+                    assumed_spline_layout.push(&id);
+                }
+                if parsed.typed_reference {
+                    typed_reference_curves.push(&id);
+                }
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
@@ -4274,11 +4287,6 @@ fn decode_sketch_curve_identities_with_frames(
             },
         );
 
-        let id = design_record_id(
-            stream,
-            ":sketch-curve-identity#",
-            u64_from_index(frame.start),
-        );
         let members = base_version.and_then(|version| match (slots, geometry.as_ref()) {
             (Some(slots), _) => sketch_curve_members(payload, slots, version),
             (None, Some(SketchCurveGeometry::Conic { .. })) => {
@@ -4369,6 +4377,18 @@ fn decode_sketch_curve_identities_with_frames(
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note_records(
             &unread_fixed,
             &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
+        ));
+    }
+    if !assumed_spline_layout.is_empty() {
+        losses.push(F3dLossCode::SketchSplineLayoutAssumed.note_records(
+            &assumed_spline_layout,
+            &format!("sketch spline(s) in {stream} store a u32 other than 0 and 5 after the fit tolerance, a run of references that f3d.md §3.1 does not settle, or a value that is not usable at its place; each is read in the form that its other values fit (DR-4614)."),
+        ));
+    }
+    if !typed_reference_curves.is_empty() {
+        losses.push(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records(
+            &typed_reference_curves,
+            &format!("sketch line(s), circle(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."),
         ));
     }
     for (code, curves, what) in [
@@ -4984,11 +5004,25 @@ fn sketch_curve_members(
 }
 
 fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
+    match take_local_target(payload, at)? {
+        LocalTarget::Null => Some(false),
+        LocalTarget::Record(0) => None,
+        LocalTarget::Record(_) => Some(true),
+    }
+}
+
+/// The target of a same-segment reference.
+enum LocalTarget {
+    Null,
+    Record(u32),
+}
+
+/// Advance `at` past one same-segment reference, inline-typed or not, or past
+/// one null reference.
+fn take_local_target(payload: &[u8], at: &mut usize) -> Option<LocalTarget> {
     match take_reference(payload, at)? {
-        Reference::Null => Some(false),
-        Reference::Local { target, .. } => {
-            (target != 0 && u32::try_from(target).is_ok()).then_some(true)
-        }
+        Reference::Null => Some(LocalTarget::Null),
+        Reference::Local { target, .. } => u32::try_from(target).ok().map(LocalTarget::Record),
         _ => None,
     }
 }
@@ -5030,6 +5064,10 @@ struct DecodedSketchCurveGeometry {
     geometry_offset: usize,
     slots: Option<CurveSlots>,
     planar_z_noise: Option<[f64; 3]>,
+    /// Whether an analytic curve stores its values after an inline-typed
+    /// reference.
+    typed_reference: bool,
+    spline_layout_assumed: bool,
 }
 
 fn decode_sketch_curve_geometry(
@@ -5045,6 +5083,7 @@ fn decode_sketch_curve_geometry(
     };
     let mut payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
+    let mut spline_layout_assumed = false;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
@@ -5053,7 +5092,9 @@ fn decode_sketch_curve_geometry(
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
-            } else if let Some(referenced) = referenced_analytic_payload(geometry_payload) {
+            } else if let Some((referenced, reference)) =
+                referenced_analytic_payload(geometry_payload)
+            {
                 let decoded = decode_line_family(referenced, record_at)?;
                 if decoded
                     .as_ref()
@@ -5062,7 +5103,7 @@ fn decode_sketch_curve_geometry(
                     payload_len = COMPACT_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
-                decoded.map(|(geometry, _)| (geometry, 11 + 133))
+                decoded.map(|(geometry, _)| (geometry, reference + 133))
             } else {
                 None
             }
@@ -5070,8 +5111,11 @@ fn decode_sketch_curve_geometry(
         SketchCurveClass::Circular => {
             if let Some(geometry) = decode_circular_arc(geometry_payload, record_at)? {
                 Some((geometry, 133))
-            } else if let Some(referenced) = referenced_analytic_payload(geometry_payload) {
-                decode_circular_arc(referenced, record_at)?.map(|geometry| (geometry, 11 + 133))
+            } else if let Some((referenced, reference)) =
+                referenced_analytic_payload(geometry_payload)
+            {
+                decode_circular_arc(referenced, record_at)?
+                    .map(|geometry| (geometry, reference + 133))
             } else {
                 None
             }
@@ -5079,20 +5123,19 @@ fn decode_sketch_curve_geometry(
         SketchCurveClass::Ellipse => {
             if let Some(geometry) = decode_elliptical_arc(geometry_payload, record_at)? {
                 Some((geometry, 133))
-            } else if let Some(referenced) = referenced_analytic_payload(geometry_payload) {
-                decode_elliptical_arc(referenced, record_at)?.map(|geometry| (geometry, 11 + 133))
+            } else if let Some((referenced, reference)) =
+                referenced_analytic_payload(geometry_payload)
+            {
+                decode_elliptical_arc(referenced, record_at)?
+                    .map(|geometry| (geometry, reference + 133))
             } else {
                 None
             }
         }
         SketchCurveClass::Nurbs => {
-            let legacy = decode_legacy_sketch_nurbs(geometry_payload, record_at).transpose()?;
-            let geometry = match legacy {
-                Some(geometry) => Some(geometry),
-                None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
-            };
-            geometry.map(|(geometry, end)| {
+            read_sketch_nurbs(geometry_payload, record_at)?.map(|(geometry, end, members)| {
                 payload_len = end - 133 + NURBS_CURVE_TRAILER_LEN;
+                spline_layout_assumed = members.assumed;
                 (geometry, 133)
             })
         }
@@ -5114,6 +5157,12 @@ fn decode_sketch_curve_geometry(
             None => None,
         },
     };
+    let typed_reference = matches!(
+        class,
+        SketchCurveClass::Line | SketchCurveClass::Circular | SketchCurveClass::Ellipse
+    ) && decoded.as_ref().is_some_and(|(_, offset)| {
+        *offset == 133 + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
+    });
     let slot_count = match class {
         SketchCurveClass::Line | SketchCurveClass::TextFrameLine => Some(2),
         SketchCurveClass::Circular => Some(3),
@@ -5133,6 +5182,8 @@ fn decode_sketch_curve_geometry(
                 count,
             }),
             planar_z_noise,
+            typed_reference,
+            spline_layout_assumed,
         }),
     )
 }
@@ -5241,21 +5292,28 @@ fn unread_geometry_offset(
     geometry_shift: usize,
     class: Option<SketchCurveClass>,
 ) -> usize {
-    let wrapped = matches!(
+    let reference = matches!(
         class,
         Some(SketchCurveClass::Line | SketchCurveClass::Circular | SketchCurveClass::Ellipse)
-    ) && payload
-        .get(geometry_shift..)
-        .and_then(referenced_analytic_payload)
-        .is_some();
-    geometry_shift + if wrapped { 11 + 133 } else { 133 }
+    )
+    .then(|| payload.get(geometry_shift..))
+    .flatten()
+    .and_then(referenced_analytic_payload)
+    .map(|(_, reference)| reference)
+    .filter(|&reference| reference == MARKED_REFERENCE_LEN)
+    .unwrap_or(0);
+    geometry_shift + reference + 133
 }
 
-fn referenced_analytic_payload(payload: &[u8]) -> Option<&[u8]> {
-    if payload.get(133) != Some(&1) || payload.get(138..144) != Some(&[0; 6]) {
+/// The payload past the reference that stands at offset 133 ahead of the
+/// analytic values, and the byte length of that reference.
+fn referenced_analytic_payload(payload: &[u8]) -> Option<(&[u8], usize)> {
+    let mut at = 133;
+    let LocalTarget::Record(_) = take_local_target(payload, &mut at)? else {
         return None;
-    }
-    payload.get(11..)
+    };
+    let reference = at - 133;
+    Some((payload.get(reference..)?, reference))
 }
 
 /// Decode a text-frame boundary line after its two point references and
@@ -5492,105 +5550,140 @@ fn conic_with_block_at(
         .map(|geometry| (geometry, end)))
 }
 
-#[derive(Clone, Copy)]
-enum NurbsReferenceRunLayout {
-    PlainFour,
-    TypedFour,
-    PlainTwo,
-    TypedTwo,
+/// Offsets of the members of a sketch spline in its record.
+pub(crate) struct SketchNurbsMembers {
+    pub(crate) fit_tolerance: usize,
+    degree: usize,
+    /// The header of the knot array.
+    pub(crate) knots: usize,
+    /// Whether no settled form of f3d.md §3.1 has these members, or a value at
+    /// the place of one is not usable.
+    assumed: bool,
 }
 
-fn decode_legacy_sketch_nurbs(
-    payload: &[u8],
-    record_at: usize,
-) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
-    [
-        NurbsReferenceRunLayout::PlainFour,
-        NurbsReferenceRunLayout::TypedFour,
-        NurbsReferenceRunLayout::PlainTwo,
-        NurbsReferenceRunLayout::TypedTwo,
-    ]
-    .into_iter()
-    .flat_map(|layout| [(layout, true), (layout, false)])
-    .find_map(|(layout, stores_word)| {
-        decode_reference_run_sketch_nurbs(payload, record_at, layout, stores_word)
-    })
+fn sketch_nurbs_members(bytes: &[u8], base: usize) -> Option<SketchNurbsMembers> {
+    [true, false]
+        .into_iter()
+        .find_map(|stores_word| sketch_nurbs_layout(bytes, base, stores_word))
 }
 
-/// Decode the NURBS record whose local references precede the degree:
-/// - `PlainFour`: four 11-byte references.
-/// - `TypedFour`: four 51-byte references.
-/// - `PlainTwo`: two 11-byte references, followed by `00 00`.
-/// - `TypedTwo`: two 51-byte references, followed by `00 00`.
-///
 /// `stores_word` states whether the u32 word follows the fit tolerance: version
 /// `4` of the nested NURBS class stores it, and version `3` does not.
-fn decode_reference_run_sketch_nurbs(
-    payload: &[u8],
-    record_at: usize,
-    layout: NurbsReferenceRunLayout,
-    stores_word: bool,
-) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
-    let base = 133usize;
-    let carrier = View::u64_le_at(payload, base)?;
-    let carrier_reference = (carrier != u64::MAX).then_some(carrier);
-    let (reference_len, typed) = match layout {
-        NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::PlainTwo => (11, false),
-        NurbsReferenceRunLayout::TypedFour | NurbsReferenceRunLayout::TypedTwo => (51, true),
+fn sketch_nurbs_layout(bytes: &[u8], base: usize, stores_word: bool) -> Option<SketchNurbsMembers> {
+    use crate::layout::{
+        sketch_spline_carrier_head as head, sketch_spline_degree_run as degree_run,
+        sketch_spline_tolerance_run as tolerance_run,
     };
-    let first = base + 27;
-    let tolerance_at = first + reference_len + 4;
-    let word_len = if stores_word { 4 } else { 0 };
-    let second = tolerance_at + 8 + word_len + 1;
-    let (refs_ok, flags_at) = match layout {
-        NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::TypedFour => {
-            let third = second + reference_len;
-            let fourth = third + reference_len;
-            let ok = [first, second, third, fourth].iter().all(|at| {
-                cadmpeg_f3d_native::bytes::local_reference_target(payload, *at, typed).is_some()
-            });
-            (ok, fourth + reference_len)
-        }
-        NurbsReferenceRunLayout::PlainTwo | NurbsReferenceRunLayout::TypedTwo => {
-            let ok = [first, second].iter().all(|at| {
-                cadmpeg_f3d_native::bytes::local_reference_target(payload, *at, typed).is_some()
-            }) && payload.get(second + reference_len..second + reference_len + 2)
-                == Some(&[0; 2]);
-            (ok, second + reference_len + 2)
-        }
-    };
-    if View::u32_le_at(payload, base + 8) != Some(3)
-        || payload.get(base + 19..base + 27) != Some(&[0; 8])
-        || !refs_ok
-        || payload.get(first + reference_len..tolerance_at) != Some(&[0; 4])
-        || (stores_word && !matches!(View::u32_le_at(payload, tolerance_at + 8), Some(0 | 5)))
-        || !matches!(payload.get(second - 1), Some(0 | 1))
-        || payload.get(flags_at).is_none_or(|value| *value > 1)
-        || payload.get(flags_at + 1).is_none_or(|value| *value > 1)
-        || payload.get(flags_at + 6..flags_at + 14)
-            != Some(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e])
+
+    let fields = bytes.get(base..base.checked_add(head::LEN)?)?;
+    if View::u32_le_at(fields, head::CLASS_TAG_LENGTH) != Some(3)
+        || fields[head::ZERO_RUN..] != head::ZERO_RUN_VALUE
     {
         return None;
     }
-    let subtype_class_tag = std::str::from_utf8(payload.get(base + 12..base + 15)?)
-        .ok()?
-        .to_string();
+    let mut at = base + head::LEN;
+    let LocalTarget::Record(_) = take_local_target(bytes, &mut at)? else {
+        return None;
+    };
+    let spelling = at - base - head::LEN;
+    if bytes.get(at..at + tolerance_run::FIT_TOLERANCE)? != tolerance_run::ZERO_RUN_VALUE {
+        return None;
+    }
+    let fit_tolerance = at + tolerance_run::FIT_TOLERANCE;
+    at += tolerance_run::LEN;
+    let mut settled = true;
+    if stores_word {
+        settled = matches!(View::u32_le_at(bytes, at)?, 0 | 5);
+        at += 4;
+    }
+    let state = at;
+    at += 1;
+    let mut spellings = [0; 3];
+    for length in &mut spellings {
+        let start = at;
+        take_local_target(bytes, &mut at)?;
+        *length = at - start;
+    }
+    settled &= spellings == [spelling; 3] || spellings == [spelling, 1, 1];
+    let knots = at + degree_run::LEN;
+    if [state, at, at + degree_run::SECOND_FLAG]
+        .iter()
+        .any(|&flag| bytes.get(flag).is_none_or(|value| *value > 1))
+        || bytes.get(at + degree_run::TOKEN..knots)? != degree_run::TOKEN_VALUE
+    {
+        return None;
+    }
+    Some(SketchNurbsMembers {
+        fit_tolerance,
+        degree: at + degree_run::DEGREE,
+        knots,
+        assumed: !settled,
+    })
+}
+
+/// Read the sketch spline at offset 133. Returns the offset after its arrays
+/// and the members that it is read from.
+pub(crate) fn read_sketch_nurbs(
+    payload: &[u8],
+    record_at: usize,
+) -> Result<Option<(SketchCurveGeometry, usize, SketchNurbsMembers)>, CodecError> {
+    let members = sketch_nurbs_members(payload, 133);
+    let assumed = members.is_some();
+    let mut refused = None;
+    if let Some(members) = members {
+        match decode_carried_sketch_nurbs(payload, &members, record_at) {
+            Some(Ok((geometry, end))) => return Ok(Some((geometry, end, members))),
+            Some(Err(error)) => refused = Some(error),
+            None => {}
+        }
+    }
+    match (decode_sketch_nurbs(payload, record_at), refused) {
+        (Some(Ok((geometry, end))), _) => Ok(Some((
+            geometry,
+            end,
+            SketchNurbsMembers {
+                fit_tolerance: 133 + 94,
+                degree: 133 + 90,
+                knots: 133 + 102,
+                assumed,
+            },
+        ))),
+        (_, Some(error)) | (Some(Err(error)), None) => Err(error),
+        (None, None) => Ok(None),
+    }
+}
+
+fn decode_carried_sketch_nurbs(
+    payload: &[u8],
+    members: &SketchNurbsMembers,
+    record_at: usize,
+) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
+    use crate::layout::sketch_spline_carrier_head as head;
+
+    let base = 133usize;
+    let carrier = View::u64_le_at(payload, base)?;
+    let carrier_reference = (carrier != u64::MAX).then_some(carrier);
+    let subtype_class_tag =
+        std::str::from_utf8(payload.get(base + head::CLASS_TAG..base + head::RECORD_INDEX)?)
+            .ok()?
+            .to_string();
     let subtype_class_tag =
         cadmpeg_f3d_native::records::references::DesignClassTag::try_from(subtype_class_tag)
             .ok()?;
-    let degree = View::u32_le_at(payload, flags_at + 2)?;
-    let fit_tolerance = View::f64_le_at(payload, tolerance_at)?;
-    let knot_count = usize::try_from(View::u32_le_at(payload, flags_at + 14)?).ok()?;
-    let knot_capacity = usize::try_from(View::u32_le_at(payload, flags_at + 18)?).ok()?;
+    let degree = View::u32_le_at(payload, members.degree)?;
+    let fit_tolerance = View::f64_le_at(payload, members.fit_tolerance)?;
+    let knots_at = members.knots;
+    let knot_count = usize::try_from(View::u32_le_at(payload, knots_at)?).ok()?;
+    let knot_capacity = usize::try_from(View::u32_le_at(payload, knots_at + 4)?).ok()?;
     if degree == 0
         || knot_capacity < knot_count
-        || View::u32_le_at(payload, flags_at + 22)? != 8
+        || View::u32_le_at(payload, knots_at + 8)? != 8
         || knot_capacity > 100_000
     {
         return None;
     }
-    let knots = sketch_scalar_values(payload, flags_at + 26, knot_count)?;
-    let weights_at = flags_at + 26 + knot_count * 8;
+    let knots = sketch_scalar_values(payload, knots_at + 12, knot_count)?;
+    let weights_at = knots_at + 12 + knot_count * 8;
     let weight_count = usize::try_from(View::u32_le_at(payload, weights_at)?).ok()?;
     let weight_capacity = usize::try_from(View::u32_le_at(payload, weights_at + 4)?).ok()?;
     if weight_capacity < weight_count
@@ -5630,7 +5723,7 @@ fn decode_reference_run_sketch_nurbs(
         SketchCurveGeometry::nurbs_from_parts(
             carrier_reference,
             subtype_class_tag,
-            View::u32_le_at(payload, base + 15)?,
+            View::u32_le_at(payload, base + head::RECORD_INDEX)?,
             geometry,
         ),
         points_at + 12 + point_count * 24,

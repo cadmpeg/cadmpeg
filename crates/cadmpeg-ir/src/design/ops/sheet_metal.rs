@@ -666,6 +666,8 @@ pub enum SheetMetalKind {
         corners: Vec<[SetSelection; 2]>,
         /// The relief.
         relief: CornerRelief,
+        /// The point the relief is cut about.
+        centre: CornerReliefCentre,
     },
     /// An existing wall carried on from an edge, in the wall's own surface,
     /// until it meets a plane.
@@ -1153,6 +1155,19 @@ pub enum CornerRelief {
     TrimToBend,
     /// A source relief whose meaning is not established.
     Native(NonBlankString),
+}
+
+/// The point that a corner relief is cut about, in the flat state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CornerReliefCentre {
+    /// The corner point: where the centre lines of the two bends' developed
+    /// zones meet.
+    BendCentreLines,
+    /// Where the lines of the two walls' end faces at the corner meet.
+    WallEndLines,
 }
 
 /// A bend of a conversion.
