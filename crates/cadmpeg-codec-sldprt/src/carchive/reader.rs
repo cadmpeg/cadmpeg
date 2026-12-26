@@ -635,6 +635,8 @@ pub(crate) struct NestedFeature {
     pub(crate) at: usize,
     /// Where it ends.
     pub(crate) end: usize,
+    /// Whether the object holds only the head of its feature, whose other bytes follow it.
+    pub(crate) headed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -690,6 +692,8 @@ pub(crate) enum WalkedEntity {
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
     Body(Option<Vec<u32>>),
+    /// The temporary axis of the feature with this number.
+    Axis(u32),
     /// A body, by the identity of the face that its component names, which has no list.
     BodyBy(Box<WalkedFaceHop>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
@@ -817,10 +821,6 @@ const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
 const HELD_LINE_REACH: usize = 64;
-/// The bytes from that block's run to the seven f64 of the line.
-const HELD_LINE_LEAD: usize = 32;
-/// Those bytes where no i32 `-1` follows the version.
-const HELD_LINE_SHORT_LEAD: usize = 28;
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 const CONTACT_CLASSES: &[&str] = &[
@@ -2284,16 +2284,40 @@ impl<'b> Reader<'b> {
     /// object of another feature.
     fn note_nested(&mut self, class: &str, at: usize) {
         let numbers = &self.feature_numbers;
-        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+        if !numbers.contains_key(&at) {
             return;
         }
-        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        let mut holders = self.open.iter().rev();
+        let holder = holders.find_map(|(_, holder)| numbers.get(holder));
         if let Some(parent) = holder.copied() {
             self.nested_features.push(NestedFeature {
                 parent,
                 at,
                 end: self.p,
+                headed: HEADED_DATUMS.contains(&class),
             });
+        }
+    }
+
+    /// The place in `nested_features` of the datum in place whose object ends here.
+    pub(crate) fn closed_datum(&self) -> Option<usize> {
+        let last = self.nested_features.last()?;
+        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    }
+
+    /// Let the datum `datum` hold what the walk read after its object: its data and the features
+    /// in place there.
+    pub(crate) fn extend_datum(&mut self, datum: Option<usize>) {
+        let held = datum.and_then(|datum| self.nested_features.get_mut(datum..));
+        let Some([datum, after @ ..]) = held else {
+            return;
+        };
+        datum.end = self.p;
+        if let Some(number) = self.feature_numbers.get(&datum.at) {
+            let holder = datum.parent;
+            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+                inner.parent = *number;
+            }
         }
     }
 
@@ -2565,20 +2589,35 @@ impl<'b> Reader<'b> {
     }
 
     fn held_line(&self, from: usize) -> Option<AxisTail> {
-        let run = self.find(&HANDLE_RUN, from, from + HELD_LINE_REACH)?;
-        let tail = run + HANDLE_RUN.len();
-        if !self.zeros(tail, 4) || !self.zeros(tail + 8, 12) {
-            return None;
-        }
-        let values = if self.eq(tail + 20, &[0xff; 4]) && self.zeros(tail + 24, 8) {
-            tail + HELD_LINE_LEAD
-        } else if self.zeros(tail + 20, 8) {
-            tail + HELD_LINE_SHORT_LEAD
+        use crate::layout::{held_line, held_line_old, held_line_short};
+
+        let reach = from + HELD_LINE_REACH;
+        let zeros = |run: usize, start: usize, end: usize| self.zeros(run + start, end - start);
+        let line = if let Some(run) = self.find(&HANDLE_RUN, from, reach) {
+            if !zeros(run, held_line::ZERO, held_line::VERSION) {
+                return None;
+            }
+            if zeros(run, held_line_short::ZEROS, held_line_short::LINE) {
+                run + held_line_short::LINE
+            } else if zeros(run, held_line::ZEROS, held_line::MINUS_ONE)
+                && self.eq(run + held_line::MINUS_ONE, &held_line::MINUS_ONE_VALUE)
+                && zeros(run, held_line::TAIL_ZEROS, held_line::LINE)
+            {
+                run + held_line::LINE
+            } else {
+                return None;
+            }
         } else {
-            return None;
+            let run = self.find(&held_line_old::RUN_VALUE, from, reach)?;
+            if !zeros(run, held_line_old::ZERO, held_line_old::VERSION)
+                || !zeros(run, held_line_old::ZEROS, held_line_old::LINE)
+            {
+                return None;
+            }
+            run + held_line_old::LINE
         };
         self.check_depth_stop().ok()?;
-        AxisTail::at(self.b, values)
+        AxisTail::at(self.b, line)
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
