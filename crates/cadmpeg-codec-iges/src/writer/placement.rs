@@ -6,9 +6,9 @@
 
 use super::degrade::{face_users, naming, Unwritten};
 use super::{
-    curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body, rigid_placement,
-    solved_curve, spline_pcurve, topology_edge_explicit_tolerance, PcurveOrientationContext,
-    TopologyIndex, UseDirection,
+    curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body,
+    reduced_constructions, rigid_placement, solved_curve, spline_pcurve,
+    topology_edge_explicit_tolerance, PcurveOrientationContext, TopologyIndex, UseDirection,
 };
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -99,20 +99,20 @@ pub(super) fn placed_bodies<'ir>(
     ir: &'ir CadIr,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), Unwritten> {
     let separated = separated_bodies(ctx, ir)?;
-    match placed(ctx, separated.as_ref())? {
-        Some((placed, losses)) => Ok((Cow::Owned(placed), losses)),
-        None => Ok((separated, Vec::new())),
-    }
-}
-
-fn placed(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Option<(CadIr, Vec<LossNote>)>, Unwritten> {
-    let moved = placed_records(&ir.geometry, placed_transform);
+    let moved = placed_records(&separated.geometry, placed_transform);
     if moved.is_empty() {
-        return Ok(None);
+        return Ok((separated, Vec::new()));
     }
+    let (mut placed, source) = match separated {
+        Cow::Borrowed(ir) => (ir.clone(), Cow::Borrowed(ir)),
+        Cow::Owned(separated) => {
+            let mut source = CadIr::empty();
+            source.tolerances = separated.tolerances;
+            source.geometry = separated.geometry.clone();
+            (separated, Cow::Owned(source))
+        }
+    };
+    let ir = source.as_ref();
     let moved_by = |id: &str| {
         moved
             .get(id)
@@ -140,9 +140,8 @@ fn placed(
             },
         )
     };
-    let mut placed = ir.clone();
     let mut losses = Vec::new();
-    let mut reduced = BTreeSet::new();
+    let mut reduced = [BTreeSet::new(), BTreeSet::new()];
 
     let composite = |geometry: &CurveGeometry| {
         matches!(
@@ -181,11 +180,7 @@ fn placed(
         }
         curve.geometry = geometry;
         if let Some(construction) = construction {
-            losses.push(IgesLossCode::ProceduralReduced.note(format!(
-                "IGES writer states procedural curve {construction} of body {body} by its \
-                 placed solved form"
-            )));
-            reduced.insert(construction);
+            reduced[1].insert(construction);
         }
         curve_maps.insert(curve.id.as_str().to_owned(), (map, body));
     }
@@ -328,11 +323,7 @@ fn placed(
             })?;
         surface.geometry = geometry;
         if let Some(construction) = construction {
-            losses.push(IgesLossCode::ProceduralReduced.note(format!(
-                "IGES writer states procedural surface {construction} of body {body} by its \
-                 placed solved form"
-            )));
-            reduced.insert(construction);
+            reduced[0].insert(construction);
         }
         surface_maps.insert(surface.id.as_str().to_owned(), (map, transform, body));
     }
@@ -356,15 +347,24 @@ fn placed(
         )
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    reduced.retain(|construction| !constructions.contains(construction));
+    let [surfaces, curves] = &mut reduced;
+    losses.extend(reduced_constructions(
+        [
+            ("procedural surface", &*surfaces),
+            ("procedural curve", &*curves),
+        ],
+        "stated by the solved forms that the transforms of their bodies place",
+    ));
+    surfaces.retain(|construction| !constructions.contains(construction));
+    curves.retain(|construction| !constructions.contains(construction));
     placed
         .geometry
         .procedural_curves
-        .retain(|procedural| !reduced.contains(procedural.id.as_str()));
+        .retain(|procedural| !curves.contains(procedural.id.as_str()));
     placed
         .geometry
         .procedural_surfaces
-        .retain(|procedural| !reduced.contains(procedural.id.as_str()));
+        .retain(|procedural| !surfaces.contains(procedural.id.as_str()));
 
     let mut reflected_loops = BTreeMap::new();
     let mut pcurve_maps = BTreeMap::<String, (UvMap, &str)>::new();
@@ -462,7 +462,7 @@ fn placed(
             body.transform = None;
         }
     }
-    Ok(Some((placed, losses)))
+    Ok((Cow::Owned(placed), losses))
 }
 
 fn loop_pcurves<'ir>(

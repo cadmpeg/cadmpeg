@@ -11,10 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::codec::write::point_uses::uses_stay_at_point;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId, VertexId};
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::ids::{CoedgeId, EdgeId, VertexId};
+use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse, Sense,
@@ -88,15 +87,16 @@ fn with_vertex_uses(
 
 fn traversed_uses(
     coedge: &Coedge,
-    pcurves: &BTreeMap<&PcurveId, &Pcurve>,
+    index: &TopologyIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<PcurveUse> {
     let mut uses = Vec::new();
     for use_ in &coedge.pcurves {
         let mut use_ = use_.clone();
         if use_.parameter_range.is_none() {
-            let range = pcurves
-                .get(&use_.pcurve)
+            let range = index
+                .pcurves
+                .get(use_.pcurve.as_str())
                 .and_then(|pcurve| pcurve.parameter_range())
                 .and_then(|range| {
                     let [start, end] = range.get();
@@ -122,17 +122,16 @@ fn traversed_uses(
 
 fn pole_edges<'ir>(
     ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    pcurves: &BTreeMap<&PcurveId, &Pcurve>,
+    topology: &TopologyIndex<'ir>,
 ) -> Result<BTreeMap<&'ir EdgeId, &'ir VertexId>, ResourceLimit> {
+    let ir = topology.ir;
     let geometry = &ir.geometry;
     let closed = geometry
         .edges
         .iter()
         .filter_map(|edge| Some((&edge.id, (edge, single_vertex(edge)?))))
         .collect::<BTreeMap<_, _>>();
-    let index = ModelIndex::new_model_only(ir);
-    let topology = TopologyIndex::new(ir);
+    let index = &topology.model;
     let surfaces = geometry
         .faces
         .iter()
@@ -150,12 +149,13 @@ fn pole_edges<'ir>(
         let stays = match (surface, index.vertex_position(vertex.as_str())) {
             (Some(surface), Some((point, _))) => uses_stay_at_point(
                 EvaluationAdmission::Write(ctx),
-                &index,
+                index,
                 &surface.geometry,
                 &coedge.pcurves,
-                |id| pcurves.get(id).copied(),
+                |id| topology.pcurves.get(id.as_str()).copied(),
                 *point,
-                effective_topology_tolerance(topology_edge_explicit_tolerance(&topology, edge)),
+                effective_topology_tolerance(topology_edge_explicit_tolerance(topology, edge))
+                    .max(ir.tolerances.linear.get()),
             )?,
             _ => false,
         };
@@ -181,12 +181,8 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
     {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }
-    let pcurves = geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect::<BTreeMap<_, _>>();
-    let vertices = pole_edges(ctx, ir, &pcurves)?;
+    let index = TopologyIndex::new(ir);
+    let vertices = pole_edges(ctx, &index)?;
     if vertices.is_empty() {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }
@@ -194,7 +190,7 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
     let mut poles = BTreeMap::new();
     for coedge in &geometry.coedges {
         if let Some(vertex) = vertices.get(&coedge.edge) {
-            let uses = traversed_uses(coedge, &pcurves, &mut losses);
+            let uses = traversed_uses(coedge, &index, &mut losses);
             poles.insert(&coedge.id, (*vertex, uses));
         }
     }

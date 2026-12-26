@@ -4,6 +4,7 @@
 //! Surface (Type 144) names no loop entity.
 
 use super::degrade::Unwritten;
+use super::records::first_by_id;
 use super::unjoined::restates_bodies;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::CodecError;
@@ -37,10 +38,7 @@ pub(super) fn without_vertex_uses(
     {
         return Ok(None);
     }
-    let mut loops = BTreeMap::<&LoopId, &Loop>::new();
-    for loop_ in &geometry.loops {
-        loops.entry(&loop_.id).or_insert(loop_);
-    }
+    let loops = first_by_id(&geometry.loops);
     let closed_supports = geometry
         .surfaces
         .iter()
@@ -60,7 +58,7 @@ pub(super) fn without_vertex_uses(
         let stated = face
             .loops
             .stated()
-            .filter_map(|loop_id| loops.get(loop_id).copied())
+            .filter_map(|loop_id| loops.get(loop_id.as_str()).copied())
             .collect::<Vec<_>>();
         let vertices = stated
             .iter()

@@ -4,20 +4,17 @@
 //! references. The writer gives each such use a copy of its curve over the
 //! used interval only, and removes a curve that no reference then names.
 
+use super::records::{first_by_id, TopologyIndex};
 use super::same_range;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::topology::{Loop, LoopBoundary, LoopRing, PcurveUse};
+use cadmpeg_ir::ids::{LoopId, PcurveId};
+use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, LoopRing, PcurveUse};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(super) fn visit_pole_uses(loop_: &mut Loop, mut visit: impl FnMut(&mut PcurveUse)) {
-    visit_pole_use_lists(loop_, |uses| uses.iter_mut().for_each(&mut visit));
-}
 
 pub(super) fn visit_pole_use_lists(loop_: &mut Loop, mut visit: impl FnMut(&mut Vec<PcurveUse>)) {
     match &mut loop_.boundary {
@@ -52,13 +49,91 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
     }
 }
 
-pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
-    let pcurves = ir
-        .geometry
+/// The first id `iges:writer:pcurve#{source}@{use_}{n}` that is not `taken`.
+fn copy_id(source: &str, use_: &str, taken: impl Fn(&str) -> bool) -> Option<PcurveId> {
+    let stem = source.replace('#', "/");
+    (0..)
+        .map(|ordinal: usize| format!("iges:writer:pcurve#{stem}@{use_}{ordinal}"))
+        .find(|id| !taken(id))
+        .and_then(|id| PcurveId::try_from(id).ok())
+}
+
+/// The document with a copy of each parameter curve for each further chart
+/// whose faces use it. A later step restates the parameters of one support, or
+/// of the faces of one sense on it, and maps the curves in place.
+pub(super) fn pcurves_by_chart<'ir, C: PartialEq>(
+    ir: &'ir CadIr,
+    chart: impl Fn(&'ir Face) -> C,
+) -> Cow<'ir, CadIr> {
+    let index = TopologyIndex::new(ir);
+    let mut charts = BTreeMap::<&str, Vec<(C, PcurveId)>>::new();
+    let mut moved = BTreeMap::<(LoopId, PcurveId), PcurveId>::new();
+    let mut added = BTreeMap::<PcurveId, &Pcurve>::new();
+    for face in &ir.geometry.faces {
+        for loop_ in face
+            .loops
+            .stated()
+            .filter_map(|id| index.loops.get(id.as_str()).copied())
+        {
+            for pcurve in index.loop_pcurves(loop_) {
+                let owners = charts.entry(pcurve.id.as_str()).or_default();
+                let own = chart(face);
+                let copy = match owners.iter().position(|(chart, _)| *chart == own) {
+                    Some(owner) => owners[owner].1.clone(),
+                    None if owners.is_empty() => {
+                        owners.push((own, pcurve.id.clone()));
+                        continue;
+                    }
+                    None => {
+                        let taken =
+                            |id: &str| index.pcurves.contains_key(id) || added.contains_key(id);
+                        let Some(id) = copy_id(pcurve.id.as_str(), "chart", taken) else {
+                            continue;
+                        };
+                        added.insert(id.clone(), pcurve);
+                        owners.push((own, id.clone()));
+                        id
+                    }
+                };
+                if copy != pcurve.id {
+                    moved.insert((loop_.id.clone(), pcurve.id.clone()), copy);
+                }
+            }
+        }
+    }
+    if moved.is_empty() {
+        return Cow::Borrowed(ir);
+    }
+    let mut separated = ir.clone();
+    let geometry = &mut separated.geometry;
+    geometry
         .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<BTreeMap<_, _>>();
+        .extend(added.into_iter().map(|(id, pcurve)| Pcurve {
+            id,
+            ..pcurve.clone()
+        }));
+    let rename = |loop_: &LoopId, pcurve_use: &mut PcurveUse| {
+        if let Some(copy) = moved.get(&(loop_.clone(), pcurve_use.pcurve.clone())) {
+            pcurve_use.pcurve = copy.clone();
+        }
+    };
+    for coedge in &mut geometry.coedges {
+        for pcurve_use in &mut coedge.pcurves {
+            rename(&coedge.owner_loop, pcurve_use);
+        }
+    }
+    for loop_ in &mut geometry.loops {
+        let id = loop_.id.clone();
+        loop_
+            .boundary
+            .vertex_pcurves_mut()
+            .for_each(|pcurve_use| rename(&id, pcurve_use));
+    }
+    Cow::Owned(separated)
+}
+
+pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
+    let pcurves = first_by_id(&ir.geometry.pcurves);
     let restricts = |pcurve_use: &PcurveUse| {
         let Some(used) = pcurve_use.parameter_range else {
             return false;
@@ -102,19 +177,14 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
             pcurve_use.pcurve = copy.clone();
             return;
         }
-        let ordinal = copies.keys().filter(|(other, _)| other == source).count();
-        let Ok(id) = PcurveId::try_from(format!(
-            "iges:writer:pcurve#{}@use{ordinal}",
-            source.replace('#', "/")
-        )) else {
+        let taken =
+            |id: &str| pcurves.contains_key(id) || copies.values().any(|copy| copy.as_str() == id);
+        let Some(id) = copy_id(source, "use", taken) else {
             return;
         };
         let Some(range) = FiniteVector::new([low, high]) else {
             return;
         };
-        if pcurves.contains_key(id.as_str()) {
-            return;
-        }
         let Some(copy) = pcurves
             .get(source)
             .map(|pcurve| over(pcurve, id.clone(), range))
@@ -129,7 +199,7 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
         coedge.pcurves.iter_mut().for_each(&mut cover);
     }
     for loop_ in &mut covered.geometry.loops {
-        visit_pole_uses(loop_, &mut cover);
+        loop_.boundary.vertex_pcurves_mut().for_each(&mut cover);
     }
     let sources = copies
         .into_keys()

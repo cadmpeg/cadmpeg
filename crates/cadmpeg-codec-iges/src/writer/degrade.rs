@@ -124,7 +124,8 @@ pub(super) fn synthesize_dropping(
             Err(unwritten) => unwritten,
         };
         let mut further = unwritten.also.len();
-        let (mut culprits, mut notes) = Culprits::of(&document, &unwritten, further);
+        let uses = Uses::new(&document);
+        let (mut culprits, mut notes) = Culprits::of(&uses, &unwritten, further);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             if let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) {
                 dropped.append(&mut notes);
@@ -142,7 +143,7 @@ pub(super) fn synthesize_dropping(
         // checks, so no face that is checked there goes with the others here.
         while !unwritten.unjoined && further > 0 && !super::has_brep_topology(&smaller) {
             further /= 2;
-            (culprits, notes) = Culprits::of(&document, &unwritten, further);
+            (culprits, notes) = Culprits::of(&uses, &unwritten, further);
             smaller = culprits.dropped_from(ctx, &document, &mut outside)?;
         }
         if smaller.geometry.faces.len() == document.geometry.faces.len()
@@ -176,7 +177,12 @@ pub(super) fn synthesize_dropping(
 }
 
 fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
-    let named = |id: &str| unwritten.records.contains(id);
+    let cause = |id: &str| {
+        std::iter::once(unwritten)
+            .chain(&unwritten.also)
+            .find(|failure| failure.records.contains(id))
+    };
+    let named = |id: &str| cause(id).is_some();
     let geometry = &ir.geometry;
     let curves = geometry
         .curves
@@ -190,11 +196,11 @@ fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Ve
         .clone()
         .map(|curve| curve.id.as_str())
         .chain(surfaces.clone().map(|surface| surface.id.as_str()))
-        .map(|id| {
-            IgesLossCode::WriterFreeGeometryOmitted.note(format!(
+        .filter_map(|id| {
+            Some(IgesLossCode::WriterFreeGeometryOmitted.note(format!(
                 "free record {id} was not written: {}",
-                unwritten.error
-            ))
+                cause(id)?.error
+            )))
         })
         .collect::<Vec<_>>();
     if notes.is_empty() {
@@ -287,18 +293,21 @@ struct Culprits {
 }
 
 impl Culprits {
-    fn of(ir: &CadIr, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
-        let uses = Uses::new(ir);
-        let mut culprits = Self::named(&uses, &unwritten.records);
+    fn of(uses: &Uses<'_>, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
+        let mut culprits = Self::named(uses, &unwritten.records);
         let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
-        if !culprits.faces.is_empty() {
-            for other in unwritten.also.iter().take(further) {
-                let mut others = Self::named(&uses, &other.records);
-                others.faces.retain(|face| !culprits.faces.contains(face));
+        for other in unwritten.also.iter().take(further) {
+            let mut others = Self::named(uses, &other.records);
+            if culprits.faces.is_empty() {
+                others.faces.clear();
+                others.bodies.retain(|body| !culprits.bodies.contains(body));
+            } else {
                 others.bodies.clear();
-                notes.extend(others.losses(&other.error));
-                culprits.faces.append(&mut others.faces);
+                others.faces.retain(|face| !culprits.faces.contains(face));
             }
+            notes.extend(others.losses(&other.error));
+            culprits.faces.append(&mut others.faces);
+            culprits.bodies.append(&mut others.bodies);
         }
         (culprits, notes)
     }

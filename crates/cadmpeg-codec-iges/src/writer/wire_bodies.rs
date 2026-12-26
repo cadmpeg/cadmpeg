@@ -20,11 +20,11 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-use super::records::TopologyIndex;
+use super::records::{first_by_id, TopologyIndex};
 use super::{
-    close_point_with_tolerance, complete_regions, complete_shells, curve_reference_span, degrade,
-    edge_span, finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership,
-    point_position, same_range, solved_curve, topology_edge_explicit_tolerance, vertex_point_id,
+    complete_regions, complete_shells, curve_reference_span, degrade, edge_span, finite_or_refusal,
+    flatten_curve, is_decoder_free_geometry_body, ownership, point_position, reduced_constructions,
+    same_point, same_range, solved_curve, topology_edge_explicit_tolerance, vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -158,19 +158,15 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
     fn gone<'a>(
         before: impl Iterator<Item = &'a str>,
         after: impl Iterator<Item = &'a str>,
-    ) -> usize {
+    ) -> BTreeSet<&'a str> {
         let after = after.collect::<BTreeSet<_>>();
-        before.filter(|id| !after.contains(id)).count()
+        before.filter(|id| !after.contains(id)).collect()
     }
     let curves = gone(
         before.procedural_curves.iter().map(|row| row.id.as_str()),
         after.procedural_curves.iter().map(|row| row.id.as_str()),
     );
-    let by_id = before
-        .curves
-        .iter()
-        .map(|row| (&row.id, row))
-        .collect::<BTreeMap<_, _>>();
+    let by_id = first_by_id(&before.curves);
     let mut on_edges = BTreeSet::new();
     let mut pending = before
         .edges
@@ -179,7 +175,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         .cloned()
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
-        if let Some(curve) = by_id.get(&id) {
+        if let Some(curve) = by_id.get(id.as_str()) {
             if on_edges.insert(id) {
                 pending.extend(listed(curve));
             }
@@ -197,13 +193,14 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.surfaces.iter().map(|row| row.id.as_str()),
         after.surfaces.iter().map(|row| row.id.as_str()),
     );
-    (curves != 0 || supports != 0 || surfaces != 0).then(|| {
-        IgesLossCode::ProceduralReduced.note(format!(
-            "{curves} procedural curve definition(s) of wire bodies, and {supports} curve(s) and \
-             {surfaces} surface(s) that nothing else uses, were not written: an edge states the \
-             solved form of its curve"
-        ))
-    })
+    reduced_constructions(
+        [
+            ("procedural curve", &curves),
+            ("curve", &supports),
+            ("surface", &surfaces),
+        ],
+        "that only wire bodies use, not written: an edge states the solved form of its curve",
+    )
 }
 
 /// The geometry of `ir` without the bodies `restated` and the records that
@@ -325,9 +322,7 @@ fn trimmed_carrier(
                     &geometry,
                     parameter,
                 ))?;
-                if reached
-                    .is_none_or(|point| !close_point_with_tolerance(point.get(), stated, tolerance))
-                {
+                if reached.is_none_or(|point| !same_point(point.get(), stated, tolerance)) {
                     return Err(CodecError::malformed(format_args!(
                         "IGES edge {} endpoints disagree with its curve parameter range",
                         edge.id
@@ -446,11 +441,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let by_id = geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<BTreeMap<_, _>>();
+    let by_id = first_by_id(&geometry.curves);
     let mut pending = geometry
         .curves
         .iter()
@@ -459,7 +450,13 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
         if kept.remove(&id) {
-            pending.extend(by_id.get(&id).copied().map(listed).unwrap_or_default());
+            pending.extend(
+                by_id
+                    .get(id.as_str())
+                    .copied()
+                    .map(listed)
+                    .unwrap_or_default(),
+            );
         }
     }
     let mut renamed = BTreeMap::new();

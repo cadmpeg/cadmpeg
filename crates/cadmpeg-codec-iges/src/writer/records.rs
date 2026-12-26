@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model records by id for one semantic write.
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, Surface};
-use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::ids::{Identity, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) trait ModelRecords {
     /// The model that holds the records.
@@ -53,63 +54,57 @@ pub(super) struct TopologyIndex<'ir> {
     pub(super) curves: BTreeMap<&'ir str, &'ir Curve>,
     pub(super) surfaces: BTreeMap<&'ir str, &'ir Surface>,
     pub(super) pcurves: BTreeMap<&'ir str, &'ir Pcurve>,
-    pcurve_supports: BTreeMap<&'ir str, BTreeSet<&'ir SurfaceId>>,
+    /// The support of the first face that uses each parameter curve.
+    pub(super) pcurve_supports: BTreeMap<&'ir str, &'ir SurfaceId>,
 }
 
 impl<'ir> TopologyIndex<'ir> {
     pub(super) fn new(ir: &'ir CadIr) -> Self {
         let geometry = &ir.geometry;
-        let loops = first_by_id(&geometry.loops);
-        let coedges = first_by_id(&geometry.coedges);
-        let mut pcurve_supports = BTreeMap::<_, BTreeSet<_>>::new();
-        for face in &geometry.faces {
-            for loop_ in face
-                .loops
-                .stated()
-                .filter_map(|loop_id| loops.get(loop_id.as_str()).copied())
-            {
-                for coedge in loop_
-                    .coedges()
-                    .iter()
-                    .filter_map(|coedge_id| coedges.get(coedge_id.as_str()).copied())
-                {
-                    for pcurve_use in &coedge.pcurves {
-                        pcurve_supports
-                            .entry(pcurve_use.pcurve.as_str())
-                            .or_default()
-                            .insert(&face.surface);
-                    }
-                }
-            }
-        }
-        Self {
+        let mut index = Self {
             ir,
             model: ModelIndex::new_model_only(ir),
             bodies: first_by_id(&geometry.bodies),
             regions: first_by_id(&geometry.regions),
             shells: first_by_id(&geometry.shells),
             faces: first_by_id(&geometry.faces),
-            loops,
-            coedges,
+            loops: first_by_id(&geometry.loops),
+            coedges: first_by_id(&geometry.coedges),
             edges: first_by_id(&geometry.edges),
             vertices: first_by_id(&geometry.vertices),
             points: first_by_id(&geometry.points),
             curves: first_by_id(&geometry.curves),
             surfaces: first_by_id(&geometry.surfaces),
             pcurves: first_by_id(&geometry.pcurves),
-            pcurve_supports,
+            pcurve_supports: BTreeMap::new(),
+        };
+        let mut supports = BTreeMap::new();
+        for face in &geometry.faces {
+            for pcurve in index.face_pcurves(face) {
+                supports.entry(pcurve.id.as_str()).or_insert(&face.surface);
+            }
         }
+        index.pcurve_supports = supports;
+        index
     }
 
-    pub(super) fn pcurve_support_surfaces(
-        &self,
-        pcurve: &str,
-    ) -> impl Iterator<Item = &'ir SurfaceId> + '_ {
-        self.pcurve_supports
-            .get(pcurve)
-            .into_iter()
-            .flatten()
-            .copied()
+    pub(super) fn face_pcurves(&self, face: &'ir Face) -> impl Iterator<Item = &'ir Pcurve> + '_ {
+        face.loops
+            .stated()
+            .filter_map(|id| self.loops.get(id.as_str()).copied())
+            .flat_map(|loop_| self.loop_pcurves(loop_))
+    }
+
+    /// The parameter curves that the coedges and the vertex uses of `loop_`
+    /// name, once for each use.
+    pub(super) fn loop_pcurves(&self, loop_: &'ir Loop) -> impl Iterator<Item = &'ir Pcurve> + '_ {
+        loop_
+            .coedges()
+            .iter()
+            .filter_map(|id| self.coedges.get(id.as_str()).copied())
+            .flat_map(|coedge| &coedge.pcurves)
+            .chain(loop_.vertex_pcurves())
+            .filter_map(|use_| self.pcurves.get(use_.pcurve.as_str()).copied())
     }
 }
 
@@ -127,7 +122,27 @@ impl ModelRecords for TopologyIndex<'_> {
     }
 }
 
-fn first_by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
+/// The record `id` among `records`, which `user` references.
+pub(super) fn required<'ir, T>(
+    records: &BTreeMap<&'ir str, &'ir T>,
+    kind: &str,
+    id: impl AsRef<Identity>,
+    user: impl std::fmt::Display,
+) -> Result<&'ir T, CodecError> {
+    let id = id.as_ref().as_str();
+    records.get(id).copied().ok_or_else(|| {
+        CodecError::malformed(format_args!("IGES {user} references missing {kind} {id}"))
+    })
+}
+
+/// The records in the order of their ids.
+pub(super) fn by_id<T: EntitySchema>(records: &[T]) -> Vec<&T> {
+    let mut sorted = records.iter().collect::<Vec<_>>();
+    sorted.sort_by(|left, right| left.identity().cmp(right.identity()));
+    sorted
+}
+
+pub(super) fn first_by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
     let mut first = BTreeMap::new();
     for record in records {
         first.entry(record.identity()).or_insert(record);
