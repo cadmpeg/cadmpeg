@@ -15,14 +15,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 
-use crate::document::CadIr;
-use crate::geometry::curve_payloads::SubsetCurveConstruction;
-use crate::geometry::nurbs::NurbsCurve;
-use crate::geometry::procedural_curves::ProceduralCurveDefinition;
-use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
-use crate::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
-use crate::scalar::FiniteReal;
-use crate::topology::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
 
 #[derive(Clone, Copy)]
 struct RootMap {
@@ -192,7 +192,7 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
 }
 
 struct SubsetIndex<'a> {
-    owners: crate::document::ProceduralOwners<'a, CurveId>,
+    owners: cadmpeg_ir::document::ProceduralOwners<'a, CurveId>,
     curves: BTreeMap<&'a CurveId, usize>,
     constructions: BTreeMap<&'a ProceduralCurveId, Vec<usize>>,
     edges: BTreeMap<&'a CurveId, Vec<usize>>,

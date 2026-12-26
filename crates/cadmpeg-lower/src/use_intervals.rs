@@ -19,19 +19,19 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
 
-use crate::document::CadIr;
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::end_order::{EndMisses, EndOrder};
-use crate::eval::finite_or_refusal;
-use crate::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use crate::geometry::procedural_curves::DirectedParameterRange;
-use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use crate::ids::{LoopId, SurfaceId, VertexId};
-use crate::index::{ModelIndex, StandardIndex};
-use crate::math::minimum;
-use crate::math::portable::Portable;
-use crate::math::{Point3, Vector3};
-use crate::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::minimum;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense};
 
 /// The pcurve uses of a model and the intervals over which they reach the
 /// ends of their edges.
@@ -143,7 +143,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
 
     fn allowance(&self, edge: &Edge, vertices: [Option<f64>; 2]) -> f64 {
         edge.tolerance
-            .map(crate::scalar::PositiveLength::get)
+            .map(cadmpeg_ir::scalar::PositiveLength::get)
             .into_iter()
             .chain(vertices.into_iter().flatten())
             .fold(self.resolution, f64::max)
@@ -394,12 +394,12 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         let Some([first, second]) = interval else {
             return Ok(None);
         };
-        Ok(finite_or_refusal(crate::eval::decode::curve_point(
+        Ok(finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             self.admission,
             &curve.geometry,
             first + fraction * (second - first),
         ))?
-        .map(crate::units::FinitePoint3::get))
+        .map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
     fn vertex(&self, id: &VertexId) -> Option<(Point3, Option<f64>)> {
@@ -412,7 +412,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         geometry: &PcurveGeometry,
         parameter: f64,
     ) -> Result<Option<Point3>, ResourceLimit> {
-        let Some(uv) = finite_or_refusal(crate::eval::decode::pcurve_uv(
+        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
             self.admission,
             geometry,
             parameter,
@@ -421,13 +421,13 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
             return Ok(None);
         };
         let uv = uv.get();
-        Ok(finite_or_refusal(crate::eval::decode::surface_point(
+        Ok(finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
             self.admission,
             &surface.geometry,
             uv.u,
             uv.v,
         ))?
-        .map(crate::units::FinitePoint3::get))
+        .map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
     fn vertex_parameter(
@@ -438,9 +438,14 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     ) -> Result<Option<f64>, ResourceLimit> {
         let uv = match surface {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                crate::eval::nurbs_surface_parameter_near_point(self.admission, nurbs, point, None)?
+                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+                    self.admission,
+                    nurbs,
+                    point,
+                    None,
+                )?
             }
-            _ => crate::eval::analytic_surface_parameters(surface, point),
+            _ => cadmpeg_ir::eval::analytic_surface_parameters(surface, point),
         };
         let Some(uv) = uv else {
             return Ok(None);
@@ -582,7 +587,7 @@ fn support(pcurve: &Pcurve) -> Option<&SurfaceId> {
 fn fit_tolerance(pcurve: &Pcurve) -> f64 {
     pcurve
         .fit_tolerance()
-        .map_or(0.0, crate::geometry::legacy_cache::FitTolerance::get)
+        .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
 }
 
 const CLOSED_CURVE_STEPS: u8 = 8;
@@ -626,12 +631,12 @@ const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
 
 pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let domain = match geometry {
-        PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
             nurbs.degree(),
             nurbs.knots(),
             nurbs.pole_rows().count(),
         )?,
-        PcurveGeometry::PolarNurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+        PcurveGeometry::PolarNurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
             nurbs.degree(),
             nurbs.knots(),
             nurbs.pole_rows().count(),

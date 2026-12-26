@@ -8,8 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::graph::{closing_edges, dependency_order};
 
-use crate::design::expr::Expression;
-use crate::design::ids::ParameterId;
+use cadmpeg_ir::design::expr::Expression;
+use cadmpeg_ir::design::ids::ParameterId;
 
 /// Why a table does not state a parameter by an expression.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -60,6 +60,7 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
+pub mod approximation;
 /// Parameter-space curves on spline surfaces that are built from arcs.
 pub mod arc_chart;
 
@@ -91,14 +92,14 @@ pub mod normal_pair;
 mod analytic_partials;
 mod basis;
 mod bezier;
-pub(crate) mod composition_bounds;
+pub mod composition_bounds;
 mod contact_track;
 mod depth;
 pub mod end_order;
 mod fast_nurbs;
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
-pub(crate) mod model_surface_point;
+pub mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.

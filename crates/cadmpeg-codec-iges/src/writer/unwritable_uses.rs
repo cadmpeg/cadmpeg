@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -24,6 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, PcurveUse};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::use_intervals::UseIntervals;
 
 use super::covered_uses::{over, referenced_pcurves};
 use super::records::TopologyIndex;

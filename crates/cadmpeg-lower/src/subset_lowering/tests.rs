@@ -2,19 +2,19 @@
 
 use std::borrow::Cow;
 
-use crate::document::CadIr;
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::decode::curve_point;
-use crate::eval::model_curve_point_by_id;
-use crate::geometry::analytic::LineCurve;
-use crate::geometry::curve_payloads::SubsetCurveConstruction;
-use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};
-use crate::geometry::procedural_curves::ProceduralCurveDefinition;
-use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
-use crate::ids::{CurveId, ProceduralCurveId};
-use crate::index::ModelIndex;
-use crate::math::{Point3, Vector3};
-use crate::topology::ParameterInterval;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::eval::model_curve_point_by_id;
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+use cadmpeg_ir::geometry::legacy_cache::{FitTolerance, LegacyCache};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::ParameterInterval;
 
 const EPS_POINT: f64 = 1.0e-12;
 
@@ -73,7 +73,7 @@ fn add_subset(
 }
 
 fn nested(inner_sense: bool, outer_sense: bool, inner_cached: bool) -> CadIr {
-    let mut ir = crate::examples::unit_cube().unwrap();
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     ir.geometry.curves.push(Curve {
         id: id("root"),
         geometry: CurveGeometry::Solved(line()),
@@ -220,8 +220,8 @@ fn a_kept_inner_subset_ends_the_chain_on_its_local_cache() {
 
 #[test]
 fn a_spline_cache_moves_back_onto_the_source_parameter() {
-    use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-    use crate::units::FinitePoint3;
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::units::FinitePoint3;
 
     let points = [
         Point3::new(0.0, 0.0, 0.0),
@@ -240,7 +240,7 @@ fn a_spline_cache_moves_back_onto_the_source_parameter() {
     )
     .unwrap();
     for sense in [true, false] {
-        let mut ir = crate::examples::unit_cube().unwrap();
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         ir.geometry.curves.push(Curve {
             id: id("root"),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(root.clone())),
@@ -274,7 +274,7 @@ fn a_spline_cache_moves_back_onto_the_source_parameter() {
 
 #[test]
 fn a_cyclic_subset_is_kept_and_named() {
-    let mut ir = crate::examples::unit_cube().unwrap();
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     add_subset(&mut ir, "a", &id("b"), [0.0, 1.0], true, false);
     add_subset(&mut ir, "b", &id("a"), [0.0, 1.0], true, false);
     let lowering = super::lower_subset_curves(&ir, |_| true);
