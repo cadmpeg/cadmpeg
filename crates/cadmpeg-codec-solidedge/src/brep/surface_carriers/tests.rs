@@ -546,9 +546,11 @@ fn project_partition(bytes: &[u8]) -> (CadIr, Vec<LossNote>) {
 #[test]
 fn a_chart_with_more_rows_than_its_count_is_charged() {
     let points = [[0.0, 2.0, 2.0], [1.0, 2.0, 2.0], [2.0, 2.0, 2.0]];
-    let mut builder = chart_face([30, 31], &points);
-    builder.swept_surface(23, 22, [0.0, 1.0, 0.0]);
-    let mut bytes = crate::test_support::carrier_partition(builder.stream_body());
+    let partition = |rows: &[[f64; 3]]| {
+        let mut builder = chart_face([30, 31], rows);
+        builder.swept_surface(23, 22, [0.0, 1.0, 0.0]);
+        crate::test_support::carrier_partition(builder.stream_body())
+    };
     let assumed = crate::loss::SolidEdgeLossCode::IntersectionChartCountAssumed.note("");
     let charged = |bytes: &[u8]| {
         let (ir, losses) = project_partition(bytes);
@@ -558,7 +560,8 @@ fn a_chart_with_more_rows_than_its_count_is_charged() {
             .filter(|loss| loss.code == assumed.code)
             .count()
     };
-    assert_eq!(charged(&bytes), 0);
+    assert_eq!(charged(&partition(&points[..2])), 0);
+    let mut bytes = partition(&points);
     let count = {
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
         let chart = records.nodes().find(|node| node.index() == 32).unwrap();
