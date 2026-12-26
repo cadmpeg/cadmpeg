@@ -684,10 +684,6 @@ fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
         &[],
     );
     with_scan(&archive, |scan| {
-        let selected = SelectedBreps {
-            qualify_ids: true,
-            ..SelectedBreps::default()
-        };
         let breps = crate::container::design_breps(scan).collect::<Vec<_>>();
         assert_eq!(breps.len(), 2);
         let read = |workers, limit| {
@@ -697,7 +693,18 @@ fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
             let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
             let available = ctx.retained_allowance();
             let mut faces = Vec::new();
-            for stream in selected.decode(&ctx, scan, &breps, workers).0 {
+            let mut selected = SelectedBreps {
+                qualify_ids: true,
+                ..SelectedBreps::default()
+            };
+            let mut streams = Vec::new();
+            selected
+                .decode_waves(&ctx, scan, &breps, workers, &mut |_, wave| {
+                    streams.extend(wave);
+                    Ok(())
+                })
+                .unwrap();
+            for stream in streams {
                 match stream {
                     Ok(stream) => {
                         faces.extend(stream.part.unwrap().asm.faces.into_iter().map(|f| f.id))

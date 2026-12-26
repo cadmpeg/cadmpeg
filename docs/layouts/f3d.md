@@ -8613,6 +8613,46 @@ Unstated regions:
 - `196..197` (1 B): Zero separator.
 - `206..208` (2 B): Zero trailing field of the repeated component-record reference.
 
+## `local_component_occurrence_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 219 B
+
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 196 | 11 | `source_reference` | `bytes[11]` | little | spec | an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196 |
+| 207 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is at offset 207 |
+| 218 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 218 |
+
+Unstated regions:
+
+- `0..196` (196 B): The fields of `local_component_occurrence_prefix` before its zero separator, at the same offsets.
+- `216..218` (2 B): Zero trailing field of the repeated component-record reference.
+
+## `local_component_occurrence_empty_attributes_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 223 B
+
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 11 | `source_reference` | `bytes[11]` | little | spec | is assumed to store the same reference in place of its zero byte at offset 200 |
+| 211 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is then at offset 211 |
+| 222 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 222 |
+
+Unstated regions:
+
+- `0..200` (200 B): The fields of `local_component_occurrence_empty_attributes_prefix` before its zero separator, at the same offsets.
+- `220..222` (2 B): Zero trailing field of the repeated component-record reference.
+
 ## `local_component_occurrence_identity_tail`
 
 Spec §3.1 · layout: byte offsets · size: 20 B

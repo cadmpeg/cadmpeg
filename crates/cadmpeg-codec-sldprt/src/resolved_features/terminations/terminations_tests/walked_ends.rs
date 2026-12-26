@@ -1,7 +1,7 @@
 //! The end of an extrusion whose end spec only the archive walk reads.
 
 use super::*;
-use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget, WalkedEntity};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
@@ -150,8 +150,12 @@ fn two_walked_directions_take_their_references_in_order() {
             7,
             7,
             vec![
-                Some(WalkedEndTarget::Body(vec![74, 5, 7, 0, 1])),
-                Some(WalkedEndTarget::Body(vec![74, 6, 7, 0, 1])),
+                Some(WalkedEndTarget::Body(Box::new(WalkedEntity::Body(Some(
+                    vec![74, 5, 7, 0, 1],
+                ))))),
+                Some(WalkedEndTarget::Body(Box::new(WalkedEntity::Body(Some(
+                    vec![74, 6, 7, 0, 1],
+                ))))),
             ],
             "ToFace",
         ),
@@ -190,7 +194,8 @@ fn two_walked_directions_take_their_references_in_order() {
                     if reference.ends_with(":120")
             ) || matches!(
                 &spec.termination,
-                Some(Termination::Body { list, .. }) if kind == 7 && list[1] == 5
+                Some(Termination::Body { body, .. })
+                    if kind == 7 && matches!(&**body, WalkedEntity::Body(Some(list)) if list[1] == 5)
             )
         );
         let stated = match &spec.second {
