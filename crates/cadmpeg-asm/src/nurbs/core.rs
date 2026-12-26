@@ -385,10 +385,10 @@ fn cache_resolving_refs(
     table: &toks::SubtypeTable,
     cache: fn(&[Token]) -> Option<NurbsSurface>,
 ) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
-    if let Some((start, _)) =
-        toks::find_owned_subtype_marker(toks, crate::nurbs::blend::VARIABLE_BLEND_NAMES)
+    if let Some((_, _, scope)) =
+        toks::find_owned_subtype_scope(toks, crate::nurbs::blend::VARIABLE_BLEND_NAMES)
     {
-        return owned_surface_cache(ctx, toks::subtype_span(toks, start)?);
+        return owned_surface_cache(ctx, scope);
     }
     cache(toks).map(Ok).or_else(|| {
         cache_from_subtype_refs(toks, table, |scope| {
