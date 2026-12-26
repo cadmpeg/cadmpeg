@@ -16,18 +16,18 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{Hem, HemForm, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, millimetres, option_key};
-use crate::extents::{double_slot, is, named_of_class, slot};
+use crate::extents::{is, FeatureSlots, ScalarSlot};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
-use crate::psm::{Cluster, Object, TypeTable};
+use crate::psm::{Cluster, TypeTable};
 
 const FUNCTION: &str = "JMHemAssocFunction";
 
@@ -37,17 +37,6 @@ fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
     losses.push(SolidEdgeLossCode::SheetMetalHemFieldUnread.note(format!(
         "the hem of feature object {object:#x} does not state a field: {reason}"
     )));
-}
-
-fn edges(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-) -> Result<(OrderedSelection, bool), String> {
-    let id = slot(object, end, hem_slots::EDGE)?;
-    let proxy = named_of_class(cluster, types, id, "edge", PROXY_CLASS)?;
-    sheet_edges(&proxy)
 }
 
 fn length_option(
@@ -80,8 +69,12 @@ pub(crate) fn project(
 ) {
     let feature_indices = feature_indices(&ir.design.features);
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
+        let slots = FeatureSlots::new(cluster, types, &object, end);
         let loss_start = losses.len();
-        let edges = match edges(cluster, types, &object, end) {
+        let edges = match slots
+            .typed_object(hem_slots::EDGE, "edge", PROXY_CLASS)
+            .and_then(|proxy| sheet_edges(&proxy))
+        {
             Ok((edges, stated)) => {
                 if !stated {
                     unread(losses, entry, UNREAD_EDGE_RECORD);
@@ -106,14 +99,14 @@ pub(crate) fn project(
                 "straight length",
             ),
         ] {
-            match double_slot(cluster, types, &object, end, after, what) {
+            match slots.scalar(after, what, ScalarSlot::Double) {
                 Ok(metres) => {
                     length_option(&mut native_options, name, metres, losses, entry);
                 }
                 Err(reason) => unread(losses, entry, &reason),
             }
         }
-        match double_slot(cluster, types, &object, end, hem_slots::SIDE, "side") {
+        match slots.scalar(hem_slots::SIDE, "side", ScalarSlot::Double) {
             Ok(value) => match code_of(value) {
                 Some(side) => {
                     if let Some(key) = option_key("hem_side_code") {
@@ -128,7 +121,7 @@ pub(crate) fn project(
             },
             Err(reason) => unread(losses, entry, &reason),
         }
-        let form = match double_slot(cluster, types, &object, end, hem_slots::FORM, "form") {
+        let form = match slots.scalar(hem_slots::FORM, "form", ScalarSlot::Double) {
             Ok(code) => match code_of(code) {
                 Some(n) => {
                     if let Some(key) = option_key("hem_form_code") {
@@ -139,14 +132,14 @@ pub(crate) fn project(
                             ("hem_second_radius", hem_slots::SECOND_RADIUS),
                             ("hem_second_length", hem_slots::SECOND_LENGTH),
                         ] {
-                            match double_slot(cluster, types, &object, end, after, name) {
+                            match slots.scalar(after, name, ScalarSlot::Double) {
                                 Ok(value) => {
                                     length_option(&mut native_options, name, value, losses, entry);
                                 }
                                 Err(reason) => unread(losses, entry, &reason),
                             }
                         }
-                        match double_slot(cluster, types, &object, end, hem_slots::SWEEP, "sweep") {
+                        match slots.scalar(hem_slots::SWEEP, "sweep", ScalarSlot::Double) {
                             Ok(value) => match Angle::new(value) {
                                 Some(angle) => {
                                     if let Some(key) = option_key("hem_sweep_angle") {

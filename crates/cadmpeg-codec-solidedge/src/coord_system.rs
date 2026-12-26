@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::assembly::placement;
-use crate::extents::{scalar_object, typed_one_slot};
+use crate::extents::{scalar_object, typed_slot, SlotHeader};
 use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
@@ -65,7 +65,7 @@ pub(crate) fn frame(object: &Object<'_>) -> Result<Construction<kinds::Frame>, S
 
 fn slot_target_after(bytes: &[u8], end: usize, rel: usize) -> Option<u32> {
     let header_at = end.checked_add(rel)?.checked_sub(SLOT_HEADER_BYTES)?;
-    typed_one_slot(bytes, header_at)
+    typed_slot(bytes, header_at, SlotHeader::One)
 }
 
 fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, object: &Object<'_>) -> NativeOptions {

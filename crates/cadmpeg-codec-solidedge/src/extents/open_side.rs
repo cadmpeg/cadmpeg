@@ -9,12 +9,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    double_slot, is, multi_profile_slots, Cluster, Dimension, Object, PlanarCurve, ProfileRun,
-    TypeTable,
+    is, multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
+    ScalarSlot, TypeTable,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::sketches::current_members::curve_ends;
-use crate::sketches::member_chain::{joints, FirstMember};
+use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor, ChainSideError};
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
@@ -86,33 +86,32 @@ fn chain_side(
     if unread {
         return Err("a profile member does not read, so the profile can be open".into());
     }
+    let member_keys: Vec<u32> = members.iter().map(|(key, _)| *key).collect();
     let mut result = None;
     for chain in found {
         let Chain::Open(links) = chain else {
             return Err("profile members branch at an endpoint".into());
         };
-        let anchor = FirstMember::of(&links).ok_or("empty chain")?;
-        let (stated, clockwise) = written
-            .iter()
-            .find_map(|key| {
-                let link = links.iter().find(|link| members[link.curve].0 == *key)?;
-                Some((link.curve, clockwise.contains(key)))
-            })
-            .ok_or("the sketch states no curve of an open chain")?;
-        let against = anchor
-            .runs_against(&links, anchor.beside[0].is_some(), stated)
-            .ok_or("chain direction does not read")?;
+        let orientation = orient_open_chain(&links, &member_keys, written, clockwise).map_err(
+            |err| match err {
+                ChainSideError::EmptyChain => "empty chain",
+                ChainSideError::NoWrittenMember => "the sketch states no curve of an open chain",
+                ChainSideError::DirectionUnread => "chain direction does not read",
+            },
+        )?;
         let settled = links.iter().all(|link| {
             matches!(
                 members[link.curve].1,
-                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Nurbs(_)
+                PlanarCurve::Line { .. }
+                    | PlanarCurve::Arc { .. }
+                    | PlanarCurve::Ellipse { .. }
+                    | PlanarCurve::Nurbs(_)
             )
         });
-        let free_end = anchor.beside.contains(&None);
         let side = OpenSide {
-            reverse: against ^ clockwise,
+            reverse: orientation.reverse,
             assumed: Assumed {
-                walk: !settled || !free_end,
+                walk: !settled || orientation.anchor == ChainAnchor::Interior,
                 shared: result.is_some(),
                 separate: false,
             },
@@ -253,13 +252,10 @@ pub(super) fn read(
     let shift = super::extrude_profile_shift(run.stored)
         .and_then(|n| end.checked_add(n))
         .ok_or("profile-side offset overflows")?;
-    let value = double_slot(
-        cluster,
-        types,
-        object,
-        shift,
+    let value = FeatureSlots::new(cluster, types, object, shift).scalar(
         multi_profile_slots::PROFILE_SIDE,
         "open-profile side",
+        ScalarSlot::Double,
     )?;
     let stored_right = is(value, 2.0);
     if !stored_right && !is(value, 1.0) {
@@ -404,5 +400,28 @@ mod tests {
         assert_eq!(side_of(&curves, true, &[]), Ok(None));
         curves.push(line(7, [0., 5.], [1., 5.]));
         assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(false))));
+    }
+
+    #[test]
+    fn free_end_elliptical_arc_does_not_assume_interior_walk() {
+        use cadmpeg_ir::scalar::{Angle, PositiveLength};
+        let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
+        let ellipse = PlanarCurve::Ellipse {
+            center: point(0., 0.),
+            major: cadmpeg_ir::units::UnitVector2::new([1., 0.]).unwrap(),
+            radii: [
+                PositiveLength::new(2.).unwrap(),
+                PositiveLength::new(1.).unwrap(),
+            ],
+            range: Some([
+                Angle::new(0.).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            ]),
+        };
+        let side = side_of(&[(1, ellipse)], false, &[]).unwrap().unwrap();
+        assert!(
+            !side.assumed.walk,
+            "single elliptical arc must not set assumed.walk"
+        );
     }
 }

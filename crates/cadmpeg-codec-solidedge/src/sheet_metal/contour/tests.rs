@@ -347,3 +347,37 @@ fn an_unread_thickness_without_a_rule_marks_the_feature_incomplete() {
     );
     assert_eq!(codes(&result), [UNREAD, ASSUMED, UNREAD]);
 }
+
+#[test]
+fn contour_flange_links_document_sheet_metal_rule() {
+    let records = [
+        (2, 7800.0),
+        (3, 0.001),
+        (4, 0.003),
+        (5, 0.001),
+        (6, 0.001),
+        (7, 0.001),
+        (8, 0.33),
+        (9, 0.005),
+        (10, 0.0001),
+        (11, 0.0),
+        (12, 0.0),
+        (13, 0.0),
+    ];
+    let table = variable_table(12, &records);
+    let members = open_profile();
+    let result = decode_with(
+        &Operand::Profile(&XZ, &members),
+        &full_slots(),
+        &[("CustomPropertyVariableInfo", table)],
+    );
+    let rule_id = result.ir().design.sheet_metal_rules[0].id.clone();
+    let FeatureOperation::SheetMetal(sm) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected sheet metal contour flange");
+    };
+    let SheetMetalKind::ContourFlange { rule, .. } = &sm.kind else {
+        panic!("expected contour flange");
+    };
+    assert_eq!(rule.as_ref(), Some(&rule_id));
+}

@@ -23,7 +23,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 use super::millimetres;
 use super::option_key;
 use super::positive;
-use crate::extents::{double_slot, is, measure_slot};
+use crate::extents::{is, FeatureSlots, ScalarSlot};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -102,14 +102,8 @@ pub(crate) fn project(
         if let (Some(key), Some(profile)) = (option_key("profile"), profile) {
             native_options.insert(key, NativeOption::OrderedSelection(profile));
         }
-        match double_slot(
-            cluster,
-            types,
-            &object,
-            end,
-            contour_slots::RADIUS,
-            "radius",
-        ) {
+        let slots = FeatureSlots::new(cluster, types, &object, end);
+        match slots.scalar(contour_slots::RADIUS, "radius", ScalarSlot::Double) {
             Ok(metres) => match millimetres(metres).filter(|_| metres > 0.0) {
                 Some(radius) => {
                     radius_value = NonNegativeLength::new(radius.get());
@@ -127,13 +121,10 @@ pub(crate) fn project(
             Err(reason) => unread(losses, entry, &reason),
         }
         let mut neutral_factor_read = false;
-        match double_slot(
-            cluster,
-            types,
-            &object,
-            end,
+        match slots.scalar(
             contour_slots::NEUTRAL_FACTOR,
             "neutral factor",
+            ScalarSlot::Double,
         ) {
             Ok(stored) => match FiniteReal::new(stored) {
                 Some(factor) => {
@@ -160,7 +151,7 @@ pub(crate) fn project(
                 &PROJECTION_SIDES[..],
             ),
         ] {
-            match double_slot(cluster, types, &object, end, after, what) {
+            match slots.scalar(after, what, ScalarSlot::Double) {
                 Ok(side) => match allowed.iter().find(|(stored, _)| is(side, *stored)) {
                     Some((_, code)) => {
                         if name == "thickness_side" {
@@ -179,16 +170,10 @@ pub(crate) fn project(
                 Err(reason) => unread(losses, entry, &reason),
             }
         }
-        match double_slot(
-            cluster,
-            types,
-            &object,
-            end,
-            contour_slots::KIND,
-            "extent kind",
-        ) {
+        match slots.scalar(contour_slots::KIND, "extent kind", ScalarSlot::Double) {
             Ok(kind) if is(kind, KIND_FINITE) => {
-                match measure_slot(cluster, types, &object, end, contour_slots::WIDTH, "extent")
+                match slots
+                    .scalar(contour_slots::WIDTH, "extent", ScalarSlot::Measure)
                     .map(|metres| (metres, millimetres(metres)))
                 {
                     Ok((metres, Some(length))) if metres > 0.0 => {
@@ -214,19 +199,13 @@ pub(crate) fn project(
         let typed =
             has_profile && radius_value.is_some() && distance.is_some() && projection.is_some();
         let mut assumed = Vec::new();
-        let thickness = match double_slot(
-            cluster,
-            types,
-            &object,
-            end,
-            contour_slots::THICKNESS,
-            "thickness",
-        )
-        .and_then(|metres| {
-            positive(metres)
-                .zip(millimetres(metres))
-                .ok_or_else(|| format!("the thickness {metres} is not positive"))
-        }) {
+        let thickness = match slots
+            .scalar(contour_slots::THICKNESS, "thickness", ScalarSlot::Double)
+            .and_then(|metres| {
+                positive(metres)
+                    .zip(millimetres(metres))
+                    .ok_or_else(|| format!("the thickness {metres} is not positive"))
+            }) {
             Ok((thickness, length)) => {
                 if let Some(key) = option_key("thickness") {
                     native_options.insert(key, NativeOption::Length(Dimension::Literal(length)));
@@ -335,7 +314,11 @@ pub(crate) fn project(
                             relief: None,
                         },
                         vertex_bends: Vec::new(),
-                        rule: None,
+                        rule: ir
+                            .design
+                            .sheet_metal_rules
+                            .first()
+                            .map(|rule| rule.id.clone()),
                     },
                     allowance: None,
                     native_options,

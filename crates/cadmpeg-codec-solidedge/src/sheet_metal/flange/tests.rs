@@ -204,11 +204,11 @@ fn square_relief_is_a_native_shape_and_a_zero_length_stays_native_with_a_loss() 
 
 #[test]
 fn radius_without_a_relation_overrides_the_rule() {
-    let result = decode(&[FlangeSpec {
+    let result = decode_with_rule(FlangeSpec {
         radius: 0.002,
         radius_bound: false,
         ..FlangeSpec::default()
-    }]);
+    });
     assert!((radius_millimetres(flange(&result, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
     let options = &sheet_metal(&result, 0).native_options;
     let overrides: Vec<_> = options
@@ -407,6 +407,7 @@ fn multi_edge_flange_shifts_slots_and_accepts_null_bend_method_when_neutral_fact
         let mut body = vec![0_u8; 559 - 8];
         let base = 559 - 438;
         let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
+        body[base - 17 - 8 - 9..base - 17 - 8 - 5].copy_from_slice(&1_u32.to_le_bytes());
         body[base - 11 - 8..base - 1 - 8].copy_from_slice(&tail);
         body[base - 1 - 8] = 3;
         for (idx, val) in start.into_iter().enumerate() {
@@ -554,4 +555,41 @@ fn multi_edge_flange_shifts_slots_and_accepts_null_bend_method_when_neutral_fact
     assert!(codes(&result)
         .iter()
         .all(|code| !code.starts_with("sheet-metal.flange")));
+}
+
+#[test]
+fn flange_without_rule_emits_no_rule_override_options() {
+    let result = decode(&[FlangeSpec {
+        relief_type: 52.0,
+        radius_bound: false,
+        ..FlangeSpec::default()
+    }]);
+    assert!(result.ir().design.sheet_metal_rules.is_empty());
+    let opts = &sheet_metal(&result, 0).native_options;
+    for key in [
+        "bend_radius_overrides_rule",
+        "relief_width_overrides_rule",
+        "relief_length_overrides_rule",
+    ] {
+        assert!(
+            option(&result, key).is_none(),
+            "unexpected override option {key} when document has no rule: {opts:?}"
+        );
+    }
+}
+
+#[test]
+fn multi_edge_proxy_rejects_offset_width_with_flange_field_unread() {
+    let result = decode(&[FlangeSpec {
+        extent: 138.0,
+        extra_edge_records: 1,
+        ..FlangeSpec::default()
+    }]);
+    let fl = flange(&result, 0);
+    assert!(
+        fl.width.is_none(),
+        "multi-edge proxy must not compute offset width from first edge alone: {:?}",
+        fl.width
+    );
+    assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
 }

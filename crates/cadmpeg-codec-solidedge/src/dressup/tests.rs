@@ -830,3 +830,18 @@ fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
         FeatureOperation::Unresolved { .. }
     ));
 }
+
+#[test]
+fn malformed_dressup_feature_marks_unstated_members() {
+    use crate::test_support::{feature_with_groups, part_body, DRESSUP_CLASSES};
+    let result = decode(feature_with_groups(
+        part_body("JMHoleFunction"),
+        Vec::new(),
+        &DRESSUP_CLASSES,
+    ));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}

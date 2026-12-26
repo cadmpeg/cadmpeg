@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scale Body operands in the part frame.
 
-use crate::extents::{double_slot, slot, MM_PER_M};
+use crate::extents::{slot, FeatureSlots, ScalarSlot, MM_PER_M};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{scale_body, scale_body_proxy, scale_vertex_proxy};
 use crate::loss::SolidEdgeLossCode;
@@ -59,8 +59,10 @@ pub(crate) fn project(
         let Some((_, end)) = function_span(&object) else {
             continue;
         };
+        let slots = FeatureSlots::new(cluster, types, &object, end);
         let factors = [scale_body::SX, scale_body::SY, scale_body::SZ].map(|offset| {
-            let value = double_slot(cluster, types, &object, end, offset, "scale factor")
+            let value = slots
+                .scalar(offset, "scale factor", ScalarSlot::Double)
                 .ok()
                 .and_then(NonZeroReal::new)
                 .map(Dimension::Literal);
@@ -88,7 +90,6 @@ pub(crate) fn project(
                     .note("scale origin proxy is absent or invalid"),
             );
         }
-        let partial = center.is_none() || factors.iter().any(Option::is_none);
         let key = slot(&object, end, scale_body::BODY)
             .ok()
             .and_then(|id| cluster.object(id))
@@ -99,6 +100,7 @@ pub(crate) fn project(
                 SolidEdgeLossCode::ScaleBodyUnread.note("scale target body key does not resolve"),
             );
         }
+        let partial = center.is_none() || factors.iter().any(Option::is_none) || body.is_none();
         let picks = if let Some(key) = key {
             Members::new(vec![Picked {
                 native: Some(cadmpeg_ir::design::names::NativeName {

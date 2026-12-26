@@ -26,10 +26,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    double_slot, entity_pick_filter, is, measure_slot, optional_double_slot, slot, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG,
+    entity_pick_filter, is, slot, FeatureSlots, ScalarSlot, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
 };
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::features::{feature_id, project_part_functions, Listed, ProjectedFeature};
 use crate::layout::{variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -38,7 +37,6 @@ use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::topology::Unstated;
 
 pub(crate) const STREAM: &str = "CustomPropertyVariableInfo";
 
@@ -216,15 +214,14 @@ fn rule(
     let thickness = positive(thickness)
         .ok_or_else(|| format!("the material thickness {thickness} is not positive"))?;
     let radius = values[BEND_RADIUS]
-        .filter(|v| *v > 0.0)
-        .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
-        .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)));
+        .and_then(|metres| NonNegativeLength::new(metres * MM_PER_M))
+        .map(Dimension::Literal);
     let width = values[RELIEF_WIDTH].and_then(positive);
     let depth = values[RELIEF_LENGTH].and_then(positive);
     let mut unstated = Vec::new();
     if let (None, Some(value)) = (&radius, values[BEND_RADIUS]) {
         losses.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
-            "the bend radius {value} is not a positive length; it stays the native option \
+            "the bend radius {value} is not a non-negative length; it stays the native option \
              bend_radius and the rule states no bend radius"
         )));
         unstated.push(("bend_radius", BEND_RADIUS));
@@ -320,8 +317,8 @@ fn rule(
         name: None,
         thickness: Some(thickness),
         bend: BendSpec {
+            radius_side: radius.is_some().then_some(RadiusSide::Inside),
             radius,
-            radius_side: None,
             relief,
         },
         allowance,
@@ -387,10 +384,11 @@ fn wall(
     } else {
         (tab.first_slot, tab.first_slot + 28)
     };
-    let thickness = double_slot(cluster, types, object, end, thickness_after, "thickness")?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let thickness = slots.scalar(thickness_after, "thickness", ScalarSlot::Double)?;
     let thickness =
         positive(thickness).ok_or_else(|| format!("the thickness {thickness} is not positive"))?;
-    let side_raw = double_slot(cluster, types, object, end, side_after, "side")?;
+    let side_raw = slots.scalar(side_after, "side", ScalarSlot::Double)?;
     let mut native_options = BTreeMap::new();
     let side = if is_tab {
         if let (Some(key), Some(value)) = (option_key("tab_side_code"), FiniteReal::new(side_raw)) {
@@ -428,26 +426,31 @@ pub(crate) fn project_base_tabs(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
-    for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
-        function == BASE_TAB_FUNCTION
-    }) {
-        let id = feature_id(object_id);
-        match wall(cluster, types, &object, end, ir, &id, false) {
-            Ok(operation) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    feature.definition.operation = operation;
-                }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| function == BASE_TAB_FUNCTION,
+        ir,
+        losses,
+        |object_id, _, object, end, ir| {
+            let id = feature_id(object_id);
+            match wall(cluster, types, object, end, ir, &id, false) {
+                Ok(operation) => Ok(ProjectedFeature {
+                    operation,
+                    incomplete: false,
+                    losses: Vec::new(),
+                }),
+                Err(reason) => Err((
+                    SolidEdgeLossCode::SheetMetalBaseTabUnread,
+                    format!(
+                        "the base tab of feature object {object_id:#x} does not read: {reason}; the feature stays \
+                         unresolved"
+                    ),
+                )),
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBaseTabUnread.note(format!(
-                "the base tab of feature object {object_id:#x} does not read: {reason}; the feature stays \
-                 unresolved"
-            ))),
-        }
-    }
+        },
+    );
 }
 
 pub(crate) fn project_tabs(
@@ -457,28 +460,32 @@ pub(crate) fn project_tabs(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
-    for (object_id, _, object, end) in
-        part_functions(cluster, types, listed, |function| function == TAB_FUNCTION)
-    {
-        let id = feature_id(object_id);
-        match wall(cluster, types, &object, end, ir, &id, true) {
-            Ok(operation) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    feature.definition.operation = operation;
-                }
-                losses.push(SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
-                    "feature object {object_id:#x}: the tab uses the profile and thickness slots swapped relative to a base tab; its side value is kept as native option solidedge:tab_side_code because the side meaning is not settled, and tab attachment options are not read"
-                )));
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| function == TAB_FUNCTION,
+        ir,
+        losses,
+        |object_id, _, object, end, ir| {
+            let id = feature_id(object_id);
+            match wall(cluster, types, object, end, ir, &id, true) {
+                Ok(operation) => Ok(ProjectedFeature {
+                    operation,
+                    incomplete: false,
+                    losses: vec![SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
+                        "feature object {object_id:#x}: the tab uses the profile and thickness slots swapped relative to a base tab; its side value is kept as native option solidedge:tab_side_code because the side meaning is not settled, and tab attachment options are not read"
+                    ))],
+                }),
+                Err(reason) => Err((
+                    SolidEdgeLossCode::SheetMetalBaseTabUnread,
+                    format!(
+                        "the tab of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
+                    ),
+                )),
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBaseTabUnread.note(format!(
-                "the tab of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
-            ))),
-        }
-    }
+        },
+    );
 }
 
 fn insert_bend(
@@ -526,24 +533,19 @@ fn insert_bend(
         [] => return Err("the insert-bend profile states no bend line".to_owned()),
         _ => return Err("the insert-bend profile states more than one line".to_owned()),
     };
-    let radius_metres = double_slot(
-        cluster,
-        types,
-        object,
-        end,
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let radius_metres = slots.scalar(
         crate::layout::insert_bend_slots::RADIUS,
         "bend radius",
+        ScalarSlot::Double,
     )?;
     let radius = NonNegativeLength::new(radius_metres * MM_PER_M)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the bend radius {radius_metres} is not non-negative"))?;
-    let angle_rad = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
+    let angle_rad = slots.scalar(
         crate::layout::insert_bend_slots::ANGLE,
         "bend angle",
+        ScalarSlot::Measure,
     )?;
     let angle = Angle::new(angle_rad)
         .map(Dimension::Literal)
@@ -577,7 +579,7 @@ fn insert_bend(
             false,
         ),
     ] {
-        match optional_double_slot(cluster, types, object, end, after, name) {
+        match slots.optional_scalar(after, name, ScalarSlot::Double) {
             Ok(None) => {}
             Ok(Some(value)) => {
                 let option = if is_length {
@@ -634,36 +636,43 @@ pub(crate) fn project_insert_bends(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
-    for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
-        function == INSERT_BEND_FUNCTION
-    }) {
-        let id = feature_id(object_id);
-        match insert_bend(cluster, types, &object, end, ir, &id) {
-            Ok((operation, unread_options)) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    feature.definition.operation = operation;
-                    feature.unstated = Some(Unstated::Members);
-                }
-                for detail in unread_options {
-                    losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
-                        "the insert bend of feature object {object_id:#x} does not read {detail}"
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| function == INSERT_BEND_FUNCTION,
+        ir,
+        losses,
+        |object_id, _, object, end, ir| {
+            let id = feature_id(object_id);
+            match insert_bend(cluster, types, object, end, ir, &id) {
+                Ok((operation, unread_options)) => {
+                    let mut notes: Vec<LossNote> = unread_options
+                        .into_iter()
+                        .map(|detail| {
+                            SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
+                                "the insert bend of feature object {object_id:#x} does not read {detail}"
+                            ))
+                        })
+                        .collect();
+                    notes.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
+                        "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"
                     )));
+                    Ok(ProjectedFeature {
+                        operation,
+                        incomplete: true,
+                        losses: notes,
+                    })
                 }
-                losses.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
-                    "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"
-                )));
+                Err(reason) => Err((
+                    SolidEdgeLossCode::SheetMetalBendOperandUnread,
+                    format!(
+                        "the insert bend of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
+                    ),
+                )),
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(
-                format!(
-                    "the insert bend of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
-                ),
-            )),
-        }
-    }
+        },
+    );
 }
 
 fn code_of(value: f64) -> Option<i64> {

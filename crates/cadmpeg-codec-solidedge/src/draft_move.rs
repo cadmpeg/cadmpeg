@@ -17,7 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, SlopeAngle};
 use cadmpeg_ir::topology::Unstated;
 
-use crate::extents::{scalar_object, typed_list1_slot, typed_one_slot};
+use crate::extents::{scalar_object, typed_slot, SlotHeader};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{face_selection, PROXY_CLASS};
@@ -56,9 +56,10 @@ fn read_draft(
     object: &Object<'_>,
     end: usize,
 ) -> Result<(Draft, bool), String> {
-    let angle_id = typed_list1_slot(
+    let angle_id = typed_slot(
         object.bytes,
         end.checked_add(DRAFT_ANGLE_SLOT).ok_or("overflow")?,
+        SlotHeader::List1,
     )
     .ok_or("missing draft angle slot")?;
     let angle_rad = scalar_object(cluster, types, angle_id);
@@ -67,32 +68,32 @@ fn read_draft(
         .map(Dimension::Literal)
         .map(DraftAngle::One);
 
-    let faces_id = typed_list1_slot(
+    let faces_id = typed_slot(
         object.bytes,
         end.checked_add(DRAFT_FACES_SLOT).ok_or("overflow")?,
+        SlotHeader::List1,
     )
     .ok_or("missing draft faces slot")?;
     let faces_obj = cluster
-        .object(faces_id)
-        .filter(|item| types.class_name(item.form, item.flags) == Some(PROXY_CLASS))
+        .object_of_class(types, faces_id, PROXY_CLASS)
         .ok_or("draft face proxy is absent or has another class")?;
     let (faces, faces_complete): (SetSelection, bool) = face_selection(&faces_obj);
 
-    let neutral_id = typed_one_slot(
+    let neutral_id = typed_slot(
         object.bytes,
         end.checked_add(DRAFT_NEUTRAL_SLOT).ok_or("overflow")?,
+        SlotHeader::One,
     )
     .ok_or("missing neutral plane slot")?;
     let neutral_obj = cluster
-        .object(neutral_id)
-        .filter(|item| types.class_name(item.form, item.flags) == Some("ReferencePlaneObject"))
+        .object_of_class(types, neutral_id, "ReferencePlaneObject")
         .ok_or("neutral plane object is absent or has another class")?;
     let neutral = reference_planes::plane(&neutral_obj)?;
 
     let mut native_options = NativeOptions::new();
     if let Some(mode) = end
         .checked_add(DRAFT_MODE_SLOT)
-        .and_then(|at| typed_one_slot(object.bytes, at))
+        .and_then(|at| typed_slot(object.bytes, at, SlotHeader::One))
         .and_then(|id| scalar_object(cluster, types, id))
         .and_then(FiniteReal::new)
     {
@@ -124,14 +125,14 @@ fn read_move_faces(
     object: &Object<'_>,
     end: usize,
 ) -> Result<(MoveFaces, bool), String> {
-    let faces_id = typed_one_slot(
+    let faces_id = typed_slot(
         object.bytes,
         end.checked_add(MOVE_FACES_SLOT).ok_or("overflow")?,
+        SlotHeader::One,
     )
     .ok_or("missing moved faces slot")?;
     let faces_obj = cluster
-        .object(faces_id)
-        .filter(|item| types.class_name(item.form, item.flags) == Some(PROXY_CLASS))
+        .object_of_class(types, faces_id, PROXY_CLASS)
         .ok_or("moved face proxy is absent or has another class")?;
     let (faces, faces_complete): (SetSelection, bool) = face_selection(&faces_obj);
 
@@ -140,7 +141,7 @@ fn read_move_faces(
     for (rel, name) in MOVE_REF_SLOTS {
         if let Some(ref_id) = end
             .checked_add(rel)
-            .and_then(|at| typed_one_slot(object.bytes, at))
+            .and_then(|at| typed_slot(object.bytes, at, SlotHeader::One))
             .filter(|&id| id != 0)
         {
             if let Some(key) = key(name) {
@@ -154,7 +155,7 @@ fn read_move_faces(
     for (rel, name) in MOVE_MODE_SLOTS {
         if let Some(mode) = end
             .checked_add(rel)
-            .and_then(|at| typed_one_slot(object.bytes, at))
+            .and_then(|at| typed_slot(object.bytes, at, SlotHeader::One))
             .and_then(|id| scalar_object(cluster, types, id))
             .and_then(FiniteReal::new)
         {
@@ -166,7 +167,7 @@ fn read_move_faces(
 
     let distance_m = end
         .checked_add(MOVE_VALUE_SLOT)
-        .and_then(|at| typed_one_slot(object.bytes, at))
+        .and_then(|at| typed_slot(object.bytes, at, SlotHeader::One))
         .and_then(|id| scalar_object(cluster, types, id));
     if let (Some(value), Some(key)) = (
         distance_m.and_then(FiniteReal::new),

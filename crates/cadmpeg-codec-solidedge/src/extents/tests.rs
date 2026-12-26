@@ -1019,4 +1019,17 @@ fn extrude_draft_treatment_reports_unread_draft_angle() {
     .is_empty());
 }
 
+#[test]
+fn revolve_without_stated_sketch_emits_extent_loss_and_marks_unstated() {
+    use crate::test_support::{feature_with_groups, part_body, EXTENT_CLASSES};
+    let mut body = part_body("JMRevolvedProtrusionFunction");
+    body.resize(body.len() + 256, 0);
+    let result = decode(feature_with_groups(body, Vec::new(), &EXTENT_CLASSES));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
 mod profile_side;

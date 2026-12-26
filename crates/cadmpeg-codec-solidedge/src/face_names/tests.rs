@@ -1280,3 +1280,65 @@ fn moniker_picks_of_every_operation_resolve_and_deleted_faces_are_not_missing() 
     assert_eq!(loss.code.local_code(), "feature.pick-face-missing");
     assert!(loss.message.starts_with("1 pick(s)"), "{}", loss.message);
 }
+
+#[test]
+fn assembly_ordered_container_before_part_timeline_does_not_hijack_positions() {
+    use cadmpeg_ir::design::ops::surface::UnsewFaces;
+
+    let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
+    let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
+    let raw = partition_with_face_attrs(g0, None, (0, 3), &[101]);
+    let names = read_partition(&PrimaryRecords::read(&raw).unwrap().unwrap(), 0, true);
+    let kept = native_bytes_pick(face_moniker_bytes(guid, (0, 3)));
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            feature(
+                201,
+                FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
+                    faces: Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(Members::new(vec![kept]).unwrap()),
+                        native: None,
+                    },
+                    native_options: std::collections::BTreeMap::default(),
+                    source_settings: std::collections::BTreeMap::default(),
+                })),
+            ),
+        ],
+        Rollback::End,
+    );
+    // Insert an assembly-patterns ordered container BEFORE the part timeline.
+    ir.design.containers.insert(
+        0,
+        Container::Ordered {
+            id: ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+                cadmpeg_ir::identity_key!("assembly-patterns"),
+            )),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: Vec::new(),
+            folders: Vec::new(),
+            rollback: None,
+            placement: None,
+        },
+    );
+    let mut losses = Vec::new();
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
+    let FeatureOperation::UnsewFaces(unsew) = &ir.design.features[1].definition.operation else {
+        panic!("expected unsew");
+    };
+    let Picks::Named(picks) = &unsew.faces.picks else {
+        panic!("expected named pick");
+    };
+    assert!(
+        matches!(
+            picks.as_slice()[0].target,
+            PickTarget::Entity(TopoName::Generated { .. })
+        ),
+        "pick should resolve using the part timeline, not the assembly-patterns container: {:?}",
+        picks.as_slice()[0]
+    );
+}

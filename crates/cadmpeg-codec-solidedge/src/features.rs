@@ -355,9 +355,7 @@ fn follow_constructions(
         if predecessors.contains_key(&id) {
             continue;
         }
-        let Some(object) = cluster.object(id).filter(|object| {
-            types.class_name(object.form, object.flags) == Some(CONSTRUCTION_CLASS)
-        }) else {
+        let Some(object) = cluster.object_of_class(types, id, CONSTRUCTION_CLASS) else {
             continue;
         };
         let previous = construction_predecessor(object.bytes).unwrap_or(0);
@@ -487,10 +485,7 @@ fn carrier_candidates(
         .iter()
         .filter_map(|&at| {
             let id = View::u32_le_at(group.bytes, at)?;
-            let part = cluster.object(id)?;
-            if types.class_name(part.form, part.flags) != Some(PART_CLASS) {
-                return None;
-            }
+            let part = cluster.object_of_class(types, id, PART_CLASS)?;
             let (function, _) = function_span(&part)?;
             matches!(
                 function.as_str(),
@@ -763,8 +758,7 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
 /// Whether the section owner `owner` holds no body entry (§4.1).
 fn owns_no_body(cluster: &Cluster<'_>, types: &TypeTable, owner: u32) -> bool {
     cluster
-        .object(owner)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+        .object_of_class(types, owner, OWNER_CLASS)
         .and_then(|object| View::u32_le_at(object.bytes, part_owner_bodies::ENTRY_COUNT))
         == Some(0)
 }
@@ -783,9 +777,9 @@ fn section_list(
             if planes > 0 {
                 planes -= 1;
             } else if link != 0
-                && cluster.object(object).is_some_and(|found| {
-                    types.class_name(found.form, found.flags) == Some(REGION_PROFILE_CLASS)
-                })
+                && cluster
+                    .object_of_class(types, object, REGION_PROFILE_CLASS)
+                    .is_some()
             {
                 skipped.push((object, list.objects.len()));
                 list.apart.push(object);
@@ -959,13 +953,60 @@ pub(crate) fn part_functions<'c, 'a>(
         if !wanted(function) {
             return None;
         }
-        let object = cluster.object(entry.object)?;
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            return None;
-        }
+        let object = cluster.object_of_class(types, entry.object, PART_CLASS)?;
         let (_, end) = function_span(&object)?;
         Some((entry.object, function.as_str(), object, end))
     })
+}
+
+pub(crate) struct ProjectedFeature {
+    pub(crate) operation: FeatureOperation,
+    pub(crate) incomplete: bool,
+    pub(crate) losses: Vec<LossNote>,
+}
+
+pub(crate) fn project_part_functions(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    wanted: impl Fn(&str) -> bool,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+    mut build: impl FnMut(
+        u32,
+        &str,
+        &Object<'_>,
+        usize,
+        &CadIr,
+    ) -> Result<ProjectedFeature, (SolidEdgeLossCode, String)>,
+) {
+    let feature_indices = feature_indices(&ir.design.features);
+    for (object_id, function, object, end) in part_functions(cluster, types, listed, wanted) {
+        let id = feature_id(object_id);
+        match build(object_id, function, &object, end, ir) {
+            Ok(projected) => {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
+                    feature.definition.operation = projected.operation;
+                    if projected.incomplete {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
+                }
+                losses.extend(projected.losses);
+            }
+            Err((code, message)) => {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
+                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                losses.push(code.note(message));
+            }
+        }
+    }
 }
 
 fn function_family(function: &str) -> Option<OperationFamily> {
@@ -1296,14 +1337,32 @@ fn members_through(
     if let Some(at) = positions.get(&last) {
         return Some(at + 1);
     }
-    if let Some(at) = listed
+    if let Some((at, entry)) = listed
         .iter()
-        .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
+        .enumerate()
+        .find(|(_, entry)| entry.object == last)
     {
-        losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-            "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
-        )));
-        return Some(members_built(at + 1, positions, listed, members));
+        match &entry.kind {
+            Kind::Folder(folder_members) => {
+                if let Some(last_pos) = folder_members
+                    .as_deref()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|member| positions.get(member).copied())
+                    .max()
+                {
+                    return Some(last_pos + 1);
+                }
+                return Some(members_built(at + 1, positions, listed, members));
+            }
+            Kind::Unreadable => {
+                losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+                    "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
+                )));
+                return Some(members_built(at + 1, positions, listed, members));
+            }
+            _ => {}
+        }
     }
     losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
         "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
@@ -1497,9 +1556,8 @@ pub(super) fn dummy_fast_carrier(
         return None;
     };
     cluster
-        .object(carrier)
-        .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
-        .then_some(carrier)
+        .object_of_class(types, carrier, PART_CLASS)
+        .map(|_| carrier)
 }
 
 /// Expand each listed `JMUserDefinedPatternFunction` multi-hole group whose

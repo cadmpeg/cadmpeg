@@ -412,6 +412,16 @@ impl<'a> Cluster<'a> {
         self.object_at(*self.by_id.get(&id)?)
     }
 
+    pub(crate) fn object_of_class(
+        &self,
+        types: &TypeTable,
+        id: u32,
+        class: &str,
+    ) -> Option<Object<'a>> {
+        self.object(id)
+            .filter(|object| types.class_name(object.form, object.flags) == Some(class))
+    }
+
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {
         (0..self.items.len()).filter_map(|index| self.object_at(index))
     }

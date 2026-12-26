@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::construction_features::INTERSECTION_FUNCTION;
-use crate::extents::{double_slot, output};
+use crate::extents::{output, FeatureSlots, ScalarSlot};
 use crate::layout::{smooth_edge_proxy, sweep_scale};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -25,7 +25,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::features::{feature_id, feature_indices, part_functions, Kind, Listed, ListedIndex};
+use crate::features::{
+    feature_id, project_part_functions, Kind, Listed, ListedIndex, ProjectedFeature,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -38,22 +40,9 @@ fn scale(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Option<ScalingLaw>, String> {
-    let start = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        sweep_scale::START,
-        "sweep start scale",
-    )?;
-    let finish = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        sweep_scale::END,
-        "sweep end scale",
-    )?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let start = slots.scalar(sweep_scale::START, "sweep start scale", ScalarSlot::Double)?;
+    let finish = slots.scalar(sweep_scale::END, "sweep end scale", ScalarSlot::Double)?;
     if start == 1.0 && finish == 1.0 {
         return Ok(None);
     }
@@ -109,9 +98,7 @@ fn trace(
     what: &str,
 ) -> Result<Trace, String> {
     let owner = &feature_id(owner_object);
-    let proxy = cluster
-        .object(id)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(PROXY_CLASS));
+    let proxy = cluster.object_of_class(types, id, PROXY_CLASS);
     let Some(proxy) = proxy else {
         let selection = profiles_selection(ir, cluster, types, owner, &[id], false, what)?;
         return Ok(Trace {
@@ -249,32 +236,32 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
     let index = ListedIndex::from_listed(listed);
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        matches!(function, SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION)
-    }) {
-        let id = feature_id(object_id);
-        let cut = function == SWEEP_CUTOUT_FUNCTION;
-        match sweep(cluster, types, &index, ir, &object, end, cut) {
-            Ok(swept) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    feature.definition.operation = swept.operation;
-                    if swept.incomplete {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                }
-                losses.extend(swept.losses);
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| matches!(function, SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION),
+        ir,
+        losses,
+        |object_id, function, object, end, ir| {
+            let cut = function == SWEEP_CUTOUT_FUNCTION;
+            match sweep(cluster, types, &index, ir, object, end, cut) {
+                Ok(swept) => Ok(ProjectedFeature {
+                    operation: swept.operation,
+                    incomplete: swept.incomplete,
+                    losses: swept.losses,
+                }),
+                Err(reason) => Err((
+                    SolidEdgeLossCode::FeatureExtentUnread,
+                    format!(
+                        "the sweep of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                         feature stays unresolved"
+                    ),
+                )),
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the sweep of feature object {object_id:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved"
-            ))),
-        }
-    }
+        },
+    );
 }
 
 #[cfg(test)]

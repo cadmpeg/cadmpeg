@@ -17,8 +17,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::{
-    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
-    TAG_ONE,
+    double_object, typed_slot, SlotHeader, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST, TAG_ONE,
 };
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::hole_prop_data;
@@ -267,20 +266,26 @@ fn read_thread(
     object: &Object<'_>,
     end: usize,
 ) -> Result<ThreadRead, String> {
-    let prop_id = typed_one_slot(object.bytes, end.checked_add(PROP_SLOT).ok_or("overflow")?)
-        .ok_or("missing properties slot")?;
+    let prop_id = typed_slot(
+        object.bytes,
+        end.checked_add(PROP_SLOT).ok_or("overflow")?,
+        SlotHeader::One,
+    )
+    .ok_or("missing properties slot")?;
     let prop = cluster
-        .object(prop_id)
-        .filter(|item| types.class_name(item.form, item.flags) == Some(PROP_DATA_CLASS))
+        .object_of_class(types, prop_id, PROP_DATA_CLASS)
         .ok_or("properties object is absent or has another class")?;
     let parsed = parse_hole_prop_thread(prop.bytes)
         .ok_or("thread properties object does not match the thread layout")?;
 
-    let face_id = typed_list1_slot(object.bytes, end.checked_add(FACE_SLOT).ok_or("overflow")?)
-        .ok_or("missing face slot")?;
+    let face_id = typed_slot(
+        object.bytes,
+        end.checked_add(FACE_SLOT).ok_or("overflow")?,
+        SlotHeader::List1,
+    )
+    .ok_or("missing face slot")?;
     let face_obj = cluster
-        .object(face_id)
-        .filter(|item| types.class_name(item.form, item.flags) == Some(PROXY_CLASS))
+        .object_of_class(types, face_id, PROXY_CLASS)
         .ok_or("face proxy object is absent or has another class")?;
     let (face, face_complete): (SetSelection, bool) = face_selection(&face_obj);
 
@@ -301,7 +306,7 @@ fn read_thread(
     }
     match end
         .checked_add(DIRECTION_SLOT)
-        .and_then(|at| typed_list1_slot(object.bytes, at))
+        .and_then(|at| typed_slot(object.bytes, at, SlotHeader::List1))
     {
         Some(0) => {}
         Some(dir_id) => {
@@ -320,14 +325,11 @@ fn read_thread(
     let selection_incomplete = !face_complete;
     match end
         .checked_add(START_SLOT)
-        .and_then(|at| typed_list1_slot(object.bytes, at))
+        .and_then(|at| typed_slot(object.bytes, at, SlotHeader::List1))
     {
         Some(0) => {}
         Some(start_id) => {
-            if let Some(start_obj) = cluster
-                .object(start_id)
-                .filter(|item| types.class_name(item.form, item.flags) == Some(PROXY_CLASS))
-            {
+            if let Some(start_obj) = cluster.object_of_class(types, start_id, PROXY_CLASS) {
                 let (sel, complete): (SetSelection, bool) = edge_selection(&start_obj);
                 if matches!(sel.picks, Picks::Named(_)) && complete {
                     start = Some(sel);
@@ -353,8 +355,12 @@ fn read_thread(
         None => unread_fields.push("start slot"),
     }
 
-    let depth_id = typed_one_slot(object.bytes, end.checked_add(DEPTH_SLOT).ok_or("overflow")?)
-        .ok_or("missing depth slot")?;
+    let depth_id = typed_slot(
+        object.bytes,
+        end.checked_add(DEPTH_SLOT).ok_or("overflow")?,
+        SlotHeader::One,
+    )
+    .ok_or("missing depth slot")?;
     let length = if depth_id == 0 {
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {

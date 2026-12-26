@@ -14,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{code_of, millimetres, option_key};
-use crate::extents::{double_slot, measure_slot};
+use crate::extents::{FeatureSlots, ScalarSlot};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -32,21 +32,22 @@ pub(crate) fn project(
     let feature_indices = feature_indices(&ir.design.features);
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
+        let slots = FeatureSlots::new(cluster, types, &object, end);
         let code = |after: usize, what: &str| {
-            let stored = double_slot(cluster, types, &object, end, after, what)?;
+            let stored = slots.scalar(after, what, ScalarSlot::Double)?;
             code_of(stored)
                 .map(|code| NativeOption::Integer(Dimension::Literal(code)))
                 .ok_or_else(|| format!("the {what} {stored} is not an integer"))
         };
         let length = |after: usize, what: &str| {
-            let metres = measure_slot(cluster, types, &object, end, after, what)?;
+            let metres = slots.scalar(after, what, ScalarSlot::Measure)?;
             millimetres(metres)
                 .filter(|_| metres >= 0.0)
                 .map(|length| NativeOption::Length(Dimension::Literal(length)))
                 .ok_or_else(|| format!("the {what} {metres} is not a length"))
         };
         let ratio = |after: usize, what: &str| {
-            let stored = double_slot(cluster, types, &object, end, after, what)?;
+            let stored = slots.scalar(after, what, ScalarSlot::Double)?;
             FiniteReal::new(stored)
                 .map(|ratio| NativeOption::Real(Dimension::Literal(ratio)))
                 .ok_or_else(|| format!("the {what} {stored} is not finite"))

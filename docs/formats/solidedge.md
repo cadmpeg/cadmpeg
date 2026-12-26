@@ -4738,7 +4738,7 @@ thickness side. The start of the walk is read in this way:
   the other members.
 - When the profile has one member, the walk follows its stored direction.
 - When the first listed member has a neighbour at each end, the walk goes
-  towards the neighbour that is listed first.
+  towards the stored start of that member, matching §6.2.
 
 The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
 thickness side. It charges the code also when the slot at offset 96 does not
@@ -4918,9 +4918,10 @@ then zero or more counted blocks, then closing byte `0xED`. A word other than
 The decoder emits a face or body style as a neutral appearance only when a
 body, face, triangle-group, or `DefaultStyles` fallback binding uses it. Each
 emitted appearance carries its name, its diffuse RGB colour and opacity
-`1.0 - transparency`, and the four scalar properties (`shininess`,
-`transparency`, `reflectivity`, `refraction`). View styles are not emitted as
-surface appearances.
+`1.0 - transparency`, the four scalar properties (`shininess`, `transparency`,
+`reflectivity`, `refraction`), and the remaining RGBA channels (`ambient.*`,
+`specular.*`, `secondary.*`, `emission.*`, each with `.r`, `.g`, `.b`, `.a`).
+View styles are not emitted as surface appearances.
 
 `Display/Styles/DefaultStyles` is 12 bytes (`default_styles`): little-endian
 `u32 1`, `u32` model style key, and `u32` construction style key. When a body

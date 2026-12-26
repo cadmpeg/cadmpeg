@@ -2,7 +2,7 @@
 //! Construction surface operations.
 
 use crate::extents::{
-    double_slot, extrusion, finite_span, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M,
+    extrusion, finite_span, is, named, slot, FeatureSlots, ScalarSlot, KIND_FINITE, MM_PER_M,
     SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{construction_function, feature_id, Kind, Listed};
@@ -44,13 +44,10 @@ fn read_offset(
     object: &Object<'_>,
     end: usize,
 ) -> Result<(FeatureOperation, bool), String> {
-    let distance = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
+    let distance = FeatureSlots::new(cluster, types, object, end).scalar(
         construction_offset_slots::DISTANCE,
         "surface offset distance",
+        ScalarSlot::Measure,
     )?;
     let distance = Some(Dimension::Literal(
         Length::new(distance * MM_PER_M).ok_or("the offset distance is out of range")?,
@@ -95,7 +92,8 @@ fn read_extrude(
     end: usize,
     ir: &CadIr,
 ) -> Result<FeatureOperation, String> {
-    let double = |after, what| double_slot(cluster, types, object, end, after, what);
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let double = |after, what| slots.scalar(after, what, ScalarSlot::Double);
     let kind = double(construction_extrude_slots::KIND, "extent kind")?;
     if !is(kind, KIND_FINITE) {
         return Err(format!("the extent kind {kind} of a surface is not 13"));

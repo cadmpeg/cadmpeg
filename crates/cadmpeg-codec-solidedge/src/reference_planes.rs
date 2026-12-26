@@ -2,7 +2,7 @@
 //! Resolved reference planes.
 
 use crate::extents::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
+    double_object, has_slot_header, is, scalar_object, typed_slot, vec3_at, SlotHeader, MM_PER_M,
     SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, feature_indices, Kind, Listed, ListedIndex};
@@ -409,7 +409,7 @@ fn slot_scalar_at(
     offset: usize,
 ) -> Option<f64> {
     let header_at = offset.checked_sub(SLOT_HEADER_BYTES)?;
-    let target_id = typed_one_slot(bytes, header_at)?;
+    let target_id = typed_slot(bytes, header_at, SlotHeader::One)?;
     scalar_object(cluster, types, target_id)
 }
 
@@ -542,7 +542,7 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
             unread.push(slot_name);
             continue;
         };
-        match typed_one_slot(object.bytes, header_at) {
+        match typed_slot(object.bytes, header_at, SlotHeader::One) {
             None => unread.push(slot_name),
             Some(0) => {}
             Some(target) => {

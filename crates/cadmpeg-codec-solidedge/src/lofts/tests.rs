@@ -222,6 +222,7 @@ fn operands_without_an_end_marker_leave_the_loft_unresolved() {
 fn edge_proxy_bytes(with_edge: bool) -> Vec<u8> {
     let mut proxy = vec![0_u8; 64];
     if with_edge {
+        proxy[64 - 9..64 - 5].copy_from_slice(&1_u32.to_le_bytes());
         proxy.extend_from_slice(&[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a]);
         proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
         proxy.push(3);
@@ -324,4 +325,14 @@ fn loft_accepts_edge_proxy_at_either_section_and_refuses_empty_proxy() {
         ));
         assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
     }
+}
+
+#[test]
+fn malformed_loft_feature_marks_unstated_members() {
+    let refused = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((0, false)));
+    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(
+        refused.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }

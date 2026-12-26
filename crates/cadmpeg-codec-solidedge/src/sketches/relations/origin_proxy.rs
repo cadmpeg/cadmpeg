@@ -16,7 +16,7 @@ use cadmpeg_ir::math::Vector3;
 
 use crate::assembly::placement;
 use crate::coord_system::CSYS_CLASS;
-use crate::extents::typed_one_slot;
+use crate::extents::{typed_slot, SlotHeader};
 use crate::features::ListedIndex;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, TypeTable};
@@ -88,9 +88,10 @@ fn ref_plane_source_id(bytes: &[u8]) -> Option<u32> {
     if bytes.len() >= REF_PLANE_SLOT_FIRST_FROM_END {
         let slot1 = bytes.len() - REF_PLANE_SLOT_FIRST_FROM_END;
         let slot2 = bytes.len() - REF_PLANE_SLOT_SECOND_FROM_END;
-        if let (Some(first), Some(second)) =
-            (typed_one_slot(bytes, slot1), typed_one_slot(bytes, slot2))
-        {
+        if let (Some(first), Some(second)) = (
+            typed_slot(bytes, slot1, SlotHeader::One),
+            typed_slot(bytes, slot2, SlotHeader::One),
+        ) {
             if first != 0 && first == second {
                 return Some(first);
             }
@@ -107,10 +108,7 @@ pub(super) fn resolve_ref_plane_line(
     frame: &FrameValue,
     member_id: u32,
 ) -> Option<RefPlaneLine> {
-    let proxy = cluster.object(member_id)?;
-    if types.class_name(proxy.form, proxy.flags) != Some(PROXY_CLASS) {
-        return None;
-    }
+    let proxy = cluster.object_of_class(types, member_id, PROXY_CLASS)?;
     let rp_id = ref_plane_source_id(proxy.bytes)?;
     let (target, rp_plane, _) =
         reference_planes::plane_pick_target(cluster, types, listed_index, owner_object, rp_id)?;

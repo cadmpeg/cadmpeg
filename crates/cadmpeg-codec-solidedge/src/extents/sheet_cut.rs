@@ -10,7 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{is, optional_double_slot, Cluster, Object, TypeTable};
+use super::{is, Cluster, FeatureSlots, Object, ScalarSlot, TypeTable};
 use crate::layout::sheet_cutout_slots;
 use crate::loss::SolidEdgeLossCode;
 
@@ -48,13 +48,10 @@ pub(super) fn state(
     let FeatureOperation::Extrude(extrude) = operation else {
         return None;
     };
-    let option = optional_double_slot(
-        cluster,
-        types,
-        object,
-        end,
+    let option = FeatureSlots::new(cluster, types, object, end).optional_scalar(
         sheet_cutout_slots::CUT_OPTION,
         "cut option",
+        ScalarSlot::Double,
     );
     let along = "the cut is assumed to run along the profile normal";
     let reading = match option {

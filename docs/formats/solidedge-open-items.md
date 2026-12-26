@@ -531,8 +531,8 @@ first listed member has a free end. The following cases agree with the walk:
 
 The decoder reads the other cases by the same rules and charges
 `feature.open-profile-side-assumed`. It states no side for chains that disagree.
-For the thickness side of a base contour flange it assumes the walk of section
-15.5 and charges `sheet-metal.contour-thickness-assumed`.
+For the thickness side of a base contour flange it uses the same walk (§15.5)
+and charges `sheet-metal.contour-thickness-assumed`.
 
 **Need.** Save a cutout whose first listed member lies inside the chain, and
 compare the trimmed walls with the walk. Save a protrusion with two open

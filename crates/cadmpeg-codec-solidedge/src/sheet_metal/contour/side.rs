@@ -2,6 +2,8 @@
 //! The side of the profile on which the thickness of a contour flange lies
 //! (`docs/formats/solidedge.md` §15.5).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
@@ -9,7 +11,7 @@ use cadmpeg_ir::document::CadIr;
 
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::current_members::curve_ends;
-use crate::sketches::member_chain::{joints, FirstMember};
+use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor};
 
 type Point = (f64, f64);
 
@@ -18,8 +20,8 @@ const FIRST_FREE_END: &str =
                               side value 1 on its left";
 const STORED_DIRECTION: &str =
     "the profile has one curve, and the walk is read in its stored direction";
-const FIRST_NEIGHBOUR: &str = "the first profile member has a neighbour at each end, and the walk \
-                               is read towards the neighbour that is listed first";
+const INTERIOR_START: &str = "the first profile member has a neighbour at each end, and the walk \
+                              is read towards the stored start of that member";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Walk {
@@ -27,7 +29,20 @@ struct Walk {
     assumed: &'static str,
 }
 
-fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
+fn anchor_note(anchor: ChainAnchor) -> &'static str {
+    match anchor {
+        ChainAnchor::SingleCurve => STORED_DIRECTION,
+        ChainAnchor::FreeEnd => FIRST_FREE_END,
+        ChainAnchor::Interior => INTERIOR_START,
+    }
+}
+
+fn walk_chain(
+    curves: &[[Point; 2]],
+    member_keys: &[u32],
+    written: &[u32],
+    clockwise: &BTreeSet<u32>,
+) -> Result<Walk, String> {
     let found = chains(&joints(curves.iter().copied()));
     let links = match found.as_slice() {
         [] => return Err("the profile has no line or arc".to_owned()),
@@ -37,17 +52,21 @@ fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
         _ => return Err("the profile has more than one chain".to_owned()),
     };
     let unstated = "the first curve of the sketch is not in the profile";
-    let first = FirstMember::of(links).ok_or(unstated)?;
-    let (first_against, assumed) = match first.beside {
-        [None, None] => (false, STORED_DIRECTION),
-        [None, Some(_)] => (false, FIRST_FREE_END),
-        [Some(_), None] => (true, FIRST_FREE_END),
-        [Some(start), Some(end)] => (start < end, FIRST_NEIGHBOUR),
-    };
-    let against = first
-        .runs_against(links, first_against, target)
-        .ok_or(unstated)?;
-    Ok(Walk { against, assumed })
+    let orientation = orient_open_chain(links, member_keys, written, clockwise)
+        .map_err(|_| unstated.to_owned())?;
+    Ok(Walk {
+        against: orientation.reverse,
+        assumed: anchor_note(orientation.anchor),
+    })
+}
+
+#[cfg(test)]
+fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
+    let keys: Vec<u32> = (0..curves.len())
+        .map(|i| u32::try_from(i).unwrap_or(u32::MAX))
+        .collect();
+    let target_key = u32::try_from(target).map_err(|_| "invalid target".to_owned())?;
+    walk_chain(curves, &keys, &[target_key], &BTreeSet::new())
 }
 
 pub(super) fn thickness_side(
@@ -75,20 +94,21 @@ pub(super) fn thickness_side(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or("the profile holds a curve that is not a line, an arc or an elliptical arc")?;
-    let members = curves.iter().map(|(member, _)| *member);
-    let (target, (member, curve)) = crate::sketches::written_members(ir, profile, members)
-        .first()
-        .and_then(|&first| {
-            curves
-                .iter()
-                .enumerate()
-                .find(|(_, (member, _))| *member == first)
+    let member_keys: Vec<u32> = curves.iter().map(|(member, _)| *member).collect();
+    let written = crate::sketches::written_members(ir, profile, member_keys.iter().copied());
+    let Some(&first) = written.first() else {
+        return Err("the sketch of the profile states no curve".to_owned());
+    };
+    let curved_cw: BTreeSet<u32> = curves
+        .iter()
+        .filter(|(member, curve)| {
+            matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+                && clockwise.contains(member)
         })
-        .ok_or("the sketch of the profile states no curve")?;
-    let turned = matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
-        && clockwise.contains(member);
-    let Walk { against, assumed } = walk(&chain, target)?;
-    let side = if left ^ against ^ turned {
+        .map(|(member, _)| *member)
+        .collect();
+    let Walk { against, assumed } = walk_chain(&chain, &member_keys, &[first], &curved_cw)?;
+    let side = if left ^ against {
         WallSide::Left
     } else {
         WallSide::Right
@@ -100,7 +120,7 @@ pub(super) fn thickness_side(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{walk, Walk, FIRST_FREE_END, FIRST_NEIGHBOUR};
+    use super::{walk, Walk, FIRST_FREE_END, INTERIOR_START};
 
     const A: (f64, f64) = (0.0, 0.0);
     const B: (f64, f64) = (50.0, 0.0);
@@ -131,19 +151,27 @@ mod tests {
     }
 
     #[test]
-    fn a_first_curve_inside_the_chain_runs_towards_the_neighbour_listed_first() {
-        for (curves, against) in [
-            (vec![[B, C], [C, D], [A, B]], false),
-            (vec![[B, C], [A, B], [C, D]], true),
-        ] {
+    fn a_first_curve_inside_the_chain_runs_towards_its_stored_start() {
+        for curves in [vec![[B, C], [C, D], [A, B]], vec![[B, C], [A, B], [C, D]]] {
             assert_eq!(
                 walk(&curves, 0).unwrap(),
                 Walk {
-                    against,
-                    assumed: FIRST_NEIGHBOUR
+                    against: true,
+                    assumed: INTERIOR_START
                 },
                 "{curves:?}"
             );
         }
+    }
+
+    #[test]
+    fn interior_first_member_agrees_with_open_side_walk_towards_stored_start() {
+        // Middle segment [B, C] listed first, with end-neighbor [C, D] before start-neighbor [A, B].
+        // Walking towards stored start of FirstMember sets against = true (matching extents/open_side).
+        let walked = walk(&[[B, C], [C, D], [A, B]], 0).unwrap();
+        assert!(
+            walked.against,
+            "interior FirstMember should walk towards stored start matching extents/open_side"
+        );
     }
 }
