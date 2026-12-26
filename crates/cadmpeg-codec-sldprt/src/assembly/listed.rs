@@ -275,12 +275,11 @@ impl Project<'_> {
 
     /// `None` when no component is placed although there can be one. The loss
     /// of the whole structure then says more than one for each component.
-    fn finish(self, counts: Counts) -> Option<NativeAssembly> {
+    fn finish(self, Counts { stated, read }: Counts) -> Option<NativeAssembly> {
         let Self {
             mut native, tally, ..
         } = self;
-        let complete =
-            tally.unplaced.is_empty() && tally.unclassed.is_empty() && counts.read == counts.stated;
+        let complete = tally.unplaced.is_empty() && tally.unclassed.is_empty() && read == stated;
         if tally.placed == 0 && !complete {
             return None;
         }
@@ -328,11 +327,10 @@ impl Project<'_> {
                 named(&tally.unclassed)
             )));
         }
-        if counts.read != counts.stated {
+        if read != stated {
             native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
-                "The assembly states {} listed component(s) and folder(s), and {} are found. \
-                 Components can be missing, or can belong to another object.",
-                counts.stated, counts.read
+                "The assembly states {stated} listed component(s) and folder(s), and {read} are found. \
+                 Components can be missing, or can belong to another object."
             )));
         }
         if !tally.stateless.is_empty() {
