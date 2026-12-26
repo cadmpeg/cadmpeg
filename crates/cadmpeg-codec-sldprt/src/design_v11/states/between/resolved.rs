@@ -451,7 +451,8 @@ fn chain_starts(operation: &mut FeatureOperation) -> Vec<&mut Option<SetSelectio
         .collect()
 }
 
-/// The explicit edge picks that a fillet or a chamfer blends.
+/// The picks by generated identity of the edges that a fillet or a chamfer
+/// blends.
 pub(super) fn blend_picks(operation: &FeatureOperation) -> Vec<&Picked> {
     fn explicit<'a, O: MemberOrder>(selection: &'a Selection<O>, picks: &mut Vec<&'a Picked>) {
         match &selection.picks {
@@ -481,12 +482,7 @@ pub(super) fn blend_picks(operation: &FeatureOperation) -> Vec<&Picked> {
         }
         _ => {}
     }
-    picks.retain(|pick| {
-        matches!(
-            pick.target,
-            PickTarget::Entity(_) | PickTarget::Native { .. }
-        )
-    });
+    picks.retain(|pick| matches!(pick.target, PickTarget::Entity(_)));
     picks
 }
 

@@ -283,7 +283,6 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
         .map(|entry| (&entry.feature, entry.reasons.as_slice()))
         .collect::<std::collections::HashMap<_, _>>();
     let mut total_edges = 0usize;
-    let mut native_picks = false;
     let mut entries = Vec::new();
     for feature in features {
         let missing = resolved::blend_picks(&feature.definition.operation)
@@ -293,12 +292,6 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
                     .witness
                     .as_ref()
                     .is_some_and(resolved::has_source_geometry)
-            })
-            .inspect(|pick| {
-                native_picks |= matches!(
-                    pick.target,
-                    cadmpeg_ir::design::selection::PickTarget::Native { .. }
-                );
             })
             .count();
         if missing == 0 {
@@ -330,13 +323,8 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     } else {
         "features"
     };
-    let identity = if native_picks {
-        "identity"
-    } else {
-        "generated identity"
-    };
     Some(SldprtLossCode::DesignBlendEdgeGeometryUnavailable.note(format!(
-        "{total_edges} blend {edge_word} selected by {identity} have no available source geometry across {} {feature_word}: {}.",
+        "{total_edges} blend {edge_word} selected by generated identity have no available source geometry across {} {feature_word}: {}.",
         entries.len(),
         NamedCount::of(&entries).separated("; ")
     )))

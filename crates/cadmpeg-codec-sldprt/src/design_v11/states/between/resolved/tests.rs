@@ -2,7 +2,7 @@
 
 use cadmpeg_test_support::design::bare_feature;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
@@ -911,7 +911,7 @@ fn shared_configuration_states_keep_the_active_blend_witness() {
             let expected = cadmpeg_ir::field_name!(
                 "definition.operation.value.sets.0.edges.picks.value.0.witness"
             );
-            assert_eq!(kept.derived, [expected.clone()]);
+            assert_eq!(kept.derived, std::slice::from_ref(&expected));
             let fields = between.annotations.exactness()[kept.feature.as_str()].fields();
             assert_eq!(fields.len(), 1);
             assert_eq!(fields.get(&expected), Some(&Exactness::Derived));
@@ -934,7 +934,7 @@ fn assert_clean_settlement(
     active: &ConfigurationId,
     other: &ConfigurationId,
 ) {
-    use cadmpeg_ir::design::configuration::DesignConfiguration;
+    use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
     use cadmpeg_ir::design::evaluation::CurrentState;
     use cadmpeg_test_support::design::members;
 
@@ -970,8 +970,8 @@ fn assert_clean_settlement(
             position: None,
             parent: None,
             comment: None,
-            overrides: Default::default(),
-            active_arrangements: Default::default(),
+            overrides: Overrides::default(),
+            active_arrangements: BTreeSet::default(),
             materials: Vec::new(),
             unstated: None,
             native_ref: None,
