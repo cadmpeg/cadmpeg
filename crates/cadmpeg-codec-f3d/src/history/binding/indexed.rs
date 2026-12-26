@@ -7,9 +7,9 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
     AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
-    AsmHistoricalTopology,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalPickTags, AsmHistoricalPlane,
+    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalSurfaceAxis,
+    AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 
 type Families = u64;
@@ -871,6 +871,7 @@ indexed_topology! {
         curve_axes = 12: AsmHistoricalCurveAxis => |row: &AsmHistoricalCurveAxis| row.curve,
         pcurves = 13: i64 => |row: &i64| *row,
         persistent_subentity_tags = 14: AsmHistoricalPersistentSubentityTag => |row: &AsmHistoricalPersistentSubentityTag| row.entity_ref,
+        pick_tags = 39: AsmHistoricalPickTags => |row: &AsmHistoricalPickTags| row.entity_ref,
         face_loops = 15: AsmHistoricalRelation => |row: &AsmHistoricalRelation| row.owner_ref,
         loop_coedges = 16: AsmHistoricalRelation => |row: &AsmHistoricalRelation| row.owner_ref,
         coedge_topology = 17: AsmHistoricalCoedge => |row: &AsmHistoricalCoedge| row.coedge,
@@ -920,6 +921,11 @@ mod tests {
             design_references: vec![8].into(),
             ordinal,
         };
+        let picks = |record| AsmHistoricalPickTags {
+            entity_ref: 1,
+            entity_kind: AsmHistoricalEntityKind::Face,
+            picks: vec![record],
+        };
         let mut newer = AsmHistoricalTopology {
             faces: vec![1].into(),
             surfaces: vec![10, 10, 20].into(),
@@ -937,6 +943,7 @@ mod tests {
             older.surfaces.insert(0, 10);
             older.curves.clear();
             older.persistent_subentity_tags = vec![tag(2)].into();
+            older.pick_tags = vec![picks(if state_id == 2 { 5 } else { 6 })].into();
             let mut older_versions = newer_versions.clone();
             for slot in &keys {
                 older_versions.insert(*slot, *slot + state_id * 100);

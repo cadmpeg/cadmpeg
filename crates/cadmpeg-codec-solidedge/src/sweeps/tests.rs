@@ -189,6 +189,8 @@ fn edge_seq_proxy(name: &[u8], with_edge: bool) -> Vec<u8> {
     proxy.extend_from_slice(name);
     proxy.extend_from_slice(&[0_u8; 16]);
     if with_edge {
+        let count_at = proxy.len() - 9;
+        proxy[count_at..count_at + 4].copy_from_slice(&1_u32.to_le_bytes());
         proxy.extend_from_slice(&[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a]);
         proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
         proxy.push(3);
@@ -283,4 +285,17 @@ fn sweep_edge_seq_proxies_read_stored_edges_and_refuse_empty_proxy() {
         ));
         assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
     }
+}
+
+#[test]
+fn malformed_sweep_feature_marks_unstated_members() {
+    let refused = sweep_with_function_and_proxy(
+        "JMMultiSweepCutoutFunction",
+        Some(edge_seq_proxy(b"SEGetSmoothEdgeSeq\0", false)),
+    );
+    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(
+        refused.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
