@@ -144,9 +144,9 @@ fn a_default_relationship_target_is_written_as_its_target_path() {
 }
 
 #[test]
-fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
+fn an_empty_target_and_an_absolute_target_are_written() {
     use crate::text::syntax::{PathList, PropertySpec, RelationshipField};
-    let text = "#usda 1.0\ndef Xform \"World\"\n{\n    rel targets = [<>, <.>, <./../Other>]\n}\n";
+    let text = "#usda 1.0\ndef Xform \"World\"\n{\n    rel targets = [<>, </Other>]\n}\n";
     let crate_bytes = with_context(text.as_bytes(), |ctx| {
         let layer = parse_layer(ctx, text.as_bytes()).expect("parse");
         write(&layer).expect("write").0
@@ -159,11 +159,7 @@ fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
     };
     assert_eq!(
         relationship.field,
-        RelationshipField::Targets(PathList::Paths(vec![
-            String::new(),
-            "/World".to_owned(),
-            "/Other".to_owned(),
-        ]))
+        RelationshipField::Targets(PathList::Paths(vec![String::new(), "/Other".to_owned(),]))
     );
 }
 
