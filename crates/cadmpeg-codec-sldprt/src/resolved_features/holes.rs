@@ -375,6 +375,9 @@ fn hole_profile_from_position_source<'a>(
     first.map(|profile| (profile, 1))
 }
 
+/// Profiles that follow a hole's position sketch. A profile whose identity is
+/// the next after the hole's belongs to that hole at any distance of an earlier
+/// position sketch, unless another form gives the profile to a hole.
 pub(crate) fn serialized_hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
@@ -407,12 +410,24 @@ pub(crate) fn serialized_hole_profiles<'a>(
                     || rank == 3);
             let following_position = source.checked_add(1) == Some(position)
                 && position.checked_add(2) == Some(profile_source);
-            if !between && !preceding && !following && !following_position {
+            let near = between || preceding || following || following_position;
+            let next = position < source && source.checked_add(1) == Some(profile_source);
+            if !near && !next {
                 return None;
             }
             (!claimed.contains(&profile.source_text()) && !claimed.contains(&profile.id))
-                .then_some((hole, profile))
+                .then_some((hole, profile, near))
         })
+        .collect::<Vec<_>>();
+    let near_profiles = candidates
+        .iter()
+        .filter(|(_, _, near)| *near)
+        .map(|(_, profile, _)| profile.id.as_str())
+        .collect::<HashSet<_>>();
+    let candidates = candidates
+        .iter()
+        .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
+        .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
     let mut counts = HashMap::<&str, usize>::new();
     for (_, profile) in &candidates {
