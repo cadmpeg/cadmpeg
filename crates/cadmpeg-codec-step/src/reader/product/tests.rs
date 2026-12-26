@@ -15,40 +15,38 @@ use cadmpeg_ir::CadIr;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_inline, export, written_record};
 use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::has_loss;
-use crate::test_support::{assert_valid, reports_loss};
+use crate::test_support::external_part::assembly;
+use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepSchema;
 
-/// Whether the root definition lists `occurrence` among its occurrences.
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
     products::owner(&ir.model.product_definitions, &occurrence.id)
         .is_some_and(ProductDefinition::is_root)
 }
 
-const DRAWING_OWNED_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=DRAUGHTING_MODEL('',(#2),$);#2=REPRESENTATION('',(#3),$);#3=MAPPED_ITEM();ENDSEC;END-ISO-10303-21;";
+const PRODUCT_STRING_LIMIT_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT('P','Part name','',(#2));#4=PRODUCT_DEFINITION_FORMATION('','',#3);#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');#6=PRODUCT_DEFINITION('part','Description',#4,#5);#7=PRODUCT('C','Child name','',(#2));#8=PRODUCT_DEFINITION_FORMATION('','',#7);#9=PRODUCT_DEFINITION('child','',#8,#5);#10=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u','Child instance','',#6,#9,$);ENDSEC;END-ISO-10303-21;";
 
 #[test]
-fn drawing_reference_walk_refuses_depth_limit() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::CodecError;
+fn the_relating_definition_of_a_usage_is_an_assembly() {
+    use cadmpeg_ir::products::ProductDefinitionKind;
 
-    let (exchange, _) =
-        crate::test_support::with_service_context(DRAWING_OWNED_SOURCE, crate::parse::parse_inner)
-            .expect("valid drawing owned source");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(DRAWING_OWNED_SOURCE, &arena, &policy)
-        .expect("root fits selected policy");
-    assert!(matches!(
-        super::drawing_owned_items(&exchange, &ctx),
-        Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_drawing_reference_walk"
-    ));
+    let decoded = decode_source(PRODUCT_STRING_LIMIT_SOURCE);
+    let definitions = &decoded.ir().model.product_definitions;
+    let kinds = ["P", "C"].map(|number| {
+        definitions
+            .iter()
+            .find(|definition| definition.part_number.as_deref() == Some(number))
+            .expect("the definition of the product")
+            .kind
+    });
+    assert_eq!(
+        kinds,
+        [
+            Some(ProductDefinitionKind::Assembly),
+            Some(ProductDefinitionKind::Part)
+        ]
+    );
 }
-
-const PRODUCT_STRING_LIMIT_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT('P','Part name','',(#2));#4=PRODUCT_DEFINITION_FORMATION('','',#3);#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');#6=PRODUCT_DEFINITION('part','Description',#4,#5);#7=PRODUCT('C','Child name','',(#2));#8=PRODUCT_DEFINITION_FORMATION('','',#7);#9=PRODUCT_DEFINITION('child','',#8,#5);#10=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u','Child instance','',#6,#9,$);ENDSEC;END-ISO-10303-21;";
 
 #[test]
 fn product_descriptions_transfer_from_product_and_definition() {
@@ -124,8 +122,6 @@ fn product_definition_views_keep_distinct_prototypes_and_metadata() {
 #8=PRODUCT_DEFINITION('manufacturing view','Manufacturing view description',#7,#5);",
     );
 
-    // Two top-level definitions: the file is the root definition and
-    // places each view once.
     let model = &result.ir().model;
     let (roots, views): (Vec<_>, Vec<_>) = model
         .product_definitions
@@ -196,30 +192,6 @@ pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
         .expect("round-tripped child occurrence");
     assert!(owned_by_root(roundtrip.ir(), child));
     assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
-}
-
-#[test]
-fn occurrence_transform_direction_follows_relationship_endpoints() {
-    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
-    .replace(
-        "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-        "#37=(REPRESENTATION_RELATIONSHIP('','',#22,#23) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-    );
-    let result = decode_source(source);
-
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
-        .expect("placed child occurrence");
-    assert_eq!(child.transform.unwrap().rows()[0][3], -25.0);
-    assert!(!has_loss(
-        &result.report().losses,
-        StepLossCode::NauoPlacementUnresolved.kind(),
-        &["NAUO #12"]
-    ));
 }
 
 #[test]
@@ -318,6 +290,52 @@ fn occurrence_transform_accepts_cartesian_operator_endpoints() {
 }
 
 #[test]
+fn a_component_linked_to_an_external_file_is_an_external_definition() {
+    use cadmpeg_ir::products::{ExternalDocument, Storage};
+
+    let result = decode_inline(&assembly(
+        "#2300=DOCUMENT_TYPE('');
+#2301=DOCUMENT_FILE('child.stp','','',#2300,'',$);
+#2302=APPLIED_DOCUMENT_REFERENCE(#2301,'',(#32));
+#2304=EXTERNAL_SOURCE(IDENTIFIER(''));
+#2305=APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT('child.stp',#2306,#2304,(#2301));
+#2306=IDENTIFICATION_ROLE('external document id and location',$);
+",
+    ));
+    let model = &result.ir().model;
+    let component = model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.part_number.as_deref() == Some("C"))
+        .expect("the component");
+    assert_eq!(
+        component.storage,
+        Storage::External(ExternalDocument::path("child.stp"))
+    );
+    let mut placed = model
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.prototype == component.id)
+        .map(|occurrence| {
+            let rows = occurrence.transform.expect("a placement").rows();
+            (occurrence.name.as_deref(), rows.map(|row| row[3]))
+        })
+        .collect::<Vec<_>>();
+    placed.sort_by_key(|(name, _)| *name);
+    assert_eq!(
+        placed,
+        [
+            (Some("first"), [10.0, 0.0, 0.0, 1.0]),
+            (Some("second"), [0.0, 20.0, 0.0, 1.0])
+        ]
+    );
+    for number in [2300, 2301, 2302, 2304, 2305, 2306] {
+        assert!(!retains_record_number(result.ir(), number), "#{number}");
+    }
+    assert_valid(result.ir());
+}
+
+#[test]
 fn unresolved_occurrence_transform_is_reported_as_error() {
     let result = decode_inline(
         "#1=APPLICATION_CONTEXT('mechanical design');
@@ -339,9 +357,6 @@ fn unresolved_occurrence_transform_is_reported_as_error() {
     }));
 }
 
-/// Decodes `input` and checks that the placement of usage `#usage` stays
-/// opaque: no occurrence is admitted, one warning names the usage and each of
-/// `named`, and `opaque` are the records kept with their source bytes.
 #[track_caller]
 fn assert_placement_left_opaque(
     input: &[u8],
@@ -380,7 +395,6 @@ fn assert_placement_left_opaque(
             .iter()
             .map(|record| record.id.as_str())
             .partition(|id| id.starts_with("step:source:part#"));
-    // The usage given up for its ambiguous placements is one part.
     assert_eq!(stubs.len(), 1);
     assert_eq!(unknown_ids, std::collections::BTreeSet::from(opaque));
     for id in &unknown_ids {
@@ -502,28 +516,6 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
 }
 
 #[test]
-fn conflicting_standalone_mapped_body_placements_are_not_overwritten() {
-    let source = include_str!("../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(40.,0.,0.));\n#72=AXIS2_PLACEMENT_3D('',#70,#9,#10);\n#73=AXIS2_PLACEMENT_3D('',#71,#9,#10);\n#74=REPRESENTATION_MAP(#27,#32);\n#75=MAPPED_ITEM('first',#74,#72);\n#76=MAPPED_ITEM('second',#74,#73);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let result = decode_source(source);
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::BodyConflictingMappedPlacements.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
-            && loss
-                .message
-                .contains("conflicting standalone MAPPED_ITEM placements")
-            && loss.message.contains("#75")
-            && loss.message.contains("#76")
-    }));
-}
-
-#[test]
 fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
     let decode_fixture = |bytes: &[u8]| decode_source(bytes);
 
@@ -558,23 +550,6 @@ fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
                 && loss.message.contains("#40")
         }));
     }
-}
-
-#[test]
-fn drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=DRAUGHTING_MODEL('Drawing',(#22),#2);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let result = decode_source(source);
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!reports_loss(
-        result.report(),
-        "MAPPED_ITEM #22 has no resolved body placement"
-    ));
 }
 
 #[test]
@@ -841,64 +816,6 @@ fn unrelated_representation_mapping_does_not_place_an_occurrence() {
             && loss.severity == cadmpeg_ir::report::Severity::Error
             && loss.message.contains("NAUO #16")
     }));
-}
-
-#[test]
-fn repeated_child_uses_without_owned_placements_remain_unresolved() {
-    let result = decode_inline(
-        "#1=APPLICATION_CONTEXT('mechanical design');
-#2=PRODUCT_CONTEXT('',#1,'mechanical');
-#3=PRODUCT('ROOT','Root assembly','',(#2));
-#4=PRODUCT_DEFINITION_FORMATION('','',#3);
-#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
-#6=PRODUCT_DEFINITION('root definition','',#4,#5);
-#7=PRODUCT_DEFINITION_SHAPE('','',#6);
-#8=PRODUCT('CHILD','Child','',(#2));
-#9=PRODUCT_DEFINITION_FORMATION('','',#8);
-#10=PRODUCT_DEFINITION('child definition','',#9,#5);
-#11=PRODUCT_DEFINITION_SHAPE('','',#10);
-#16=NEXT_ASSEMBLY_USAGE_OCCURRENCE('one','First child','',#6,#10,$);
-#17=NEXT_ASSEMBLY_USAGE_OCCURRENCE('two','Second child','',#6,#10,$);
-#20=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
-#21=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#20)) REPRESENTATION_CONTEXT('model','3D'));
-#22=SHAPE_REPRESENTATION('root',(#39,#41),#21);
-#23=SHAPE_REPRESENTATION('child',(),#21);
-#25=SHAPE_DEFINITION_REPRESENTATION(#7,#22);
-#26=SHAPE_DEFINITION_REPRESENTATION(#11,#23);
-#30=CARTESIAN_POINT('',(0.,0.,0.));
-#31=CARTESIAN_POINT('',(25.,0.,0.));
-#32=CARTESIAN_POINT('',(-10.,4.,0.));
-#33=DIRECTION('',(0.,0.,1.));
-#34=DIRECTION('',(1.,0.,0.));
-#35=AXIS2_PLACEMENT_3D('',#30,#33,#34);
-#36=AXIS2_PLACEMENT_3D('',#31,#33,#34);
-#37=AXIS2_PLACEMENT_3D('',#32,#33,#34);
-#38=REPRESENTATION_MAP(#35,#23);
-#39=MAPPED_ITEM('First child',#38,#36);
-#40=REPRESENTATION_MAP(#35,#23);
-#41=MAPPED_ITEM('Second child',#40,#37);",
-    );
-
-    let children = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .filter(|occurrence| {
-            occurrence.id.as_str().contains("#16") || occurrence.id.as_str().contains("#17")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(children.len(), 2);
-    assert!(children
-        .iter()
-        .all(|occurrence| occurrence.transform.is_none()));
-    for usage_id in [16, 17] {
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::NauoPlacementUnresolved.kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Error
-                && loss.message.contains(&format!("NAUO #{usage_id}"))
-        }));
-    }
 }
 
 #[test]

@@ -32,12 +32,12 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
+use super::placement2::{placement2, Placement2};
 use super::reference::references;
 use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
 
-/// The attributes a sheet revision or a view takes from `REPRESENTATION`.
 struct Area<'a> {
     name: &'a Value,
     items: Option<&'a [Value]>,
@@ -57,8 +57,6 @@ fn area<'a>(record: &'a RawRecord, entity: &str) -> Option<Area<'a>> {
     })
 }
 
-/// The record's identifier of the sheet revision: the last attribute of the
-/// simple instance, or the own attribute of the complex one.
 fn sheet_revision_value(record: &RawRecord) -> Option<&Value> {
     record
         .partial("DRAWING_SHEET_REVISION")
@@ -75,7 +73,6 @@ fn area_entity(record: &RawRecord) -> Option<&'static str> {
         .find(|entity| record.partial(entity).is_some())
 }
 
-/// Whether the record becomes a drawing that states its own visibility.
 pub(super) fn is_supported_invisibility_target(record: &RawRecord) -> bool {
     area_entity(record).is_some_and(|entity| is_readable(record, entity))
 }
@@ -85,38 +82,16 @@ fn is_readable(record: &RawRecord, entity: &str) -> bool {
         && (entity != "DRAWING_SHEET_REVISION" || sheet_revision_value(record).is_some())
 }
 
-/// A placement on a plane: its origin in millimetres and its x axis.
-#[derive(Clone, Copy)]
-struct Placement2 {
-    origin: [f64; 2],
-    x_axis: [f64; 2],
-}
-
-impl Placement2 {
-    /// Whether these are the axes of the frame itself.
-    fn is_frame(self) -> bool {
-        self.origin == [0.0, 0.0] && self.x_axis == [1.0, 0.0]
-    }
-}
-
-/// What later passes need of the drawings.
 #[derive(Default)]
 pub(super) struct Outcome {
-    /// Mapped items whose claim by the product stage is withdrawn, because no
-    /// drawing states where they are.
     pub(super) released: BTreeSet<u64>,
-    /// The lower-left corner of each sheet in the coordinates of its items, in
-    /// millimetres, where it is read.
     pub(super) corners: BTreeMap<u64, [f64; 2]>,
-    /// The view and the curve in it that each annotation occurrence states.
     pub(super) strokes: BTreeMap<u64, (DrawingId, u32)>,
 }
 
-/// A relationship of a sheet to a view.
 struct Related {
     id: u64,
     view: u64,
-    /// Whether the relationship has a name or a description.
     states_more: bool,
 }
 
@@ -125,24 +100,17 @@ struct Reader<'a> {
     geometry: &'a GeometryData,
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
-    /// The annotations whose presentations state the drawing they are on.
     annotations: &'a BTreeSet<u64>,
     claims: HashSet<u64>,
     outcome: Outcome,
     losses: Vec<LossNote>,
-    /// The products that each shape representation is the shape of.
     shapes: BTreeMap<u64, BTreeSet<ProductDefinitionId>>,
     hidden: BTreeSet<u64>,
-    /// Each `PRESENTATION_SIZE` of a sheet revision or view and the box it
-    /// names.
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
-    /// The mapping origins of each representation.
     origins: BTreeSet<(u64, u64)>,
-    /// The relationships of each sheet revision to a view.
     related: BTreeMap<u64, Vec<Related>>,
 }
 
-/// Decode the drawing structure.
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
@@ -210,8 +178,6 @@ impl<'a> Reader<'a> {
         self.exchange.records().get(id)
     }
 
-    /// Whether the record states every attribute of its type. One that does
-    /// not is given up.
     fn readable(&self, id: u64, record: &RawRecord) -> bool {
         let Some(entity) = area_entity(record) else {
             return false;
@@ -248,7 +214,6 @@ impl<'a> Reader<'a> {
             .map(|name| name.as_str().to_owned())
     }
 
-    /// Millimetres per length unit of a representation context.
     fn length_unit(&self, context: Option<u64>) -> Result<PositiveReal, CodecError> {
         let stated = match context {
             Some(context) => {
@@ -259,7 +224,6 @@ impl<'a> Reader<'a> {
         Ok(stated.unwrap_or_else(|| self.geometry.units.length([])))
     }
 
-    /// Radians per plane-angle unit of a representation context.
     fn angle_unit(&self, context: Option<u64>) -> Result<PositiveReal, CodecError> {
         let stated = match context {
             Some(context) => {
@@ -270,9 +234,6 @@ impl<'a> Reader<'a> {
         Ok(stated.unwrap_or_else(|| self.geometry.units.angle([])))
     }
 
-    /// The products of each shape representation: of the one that a
-    /// `SHAPE_DEFINITION_REPRESENTATION` uses, and of those joined to it
-    /// without a transformation.
     fn shape_representations(&self) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
         let related = representation::related(self.exchange);
         let mut shapes = BTreeMap::<u64, BTreeSet<ProductDefinitionId>>::new();
@@ -315,7 +276,6 @@ impl<'a> Reader<'a> {
         sizes
     }
 
-    /// Each representation with an item that a map takes as its origin.
     fn mapping_origins(&self) -> BTreeSet<(u64, u64)> {
         let maps = self.exchange.entities("REPRESENTATION_MAP");
         maps.filter_map(|(_, record)| {
@@ -325,8 +285,6 @@ impl<'a> Reader<'a> {
         .collect()
     }
 
-    /// The views that a `REPRESENTATION_RELATIONSHIP` with no transformation
-    /// relates to each sheet.
     fn related_views(&self) -> BTreeMap<u64, Vec<Related>> {
         let mut related = BTreeMap::<u64, Vec<Related>>::new();
         for (id, record) in self.exchange.entities("REPRESENTATION_RELATIONSHIP") {
@@ -366,8 +324,6 @@ impl<'a> Reader<'a> {
         Ok(hidden)
     }
 
-    /// The drawing of one sheet revision or view, and a loss that names what
-    /// the source lists in it and the drawing does not state.
     fn area_drawing(
         &mut self,
         id: u64,
@@ -419,8 +375,6 @@ impl<'a> Reader<'a> {
             };
             let axes = placement2(self.exchange, item, unit.get());
             if self.origins.contains(&(id, item)) || axes.is_some_and(Placement2::is_frame) {
-                // The origin of the view's own map is where its listing puts
-                // it, and the axes of the frame state no more than the frame.
             } else if is_camera_image(record) {
                 cameras.push(item);
             } else if record.partial("ANNOTATION_CURVE_OCCURRENCE").is_some() {
@@ -442,8 +396,6 @@ impl<'a> Reader<'a> {
         }
         let scale = view.scale.map_or(1.0, PositiveReal::get);
         let angle = self.angle_unit(area.context)?.get();
-        // Without a scale the view frame is the sheet's, so the strokes are
-        // stored at scale one.
         if view.scale.is_none() && !strokes.is_empty() && cameras.is_empty() {
             view.scale = Some(PositiveReal::ONE);
         }
@@ -476,9 +428,6 @@ impl<'a> Reader<'a> {
         ))
     }
 
-    /// The projection a camera image states. The camera records stay
-    /// unclaimed: the extents of the window and of the image, and the front
-    /// and back planes of the view volume, have no member.
     fn camera(
         &mut self,
         image: u64,
@@ -533,9 +482,6 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// The frame and the eye of a three-dimensional camera. `centres` are
-    /// the centre of its window in the view reference system and of its image
-    /// in the view, where the boxes are parallel to the axes there.
     fn frame(
         &self,
         projection: &Projection,
@@ -551,8 +497,6 @@ impl<'a> Reader<'a> {
             .and_then(|eye| self.geometry.points.get(&eye))
             .map(|eye| eye.get());
         let plane = projection.plane.map(|plane| plane * unit.get());
-        // The eye lies in front of the plane or behind it, so the z axis
-        // points to the viewer or away from them. The y axis is up.
         let from_plane = eye.zip(plane).and_then(|(eye, plane)| {
             let distance = eye.z - plane;
             let least = RELATIVE_TOLERANCE * eye.z.abs().max(plane.abs());
@@ -577,7 +521,6 @@ impl<'a> Reader<'a> {
             return;
         };
         view.x_direction = turned(x);
-        // The image's centre shows the window's.
         let stated = view.scale.filter(|_| !projection.origin_assumed);
         view.origin = stated.and_then(|scale| {
             let (y, at) = (z.cross(x), at.get());
@@ -601,8 +544,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The centre of a box in millimetres, where it is parallel to the axes
-    /// of the frame it lies in.
     fn box_centre(&self, planar: PlanarBox, unit: PositiveReal) -> Option<[f64; 2]> {
         let corner = match self.geometry.placements.get(&planar.placement) {
             Some((at, z_axis, x_axis)) => {
@@ -622,8 +563,6 @@ impl<'a> Reader<'a> {
         ])
     }
 
-    /// A section by the one plane that clips the model. The clipping keeps
-    /// the side the record's normal points to.
     fn section(&self, clipping: &[u64], unstated: &mut Vec<String>) -> ViewDerivation {
         let plane = match clipping {
             [plane] => self
@@ -661,8 +600,6 @@ impl<'a> Reader<'a> {
         let unit = self.length_unit(area.context)?;
         let mut unstated = Vec::new();
         let size = self.sheet_size(id, unit, &mut unstated);
-        // Positions are from the sheet's lower-left corner: the area's origin
-        // where no size is assigned, and unread where an assigned size is.
         let corner = match size {
             Some((_, corner)) => Some(corner),
             None => (!self.sizes.contains_key(&id)).then_some([0.0; 2]),
@@ -752,14 +689,12 @@ impl<'a> Reader<'a> {
         ))
     }
 
-    /// The drawing of a readable `PRESENTATION_VIEW`.
     fn view_id(&self, id: u64) -> Option<DrawingId> {
         let record = self.record(id)?;
         (record.partial("PRESENTATION_VIEW").is_some() && is_readable(record, "PRESENTATION_VIEW"))
             .then(|| drawing_id(id, "PRESENTATION_VIEW"))
     }
 
-    /// A mapped view and where the mapping puts it on the sheet.
     fn placed_view(
         &self,
         item: u64,
@@ -794,8 +729,6 @@ impl<'a> Reader<'a> {
             Some(((origin, target), corner)) => {
                 let [tx, ty] = target.x_axis;
                 let [ox, oy] = origin.x_axis;
-                // The rotation that carries the origin's x axis onto the
-                // target's, and the view's own origin under the mapping.
                 let (cos, sin) = (tx * ox + ty * oy, ty * ox - tx * oy);
                 let [x, y] = origin.origin;
                 let position = FiniteVector::new([
@@ -813,8 +746,6 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    /// The size a `PRESENTATION_SIZE` assigns to the sheet, or to one use of
-    /// it, and the box's lower-left corner in the area's millimetres.
     fn sheet_size(
         &mut self,
         id: u64,
@@ -850,7 +781,6 @@ impl<'a> Reader<'a> {
         Some((size, corner))
     }
 
-    /// One set per drawing revision, and one per definition that has none.
     fn sets(&mut self) -> Vec<(usize, Drawing)> {
         let mut sheets = BTreeMap::<u64, Vec<(u64, u64, &'a Value)>>::new();
         for (usage, record) in self.exchange.entities("DRAWING_SHEET_REVISION_USAGE") {
@@ -961,7 +891,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Sheet, drawing revision, and sheet number of a sheet's use in a set.
 fn usage_parts(record: &RawRecord) -> Option<(u64, u64, &Value)> {
     let partial = record.partial("DRAWING_SHEET_REVISION_USAGE")?;
     match partial.parameters.as_slice() {
@@ -996,7 +925,6 @@ fn is_camera_image(record: &RawRecord) -> bool {
     .any(|name| record.partial(name).is_some())
 }
 
-/// A camera image: the window of the camera and the box the image fills.
 struct Camera {
     representation: u64,
     window: Option<PlanarBox>,
@@ -1004,12 +932,9 @@ struct Camera {
     projection: Option<Projection>,
 }
 
-/// The projection of a three-dimensional camera.
 struct Projection {
     model: u64,
     system: u64,
-    /// Whether the name of the camera says that its writer made up the model
-    /// point at the origin of the view.
     origin_assumed: bool,
     central: bool,
     eye: Option<u64>,
@@ -1098,7 +1023,6 @@ impl Camera {
         })
     }
 
-    /// Image length over window length, where both extents agree on it.
     fn scale(&self) -> Option<f64> {
         const RELATIVE_TOLERANCE: f64 = 1.0e-6;
         let window = self.window?;
@@ -1108,7 +1032,6 @@ impl Camera {
     }
 }
 
-/// Extents and placement of a `PLANAR_BOX`, in its own units.
 #[derive(Clone, Copy)]
 struct PlanarBox {
     width: f64,
@@ -1130,21 +1053,9 @@ impl PlanarBox {
     }
 }
 
-/// Whether a unit direction is the first axis of its frame, up to rounding.
 fn is_first_axis([along, off]: [f64; 2]) -> bool {
     const TOLERANCE: f64 = 1.0e-9;
     along > 0.0 && off.abs() <= TOLERANCE
-}
-
-/// An `AXIS2_PLACEMENT_2D` with its origin scaled by `unit`.
-fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Placement2> {
-    let partial = exchange.records().get(id)?.partial("AXIS2_PLACEMENT_2D")?;
-    let origin = curves::point(exchange, partial.parameters.get(1)?.reference()?, unit)?;
-    let x_axis = match partial.parameters.get(2) {
-        Some(Value::Omitted) | None => [1.0, 0.0],
-        Some(value) => curves::direction(exchange, value.reference()?)?,
-    };
-    Some(Placement2 { origin, x_axis })
 }
 
 #[cfg(test)]

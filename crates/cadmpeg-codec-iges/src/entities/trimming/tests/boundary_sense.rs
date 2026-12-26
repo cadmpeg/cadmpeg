@@ -20,7 +20,6 @@ use crate::IgesCodec;
 
 const SAMPLES_PER_USE: u32 = 8;
 
-/// Twice the area of the unit square.
 const UNIT_SQUARE_AREA_TWICE: f64 = 2.0;
 
 const EPS_PARAMETER_POINT: f64 = 1.0e-12;
@@ -31,7 +30,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .expect("decode the fixture")
 }
 
-/// The coedges of the one loop of `ir` in traversal order.
 fn loop_coedges(ir: &CadIr) -> Vec<&Coedge> {
     let [loop_] = ir.geometry.loops.as_slice() else {
         panic!("the model has one loop");
@@ -39,8 +37,6 @@ fn loop_coedges(ir: &CadIr) -> Vec<&Coedge> {
     coedges_of(ir, loop_)
 }
 
-/// The parameter-space points of the uses of `coedge`, in use order, each use
-/// sampled over its stated interval.
 fn use_points(ir: &CadIr, coedge: &Coedge) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
     for pcurve_use in &coedge.pcurves {
@@ -74,9 +70,6 @@ fn same_parameter_point(left: [f64; 2], right: [f64; 2]) -> bool {
         && (left[1] - right[1]).abs() <= EPS_PARAMETER_POINT
 }
 
-/// The face traces the counterclockwise unit square in parameter space: each
-/// coedge's uses form one chain from the end of the previous coedge, and the
-/// reversed third coedge runs from `(1, 1)` to `(0, 1)`.
 fn assert_unit_square_chain(ir: &CadIr) {
     let coedges = loop_coedges(ir);
     assert_eq!(coedges.len(), 4);
@@ -123,7 +116,6 @@ fn edge_direction_parameter_curve_of_a_sense_2_item_is_used_backward() {
     }
 }
 
-/// A sense-2 collection in the boundary traversal keeps its source interval.
 #[test]
 fn traversal_parameter_curve_of_a_sense_2_item_keeps_its_interval() {
     let result = decode(bounded_square_file());
@@ -136,8 +128,6 @@ fn traversal_parameter_curve_of_a_sense_2_item_keeps_its_interval() {
     assert_unit_square_chain(ir);
 }
 
-/// A model-preferred boundary omits an alternate collection whose image is not
-/// its model-space curve, and records the omission.
 #[test]
 fn disagreeing_alternate_parameter_curve_is_omitted_with_a_loss() {
     let result = decode(disagreeing_parameter_curve_square_file(1));
@@ -156,8 +146,6 @@ fn disagreeing_alternate_parameter_curve_is_omitted_with_a_loss() {
         .all(|(position, coedge)| position == 2 || coedge.pcurves.len() == 1));
 }
 
-/// A parameter-preferred boundary whose collection does not compose its
-/// model-space curve projects no face.
 #[test]
 fn disagreeing_preferred_parameter_curve_projects_no_face() {
     let result = decode(disagreeing_parameter_curve_square_file(2));

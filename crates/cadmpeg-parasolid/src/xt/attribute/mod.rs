@@ -26,16 +26,16 @@ pub use counted_values::{CountedValue, CountedValues};
 pub use entity_references::{EntityReferences, FieldPosition};
 pub use facts::{
     attribute_facts, attribute_facts_with_primary, AttributeClass, AttributeFacts,
-    AttributeFactsPath, AttributeFieldValue, AttributeInstance, AttributeUnresolved,
+    AttributeFactsPath, AttributeFieldName, AttributeFieldNames, AttributeFieldValue,
+    AttributeInstance, AttributeUnresolved,
 };
 pub use name_references::NameReferences;
 pub(crate) use readers::attribute_record_end;
 pub use readers::{
-    attribute_definitions, attribute_definitions_in, entity_51_records, entity_51_records_in,
-    field_names_record_at, field_names_records, field_names_records_in,
-    referenced_value_record_offsets, referenced_value_records, referenced_value_records_in,
-    referenced_value_xmts, terminated_nodes, AttributeDefinition, Entity51Record, FieldNamesRecord,
-    LegalOwnerFlags,
+    entity_51_records, entity_51_records_in, field_names_record_at, field_names_records,
+    field_names_records_in, referenced_value_record_offsets, referenced_value_records,
+    referenced_value_records_in, referenced_value_xmts, terminated_nodes, Entity51Record,
+    FieldNamesRecord,
 };
 pub use unicode_value::UnicodeValue;
 pub(crate) use value_records::EntityValueRecords;

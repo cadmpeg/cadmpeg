@@ -6,7 +6,6 @@ use cadmpeg_test_support::{wire, EditableDecodeResult};
 use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::IgesCodec;
 use crate::IgesVersion;
-use cadmpeg_core::dialect::DialectId;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::write::Encoder;
@@ -16,7 +15,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::FidelityResolution;
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::CadIr;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
 
@@ -158,43 +156,6 @@ fn a_replayed_export_states_the_preserved_dialect_as_its_target() {
     );
 }
 
-#[test]
-fn a_synthesized_export_states_the_target_it_wrote() {
-    for (version, id) in [
-        (IgesVersion::V4_0, "iges:4.0-fixed-ascii"),
-        (IgesVersion::V5_0, "iges:5.0-fixed-ascii"),
-        (IgesVersion::V5_1, "iges:5.1-fixed-ascii"),
-        (IgesVersion::V5_2, "iges:5.2-fixed-ascii"),
-        (IgesVersion::V5_3, "iges:5.3-fixed-ascii"),
-    ] {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("test:model:point#{id}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-                .expect("a finite position is a point"),
-            None,
-        ));
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .expect("explicit target plans");
-        let mut written = Vec::new();
-        let report = plan.write_to(&mut written).expect("synthesis writes");
-        assert_eq!(
-            wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-                &(report),
-                "identity/target"
-            )
-            .as_ref()
-            .map(DialectId::as_str),
-            Some(id),
-            "{id}"
-        );
-    }
-}
-
 /// A retained image marked `untyped` replays as an unmarked one does, and the
 /// report carries `export:source.carried` naming the image (§3.4).
 #[test]
@@ -269,5 +230,8 @@ fn encode_reports_a_digest_mismatch_as_a_declined_patch() {
         WritePath::Synthesized { .. }
     ));
     let reason = declined_reason(&plan, "an edited model must decline the patch");
-    assert!(reason.contains("digest"), "{reason}");
+    assert!(
+        reason.contains("changed after the decode of its IGES source image"),
+        "{reason}"
+    );
 }

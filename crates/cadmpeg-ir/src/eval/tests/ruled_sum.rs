@@ -3,7 +3,7 @@
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::model_surface_second_partials_by_id;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::Curve;
 use crate::geometry::CurveGeometry;
@@ -165,8 +165,6 @@ fn cacheless_sum_surface_adds_independent_curve_parameters() {
 
 #[test]
 fn a_ruled_surface_whose_point_overflows_reports_the_point_it_reached() {
-    // At v = MAX the displacement between the profiles carries every
-    // coordinate past the finite range.
     let (ir, surface_id) = direct_surface_fixture(
         ProceduralSurfaceDefinition::Ruled {
             first: CurveId::mint("test:model:entity#first").expect("valid identity"),
@@ -211,8 +209,6 @@ fn a_sum_surface_whose_point_overflows_reports_the_point_it_reached() {
         ),
         "sum",
     );
-    // Both profiles lie at x = MAX, so their sum leaves the finite range in
-    // x only.
     for (curve, poles) in ir.geometry.curves.iter_mut().zip([
         [
             Point3::new(f64::MAX, 2.0, 3.0),

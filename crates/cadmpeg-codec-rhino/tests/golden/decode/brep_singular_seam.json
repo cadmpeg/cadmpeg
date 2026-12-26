@@ -174,10 +174,9 @@
         {
           "id": "rhino:object:face#record-000000-offset-177.slot-0",
           "loops": {
-            "kind": "unspecified",
-            "loops": [
-              "rhino:object:loop#record-000000-offset-177.slot-0"
-            ]
+            "inner": [],
+            "kind": "classified",
+            "outer": "rhino:object:loop#record-000000-offset-177.slot-0"
           },
           "sense": "forward",
           "shell": "rhino:object:shell#record-000000-offset-177.component-0",
@@ -641,18 +640,6 @@
         },
         "message": "CRC mismatch at offset 177 for typecode 0x20008070: expected 0x0, got 0xa63178ca",
         "severity": "error"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "container.scan-diagnostic",
-            "kind": "decode_diagnostic",
-            "namespace": "rhino"
-          }
-        },
-        "message": "object at 177 has nil object UUID",
-        "severity": "warning"
       },
       {
         "code": {

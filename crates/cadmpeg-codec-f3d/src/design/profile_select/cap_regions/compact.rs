@@ -3,29 +3,27 @@
 
 use super::super::ResolvedProfileSelection;
 use super::{
-    changed_planes_with_gaps, covered_regions, distance, face_cap_indexed, intervals_cover,
-    oriented_loops_indexed, outlines_agree, parallel_plane, parallel_plane_indexed, sample_regions,
-    Agreement, Cap, HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PlaneSides, Step,
-    PARALLEL_CAP, SIDE_OFFSET, STRAIGHT_CARRIER,
+    changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
+    parallel_plane, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
+    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
+    SIDE_OFFSET, STRAIGHT_CARRIER,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::parallel;
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, spans_cover, PlanarSegment};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};
-
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const SAME_SIDE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 pub(in crate::design::profile_select) fn selection_agrees(
@@ -78,10 +76,8 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ] {
         let index = HistoricalTopologyIndex::new(topology);
         for face in faces {
-            match parallel_plane_indexed(&index, *face, frame.normal) {
-                ParallelPlane::At(_)
-                    if face_cap_indexed(&frame, &index, *face, tolerance).is_none() =>
-                {
+            match parallel_plane(&index, *face, frame.normal) {
+                ParallelPlane::At(_) if face_cap(&frame, &index, *face, tolerance).is_none() => {
                     return Ok(false)
                 }
                 ParallelPlane::Unreadable => return Ok(false),
@@ -180,16 +176,13 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ))
 }
 
-/// The pieces of the outline between the part of `plane` that the transition
-/// changed and the part it left, when they cover the boundaries of the
-/// `covered` regions exactly. `None` when they do not.
 fn changed_outline(
     plane: &PlaneSides,
     sampled: &[super::Sampled<'_>],
     covered: &[usize],
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     tolerance: f64,
-) -> Result<Option<Vec<Piece>>, CodecError> {
+) -> Result<Option<Vec<PlanarSegment>>, CodecError> {
     let mut cap = Cap::new(Vec::new(), Vec::new(), Vec::new(), 0.0, Vec::new());
     let endpoints: Vec<_> = plane
         .before
@@ -197,14 +190,15 @@ fn changed_outline(
         .chain(&plane.after)
         .flat_map(|source| &source.pieces)
         .flat_map(|piece| {
-            let [start, _, end] = piece.points();
+            let (start, end) = piece.ends();
             [start, end]
         })
         .collect();
     for source in plane.before.iter().chain(&plane.after) {
         for piece in &source.pieces {
             for fragment in split_piece(piece, &endpoints, tolerance) {
-                let Some((left, right)) = fragment.sides_of_middle(SIDE_OFFSET * tolerance) else {
+                let Some((left, right)) = sides_of_middle(&fragment, SIDE_OFFSET * tolerance)
+                else {
                     return Ok(None);
                 };
                 if plane.changed(left) != plane.changed(right) {
@@ -232,67 +226,10 @@ fn changed_outline(
     Ok(Some(cap.pieces))
 }
 
-/// A lateral face that a transition deletes: its carrier and the heights of
-/// its vertices above the sketch plane.
-struct DeletedSide {
-    carrier: SideCarrier,
+struct DeletedSide<'a> {
+    carrier: Carrier<'a>,
     low: f64,
     high: f64,
-}
-
-enum SideCarrier {
-    /// A point and the normal.
-    Plane((Point3, UnitVector3)),
-    Cylinder {
-        axis: (Point3, UnitVector3),
-        radius: f64,
-    },
-}
-
-impl SideCarrier {
-    fn of(topology: &AsmHistoricalTopology, face: i64) -> Option<Self> {
-        let surface = topology
-            .face_surfaces
-            .iter()
-            .find(|row| row.entity == face)?
-            .carrier;
-        if let Some(plane) = topology
-            .surface_planes
-            .iter()
-            .find(|row| row.surface == surface)
-        {
-            return plane.point_normal().map(Self::Plane);
-        }
-        let cylinder = topology
-            .surface_cylinders
-            .iter()
-            .find(|row| row.surface == surface)?;
-        Some(Self::Cylinder {
-            axis: cylinder.axis_line()?,
-            radius: cylinder.radius,
-        })
-    }
-
-    fn coincides(&self, other: &Self, tolerance: f64) -> bool {
-        match (self, other) {
-            (Self::Plane(plane), Self::Plane(other)) => {
-                parallel::planes(*plane, *other, SAME_SIDE_SINE)
-                    .is_some_and(|(_, distance)| distance.abs() <= tolerance)
-            }
-            (
-                Self::Cylinder { axis, radius },
-                Self::Cylinder {
-                    axis: other_axis,
-                    radius: other_radius,
-                },
-            ) => {
-                (radius - other_radius).abs() <= tolerance
-                    && parallel::lines(*axis, *other_axis, SAME_SIDE_SINE)
-                        .is_some_and(|(_, distance)| distance <= tolerance)
-            }
-            _ => false,
-        }
-    }
 }
 
 fn unit(vector: Vector3) -> Option<Vector3> {
@@ -300,26 +237,23 @@ fn unit(vector: Vector3) -> Option<Vector3> {
     (norm > 0.0).then(|| vector.scale(1.0 / norm))
 }
 
-/// The lateral faces among `faces` in `before`: faces on a plane or
-/// cylinder carrier that is not parallel to the sketch.
-fn deleted_sides(
-    before: &AsmHistoricalTopology,
+fn deleted_sides<'a>(
+    before: &'a AsmHistoricalTopology,
     faces: &[i64],
     frame: &PlaneFrame,
-) -> Vec<DeletedSide> {
+) -> Vec<DeletedSide<'a>> {
     let mut sides = Vec::new();
+    let rows = StateRows::new(before);
     let index = HistoricalTopologyIndex::new(before);
     for face in faces {
         if !matches!(
-            parallel_plane_indexed(&index, *face, frame.normal),
+            parallel_plane(&index, *face, frame.normal),
             ParallelPlane::Elsewhere
         ) {
             continue;
         }
-        let (Some(carrier), Some(loops)) = (
-            SideCarrier::of(before, *face),
-            oriented_loops_indexed(&index, *face),
-        ) else {
+        let (Some(carrier), Some(loops)) = (rows.carrier(*face), oriented_loops(&index, *face))
+        else {
             continue;
         };
         let heights = loops
@@ -336,26 +270,23 @@ fn deleted_sides(
     sides
 }
 
-/// Whether every inserted face lies on the sweep: a parallel face within the
-/// travel, and a lateral face on the outline. The height range of a lateral
-/// face is covered by the travel and by the height ranges of deleted lateral
-/// faces on the same carrier, which the inserted face continues.
 fn inserted_sides_agree(
     after: &AsmHistoricalTopology,
     faces: &[i64],
-    deleted: &[DeletedSide],
+    deleted: &[DeletedSide<'_>],
     frame: &PlaneFrame,
-    outline: &[Piece],
+    outline: &[PlanarSegment],
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
     let mut side_count = 0;
+    let rows = StateRows::new(after);
     let index = HistoricalTopologyIndex::new(after);
     for face in faces {
         let Some(binding) = after.face_surfaces.iter().find(|row| row.entity == *face) else {
             return false;
         };
-        if let ParallelPlane::At(point) = parallel_plane_indexed(&index, *face, frame.normal) {
+        if let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) {
             let height = frame.height(point);
             if height < travel.0 - tolerance || height > travel.1 + tolerance {
                 return false;
@@ -365,7 +296,7 @@ fn inserted_sides_agree(
         if !lateral_carrier_agrees(after, binding.carrier, frame, outline, tolerance) {
             return false;
         }
-        let Some(loops) = oriented_loops_indexed(&index, *face) else {
+        let Some(loops) = oriented_loops(&index, *face) else {
             return false;
         };
         let mut low = f64::INFINITY;
@@ -405,16 +336,21 @@ fn inserted_sides_agree(
                 high = high.max(height);
             }
         }
-        let mut spans = vec![travel];
-        if let Some(carrier) = SideCarrier::of(after, *face) {
+        let mut spans = vec![[travel.0, travel.1]];
+        if let Some(carrier) = rows.carrier(*face) {
             spans.extend(
                 deleted
                     .iter()
-                    .filter(|side| side.carrier.coincides(&carrier, tolerance))
-                    .map(|side| (side.low, side.high)),
+                    .filter(|side| {
+                        let sense = side
+                            .carrier
+                            .same_surface(carrier, tolerance, SAME_SIDE_SINE);
+                        sense.is_some()
+                    })
+                    .map(|side| [side.low, side.high]),
             );
         }
-        if low > high || !intervals_cover(spans, low, high, tolerance) {
+        if low > high || !spans_cover(&mut spans, [low, high], tolerance) {
             return false;
         }
         side_count += 1;
@@ -422,17 +358,23 @@ fn inserted_sides_agree(
     side_count > 0
 }
 
+/// `piece` cut at the `points` that lie on it.
 pub(super) fn split_piece(
-    piece: &Piece,
-    points: &[cadmpeg_ir::math::Point2],
+    piece: &PlanarSegment,
+    points: &[Point2],
     tolerance: f64,
-) -> Vec<Piece> {
+) -> Vec<PlanarSegment> {
     let length = match *piece {
-        Piece::Line(start, end) => distance(start, end),
-        Piece::Arc { radius, sweep, .. } => radius * sweep.abs(),
+        PlanarSegment::Line { start, end } => distance(start, end),
+        PlanarSegment::Arc {
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => radius.get() * (end_angle - start_angle).abs(),
     };
     if length <= tolerance {
-        return vec![piece.clone()];
+        return vec![*piece];
     }
     let mut parameters = vec![0.0, 1.0];
     for point in points {
@@ -440,49 +382,55 @@ pub(super) fn split_piece(
             continue;
         }
         let parameter = match *piece {
-            Piece::Line(start, end) => {
+            PlanarSegment::Line { start, end } => Some(
                 ((point.u - start.u) * (end.u - start.u) + (point.v - start.v) * (end.v - start.v))
-                    / (length * length)
-            }
-            Piece::Arc {
+                    / (length * length),
+            ),
+            PlanarSegment::Arc {
                 center,
-                start,
-                sweep,
+                start_angle,
+                end_angle,
                 ..
             } => {
                 let angle = (point.v - center.v).atan2(point.u - center.u);
-                ((angle - start) * sweep.signum()).rem_euclid(std::f64::consts::TAU) / sweep.abs()
+                directed_angle_parameter(angle, start_angle, end_angle)
             }
         };
-        if parameter > tolerance / length && parameter < 1.0 - tolerance / length {
-            parameters.push(parameter);
-        }
+        parameters.extend(parameter.filter(|parameter| {
+            *parameter > tolerance / length && *parameter < 1.0 - tolerance / length
+        }));
     }
     parameters.sort_by(f64::total_cmp);
     parameters.dedup_by(|a, b| (*a - *b).abs() * length <= tolerance);
     parameters
         .windows(2)
         .map(|pair| match *piece {
-            Piece::Line(start, end) => {
+            PlanarSegment::Line { start, end } => {
                 let at = |t: f64| {
-                    cadmpeg_ir::math::Point2::new(
+                    Point2::new(
                         start.u + (end.u - start.u) * t,
                         start.v + (end.v - start.v) * t,
                     )
                 };
-                Piece::Line(at(pair[0]), at(pair[1]))
+                PlanarSegment::Line {
+                    start: at(pair[0]),
+                    end: at(pair[1]),
+                }
             }
-            Piece::Arc {
+            PlanarSegment::Arc {
                 center,
                 radius,
-                start,
-                sweep,
-            } => Piece::Arc {
-                center,
-                radius,
-                start: start + sweep * pair[0],
-                sweep: sweep * (pair[1] - pair[0]),
-            },
+                start_angle,
+                end_angle,
+            } => {
+                let at = |t: f64| start_angle + (end_angle - start_angle) * t;
+                PlanarSegment::Arc {
+                    center,
+                    radius,
+                    start_angle: at(pair[0]),
+                    end_angle: at(pair[1]),
+                }
+            }
         })
         .collect()
 }
@@ -586,13 +534,6 @@ pub(in crate::design::profile_select) fn removed_candidate(
     }
 }
 
-/// The regions of a blind Cut that its floor covers, when no changed plane
-/// held material before the transition. A Cut that starts in air above a
-/// curved face deletes and changes no face parallel to the sketch at the
-/// sketch plane. The face it inserts on the plane at the signed length is
-/// the section of the tool in the material, so the regions that face covers
-/// are the regions the Cut removed. `selection_agrees` checks the result
-/// against every changed face.
 fn floor_regions(
     sampled: &[super::Sampled<'_>],
     planes: &[PlaneSides],
@@ -645,7 +586,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         &frame,
         &step.after,
         &faces.inserted,
-        Some(far),
+        CapPlane::At(far),
         resolution.linear_tolerance,
     ) else {
         return Ok(None);
@@ -659,7 +600,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         ..resolution
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids, None, Some(far))?
+        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?
     else {
         return Ok(None);
     };
@@ -668,7 +609,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     }
     let outline = caps
         .iter()
-        .flat_map(|cap| cap.pieces.iter().cloned())
+        .flat_map(|cap| cap.pieces.iter().copied())
         .collect::<Vec<_>>();
     let Some(before) = step.before() else {
         return Ok(None);
@@ -695,9 +636,6 @@ fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     blind_interval(travel)
 }
 
-/// The signed heights along the profile normal where a blind one-sided travel
-/// starts and ends: `(0, signed length)` from the profile plane, and
-/// `(offset, offset + signed length)` from an offset plane.
 pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [near, far] = travel.heights()?;
     matches!(travel.sides, TravelSides::One(_)).then_some((near, far))
@@ -707,7 +645,7 @@ fn lateral_carrier_agrees(
     topology: &AsmHistoricalTopology,
     surface: i64,
     frame: &PlaneFrame,
-    outline: &[Piece],
+    outline: &[PlanarSegment],
     tolerance: f64,
 ) -> bool {
     if let Some(cylinder) = topology
@@ -717,8 +655,8 @@ fn lateral_carrier_agrees(
     {
         let center = frame.project(cylinder.origin);
         return (cylinder.axis.dot(frame.normal).abs() - 1.0).abs() <= PARALLEL_CAP
-            && outline.iter().any(|piece| matches!(piece, Piece::Arc { center: other, radius, .. }
-                if distance(center, *other) <= tolerance && (radius - cylinder.radius).abs() <= tolerance));
+            && outline.iter().any(|piece| matches!(piece, PlanarSegment::Arc { center: other, radius, .. }
+                if distance(center, *other) <= tolerance && (radius.get() - cylinder.radius).abs() <= tolerance));
     }
     if let Some(plane) = topology
         .surface_planes
@@ -727,19 +665,18 @@ fn lateral_carrier_agrees(
     {
         return plane.normal.dot(frame.normal).abs() <= PERPENDICULAR_SIDE
             && outline.iter().any(|piece| match piece {
-                Piece::Line(start, end) => [start, end].iter().all(|point| {
+                PlanarSegment::Line { start, end } => [start, end].iter().all(|point| {
                     let position = frame
                         .origin
                         .translated(frame.u.scale(point.u) + frame.v.scale(point.v), 1.0);
                     position.vector_from(plane.origin).dot(plane.normal).abs() <= tolerance
                 }),
-                Piece::Arc { .. } => false,
+                PlanarSegment::Arc { .. } => false,
             });
     }
     false
 }
 
-/// The carriers of the faces that use `edge`.
 fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
     let mut surfaces = HashSet::new();
     for row in topology
@@ -764,15 +701,6 @@ fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
     surfaces
 }
 
-/// Whether the edge of a lateral cylinder face that a transverse cylinder
-/// cuts off stays within `travel`. The lateral cylinder `surface` has its
-/// axis along the sketch normal. A second cylinder that uses `edge` has an
-/// axis perpendicular to the normal. Each point of the edge has a height
-/// `h` and a position `w` along the direction perpendicular to both axes
-/// with `(h - axis_height)^2 + w^2 = radius^2`. The edge lies on the branch
-/// of the vertex `start`, and `w` ranges over the lateral circle's diameter
-/// about the second axis. The edge stays on that branch when the circle
-/// does not reach the second cylinder's silhouette.
 fn bounded_lateral_cylinder_cap(
     topology: &AsmHistoricalTopology,
     surface: i64,
@@ -835,7 +763,7 @@ fn bounded_lateral_ellipse(
     surface: i64,
     edge: i64,
     frame: &PlaneFrame,
-    outline: &[Piece],
+    outline: &[PlanarSegment],
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
@@ -882,11 +810,11 @@ fn bounded_lateral_ellipse(
             continue;
         }
         let projected_span = span(tangent);
-        let extent = Piece::Line(
-            frame.project(center.translated(tangent, -projected_span)),
-            frame.project(center.translated(tangent, projected_span)),
-        );
-        if extent.covered_by(&outline.iter().collect::<Vec<_>>(), tolerance) {
+        let extent = PlanarSegment::Line {
+            start: frame.project(center.translated(tangent, -projected_span)),
+            end: frame.project(center.translated(tangent, projected_span)),
+        };
+        if extent.covered_by(outline, tolerance) {
             return true;
         }
     }
@@ -924,28 +852,20 @@ fn edge_height_is_bounded(
     if (frame.height(start) - frame.height(end)).abs() > tolerance {
         return false;
     }
+    let index = HistoricalTopologyIndex::new(topology);
     topology.coedge_topology.iter().filter(|row| row.edge == edge).any(|row| {
         topology.face_loops.iter().filter(|face| face.member_refs.contains(&row.owner_loop)).any(|face| {
-            matches!(parallel_plane(topology, face.owner_ref, frame.normal), ParallelPlane::At(point)
+            matches!(parallel_plane(&index, face.owner_ref, frame.normal), ParallelPlane::At(point)
                 if (frame.height(point) - frame.height(start)).abs() <= tolerance)
         })
     })
 }
 
-/// The lowest and the highest height above the sketch plane that the tool of a
-/// blind Extrude spans.
 fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [first, second] = travel.heights()?;
     Some((first.min(second), first.max(second)))
 }
 
-/// Whether the planes parallel to the sketch within the extent agree with the
-/// result of an Intersect: no plane holds material over a removed region after
-/// the transition, and no plane that held material before it gains material
-/// over a kept region. A plane that held no material before the transition is
-/// the end face of the tool. The body also extends beyond the regions of the
-/// sketch, so the outline of the changed material is not compared with the
-/// region boundaries.
 fn intersect_agrees(
     planes: &[PlaneSides],
     sampled: &[super::Sampled<'_>],
@@ -966,9 +886,6 @@ fn intersect_agrees(
     !removed_material && !kept_gain
 }
 
-/// Every cap that `topology` holds on the plane parallel to the sketch at
-/// `offset`, whether or not a transition changed its face. `None` when a face
-/// on the plane has no proven cap or a face has an unreadable plane.
 fn plane_material(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
@@ -978,20 +895,18 @@ fn plane_material(
     let index = HistoricalTopologyIndex::new(topology);
     let mut caps = Vec::new();
     for face in &topology.faces {
-        let point = match parallel_plane_indexed(&index, *face, frame.normal) {
+        let point = match parallel_plane(&index, *face, frame.normal) {
             ParallelPlane::At(point) => point,
             ParallelPlane::Elsewhere => continue,
             ParallelPlane::Unreadable => return None,
         };
         if (frame.height(point) - offset).abs() <= tolerance {
-            caps.push(face_cap_indexed(frame, &index, *face, tolerance)?);
+            caps.push(face_cap(frame, &index, *face, tolerance)?);
         }
     }
     Some(caps)
 }
 
-/// The curve and the ordered parameter interval of one boundary piece, which
-/// the two faces on either side of the piece share.
 fn fragment(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
 ) -> (&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]) {
@@ -1002,13 +917,6 @@ fn fragment(
     )
 }
 
-/// The unique largest set of atomic faces, none of them in `removed`, whose
-/// union has exactly the curves `named` as its boundary. A face that touches a
-/// named curve is a candidate. A candidate with a boundary piece on an unnamed
-/// curve needs the face across that piece in the set, so a face that leaves
-/// such a piece on the outside is dropped, and the set shrinks until every
-/// remaining unnamed piece lies inside it. Empty when a named curve is not a
-/// boundary curve of the remaining faces.
 fn profile_faces(
     sampled: &[super::Sampled<'_>],
     removed: &FastSet<usize>,
@@ -1073,20 +981,6 @@ fn profile_faces(
     }
 }
 
-/// The regions of an Intersect that its transition kept, when the transition
-/// removed at least one other region. An Intersect keeps the body inside the
-/// profile. Among the planes parallel to the sketch within the extent of the
-/// Intersect, a region is removed when the material of a plane held its
-/// interior before the transition and not after it. The material of a plane
-/// is every face on it, changed or not, and a plane that no changed face lies
-/// on counts when every face on it has a proven cap. The kept regions are the
-/// faces that `profile_faces` returns for the removed regions and the named
-/// curves: their union has exactly the named curves as its boundary. A region
-/// whose material a plane holds on both sides must be among them. `None` when
-/// a plane within the extent has a changed face with no proven cap, when a
-/// region is both removed and held, when no removed region or no kept face
-/// remains, when a kept face encloses an island, or when the removed regions
-/// disagree with the planes.
 pub(in crate::design::profile_select) fn intersect_candidate(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
@@ -1132,14 +1026,11 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         plane.before = held_before;
         plane.after = held_after;
     }
-    // A plane that no face of the transition changed still shows material
-    // that the transition retained.
     let mut offsets: Vec<f64> = Vec::new();
     for topology in [before, after] {
         let index = HistoricalTopologyIndex::new(topology);
         for face in &topology.faces {
-            let ParallelPlane::At(point) = parallel_plane_indexed(&index, *face, frame.normal)
-            else {
+            let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) else {
                 continue;
             };
             let offset = frame.height(point);

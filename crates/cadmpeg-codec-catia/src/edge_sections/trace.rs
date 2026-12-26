@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{index_from_u32, WorkBudget};
+use cadmpeg_core::decode::{extend_unique, index_from_u32, WorkBudget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
@@ -13,33 +13,25 @@ use cadmpeg_ir::topology::Sense;
 use crate::surface_distance::vertex_rounding;
 use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 
-/// Steps of the walks along the displayed edges for each display point,
-/// displayed edge, and triangle.
 // resource-cap: MAX_TRACE_STEPS_PER_ITEM = 4
 pub(super) const MAX_TRACE_STEPS_PER_ITEM: usize = 512;
 
-/// The interior display points of an edge from its start to its end.
 #[derive(Clone)]
 pub(super) struct Trace {
     pub(super) interior: Vec<Point3>,
-    /// The stated chordal deflection of the mesh.
     pub(super) sag: Option<f64>,
 }
 
-/// The outline of the triangles of one face, along the winding of the triangles.
 struct Outline {
     next: HashMap<u32, Option<u32>>,
     previous: HashMap<u32, Option<u32>>,
     sag: Option<f64>,
 }
 
-/// The outlines of the displayed faces over one set of welded points.
 pub(super) struct Outlines {
     points: MeshIndex<'static>,
     faces: HashMap<FaceId, Outline>,
-    /// Points that hold a topological vertex.
     corners: HashSet<u32>,
-    /// The neighbors of each point along the displayed edges.
     neighbors: HashMap<u32, Vec<u32>>,
     budget: WorkBudget,
 }
@@ -134,7 +126,6 @@ impl Outlines {
         }
     }
 
-    /// Whether the walks reached their bound. An edge after it has no trace.
     pub(super) fn exhausted(&self) -> bool {
         self.budget.exhausted()
     }
@@ -143,11 +134,6 @@ impl Outlines {
         self.points.point(index_from_u32(at))
     }
 
-    /// The display points of an edge between `ends` that `face` uses with
-    /// `sense`, on the outline that `other` shares.
-    ///
-    /// The outline runs along the loops of the face. A run against the loop
-    /// serves an edge that has none along it.
     pub(super) fn trace(
         &self,
         face: &FaceId,
@@ -196,7 +182,6 @@ impl Outlines {
         sites.into_iter().map(|(_, site)| site).collect()
     }
 
-    /// The interior points of the only displayed edge between two vertices.
     fn displayed_edge(&self, starts: &[u32], stops: &[u32]) -> Option<Vec<Point3>> {
         let mut found = None;
         for &start in starts {
@@ -272,10 +257,6 @@ impl Outline {
     }
 }
 
-/// Link `from` to `to`, or to nothing when it already has another target.
 fn link(links: &mut HashMap<u32, Option<u32>>, from: u32, to: u32) {
-    links
-        .entry(from)
-        .and_modify(|target| *target = None)
-        .or_insert(Some(to));
+    extend_unique(links, [(from, to)]);
 }

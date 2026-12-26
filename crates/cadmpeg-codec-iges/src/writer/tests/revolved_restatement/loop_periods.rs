@@ -17,7 +17,6 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Face, FaceLoops, IncreasingParameterInterval, Loop, LoopBoundary, LoopBoundaryRole,
     LoopRing, Region, Sense, Shell,
@@ -26,8 +25,6 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
 
-use crate::entities::curve_conversion::elliptical_arc_nurbs;
-
 use super::{
     assert_boundary_in_domain, azimuth, boundary, charged, face_boundary, id, largest_gap, origin,
     parameter_line, read_back, ring_loop, torus_point, written_under, z_axis, Sheet, Stretch,
@@ -35,19 +32,12 @@ use super::{
     TORUS_MINOR,
 };
 
-/// A support in its parameters: the point at `(u, v)`, the curve of constant
-/// `v` in the parameter `u`, and the curve of constant `u` in the parameter
-/// `v`.
 struct Chart {
     point: fn(f64, f64) -> Point3,
     along_u: fn(f64) -> SolvedCurveGeometry,
     along_v: fn(f64) -> SolvedCurveGeometry,
 }
 
-/// Adds to `sheet` the loop `key` of its face around the parameter rectangle
-/// `us × vs` of `chart`, counterclockwise in the parameters, or clockwise for
-/// a `hole`. Each coedge carries the parameter line of its edge moved by
-/// `shift`.
 fn rectangle_loop(
     sheet: &mut Sheet,
     chart: &Chart,
@@ -186,16 +176,11 @@ const TORUS: Chart = Chart {
     },
 };
 
-/// The azimuths and heights of the two holes in the cylinder band, one on
-/// each side of the azimuth seam.
 const BAND_HOLES: [(&str, [[f64; 2]; 2]); 2] = [
     ("near", [[0.1, 0.3], [3.0, 5.0]]),
     ("far", [[5.0, 5.2], [3.0, 5.0]]),
 ];
 
-/// The band of the cylinder about `+z` between the circles at heights 0 and
-/// [`BAND_HEIGHT`] with the two [`BAND_HOLES`]. The face states its loops
-/// in the order of `keys`, from `lower`, `upper` and the hole names.
 fn cylinder_band_with_holes(keys: [&str; 4]) -> CadIr {
     let mut sheet = cylinder_sheet();
     for (key, height) in [("lower", 0.0), ("upper", BAND_HEIGHT)] {
@@ -277,14 +262,9 @@ fn a_band_with_holes_on_each_side_of_the_seam_keeps_each_hole_in_the_band() {
     }
 }
 
-/// The azimuths and tube angles of the torus patch and of its hole.
 const PATCH: [[f64; 2]; 2] = [[0.0, PI / 2.0], [-PI / 4.0, PI / 4.0]];
 const PATCH_HOLE: [[f64; 2]; 2] = [[0.6, 0.9], [-0.1, 0.1]];
 
-/// The [`PATCH`] of the torus about `+z` with the hole [`PATCH_HOLE`],
-/// whose parameter lines lie one turn further in azimuth and in tube angle.
-/// The face states the hole first, as an unclassified loop or as an inner
-/// loop.
 fn torus_patch_with_a_hole(classified: bool) -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Torus(
         TorusSurface::try_new(
@@ -327,8 +307,6 @@ fn torus_sheet() -> Sheet {
     ))
 }
 
-/// The face loops `lower`, `upper` and `hole`: the lower loop is the outer
-/// loop where `classified`.
 fn band_loops(lower: LoopId, upper: LoopId, hole: LoopId, classified: bool) -> FaceLoops {
     if classified {
         FaceLoops::classified(lower, vec![upper, hole])
@@ -337,10 +315,6 @@ fn band_loops(lower: LoopId, upper: LoopId, hole: LoopId, classified: bool) -> F
     }
 }
 
-/// The band of the torus about `+z` above the parallel at tube angle `low`
-/// and below the parallel at `high`, each one closed edge in a loop of its
-/// own, with the parameter rectangle `hole` cut out. The parameter lines of
-/// the hole move by `shift`.
 fn torus_parallel_band(
     [low, high]: [f64; 2],
     hole: [[f64; 2]; 2],
@@ -376,9 +350,6 @@ fn torus_parallel_band(
     sheet.faced(band_loops(lower, upper, hole, classified))
 }
 
-/// The band of the torus about `+z` between the meridians at azimuths `low`
-/// and `high`, each one closed edge in a loop of its own, with the parameter
-/// rectangle `hole` cut out.
 fn torus_meridian_band([low, high]: [f64; 2], hole: [[f64; 2]; 2], classified: bool) -> CadIr {
     let mut sheet = torus_sheet();
     for (key, u) in [("lower", low), ("upper", high)] {
@@ -409,10 +380,6 @@ fn torus_meridian_band([low, high]: [f64; 2], hole: [[f64; 2]; 2], classified: b
     sheet.faced(band_loops(lower, upper, hole, classified))
 }
 
-/// Assert that the face `face` builds, with its loops unclassified and
-/// classified, is written and read back under each stretch with its
-/// `loop_count` loops in the domain of its support, and that its boundary lies
-/// on the torus where `inside` holds for the azimuth and tube angle.
 fn assert_torus_face(
     loop_count: usize,
     face: impl Fn(bool) -> CadIr,
@@ -440,8 +407,6 @@ fn assert_torus_face(
     }
 }
 
-/// The tube angles of the parallels of the band that holds a hole near its
-/// upper parallel.
 const TUBE_BAND: [f64; 2] = [-1.5, 2.5];
 
 #[test]
@@ -466,8 +431,6 @@ fn a_hole_across_the_azimuth_seam_of_a_torus_band_cuts_each_parallel_there() {
     );
 }
 
-/// The azimuths of the meridians of the band that holds a hole near its
-/// upper meridian.
 const AZIMUTH_BAND: [f64; 2] = [-1.5, 2.5];
 
 #[test]
@@ -483,8 +446,6 @@ fn a_hole_near_the_upper_meridian_of_a_torus_band_stays_in_the_band() {
 
 #[test]
 fn a_hole_across_the_tube_seam_of_a_torus_band_moves_into_the_band() {
-    // The band runs up from `BAND_LOW` across the tube angle `π`; the hole
-    // states its parameter lines one turn below its edges.
     assert_torus_face(
         3,
         |classified| {
@@ -499,8 +460,6 @@ fn a_hole_across_the_tube_seam_of_a_torus_band_moves_into_the_band() {
     );
 }
 
-/// The heights of the second face on the cylinder in the fixtures with two
-/// faces.
 const PATCH_HEIGHTS: [f64; 2] = [10.0, 12.0];
 
 fn cylinder_sheet() -> Sheet {
@@ -515,9 +474,6 @@ fn cylinder_sheet() -> Sheet {
     ))
 }
 
-/// `sheet` with the face of `loops` and, for each key and loop of `sheet` in
-/// `others`, the face of that key that the loop bounds, on the same support
-/// and in a sheet body, region, and shell of that key.
 fn faces(mut sheet: Sheet, loops: FaceLoops, others: Vec<(&str, LoopId)>) -> CadIr {
     for (key, other) in &others {
         sheet
@@ -561,9 +517,6 @@ fn faces(mut sheet: Sheet, loops: FaceLoops, others: Vec<(&str, LoopId)>) -> Cad
     ir
 }
 
-/// Two faces on one cylinder about `+z`: the parameter rectangle `first`,
-/// and the parameter rectangle `second` with its parameter lines moved by
-/// `shift`.
 fn two_patches(first: [[f64; 2]; 2], second: [[f64; 2]; 2], shift: [f64; 2]) -> CadIr {
     let mut sheet = cylinder_sheet();
     let first = rectangle_loop(&mut sheet, &CYLINDER, "first", first, [0.0, 0.0], false);
@@ -575,9 +528,6 @@ fn two_patches(first: [[f64; 2]; 2], second: [[f64; 2]; 2], shift: [f64; 2]) -> 
     )
 }
 
-/// Assert that each boundary point of each face of `read`, mapped back from
-/// `stretch`, lies on the cylinder in one of the parameter rectangles
-/// `regions`, at some whole turn of the azimuth.
 fn assert_on_cylinder_regions(read: &CadIr, stretch: Stretch, regions: &[[[f64; 2]; 2]]) {
     for face in &read.geometry.faces {
         let (points, _) = face_boundary(read, face);
@@ -639,12 +589,6 @@ fn a_face_that_no_turn_holds_with_the_other_faces_is_dropped() {
     }
 }
 
-/// The band of the cylinder about `+z` between the circles at heights 0 and
-/// [`BAND_HEIGHT`], each one closed edge whose vertex and parameter line
-/// start at the azimuth in `starts`, with the parameter rectangle `hole` cut
-/// out. The lower loop is the outer loop where `classified`. Where `patch`
-/// holds, a second face on the cylinder bounds the azimuths `[1, 2]` at
-/// [`PATCH_HEIGHTS`].
 fn cylinder_band(
     starts: [f64; 2],
     hole: Option<[[f64; 2]; 2]>,
@@ -720,11 +664,6 @@ fn cylinder_band(
     )
 }
 
-/// Assert that the face that `band` builds, with its loops unclassified and
-/// classified, is written and read back under each stretch, alone and beside
-/// a second face, with each boundary point on a circle of the band, on
-/// `hole`, or on the second face, and with each circle written over its
-/// whole turn.
 fn assert_band_written(band: impl Fn(bool, bool) -> CadIr, hole: Option<[[f64; 2]; 2]>) {
     for (classified, patch) in [(false, false), (true, false), (false, true), (true, true)] {
         for stretch in [STRETCH, MIRROR_STRETCH] {
@@ -755,11 +694,8 @@ fn assert_band_written(band: impl Fn(bool, bool) -> CadIr, hole: Option<[[f64; 2
     }
 }
 
-/// The largest azimuth gap between boundary samples on a circle that the
-/// writer writes over its whole turn.
 const CIRCLE_GAP: f64 = PI / 4.0;
 
-/// A hole across the azimuth `0` of a band whose circles start there.
 const SEAM_HOLE: [[f64; 2]; 2] = [[-0.1, 0.1], [3.0, 5.0]];
 
 #[test]
@@ -778,9 +714,6 @@ fn band_circles_that_start_at_different_azimuths_lie_in_one_turn() {
     );
 }
 
-/// A band whose circles turn once around the cylinder from one azimuth or
-/// from azimuths half a turn apart reads back with loops whose winding gives
-/// the orientation of the face sense.
 #[test]
 fn a_band_reads_back_with_loops_that_keep_the_face_on_their_left() {
     for starts in [[0.0, 0.0], [0.0, PI]] {
@@ -795,8 +728,6 @@ fn a_band_reads_back_with_loops_that_keep_the_face_on_their_left() {
     }
 }
 
-/// Faces on one cylinder about `+z`, one for each parameter rectangle of
-/// `regions`, in that order.
 fn patches(regions: &[[[f64; 2]; 2]]) -> CadIr {
     let mut sheet = cylinder_sheet();
     let keys = (0..regions.len())
@@ -817,8 +748,6 @@ fn patches(regions: &[[[f64; 2]; 2]]) -> CadIr {
 
 #[test]
 fn faces_that_one_turn_holds_are_all_written() {
-    // The turn from azimuth 3 holds the three faces; no turn from the first
-    // face holds the third.
     let regions = [
         [[0.0, 0.5], [0.0, 1.0]],
         [[3.0, 3.5], [0.0, 1.0]],
@@ -832,8 +761,6 @@ fn faces_that_one_turn_holds_are_all_written() {
     }
 }
 
-/// `band` with the geometry of the edge curve of its lower circle set to
-/// `geometry`.
 fn with_lower_curve(mut band: CadIr, geometry: SolvedCurveGeometry) -> CadIr {
     band.geometry
         .curves
@@ -844,20 +771,18 @@ fn with_lower_curve(mut band: CadIr, geometry: SolvedCurveGeometry) -> CadIr {
     band
 }
 
-/// The lower circle of the cylinder band as a rational B-spline over the
-/// azimuths `[0, 2π]`.
 fn lower_b_spline() -> SolvedCurveGeometry {
-    let radius = PositiveLength::new(CYLINDER_RADIUS).expect("a radius");
     SolvedCurveGeometry::Nurbs(
-        elliptical_arc_nurbs(
-            origin(),
-            z_axis(),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-            radius,
-            [0.0, TAU],
+        SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                origin(),
+                z_axis(),
+                Vector3::new(1.0, 0.0, 0.0),
+                CYLINDER_RADIUS,
+            )
+            .expect("a circle"),
         )
-        .expect("a rational circle")
+        .to_nurbs([0.0, TAU], 4)
         .expect("a rational circle over one turn"),
     )
 }
@@ -891,8 +816,6 @@ fn a_band_whose_b_spline_circle_crosses_the_seam_cut_cuts_the_b_spline_there() {
     }
 }
 
-/// `band` with the edge curve of its lower circle stated as a composite of
-/// the circle.
 fn with_composite_lower_circle(mut band: CadIr) -> CadIr {
     let circle = id(CurveId::mint, "curve", "lower-circle");
     band.geometry.curves.push(Curve {
@@ -955,9 +878,6 @@ fn a_classified_band_whose_composite_edge_curve_the_parameter_search_does_not_in
     }
 }
 
-/// The source position of the vertex where the traversal of the loop of
-/// `read` whose edges lie on the circle of the band at `height` starts, and
-/// the source azimuths along that traversal, unwrapped across the seam.
 fn circle_travel(read: &CadIr, stretch: Stretch, height: f64) -> (Point3, Vec<f64>) {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -1045,17 +965,12 @@ fn circle_travel(read: &CadIr, stretch: Stretch, height: f64) -> (Point3, Vec<f6
     (start, azimuths)
 }
 
-/// The largest difference between the azimuth span of a read-back edge
-/// curve over the range of its edge and the span between its vertices.
 const READ_BACK_SPAN: f64 = 1.0e-4;
 
-/// The samples of each edge curve of a loop in [`circle_travel`].
 const CIRCLE_SAMPLES: u32 = 64;
 
 #[test]
 fn a_cut_band_circle_reads_back_from_the_cut_once_around_in_one_direction() {
-    // Both circles cross the end of the turn that starts at the low side of
-    // the seam hole, so the boundary of each starts at that azimuth.
     for (lower, label) in [
         (None, "circle"),
         (Some(lower_b_spline()), "b-spline"),
@@ -1103,14 +1018,8 @@ fn a_cut_band_circle_reads_back_from_the_cut_once_around_in_one_direction() {
     }
 }
 
-/// The azimuth between the seam cut of the lower circle and the knot of
-/// [`lower_b_spline_with_a_knot_near_the_cut`] before it. The knot point lies
-/// inside the topology tolerance of the cut point.
 const KNOT_GAP: f64 = 5.0e-4;
 
-/// The lower circle of the cylinder band as a rational B-spline of quadratic
-/// arcs whose knots are the azimuths at which the arcs meet. One knot lies
-/// [`KNOT_GAP`] before the azimuth of the seam cut.
 fn lower_b_spline_with_a_knot_near_the_cut() -> SolvedCurveGeometry {
     let breaks = [
         0.0,
@@ -1139,13 +1048,8 @@ fn lower_b_spline_with_a_knot_near_the_cut() -> SolvedCurveGeometry {
     )
 }
 
-/// The gap, inside the topology tolerance, between the seam cut of the lower
-/// circle and the end of [`lower_b_spline_that_comes_back`].
 const RETURN_GAP: f64 = 0.002;
 
-/// The lower circle of the cylinder band as a rational B-spline over the
-/// knots `[0, 2π]`, which then runs straight on over the knots `[2π, 2π + 1]`
-/// to [`RETURN_GAP`] outside the circle at the azimuth of the seam cut.
 fn lower_b_spline_that_comes_back() -> SolvedCurveGeometry {
     let radius = CYLINDER_RADIUS;
     let azimuth = SEAM_HOLE[0][0];
@@ -1227,11 +1131,6 @@ fn a_band_whose_b_spline_comes_back_near_the_seam_cut_cuts_the_circle_there() {
     }
 }
 
-/// Adds to `sheet` the loop `key` of its face on the cylinder about `+z`
-/// through the parameter points `points` and back to the first one a turn
-/// on, of arcs where `v` is constant and axial lines where `u` is. Each
-/// coedge carries the parameter line of its edge in the direction of the
-/// loop.
 fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
     for (position, [u, v]) in points.iter().enumerate() {
         push_vertex(
@@ -1289,9 +1188,6 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
     id(LoopId::mint, "loop", key)
 }
 
-/// The band of the cylinder about `+z` between the ring through `lower` and
-/// the circle at [`BAND_HEIGHT`], with the parameter rectangle `hole` cut
-/// out. The ring is the outer loop where `classified`.
 fn ring_band(lower: &[[f64; 2]], hole: Option<[[f64; 2]; 2]>, classified: bool) -> CadIr {
     let mut sheet = cylinder_sheet();
     let lower = ring_through(&mut sheet, "ring", lower);
@@ -1322,11 +1218,8 @@ fn ring_band(lower: &[[f64; 2]], hole: Option<[[f64; 2]; 2]>, classified: bool) 
     })
 }
 
-/// A ring along the azimuths `[0, π]` at height 0 and `[π, 2π]` at height 1,
-/// with an axial line at each of the azimuths `π` and `2π`.
 const STEP: [[f64; 2]; 4] = [[0.0, 0.0], [PI, 0.0], [PI, 1.0], [TAU, 1.0]];
 
-/// The ring of [`STEP`] stated from its arc at height 1.
 const STEP_FROM_ITS_UPPER_ARC: [[f64; 2]; 4] = [[PI, 1.0], [TAU, 1.0], [TAU, 0.0], [TAU + PI, 0.0]];
 
 #[test]
@@ -1338,9 +1231,6 @@ fn a_ring_whose_curves_meet_at_the_end_of_the_turn_is_written_with_its_curves_jo
         [[TAU, TAU], [0.0, 1.0]],
         [[0.0, TAU], [BAND_HEIGHT, BAND_HEIGHT]],
     ];
-    // The seam hole starts the turn at the azimuth -0.1, inside the arc at
-    // height 1, so that arc is cut there and the axial line at `2π` moves
-    // a turn down.
     for (ring, hole, classified) in [STEP, STEP_FROM_ITS_UPPER_ARC]
         .into_iter()
         .flat_map(|ring| [(ring, None), (ring, Some(SEAM_HOLE))])
@@ -1371,8 +1261,6 @@ fn a_ring_whose_curves_meet_at_the_end_of_the_turn_is_written_with_its_curves_jo
     }
 }
 
-/// A ring with a notch below the azimuth `2π - 0.1`, which it crosses three
-/// times.
 const NOTCH: [[f64; 2]; 6] = [
     [0.0, 0.0],
     [6.25, 0.0],
@@ -1385,7 +1273,6 @@ const NOTCH: [[f64; 2]; 6] = [
 #[test]
 fn a_classified_band_whose_ring_passes_the_end_of_the_turn_more_than_once_is_written_unclassified()
 {
-    // The seam hole starts the turn at the azimuth -0.1.
     for stretch in [STRETCH, MIRROR_STRETCH] {
         let (losses, read) = written_under(ring_band(&NOTCH, Some(SEAM_HOLE), true), stretch, &[]);
         let unclassified = charged(&losses, "iges/writer.loop-classification-omitted");

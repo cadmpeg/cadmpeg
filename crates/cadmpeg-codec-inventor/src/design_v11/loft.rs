@@ -11,13 +11,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
-use super::operations::boolean;
 use super::operations::selections::{path_selection, profile_selection, SketchData};
-use super::partial_operands::{Kind, Partial, Records};
+use super::partial_operands::{Kind, Operands, Partial, Records};
 use super::Reads;
 use crate::design::PmDcParameter;
 use crate::feature::loft_sweep::ResolvedSelection;
-use crate::feature::operation::BodyBoolean;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -283,37 +281,23 @@ fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<Bo
     (label.class_id() == crate::feature::loft_sweep::slots::LOFT_CLASS).then_some(BodyForm::Solid)
 }
 
-/// One decoded mapped point of a loft point map.
 pub(super) struct MappedPoint<'a> {
-    /// The mapped-point member record.
     pub(super) record: &'a PmDcFeatureProperty,
-    /// The endpoint selector: 0 the curve start, 1 the curve end.
     pub(super) endpoint: cadmpeg_ir::scalar::FiniteReal,
 }
 
-/// The retained operands of a partial loft.
 pub(super) struct PartialLoft<'a> {
-    /// The section records, in list order.
     pub(super) sections: Vec<&'a PmDcFeatureProperty>,
-    /// The native condition of each section; `None` is the free condition.
     pub(super) conditions: Vec<Option<SectionCondition>>,
-    /// Whether an interior condition is read as free under DE-54.
     pub(super) interior_condition_assumed: bool,
-    /// The part operation.
     pub(super) boolean: Boolean,
-    /// The guide-rail section records (slot 7 with construction value 0).
     pub(super) rails: Vec<&'a PmDcFeatureProperty>,
-    /// The centre-line section record (slot 7 with construction value 1).
     pub(super) centerline: Option<&'a PmDcFeatureProperty>,
-    /// Whether the closed-loop Boolean is true.
     pub(super) closed: bool,
-    /// The decoded mapped points of the slot-8 point map.
     pub(super) point_map: Vec<MappedPoint<'a>>,
-    /// Whether slot 8 selects a record that is not a decoded point map.
     pub(super) point_map_native: bool,
 }
 
-/// The native condition of an admitted section; `None` is the free condition.
 fn native_condition(value: u16, interior: bool) -> Option<SectionCondition> {
     match value {
         1 if interior => None,
@@ -327,104 +311,68 @@ fn native_condition(value: u16, interior: bool) -> Option<SectionCondition> {
     }
 }
 
-/// The retained operands of a loft whose construction controls differ from the
-/// positional two-section form. The section list may hold two or more distinct
-/// sections in list order, the part operation may cut, slot 9 may close the
-/// loop, slot 7 may hold guide rails or the centre line, slot 8 may select a
-/// mapped-point record, and a section condition may be non-free. Slot 10 value
-/// 2 and non-null slots 11 and 12 keep the loft native.
+fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
+    operands: &Operands<'a, P>,
+    record: &PmDcFeatureProperty,
+) -> Option<u16> {
+    if record.identity.type_id.as_str()
+        != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_TYPE)
+    {
+        return None;
+    }
+    let PmDcFeaturePropertyKind::LoftSection {
+        entity_link,
+        value: 0,
+        condition,
+        parameters,
+        map_value: 0,
+        source_value,
+        option,
+    } = record.kind
+    else {
+        return None;
+    };
+    if entity_link.index() == 0
+        || (source_value != 1 && source_value != record.header.source_index)
+        || parameters
+            .iter()
+            .any(|reference| !reference.qualified() || reference.index() == 0)
+    {
+        return None;
+    }
+    let condition_record = operands.record(condition)?;
+    if condition_record.identity.type_id.as_str()
+        != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_CONDITION_TYPE)
+    {
+        return None;
+    }
+    let PmDcFeaturePropertyKind::Enumeration {
+        family: PmDcFeatureEnumFamily::Auxiliary,
+        type_value: 2,
+        value: condition,
+    } = condition_record.kind
+    else {
+        return None;
+    };
+    if condition > 2 {
+        return None;
+    }
+    if option.index() != 0 {
+        let option_record = operands.record(option)?;
+        if !matches!(
+            option_record.kind,
+            PmDcFeaturePropertyKind::Boolean { value: false, .. }
+        ) {
+            return None;
+        }
+    }
+    Some(condition)
+}
+
 pub(super) fn loft_sections<'a>(
-    source: &PmDcFeature,
+    source: &'a PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<PartialLoft<'a>> {
-    fn resolve<'a>(
-        source: &PmDcFeature,
-        property: &impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-        reference: crate::pmdc::PmDcReference,
-    ) -> Option<&'a PmDcFeatureProperty> {
-        if !reference.qualified() {
-            return None;
-        }
-        let record = property(reference.record_ordinal()?)?;
-        (record.identity.segment_token == source.identity.segment_token
-            && record.save_version_major == source.save_version_major())
-        .then_some(record)
-    }
-
-    fn section_list<'a>(
-        source: &PmDcFeature,
-        property: &impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-        reference: crate::pmdc::PmDcReference,
-    ) -> Option<&'a [crate::pmdc::PmDcReference]> {
-        let record = resolve(source, property, reference)?;
-        Some(
-            record
-                .listed(PmDcFeatureReferenceFamily::LoftSections)?
-                .references(),
-        )
-    }
-
-    /// Admits one loft-section record and states its condition enumeration
-    /// value.
-    fn admit<'a>(
-        source: &PmDcFeature,
-        property: &impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-        record: &'a PmDcFeatureProperty,
-    ) -> Option<u16> {
-        if record.identity.type_id.as_str()
-            != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_TYPE)
-        {
-            return None;
-        }
-        let PmDcFeaturePropertyKind::LoftSection {
-            entity_link,
-            value: 0,
-            condition,
-            parameters,
-            map_value: 0,
-            source_value,
-            option,
-        } = record.kind
-        else {
-            return None;
-        };
-        if entity_link.index() == 0
-            || (source_value != 1 && source_value != record.header.source_index)
-            || parameters
-                .iter()
-                .any(|reference| !reference.qualified() || reference.index() == 0)
-        {
-            return None;
-        }
-        let condition_record = resolve(source, property, condition)?;
-        if condition_record.identity.type_id.as_str()
-            != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_CONDITION_TYPE)
-        {
-            return None;
-        }
-        let PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::Auxiliary,
-            type_value: 2,
-            value: condition,
-        } = condition_record.kind
-        else {
-            return None;
-        };
-        if condition > 2 {
-            return None;
-        }
-        if option.index() != 0 {
-            let option_record = resolve(source, property, option)?;
-            if !matches!(
-                option_record.kind,
-                PmDcFeaturePropertyKind::Boolean { value: false, .. }
-            ) {
-                return None;
-            }
-        }
-        Some(condition)
-    }
-
     let slots = source.properties.references();
     if source.properties.marker() != 2
         || slots.len() != 14
@@ -434,18 +382,24 @@ pub(super) fn loft_sections<'a>(
     {
         return None;
     }
+    let operands = Operands { source, property };
+    let section_list = |reference| {
+        let list = operands
+            .record(reference)?
+            .listed(PmDcFeatureReferenceFamily::LoftSections)?;
+        Some(list.references())
+    };
     if !matches!(
-        resolve(source, &property, slots[2])?.kind,
+        operands.record(slots[2])?.kind,
         PmDcFeaturePropertyKind::Boolean { value: false, .. }
     ) {
         return None;
     }
-    let PmDcFeaturePropertyKind::Boolean { value: closed, .. } =
-        resolve(source, &property, slots[9])?.kind
+    let PmDcFeaturePropertyKind::Boolean { value: closed, .. } = operands.record(slots[9])?.kind
     else {
         return None;
     };
-    let mode_record = resolve(source, &property, slots[10])?;
+    let mode_record = operands.record(slots[10])?;
     if mode_record.identity.type_id.as_str()
         != crate::pmdc::type_id_string(crate::feature::loft_sweep::LOFT_MODE_TYPE)
     {
@@ -462,21 +416,8 @@ pub(super) fn loft_sections<'a>(
     if mode > 1 {
         return None;
     }
-    let boolean = boolean(
-        resolve(source, &property, slots[1])?
-            .part_operation()
-            .and_then(BodyBoolean::from_code)?,
-    );
-    let result = resolve(source, &property, slots[13])?;
-    result.sole_result()?;
-    if result
-        .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
-        .marker()
-        != 2
-    {
-        return None;
-    }
-    let members = section_list(source, &property, slots[0])?;
+    let boolean = operands.boolean(slots[1], slots[13])?;
+    let members = section_list(slots[0])?;
     if members.len() < 2 {
         return None;
     }
@@ -491,8 +432,8 @@ pub(super) fn loft_sections<'a>(
     let mut conditions = Vec::with_capacity(members.len());
     let mut interior_condition_assumed = false;
     for (index, member) in members.iter().enumerate() {
-        let record = resolve(source, &property, *member)?;
-        let condition = admit(source, &property, record)?;
+        let record = operands.record(*member)?;
+        let condition = section_condition(&operands, record)?;
         let interior = index != 0 && index + 1 != members.len();
         interior_condition_assumed |= interior && condition == 1;
         conditions.push(native_condition(condition, interior));
@@ -501,14 +442,14 @@ pub(super) fn loft_sections<'a>(
     let mut rails = Vec::new();
     let mut centerline = None;
     if slots[7].index() != 0 {
-        let auxiliary = section_list(source, &property, slots[7])?;
+        let auxiliary = section_list(slots[7])?;
         if auxiliary.is_empty() {
             return None;
         }
         let mut records = Vec::with_capacity(auxiliary.len());
         for member in auxiliary {
-            let record = resolve(source, &property, *member)?;
-            admit(source, &property, record)?;
+            let record = operands.record(*member)?;
+            section_condition(&operands, record)?;
             records.push(record);
         }
         match mode {
@@ -527,18 +468,16 @@ pub(super) fn loft_sections<'a>(
     let mut point_map = Vec::new();
     let mut point_map_native = false;
     if slots[8].index() != 0 {
-        match resolve(source, &property, slots[8]) {
+        match operands.record(slots[8]) {
             Some(record) => match &record.kind {
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::MappedPoints,
                     items,
                 } => {
-                    // Any member failure keeps the whole operand native; no
-                    // partial point map is presented.
                     let mut decoded = Vec::new();
                     let mut failed = false;
                     for member in items.references() {
-                        let Some(member_record) = resolve(source, &property, *member) else {
+                        let Some(member_record) = operands.record(*member) else {
                             failed = true;
                             break;
                         };

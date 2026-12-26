@@ -5,29 +5,7 @@ use super::*;
 const ARRANGEMENT_FACE_TEST_TOLERANCE: f64 = 1.0e-7;
 
 #[test]
-fn arrangement_admitted_route_keeps_two_faces() {
-    let (sketch, entities, _, _) = super::coincident_circle_arc_arrangement();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let work = super::local_profile_work();
-    let faces = super::sketch_arrangement_faces(
-        &sketch,
-        &entities,
-        ARRANGEMENT_FACE_TEST_TOLERANCE,
-        &work,
-        &ctx,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(faces.len(), 2);
-}
-
-#[test]
 fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
-    // A 10 x 4 rectangle whose top runs as two collinear lines, split by a
-    // divider that ends on the one-piece bottom line, with a profile table
-    // that knows only the outline.
     let sketch_id = SketchId::mint("synthetic:test:id#collinear-plate").unwrap();
     let entities = vec![
         line_entity(

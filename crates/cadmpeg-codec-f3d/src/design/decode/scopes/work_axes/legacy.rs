@@ -1,5 +1,4 @@
 use super::{registered_version, scope_member_matches, Reader, WorkAxisRegistrations};
-use crate::bytes::reference_fields::ReadField;
 use crate::design::decode::scopes::shared_frames::exact_indexed_header_at;
 use crate::layout::work_axis_direct_carrier_class_297 as direct_297;
 use crate::layout::work_axis_direct_carrier_class_335 as direct_335;
@@ -9,13 +8,16 @@ use crate::layout::work_axis_direct_support as support_layout;
 use crate::layout::work_axis_endpoint_carrier as endpoint;
 use crate::layout::work_axis_two_point_carrier as two_point;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_axes::{
-    AxisEndpoint, AxisEndpointReading, DesignWorkAxisCandidate, DesignWorkAxisSource,
-};
-use crate::records::feature::work_geometry::{PointDirectionVersion, POINT_DIRECTION_TYPE_GUID};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_axes::{
+    AxisEndpoint, AxisEndpointReading, DesignWorkAxisCandidate, DesignWorkAxisSource,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    PointDirectionVersion, POINT_DIRECTION_TYPE_GUID,
+};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 
 fn frame(records: &IndexedRecordOffsets, index: u32) -> Option<(usize, usize)> {
@@ -39,18 +41,18 @@ pub(super) fn decode(
     let registered = |index: u32| {
         registrations
             .entities
-            .get(&u64::from(index))
+            .get(u64::from(index))
             .is_some_and(|(guid, version)| {
                 guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID)
-                    && PointDirectionVersion::new(*version).is_some()
+                    && PointDirectionVersion::new(version).is_some()
             })
     };
     let modern_version = |index: u32, start| {
         registrations
             .entities
-            .get(&u64::from(index))
+            .get(u64::from(index))
             .filter(|(guid, _)| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
-            .map(|(_, version)| *version)
+            .map(|(_, version)| version)
             .or_else(|| registered_version(source, start, POINT_DIRECTION_TYPE_GUID, registrations))
             .map_or(ReadField::Absent, ReadField::Value)
     };

@@ -125,11 +125,9 @@ macro_rules! writer_vocabulary {
     ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
         $(#[$all_meta])*
         pub(crate) const ALL: [Self; $count] = [$(Self::$variant),+];
-        /// The generic encoder view projected from [`Self::ALL`].
         pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
             $(Self::$variant.descriptor()),+
         ];
-        /// The schema at a generic encoder target index.
         pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
             if index < Self::ALL.len() {
                 Some(Self::ALL[index])
@@ -156,9 +154,7 @@ impl StepSchema {
         Ap242Edition3,
     );
 
-    /// The catalog row of the cross-format default schema.
     pub(crate) const DEFAULT_INDEX: usize = 2;
-    /// The cross-format default schema.
     pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
 
     /// Exact schema identifier written in `FILE_SCHEMA`.
@@ -173,7 +169,6 @@ impl StepSchema {
         }
     }
 
-    /// The typed dialect identity written for this schema.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Ap203Edition1 => STEP_AP203_E1,
@@ -214,6 +209,12 @@ impl StepSchema {
     }
 
     pub(crate) const fn supports_visibility(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema holds `document_file` and the assignments that link
+    /// an external file to product data.
+    pub(crate) const fn supports_external_files(self) -> bool {
         !matches!(self, Self::Ap203Edition1)
     }
 

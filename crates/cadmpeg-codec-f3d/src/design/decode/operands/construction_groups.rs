@@ -5,7 +5,7 @@ use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_fac
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{lp_ascii_filtered_view, take_reference};
+use super::tail_marker::is_following_tail_marker;
 use crate::container::ContainerScan;
 use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
 use crate::design::decode::record::{recover, DesignRecord};
@@ -17,76 +17,68 @@ use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, is_solid_primitive, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::{
     construction_operand_affine_transform_frame as trailing_affine,
     construction_operand_extended_path_prefix as extended_path,
-    indexed_design_record_header as indexed_header,
-    legacy_extrude_group_tail_marker as group_tail_marker,
-    split_body_compact_group_prefix as split_group,
+    indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
-use crate::metastream::{
-    indexed_record_header_at, next_indexed_record_offset_with_index, IndexedRecordOffsets,
-};
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::extrude::{
+use crate::loss::named_records::NamedRecords;
+use crate::metastream::{next_indexed_record_offset_with_index, IndexedRecordOffsets};
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::mesh_operation::PLANE_CUT_KIND;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::references::LostEdgeReference;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::mesh_operation::PLANE_CUT_KIND;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::references::LostEdgeReference;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandIdentity, DesignConstructionOperandRole,
     DesignConstructionPersistentIdentity, DesignConstructionTrackingPath,
 };
-use crate::records::topology::extrude_selection::{DesignExtrudeFaceEncoding, DesignOperandRole};
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{index_from_u32, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignOperandRole,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-/// The group parse of a scope reference. A record that the stream's type table
-/// registers with the point-data type is a point-data record and not a group;
-/// any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
-    if is_point_data_record(stream_types, record_index) {
-        ConstructionOperandGroupParse::NotAGroup
-    } else {
-        parse()
+    use crate::design::decode::{placement_construction, scopes::point_data};
+
+    let registered = |expected: &str| {
+        stream_types
+            .get(u64::from(record_index))
+            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
+    };
+    if registered(point_data::POINT_DATA_TYPE_GUID) {
+        return ConstructionOperandGroupParse::NotAGroup;
+    }
+    match parse() {
+        ConstructionOperandGroupParse::Unclosed
+            if registered(placement_construction::TYPE_GUID) =>
+        {
+            ConstructionOperandGroupParse::NotAGroup
+        }
+        read => read,
     }
 }
 
-fn is_point_data_record(
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-    record_index: u32,
-) -> bool {
-    stream_types
-        .get(&u64::from(record_index))
-        .is_some_and(|(type_guid, _)| {
-            type_guid.eq_ignore_ascii_case(
-                crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID,
-            )
-        })
-}
-
-/// Decode counted construction-operand groups named by feature scopes.
-///
-/// A scope reference member whose record opens the group grammar but does not
-/// close it is recorded on the owning scope, so a group the grammar cannot read
-/// is distinguishable from a reference member that is not a group at all.
 pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
-    types: &[crate::records::entity_header::SegmentType],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Result<Vec<DesignConstructionOperandGroup>, CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
@@ -104,21 +96,21 @@ pub(crate) fn decode_construction_operand_groups(
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Thicken)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move)
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Align
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Align
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfacePatch)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfaceRuled)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::BoundaryFill)
             || matches!(
                 scope.payload(),
-                crate::records::feature::scope::DesignScopePayload::SilhouetteSplit(Some(_))
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::SilhouetteSplit(Some(_))
             )
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Split)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Draft)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::ReplaceFace)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfaceOffset)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfaceTrim)
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::PathPattern
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
             || scope.mesh_face_groups().is_some()
             || scope.kind_name() == PLANE_CUT_KIND
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Scale)
@@ -126,29 +118,32 @@ pub(crate) fn decode_construction_operand_groups(
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::RectangularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Mirror)
             || is_solid_primitive(&scope.kind())
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::RemoveBody
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReverseNormal
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RemoveBody
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ReverseNormal
             || scope.rib_operation().is_some()
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceStitch
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::MoveFace
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Modify
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceUntrim
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::UnStitch
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Decal
-            || (scope.kind() == crate::records::feature::scope::DesignFeatureKind::Emboss
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceStitch
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Modify
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceUntrim
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::UnStitch
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
+            || (scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
                 && scope.emboss_operand_construction().is_some())
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Thread
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
             || matches!(
                 scope.kind(),
-                crate::records::feature::scope::DesignFeatureKind::BaseFlange
-                    | crate::records::feature::scope::DesignFeatureKind::ContourFlange
-                    | crate::records::feature::scope::DesignFeatureKind::Bend
-                    | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
-                    | crate::records::feature::scope::DesignFeatureKind::EdgeFlange
-                    | crate::records::feature::scope::DesignFeatureKind::Hem
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ContourFlange
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Bend
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Rip
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::CornerClosure
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Unfold
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::EdgeFlange
+                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hem
             )
             || has_typed_edge_treatment_group(&scope.kind())
     }) {
@@ -179,7 +174,7 @@ pub(crate) fn decode_construction_operand_groups(
         });
         let mut unclosed = Vec::new();
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
-            if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SilhouetteSplit
+            if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SilhouetteSplit
                 && ordinal != 2
             {
                 continue;
@@ -189,7 +184,7 @@ pub(crate) fn decode_construction_operand_groups(
             }
             if scope.kind_name() == PLANE_CUT_KIND
                 && registered
-                    .get(&u64::from(record_index))
+                    .get(u64::from(record_index))
                     .is_none_or(|(type_guid, _)| {
                         type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
                     })
@@ -249,18 +244,13 @@ pub(super) fn push_construction_operand_group(
     out.push(*group);
 }
 
-/// Outcome of reading a scope reference member as a construction-operand group.
 pub(crate) enum ConstructionOperandGroupParse {
-    /// The record does not open a construction-operand group.
     NotAGroup,
-    /// The record opens a group the grammar does not close.
     Unclosed,
-    /// A complete group.
     Complete(Box<DesignConstructionOperandGroup>),
 }
 
 impl ConstructionOperandGroupParse {
-    /// The group, where the record carried a complete one.
     #[cfg(test)]
     pub(super) fn complete(self) -> Option<DesignConstructionOperandGroup> {
         match self {
@@ -270,8 +260,6 @@ impl ConstructionOperandGroupParse {
     }
 }
 
-/// Extrude operand role before the ordered face groups are separated into
-/// start and termination uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingExtrudeRole {
     BodiesA,
@@ -350,11 +338,10 @@ pub(super) fn extrude_operand_role(
     }
 }
 
-/// Indexed frame identity and stream position.
 #[derive(Clone, Debug)]
 pub(crate) struct RecordFrame {
     pub(crate) record_index: u32,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) byte_offset: u64,
 }
 
@@ -379,8 +366,8 @@ impl From<&DesignRecordHeader> for RecordFrame {
 /// slot before the role. The ordinary tail is a reference to record `N + 2`,
 /// a flag block, a reference to record `N + 1`, a zero byte, the owning scope's
 /// reference, and the same-index paired header. One container generation
-/// prefixes the flag block with a further byte. A legacy Extrude tail can
-/// reference an independent empty marker in place of record `N + 2`.
+/// prefixes the flag block with a further byte. A tail can reference a
+/// separate status record in place of record `N + 2`.
 /// Exactly one ordinal and flag combination reaches the same-index paired
 /// header with the required references.
 pub(crate) fn parse_construction_operand_group(
@@ -417,8 +404,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     if bytes.get(start + 11..start + 19) != Some(&[0; 8]) {
         return NotAGroup;
     }
-    // The record ends at its paired header: the next indexed header with its
-    // own index, or the end of the stream.
     let end = next_indexed_record_offset_with_index(bytes, start + 1, header.record_index)
         .unwrap_or(bytes.len());
     let Some(record_bytes) = bytes.get(..end) else {
@@ -432,8 +417,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     cursor += 4;
-    // A reference is at least one byte, so a count the rest of the record
-    // cannot supply is corrupt and must not reach the allocator.
     if end
         .checked_sub(cursor)
         .is_none_or(|remaining| index_from_u32(member_count) > remaining)
@@ -461,7 +444,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
             return NotAGroup;
         };
 
-        *slot = Some(crate::records::identity::Located {
+        *slot = Some(cadmpeg_f3d_native::records::identity::Located {
             value: record_index,
             offset,
         });
@@ -483,7 +466,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
         }
     }
     let legacy_move_class_328 = scope.kind()
-        == crate::records::feature::scope::DesignFeatureKind::Move
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Move
         && header.class_tag.as_str() == "328"
         && auxiliary_reference_slots == [false, true]
         && header.record_index.checked_add(13).is_some_and(|expected| {
@@ -496,7 +479,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         }
         cursor += 1;
     }
-    // The role occupies the high word of a u64 whose low word is zero.
     let role_at = cursor;
     let (Some(0), Some(role)) = (
         View::u32_le_at(record_bytes, role_at),
@@ -525,13 +507,11 @@ pub(super) fn parse_construction_operand_group_in_stream(
     };
     cursor += 12;
 
-    // Past this point the record has opened the group grammar, so a tail that
-    // does not close is a group this reader cannot name.
     let Some(nested_index) = header.record_index.checked_add(1) else {
         return Unclosed;
     };
     let compact_split_group = scope.kind()
-        == crate::records::feature::scope::DesignFeatureKind::Split
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Split
         && member_count != 0
         && member_count_at.checked_sub(start) == Some(split_group::MEMBER_COUNT)
         && auxiliary_reference_slots == [false, false]
@@ -604,67 +584,17 @@ pub(super) fn parse_construction_operand_group_in_stream(
                     )
                 });
             if !ordinary && !compact {
-                let has_independent_tail = if scope
-                    .extrude_prologue()
-                    .is_some_and(DesignExtrudePrologue::is_legacy_shifted_to_face)
-                {
-                    matches!(
-                        role,
-                        DesignOperandRole::BODIES_A
-                            | DesignOperandRole::PROFILE
-                            | DesignOperandRole::ROLE_0X12
-                    )
-                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move) {
-                    role == DesignOperandRole::BODIES_A
-                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell) {
-                    paired_class_tag == "262"
-                        && header.class_tag.as_str() == "291"
-                        && matches!(
-                            role,
-                            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
-                        )
-                } else {
-                    let ordinal = index_from_u32(scope_reference_ordinal);
-                    let matching_role = if scope.is_legacy_class_330_blind_cut() {
-                        paired_class_tag == "262"
-                            && header.class_tag.as_str() == "291"
-                            && matches!(
-                                (ordinal, role),
-                                (0, DesignOperandRole::BODIES_A) | (2, DesignOperandRole::PROFILE)
-                            )
-                    } else {
-                        ordinal == 0
-                            && role == DesignOperandRole::PROFILE
-                            && scope.is_legacy_class_330_symmetric_distance()
-                    };
-                    matching_role
-                        && member_count == 1
-                        && marked_record_reference(record_bytes, members_at).is_some_and(|member| {
-                            scope
-                                .reference_members()
-                                .values()
-                                .skip(ordinal)
-                                .take(2)
-                                .copied()
-                                .eq([header.record_index, member])
-                        })
-                };
-                // A Move body group keeps the flag block of its ordinary tail.
-                let move_tail =
-                    design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move);
-                if !(has_independent_tail
-                    && repeats_ordinal
-                    && (flags == [0, 0] || move_tail)
-                    && first_tail_target > header.record_index
+                let separate_marker = repeats_ordinal
+                    && first_tail_target > nested_index
                     && offsets.is_some_and(|offsets| {
-                        is_following_empty_extrude_record(
+                        is_following_tail_marker(
                             bytes,
-                            offsets,
+                            offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
                             first_tail_target,
                             after_tag + size_of::<u32>(),
                         )
-                    }))
-                {
+                    });
+                if !separate_marker {
                     continue;
                 }
             }
@@ -686,9 +616,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return Unclosed;
     };
 
-    // Face groups take their start/termination use from their ordered position
-    // in the scope, which `assign_extrude_face_roles` resolves once every group
-    // of the scope is decoded.
     let operand_role = match extrude_operand_role(scope, role) {
         Some(PendingExtrudeRole::BodiesA) => DesignConstructionOperandRole::ExtrudeBodiesA,
         Some(PendingExtrudeRole::BodiesB) => DesignConstructionOperandRole::ExtrudeBodiesB,
@@ -704,15 +631,13 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return Unclosed;
     };
     let Ok(paired_class_tag) =
-        crate::records::references::DesignClassTag::try_from(paired_class_tag)
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(paired_class_tag)
     else {
         return Unclosed;
     };
     let Ok(opaque_scalar) = cadmpeg_ir::scalar::NonNegativeReal::try_from(opaque_scalar) else {
         return Unclosed;
     };
-    // Candidate records share this prologue. Allocate the counted references
-    // only after the role and paired frame establish the complete group grammar.
     if trailing_count > 1 {
         return Unclosed;
     }
@@ -722,7 +647,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
         let Some((value, offset)) = take_record_reference(record_bytes, &mut cursor) else {
             return NotAGroup;
         };
-        members.push(crate::records::identity::Located { value, offset });
+        members.push(cadmpeg_f3d_native::records::identity::Located { value, offset });
     }
     if compact
         && !scope
@@ -743,10 +668,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
         let Some((value, offset)) = take_record_reference(record_bytes, &mut cursor) else {
             return NotAGroup;
         };
-        trailing_records.push(crate::records::identity::Located { value, offset });
+        trailing_records.push(cadmpeg_f3d_native::records::identity::Located { value, offset });
     }
     let Ok(frame) = DesignConstructionOperandGroupFrame::from_parts(
-        crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
             member_count_offset,
             auxiliary_records,
             auxiliary_paths: Vec::new(),
@@ -765,7 +690,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return Unclosed;
     };
     let Ok(group) = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             id: String::new(),
             scope_record_index: scope.record_index,
             scope_reference_ordinal,
@@ -786,26 +711,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     Complete(Box::new(group))
 }
 
-pub(super) fn is_following_empty_extrude_record(
-    bytes: &[u8],
-    offsets: &OnceCell<IndexedRecordOffsets>,
-    record_index: u32,
-    after: usize,
-) -> bool {
-    let records = offsets.get_or_init(|| IndexedRecordOffsets::build(bytes));
-    let &[target] = records.offsets(record_index) else {
-        return false;
-    };
-    let Some(end) = target.checked_add(group_tail_marker::LEN) else {
-        return false;
-    };
-    target >= after
-        && bytes
-            .get(target + group_tail_marker::ZERO_PAYLOAD..end)
-            .is_some_and(|payload| payload.iter().all(|&byte| byte == 0))
-        && indexed_record_header_at(bytes, end).is_some()
-}
-
 pub(super) fn construction_tracking_registry<'cache>(
     scan: &ContainerScan,
     bulk_name: &str,
@@ -821,7 +726,6 @@ pub(super) fn construction_tracking_registry<'cache>(
     Ok(registry.as_ref())
 }
 
-/// Bind exact typed records selected by construction-group trailing runs.
 pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -910,7 +814,7 @@ pub(crate) fn bind_construction_operand_trailing_records(
 pub(super) fn parse_construction_operand_flag(
     bytes: &[u8],
     header: &DesignRecordHeader,
-) -> Option<crate::records::topology::construction::DesignConstructionOperandFlag> {
+) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandFlag> {
     let start = usize::try_from(header.byte_offset).ok()?;
     if bytes.get(start + 11..start + 21)? != [0; 10]
         || bytes.get(start + 21) != Some(&1)
@@ -924,7 +828,7 @@ pub(super) fn parse_construction_operand_flag(
         _ => return None,
     };
     Some(
-        crate::records::topology::construction::DesignConstructionOperandFlag {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandFlag {
             record_index: header.record_index,
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
@@ -934,7 +838,6 @@ pub(super) fn parse_construction_operand_flag(
     )
 }
 
-/// Bind exact persistent-entity path records selected by construction groups.
 pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -991,7 +894,7 @@ pub(super) fn parse_construction_operand_path(
     bytes: &[u8],
     expected_scope_record_index: u32,
     header: &DesignRecordHeader,
-) -> Option<crate::records::topology::construction::DesignConstructionOperandPath> {
+) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandPath> {
     let start = usize::try_from(header.byte_offset).ok()?;
     let entity_at =
         if bytes.get(start + 11..start + 21)? == [0; 10] && bytes.get(start + 21) == Some(&1) {
@@ -1010,7 +913,7 @@ pub(super) fn parse_construction_operand_path(
             return None;
         }
         (
-            crate::records::topology::construction::DesignConstructionPathPlacement::Transform(
+            cadmpeg_f3d_native::records::topology::construction::DesignConstructionPathPlacement::Transform(
                 transform,
             ),
             placement_at + 132,
@@ -1021,7 +924,7 @@ pub(super) fn parse_construction_operand_path(
             _ => return None,
         };
         (
-            crate::records::topology::construction::DesignConstructionPathPlacement::Compact(
+            cadmpeg_f3d_native::records::topology::construction::DesignConstructionPathPlacement::Compact(
                 variant,
             ),
             placement_at + 4,
@@ -1046,8 +949,8 @@ pub(super) fn parse_construction_operand_path(
     if following_record_index != header.record_index.checked_add(1)? {
         return None;
     }
-    crate::records::topology::construction::DesignConstructionOperandPath::try_new(
-        crate::records::topology::construction::DesignConstructionOperandPathDraft {
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandPath::try_new(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandPathDraft {
             record_index: header.record_index,
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
@@ -1094,7 +997,8 @@ pub(super) fn extended_construction_path_prefix(bytes: &[u8], start: usize) -> O
 pub(super) fn parse_construction_operand_transform(
     bytes: &[u8],
     header: &DesignRecordHeader,
-) -> Option<crate::records::topology::construction::DesignConstructionOperandTransform> {
+) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransform>
+{
     let start = usize::try_from(header.byte_offset).ok()?;
     if bytes.get(start + indexed_header::LEN..start + trailing_affine::MATRIX)?
         != [0; trailing_affine::MATRIX - indexed_header::LEN]
@@ -1111,8 +1015,8 @@ pub(super) fn parse_construction_operand_transform(
     if following_record_index <= header.record_index {
         return None;
     }
-    crate::records::topology::construction::DesignConstructionOperandTransform::try_new(
-        crate::records::topology::construction::DesignConstructionOperandTransformDraft {
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransform::try_new(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransformDraft {
             record_index: header.record_index,
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
@@ -1132,7 +1036,9 @@ pub(super) fn parse_construction_operand_transform(
 pub(super) fn parse_construction_operand_dual_transform(
     bytes: &[u8],
     header: &DesignRecordHeader,
-) -> Option<crate::records::topology::construction::DesignConstructionOperandDualTransform> {
+) -> Option<
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandDualTransform,
+> {
     let start = usize::try_from(header.byte_offset).ok()?;
     if bytes.get(start + 11..start + 21)? != [0; 10] || bytes.get(start + 277) != Some(&0) {
         return None;
@@ -1140,7 +1046,7 @@ pub(super) fn parse_construction_operand_dual_transform(
     let first_at = start.checked_add(21)?;
     let second_at = start.checked_add(149)?;
     Some(
-        crate::records::topology::construction::DesignConstructionOperandDualTransform {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandDualTransform {
             record_index: header.record_index,
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
@@ -1152,9 +1058,6 @@ pub(super) fn parse_construction_operand_dual_transform(
     )
 }
 
-/// Take one reference naming a record of the same segment, advancing `at` past
-/// every byte it owns. Returns the record index and the byte offset of the low
-/// word of the target entity id.
 pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32, u64)> {
     let target_at = at.checked_add(1)?;
     let reference = take_reference(bytes, at)?;
@@ -1162,15 +1065,14 @@ pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32
     Some((u32::try_from(target).ok()?, u64::try_from(target_at).ok()?))
 }
 
-/// Decode the persistent identity frame named by each construction-operand group.
 pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
-) -> Result<(Vec<DesignConstructionOperandIdentity>, usize), CodecError> {
+) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedRecords), CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
-    let mut untyped = 0;
+    let mut untyped = NamedRecords::default();
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
@@ -1200,7 +1102,7 @@ pub(crate) fn decode_construction_operand_identities(
                 .tracking_path()
                 .is_some_and(|path| !registry.is_some_and(|registry| registry.supports(path)))
             {
-                untyped += 1;
+                untyped.push(&group.id);
                 continue;
             }
             identity.id = design_record_id(
@@ -1217,13 +1119,17 @@ pub(crate) fn decode_construction_operand_identities(
     Ok((out, untyped))
 }
 
-/// Bind a contiguous unresolved-edge run to the construction group whose
-/// first identity wrapper terminates that run.
-///
-/// A group binds only when it has one identity chain, one terminating run,
-/// and a run cardinality equal to its operand count. Any other group keeps no
-/// lost-edge references; its unresolved records stay unrepaired and are
-/// reported as lost edge references.
+pub(crate) fn untyped_tracking_path_loss(
+    groups: &NamedRecords,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (!groups.is_empty()).then(|| {
+        crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records(
+            groups,
+            "construction tracking path reference(s) remain source-only because no matching indexed registration was admitted.",
+        )
+    })
+}
+
 pub(crate) fn bind_lost_edge_groups(
     groups: &mut [DesignConstructionOperandGroup],
     identities: &[DesignConstructionOperandIdentity],
@@ -1342,7 +1248,7 @@ pub(super) fn parse_construction_operand_identity(
         seen.insert((current_record_index, current_at));
 
         wrappers.push(
-            crate::records::topology::construction::DesignIdentityWrapper {
+            cadmpeg_f3d_native::records::topology::construction::DesignIdentityWrapper {
                 record_index: current_record_index,
                 byte_offset: u64::try_from(current_at).ok()?,
                 class_tag: current_class_tag,
@@ -1376,7 +1282,7 @@ pub(super) fn parse_construction_operand_identity(
     }
     let persistent_identity = match parse_extrude_identity_member(bytes, current_at, None) {
         Some(member) => DesignConstructionPersistentIdentity::try_new(
-            crate::records::topology::construction::DesignConstructionPersistentIdentityDraft {
+            cadmpeg_f3d_native::records::topology::construction::DesignConstructionPersistentIdentityDraft {
                 local_id: member.local_id,
                 local_id_offset: member.local_id_offset,
                 asset_id: member.asset_id.try_into().ok()?,
@@ -1393,7 +1299,7 @@ pub(super) fn parse_construction_operand_identity(
         None => None,
     };
     DesignConstructionOperandIdentity::try_new(
-        crate::records::topology::construction::DesignConstructionOperandIdentityDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentityDraft {
             id: String::new(),
             group_record_index: group.record_index,
             wrappers,
@@ -1411,7 +1317,7 @@ pub(super) fn parse_construction_tracking_path(
     bytes: &[u8],
     wrapper_at: usize,
     wrapper_record_index: u32,
-    wrapper_class_tag: &crate::records::references::DesignClassTag,
+    wrapper_class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
 ) -> Option<DesignConstructionTrackingPath> {
     if bytes.get(wrapper_at + 11..wrapper_at + 21)? != [0; 10]
         || bytes.get(wrapper_at + 21) != Some(&1)
@@ -1459,7 +1365,7 @@ pub(super) fn parse_construction_tracking_path(
         return None;
     }
     DesignConstructionTrackingPath::try_new(
-        crate::records::topology::construction::DesignConstructionTrackingPathDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionTrackingPathDraft {
             wrapper_record_index,
             wrapper_byte_offset: u64::try_from(wrapper_at).ok()?,
             wrapper_class_tag: wrapper_class_tag.clone(),
@@ -1489,7 +1395,7 @@ pub(super) fn parse_construction_tracking_path(
 pub(super) enum TrackingIdentityField {
     Invalid,
     Absent,
-    Present(crate::records::identity::Located<u64>),
+    Present(cadmpeg_f3d_native::records::identity::Located<u64>),
 }
 
 pub(super) fn take_optional_tracking_identity(
@@ -1518,7 +1424,10 @@ pub(super) fn take_optional_tracking_identity(
             let Ok(offset) = u64::try_from(value_at) else {
                 return TrackingIdentityField::Invalid;
             };
-            TrackingIdentityField::Present(crate::records::identity::Located { value, offset })
+            TrackingIdentityField::Present(cadmpeg_f3d_native::records::identity::Located {
+                value,
+                offset,
+            })
         }
         _ => TrackingIdentityField::Invalid,
     }

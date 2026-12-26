@@ -290,9 +290,6 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
     assert_eq!(targeted, 10);
 }
 
-/// Assert the two opposed slot walls of the STEP twin's position targets:
-/// faces 805 and 801 at x = -192.5 and -107.5, or faces 852 and 848 at
-/// y = 25 and -25.
 fn assert_slot_walls(
     ir: &cadmpeg_ir::document::CadIr,
     targets: &[cadmpeg_ir::references::InstanceTarget<PmiTarget>],
@@ -336,7 +333,6 @@ fn target_cylinder_radius(
     target_cylinder(ir, target).2
 }
 
-/// The origin, unit axis, and radius of a face target's cylindrical carrier.
 fn target_cylinder(
     ir: &cadmpeg_ir::document::CadIr,
     target: &cadmpeg_ir::references::InstanceTarget<PmiTarget>,
@@ -374,7 +370,6 @@ fn face_surface<'a>(
         .map(|item| &item.geometry)
 }
 
-/// The unit axis and signed origin offset of a face's planar carrier.
 fn face_plane(ir: &cadmpeg_ir::document::CadIr, face: &str) -> ([f64; 3], f64) {
     let Some(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane),
@@ -388,7 +383,6 @@ fn face_plane(ir: &cadmpeg_ir::document::CadIr, face: &str) -> ([f64; 3], f64) {
     (axis, offset)
 }
 
-/// Compare a carrier with a STEP-twin plane up to orientation.
 fn assert_plane(axis: [f64; 3], offset: f64, expected_axis: [f64; 3], expected_offset: f64) {
     let dot: f64 = axis.iter().zip(expected_axis).map(|(a, e)| a * e).sum();
     assert!((dot.abs() - 1.0).abs() < MAGNITUDE_TOLERANCE, "{axis:?}");
@@ -592,8 +586,6 @@ fn synthetic_datum_tag_array_with_unread_duplicate() -> Vec<u8> {
     bytes
 }
 
-/// The one give-up of `kind` in `result`, which `cause` charges, the stub it
-/// names, and the offset and end of the `NeuPrtSld` section of `bytes`.
 fn neutral_part_charge(
     bytes: &[u8],
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -715,7 +707,6 @@ fn an_ownerless_tolerance_type_row_is_given_up_as_a_part_of_its_section() {
         "{message}"
     );
     assert!(message.contains(": the geometric-tolerance type attribute row names no owner"));
-    // The give-up is the one entry for the row: no count note repeats it.
     assert!(!result
         .report()
         .losses

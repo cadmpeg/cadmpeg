@@ -106,8 +106,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:8%3A2%3A1"
             }
@@ -122,8 +122,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:7%3A2%3A1"
             }
@@ -170,8 +170,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:13%3A2%3A1"
             }
@@ -186,8 +186,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:15%3A2%3A1"
             }
@@ -234,8 +234,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:3%3A3%3A1"
             }
@@ -250,8 +250,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:22%3A2%3A1"
             }
@@ -298,8 +298,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:25%3A2%3A1"
             }
@@ -314,8 +314,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:17%3A3%3A1"
             }
@@ -362,8 +362,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:21%3A3%3A1"
             }
@@ -378,8 +378,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:18%3A3%3A1"
             }
@@ -426,8 +426,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:5%3A3%3A1"
             }
@@ -442,8 +442,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Box:Shape:Box.Shape.brp:26%3A3%3A1"
             }
@@ -2317,6 +2317,7 @@
           },
           "id": "fcstd:appearance:shape-material#Box:1",
           "name": "Box face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655680.0,
             "emissive_packed": 0.0,

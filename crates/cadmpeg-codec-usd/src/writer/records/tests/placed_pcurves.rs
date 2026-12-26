@@ -58,8 +58,6 @@ fn a_placed_circle_pcurve_lies_on_the_image_circle() {
         )
         .expect("circle"),
     );
-    // A quarter turn about the origin, then a shift by (3, 4): the center
-    // (1, 2) maps to (1, 5).
     let geometry = placed(circle, [[0.0, -1.0, 3.0], [1.0, 0.0, 4.0]]);
     let curve = pcurve_nurbs(&geometry, Some([0.0, TAU])).expect("placed circle");
     let [low, high] = curve.domain().expect("domain");

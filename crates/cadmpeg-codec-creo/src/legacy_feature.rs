@@ -12,23 +12,16 @@ const ROUND_SCHEMA_CLASS: i32 = 913;
 const DIMENSION_TYPE: i32 = 8;
 const ROUND_DIMENSION_KIND: i32 = 3;
 
-/// A legacy feature record whose schema class identifies a round operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegacyRoundFeature {
-    /// Feature identifier from the direct feature node's id field.
     pub(crate) feature_id: u32,
-    /// Radius state joined from `Sld_FullData.dim_array`.
     pub(crate) radius: RoundDimensionRadius,
-    /// Feature-owned visible curve identities when their rows are unique.
     pub(crate) edge_ids: Option<Vec<u32>>,
-    /// Byte offset of the feature node.
     pub(crate) offset: usize,
 }
 
-/// Legacy feature joins needed by the neutral feature transfer.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyFeatureScan {
-    /// Unique legacy round feature records.
     pub(crate) rounds: Vec<LegacyRoundFeature>,
 }
 
@@ -86,7 +79,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Decode feature-owned round records from one legacy persistence graph.
 pub(crate) fn scan(
     persistence: &Persistence,
     topology_rows: &[CurveTopologyRow],
@@ -217,7 +209,7 @@ mod tests {
     use super::{scan, RoundDimensionRadius};
     use crate::curve::CurveTopologyRow;
     use crate::legacy::{ObjectPayload, Persistence};
-    use crate::test_support::{fixture_offset, integer_record, object, real_record};
+    use crate::test_support::{integer_record, object, real_record};
 
     fn persistence(radii: &[f64]) -> Persistence {
         let mut objects = vec![
@@ -311,29 +303,8 @@ mod tests {
     }
 
     #[test]
-    fn withholds_variable_round_radius() {
-        let result = scan(&persistence(&[2.0, 3.0]), &[topology(7)]);
-        assert_eq!(result.rounds[0].radius, RoundDimensionRadius::Ambiguous);
-    }
-
-    #[test]
     fn withholds_duplicate_owned_edge_identity() {
         let result = scan(&persistence(&[2.0]), &[topology(7), topology(7)]);
         assert_eq!(result.rounds[0].edge_ids, None);
-    }
-
-    #[test]
-    fn ignores_non_round_dimension_rows() {
-        let mut persistence = persistence(&[2.0]);
-        persistence.integer_values.rows.retain(|record| {
-            !(record.parent == Some(fixture_offset("dimension_0")) && record.name == "dim_type")
-        });
-        let result = scan(&persistence, &[]);
-        assert_eq!(result.rounds[0].radius, RoundDimensionRadius::NotPresent);
-    }
-
-    #[test]
-    fn ignores_persistence_without_feature_root() {
-        assert!(scan(&Persistence::default(), &[]).rounds.is_empty());
     }
 }

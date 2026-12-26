@@ -10,16 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
 
-/// How close a stored number must lie to a parameter before the link replaces it.
 const BIND_TOLERANCE: f64 = 1.0e-9;
 
-/// A trimmed expression that is one parameter, or the negation of one.
 struct Bare {
     negated: bool,
     name: String,
@@ -28,13 +26,22 @@ struct Bare {
     kind: Kind,
 }
 
-/// The parameter an expression names as its whole text.
 fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
-    let text = value.as_str()?.trim();
-    let (negated, name) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest.trim()),
-        None => (false, text),
-    };
+    let mut name = value.as_str()?.trim();
+    let mut negated = false;
+    loop {
+        if let Some(rest) = name.strip_prefix('-') {
+            negated = !negated;
+            name = rest.trim_start();
+        } else if let Some(inner) = name
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            name = inner.trim();
+        } else {
+            break;
+        }
+    }
     let mut chars = name.chars();
     let named = chars
         .next()
@@ -53,7 +60,6 @@ fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
     })
 }
 
-/// A positive whole number that can be a count, or `None`.
 pub(super) fn whole_count(value: f64) -> Option<i64> {
     if !value.is_finite() {
         return None;
@@ -65,12 +71,6 @@ pub(super) fn whole_count(value: f64) -> Option<i64> {
     format!("{rounded:.0}").parse().ok()
 }
 
-/// The length link of an expression whose value is `stored`.
-///
-/// The link is the parameter itself. A leading minus, a negative value, or a
-/// stored amount that is not the parameter (a doubled symmetric total, an
-/// absolute value of a negative parameter) stays a literal, so a later
-/// direction flag is not combined with a second sign.
 pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.negated || bare.kind != Kind::Length || (bare.value - stored).abs() > BIND_TOLERANCE {
@@ -79,13 +79,28 @@ pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option
     Some(Dimension::Parameter(bare.id))
 }
 
-/// The length link of a signed expression: the parameter, or its negation.
+pub(super) fn positive_length(scope: &Scope, expr: &Value) -> Option<Dimension<PositiveLength>> {
+    let stored = scope.eval_json(expr, Kind::Length)?;
+    let literal = make::positive(stored)?;
+    Some(length_link(scope, expr, stored).unwrap_or(literal))
+}
+
 pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Length>> {
+    let literal = make::length(scope.eval_json(expr, Kind::Length)?)?;
+    Some(signed_link(scope, expr, Kind::Length).unwrap_or(literal))
+}
+
+pub(super) fn signed_angle(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>> {
+    let literal = make::angle(scope.eval_json(expr, Kind::Angle)?)?;
+    Some(signed_link(scope, expr, Kind::Angle).unwrap_or(literal))
+}
+
+pub(super) fn signed_link<T>(scope: &Scope, expr: &Value, kind: Kind) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
-    if bare.kind != Kind::Length {
+    if bare.kind != kind {
         return None;
     }
-    let evaluated = scope.eval_json(expr, Kind::Length)?;
+    let evaluated = scope.eval_json(expr, kind)?;
     let target = if bare.negated {
         -bare.value
     } else {
@@ -101,8 +116,7 @@ pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Len
     })
 }
 
-/// An angle link of a non-negative angle parameter.
-pub(super) fn angle_link(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>> {
+pub(super) fn angle_link<T>(scope: &Scope, expr: &Value) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.negated || bare.kind != Kind::Angle || bare.value < 0.0 {
         return None;
@@ -110,8 +124,6 @@ pub(super) fn angle_link(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>
     Some(Dimension::Parameter(bare.id))
 }
 
-/// The count dimension of an expression. A bare integer count parameter is a
-/// link; every other expression is its evaluated count.
 pub(super) fn count_dimension(
     scope: &Scope,
     value: &Value,
@@ -133,7 +145,6 @@ pub(super) fn count_dimension(
     Some(Dimension::Literal(count))
 }
 
-/// Unitless parameters that a count field binds and a real factor does not.
 pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<String> {
     let mut counts = BTreeSet::new();
     let mut reals = BTreeSet::new();
@@ -160,6 +171,11 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
                     }
                 }
             }
+            Some("coil") => {
+                if let Some(name) = unitless_name(scope, feature.get("turns")) {
+                    reals.insert(name);
+                }
+            }
             _ => {}
         }
     }
@@ -180,28 +196,50 @@ fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
     (bare.kind == Kind::Unitless && !bare.negated).then_some(bare.name)
 }
 
-/// The feature that creates each body name, in the order a new body is made.
+/// The feature that makes each named body, as far as the timeline was read.
 ///
 /// A suppressed feature is not executed. An explicit `body_names` entry is
 /// used as stored and does not consume the next `BodyN`, except that a
 /// counted `BodyN` raises the counter to `N`. An import with no stored names
-/// has an unknown body count, so later features are not given implicit
+/// has an unknown body count, and so has a feature that copies or splits
+/// bodies and a maker without an id, so later features are not given implicit
 /// `BodyN` names.
-pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
-    const MAKERS: &[&str] = &[
-        "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",
-        "coil", "import",
-    ];
-    let mut creators = BTreeMap::new();
-    let mut next = 0_u64;
-    let mut implicit_open = true;
-    for record in features {
+#[derive(Debug, Default)]
+pub(super) struct BodyNames {
+    makers: BTreeMap<String, u64>,
+    /// The names of split bodies. Each stands for one piece after the split.
+    split: BTreeSet<String>,
+    /// The number of the last `BodyN`.
+    last: u64,
+    /// Whether the number of the next body is unknown.
+    uncounted: bool,
+}
+
+impl BodyNames {
+    /// The feature whose whole result is the body `name`.
+    pub(super) fn maker(&self, name: &str) -> Option<u64> {
+        let id = *self.makers.get(name)?;
+        let alone = self.makers.values().filter(|maker| **maker == id).count() == 1;
+        (alone && !self.split.contains(name)).then_some(id)
+    }
+
+    /// Takes the feature `record`, the next one of the timeline.
+    pub(super) fn read(&mut self, record: &Value) {
+        const MAKERS: &[&str] = &[
+            "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",
+            "coil", "import",
+        ];
         if record.get("suppressed").and_then(Value::as_bool) == Some(true) {
-            continue;
+            return;
         }
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         if !MAKERS.contains(&kind) {
-            continue;
+            self.uncounted |= adds_bodies(kind, record, &self.makers);
+            if kind == "split_body" {
+                let body = record.get("body").and_then(Value::as_str);
+                self.split.extend(body.map(str::to_owned));
+            }
+            return;
         }
         let import = kind == "import";
         if !import
@@ -211,33 +249,69 @@ pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
                 .unwrap_or("new_body")
                 != "new_body"
         {
-            continue;
+            return;
         }
         let Some(id) = record.get("id").and_then(Value::as_u64) else {
-            continue;
+            self.uncounted = true;
+            return;
         };
         let names = explicit_body_names(record);
-        if names.is_empty() {
-            if import || !implicit_open {
-                implicit_open = false;
-                continue;
-            }
-            let name = next_implicit(&mut next, &creators);
-            creators.entry(name).or_insert(id);
-            continue;
-        }
         if import {
+            self.uncounted |= names.is_empty();
             for name in names {
-                register_explicit(&mut creators, &mut next, name, id);
+                self.register(name, id);
             }
-        } else if let Some(name) = names.into_iter().next() {
-            if !register_explicit(&mut creators, &mut next, name, id) && implicit_open {
-                let name = next_implicit(&mut next, &creators);
-                creators.entry(name).or_insert(id);
+            return;
+        }
+        let named = names.into_iter().next();
+        if !named.is_some_and(|name| self.register(name, id)) && !self.uncounted {
+            let name = self.next_implicit();
+            self.makers.insert(name, id);
+        }
+    }
+
+    /// Gives the stored `name` to the feature `id`, unless another body has it.
+    fn register(&mut self, name: String, id: u64) -> bool {
+        if self.makers.contains_key(&name) {
+            return false;
+        }
+        if let Some(number) = counted_body_number(&name) {
+            self.last = self.last.max(number);
+        }
+        self.makers.insert(name, id);
+        true
+    }
+
+    fn next_implicit(&mut self) -> String {
+        loop {
+            self.last += 1;
+            let name = format!("Body{}", self.last);
+            if !self.makers.contains_key(&name) {
+                return name;
             }
         }
     }
-    creators
+}
+
+/// Whether a feature that is no maker can add bodies: a split, a copy, or a
+/// repetition of bodies or of a feature that makes one.
+fn adds_bodies(kind: &str, record: &Value, makers: &BTreeMap<String, u64>) -> bool {
+    let list = |key: &str| {
+        let items = record.get(key).and_then(Value::as_array);
+        items.map_or(&[][..], Vec::as_slice)
+    };
+    match kind {
+        "split_body" => true,
+        "move" => record.get("copy").and_then(Value::as_bool) == Some(true),
+        "pattern" | "mirror" => {
+            !list("bodies").is_empty()
+                || list("features")
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .any(|seed| makers.values().any(|maker| *maker == seed))
+        }
+        _ => false,
+    }
 }
 
 fn explicit_body_names(record: &Value) -> Vec<String> {
@@ -262,32 +336,6 @@ fn counted_body_number(name: &str) -> Option<u64> {
         return None;
     }
     rest.parse().ok()
-}
-
-fn register_explicit(
-    creators: &mut BTreeMap<String, u64>,
-    next: &mut u64,
-    name: String,
-    id: u64,
-) -> bool {
-    if creators.contains_key(&name) {
-        return false;
-    }
-    if let Some(number) = counted_body_number(&name) {
-        *next = (*next).max(number);
-    }
-    creators.insert(name, id);
-    true
-}
-
-fn next_implicit(next: &mut u64, creators: &BTreeMap<String, u64>) -> String {
-    loop {
-        *next += 1;
-        let name = format!("Body{next}");
-        if !creators.contains_key(&name) {
-            return name;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -323,11 +371,20 @@ mod tests {
         assert!(matches!(shared, Dimension::Literal(3)));
     }
 
+    /// The body names after `features`.
+    fn body_names(features: &[Value]) -> BodyNames {
+        let mut names = BodyNames::default();
+        for record in features {
+            names.read(record);
+        }
+        names
+    }
+
     fn cut_target(features: &Value, index: usize) -> Option<String> {
         use cadmpeg_ir::design::options::{Boolean, Targets};
         use cadmpeg_ir::design::selection::{PickTarget, Picks};
-        let creators = body_creators(features.as_array().unwrap());
-        let output = super::super::make::output(&features[index], &creators);
+        let names = body_names(&features.as_array().unwrap()[..index]);
+        let output = super::super::make::output(&features[index], &names);
         let Boolean::Apply {
             targets: Some(Targets::Selected(selection)),
             ..
@@ -364,7 +421,7 @@ mod tests {
             {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
             {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
         ]);
-        let creators = body_creators(named.as_array().unwrap());
+        let creators = body_names(named.as_array().unwrap()).makers;
         assert_eq!(creators.get("Plate").copied(), Some(1));
         assert_eq!(
             cut_target(&named, 2).as_deref(),
@@ -375,7 +432,7 @@ mod tests {
             {"id": 1, "type": "box", "body_names": ["Body5"]},
             {"id": 2, "type": "box"}
         ]);
-        let creators = body_creators(pinned.as_array().unwrap());
+        let creators = body_names(pinned.as_array().unwrap()).makers;
         assert_eq!(creators.get("Body5").copied(), Some(1));
         assert_eq!(creators.get("Body6").copied(), Some(2));
 
@@ -384,17 +441,85 @@ mod tests {
             {"id": 2, "type": "box", "name": "Box2", "operation": "new_body"},
             {"id": 3, "type": "extrude", "name": "Cut1", "operation": "cut", "targets": ["Body1"]}
         ]);
-        assert!(body_creators(imported.as_array().unwrap()).is_empty());
+        assert!(body_names(imported.as_array().unwrap()).makers.is_empty());
         assert!(cut_target(&imported, 2).is_none());
 
         let named_import = json!([
             {"id": 1, "type": "import", "body_names": ["Plate", "Body3"]},
             {"id": 2, "type": "box", "operation": "new_body"}
         ]);
-        let creators = body_creators(named_import.as_array().unwrap());
+        let creators = body_names(named_import.as_array().unwrap()).makers;
         assert_eq!(creators.get("Plate").copied(), Some(1));
         assert_eq!(creators.get("Body3").copied(), Some(1));
         assert_eq!(creators.get("Body4").copied(), Some(2));
+        let mut cut = named_import;
+        cut.as_array_mut()
+            .unwrap()
+            .push(json!({"id": 3, "type": "extrude", "operation": "cut", "targets": ["Plate"]}));
+        assert!(
+            cut_target(&cut, 2).is_none(),
+            "the import makes two bodies and the name is of one"
+        );
+    }
+
+    #[test]
+    fn a_copy_or_a_split_of_a_body_takes_names_that_are_not_counted() {
+        let after = |record: Value| {
+            let features = json!([
+                {"id": 1, "type": "box"},
+                {"id": 2, "type": "extrude", "operation": "join"},
+                record,
+                {"id": 4, "type": "box"}
+            ]);
+            body_names(features.as_array().unwrap())
+        };
+        for record in [
+            json!({"id": 3, "type": "mirror", "features": [1]}),
+            json!({"id": 3, "type": "pattern", "bodies": ["Body1"]}),
+            json!({"id": 3, "type": "move", "bodies": ["Body1"], "copy": true}),
+        ] {
+            let names = after(record.clone());
+            assert_eq!(names.maker("Body1"), Some(1), "{record}");
+            assert_eq!(names.maker("Body2"), None, "{record}");
+        }
+        for record in [
+            json!({"id": 3, "type": "pattern", "features": [2]}),
+            json!({"id": 3, "type": "move", "bodies": ["Body1"]}),
+        ] {
+            assert_eq!(after(record.clone()).maker("Body2"), Some(4), "{record}");
+        }
+    }
+
+    #[test]
+    fn a_maker_without_an_id_ends_the_counted_names() {
+        let features = json!([
+            {"id": 1, "type": "box"},
+            {"type": "box"},
+            {"id": 3, "type": "box"},
+            {"id": 4, "type": "box", "body_names": ["Plate"]}
+        ]);
+        let names = body_names(features.as_array().unwrap());
+        assert_eq!(names.maker("Body1"), Some(1));
+        assert_eq!(names.maker("Body2"), None);
+        assert_eq!(names.maker("Plate"), Some(4));
+    }
+
+    #[test]
+    fn a_body_name_has_the_maker_that_stands_before_it_until_a_split() {
+        let cut = json!({"id": 9, "type": "extrude", "operation": "cut", "targets": ["Body1"]});
+        let split = |suppressed: bool| json!({"id": 3, "type": "split_body", "body": "Body1", "suppressed": suppressed});
+        let base = Some("solidcraft:design:feature#1");
+        let target = |before: &[Value]| {
+            let index = before.len();
+            let after = [cut.clone(), split(false), json!({"id": 1, "type": "box"})];
+            let features = before.iter().cloned().chain(after).collect();
+            cut_target(&Value::Array(features), index)
+        };
+        let made = json!({"id": 1, "type": "box"});
+        assert_eq!(target(&[]), None, "the maker stands after the cut");
+        assert_eq!(target(std::slice::from_ref(&made)).as_deref(), base);
+        assert_eq!(target(&[made.clone(), split(true)]).as_deref(), base);
+        assert_eq!(target(&[made, split(false)]), None);
     }
 
     #[test]
@@ -406,5 +531,21 @@ mod tests {
             signed_length(&scope, &json!("-depth")).unwrap(),
             Dimension::Negated(_)
         ));
+    }
+
+    #[test]
+    fn a_sign_outside_parentheses_belongs_to_the_link() {
+        let params = json!([{"name": "depth", "expr": "4 mm", "unit": "mm"}]);
+        let scope = scope(&params);
+        let link = |text: &str| signed_length(&scope, &json!(text)).unwrap();
+        for text in ["-depth", "-(depth)", "-( depth )"] {
+            assert!(matches!(link(text), Dimension::Negated(_)), "{text}");
+        }
+        for text in ["depth", "(depth)", "-(-depth)"] {
+            assert!(matches!(link(text), Dimension::Parameter(_)), "{text}");
+        }
+        for text in ["-(depth) - (depth)", "2 depth"] {
+            assert!(matches!(link(text), Dimension::Literal(_)), "{text}");
+        }
     }
 }

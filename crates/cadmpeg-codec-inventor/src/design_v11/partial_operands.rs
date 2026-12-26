@@ -6,35 +6,69 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions};
 use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
+use super::operations::boolean;
 use crate::design::{PmDcParameter, ReadParameter};
-use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind};
+use crate::feature::operation::BodyBoolean;
+use crate::feature::{
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily,
+};
+use crate::pmdc::PmDcReference;
 
-/// The names one feature kind states.
+pub(super) struct Operands<'a, P> {
+    pub(super) source: &'a PmDcFeature,
+    pub(super) property: P,
+}
+
+impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
+    pub(super) fn record(&self, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
+        let ordinal = reference
+            .record_ordinal()
+            .filter(|_| reference.qualified())?;
+        (self.property)(ordinal).filter(|record| {
+            record.identity.segment_token == self.source.identity.segment_token
+                && record.save_version_major == self.source.save_version_major()
+        })
+    }
+
+    /// The part operation of a feature whose result slot names a type-2
+    /// collection of one body.
+    pub(super) fn boolean(
+        &self,
+        operation: PmDcReference,
+        result: PmDcReference,
+    ) -> Option<Boolean> {
+        let result = self.record(result)?;
+        result.sole_result()?;
+        let collection = result.listed(PmDcFeatureReferenceFamily::ObjectCollection)?;
+        if collection.marker() != 2 {
+            return None;
+        }
+        self.record(operation)?
+            .part_operation()
+            .and_then(BodyBoolean::from_code)
+            .map(boolean)
+    }
+}
+
 pub(super) struct Kind {
-    /// The kind of the native operation.
     pub(super) native: &'static str,
-    /// The first word of the option keys.
     pub(super) word: &'static str,
-    /// The operation of the entity charge.
     pub(super) charge: &'static str,
 }
 
-/// One native feature whose operands were read in part.
 pub(super) struct Partial<'s, 'a, P> {
     pub(super) source: &'a PmDcFeature,
     pub(super) operands: P,
-    /// The native options, with every filled slot written.
     pub(super) options: NativeOptions,
     pub(super) source_settings: NativeOptions,
-    /// The read parameter that a record ordinal of the source's segment names.
     pub(super) parameter: &'s dyn Fn(u32) -> Option<&'s ReadParameter>,
 }
 
-/// The read records of the document.
 #[derive(Clone, Copy)]
 pub(super) struct Records<'a, 'r> {
     pub(super) inventory: &'a FeatureInventory,
@@ -42,8 +76,6 @@ pub(super) struct Records<'a, 'r> {
     pub(super) reads: &'r [ReadParameter],
 }
 
-/// Gives each native feature of `kind` that `admit` reads in part the
-/// operation that `operation` builds. `None` leaves the feature native.
 pub(super) fn project<'a, P>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

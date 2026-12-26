@@ -2,13 +2,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_ir::design::ops::shared::JointMotion;
+
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::native_stream;
 use crate::record_ids::neutral_assembly_joint_id;
-use crate::records::feature::joint_motion::DesignJointMotion;
-use crate::records::feature::motion_link::{LinkedRatio, ROTATE_Z, SLIDE_Z};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::scope_joint::{JointForm, ScopeJoint};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion;
+use cadmpeg_f3d_native::records::feature::motion_link::{LinkedRatio, ROTATE_Z, SLIDE_Z};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, ScopeJoint, ScopeMotion};
 
 pub(super) fn project(
     scopes: &[DesignParameterScope],
@@ -61,9 +63,13 @@ pub(super) fn project(
             let linked = |index, driven| {
                 let (source, freedom) = (*joint_scopes.get(&(stream, index))?)?;
                 let joint = joints.get(neutral_assembly_joint_id(source).as_str())?;
+                let JointForm::Motion(ScopeMotion { kind, .. }) = &joint.form else {
+                    return None;
+                };
                 let moves = matches!(
-                    (driven, &joint.form),
-                    (ROTATE_Z, JointForm::Revolute { .. }) | (SLIDE_Z, JointForm::Slider { .. })
+                    (driven, kind),
+                    (ROTATE_Z, JointMotion::Revolute { .. })
+                        | (SLIDE_Z, JointMotion::Slider { .. })
                 );
                 if freedom != driven || !moves {
                     return None;

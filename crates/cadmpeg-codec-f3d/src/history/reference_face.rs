@@ -3,46 +3,27 @@ use super::body_closures::stable_ref;
 use super::edge_operand_history::SideOneEdge;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::face_resolution::effective_faces;
+use super::reference_edge::side_one_edge;
 use super::selection;
+use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
-/// The one edge of `topology` that every face named by the first side of a
-/// standard edge recipe bounds and that the recipe's candidate faces bound.
-///
-/// Each nonzero first-side value is a one-based prefix-reference ordinal;
-/// every persistent name of a counted operand supplies that ordinal's faces.
-/// Each operand must stand for exactly one face of the topology with complete
-/// loops, and at least two distinct faces must be named. The edge is proven
-/// when the intersection of their boundary edges with
-/// `candidate_boundary_edges` holds one edge. When that intersection is empty
-/// and the named faces share exactly one edge, that edge is also proven when
-/// the recipe has two sides under root `2`, the names are not disjoint, and
-/// the operation's transition deletes the edge (`transition_deleted_edges`).
-/// Otherwise it is the best reading and is returned as inferred.
 pub(super) fn side_one_reference_face_edge<'a>(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    structure: Option<
+        &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    >,
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     candidate_boundary_edges: &[i64],
     transition_deleted_edges: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<SideOneEdge> {
     let structure = structure?;
-    let side = structure.sides.first()?;
-    let lanes = crate::records::dimensions::reference_lanes(references);
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.push(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
+    let lanes = cadmpeg_f3d_native::records::dimensions::reference_lanes(references);
     let mut faces = Vec::new();
     let mut disjoint_names = false;
-    for ordinal in ordinals {
+    for ordinal in structure.sides.first()?.reference_ordinals()? {
         let references = lanes.get(ordinal)?;
         disjoint_names |= super::recipe_index::reference_lane_faces(references).disjoint_names;
         let lane: Vec<cadmpeg_ir::ids::FaceId> = references
@@ -66,52 +47,33 @@ pub(super) fn side_one_reference_face_edge<'a>(
     if faces.len() < 2 {
         return None;
     }
-    let mut common: Vec<i64> = Vec::new();
-    for (index, face) in faces.into_iter().enumerate() {
+    let common = common_edges(faces.into_iter().map(|face| {
         let [boundary] = face_boundary_contexts_for_slots(&[face], topology, topology_queries)
             .try_into()
             .ok()?;
         if boundary.loops.is_empty() {
             return None;
         }
-        let edges: Vec<i64> = boundary
-            .loops
-            .iter()
-            .flat_map(|face_loop| face_loop.boundary.coedges().map(|row| row.edge_slot))
-            .collect();
-        if index == 0 {
-            common = edges;
-        } else {
-            common.retain(|edge| edges.contains(edge));
-        }
-    }
-    common.sort_unstable_by(Ord::cmp);
-    common.dedup();
-    let mut proven = common
-        .iter()
-        .copied()
-        .filter(|edge| candidate_boundary_edges.contains(edge));
-    match (proven.next(), proven.next(), common.as_slice()) {
-        (Some(slot), None, _) => Some(SideOneEdge {
-            slot,
-            inferred: false,
-        }),
-        (None, _, [slot]) => Some(SideOneEdge {
-            slot: *slot,
-            inferred: disjoint_names
-                || structure.root != 2
-                || structure.sides.len() != 2
-                || !transition_deleted_edges.contains(slot),
-        }),
-        _ => None,
-    }
+        Some(
+            boundary
+                .loops
+                .iter()
+                .flat_map(|face_loop| face_loop.boundary.coedges().map(|row| row.edge_slot))
+                .collect::<Vec<i64>>(),
+        )
+    }))?;
+    side_one_edge(&common, candidate_boundary_edges, |edge| {
+        !disjoint_names
+            && structure.two_sides().is_some()
+            && transition_deleted_edges.contains(&edge)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
 
     #[test]
     fn deleted_singleton_support_edge_has_transition_proof() {
@@ -130,14 +92,14 @@ mod tests {
                 "selector": 1, "selector_offset": face, "token": "1", "token_integer": 0,
                 "token_offset": face + 4, "design_reference": 1,
                 "design_reference_offset": face + 8,
-                "candidate_faces": [crate::ids::brep_entity_id(face)]
+                "candidate_faces": [cadmpeg_f3d_native::ids::brep_entity_id(face)]
             }))
             .unwrap()
         });
         for second_edges in [[31, 32], [30, 31]] {
             let mut topology = AsmHistoricalTopology {
-                faces: vec![10, 20],
-                edges: vec![30, 31, 32],
+                faces: vec![10, 20].into(),
+                edges: vec![30, 31, 32].into(),
                 ..Default::default()
             };
             for (face, edges) in [(10, [30, 31]), (20, second_edges)] {

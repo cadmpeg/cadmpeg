@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::{
+use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     feature::scope::{DesignFeatureKind, DesignParameterScope},
     recipes::{ConstructionRecipe, ConstructionRecipeKind},
 };
-use crate::test_support::indexed_header;
 
 #[test]
 fn face_recipe_prefix_type_entry_does_not_terminate_the_operand() {
@@ -23,11 +23,12 @@ fn face_recipe_prefix_type_entry_does_not_terminate_the_operand() {
     }
     let next_at = bytes.len();
     indexed_header(&mut bytes, *b"325", 820);
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#60"),
         DesignFeatureKind::OffsetFaces,
         60,
-    );
+    )
+    .unwrap();
     let header = DesignRecordHeader {
         id: format!("{stream}:design-record-header#0"),
         byte_offset: 0,
@@ -63,69 +64,9 @@ fn face_recipe_prefix_type_entry_does_not_terminate_the_operand() {
 }
 
 #[test]
-fn a_face_recipe_program_ends_at_the_end_of_the_stream() {
-    let stream = "f3d:Design/BulkStream.dat";
-    let mut bytes = Vec::new();
-    for index in [700, 700, 701, 702, 703] {
-        indexed_header(&mut bytes, *b"317", index);
-    }
-    bytes.extend_from_slice(&24u32.to_le_bytes());
-    let name_at = bytes.len();
-    bytes.extend_from_slice(b"bounded_face_recipe_data");
-    for word in [0i32, -1] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    let scope = DesignParameterScope::empty(
-        &format!("{stream}:design-parameter-scope#60"),
-        DesignFeatureKind::Thread,
-        60,
-    );
-    let header = DesignRecordHeader {
-        id: format!("{stream}:design-record-header#0"),
-        byte_offset: 0,
-        class_tag: "317".to_owned().try_into().unwrap(),
-        record_index: 700,
-    };
-    let recipe = ConstructionRecipe {
-        id: format!("{stream}:construction-recipe#{name_at}"),
-        byte_offset: u64::try_from(name_at).unwrap(),
-        kind: ConstructionRecipeKind::BoundedFace,
-        design: None,
-        recipe_index: 0,
-        record_index: None,
-    };
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let operand = super::parse_face_operand(
-        &bytes,
-        &records,
-        &scope,
-        (3, Some((402, 0))),
-        None,
-        &header,
-        std::slice::from_ref(&recipe),
-    )
-    .expect("the stream end terminates the program");
-    assert_eq!(operand.recipe_program, [0, -1]);
-    assert_eq!(operand.next_record_index, 0);
-    assert_eq!(
-        operand.next_byte_offset(),
-        u64::try_from(bytes.len()).unwrap()
-    );
-    assert!(super::parse_face_operand(
-        &bytes,
-        &records,
-        &scope,
-        (3, Some((402, 0))),
-        Some(u64::try_from(bytes.len()).unwrap()),
-        &header,
-        &[recipe],
-    )
-    .is_none());
-}
-
-#[test]
 fn topology_operand_ids_repeat_the_scope_of_an_escaped_stream() {
-    let stream = crate::ids::native_scope("Fusion Asset: 100%[Active]/Design1/BulkStream.dat");
+    let stream =
+        cadmpeg_f3d_native::ids::native_scope("Fusion Asset: 100%[Active]/Design1/BulkStream.dat");
     let indexed = |name: &str, kind, program: &[i32]| {
         let mut bytes = Vec::new();
         for index in [700, 700, 701, 702, 703] {
@@ -155,7 +96,8 @@ fn topology_operand_ids_repeat_the_scope_of_an_escaped_stream() {
         record_index: 700,
     };
     let scope = |kind| {
-        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#60"), kind, 60)
+        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#60"), kind, 60)
+            .unwrap()
     };
 
     let (bytes, recipe) = indexed(

@@ -8,20 +8,11 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::components::paths::{carriers_by_record, follow_chain, passes_sourced_frame};
 use crate::design::components::LocalComponentSources;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
-/// Marks each own pose whose occurrence chain is the present chain of no
-/// instance.
-///
-/// The component that holds the placement decides the mark. A placement whose
-/// owner is not known, or has no unique instantiated component, gets no mark,
-/// and neither does one whose owner only fixed frames with a source reference
-/// place, or a chain that cannot be followed: one with a record that is no
-/// decoded occurrence, or an occurrence of an unknown component. A chain through
-/// a fixed frame with a source reference is assumed to be current.
 pub(crate) fn mark(
     references: &mut [XrefReference],
     sources: &LocalComponentSources<'_>,
@@ -40,7 +31,6 @@ pub(crate) fn mark(
         .iter()
         .map(|carrier| (carrier.id.as_str(), carrier))
         .collect::<BTreeMap<_, _>>();
-    // The components that the document instantiates.
     let instantiated = local
         .iter()
         .filter_map(|occurrence| {
@@ -52,7 +42,7 @@ pub(crate) fn mark(
             Some((stream, definition.root_entity))
         })
         .collect::<BTreeSet<_>>();
-    let other_forms = placed_by_other_forms(sources);
+    let only_sourced = placed_only_by_sourced_frames(sources);
     for reference in references {
         let Some(source) = &reference.placement_source else {
             continue;
@@ -76,9 +66,7 @@ pub(crate) fn mark(
             .count()
             == 1;
         let placed = instantiated.contains(&(stream, owner.target))
-            && other_forms
-                .as_ref()
-                .is_none_or(|placed| placed.contains(&(stream, owner.target)));
+            && !only_sourced.contains(&(stream, owner.target));
         if !(at_root || unique && placed) {
             continue;
         }
@@ -87,7 +75,6 @@ pub(crate) fn mark(
                 !at_root && crate::xref::own_path_chain_is_placement(&pose.frame_bytes);
         }
         for pose in &mut reference.owned_poses {
-            // An element list can omit outer owners, so it can start anywhere.
             let container =
                 crate::xref::owned_path_states_chain(&pose.frame_bytes).then_some(root.root_entity);
             let owners = pose.owner_record_indices.iter().rev().copied();
@@ -106,21 +93,37 @@ pub(crate) fn mark(
     }
 }
 
-/// The components that the root component of each Design stream reaches without a
-/// fixed frame with a source reference, by stream and root entity. `None` in a
-/// document without such a frame.
-pub(super) fn placed_by_other_forms<'a>(
+/// The components that the root component of each Design stream reaches only
+/// through a fixed frame with a source reference, by stream and root entity. A
+/// component that it does not reach at all is not one of them.
+pub(super) fn placed_only_by_sourced_frames<'a>(
     sources: &LocalComponentSources<'a>,
-) -> Option<BTreeSet<(&'a str, u64)>> {
+) -> BTreeSet<(&'a str, u64)> {
     if !sources
         .occurrences
         .iter()
         .any(DesignComponentOccurrence::has_fixed_source_record)
     {
-        return None;
+        return BTreeSet::new();
     }
+    let others = reached_from_root(sources, |carrier| !carrier.has_fixed_source_record());
+    let mut reached = reached_from_root(sources, |_| true);
+    reached.retain(|entity| !others.contains(entity));
+    reached
+}
+
+/// The components that the root component of each Design stream reaches through
+/// the occurrences that `follows` admits.
+fn reached_from_root<'a>(
+    sources: &LocalComponentSources<'a>,
+    follows: impl Fn(&DesignComponentOccurrence) -> bool,
+) -> BTreeSet<(&'a str, u64)> {
     let mut links = BTreeMap::<(&str, u64), Vec<u64>>::new();
-    for carrier in sources.occurrences {
+    for carrier in sources
+        .occurrences
+        .iter()
+        .filter(|carrier| follows(carrier))
+    {
         let Some(stream) = native_stream(&carrier.id) else {
             continue;
         };
@@ -128,7 +131,7 @@ pub(super) fn placed_by_other_forms<'a>(
             .components
             .get(stream)
             .and_then(|components| components.roots.get(&carrier.component_record_index));
-        if let Some(target) = target.filter(|_| !carrier.has_fixed_source_record()) {
+        if let Some(target) = target {
             links
                 .entry((stream, carrier.owner_entity))
                 .or_default()
@@ -150,5 +153,5 @@ pub(super) fn placed_by_other_forms<'a>(
             pending.extend(below.map(|target| (entity.0, *target)));
         }
     }
-    Some(reached)
+    reached
 }

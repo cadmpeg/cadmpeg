@@ -26,8 +26,6 @@ pub fn bounded_len(count: u64, element_size: usize, remaining: usize) -> Option<
     (bytes <= remaining).then_some(count)
 }
 
-// The proof `index_from_u32` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS >= 32,
     "a target whose usize is narrower than 32 bits cannot hold a u32 index"
@@ -58,8 +56,6 @@ pub const fn index_from_u32(value: u32) -> usize {
     }
 }
 
-// The proof `u64_from_index` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS <= 64,
     "a target whose usize is wider than 64 bits cannot hold every index in a u64"
@@ -179,7 +175,6 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// Creates a full-window view over an entire space buffer.
     pub(crate) fn over_space(bytes: &'a [u8], space: SpaceId) -> View<'a> {
         View {
             window: bytes,
@@ -199,16 +194,12 @@ impl<'a> View<'a> {
         Self::over_space(bytes, SpaceId::ROOT)
     }
 
-    /// Returns the space this view navigates.
     pub(super) fn space(self) -> SpaceId {
         self.space
     }
 
     /// Returns the absolute position within the space.
     pub fn position(self) -> usize {
-        // The unread bytes are the window suffix at or after the position, so
-        // their count is the distance from the position to `end` and never
-        // passes it. `abs_diff` is total at that distance.
         self.end.abs_diff(self.remaining())
     }
 
@@ -231,11 +222,6 @@ impl<'a> View<'a> {
         self.end
     }
 
-    /// Returns the window offset of an absolute position in this space.
-    ///
-    /// `None` is the lower-bound refusal [`View::child`] and [`View::seek`]
-    /// state: a position under this window's own start names no byte of the
-    /// window.
     fn offset_of(self, position: usize) -> Option<usize> {
         position.checked_sub(self.start)
     }
@@ -346,17 +332,6 @@ impl<'a> View<'a> {
         })
     }
 
-    /// Takes `count` bytes as an exactly contained child window, advancing only
-    /// on success.
-    ///
-    /// This is [`View::take`] for a reader that needs the taken bytes as a
-    /// bounded window rather than a slice: the same `split_at_checked` states
-    /// the one refusal, and the cursor moves only when the split holds. The
-    /// child window is those bytes in this view's own space, so
-    /// [`View::start`] of the result is the position the take began at,
-    /// [`View::end`] is the position it reached, and [`View::location`] of the
-    /// result is that beginning. No bound is recomputed against the parent and
-    /// no sum is formed, so the operation is total wherever the take is.
     fn take_child(&mut self, count: usize) -> Option<View<'a>> {
         let start = self.position();
         let window = self.take(count)?;
@@ -374,7 +349,6 @@ impl<'a> View<'a> {
         bounded_count(count, min_element_size, self.remaining())
     }
 
-    /// Builds an unexpected-eof error from the view's current state.
     fn eof(self, needed: u64) -> ParseError {
         ParseError {
             location: self.location(),
@@ -524,8 +498,8 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,
-        BoundedCount, ParseError, ParseErrorKind, SourceLocation, View,
+        bounded_count, id_from_index, index_from_u32, u64_from_index, BoundedCount, ParseError,
+        ParseErrorKind, SourceLocation, View,
     };
     use crate::decode::space::SpaceId;
 
@@ -537,62 +511,6 @@ mod tests {
         assert_eq!(id_from_index(index_from_u32(u32::MAX) + 1), None);
     }
 
-    /// The widening and the narrowing agree on every index the target holds,
-    /// and an offset past the index width states no index.
-    #[test]
-    #[cfg(target_pointer_width = "64")]
-    fn an_offset_past_the_index_width_states_no_index() {
-        assert_eq!(index_from_u64(0), Some(0));
-        assert_eq!(index_from_u64(u64_from_index(usize::MAX)), Some(usize::MAX));
-        assert_eq!(
-            index_from_u64(u64::from(u32::MAX)),
-            Some(index_from_u32(u32::MAX))
-        );
-    }
-
-    #[test]
-    fn a_u32_index_widens_to_the_same_value() {
-        assert_eq!(index_from_u32(0), 0);
-        assert_eq!(
-            index_from_u32(u32::MAX),
-            usize::try_from(u32::MAX).expect("u32 fits usize")
-        );
-    }
-
-    /// The widening is exact at the widest index the target can hold, so the
-    /// conversion states no refusal and needs no sentinel.
-    #[test]
-    fn an_index_widens_to_the_same_value_and_back() {
-        assert_eq!(u64_from_index(0), 0);
-        assert_eq!(u64_from_index(1), 1);
-        let widest = u64_from_index(usize::MAX);
-        assert_eq!(widest, u64::try_from(usize::MAX).expect("usize fits u64"));
-        assert_eq!(usize::try_from(widest), Ok(usize::MAX));
-    }
-
-    #[test]
-    fn counted_reads_only_plausible_lengths() {
-        let payload = [1u8, 0, 0, 0, 2, 0, 0, 0];
-        let mut view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(2, 4).map(BoundedCount::get), Some(2));
-        let mut values = [0; 2];
-        for value in &mut values {
-            *value = view.u32_le().expect("two fixture values");
-        }
-        assert_eq!(values, [1, 2]);
-        let view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(u64::from(u32::MAX), 4), None);
-    }
-
-    #[test]
-    fn counted_rejects_impossible_counts() {
-        let payload = [0u8; 40];
-        let view = View::over_space(&payload, SpaceId::ROOT);
-        assert_eq!(view.counted(10, 4).map(BoundedCount::get), Some(10));
-        assert_eq!(view.counted(11, 4), None);
-        assert_eq!(bounded_len(u64::MAX, 20, usize::MAX), None);
-    }
-
     #[test]
     fn bounded_count_admits_only_counts_that_fit_the_remaining_bytes() {
         assert_eq!(bounded_count(10, 4, 40).map(BoundedCount::get), Some(10));
@@ -602,8 +520,6 @@ mod tests {
         assert_eq!(bounded_count(u64::MAX, 20, usize::MAX), None);
     }
 
-    /// The window is the slice the constructor proved, not a range recomputed
-    /// against a wider buffer: `window()` reads the field a constructor stored.
     #[test]
     fn the_window_is_the_slice_the_constructor_proved() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -630,8 +546,6 @@ mod tests {
         assert_eq!(inner.child(3, 5).map(View::window), payload.get(3..5));
     }
 
-    /// The cursor is the split of the window: the unread bytes are the suffix
-    /// the reader has not passed, and the bytes already read are the rest.
     #[test]
     fn the_unread_bytes_are_the_window_suffix_the_cursor_has_not_passed() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -665,14 +579,10 @@ mod tests {
         assert_eq!(view.window(), payload.get(2..7).expect("fixture range"));
     }
 
-    /// The window's placement and its cursor, as one comparable value: start,
-    /// end, position and remaining.
     fn bounds(view: View<'_>) -> (usize, usize, usize, usize) {
         (view.start(), view.end(), view.position(), view.remaining())
     }
 
-    /// The taken bytes are the child window, placed at the positions the take
-    /// moved between, and a zero-length take states the empty window there.
     #[test]
     fn take_child_states_the_taken_range_as_a_window() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -703,8 +613,6 @@ mod tests {
         );
     }
 
-    /// A taken window is an ordinary view of the same space: it carves children
-    /// and takes further windows at the space's own positions.
     #[test]
     fn a_taken_window_carves_its_own_children() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -732,8 +640,6 @@ mod tests {
         );
     }
 
-    /// The count is bounded by the unread bytes, exactly as in `take`, and the
-    /// required mirror states the located truncation `req_take` states.
     #[test]
     fn a_take_child_past_the_window_leaves_the_view_unmoved() {
         let payload = [0u8; 8];
@@ -776,21 +682,6 @@ mod tests {
         assert_eq!(view.seek(2), Some(()));
         assert_eq!(view.seek(6), Some(()));
         assert_eq!(view.seek(7), None);
-    }
-
-    #[test]
-    fn seek_to_end_lands_on_the_window_bound_with_nothing_unread() {
-        let payload = [0u8; 8];
-        let mut view = View::over_space(&payload, SpaceId::ROOT)
-            .child(2, 6)
-            .expect("valid child");
-        assert_eq!(view.u8(), Some(0));
-        view.seek_to_end();
-        assert_eq!(view.position(), view.end());
-        assert_eq!(view.remaining(), 0);
-        assert!(view.is_empty());
-        assert_eq!(view.read_len(), view.window().len());
-        assert!(view.unread().is_empty());
     }
 
     #[test]

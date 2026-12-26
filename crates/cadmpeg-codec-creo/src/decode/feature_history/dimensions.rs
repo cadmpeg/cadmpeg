@@ -172,20 +172,15 @@ pub(in super::super) fn feature_skamp_table_complete(
 
 pub(in super::super) fn feature_dimension_parameter_layout(
     keys: &[(SketchId, u32)],
-) -> Option<impl ExactSizeIterator<Item = (u32, String, Option<usize>)> + std::fmt::Debug> {
+) -> Vec<(String, Option<usize>)> {
     let mut local_counts = BTreeMap::<(&SketchId, u32), usize>::new();
     for (sketch, external_id) in keys {
         let key = (sketch, *external_id);
         *local_counts.entry(key).or_insert(0) += 1;
     }
-    let mut next_ordinals = BTreeMap::<&SketchId, u32>::new();
     let mut local_occurrences = BTreeMap::<(&SketchId, u32), usize>::new();
     let mut layout = Vec::new();
     for (sketch, external_id) in keys {
-        let ordinal = next_ordinals.entry(sketch).or_default();
-        let assigned = *ordinal;
-        let next = ordinal.checked_add(1)?;
-        *ordinal = next;
         let key = (sketch, *external_id);
         let occurrence = if local_counts[&key] > 1 {
             let next = local_occurrences.entry(key).or_insert(0);
@@ -207,9 +202,9 @@ pub(in super::super) fn feature_dimension_parameter_layout(
         } else {
             format!("d{}_{}", sketch_identity_scope(sketch), external_id)
         };
-        layout.push((assigned, name, occurrence));
+        layout.push((name, occurrence));
     }
-    Some(layout.into_iter())
+    layout
 }
 
 pub(in super::super) fn transfer_feature_dimensions(
@@ -250,16 +245,14 @@ pub(in super::super) fn transfer_feature_dimensions(
     for (sketch, _, _, dimension) in &candidates {
         keys.push((sketch.clone(), dimension.external_id));
     }
-    let Some(layout) = feature_dimension_parameter_layout(&keys) else {
-        return Ok((0, BTreeMap::new()));
-    };
+    let layout = feature_dimension_parameter_layout(&keys);
     let mut unique_external_ids = BTreeMap::new();
     for (_, external_id) in &keys {
         *unique_external_ids.entry(*external_id).or_insert(0usize) += 1;
     }
     let transferred = layout.len();
     let mut relation_parameters = BTreeMap::new();
-    for ((sketch, definition, source_ordinal, dimension), (ordinal, name, occurrence)) in
+    for ((sketch, definition, source_ordinal, dimension), (name, occurrence)) in
         candidates.into_iter().zip(layout)
     {
         let Some(owner_id) = section_owner_feature_id(scan, definition.identity.id(), &sketch)
@@ -298,7 +291,6 @@ pub(in super::super) fn transfer_feature_dimensions(
         source_carriers.admit_parameter(Parameter {
             id,
             owner: owner_id,
-            ordinal,
             name,
             reading,
             source: ParameterSource::Dimension {

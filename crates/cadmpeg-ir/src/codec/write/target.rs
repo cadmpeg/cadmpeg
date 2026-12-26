@@ -77,7 +77,6 @@ pub enum SourceIdentity {
 }
 
 impl SourceIdentity {
-    /// The recorded same-format source dialect, if any.
     const fn recorded(&self) -> Option<&DialectId> {
         match self {
             Self::Recorded(dialect) => Some(dialect),
@@ -85,8 +84,6 @@ impl SourceIdentity {
         }
     }
 
-    /// Whether the document records source metadata for this encoder format,
-    /// classified or not.
     const fn is_same_format(&self) -> bool {
         matches!(self, Self::Unrecorded | Self::Recorded(_))
     }
@@ -343,8 +340,6 @@ impl<'a> ResolvedWrite<'a> {
         (written, losses)
     }
 
-    /// Whether `row` is a row this encoder writes from this document: a
-    /// catalog row, a replay row, or the recorded same-format source.
     fn reaches(&self, row: &DialectId) -> bool {
         self.available.find(row.as_str()).is_some()
             || self.replay_rows.contains(row)
@@ -423,8 +418,6 @@ impl<'a> ResolvedWrite<'a> {
     }
 }
 
-/// Whether the caller's token `requested` names `row` of `format`: its id, or
-/// the id without the `format:` prefix.
 fn names_row(row: &DialectId, requested: &str, format: &str) -> bool {
     row.as_str() == requested
         || row
@@ -623,11 +616,6 @@ fn source_identity(ir: &CadIr, format: &str) -> SourceIdentity {
     }
 }
 
-/// Resolve a native target and inheritance once, before codec-specific delivery.
-///
-/// Native requests always name a catalog or preserved off-catalog dialect.
-/// A dialect-free neutral encoder handles its format identity locally instead
-/// of adding an identity case to every native writer.
 fn resolve_write_request<'a>(
     ir: &CadIr,
     request: TargetRequest<'a>,

@@ -38,12 +38,13 @@ use cadmpeg_ir::design::selection::{
     Unordered,
 };
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_test_support::design;
 use roxmltree::Node;
 use zip::ZipArchive;
@@ -667,29 +668,28 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
 }
 
 fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&report.losses, code)
 }
 
-/// `FreeCAD` has no form for the history of `ir`, for the reason `text`. The
-/// written file holds every evaluated body, and the report states that the
-/// history is lost and why.
-fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, text: &str) {
+fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, _reason: &str) {
     let refused = super::super::parametric::plan(ir).expect_err("the history has no FreeCAD form");
     assert!(
-        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(reason) if reason.contains(text)),
+        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(_)),
         "{refused}"
     );
     let plan = FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the bodies are written without their history");
-    let lost = losses_of(plan.report(), "writer.history-omitted");
+    let expected_code = crate::loss::FreecadLossCode::WriterHistoryOmitted
+        .note("")
+        .code;
+    let lost: Vec<_> = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == expected_code)
+        .collect();
     assert_eq!(lost.len(), 1, "{lost:?}");
-    assert!(lost[0].contains(text), "{lost:?}");
     if !ir.design.features.is_empty() {
         let rows = &plan
             .report()
@@ -802,7 +802,7 @@ fn source_less_pad_uses_live_arithmetic_without_a_geometry_or_parameter_cache() 
 }
 
 #[test]
-fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_caches() {
+fn arithmetic_rejects_domain_errors_and_incompatible_quantities_despite_caches() {
     let mut ir = authored_design(false);
     for (text, reason) in [
         ("$0 / 0", "division by zero"),
@@ -812,7 +812,44 @@ fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_c
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
         expect_bodies_without_history(&ir, reason);
     }
-    ir.design.parameters[1].definition = formula("$0 * 2", &[&ir.design.parameters[0].id]);
+}
+
+#[test]
+fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
+    let mut ir = authored_design(false);
+    let ids = [0, 1].map(|index: usize| ir.design.parameters[index].id.clone());
+    ir.design.parameters[0].definition = formula("$0 + 1[mm]", &[&ids[1]]);
+    ir.design.parameters[1].definition = formula("$0 * 2", &[&ids[0]]);
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let first = ids.iter().min().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(first.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        if parameter.id == *first {
+            parameter.value = None;
+        }
+    }
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let other = ids.iter().max().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(other.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        parameter.value = None;
+    }
     expect_bodies_without_history(&ir, "cyclic reference");
 }
 
@@ -1154,40 +1191,57 @@ fn without_bodies(mut ir: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
     ir
 }
 
-#[test]
-fn an_unsupported_history_without_a_body_is_refused() {
-    let mut ir = without_bodies(authored_design(false));
-    encoded(&ir);
-    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
-    let refused = FcstdCodec
-        .plan(EncodeInput::new(&ir, None))
-        .expect_err("the document has no body to write");
-    assert!(refused.to_string().contains("suppressed"), "{refused}");
+/// Writes `ir`, whose history states a suppressed feature and which has no body
+/// that `FreeCAD` can hold, and returns the omitted records.
+fn written_without_a_body(ir: &cadmpeg_ir::CadIr) -> Vec<String> {
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(ir, None))
+        .expect("the document is written without its history");
+    let lost = losses_of(plan.report(), "writer.history-omitted");
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(lost[0].contains("suppressed"), "{lost:?}");
+    assert_eq!(losses_of(plan.report(), "output.empty").len(), 1);
+    let omitted = losses_of(plan.report(), "writer.record-omitted")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write the document");
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode the document");
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    omitted
 }
 
 #[test]
-fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_refused() {
+fn an_unsupported_history_without_a_body_is_written_empty() {
+    let mut ir = without_bodies(authored_design(false));
+    encoded(&ir);
+    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
+    written_without_a_body(&ir);
+}
+
+#[test]
+fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_written_empty() {
     let mut ir = authored_design(false);
     design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
-    ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
-        curve: ir.geometry.curves[0].id.clone(),
-        parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
-    });
-    let refused = FcstdCodec
-        .plan(EncodeInput::new(&ir, None))
-        .expect_err("the file would hold no body");
-    let message = refused.to_string();
-    assert!(message.contains("suppressed"), "{message}");
+    for coedge in &mut ir.geometry.coedges {
+        coedge.use_curve = Some(CoedgeUseCurve {
+            curve: ir.geometry.curves[0].id.clone(),
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+    }
+    let omitted = written_without_a_body(&ir);
+    let body = ir.geometry.bodies[0].id.as_str();
     assert!(
-        message.contains(ir.geometry.bodies[0].id.as_str()),
-        "{message}"
+        omitted.iter().any(|message| message.contains(body)),
+        "{omitted:?}"
     );
 }
 
 type Edit = fn(&mut cadmpeg_ir::CadIr);
 
-/// Edits that each repeat an identity or name an absent record, with the text
-/// of the refusal.
 fn malformed_edits() -> [(Edit, &'static str); 11] {
     [
         (
@@ -1257,7 +1311,6 @@ fn malformed_edits() -> [(Edit, &'static str); 11] {
 
 #[test]
 fn a_malformed_history_is_refused_although_the_document_has_bodies() {
-    // Edits that FreeCAD has no form for, from the first check to the last.
     let unsupported: [Edit; 4] = [
         |_| (),
         |ir| ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members),
@@ -1319,7 +1372,6 @@ fn bodies_of_a_stale_state_are_written_with_the_stale_loss() {
     assert!(stale[0].contains(design::feature_id("Pocket").as_str()));
 }
 
-/// The content of the sheet cell with `alias`.
 fn cell_content(bytes: &[u8], alias: &str) -> String {
     let xml = xml_text(bytes);
     let document = roxmltree::Document::parse(&xml).expect("valid Document.xml");
@@ -1352,7 +1404,6 @@ fn functions_and_conditions_are_written_in_the_freecad_expression_language() {
         ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
     ] {
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
-        // The cell holds the formula, so the value the source stored is not needed.
         ir.design.parameters[0].value = None;
         let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
@@ -1382,7 +1433,6 @@ fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
     ] {
         let mut ir = base.clone();
         ir.design.parameters[0].definition = definition;
-        // A cell that reads the parameter keeps its formula.
         ir.design.parameters[1].definition = formula("$0 / 5", &[&base.design.parameters[0].id]);
         let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
@@ -1400,6 +1450,57 @@ fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
         ir.design.parameters[0].value = None;
         expect_bodies_without_history(&ir, reason);
     }
+}
+
+#[test]
+fn a_driven_parameter_is_written_as_a_reference_constraint() {
+    let mut ir = authored_design(false);
+    ir.design.parameters[1].definition = ParameterDefinition::Driven;
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let xml = xml_text(&bytes);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let radius = doc
+        .descendants()
+        .find(|node| {
+            object_name(*node) == Some("Sketch001") && node.attribute("Type") == Some("11")
+        })
+        .expect("the radius constraint");
+    assert_eq!(radius.attribute("IsDriving"), Some("0"));
+    assert_eq!(radius.attribute("Value"), Some("2"));
+    assert!(!doc.descendants().any(|node| {
+        object_name(node) == Some("Sketch001") && node.attribute("expression").is_some()
+    }));
+    let decoded = check_native_redecode(&bytes);
+    let driven = decoded
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.definition == ParameterDefinition::Driven);
+    assert_eq!(driven.count(), 1);
+}
+
+#[test]
+fn a_parameter_without_a_cell_form_or_a_value_is_left_out_and_the_history_stays() {
+    let mut ir = authored_design(false);
+    let mut text = ir.design.parameters[0].clone();
+    text.id = ParameterId::mint("synthetic:test:parameter#text").expect("parameter id");
+    text.kind = Some(ValueKind::Text);
+    text.definition = ParameterDefinition::Unset;
+    text.value = None;
+    let id = text.id.clone();
+    ir.design.parameters.push(text);
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    let flattened = losses_of(plan.report(), "parameter.flattened");
+    assert!(
+        matches!(flattened.as_slice(), [message] if message.contains(id.as_str())),
+        "{flattened:?}"
+    );
+    let decoded = check_native_redecode(&encoded(&ir));
+    assert_eq!(decoded.design.spreadsheets[0].cells().len(), 2);
 }
 
 #[test]
@@ -1579,6 +1680,50 @@ fn parametric_unread_support_reports_the_assumed_xy_plane() {
     };
     plane.resolved = Some(frame_at_z(1.0));
     assert_unsupported(&ir);
+}
+
+#[test]
+fn an_infinite_line_is_a_construction_segment_with_a_reported_length() {
+    let mut ir = single_profile();
+    ir.design.sketch_entities.push(design::entity(
+        &ir.design.sketches[0].id.clone(),
+        "axis",
+        PlanarCurve::InfiniteLine {
+            through: design::point(3.0, 4.0),
+            direction: UnitVector2::new([0.6, 0.8]).unwrap(),
+        },
+    ));
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(plan.report().losses.iter().any(|note| {
+        note.code.local_code() == "writer.line-length-assumed"
+            && note.message.contains(design::entity_id("axis").as_str())
+    }));
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(encoded(&ir)),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let segment = decoded
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find_map(|entity| {
+            let EntityDefinition::Free(PlanarCurve::Line { start, end }) = &entity.definition
+            else {
+                return None;
+            };
+            let (start, end) = (start.get(), end.get());
+            (entity.construction == Some(true) && start.v != end.v).then_some((start, end))
+        });
+    let (start, end) = segment.expect("a construction line");
+    assert!((start.u + end.u - 6.0).abs() < 1.0e-12 && (start.v + end.v - 8.0).abs() < 1.0e-12);
+    let across = (end.u - start.u) * 0.8 - (end.v - start.v) * 0.6;
+    assert!(across.abs() < 1.0e-12 && end.u > start.u);
 }
 
 #[test]

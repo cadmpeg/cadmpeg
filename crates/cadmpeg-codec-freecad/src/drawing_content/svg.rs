@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{DrawingCurveGeometry, SheetSize, TemplateGeometry, TemplateText};
 use cadmpeg_ir::report::loss::LossNote;
@@ -11,6 +12,7 @@ use cadmpeg_ir::units::FiniteVector;
 use roxmltree::{Document, Node};
 
 use crate::loss::FreecadLossCode;
+use crate::native::parse_finite;
 
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 const EDITABLE_NAMESPACE: &str = "http://www.freecadweb.org/wiki/index.php?title=Svg_Namespace";
@@ -156,8 +158,14 @@ fn element(
         }
     };
     if result.is_none() {
+        let of_field = node
+            .descendants()
+            .filter_map(editable_key)
+            .map(|key| format!(" of the editable text {key:?}"))
+            .collect::<Vec<_>>()
+            .concat();
         losses.push(FreecadLossCode::TemplateNotTransferred.note(format!(
-            "{owner}: unsupported or invalid SVG {tag} subtree; original asset is retained"
+            "{owner}: unsupported or invalid SVG {tag} subtree{of_field}; original asset is retained"
         )));
     }
 }
@@ -175,17 +183,12 @@ fn unsupported(node: Node<'_, '_>, allowed: &[&str]) -> bool {
 }
 
 fn mm(text: Option<&str>) -> Option<f64> {
-    text?
-        .strip_suffix("mm")?
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
+    parse_finite(text?.strip_suffix("mm")?.trim())
 }
 
 fn number(node: Node<'_, '_>, name: &str, default: Option<f64>) -> Option<f64> {
     match node.attribute(name) {
-        Some(text) => text.parse::<f64>().ok().filter(|value| value.is_finite()),
+        Some(text) => parse_finite(text),
         None => default,
     }
 }
@@ -242,7 +245,7 @@ fn line(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
 fn numbers(text: &str) -> Option<Vec<f64>> {
     text.split(|c: char| c.is_ascii_whitespace() || c == ',')
         .filter(|part| !part.is_empty())
-        .map(|part| part.parse::<f64>().ok().filter(|value| value.is_finite()))
+        .map(parse_finite)
         .collect()
 }
 
@@ -267,13 +270,16 @@ fn text(node: Node<'_, '_>, height: f64, editable: &BTreeMap<&str, &str>) -> Opt
     }) {
         return None;
     }
-    let text = if let Some(key) = node.attribute((EDITABLE_NAMESPACE, "editable")) {
-        (*editable.get(key)?).to_owned()
+    let (text, field) = if let Some(key) = editable_key(node) {
+        let value = (*editable.get(key)?).to_owned();
+        (value, Some(NonBlankString::new(key.to_owned())?))
     } else {
-        node.descendants()
+        let text = node
+            .descendants()
             .filter(Node::is_text)
             .filter_map(|child| child.text())
-            .collect()
+            .collect();
+        (text, None)
     };
     Some(TemplateText {
         text,
@@ -282,7 +288,12 @@ fn text(node: Node<'_, '_>, height: f64, editable: &BTreeMap<&str, &str>) -> Opt
             Some(_) => Some(PositiveLength::new(number(node, "font-size", None)?)?),
             None => None,
         },
+        field,
     })
+}
+
+fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    node.attribute((EDITABLE_NAMESPACE, "editable"))
 }
 
 fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
@@ -327,11 +338,7 @@ fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
             }
         }
         let mut next_number = || {
-            let value = tokens
-                .get(index)?
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite())?;
+            let value = parse_finite(tokens.get(index)?)?;
             index += 1;
             Some(value)
         };

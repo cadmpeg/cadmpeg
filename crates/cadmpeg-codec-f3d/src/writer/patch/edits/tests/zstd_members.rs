@@ -12,11 +12,10 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 use zip::CompressionMethod;
 
-use crate::records::recipes::CreationTimestamp;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::recipes::CreationTimestamp;
 
-/// `archive` with every member re-stored as Zstandard.
 fn every_member_as_zstandard(archive: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let entries = (0..source.len())
@@ -37,7 +36,6 @@ fn every_member_as_zstandard(archive: &[u8]) -> Vec<u8> {
     zip_fixture::archive(&entries)
 }
 
-/// Each member's name, method, and bytes as stored (still compressed).
 fn stored_members(archive: &[u8]) -> Vec<(String, CompressionMethod, Vec<u8>)> {
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     (0..archive.len())
@@ -91,8 +89,6 @@ fn a_retained_f3d_with_zstandard_members_patches() {
         cadmpeg_ir::report::export::WritePath::Patched { .. }
     ));
 
-    // A member still at method 93 was copied as stored, so its bytes are the source's; one
-    // that an edit changed is Deflate, and the report says so by name.
     let before = stored_members(&retained);
     let after = stored_members(&patched);
     assert_eq!(

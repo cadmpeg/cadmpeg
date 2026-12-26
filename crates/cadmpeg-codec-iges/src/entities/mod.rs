@@ -20,18 +20,10 @@ use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, QuarantinedParameterRecord};
 use crate::representation::Representation;
 
-/// The part kind of an entity whose neutral projection the decoder gives up:
-/// the entity's Directory Entry pair.
 const ENTITY_PART: &str = "entity";
-/// The part kind of a quarantined Directory Entry record.
 pub(crate) const DIRECTORY_ENTRY_PART: &str = "directory-entry";
-/// The part kind of an entity's quarantined Parameter Data record.
 pub(crate) const PARAMETER_DATA_PART: &str = "parameter-data";
 
-/// The card image the reader frames records in: the source itself for Fixed
-/// ASCII input, and the fixed-card image that the reader normalizes Compressed
-/// ASCII and Binary input to, in the stream `fixed-card-image`. Every record
-/// offset of the reader is an offset in this image.
 pub(crate) struct CardImage<'a> {
     bytes: &'a [u8],
     stream: Option<StreamName>,
@@ -44,8 +36,6 @@ impl<'a> CardImage<'a> {
         Self { bytes, stream }
     }
 
-    /// The part of `kind` that holds the `length` bytes from `offset`, for
-    /// the record of Directory sequence `sequence`.
     pub(crate) fn part(
         &self,
         kind: &'static str,
@@ -67,7 +57,6 @@ impl<'a> CardImage<'a> {
             .named(format!("D{sequence}")))
     }
 
-    /// The stub id of the part of `kind` at `offset`.
     pub(crate) fn part_id(&self, kind: &'static str, offset: u64) -> Result<Identity, CodecError> {
         Ok(self
             .placed(Part::at("iges", kind, offset, &[], []))
@@ -83,7 +72,6 @@ impl<'a> CardImage<'a> {
     }
 }
 
-/// Gives up `part` for `cause`, with the error text `error`.
 pub(crate) fn give_up_part(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -93,7 +81,6 @@ pub(crate) fn give_up_part(
     ctx.give_up_part(part, cause, CodecError::malformed(error))
 }
 
-/// The ids by which the decode's give-ups name given-up records, for a pass that drops an entity only because it needs one.
 pub(crate) struct GivenUpIds<'a> {
     image: &'a CardImage<'a>,
     quarantined: BTreeMap<u32, Identity>,
@@ -122,14 +109,10 @@ impl<'a> GivenUpIds<'a> {
         Ok(Self { image, quarantined })
     }
 
-    /// The id of `entry`'s entity part: the stub of its give-up, or the id
-    /// by which a give-up that drops it names it.
     fn entity(&self, entry: &DirectoryEntry) -> Result<Identity, CodecError> {
         self.image.part_id(ENTITY_PART, entry.source_offset)
     }
 
-    /// The stub of the quarantined record that keeps the entity of
-    /// `sequence` from the projection.
     fn quarantined(&self, sequence: u32) -> Option<&Identity> {
         self.quarantined.get(&sequence)
     }
@@ -144,9 +127,6 @@ fn attributed_note(
         .with_provenance(entry.loss_provenance())
 }
 
-/// Pushes a loss on `entry` that gives up no record of it: the projection
-/// keeps the entity with less content, or the entity's type or form has no
-/// neutral record.
 fn push_attributed_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -156,8 +136,6 @@ fn push_attributed_loss(
     losses.push(attributed_note(entry, code, message));
 }
 
-/// Gives up `entry`'s entity for `cause`, with the text of the loss `code`
-/// and `message`.
 fn push_given_up_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -168,8 +146,6 @@ fn push_given_up_loss(
     give_up(losses, entry, cause, attributed_note(entry, code, message));
 }
 
-/// The id of the native record of the entity of Directory sequence
-/// `sequence`.
 fn entity_record(sequence: u32) -> Identity {
     Identity::compose(
         &cadmpeg_ir::identity_namespace!("iges", "entity", "directory"),
@@ -177,19 +153,12 @@ fn entity_record(sequence: u32) -> Identity {
     )
 }
 
-/// Pushes `why` and the give-up of `entry`'s entity for `cause`.
-/// [`give_up_entities`] makes the pair the one give-up of the entity's part,
-/// with `why`'s text.
 fn give_up(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, cause: Cause, why: LossNote) {
     let given_up = GivenUpRecord::caused_by(entity_record(entry.sequence), cause, &why);
     losses.push(why);
     losses.push(given_up.loss());
 }
 
-/// The id of the neutral record that the projection mints for `entry`'s
-/// entity and that names the entity's records in a give-up. `None` where the
-/// entity's records take their ids from another entity, from a path, or from
-/// a position in a list.
 fn projected_record(entry: &DirectoryEntry) -> Option<Identity> {
     let stem = crate::ids::Stem::directory(entry.sequence);
     Some(match entry.entity_type {
@@ -205,16 +174,6 @@ fn projected_record(entry: &DirectoryEntry) -> Option<Identity> {
     })
 }
 
-/// Pushes `why` for `entry`'s entity, which the projection drops. Where it
-/// drops the entity because the entity of Directory sequence `needs` has no
-/// projected record, it pushes the marker that [`give_up_entities`] settles:
-/// the entity's records, named by `record`, are dropped with `needs` where
-/// the decode gives `needs` up, and otherwise the entity is given up on its
-/// own for `cause`, or for [`Cause::Unreadable`] where `needs` has no
-/// Directory Entry. `record` is the id of [`projected_record`], or of the
-/// record that the pass mints for the entity in its place. The marker's
-/// severity is that of `cause`. Where `needs` is `None`, it pushes the
-/// entity's own give-up for `cause`.
 fn give_up_needing(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -238,13 +197,6 @@ fn give_up_needing(
     );
 }
 
-/// Gives up `record`, a neutral record that a pass mints from `entry`'s
-/// decoded entity and then drops, for `cause`, with `why`'s text. Where it
-/// drops the record because the entity of Directory sequence `needs` has no
-/// projected record, it pushes `why` and the marker that
-/// [`give_up_entities`] settles, with the severity of `cause`. Neither
-/// carries `entry`'s entity tag, so the settlement of the entity's own
-/// give-up leaves them.
 fn give_up_record(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -272,10 +224,6 @@ fn give_up_record(
     }
 }
 
-/// Gives up `record`, a neutral record that a pass mints from `entry`'s
-/// decoded entity and then drops, for `cause`, with `why`'s text, naming
-/// `marked`, the record that states its unstated children for the drop
-/// (§5.6).
 fn give_up_marking(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -294,8 +242,6 @@ fn give_up_marking(
     );
 }
 
-/// The cause of the give-up of the entity of a [`give_up_needing`] marker
-/// that the entity gives up on its own.
 fn marker_cause(marker: &LossNote) -> Cause {
     if marker.severity == Cause::Unreadable.severity() {
         Cause::Unreadable
@@ -304,8 +250,6 @@ fn marker_cause(marker: &LossNote) -> Cause {
     }
 }
 
-/// The index of the `why` that [`give_up`] or [`give_up_needing`] pushed
-/// before the give-up or marker at `at` of the entity of `sequence`.
 fn why_at(losses: &[LossNote], at: usize, sequence: u32) -> Option<usize> {
     let before = at.checked_sub(1)?;
     let why = losses.get(before)?;
@@ -313,7 +257,6 @@ fn why_at(losses: &[LossNote], at: usize, sequence: u32) -> Option<usize> {
         .then_some(before)
 }
 
-/// Removes the losses at `removed` from `losses`.
 fn remove_at(losses: &mut Vec<LossNote>, removed: &BTreeSet<usize>) {
     let mut at = 0;
     losses.retain(|_| {
@@ -323,10 +266,6 @@ fn remove_at(losses: &mut Vec<LossNote>, removed: &BTreeSet<usize>) {
     });
 }
 
-/// Removes each give-up and `record.dropped-with` marker of an entity that
-/// the projection holds, whose `why` stays as a loss that gives up no record.
-/// Keeps the first give-up of each other entity and removes the others with
-/// their `why`.
 fn settle_given_up(losses: &mut Vec<LossNote>, decoded: &BTreeSet<u32>) {
     let mut charged = BTreeSet::new();
     let mut removed = BTreeSet::new();
@@ -352,8 +291,6 @@ fn given_up_entity(loss: &LossNote) -> Option<u32> {
     entity_tag(loss)
 }
 
-/// The record that a [`give_up_needing`] or [`give_up_record`] marker drops,
-/// and the Directory sequence of the entity it names as needed.
 fn marker(loss: &LossNote) -> Option<(&Identity, u32)> {
     let (record, needed) = needs(loss)?;
     let directory = needed.as_str().strip_prefix("iges:entity:directory#")?;
@@ -370,15 +307,6 @@ fn entity_tag(loss: &LossNote) -> Option<u32> {
         .ok()
 }
 
-/// Settles the [`give_up_needing`] markers of the projection, then gives up
-/// the part of each entity whose give-up is in `losses`, for the give-up's
-/// cause and with the text of its `why`, and puts the part's give-up in
-/// place of the pair. The part is the entity's Directory Entry pair. The
-/// native entity record and the `cards` arena keep its bytes, so the part
-/// keeps their digest. Returns the Directory sequences of the given-up
-/// entities, of the entities dropped with them, and of the quarantined
-/// records, and the consequence that the give-up of each quarantined record
-/// states for the subfigure and network entities dropped with it.
 pub(crate) fn give_up_entities(
     losses: &mut Vec<LossNote>,
     directory: &[DirectoryEntry],
@@ -442,9 +370,6 @@ pub(crate) fn give_up_entities(
     Ok((given_up, costing))
 }
 
-/// The consequence that a give-up states for the subfigure and network
-/// entities, named in `dependents`, that it drops: the document keeps their
-/// native records and states none of their structure.
 fn unplaced_costing(dependents: &[String]) -> String {
     let named = dependents.join(", ");
     format!(
@@ -453,8 +378,6 @@ fn unplaced_costing(dependents: &[String]) -> String {
     )
 }
 
-/// The record ids and types (`iges:entity:directory#<n> (Type <t>)`) of the dropped subfigure
-/// and network entities, keyed by the Directory sequence of their given-up owner.
 type Unplaced = BTreeMap<u32, Vec<String>>;
 
 /// Settles each [`give_up_needing`] marker of an entity that has no give-up
@@ -520,7 +443,6 @@ fn settle_needs(
             marker_cause(marker)
         }
     };
-    // `Some(needed)`: dropped with `needed`; `None`: given up on its own.
     let mut settled = BTreeMap::<u32, Option<u32>>::new();
     let mut gone = needed_by
         .keys()
@@ -567,9 +489,6 @@ fn settle_needs(
             || ids.quarantined(sequence).is_some()
             || settled.contains_key(&sequence)
     };
-    // The id by which the decode's give-ups name the gone entity `sequence`:
-    // an entity dropped without a projected record is named by what it is
-    // dropped with.
     let given_up_id = |mut sequence: u32| -> Result<Identity, CodecError> {
         loop {
             if let Some(stub) = ids.quarantined(sequence) {
@@ -645,8 +564,6 @@ fn settle_needs(
         removed.extend(why);
     }
     remove_at(losses, &removed);
-    // A subfigure or network entity has no neutral record of its own to
-    // name, so the give-up at the end of its chain states it.
     let mut unplaced = Unplaced::new();
     for (&entity, &with) in &settled {
         let (Some(mut at), Some(entry)) = (with, entries.get(&entity)) else {
@@ -673,8 +590,6 @@ fn settle_needs(
     Ok((dropped, unplaced))
 }
 
-/// Settles as dropped each entity that needs an entity of `gone`, and
-/// then each entity that needs one of those, until none is left.
 fn drop_dependents(
     gone: &mut VecDeque<u32>,
     needed_by: &BTreeMap<u32, Vec<u32>>,
@@ -712,7 +627,6 @@ fn geometry_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote
     )
 }
 
-/// Pushes the loss of an entity that the projection gives up for `cause`.
 fn push_entity_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -722,8 +636,6 @@ fn push_entity_loss(
     give_up(losses, entry, cause, entity_note(entry, reason));
 }
 
-/// Pushes the loss of an entity that the projection drops, as
-/// [`give_up_needing`] does.
 fn push_entity_loss_needing(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -741,9 +653,6 @@ fn push_entity_loss_needing(
     );
 }
 
-/// Pushes the finding of a pass that only validates `entry`. The document
-/// keeps the entity's native record whether or not it passes, so the
-/// finding gives up no record.
 fn push_entity_finding(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -752,7 +661,6 @@ fn push_entity_finding(
     losses.push(entity_note(entry, reason));
 }
 
-/// Pushes the loss of geometry that the projection gives up for `cause`.
 fn push_geometry_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -762,10 +670,6 @@ fn push_geometry_loss(
     give_up(losses, entry, cause, geometry_note(entry, reason));
 }
 
-/// Pushes the loss of geometry that the projection drops: where it drops it
-/// because the entity of Directory sequence `needs` has no projected record,
-/// with the marker of [`give_up_needing`], and otherwise with its own
-/// give-up for `cause`.
 fn push_geometry_loss_needing(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -783,9 +687,6 @@ fn push_geometry_loss_needing(
     );
 }
 
-/// Pushes a geometry loss that gives up no record: the projection keeps the
-/// geometry with less content, or the pass only validates an entity whose
-/// native record the document keeps.
 fn push_retained_geometry_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -808,7 +709,6 @@ fn pointer(record: &ParameterRecord, index: usize) -> Option<u32> {
     })
 }
 
-/// [`pointer`] when `entries` holds the Directory sequence it names.
 fn existing_pointer(
     record: &ParameterRecord,
     index: usize,
@@ -839,6 +739,17 @@ pub(crate) fn affine_parameter_map(source: [f64; 2], target: [f64; 2]) -> Option
     Some((scale.get(), offset.get()))
 }
 
+/// The interval on which a pcurve on a Type 120 or 122 surface states the
+/// parameter of the directrix: the unit interval of a line entity, else the
+/// interval `stated` of the construction.
+pub(crate) fn directrix_file_interval(is_line: bool, stated: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    if is_line {
+        Some([0.0, 1.0])
+    } else {
+        stated
+    }
+}
+
 mod analytic_surfaces;
 pub(crate) mod annotation;
 mod brep;
@@ -847,13 +758,17 @@ mod conics;
 pub(crate) mod copious;
 mod csg;
 pub(crate) mod curve_conversion;
+mod curve_uses;
 pub(crate) mod drawing;
 mod free_edge;
 pub(crate) mod geometry;
+pub(crate) mod implementor_properties;
 pub(crate) mod nurbs_controls;
 mod offsets;
 pub(crate) mod ownership;
 pub(crate) mod presentation;
+pub(crate) mod properties;
+mod spline_extension;
 mod splines;
 pub(crate) mod structure;
 pub(crate) mod surfaces;

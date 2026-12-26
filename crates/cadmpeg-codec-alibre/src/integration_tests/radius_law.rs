@@ -2,14 +2,16 @@
 //! The radius law of a variable fillet: the law that each specimen states, and
 //! one changed copy of `P04d` for each condition of the proof that can fail.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{GenerationRole, TopoName};
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::shared::Interpolation;
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -18,18 +20,18 @@ use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
 
-use super::history::{has_loss, operation};
+use super::history::{face_of_name, has_loss, operation};
 use super::{decode, specimens, BOX_HALF_X, BOX_HALF_Y, BOX_HEIGHT, P04D};
 use crate::autograph::Autograph;
 use crate::design::mint;
 use crate::history::{End, Feature, History, Operation};
 use crate::loss::AlibreLossCode;
-use crate::radius_law::is_linear;
+use crate::radius_law::{prove, Radius, Stored};
 use crate::selections::Selections;
 
 const LAW_FIELD: &str = "definition.operation.value.sets.0.section.size.value.law";
+const START_FIELD: &str = "definition.operation.value.sets.0.section.size.value.chain_start";
 
-/// The records of the `AUTOGRAPH_DATA` stream of `P04d`.
 const RECORDS: [&str; 8] = [
     "#0{512,0,1,0,3,LF,1}",
     "#1{512,0,1,0,3,LF,4}",
@@ -46,13 +48,12 @@ const BLEND_RECORD: &str = "#6{512,0,2,0,7,F[{513,0,0[#2][#3]}]}";
 fn a_specimen_states_a_linear_radius_where_its_blend_proves_it() {
     let mut seen = 0;
     for (name, bytes) in specimens() {
-        let law = match name {
-            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed" => {
-                Some(Interpolation::Linear)
-            }
-            "varfillet_revolve" => None,
-            _ => continue,
-        };
+        if !matches!(
+            name,
+            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed" | "varfillet_revolve"
+        ) {
+            continue;
+        }
         seen += 1;
         let result = decode(bytes);
         let FeatureOperation::Fillet(fillet) = operation(result.ir(), "VarFillet3") else {
@@ -64,19 +65,27 @@ fn a_specimen_states_a_linear_radius_where_its_blend_proves_it() {
         let Some(FilletSize::Variable(stations)) = &section.size else {
             panic!("{name}: variable radius");
         };
-        assert_eq!(stations.law, law, "{name}");
-        assert_eq!(
-            has_loss(&result, AlibreLossCode::HistoryVariableFilletLawUnproven),
-            law.is_none(),
+        assert_eq!(stations.law, Some(Interpolation::Linear), "{name}");
+        assert!(
+            !has_loss(&result, AlibreLossCode::HistoryVariableFilletLawUnproven),
             "{name}"
         );
         let annotations =
             cadmpeg_core::serde_erase::json::to_value(&result.source_fidelity().annotations)
                 .unwrap();
+        let annotations = annotations.to_string();
+        assert!(annotations.contains(LAW_FIELD), "{name}: a derived law");
         assert_eq!(
-            annotations.to_string().contains(LAW_FIELD),
-            law.is_some(),
-            "{name}: the law is a derived field"
+            annotations.contains(START_FIELD),
+            name == "varfillet_revolve",
+            "{name}"
+        );
+        assert!(
+            !has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
+            "{name}"
         );
     }
     assert_eq!(seen, 5);
@@ -86,10 +95,15 @@ fn p04d() -> CadIr {
     decode(P04D).ir().clone()
 }
 
-/// What the proof states for the fillet of `ir`, with the face records
-/// `records` and the edges `signatures`, where the extrusion is a feature
-/// before the fillet if `after_extrusion`.
-fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bool) -> bool {
+const RADII: [f64; 2] = [1.0, 3.0];
+
+fn shown(
+    ir: &CadIr,
+    records: &[&str],
+    signatures: &[&str],
+    after_extrusion: bool,
+    radii: [f64; 2],
+) -> Result<Radius, &'static str> {
     let mut stream = Vec::new();
     for record in records {
         stream.extend_from_slice(&u32::try_from(record.len()).unwrap().to_le_bytes());
@@ -130,23 +144,29 @@ fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bo
         .iter()
         .map(|signature| (*signature).to_owned())
         .collect::<Vec<_>>();
-    is_linear(
+    let stored = Stored {
+        fillet: &features[1],
+        earlier: &features[..usize::from(after_extrusion)],
+        signatures: &signatures,
+        radii,
+    };
+    prove(
         &BlendRails::new(&ir.geometry),
         &selections,
-        &signatures,
-        &features[1],
-        &features[..usize::from(after_extrusion)],
+        stored,
         ir.tolerances.linear.get(),
     )
     .unwrap()
 }
 
-/// What the proof states for `ir` with the records of `P04d`.
+fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bool) -> bool {
+    shown(ir, records, signatures, after_extrusion, RADII).is_ok()
+}
+
 fn proven_as_stored(ir: &CadIr) -> bool {
     proven(ir, &RECORDS, &["#0"], true)
 }
 
-/// The face that states the face records `text`.
 fn face_of(ir: &CadIr, text: &str) -> FaceId {
     let mut attributes = ir.model.attributes.iter();
     attributes
@@ -163,7 +183,6 @@ fn face_of(ir: &CadIr, text: &str) -> FaceId {
         .unwrap()
 }
 
-/// Gives the face that states the face records `from` the records `to`.
 fn restate(ir: &mut CadIr, from: &str, to: &str) {
     let value = ir
         .model
@@ -175,7 +194,6 @@ fn restate(ir: &mut CadIr, from: &str, to: &str) {
     *value = AttributeValue::String(to.to_owned());
 }
 
-/// The edge between the faces `one` and `other`.
 fn edge_between(ir: &CadIr, one: &FaceId, other: &FaceId) -> EdgeId {
     let edges = |face: &FaceId| {
         let loops = ir
@@ -197,9 +215,6 @@ fn edge_between(ir: &CadIr, one: &FaceId, other: &FaceId) -> EdgeId {
         .unwrap()
 }
 
-/// `P04d` whose rail on the face of record 2 lies `x_face` from the edge, and
-/// whose rail on the face of record 3 lies `y_face` from it, by poles that run
-/// evenly from the start of the edge to `reach`.
 fn with_rails(x_face: &[f64], y_face: &[f64], reach: f64) -> CadIr {
     let mut ir = p04d();
     let blend = face_of(&ir, "[#6]");
@@ -246,27 +261,100 @@ fn the_unchanged_specimen_and_straight_rails_prove_a_linear_radius() {
 }
 
 #[test]
-fn a_smooth_rail_proves_no_law() {
+fn a_rail_level_at_both_ends_proves_a_smooth_radius() {
     let smooth = [1.0, 1.0, 3.0, 3.0];
-    assert!(!proven_as_stored(&with_rails(&smooth, &smooth, BOX_HEIGHT)));
+    let ir = with_rails(&smooth, &smooth, BOX_HEIGHT);
+    let radius = shown(&ir, &RECORDS, &["#0"], true, RADII).unwrap();
+    assert_eq!(radius.law, Interpolation::Smooth);
+}
+
+fn corner_faces(ir: &CadIr, start: &Picked) -> BTreeSet<FaceId> {
+    let PickTarget::Entity(TopoName::Meeting { faces, .. }) = &start.target else {
+        panic!("a corner")
+    };
+    let faces = faces.iter().map(|face| face_of_name(ir, face).unwrap());
+    faces.cloned().collect()
 }
 
 #[test]
-fn one_bent_rail_proves_no_law() {
-    let ir = with_rails(&[1.0, 2.0, 3.0], &[1.0, 1.5, 3.0], BOX_HEIGHT);
-    assert!(!proven_as_stored(&ir));
+fn the_start_is_the_end_with_the_first_stored_radius() {
+    let ir = p04d();
+    let caps = |radii| {
+        let radius = shown(&ir, &RECORDS, &["#0"], true, radii).unwrap();
+        let PickTarget::Entity(TopoName::Meeting { faces, .. }) = radius.start.unwrap().target
+        else {
+            panic!("a corner")
+        };
+        assert_eq!(faces.len(), 3);
+        let roles = faces.into_iter().filter_map(|face| match face {
+            TopoName::Generated { role, .. } => role,
+            _ => None,
+        });
+        roles
+            .filter(|role| *role != GenerationRole::Side)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(caps([1.0, 3.0]), [GenerationRole::Start]);
+    assert_eq!(caps([3.0, 1.0]), [GenerationRole::End]);
 }
 
 #[test]
-fn rails_that_open_unlike_each_other_prove_no_law() {
-    let ir = with_rails(&[1.0, 3.0], &[3.0, 1.0], BOX_HEIGHT);
-    assert!(!proven_as_stored(&ir));
+fn a_blend_without_the_stored_radii_proves_no_law() {
+    let ir = p04d();
+    for radii in [[1.0, 2.0], [3.0, 3.0]] {
+        assert!(shown(&ir, &RECORDS, &["#0"], true, radii).is_err());
+    }
 }
 
 #[test]
-fn one_radius_along_the_edge_proves_no_law() {
-    let ir = with_rails(&[2.0, 2.0], &[2.0, 2.0], BOX_HEIGHT);
-    assert!(!proven_as_stored(&ir));
+fn the_blend_beside_a_cylinder_shows_its_start_at_the_smaller_radius() {
+    let (_, bytes) = specimens()
+        .into_iter()
+        .find(|(name, _)| *name == "varfillet_revolve")
+        .unwrap();
+    let result = decode(bytes);
+    let ir = result.ir();
+    let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+        panic!("fillet");
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("one edge set");
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("variable radius");
+    };
+    let Picks::Named(picks) = &stations.chain_start.as_ref().unwrap().picks else {
+        panic!("a named corner");
+    };
+    let [start] = picks.as_slice() else {
+        panic!("one corner");
+    };
+    let expected = ["[#1]", "[#2]", "[#4]"].map(|records| face_of(ir, records));
+    assert_eq!(corner_faces(ir, start), BTreeSet::from(expected));
+}
+
+#[test]
+fn invalid_rails_prove_no_law() {
+    for (label, first, second) in [
+        (
+            "bent rail",
+            [1.0, 2.0, 3.0].as_slice(),
+            [1.0, 1.5, 3.0].as_slice(),
+        ),
+        (
+            "unlike opening",
+            [1.0, 3.0].as_slice(),
+            [3.0, 1.0].as_slice(),
+        ),
+        (
+            "constant radius",
+            [2.0, 2.0].as_slice(),
+            [2.0, 2.0].as_slice(),
+        ),
+    ] {
+        let ir = with_rails(first, second, BOX_HEIGHT);
+        assert!(!proven_as_stored(&ir), "{label}");
+    }
 }
 
 #[test]
@@ -298,11 +386,8 @@ fn an_edge_beside_a_curved_face_proves_no_law() {
 fn a_face_that_the_records_do_not_bind_to_the_fillet_proves_no_law() {
     let ir = p04d();
     for record in [
-        // The face of another state.
         "#6{512,0,1,0,7,F[{513,0,0[#2][#3]}]}",
-        // The face of another edge.
         "#6{512,0,2,0,7,F[{513,0,0[#2][#0]}]}",
-        // A face that no fillet made.
         "#6{512,0,2,0,3,LF,9}",
     ] {
         let records = RECORDS.map(|stored| {
@@ -318,11 +403,9 @@ fn a_face_that_the_records_do_not_bind_to_the_fillet_proves_no_law() {
 
 #[test]
 fn a_blend_record_that_names_no_single_face_proves_no_law() {
-    // A later feature split the blend.
     let mut ir = p04d();
     restate(&mut ir, "[#6]", "[#6#7]");
     assert!(!proven_as_stored(&ir));
-    // Two faces state the record.
     let mut ir = p04d();
     restate(&mut ir, "[#0]", "[#6]");
     assert!(!proven_as_stored(&ir));

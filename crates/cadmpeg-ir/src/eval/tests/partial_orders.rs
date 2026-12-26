@@ -3,7 +3,8 @@
 //! second-order walk, bit for bit.
 
 use crate::eval::admission::EvaluationAdmission;
-use crate::eval::{model_surface_partials_by_id, model_surface_second_partials_by_id};
+use crate::eval::model_surface_partials_by_id;
+use crate::eval::{model_surface_jet, SurfaceOrder};
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::OffsetSurfaceConstruction;
@@ -11,6 +12,7 @@ use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Surface
 use crate::ids::{ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
+use crate::units::FiniteVector3;
 use crate::CadIr;
 
 fn rational_bicubic() -> NurbsSurface {
@@ -92,20 +94,19 @@ fn first_order_walk_has_the_bits_of_the_second_order_walk() {
                 )
                 .expect("first partials")
                 .into_raw();
-                let jet = model_surface_second_partials_by_id(
-                    EvaluationAdmission::Standard,
-                    &index,
-                    surface,
-                    u,
-                    v,
-                )
-                .expect("second partials")
-                .into_raw();
+                let jet = EvaluationAdmission::Standard
+                    .within_model(|admission| {
+                        let order = SurfaceOrder::Second;
+                        model_surface_jet(admission, &index, surface, u, v, order, None)
+                    })
+                    .expect("a point");
+                let [du, dv] = FiniteVector3::raw_array(jet.first.expect("first partials"));
                 assert_eq!(
                     [point(first.point), bits(first.du), bits(first.dv)],
-                    [point(jet.point), bits(jet.du), bits(jet.dv)],
+                    [point(jet.point.get()), bits(du), bits(dv)],
                     "{surface:?} at ({u}, {v})"
                 );
+                assert_eq!(jet.second.is_ok(), *surface == support);
             }
         }
     }

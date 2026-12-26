@@ -2,8 +2,8 @@
 //! Construction surface operations.
 
 use crate::extents::{
-    double_slot, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
-    SIDE_BOTH,
+    double_slot, extrusion, finite_span, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M,
+    SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{construction_function, feature_id, Kind, Listed};
 use crate::layout::{
@@ -19,10 +19,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
 };
@@ -32,11 +30,8 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
 
-/// The function of an extruded construction surface.
 pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
-/// The function of the curve where the faces of two features meet.
 pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
-/// The counted name of a proxy that selects each face of one feature.
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
@@ -111,32 +106,8 @@ fn read_extrude(
     if !against && !both && !is(side, SIDE_ALONG) {
         return Err(format!("the side value {side} is not 1, 2 or 3"));
     }
-    let depth = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
-        construction_extrude_slots::DEPTH,
-        "depth",
-    )?;
-    if depth <= 0.0 {
-        return Err(format!("the depth {depth} is not positive"));
-    }
-    let amount =
-        Dimension::Literal(Length::new(depth * MM_PER_M).ok_or("the depth is out of range")?);
-    let span = if both {
-        // The stored depth is the total extent of both sides.
-        Span::Symmetric {
-            amount: Some(amount),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        }
-    } else {
-        Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(amount)),
-        }
-    };
+    let depth = construction_extrude_slots::DEPTH;
+    let span = finite_span(cluster, types, object, end, depth, both)?;
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
     let selection = profiles_selection(
         ir,
@@ -147,25 +118,11 @@ fn read_extrude(
         false,
         "surface",
     )?;
-    Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: selection,
-        loops: None,
-        direction: Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(against)),
-        }),
-        origin: Some(ExtrudeOrigin::ProfilePlane),
-        span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: Some(BodyForm::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+    let output = SolidOutput {
+        body: Some(BodyForm::Sheet),
+        boolean: Some(Boolean::NewBody),
+    };
+    Ok(extrusion(selection, span, against, output))
 }
 
 /// The selection of the result of the feature whose faces the proxy named at
@@ -238,8 +195,6 @@ fn read_intersection(
     })))
 }
 
-/// State the extruded surface or the intersection curve of the construction
-/// `entry`, which follows the `earlier` features.
 fn project_construction(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -344,114 +299,5 @@ pub(crate) fn project(
             "face membership and output closure are"
         };
         losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!("feature object {:#x}: the counted offset-surface function is read as a copy offset; the dimension is read along the selected surface normals; {unresolved} not resolved", entry.object)));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-    use crate::psm::SpaceMap;
-    use crate::test_support::{cluster_and_map, type_table, Object as Stored};
-
-    fn objects(source_class: u16) -> Vec<Stored> {
-        let mut body = vec![0; 128];
-        body[40..44].copy_from_slice(&2_u32.to_le_bytes());
-        body[68..72].copy_from_slice(&3_u32.to_le_bytes());
-        body[124..128].copy_from_slice(&4_u32.to_le_bytes());
-        let mut dimension = vec![0; 182];
-        dimension[116..120].copy_from_slice(&1_u32.to_le_bytes());
-        dimension[120..124].copy_from_slice(&2_u32.to_le_bytes());
-        dimension[170..174].copy_from_slice(&2_u32.to_le_bytes());
-        dimension[174..182].copy_from_slice(&0.025_f64.to_le_bytes());
-        vec![
-            Stored {
-                id: 1,
-                form: 0,
-                flags: 0,
-                body,
-            },
-            Stored {
-                id: 2,
-                form: source_class,
-                flags: 0,
-                body: vec![],
-            },
-            Stored {
-                id: 3,
-                form: 2,
-                flags: 0,
-                body: vec![],
-            },
-            Stored {
-                id: 4,
-                form: 3,
-                flags: 0,
-                body: dimension,
-            },
-        ]
-    }
-    fn read(objects: &[Stored]) -> Result<FeatureOperation, String> {
-        let (bytes, map) = cluster_and_map(objects);
-        let map = SpaceMap::parse(&map).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-        let types = TypeTable::parse(&type_table(
-            &[
-                "CLSID_JMConstruction",
-                "CLSID_JMPart",
-                "CLSID_JMTopologyProxy",
-                "CLSID_JDim",
-            ],
-            &[],
-        ))
-        .unwrap();
-        read_offset(&cluster, &types, &cluster.object(1).unwrap(), 8)
-            .map(|(operation, _)| operation)
-    }
-    #[test]
-    fn offset_accepts_part_and_construction_sources() {
-        for class in [0, 1] {
-            let FeatureOperation::Offset(offset) = read(&objects(class)).unwrap() else {
-                panic!("offset")
-            };
-            assert_eq!(
-                offset.sets[0].distance,
-                Some(Dimension::Literal(Length::new(25.0).unwrap()))
-            );
-            assert!(offset.sets[0].faces.native.is_some());
-        }
-    }
-    #[test]
-    fn offset_rejects_wrong_classes_and_truncated_slots() {
-        for (target, wrong) in [(1, 2), (2, 1), (3, 1)] {
-            let mut data = objects(1);
-            data[target].form = wrong;
-            assert!(read(&data).is_err());
-        }
-        for slot in [40, 68, 124] {
-            let mut data = objects(1);
-            data[0].body.truncate(slot + 3);
-            assert!(read(&data).is_err());
-        }
-        let mut data = objects(1);
-        data[3].body.truncate(181);
-        assert!(read(&data).is_err());
-        let mut data = objects(1);
-        data[3].body[174..182].copy_from_slice(&f64::NAN.to_le_bytes());
-        assert!(read(&data).is_err());
-    }
-
-    #[test]
-    fn offset_function_requires_count_and_unique_name() {
-        let name = b"JMOffsetSurfaceAssocFunc\0";
-        let mut bytes = 25_u32.to_le_bytes().to_vec();
-        bytes.extend_from_slice(name);
-        assert_eq!(function_end(&bytes), Some(bytes.len()));
-        bytes[0] = 0;
-        assert_eq!(function_end(&bytes), None);
-        bytes[0] = 25;
-        bytes.extend_from_within(..);
-        assert_eq!(function_end(&bytes), None);
     }
 }

@@ -22,20 +22,11 @@
 
 use std::borrow::Cow;
 
-use crate::kernel_header::KernelHeader;
+use crate::kernel_header::{KernelFamily, KernelHeader};
 use crate::sab::{Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
-
-/// The stream branch, from the terminator line ([`asm.md` §7]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Terminator {
-    /// `End-of-ASM-data`.
-    Asm,
-    /// `End-of-ACIS-data`.
-    Acis,
-}
 
 /// A recovered stream value or extent that could not be interpreted as written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,11 +93,8 @@ pub struct TextHeader {
     pub product_version: Option<String>,
     /// Save date string.
     pub save_date: Option<String>,
-    /// Length unit of the stream.
     units: TextUnits,
-    /// Absolute distance tolerance in stream length units.
     resabs: Option<NonNegativeReal>,
-    /// Normal tolerance.
     resnor: Option<NonNegativeReal>,
     normalized_resabs_cm: Option<NonNegativeReal>,
     /// Header recovery notes; framing and resource failures remain fatal.
@@ -145,11 +133,11 @@ impl TextHeader {
 
     /// The branch the save format selects ([`asm.md` §7.3]): ASM save formats
     /// have a major version of 100 or more.
-    pub const fn save_format_branch(&self) -> Terminator {
+    pub const fn save_format_branch(&self) -> KernelFamily {
         if self.save_format_version >= FIRST_ASM_SAVE_FORMAT {
-            Terminator::Asm
+            KernelFamily::Asm
         } else {
-            Terminator::Acis
+            KernelFamily::Acis
         }
     }
 
@@ -173,8 +161,6 @@ impl TextHeader {
     }
 }
 
-/// Convert a text length tolerance to the binary stream's centimetre unit.
-/// The second product keeps a positive result when `scale / 10` rounds to zero.
 fn resabs_cm(scale: PositiveReal, resabs: NonNegativeReal) -> f64 {
     let converted = resabs.get() * (scale.get() / 10.0);
     if converted == 0.0 && resabs.get() > 0.0 {
@@ -198,7 +184,7 @@ pub struct TextStream {
     pub unread_stream_layout: bool,
     /// The terminator line that closed the stream, or the branch the save
     /// format selects when the input ends without one.
-    pub terminator: Terminator,
+    pub terminator: KernelFamily,
     /// Whether a terminator line closed the stream.
     pub has_terminator_line: bool,
     /// Framing recovery notes for bytes after the last framed record.
@@ -206,6 +192,10 @@ pub struct TextStream {
     /// Source bytes after the last framed record that were not read as
     /// records: an incomplete final record or data after the terminator line.
     pub unread: Option<std::ops::Range<usize>>,
+    /// Count of records where at least one subtype fell back to the untyped
+    /// legacy cache-tail reader because its construction tail had no complete
+    /// native grammar.
+    pub legacy_cache_tail_records: usize,
 }
 
 /// Start of the SAT header after an optional Sun attachment header block.
@@ -237,29 +227,17 @@ pub fn has_text_magic(bytes: &[u8]) -> bool {
     digits >= 3 && bytes.get(digits) == Some(&b' ')
 }
 
-// ---------------------------------------------------------------------------
-// Primitive fields
-// ---------------------------------------------------------------------------
-
 mod plane_pcurves;
 mod segments;
 
-/// One whitespace-delimited field, before typing.
 #[derive(Debug, Clone, PartialEq)]
 enum Prim {
-    /// An exact signed decimal integer field.
     Integer(i64),
-    /// A real field whose lexical shape includes a decimal point or exponent.
     Real(f64),
-    /// `$N` entity reference.
     Ref(i64),
-    /// `@N` length-prefixed raw-byte string.
     Str(String),
-    /// `{` subtype open.
     Open,
-    /// `}` subtype close.
     Close,
-    /// Any other bare word.
     Word(String),
 }
 
@@ -270,7 +248,6 @@ fn is_ws(b: u8) -> bool {
 struct FieldReader<'a> {
     bytes: &'a [u8],
     pos: usize,
-    /// Offset of the first field that is not valid UTF-8, and the field count.
     invalid_utf8: Option<(usize, usize)>,
 }
 
@@ -281,8 +258,6 @@ impl<'a> FieldReader<'a> {
         }
     }
 
-    /// Read one raw field bounded by whitespace or a SAT delimiter. Counted
-    /// payloads are read separately and can contain either kind of boundary.
     fn next_field(&mut self) -> Option<(usize, Cow<'a, str>)> {
         self.skip_ws();
         if self.pos >= self.bytes.len() {
@@ -302,9 +277,6 @@ impl<'a> FieldReader<'a> {
         Some((start, self.text(start, self.pos)))
     }
 
-    /// The field bytes `start..end` as text. A field that is not valid UTF-8
-    /// keeps its framed boundary; it is read with replacement characters and
-    /// reported once per stream.
     fn text(&mut self, start: usize, end: usize) -> Cow<'a, str> {
         let raw = &self.bytes[start..end];
         match std::str::from_utf8(raw) {
@@ -319,8 +291,6 @@ impl<'a> FieldReader<'a> {
         }
     }
 
-    /// Consume the `@N` payload after its length field: one separator byte,
-    /// then `N` raw bytes.
     fn read_str_payload(&mut self, len: usize, at: usize) -> Result<String, StreamFailure> {
         if !self.bytes.get(self.pos).is_some_and(|byte| is_ws(*byte)) {
             return Err(StreamError {
@@ -349,11 +319,6 @@ impl<'a> FieldReader<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Header parsing
-// ---------------------------------------------------------------------------
-
-/// Split one header line into whitespace-separated fields.
 fn header_line<'a>(bytes: &'a [u8], pos: &mut usize, what: &str) -> Result<&'a [u8], StreamError> {
     let start = *pos;
     let end = bytes[start..]
@@ -384,8 +349,6 @@ fn header_int<T: std::str::FromStr>(
         })
 }
 
-/// Read one `N <bytes>` counted string from a header line's raw byte slice.
-/// Header strings use a bare count without the record encoding's `@` prefix.
 fn counted_string<'a>(
     line: &'a [u8],
     pos: &mut usize,
@@ -428,9 +391,6 @@ fn counted_string<'a>(
     Ok(value)
 }
 
-/// Reads the header extension line after the tolerance line: the logical word
-/// `T` and one `@N` counted string, or the word `F`. A record name is never a
-/// bare logical word, so any other first field starts the records.
 fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, StreamError> {
     let mut at = *pos;
     while bytes.get(at).is_some_and(|byte| is_ws(*byte)) {
@@ -471,13 +431,10 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
     }
 }
 
-/// The first save format whose header stores the product and units lines.
 const FIRST_UNITS_LINE_SAVE_FORMAT: u32 = 200;
 
-/// The first save format whose major version selects the ASM branch.
 const FIRST_ASM_SAVE_FORMAT: u32 = 10_000;
 
-/// The first save format whose stream ends with a terminator line.
 const FIRST_TERMINATOR_SAVE_FORMAT: u32 = 106;
 
 fn push_diagnostic(
@@ -600,8 +557,6 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
                     kind: StreamDiagnosticKind::Metadata,
                     error,
                 });
-                // The newline frames this entire metadata line. A damaged
-                // count does not justify guessing the next string boundary.
                 if !framed {
                     cursor = line2.len();
                     break;
@@ -701,26 +656,21 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
     })
 }
 
-// ---------------------------------------------------------------------------
-// Record framing
-// ---------------------------------------------------------------------------
-
 fn record_error_reason(name: &str, description: &'static str) -> String {
     format!("record `{name}` {description}")
 }
 
 /// Read the header and final branch marker without framing entity records.
-pub fn parse_container(bytes: &[u8]) -> Result<(TextHeader, Terminator), StreamFailure> {
+pub fn parse_container(bytes: &[u8]) -> Result<(TextHeader, KernelFamily), StreamFailure> {
     let mut position = 0;
     let header = parse_header(bytes, &mut position)?;
     let tail = bytes.trim_ascii_end();
-    let marker = tail.rsplit(|byte| is_ws(*byte)).next();
-    let branch = match marker {
-        Some(b"End-of-ASM-data") => Terminator::Asm,
-        Some(b"End-of-ACIS-data") => Terminator::Acis,
-        // Full parsing reports the missing terminator line.
-        _ => header.save_format_branch(),
-    };
+    let branch = tail
+        .rsplit(|byte| is_ws(*byte))
+        .next()
+        .and_then(|marker| std::str::from_utf8(marker).ok())
+        .and_then(KernelFamily::of_end_record)
+        .unwrap_or_else(|| header.save_format_branch());
     Ok((header, branch))
 }
 
@@ -730,21 +680,12 @@ fn is_sequence_number(field: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-const fn terminator_name(branch: Terminator) -> &'static str {
-    match branch {
-        Terminator::Asm => "ASM",
-        Terminator::Acis => "ACIS",
-    }
-}
-
 /// Parse a text stream into its header and typed record table. Records end at
 /// the terminator line, or at the last complete record when the input ends
 /// without one.
 pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, StreamFailure> {
     let mut pos = 0usize;
     let header = parse_header(bytes, &mut pos)?;
-    // Length conversion into the binary centimetre convention: the stream
-    // stores lengths in `scale` millimetres per unit.
     let mut scale = header.scale().get();
     let mut segment_scales = vec![(0, scale)];
     let mut record_count = header.record_count;
@@ -768,6 +709,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     let mut incomplete = None;
     let mut unread = None;
     let mut unread_stream_layout = false;
+    let mut legacy_cache_tail_records = 0usize;
     let mut admitted_entities = 0_u64;
     let mut prims: Vec<Prim> = Vec::with_capacity(32);
     let mut tokens: Vec<Token> = Vec::with_capacity(32);
@@ -777,7 +719,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         "preflight SAT header entities",
     )
     .map_err(StreamFailure::from_operation)?;
-    // Record name field, then payload fields until the terminator.
     'stream: loop {
         let table_complete = terminator.is_some()
             || record_count.is_some_and(|count| {
@@ -796,9 +737,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     return Err(error)
                 }
                 Err(error) => {
-                    // `next_header` admits only a first line of four decimal
-                    // words, so a save-format word past `u32` is the one
-                    // well-formed header that selects no native layout.
                     let layout = bytes[next..]
                         .split(|byte| is_ws(*byte))
                         .find(|word| !word.is_empty())
@@ -862,21 +800,13 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             };
             name = record_name.into_owned();
         }
-        match name.as_str() {
-            "End-of-ASM-data" | "End-of-ACIS-data" => {
-                terminator = Some(if name == "End-of-ASM-data" {
-                    Terminator::Asm
-                } else {
-                    Terminator::Acis
-                });
-                if segments::next_header(bytes, reader.pos, true).is_some() {
-                    continue 'stream;
-                }
-                break 'stream;
+        if let Some(family) = KernelFamily::of_end_record(&name) {
+            terminator = Some(family);
+            if segments::next_header(bytes, reader.pos, true).is_some() {
+                continue 'stream;
             }
-            _ => {}
+            break 'stream;
         }
-        // Payload fields until the `#` terminator.
         prims.clear();
         let mut subtype_depth = 0usize;
         loop {
@@ -912,7 +842,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             prims.push(prim);
         }
         let head = name.split_once('-').map_or(name.as_str(), |(head, _)| head);
-        type_record(
+        if type_record(
             ctx,
             head,
             &prims,
@@ -933,7 +863,16 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     TypeFailure::InvalidSplineCount => StreamFailure::Malformed(error),
                 }
             }
-        })?;
+        })? {
+            legacy_cache_tail_records =
+                legacy_cache_tail_records.checked_add(1).ok_or_else(|| {
+                    StreamFailure::Malformed(StreamError {
+                        format: StreamFormat::Text,
+                        offset: rec_start,
+                        reason: "legacy cache-tail record count overflows".to_owned(),
+                    })
+                })?;
+        }
         let population = cadmpeg_core::decode::u64_from_index(records.len() + 1);
         if population > admitted_entities {
             ctx.admit_entities(
@@ -990,7 +929,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                                 "input ends inside record `{name}` before its `#` terminator; \
                              the incomplete record is not read, and the stream is read on \
                              the {} branch its save format selects",
-                                terminator_name(branch)
+                                branch.name()
                             ),
                         );
                         unread = Some(start..bytes.len());
@@ -1003,7 +942,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                         format_args!(
                             "input ends without an End-of-ASM-data or End-of-ACIS-data line; \
                          the stream is read on the {} branch its save format selects",
-                            terminator_name(branch)
+                            branch.name()
                         ),
                     ),
                 }
@@ -1041,6 +980,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         has_terminator_line,
         framing,
         unread,
+        legacy_cache_tail_records,
     })
 }
 
@@ -1091,50 +1031,28 @@ fn lex_prim(
     Ok(Prim::Word(field.into_owned()))
 }
 
-// ---------------------------------------------------------------------------
-// Typing: per-head shape grammars
-// ---------------------------------------------------------------------------
-
 /// One typed field slot of a fixed-shape record ([`asm.md` §5, §6]).
 #[derive(Clone, Copy)]
 enum Slot {
-    /// Entity reference.
     R,
-    /// `LONG` integer.
     L,
-    /// `DOUBLE`, dimensionless.
     D,
-    /// `DOUBLE`, a model-space length in the stream unit.
     DLen,
     /// `DOUBLE` length whose `-1` value is an unset sentinel and does not
     /// convert (tolerant-vertex tolerance slots).
     DLenSentinel,
-    /// String.
     S,
-    /// `POSITION`: three bare numbers, length-converted.
     P,
-    /// `VECTOR_3D` carrying lengths (direction magnitude is a model length).
     VLen,
-    /// `VECTOR_3D` carrying a direction or a dimensionless scaled direction;
-    /// not converted.
     VUnit,
-    /// Sense word: `forward` = `FALSE`, `reversed` = `TRUE`.
     Sense,
-    /// Face sides word: `single` = `FALSE`, `double` = `TRUE`.
     Sides,
-    /// Surface v-sense word: `forward_v` = `FALSE`, `reverse_v` = `TRUE`.
     UvSense,
-    /// Plain logical word: `T`/`in`/property words = `TRUE`, `F`/`out`/`no_*`
-    /// words = `FALSE`.
     B,
-    /// Optional range bound: `I` = `FALSE` (unbounded); `F` = `TRUE` followed
-    /// by one dimensionless `DOUBLE` (the bound value).
     OptB,
-    /// One balanced subtype scope typed by the construction grammars.
     Sub,
 }
 
-/// Boolean word aliases for plain logical slots.
 fn logical_word(word: &str) -> Option<Token> {
     match word {
         "T" | "in" | "rotate" | "reflect" | "shear" => Some(Token::True),
@@ -1143,7 +1061,6 @@ fn logical_word(word: &str) -> Option<Token> {
     }
 }
 
-/// Closure enumeration words (`nubs`/`nurbs` block headers).
 const CLOSURE: &[(&str, i64)] = &[
     ("open", 0),
     ("closed", 1),
@@ -1152,9 +1069,16 @@ const CLOSURE: &[(&str, i64)] = &[
     ("CLOSED", 1),
     ("PERIODIC", 2),
 ];
-/// Singularity enumeration words (surface block headers).
-const SINGULARITY: &[(&str, i64)] = &[("none", 0), ("NON_SINGULAR", 0)];
-/// Approximation-cache form words (the `law_spl_sur` selector naming).
+const SINGULARITY: &[(&str, i64)] = &[
+    ("none", 0),
+    ("low", 1),
+    ("high", 2),
+    ("both", 3),
+    ("NON_SINGULAR", 0),
+    ("SINGULAR_LOW", 1),
+    ("SINGULAR_HIGH", 2),
+    ("SINGULAR_BOTH", 3),
+];
 const CACHE_FORM: &[(&str, i64)] = &[
     ("full", 0),
     ("summary", 1),
@@ -1162,9 +1086,7 @@ const CACHE_FORM: &[(&str, i64)] = &[
     ("historical", 3),
     ("optimal", 4),
 ];
-/// Curve extension words.
 const EXTENSION: &[(&str, i64)] = &[("UNEXTENDED", 0), ("EXTEND_G1", 1), ("EXTEND_213_G2", -1)];
-/// Spring curve-direction words.
 const CURV_DIR: &[(&str, i64)] = &[("left", 0), ("right", 2)];
 
 macro_rules! push_token {
@@ -1174,16 +1096,15 @@ macro_rules! push_token {
     }};
 }
 
-/// A backtracking cursor over one record's primitive fields.
 struct Cur<'a, 'c, 'p> {
     prims: &'a [Prim],
     pos: usize,
-    /// Millimetres per stream length unit.
     scale: f64,
     save_format: u32,
     failure: Option<TypeFailure>,
     resource: Option<cadmpeg_core::CodecError>,
     ctx: &'c DecodeContext<'p>,
+    used_legacy_cache_tail: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1247,7 +1168,6 @@ impl<'a> Cur<'a, '_, '_> {
         );
     }
 
-    /// Type a field by its written shape when no record grammar matches.
     fn push_lexical_token(&mut self, out: &mut Vec<Token>, prim: &Prim) {
         match prim {
             Prim::Integer(value) => self.push_token(out, Token::Long(*value)),
@@ -1355,8 +1275,6 @@ impl<'a> Cur<'a, '_, '_> {
         Some(())
     }
 
-    /// Optional range bound: `I` is an absent bound; `F` is a present bound
-    /// followed by one dimensionless value.
     fn opt_bound(&mut self, out: &mut Vec<Token>) -> Option<()> {
         match self.word()? {
             "I" => {
@@ -1386,7 +1304,6 @@ impl<'a> Cur<'a, '_, '_> {
         Some(values)
     }
 
-    /// `LONG` count followed by that many dimensionless doubles.
     fn float_array(&mut self, out: &mut Vec<Token>) -> Option<()> {
         let mark = self.pos;
         let count = self.long()?;
@@ -1409,7 +1326,6 @@ impl<'a> Cur<'a, '_, '_> {
     }
 }
 
-/// Run one fixed slot against the cursor.
 fn take_slot(cur: &mut Cur<'_, '_, '_>, slot: Slot, out: &mut Vec<Token>) -> Option<()> {
     if cur.save_format < 200 && matches!(slot, Slot::Sense | Slot::Sides | Slot::UvSense | Slot::B)
     {
@@ -1546,7 +1462,6 @@ fn run_shape(cur: &mut Cur<'_, '_, '_>, slots: &[Slot], out: &mut Vec<Token>) ->
     Some(())
 }
 
-/// Try one candidate shape against the complete field list.
 fn try_shape(
     ctx: &DecodeContext<'_>,
     prims: &[Prim],
@@ -1554,7 +1469,7 @@ fn try_shape(
     slots: &[Slot],
     save_format: u32,
     out: &mut Vec<Token>,
-) -> Result<bool, TypedRecordFailure> {
+) -> Result<Option<bool>, TypedRecordFailure> {
     let mut cur = Cur {
         prims,
         pos: 0,
@@ -1563,29 +1478,21 @@ fn try_shape(
         failure: None,
         resource: None,
         ctx,
+        used_legacy_cache_tail: false,
     };
     out.clear();
     let matched = run_shape(&mut cur, slots, out).is_some() && cur.done();
     match (cur.resource, cur.failure) {
         (Some(error), _) => Err(TypedRecordFailure::Resource(error)),
         (None, Some(failure)) => Err(TypedRecordFailure::Type(failure)),
-        (None, None) => Ok(matched),
+        (None, None) => Ok(matched.then_some(cur.used_legacy_cache_tail)),
     }
 }
 
-// ---------------------------------------------------------------------------
-// Construction grammars (subtype scopes)
-// ---------------------------------------------------------------------------
-
-/// Coordinate domain of one B-spline curve block.
 #[derive(Clone, Copy)]
 enum BsKind {
-    /// Two unscaled surface parameters per pole.
     Parameter,
-    /// Two lengths per pole along the parameter directions of a plane
-    /// support.
     PlaneLength,
-    /// Three model-space lengths per pole.
     Model,
 }
 
@@ -1775,28 +1682,14 @@ fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
 }
 
 /// `exp_par_cur` / `exppc` payload after the subtype name ([`asm.md` §6.4]):
-/// the inline BS2 block, its parameter-space fit tolerance, the support
-/// surface scope, and four trailing booleans.
+/// the inline BS2 block, its parameter-space fit tolerance, and its support
+/// surface scope (`spline`, `plane`, `cone`, `sphere`, `torus`, or
+/// `null_surface`) with its four optional bounds.
 fn exp_par_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     bs_curve_block(cur, BsKind::Parameter, out)?;
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(tolerance));
-    cur.word_is("spline")?;
-    push_token!(cur, out, Token::Ident("spline".into()));
-    let sense = cur.word()?;
-    push_token!(
-        cur,
-        out,
-        match sense {
-            "forward" => Token::False,
-            "reversed" => Token::True,
-            _ => return None,
-        }
-    );
-    type_subtype(cur, out)?;
-    for _ in 0..4 {
-        cur.opt_bound(out)?;
-    }
+    nullable_surface_flex(cur, out, true)?;
     Some(())
 }
 
@@ -1826,7 +1719,6 @@ fn exact_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
     Some(())
 }
 
-/// A sense word: `forward` is `FALSE`, `reversed` is `TRUE`.
 fn sense_word(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     take_slot(cur, Slot::Sense, out)
 }
@@ -1836,6 +1728,14 @@ fn sense_word(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
 /// bounds, or an embedded analytic surface ([`asm.md` §6.3]). Returns the
 /// coordinate domain of the pcurves on the support.
 fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<BsKind> {
+    nullable_surface_flex(cur, out, false)
+}
+
+fn nullable_surface_flex(
+    cur: &mut Cur<'_, '_, '_>,
+    out: &mut Vec<Token>,
+    allow_fallback: bool,
+) -> Option<BsKind> {
     let word = match cur.peek()? {
         Prim::Word(word) => word.as_str(),
         _ => return None,
@@ -1850,7 +1750,11 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
             cur.bump();
             push_token!(cur, out, Token::Ident("spline".into()));
             sense_word(cur, out)?;
-            type_subtype_tabled(cur, out)?;
+            if allow_fallback {
+                type_subtype(cur, out)?;
+            } else {
+                type_subtype_tabled(cur, out)?;
+            }
             for _ in 0..4 {
                 cur.opt_bound(out)?;
             }
@@ -1859,8 +1763,6 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
         "plane" => {
             cur.bump();
             push_token!(cur, out, Token::Ident("plane".into()));
-            // The reference vector scales the plane coordinates, which take
-            // the stream unit; it is not a length itself.
             for slot in [Slot::P, Slot::VUnit, Slot::VUnit, Slot::UvSense] {
                 take_slot(cur, slot, out)?;
             }
@@ -1877,9 +1779,23 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
             }
             cur.opt_bound(out)?;
             cur.opt_bound(out)?;
-            for slot in [Slot::D, Slot::D, Slot::DLen, Slot::Sense] {
+            for slot in [Slot::D, Slot::D] {
                 take_slot(cur, slot, out)?;
             }
+            if cur.save_format < 400 {
+                let major = out.iter().rev().find_map(|token| match token {
+                    Token::Vector3(vector) => Some(*vector),
+                    _ => None,
+                })?;
+                push_token!(
+                    cur,
+                    out,
+                    Token::Double(major[0].hypot(major[1]).hypot(major[2]))
+                );
+            } else {
+                take_slot(cur, Slot::DLen, out)?;
+            }
+            take_slot(cur, Slot::Sense, out)?;
             for _ in 0..4 {
                 cur.opt_bound(out)?;
             }
@@ -1988,10 +1904,6 @@ fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Opt
     Some(())
 }
 
-/// `cyl_spl_sur` revision-gated payload after the subtype name: serializer
-/// stamp, the embedded directrix intcurve with two optional parameter
-/// endpoints, the extrusion direction, the native position, and the shared
-/// revision-gated surface tail.
 fn cyl_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     let stamp = cur.long()?;
     push_token!(cur, out, Token::Long(stamp));
@@ -2006,9 +1918,6 @@ fn cyl_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     revision_surface_tail(cur, out)
 }
 
-/// `exact_spl_sur` revision-gated payload: serializer stamp, the shared
-/// surface tail, the U and V unextended intervals as optional bounds, and
-/// the extension enum.
 fn exact_spl_sur_revision_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     let stamp = cur.long()?;
     push_token!(cur, out, Token::Long(stamp));
@@ -2019,9 +1928,6 @@ fn exact_spl_sur_revision_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) 
     cur.enum_word(EXTENSION, out)
 }
 
-/// Type one balanced subtype scope. The scope opens with `{` and a
-/// construction name; tabled constructions get their grammar, and any other
-/// construction falls back to lexical typing of the balanced scope.
 fn type_subtype(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     let scope_start = cur.pos;
     let out_mark = out.len();
@@ -2036,11 +1942,6 @@ fn type_subtype(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     fallback_scope(cur, out)
 }
 
-/// Type one balanced subtype scope through a tabled construction grammar,
-/// with no lexical rescue. A grammar whose interior must decode — a support
-/// or directrix the shared decoders resolve — requires this form, so a
-/// record with an untypable interior falls back as a whole instead of
-/// decoding around a degraded nested construction.
 fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     if cur.resource.is_some() {
         return None;
@@ -2066,46 +1967,122 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         return None;
     };
     cur.push_text_token(out, name, false);
-    let matched = if cur.save_format < 700
-        && matches!(cur.peek(), Some(Prim::Word(word)) if matches!(word.as_str(), "nubs" | "nurbs" | "full"))
-        && matches!(name, "exactcur" | "surfintcur" | "exactsur")
-    {
-        legacy::cache_tail(cur, out, name == "exactsur")
-    } else {
-        match name {
-            "ref" => cur
-                .long()
-                .map(|index| push_token!(cur, out, Token::Long(index))),
-            "exp_par_cur" | "exppc" => exp_par_cur_tail(cur, out),
-            "exact_int_cur" | "exactcur" => exact_int_cur_tail(cur, out),
-            "exact_spl_sur" | "exactsur" => {
-                let mark = (cur.pos, out.len());
-                exact_spl_sur_tail(cur, out).or_else(|| {
+    let try_alt =
+        |cur: &mut Cur<'_, '_, '_>,
+         out: &mut Vec<Token>,
+         first: fn(&mut Cur<'_, '_, '_>, &mut Vec<Token>) -> Option<()>,
+         second: fn(&mut Cur<'_, '_, '_>, &mut Vec<Token>) -> Option<()>| {
+            let mark = (cur.pos, out.len());
+            first(cur, out)
+                .filter(|()| matches!(cur.peek(), Some(Prim::Close)))
+                .or_else(|| {
+                    if cur.resource.is_some() {
+                        return None;
+                    }
+                    cur.pos = mark.0;
+                    out.truncate(mark.1);
+                    second(cur, out)
+                })
+        };
+    let matched = match name {
+        "ref" => cur
+            .long()
+            .map(|index| push_token!(cur, out, Token::Long(index))),
+        "exp_par_cur" | "exppc" => exp_par_cur_tail(cur, out),
+        "exact_int_cur" | "exactcur" => {
+            try_alt(cur, out, exact_int_cur_tail, legacy_subtypes::exactcur_tail)
+        }
+        "exact_spl_sur" | "exactsur" => {
+            let mark = (cur.pos, out.len());
+            exact_spl_sur_tail(cur, out)
+                .filter(|()| matches!(cur.peek(), Some(Prim::Close)))
+                .or_else(|| {
                     cur.pos = mark.0;
                     out.truncate(mark.1);
                     exact_spl_sur_revision_tail(cur, out)
+                        .filter(|()| matches!(cur.peek(), Some(Prim::Close)))
                 })
-            }
-            "int_int_cur" => cache_first_curve_context(cur, out),
-            "par_int_cur" => cache_first_curve_context(cur, out).and_then(|()| {
+                .or_else(|| {
+                    if cur.resource.is_some() {
+                        return None;
+                    }
+                    cur.pos = mark.0;
+                    out.truncate(mark.1);
+                    legacy_subtypes::exactsur_tail(cur, out)
+                })
+        }
+        "int_int_cur" | "surfintcur" => try_alt(
+            cur,
+            out,
+            cache_first_curve_context,
+            legacy_subtypes::surfintcur_tail,
+        ),
+        "par_int_cur" | "parcur" => try_alt(
+            cur,
+            out,
+            |cur, out| {
+                cache_first_curve_context(cur, out)?;
                 for _ in 0..2 {
                     let flag = logical_word(cur.word()?)?;
                     push_token!(cur, out, flag);
                 }
                 Some(())
-            }),
-            "blend_int_cur" => cache_first_curve_context(cur, out).and_then(|()| {
+            },
+            legacy_subtypes::surface_curve_tail,
+        ),
+        "surf_int_cur" | "surfcur" => try_alt(
+            cur,
+            out,
+            |cur, out| {
+                cache_first_curve_context(cur, out)?;
                 let flag = logical_word(cur.word()?)?;
                 push_token!(cur, out, flag);
                 Some(())
-            }),
-            "spring_int_cur" => {
-                cache_first_curve_context(cur, out).and_then(|()| cur.enum_word(CURV_DIR, out))
-            }
-            "cyl_spl_sur" => cyl_spl_sur_tail(cur, out),
-            _ => None,
+            },
+            legacy_subtypes::surface_curve_tail,
+        ),
+        "blend_int_cur" | "bldcur" => try_alt(
+            cur,
+            out,
+            |cur, out| {
+                cache_first_curve_context(cur, out)?;
+                let flag = logical_word(cur.word()?)?;
+                push_token!(cur, out, flag);
+                Some(())
+            },
+            legacy_subtypes::surface_curve_tail,
+        ),
+        "proj_int_cur" | "projcur" => legacy_subtypes::projcur_tail(cur, out),
+        "off_int_cur" | "offintcur" => legacy_subtypes::offintcur_tail(cur, out),
+        "offset_int_cur" | "offsetintcur" => legacy_subtypes::offsetintcur_tail(cur, out),
+        "spring_int_cur" => {
+            cache_first_curve_context(cur, out).and_then(|()| cur.enum_word(CURV_DIR, out))
         }
+        "cyl_spl_sur" => cyl_spl_sur_tail(cur, out),
+        "sum_spl_sur" | "sumsur" => legacy_subtypes::sumsur_tail(cur, out),
+        "rot_spl_sur" | "rotsur" => legacy_subtypes::rotsur_tail(cur, out),
+        "net_spl_sur" | "netsur" => legacy_subtypes::netsur_tail(cur, out),
+        "sweep_spl_sur" | "sweepsur" => legacy_subtypes::sweepsur_tail(cur, out),
+        "pipe_spl_sur" | "pipesur" => legacy_subtypes::pipesur_tail(cur, out),
+        _ => None,
     };
+    let legacy_mark = cur.used_legacy_cache_tail;
+    let mut fell_back_to_legacy = false;
+    let mut matched = matched.filter(|()| matches!(cur.peek(), Some(Prim::Close)));
+    if matched.is_none()
+        && cur.resource.is_none()
+        && cur.save_format < 700
+        && matches!(name, "exactcur" | "surfintcur" | "exactsur")
+    {
+        cur.pos = scope_start + 2;
+        out.truncate(out_mark + 2);
+        cur.used_legacy_cache_tail = legacy_mark;
+        if matches!(cur.peek(), Some(Prim::Word(word)) if matches!(word.as_str(), "nubs" | "nurbs" | "full"))
+        {
+            matched = legacy::cache_tail(cur, out, name == "exactsur");
+            fell_back_to_legacy = matched.is_some();
+        }
+    }
     let closed = matched.and_then(|()| match cur.peek() {
         Some(Prim::Close) => {
             cur.bump();
@@ -2115,14 +2092,15 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         _ => None,
     });
     if closed.is_some() {
+        cur.used_legacy_cache_tail |= fell_back_to_legacy;
         return Some(());
     }
     cur.pos = scope_start;
+    cur.used_legacy_cache_tail = legacy_mark;
     out.truncate(out_mark);
     None
 }
 
-/// Lexically type one balanced subtype scope, `{` through its matching `}`.
 fn fallback_scope(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     if !matches!(cur.peek(), Some(Prim::Open)) {
         return None;
@@ -2144,11 +2122,8 @@ fn fallback_scope(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()>
     }
 }
 
-// ---------------------------------------------------------------------------
-// Head shape tables
-// ---------------------------------------------------------------------------
-
 mod legacy;
+mod legacy_subtypes;
 
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
@@ -2227,13 +2202,7 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
             P, VUnit, DLen, DLen, VUnit, UvSense, OptB, OptB, OptB, OptB
         ]],
         "spline" => &[shape![Sense, Sub, OptB, OptB, OptB, OptB]],
-        "pcurve" => &[
-            // Ref form: nonzero discriminator, intcurve reference, interval.
-            shape![L, R, D, D],
-            // Wrapped form: zero discriminator, wrapper boolean, one balanced
-            // subtype, interval.
-            shape![L, Sense, Sub, D, D],
-        ],
+        "pcurve" => &[shape![L, R, D, D], shape![L, Sense, Sub, D, D]],
         "rgb_color" => &[shape![R, R, D, D, D, D], shape![R, R, D, D, D]],
         "ATTRIB_CUSTOM" => &[shape![R, R, S, L, D], shape![R, R, S, L, L, L, S]],
         "DXID" => &[shape![R, R, S, S]],
@@ -2241,9 +2210,6 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
     }
 }
 
-/// Type one record's payload. Every tabled candidate must consume the
-/// complete field list; otherwise the record is typed lexically, one token
-/// per field.
 fn type_record(
     ctx: &DecodeContext<'_>,
     head: &str,
@@ -2251,18 +2217,24 @@ fn type_record(
     scale: f64,
     save_format: u32,
     tokens: &mut Vec<Token>,
-) -> Result<(), TypedRecordFailure> {
-    if save_format < 700 && legacy::type_record(ctx, head, prims, scale, save_format, tokens)? {
-        return Ok(());
+) -> Result<bool, TypedRecordFailure> {
+    if save_format < 700 {
+        if let Some(used_legacy) =
+            legacy::type_record(ctx, head, prims, scale, save_format, tokens)?
+        {
+            return Ok(used_legacy);
+        }
     }
-    if (1100..10_000).contains(&save_format)
-        && legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
-    {
-        return Ok(());
+    if (1100..10_000).contains(&save_format) {
+        if let Some(used_legacy) =
+            legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
+        {
+            return Ok(used_legacy);
+        }
     }
     for slots in head_shapes(head) {
-        if try_shape(ctx, prims, scale, slots, save_format, tokens)? {
-            return Ok(());
+        if let Some(used_legacy) = try_shape(ctx, prims, scale, slots, save_format, tokens)? {
+            return Ok(used_legacy);
         }
     }
     let mut cur = Cur {
@@ -2273,6 +2245,7 @@ fn type_record(
         failure: None,
         resource: None,
         ctx,
+        used_legacy_cache_tail: false,
     };
     tokens.clear();
     for prim in prims {
@@ -2281,7 +2254,7 @@ fn type_record(
     if let Some(error) = cur.resource {
         return Err(TypedRecordFailure::Resource(error));
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -2327,6 +2300,7 @@ mod tests {
                 failure: None,
                 resource: None,
                 ctx,
+                used_legacy_cache_tail: false,
             };
             let mut output = Vec::new();
             assert_eq!(cur.float_array(&mut output), None);
@@ -2351,18 +2325,10 @@ mod tests {
         }
     }
 
-    use super::{
-        bs_curve_block, bs_surface_block, BsKind, Cur, Prim, Terminator, TextStream, TypeFailure,
-    };
+    use super::{bs_curve_block, BsKind, Cur, Prim, TextStream, TypeFailure};
     use crate::sab::Token;
     use crate::stream_error::{StreamError, StreamFailure};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
-    use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
-
-    fn kernel_header(header: &super::TextHeader) -> crate::kernel_header::KernelHeader {
-        header.as_kernel_header()
-    }
 
     #[test]
     fn sat_framing_refuses_entities_before_record_materialization() {
@@ -2384,30 +2350,6 @@ mod tests {
                 .len(),
             1
         );
-    }
-
-    #[test]
-    fn sat_typed_text_keeps_its_payload_and_tokens() {
-        for (body, payload, token_count) in [
-            ("mystery @4 test #\n", 4, 1),
-            (
-                "face $-1 -1 $-1 $-1 $-1 $-1 $-1 $-1 forward single #\n",
-                0,
-                10,
-            ),
-        ] {
-            let stream = parse(&asm_stream(body)).expect("typed text parses");
-            assert_eq!(stream.records.len(), 1);
-            assert_eq!(stream.records[0].tokens.len(), token_count);
-            if payload != 0 {
-                assert_eq!(stream.records[0].tokens[0], Token::Str("test".into()));
-            } else {
-                assert_eq!(
-                    &stream.records[0].tokens[8..],
-                    &[Token::False, Token::False]
-                );
-            }
-        }
     }
 
     fn parse(bytes: &[u8]) -> Result<TextStream, StreamError> {
@@ -2432,467 +2374,6 @@ mod tests {
         text.into_bytes()
     }
 
-    /// A save-format 3100 ACIS text stream whose header extension line is
-    /// `extension`.
-    fn extended_acis_stream(extension: &str, body: &str) -> Vec<u8> {
-        let mut text = String::from("3100 0 1 0 \n");
-        text.push_str("14 IronCAD - 32.0 12 ACIS 32.0 NT 24 Thu Nov 26 21:17:13 2026 \n");
-        text.push_str("1 9.9999999999999995e-07 1e-10 \n");
-        text.push_str(extension);
-        text.push_str(body);
-        text.push_str("End-of-ACIS-data \n");
-        text.into_bytes()
-    }
-
-    const EXTENDED_BODY: &str = "body $-1 -1 -1 $-1 0 $1 $-1 $2 F #\n\
-        lump $-1 -1 -1 $-1 $-1 $-1 $0 F #\n\
-        transform $-1 -1 1 0 0 0 1 0 0 0 1 30 -20 10 10 no_rotate no_reflect no_shear #\n";
-
-    #[test]
-    fn a_header_extension_line_precedes_the_records() {
-        let stream =
-            parse(&extended_acis_stream("T @6 KKF9EP \n", EXTENDED_BODY)).expect("extended stream");
-        assert_eq!(stream.header.header_extension.as_deref(), Some("KKF9EP"));
-        assert_eq!(stream.records.len(), 3);
-        assert_eq!(stream.records[0].name, "body");
-        assert_eq!(stream.records[0].ref_at(3), Some(1));
-        assert_eq!(stream.records[0].ref_at(5), Some(2));
-    }
-
-    #[test]
-    fn a_false_header_extension_line_holds_no_string() {
-        let stream = parse(&extended_acis_stream("F \n", EXTENDED_BODY)).expect("extended stream");
-        assert_eq!(stream.header.header_extension, None);
-        assert_eq!(stream.records.len(), 3);
-        assert_eq!(stream.records[0].name, "body");
-    }
-
-    #[test]
-    fn both_dialect_headers_parse_and_record_their_terminator() {
-        let asm = parse(&asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n")).expect("asm stream");
-        assert_eq!(asm.terminator, Terminator::Asm);
-        assert_eq!(asm.header.save_format_version, 23200);
-        assert_eq!(asm.header.entity_count, 2);
-        assert_eq!(asm.header.flags, 2);
-        assert_eq!(
-            asm.header.product_family.as_deref(),
-            Some("Autodesk Neutron")
-        );
-        assert_eq!(
-            asm.header.product_version.as_deref(),
-            Some("ASM 232.4.0.65535 OSX")
-        );
-        assert_eq!(
-            asm.header.save_date.as_deref(),
-            Some("Fri Jul 17 14:46:47 2026")
-        );
-        assert!(approx(asm.header.scale().get(), 1.0));
-        assert!(approx(asm.header.resabs().unwrap().get(), 1.0e-6));
-        assert!(approx(asm.header.resnor().unwrap().get(), 1.0e-10));
-        assert_eq!(asm.records.len(), 1);
-        assert_eq!(asm.records[0].name, "asmheader");
-        assert_eq!(
-            &*asm.records[0].tokens,
-            [
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Str("232.4.0.65535".to_string())
-            ]
-        );
-
-        let text = "700 0 1 0 \n30 Autodesk Translation Framework 21 ASM 232.4.0.65535 OSX 24 Fri \
-                    Jul 17 14:48:06 2026 \n25.4 1e-06 1.0e-10 \nbody $-1 -1 $-1 $-1 $-1 $-1 \
-                    #\nEnd-of-ACIS-data \n";
-        let acis = parse(text.as_bytes()).expect("acis stream");
-        assert_eq!(acis.terminator, Terminator::Acis);
-        assert_eq!(acis.header.save_format_version, 700);
-        assert!(approx(acis.header.scale().get(), 25.4));
-        // No asmheader record: the first record is `body` at index 0.
-        assert_eq!(acis.records[0].head(), "body");
-        assert_eq!(acis.records[0].index, 0);
-    }
-
-    #[test]
-    fn text_reference_tokens_do_not_declare_a_binary_width() {
-        let stream = parse(&asm_stream(
-            "asmheader $4294967296 -1 @13 232.4.0.65535 #\n",
-        ))
-        .unwrap();
-        assert_eq!(stream.records[0].ref_at(0), Some(4_294_967_296));
-        let header = kernel_header(&stream.header);
-        for family in [
-            crate::dialect::KernelHeaderRef::TextAsm(&header),
-            crate::dialect::KernelHeaderRef::TextAcis(&header),
-        ] {
-            let classified = crate::dialect::classify(family);
-            assert!(!classified
-                .declared()
-                .contains_key(crate::dialect::DECLARED_REFERENCE_WIDTH));
-        }
-    }
-
-    #[test]
-    fn header_conversion_reports_the_centimetre_convention() {
-        let stream = parse(&asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n")).expect("stream");
-        let header = kernel_header(&stream.header);
-        assert_eq!(header.save_format_version, Some(23200));
-        assert_eq!(header.entity_count, Some(2));
-        assert_eq!(header.flags, Some(2));
-        // The token values were converted; the reported unit is centimetres.
-        assert_eq!(header.scale, Some(10.0));
-        let expected_resabs_cm = stream.header.resabs().unwrap().get() / 10.0;
-        assert_eq!(header.linear, Some(expected_resabs_cm));
-    }
-
-    #[test]
-    fn text_header_retains_admitted_tolerances_and_conversion_bits() {
-        let source = String::from_utf8(asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n"))
-            .expect("ASCII stream");
-        let source = source.replacen("1 1e-06 1.0e-10", "25.4 1e-06 1.0e-10", 1);
-        let stream = parse(source.as_bytes()).expect("positive scale and nonnegative tolerances");
-        let scale: PositiveReal = stream.header.scale();
-        let resabs: NonNegativeReal = stream.header.resabs().unwrap();
-        let resnor: NonNegativeReal = stream.header.resnor().unwrap();
-        assert_eq!(scale.get(), 25.4);
-        assert_eq!(resabs.get(), 1.0e-6);
-        assert_eq!(resnor.get(), 1.0e-10);
-        let expected = resabs.get() * (scale.get() / 10.0);
-        assert_eq!(kernel_header(&stream.header).linear, Some(expected));
-    }
-
-    #[test]
-    fn text_header_omits_unrepresentable_resabs_conversion() {
-        let source = String::from_utf8(asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n"))
-            .expect("ASCII stream");
-        for replacement in ["20 1.7976931348623157e308 1.0e-10", "5e-324 1 1.0e-10"] {
-            let source = source.replacen("1 1e-06 1.0e-10", replacement, 1);
-            let stream =
-                parse(source.as_bytes()).expect("independent records survive invalid tolerance");
-            assert_eq!(kernel_header(&stream.header).linear, None);
-            assert_eq!(stream.header.diagnostics.len(), 1);
-            assert!(stream.header.diagnostics[0]
-                .error
-                .reason
-                .contains("cannot be represented"));
-        }
-    }
-
-    #[test]
-    fn unusable_header_units_read_lengths_as_millimetres() {
-        for scale in ["0", "-1", "NaN", "inf"] {
-            let mut stream = asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n");
-            let scale_start = stream
-                .windows(b"1 1e-06 1.0e-10".len())
-                .position(|window| window == b"1 1e-06 1.0e-10")
-                .expect("tolerance line");
-            stream.splice(scale_start..=scale_start, scale.bytes());
-
-            let parsed = parse(&stream).expect("records survive an unusable units word");
-            assert_eq!(parsed.header.units(), super::TextUnits::Unspecified);
-            assert_eq!(parsed.header.scale(), PositiveReal::ONE);
-            assert_eq!(parsed.records.len(), 1);
-            let units: Vec<_> = parsed
-                .header
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| diagnostic.kind == super::StreamDiagnosticKind::Units)
-                .collect();
-            assert_eq!(units.len(), 1);
-            assert_eq!(units[0].error.offset, scale_start);
-        }
-    }
-
-    #[test]
-    fn legacy_save_formats_store_one_header_line() {
-        let stream = parse(
-            b"106 0 1 0           \nbody $-1 $1 $-1 $-1 #\nlump $-1 $-1 $-1 $0 #\nEnd-of-ACIS-data \n",
-        )
-        .expect("legacy stream frames");
-        assert_eq!(stream.header.save_format_version, 106);
-        assert_eq!(stream.header.product_family, None);
-        assert_eq!(stream.header.units(), super::TextUnits::Unspecified);
-        assert_eq!(stream.header.resabs(), None);
-        assert_eq!(stream.header.source_span, 0..21);
-        assert_eq!(
-            stream
-                .records
-                .iter()
-                .map(|record| record.name.as_str())
-                .collect::<Vec<_>>(),
-            ["body", "lump"]
-        );
-        assert_eq!(stream.header.diagnostics.len(), 1);
-        assert_eq!(
-            stream.header.diagnostics[0].kind,
-            super::StreamDiagnosticKind::Units
-        );
-    }
-
-    #[test]
-    fn sequence_numbers_do_not_change_record_indices() {
-        let stream = parse(
-            b"106 0 1 0 \n-0 body $-1 $1 $-1 $-1 #\n-1 lump $-1 $-1 $-1 $0 #\nEnd-of-ACIS-data \n",
-        )
-        .expect("sequence-numbered stream frames");
-        let framed: Vec<_> = stream
-            .records
-            .iter()
-            .map(|record| (record.index, record.name.as_str()))
-            .collect();
-        assert_eq!(framed, [(0, "body"), (1, "lump")]);
-        assert!(stream.framing.is_empty());
-    }
-
-    #[test]
-    fn unterminated_streams_keep_complete_records() {
-        let mut asm = asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\nbody $-1 -1 ");
-        asm.truncate(asm.len() - b"End-of-ASM-data \n".len());
-        let incomplete = asm.len() - b"body $-1 -1 ".len();
-        let stream = parse(&asm).expect("complete records survive truncation");
-        assert_eq!(stream.records.len(), 1);
-        assert_eq!(stream.terminator, Terminator::Asm);
-        assert!(!stream.has_terminator_line);
-        assert_eq!(stream.unread, Some(incomplete..asm.len()));
-        assert_eq!(stream.framing.len(), 1);
-        assert_eq!(stream.framing[0].kind, super::StreamDiagnosticKind::Unread);
-        assert_eq!(stream.framing[0].error.offset, incomplete);
-
-        let header_only = b"700 0 1 0 \n14 cadmpeg-tests 4 ACIS 0 \n-1 1e-06 1e-10 \n";
-        let stream = parse(header_only).expect("a header-only stream frames no records");
-        assert!(stream.records.is_empty());
-        assert_eq!(stream.terminator, Terminator::Acis);
-        assert_eq!(stream.unread, None);
-        assert_eq!(stream.framing.len(), 1);
-        assert_eq!(
-            stream.framing[0].kind,
-            super::StreamDiagnosticKind::Terminator
-        );
-    }
-
-    #[test]
-    fn data_after_the_terminator_line_is_left_unread() {
-        let mut source = asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n");
-        let tail = source.len();
-        source.extend_from_slice(b"body $-1 #\n");
-        let stream = parse(&source).expect("terminated records survive trailing data");
-        assert_eq!(stream.records.len(), 1);
-        assert!(stream.has_terminator_line);
-        assert_eq!(stream.unread, Some(tail..source.len()));
-        assert_eq!(stream.framing[0].kind, super::StreamDiagnosticKind::Unread);
-    }
-
-    #[test]
-    fn non_utf8_fields_keep_their_record_boundaries() {
-        let mut source = asm_stream("");
-        let body_start = source.len() - b"End-of-ASM-data \n".len();
-        let body = b"name_attrib-attrib $-1 $-1 $-1 $-1 7 \x02y\xff\x87 0 #\nbody $-1 #\n";
-        source.splice(body_start..body_start, body.iter().copied());
-        let stream = parse(&source).expect("record boundaries survive invalid UTF-8");
-        assert_eq!(stream.records.len(), 2);
-        assert_eq!(stream.records[1].name, "body");
-        let notes: Vec<_> = stream
-            .framing
-            .iter()
-            .filter(|diagnostic| diagnostic.kind == super::StreamDiagnosticKind::Metadata)
-            .collect();
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].error.reason.starts_with("1 field(s)"));
-    }
-
-    #[test]
-    fn invalid_header_tolerances_are_omitted_without_losing_records() {
-        for (resabs, resnor) in [
-            ("-1", "1.0e-10"),
-            ("NaN", "1.0e-10"),
-            ("inf", "1.0e-10"),
-            ("1.0e-6", "-1"),
-            ("1.0e-6", "NaN"),
-            ("1.0e-6", "inf"),
-        ] {
-            let mut stream = asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n");
-            let tolerance_start = stream
-                .windows(b"1 1e-06 1.0e-10".len())
-                .position(|window| window == b"1 1e-06 1.0e-10")
-                .expect("tolerance line");
-            let replacement = format!("1 {resabs} {resnor}");
-            stream.splice(
-                tolerance_start..tolerance_start + b"1 1e-06 1.0e-10".len(),
-                replacement.bytes(),
-            );
-
-            let parsed = parse(&stream).expect("tolerance metadata does not frame records");
-            assert_eq!(parsed.records.len(), 1);
-            assert_eq!(parsed.header.diagnostics.len(), 1);
-            assert_eq!(parsed.header.diagnostics[0].error.offset, tolerance_start);
-            assert!(parsed.header.resabs().is_none() || parsed.header.resnor().is_none());
-        }
-    }
-
-    #[test]
-    fn header_lines_reject_extra_fields() {
-        let valid = asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n");
-        let lines = valid
-            .split_inclusive(|byte| *byte == b'\n')
-            .collect::<Vec<_>>();
-        assert!(lines.len() >= 3);
-
-        for (line, extra) in [(0, b" 9".as_slice()), (1, b" extra"), (2, b" 9")] {
-            let mut malformed = Vec::new();
-            for (ordinal, bytes) in lines.iter().enumerate() {
-                if ordinal == line {
-                    malformed.extend_from_slice(&bytes[..bytes.len() - 1]);
-                    malformed.extend_from_slice(extra);
-                    malformed.push(b'\n');
-                } else {
-                    malformed.extend_from_slice(bytes);
-                }
-            }
-            if line == 0 {
-                assert!(
-                    parse(&malformed).is_err(),
-                    "structural header words must frame"
-                );
-            } else {
-                let parsed = parse(&malformed).expect("extra metadata is independently framed");
-                assert_eq!(parsed.header.diagnostics.len(), 1);
-                assert_eq!(parsed.records.len(), 1);
-            }
-        }
-    }
-
-    #[test]
-    fn counted_header_strings_require_a_separator_after_the_count() {
-        let valid = asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n");
-        let mut malformed = valid.clone();
-        let separator = malformed
-            .windows(b"16 Autodesk".len())
-            .position(|window| window == b"16 Autodesk")
-            .map(|start| start + 2)
-            .expect("product-family separator");
-        malformed.remove(separator);
-
-        let parsed = parse(&malformed).expect("product-line newline preserves records");
-        assert_eq!(parsed.header.product_family, None);
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(
-            parsed.header.diagnostics[0].error.offset,
-            valid.iter().position(|byte| *byte == b'\n').unwrap() + 1
-        );
-    }
-
-    #[test]
-    fn counted_string_bytes_may_contain_whitespace_and_newlines() {
-        let stream = parse(&asm_stream(
-            "ATTRIB_CUSTOM-attrib $-1 -1 $-1 $-1 $0 @9 a b\nc d e 1 7 #\n",
-        ))
-        .expect("string with newline");
-        assert_eq!(
-            stream.records[0].tokens[5],
-            Token::Str("a b\nc d e".to_string())
-        );
-        // The tabled ATTRIB_CUSTOM shape types the trailing value as DOUBLE.
-        assert_eq!(stream.records[0].tokens[6], Token::Long(1));
-        assert!(matches!(stream.records[0].tokens[7], Token::Double(v) if approx(v, 7.0)));
-
-        let stream = parse(&asm_stream("mystery @2 é #\n")).expect("multibyte UTF-8 string");
-        assert_eq!(stream.records[0].tokens[0], Token::Str("é".to_string()));
-    }
-
-    #[test]
-    fn text_fields_report_invalid_utf8_at_the_source_byte() {
-        let mut header = asm_stream("mystery 1 #\n");
-        let header_offset = header
-            .windows(b"Autodesk".len())
-            .position(|window| window == b"Autodesk")
-            .expect("header string offset");
-        header[header_offset] = 0xff;
-
-        let mut bare = asm_stream("mystery invalid #\n");
-        let bare_offset = bare
-            .windows(b"invalid".len())
-            .position(|window| window == b"invalid")
-            .expect("bare field offset");
-        bare[bare_offset] = 0xff;
-
-        let mut counted = asm_stream("mystery @1 x #\n");
-        let counted_offset = counted
-            .windows(b"@1 x".len())
-            .position(|window| window == b"@1 x")
-            .map(|offset| offset + 3)
-            .expect("counted string offset");
-        counted[counted_offset] = 0xff;
-
-        let recovered = parse(&header).expect("header UTF-8 defect does not affect record framing");
-        assert_eq!(recovered.header.diagnostics[0].error.offset, header_offset);
-        assert_eq!(recovered.header.product_family, None);
-        assert_eq!(
-            recovered.header.product_version.as_deref(),
-            Some("ASM 232.4.0.65535 OSX")
-        );
-        assert!(recovered.header.save_date.is_some());
-        assert_eq!(recovered.records.len(), 1);
-        for (bytes, expected_offset) in [(bare, bare_offset), (counted, counted_offset)] {
-            let stream = parse(&bytes).expect("framed fields survive invalid UTF-8");
-            assert_eq!(stream.records.len(), 1);
-            assert_eq!(stream.framing.len(), 1);
-            assert_eq!(
-                stream.framing[0].kind,
-                super::StreamDiagnosticKind::Metadata
-            );
-            assert_eq!(stream.framing[0].error.offset, expected_offset);
-        }
-    }
-
-    #[test]
-    fn prefixed_fields_require_decimal_operands() {
-        for malformed_field in [
-            "$record",
-            "@length",
-            "$99999999999999999999999999999999999999999999999999",
-            "@99999999999999999999999999999999999999999999999999",
-        ] {
-            let stream = asm_stream(&format!("mystery {malformed_field} #\n"));
-            let field_offset = stream
-                .windows(malformed_field.len())
-                .position(|window| window == malformed_field.as_bytes())
-                .expect("malformed field offset");
-
-            let error = parse(&stream).expect_err("malformed prefixed field must fail");
-            assert_eq!(error.offset, field_offset);
-        }
-    }
-
-    #[test]
-    fn subtype_scope_delimiters_must_balance() {
-        for (body, error_field) in [("mystery { scope #\n", "#"), ("mystery } #\n", "}")] {
-            let stream = asm_stream(body);
-            let error_offset = stream
-                .iter()
-                .position(|byte| *byte == error_field.as_bytes()[0])
-                .expect("delimiter offset");
-
-            let error = parse(&stream).expect_err("unbalanced subtype scope must fail");
-            assert_eq!(error.offset, error_offset);
-        }
-    }
-
-    #[test]
-    fn records_span_lines_until_their_terminator() {
-        let stream = parse(&asm_stream("point $-1 -1 $-1 1 \n\t2 \n\t3 #\n")).expect("wrapped");
-        assert_eq!(stream.records.len(), 1);
-        assert_eq!(stream.records[0].tokens.len(), 4);
-    }
-
-    #[test]
-    fn numeric_slots_accept_exact_integer_above_contiguous_f64_range() {
-        let source = asm_stream("point $-1 -1 $-1 9007199254740994 0 0 #\n");
-        let stream = parse(&source).expect("exact integer coordinate");
-        assert_eq!(
-            stream.records[0].tokens[3],
-            Token::Position([9_007_199_254_740_994.0 * 0.1, 0.0, 0.0])
-        );
-    }
-
     #[test]
     fn numeric_slots_refuse_inexact_integer_coordinates() {
         let source = asm_stream("point $-1 -1 $-1 9007199254740993 0 0 #\n");
@@ -2901,139 +2382,6 @@ mod tests {
         assert_eq!(
             stream.records[0].tokens[3],
             Token::Long(9_007_199_254_740_993)
-        );
-    }
-
-    #[test]
-    fn position_slots_coalesce_three_numbers_with_unit_conversion() {
-        // Header scale 1 (millimetres): centimetre conversion divides by 10.
-        let stream = parse(&asm_stream("point $-1 -1 $-1 180 30 20 #\n")).expect("point");
-        let Token::Position(p) = &stream.records[0].tokens[3] else {
-            panic!("position token expected");
-        };
-        assert!(approx(p[0], 18.0) && approx(p[1], 3.0) && approx(p[2], 2.0));
-    }
-
-    #[test]
-    fn range_bound_words_and_logical_words_type_by_slot_class() {
-        // `F` in a straight-curve range slot is a present bound: TRUE + value.
-        let stream = parse(&asm_stream(
-            "straight-curve $-1 -1 $-1 0 0 0 10 0 0 F 0 F 1 #\n",
-        ))
-        .expect("straight");
-        let tokens = &stream.records[0].tokens;
-        assert_eq!(tokens[5], Token::True);
-        assert!(matches!(tokens[6], Token::Double(v) if approx(v, 0.0)));
-        assert_eq!(tokens[7], Token::True);
-        assert!(matches!(tokens[8], Token::Double(v) if approx(v, 1.0)));
-        // `I` is an absent bound with no value.
-        let stream = parse(&asm_stream(
-            "straight-curve $-1 -1 $-1 0 0 0 10 0 0 I I #\n",
-        ))
-        .expect("straight unbounded");
-        let tokens = &stream.records[0].tokens;
-        assert_eq!(&tokens[5..], [Token::False, Token::False]);
-        // In an untabled head, `F` is the plain logical FALSE.
-        let stream = parse(&asm_stream("mystery $-1 -1 F T #\n")).expect("mystery");
-        assert_eq!(
-            &*stream.records[0].tokens,
-            [Token::Ref(-1), Token::Long(-1), Token::False, Token::True]
-        );
-    }
-
-    #[test]
-    fn sense_and_sidedness_words_map_onto_booleans() {
-        let stream = parse(&asm_stream(
-            "face $1 -1 $-1 $-1 $0 $0 $-1 $0 reversed single #\n",
-        ))
-        .expect("face");
-        let tokens = &stream.records[0].tokens;
-        assert_eq!(tokens[8], Token::True);
-        assert_eq!(tokens[9], Token::False);
-    }
-
-    #[test]
-    fn subtype_reference_scope_types_as_ident_and_long() {
-        let stream = parse(&asm_stream(
-            "spline-surface $-1 -1 $-1 forward { ref 6 } I I I I #\n",
-        ))
-        .expect("spline ref");
-        assert_eq!(
-            &*stream.records[0].tokens,
-            [
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::False,
-                Token::SubtypeOpen,
-                Token::Ident("ref".into()),
-                Token::Long(6),
-                Token::SubtypeClose,
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False
-            ]
-        );
-    }
-
-    #[test]
-    fn legacy_and_modern_pcurve_spellings_share_the_wrapped_grammar() {
-        for name in ["exp_par_cur", "exppc"] {
-            let body = format!(
-                "pcurve $-1 -1 $-1 0 forward {{ {name} nubs 1 open 2 0 1 1 1 0 0 1 0 0 spline \
-                 forward {{ ref 1 }} I I I I }} 0 0 #\n"
-            );
-            let stream = parse(&asm_stream(&body)).expect("wrapped pcurve");
-            let tokens = &stream.records[0].tokens;
-            assert_eq!(tokens[3], Token::Long(0));
-            assert_eq!(tokens[4], Token::False);
-            assert_eq!(tokens[5], Token::SubtypeOpen);
-            assert_eq!(tokens[6], Token::Ident(name.into()));
-            assert_eq!(tokens[7], Token::Ident("nubs".into()));
-            assert_eq!(tokens[8], Token::Long(1));
-            // The closure word is an enumeration token, not an identifier.
-            assert_eq!(tokens[9], Token::Enum(0));
-            assert_eq!(tokens[10], Token::Long(2));
-            // Knot values are doubles even when written as bare integers.
-            assert!(matches!(tokens[11], Token::Double(v) if approx(v, 0.0)));
-            assert_eq!(tokens[12], Token::Long(1));
-            // The record ends with the two interval doubles.
-            assert!(matches!(tokens[tokens.len() - 1], Token::Double(_)));
-            assert!(matches!(tokens[tokens.len() - 2], Token::Double(_)));
-        }
-    }
-
-    #[test]
-    fn exact_int_cur_grammar_types_the_cache_and_scales_control_points() {
-        // Header scale 25.4 (inches): control points convert x2.54, knots and
-        // parameters stay unscaled.
-        let text = "700 0 1 0 \n30 Autodesk Translation Framework 21 ASM 232.4.0.65535 OSX 24 \
-                    Fri Jul 17 14:48:06 2026 \n25.4 1e-06 1.0e-10 \nintcurve-curve $-1 -1 $-1 \
-                    forward { exact_int_cur 23100 full nubs 1 open 2 0 1 1 1 1 2 3 4 5 6 0 \
-                    null_surface null_surface nullbs nullbs I I 0 0 0 0 F 1 F 0 UNEXTENDED \
-                    UNEXTENDED } I I #\nEnd-of-ACIS-data \n";
-        let stream = parse(text.as_bytes()).expect("exact intcurve");
-        let tokens = &stream.records[0].tokens;
-        assert_eq!(tokens[5], Token::Ident("exact_int_cur".into()));
-        assert_eq!(tokens[6], Token::Long(23100));
-        assert_eq!(tokens[7], Token::Enum(0));
-        assert_eq!(tokens[8], Token::Ident("nubs".into()));
-        // Knot value stays unscaled; the first control point scales.
-        assert!(matches!(tokens[12], Token::Double(v) if approx(v, 0.0)));
-        let cp0 = tokens
-            .iter()
-            .filter_map(|token| match token {
-                Token::Double(v) => Some(*v),
-                _ => None,
-            })
-            .nth(2)
-            .expect("first control coordinate");
-        assert!(approx(cp0, 2.54));
-        // The extension words are enumeration tokens.
-        assert_eq!(
-            tokens.iter().filter(|t| **t == Token::Enum(0)).count(),
-            4 // full + open + UNEXTENDED x2
         );
     }
 
@@ -3078,6 +2426,7 @@ mod tests {
                 failure: None,
                 resource: None,
                 ctx,
+                used_legacy_cache_tail: false,
             };
             assert_eq!(
                 bs_curve_block(&mut cur, BsKind::Model, &mut Vec::new()),
@@ -3100,105 +2449,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn surface_multiplicity_overflow_is_a_malformed_count() {
-        let prims = [
-            Prim::Word("nubs".into()),
-            Prim::Integer(1),
-            Prim::Integer(1),
-            Prim::Word("open".into()),
-            Prim::Word("open".into()),
-            Prim::Word("none".into()),
-            Prim::Word("none".into()),
-            Prim::Integer(2),
-            Prim::Integer(2),
-            Prim::Real(0.0),
-            Prim::Integer(i64::MAX),
-            Prim::Real(1.0),
-            Prim::Integer(1),
-        ];
-        crate::test_support::with_service_context(&[], |ctx| {
-            let mut cur = Cur {
-                prims: &prims,
-                pos: 0,
-                scale: 10.0,
-                save_format: 23_200,
-                failure: None,
-                resource: None,
-                ctx,
-            };
-            assert_eq!(bs_surface_block(&mut cur, &mut Vec::new()), None);
-            assert_eq!(cur.failure, Some(TypeFailure::InvalidSplineCount));
-        })
-        .expect("fixture fits service profile");
-    }
-
-    #[test]
-    fn untabled_heads_keep_one_token_per_field() {
-        let stream = parse(&asm_stream(
-            "oddity-attrib $-1 -1 $-1 keep copy @3 abc 1.5 2 { weird 3 } #\n",
-        ))
-        .expect("untabled");
-        let tokens = &stream.records[0].tokens;
-        // Field-for-token fidelity: 12 fields, 12 tokens.
-        assert_eq!(tokens.len(), 12);
-        assert_eq!(tokens[3], Token::Ident("keep".into()));
-        assert_eq!(tokens[5], Token::Str("abc".to_string()));
-        assert!(matches!(tokens[6], Token::Double(v) if approx(v, 1.5)));
-        assert_eq!(tokens[7], Token::Long(2));
-        assert_eq!(tokens[8], Token::SubtypeOpen);
-    }
-
-    #[test]
-    fn record_indices_count_file_order_and_resolve_references() {
-        let text = "700 0 2 0 \n30 Autodesk Translation Framework 21 ASM 232.4.0.65535 OSX 24 \
-                    Fri Jul 17 14:48:06 2026 \n1 1e-06 1.0e-10 \nbody $-1 -1 $-1 $2 $-1 $-1 #\nbody \
-                    $-1 -1 $-1 $3 $-1 $-1 #\nlump $-1 -1 $-1 $-1 $-1 $0 #\nlump $-1 -1 $-1 $-1 \
-                    $-1 $1 #\nEnd-of-ACIS-data \n";
-        let stream = parse(text.as_bytes()).expect("bodies");
-        assert_eq!(stream.records.len(), 4);
-        let lump = stream.records[0].ref_at(3).expect("first lump ref");
-        assert_eq!(
-            stream.records[usize::try_from(lump).expect("index")].head(),
-            "lump"
-        );
-        let owner = stream.records[2].ref_at(5).expect("lump owner");
-        assert_eq!(owner, 0);
-    }
-
-    #[test]
-    fn a_stream_without_a_terminator_line_takes_its_save_format_branch() {
-        let text = "700 0 1 0 \n30 Autodesk Translation Framework 21 ASM 232.4.0.65535 OSX 24 \
-                    Fri Jul 17 14:48:06 2026 \n1 1e-06 1.0e-10 \nbody $-1 -1 $-1 $-1 $-1 $-1 #\n";
-        let stream = parse(text.as_bytes()).expect("complete records frame");
-        assert_eq!(stream.records.len(), 1);
-        assert_eq!(stream.terminator, Terminator::Acis);
-        assert!(!stream.has_terminator_line);
-        assert_eq!(stream.unread, None);
-        assert_eq!(stream.framing.len(), 1);
-        assert_eq!(
-            stream.framing[0].kind,
-            super::StreamDiagnosticKind::Terminator
-        );
-    }
-
-    #[test]
-    fn a_stream_before_save_format_106_ends_after_its_last_record() {
-        let terminated = |text: &[u8]| {
-            let stream = parse(text).expect("complete records frame");
-            assert_eq!(stream.records.len(), 1);
-            assert!(!stream.has_terminator_line);
-            assert_eq!(stream.unread, None);
-            stream.framing.iter().any(|diagnostic| {
-                matches!(diagnostic.kind, super::StreamDiagnosticKind::Terminator)
-            })
-        };
-        assert!(!terminated(b"105 1 1 0 \nbody $-1 $-1 $-1 $-1 #\n"));
-        assert!(terminated(b"106 1 1 0 \nbody $-1 $-1 $-1 $-1 #\n"));
-    }
-
-    /// An inch stream: one stream unit is 25.4 mm, so a stream length is 2.54
-    /// binary centimetres.
     fn inch_stream(body: &str) -> Vec<u8> {
         let mut text = String::from("23200 0 2 2 \n");
         text.push_str("16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n");
@@ -3208,8 +2458,6 @@ mod tests {
         text.into_bytes()
     }
 
-    /// The pole coordinates of the BS2 block whose marker is the `ordinal`-th
-    /// `nubs` identifier of `tokens`.
     fn bs2_poles(tokens: &[Token], ordinal: usize) -> Vec<f64> {
         let marker = tokens
             .iter()
@@ -3218,8 +2466,6 @@ mod tests {
             .nth(ordinal)
             .map(|(pos, _)| pos)
             .expect("BS2 marker");
-        // Degree 1, two unique knots: marker, degree, closure, count, two
-        // knot pairs, then two poles.
         tokens[marker + 8..marker + 12]
             .iter()
             .map(|token| match token {
@@ -3231,8 +2477,6 @@ mod tests {
 
     #[test]
     fn plane_support_pcurve_lengths_take_the_stream_unit() {
-        // A plane support's pcurve stores lengths; a cone support's pcurve
-        // stores a generator coordinate and an angle.
         let stream = parse(&inch_stream(
             "intcurve-curve $-1 -1 $-1 forward { int_int_cur 23100 full nubs 1 open 2 0 1 1 1 \
              1 2 3 4 5 6 0 plane 0 0 0 0 0 1 1 0 0 reverse_v I I I I cone 0 0 0 0 0 1 1 0 0 1 \

@@ -2,15 +2,14 @@
 //! History lookup for the linked scopes of one timeline item.
 
 use super::body_recipe_operands::{recipes_by_id, LastBodyLinks};
-use crate::history_records::{AsmDeltaState, AsmHistory};
+use super::brep_source::{entity_in_brep_source, historical_brep_source};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The state pair of the one history whose BREP holds every candidate face of
-/// `operand`, when several histories store the pair.
 pub(super) fn operand_brep_history_state_pair<'a>(
     operand: &DesignBodyRecipeOperand,
     histories: &'a [AsmHistory],
@@ -27,17 +26,17 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     }
     for require_direct in [true, false] {
         let mut pairs = histories.iter().filter_map(|history| {
-            let pair = crate::history_records::states::state_pair_by(
+            let pair = cadmpeg_f3d_native::history_records::states::state_pair_by(
                 history,
                 state_id,
                 previous_state_id,
                 require_direct,
-                crate::history_records::states::transition_or_header_previous_state_id,
+                cadmpeg_f3d_native::history_records::states::transition_or_header_previous_state_id,
             )?;
-            let source = super::face_resolution::historical_brep_source(&pair.2.id)?;
+            let source = historical_brep_source(&pair.2.id)?;
             faces
                 .iter()
-                .all(|face| super::face_resolution::entity_in_brep_source(face.as_str(), source))
+                .all(|face| entity_in_brep_source(face.as_str(), source))
                 .then_some(pair)
         });
         if let Some(pair) = pairs.next() {
@@ -47,9 +46,6 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     None
 }
 
-/// One loss for each body-recipe operand whose history the BREP of its
-/// candidate faces selects, with the position of the operand. An operand whose
-/// recipe names the last link of one body in that same history has no loss.
 pub(crate) fn inferred_history_losses(
     operands: &[DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],

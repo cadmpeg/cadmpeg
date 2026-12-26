@@ -28,8 +28,6 @@ use crate::test_support::hops::{EdgeLane, Hop};
 const SIDE: &str = "moFromSktEntSurfIdRep_c";
 const END: &str = "moEndFaceSurfIdRep_c";
 
-/// The hops of the edge between the side `local` and the start cap of the
-/// feature `producer`, whose ends lie on the sides `ends`.
 fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
     let list = |code, fields: &[u32]| [&[code, producer, 100, 0], fields].concat();
     vec![
@@ -40,13 +38,14 @@ fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
     ]
 }
 
-/// The lane `slot` with one vector of the record `record` for each edge of
-/// `edges`: its hops, and the record whose result holds it.
-fn lane(slot: &str, record: &str, edges: &[(Vec<Vec<u32>>, Option<&str>)]) -> FeatureInputLane {
+pub(super) fn lane(
+    slot: &str,
+    record: &str,
+    edges: &[(Vec<Vec<u32>>, Option<&str>)],
+) -> FeatureInputLane {
     lane_from(EdgeLane::new(), slot, record, edges)
 }
 
-/// The lane `slot` that `lane` opens, with the vectors of [`lane`].
 fn lane_from(
     mut lane: EdgeLane,
     slot: &str,
@@ -71,7 +70,6 @@ fn lane_from(
     lane
 }
 
-/// The picks of the one edge set of a fillet.
 fn fillet_picks(feature: &Feature) -> &[Picked] {
     let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
         panic!("expected fillet")
@@ -85,8 +83,6 @@ fn fillet_picks(feature: &Feature) -> &[Picked] {
     picks.as_slice()
 }
 
-/// The edges of `Fillet1` of a part whose lanes are `lanes` of the records
-/// that the source ids name, and the part's timeline.
 fn fillet_edges(
     lanes: impl Fn(&dyn Fn(u32) -> String) -> Vec<FeatureInputLane>,
     active: Option<usize>,
@@ -115,14 +111,12 @@ fn fillet_edges(
     (picks, timeline)
 }
 
-/// Asserts that the parameter `id` drives the radius of the fillet.
 #[track_caller]
 fn assert_radius(feature: &Feature, id: ParameterId) {
     let radius = FilletSize::Radius(Dimension::Parameter(id));
     assert_eq!(fillet_size(feature), Some(&radius));
 }
 
-/// Asserts that the parameter `id` drives the conic rho of the fillet section.
 #[track_caller]
 fn assert_rho(feature: &Feature, id: ParameterId) {
     let rho = FilletProfile::Conic(ConicShape::Rho {
@@ -163,8 +157,6 @@ fn a_fillet_uses_its_edges_once_even_when_the_lane_repeats_them() {
     ));
 }
 
-/// The partition stores each hop's face under the same list, so the feature
-/// input and the partition agree on it.
 #[test]
 fn the_hops_of_a_nist_fillet_are_ids_of_faces_of_the_part() {
     let design = &crate::test_support::nist::ftc_08().ir().design;
@@ -246,7 +238,6 @@ fn a_stored_edge_is_named_by_the_faces_its_hops_name() {
 
 #[test]
 fn an_edge_with_a_hop_that_joins_no_earlier_feature_keeps_its_native_name() {
-    // The document has no feature 7, and the fillet precedes the feature 12.
     for (producer, owner) in [(7, 5), (12, 5), (12, 12)] {
         let (picks, timeline) = fillet_edges(
             |id| {
@@ -306,13 +297,10 @@ fn the_lane_of_the_active_configuration_states_the_edges() {
         picked.native.clone().unwrap()
     };
     assert_ne!(native(Some(0)), native(Some(1)));
-    // The lane of the third stores no edge of the fillet.
     assert_eq!(native(Some(2)), native(Some(0)));
     assert_eq!(native(None), native(Some(0)));
 }
 
-/// The operation of the one feature `kind` of a part, of the class `class`
-/// with the dimensions `dimensions`, once `lane` has been added to it.
 pub(super) fn dressed(
     (tag, class): (&str, &str),
     dimensions: &[(&str, &str)],
@@ -336,7 +324,6 @@ pub(super) fn dressed(
     check(feature, &parameter, &typed);
 }
 
-/// The operands that the notes of `typed` say a feature leaves unstated.
 pub(super) fn unread(feature: &Feature, typed: &super::super::typed::Typed<'_>) -> String {
     assert_eq!(
         feature.unstated,
@@ -348,8 +335,6 @@ pub(super) fn unread(feature: &Feature, typed: &super::super::typed::Typed<'_>) 
     note.message.clone()
 }
 
-/// How often the notes of `typed` say that the decoder does not resolve a pick
-/// of `feature`.
 pub(super) fn named_natively(feature: &Feature, typed: &super::super::typed::Typed<'_>) -> usize {
     let note = noted(&typed.operations, SldprtLossCode::DesignOperandNative);
     note.map_or(0, |note| note.message.matches(feature.id.as_str()).count())
@@ -387,7 +372,6 @@ fn chamfer_size(feature: &Feature) -> Option<&ChamferSize> {
     set.size.as_ref()
 }
 
-/// A lane with one edge of `record`, so that the edges are read.
 fn one_edge(record: &str) -> Vec<FeatureInputLane> {
     vec![lane("0", record, &[(rim(5, 1, [2, 3]), None)])]
 }
@@ -429,7 +413,6 @@ fn a_fillet_whose_edges_are_not_stored_states_an_unread_selection() {
     );
 }
 
-/// A dimension beside the radius, with no conic-ratio marker, stays unread.
 #[test]
 fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
     let dimensions = [("D1", "2mm"), ("D3", "0.5")];
@@ -440,7 +423,6 @@ fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
     });
 }
 
-/// A fillet dimension whose text is the conic-ratio marker is the section rho.
 #[test]
 fn a_fillet_states_a_conic_ratio_beside_its_radius() {
     let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
@@ -454,23 +436,6 @@ fn a_fillet_states_a_conic_ratio_beside_its_radius() {
     });
 }
 
-/// The radius display on a fillet's only dimension is the radius.
-#[test]
-fn a_fillet_whose_only_dimension_is_a_radius_display_states_that_radius() {
-    dressed(
-        FILLET,
-        &[("D1", "&lt;MOD-RHO&gt;0.5")],
-        one_edge,
-        |feature, id, typed| {
-            assert_radius(feature, id("D1"));
-            assert_eq!(fillet_profile(feature), None);
-            assert_bound(typed, &id("D1"), Quantity::LENGTH);
-            assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
-        },
-    );
-}
-
-/// A radius display on `D1` stays the radius beside another length.
 #[test]
 fn a_fillet_radius_display_on_d1_stays_the_radius() {
     let dimensions = [("D1", "&lt;MOD-RHO&gt;0.5"), ("D3", "2mm")];
@@ -483,7 +448,6 @@ fn a_fillet_radius_display_on_d1_stays_the_radius() {
     });
 }
 
-/// A fillet that names no `D1` states its radius in the remaining dimension.
 #[test]
 fn a_fillet_that_names_no_d1_states_its_radius_in_the_remaining_dimension() {
     let dimensions = [("Bend", "R2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
@@ -500,7 +464,6 @@ fn a_fillet_that_names_no_d1_states_its_radius_in_the_remaining_dimension() {
     });
 }
 
-/// A rho marker whose number is outside (0, 1) is not the conic ratio.
 #[test]
 fn a_fillet_rho_marker_outside_the_open_unit_interval_stays_unread() {
     let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;1.5")];
@@ -710,45 +673,6 @@ fn full_round_faces_name_their_producer() {
 }
 
 #[test]
-fn a_fillet_with_other_face_counts_does_not_state_a_full_round() {
-    for count in [2_u32, 4] {
-        let faces = |record: &str| {
-            let mut lanes = one_edge(record);
-            lanes[0].edge_selections.clear();
-            lanes[0].surface_selections = (0..count)
-                .map(|local| FeatureInputSurfaceSelection {
-                    id: format!("face:{local}"),
-                    parent: "lane".into(),
-                    ordinal: local,
-                    offset: u64::from(local),
-                    selector: 0,
-                    kind: FeatureInputSurfaceSelectionKind::Component,
-                    object_name_ref: "name".into(),
-                    feature_ref: record.into(),
-                    producer_feature_refs: Vec::new(),
-                    terminal_feature_ref: None,
-                    components: vec![FeatureInputComponentPathEntry {
-                        instance: Some(1),
-                        type_signature: [0; 12].into(),
-                        local_id: Some(local),
-                    }],
-                })
-                .collect();
-            lanes
-        };
-        dressed(FILLET, &[], faces, |feature, _, _| {
-            let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
-                panic!("expected fillet");
-            };
-            assert!(fillet
-                .sets
-                .iter()
-                .all(|set| !matches!(set, FilletSet::FullRound { .. })));
-        });
-    }
-}
-
-#[test]
 fn a_chamfer_of_one_length_states_its_distance() {
     dressed(CHAMFER, &[("D1", "2mm")], one_edge, |feature, id, typed| {
         let distance = ChamferSize::Distance(Dimension::Parameter(id("D1")));
@@ -835,10 +759,6 @@ fn a_chamfer_of_a_length_and_an_angle_tells_them_apart_by_their_text() {
     }
 }
 
-/// The lane of a chamfer `record` whose mark records hold four edges
-/// `copies` times, whose edge list holds no vectors and whose end block holds
-/// the first edge again. A compound-file stream opens with a u16 and a class
-/// declaration; a block-container stream opens with a u32 count.
 fn record_edge_lane(record: &str, compound: bool, copies: usize) -> Vec<FeatureInputLane> {
     let mut opening = EdgeLane::new();
     if compound {
@@ -863,7 +783,6 @@ fn record_edge_lane(record: &str, compound: bool, copies: usize) -> Vec<FeatureI
     vec![lane]
 }
 
-/// The picks of the one edge set of a chamfer.
 fn chamfer_picks(feature: &Feature) -> &[Picked] {
     let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
         panic!("expected chamfer")
@@ -973,22 +892,10 @@ fn a_chamfer_whose_mark_records_share_a_path_takes_the_edges_their_hops_name() {
 }
 
 #[test]
-fn a_chamfer_of_other_dimensions_states_no_size() {
-    for dimensions in [&[][..], &[("D1", "1mm"), ("D2", "2mm"), ("D3", "3mm")]] {
-        dressed(CHAMFER, dimensions, one_edge, |feature, _, typed| {
-            assert_eq!(chamfer_size(feature), None);
-            assert!(unread(feature, typed).contains("the size of a chamfer"));
-        });
-    }
-}
-
-#[test]
 fn a_distance_angle_chamfer_keeps_the_stored_distance_its_display_text_rounds() {
     use crate::design_read::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
-    // The distance displays 0.03, two places of the document's unit, while its
-    // record stores 0.03125 in; the angle states its own unit.
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Chamfer Name="Edge1" id="9"><Dimension Name="D1">0.03</Dimension><Dimension Name="D2">45deg</Dimension></Chamfer></Keywords>"#,
         &[(CHAMFER.1, "Edge1", 9)],

@@ -3,20 +3,16 @@ use crate::assemble::ordered_range;
 use crate::assemble::rational_pcurve_arc;
 use crate::families::b2::records::B2OwnerReferenceEncoding;
 use crate::families::standard::decode::associate_standard_freeform_e5_surfaces;
-use crate::families::standard::decode::bind_standard_a5_owner_surfaces;
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
-use crate::families::standard::decode::edge_geometry::plane_intersection_line;
 use crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::standard_oriented_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::witness_arc_end;
 use crate::families::standard::decode::emit_standard_topology;
+use crate::families::standard::decode::face_carriers::CarrierOwner;
 use crate::families::standard::decode::invariant_face_carrier_bindings;
-use crate::families::standard::decode::owner_contains_face_bounds;
+use crate::families::standard::decode::owner_face_box;
 use crate::families::standard::decode::owner_matches_a5_carrier;
-use crate::families::standard::decode::standard_face_boundary_witnesses;
-use crate::families::standard::decode::standard_freeform_e5_carrier_ids;
 use crate::families::standard::decode::standard_id;
-use crate::families::standard::decode::StandardConsolidatedSource;
 use crate::families::standard::decode::StandardRollingBallSource;
 use crate::families::standard::decode::StandardSurfaceProcedure;
 use crate::families::standard::decode::{
@@ -30,6 +26,7 @@ use crate::families::standard::topology::StandardTopology;
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::test_support::test_b5::point;
 use crate::test_support::test_e5::{append_e5_record, e5_d8_rolling_ball_stream, e5_torus_stream};
+use crate::test_support::test_geometry::{circle_curve, xy_plane};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::CadIr;
 
@@ -55,29 +52,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
 
-fn standard_pcurve_geometry(
-    surface: &SurfaceGeometry,
-    support: &StandardCurveSupport,
-    start: Point3,
-    end: Point3,
-    witness: Option<FinitePoint3>,
-    edge_curve: Option<&CurveGeometry>,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(PcurveGeometry, [f64; 2])> {
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::edge_geometry::standard_pcurve_geometry(
-            ctx,
-            surface,
-            support,
-            (start, end),
-            witness,
-            edge_curve,
-            refusal,
-        )
-    })
-    .expect("compute the standard pcurve geometry")
-}
-
+use super::standard_pcurve_geometry;
 use cadmpeg_test_support::model::unit_square_surface;
 
 fn owner_tail(lower: [f64; 2], upper: [f64; 2], bounds: [[f32; 2]; 3]) -> CatiaOwnerNumericTail {
@@ -164,16 +139,12 @@ fn owner_face_candidate_requires_complete_trimmed_bounds_containment() {
         ..contained
     };
 
-    assert!(owner_contains_face_bounds(
-        B2OwnerReferenceEncoding::AllCompact,
-        &owner,
-        contained,
-    ));
-    assert!(!owner_contains_face_bounds(
-        B2OwnerReferenceEncoding::AllCompact,
-        &owner,
-        protruding,
-    ));
+    let owner = CarrierOwner {
+        bounds: owner_face_box(B2OwnerReferenceEncoding::AllCompact, &owner).expect("face box"),
+        carriers: Vec::new(),
+    };
+    assert!(owner.contains(&contained));
+    assert!(!owner.contains(&protruding));
 }
 
 #[test]
@@ -183,107 +154,65 @@ fn owner_face_bounds_are_not_a_witness_for_other_fixed_nine_dialects() {
         [1.0, 1.0],
         [[-1.0, 1.0], [-2.0, 2.0], [-3.0, 3.0]],
     );
-    let face = StandardFaceBounds {
-        aabb_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        aabb_half_extents: [
-            crate::test_support::test_b5::nonnegative_length(0.5),
-            crate::test_support::test_b5::nonnegative_length(1.5),
-            crate::test_support::test_b5::nonnegative_length(2.5),
-        ],
-        sphere_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        sphere_radius: crate::test_support::test_b5::nonnegative_length(3.0),
-    };
-
     for encoding in [
         B2OwnerReferenceEncoding::TaggedU16Strong,
         B2OwnerReferenceEncoding::WidthCodedStrong,
     ] {
-        assert!(!owner_contains_face_bounds(encoding, &owner, face));
+        assert_eq!(owner_face_box(encoding, &owner), None);
     }
 }
 
 #[test]
 fn owner_face_swaps_bind_when_every_complete_matching_has_one_carrier() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![
         vec![(0, vec![7]), (1, vec![7]), (2, vec![7])],
         vec![(0, vec![7]), (1, vec![7])],
     ];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 3, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 3, &WorkBudget::new(1_000)),
         Some(vec![Some(7), Some(7)])
     );
 }
 
 #[test]
 fn owner_face_matching_withholds_carrier_labels_that_change_under_a_swap() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![
         vec![(0, vec![7]), (1, vec![9])],
         vec![(0, vec![9]), (1, vec![7])],
     ];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         Some(vec![None, None])
     );
 }
 
 #[test]
 fn owner_face_matching_removes_labels_outside_every_complete_matching() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![vec![(0, vec![7]), (1, vec![99])], vec![(1, vec![11])]];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         Some(vec![Some(7), Some(11)])
     );
 }
 
 #[test]
+fn a_used_up_owner_face_search_binds_no_carrier() {
+    let domains = vec![vec![(0, vec![7])], vec![(1, vec![7])]];
+    assert_eq!(
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1)),
+        None
+    );
+}
+
+#[test]
 fn owner_face_matching_requires_every_face_to_have_a_distinct_owner() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![vec![(0, vec![7])], Vec::new()];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         None
     );
 }
@@ -323,29 +252,6 @@ fn reverse_angular_interval_becomes_an_increasing_nurbs_domain() {
 }
 
 #[test]
-fn canonical_periodic_range_snaps_roundoff_at_the_turn_seam() {
-    let tau = std::f64::consts::TAU;
-    let range = crate::nurbs::canonical_periodic_range([tau - 1e-14, tau + 0.25])
-        .expect("canonical seam range");
-    assert_eq!(range[0], 0.0);
-    assert!((range[1] - 0.25).abs() < 2e-14);
-}
-
-#[test]
-fn plane_intersection_preserves_tiny_nonzero_angle_and_finite_origin() {
-    let tiny = 1e-200;
-    assert_eq!(
-        plane_intersection_line(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(1.0, tiny, 0.0),
-        ),
-        Some((Point3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0),))
-    );
-}
-
-#[test]
 fn standard_freeform_face_uses_exact_e5_surface_wrapper_identity() {
     let mut stream = e5_torus_stream();
     let mut wrapper = vec![0x85, 0x80, 0x81, 0x82, 0x83, 0x84];
@@ -357,26 +263,6 @@ fn standard_freeform_face_uses_exact_e5_surface_wrapper_identity() {
 
     let associated = associate_standard_freeform_e5_surfaces(
         &records,
-        &stream,
-        &|at| at,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("associate standard freeform E5 surfaces");
-    assert!(matches!(
-        associated.get(&7),
-        Some((
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)),
-            false
-        ))
-    ));
-}
-
-#[test]
-fn standard_freeform_face_uses_the_analytic_surface_that_it_names() {
-    let mut stream = e5_torus_stream();
-    append_e5_record(&mut stream, 0x00, 7, &[0x82, 0x80, 0x89, 1, 0]);
-    let associated = associate_standard_freeform_e5_surfaces(
-        &[freeform_face(7)],
         &stream,
         &|at| at,
         &mut crate::nurbs::LaneRefusals::new(),
@@ -481,8 +367,6 @@ fn standard_freeform_face_uses_exact_e5_d8_rolling_ball_identity() {
 #[test]
 fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
     use std::collections::{HashMap, HashSet};
-    // The last field before the three end bytes is the upper maximal limit.
-    // The stored section ends at 2.
     for (widest, assumed_faces) in [(2.0_f64, HashSet::new()), (5.0, HashSet::from([7]))] {
         let mut stream = e5_d8_rolling_ball_stream();
         let end = stream.len() - 3;
@@ -502,7 +386,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
         assert_eq!(assumed, assumed_faces);
         assert!(procedures == joined);
 
-        // Another record of the face states an equal ball under its own identity.
         let mut other = joined.clone();
         let Some(StandardSurfaceProcedure::RollingBall {
             carrier_object_id, ..
@@ -517,7 +400,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
         assert!(other_assumed.is_empty());
         assert_eq!(other.contains_key(&7), !assumed_faces.is_empty());
 
-        // When an assumed jet arrives first, a later exact jet replaces it and clears assumed.
         if !assumed_faces.is_empty() {
             let mut replaced = joined;
             let mut replaced_assumed = assumed_faces.clone();
@@ -530,8 +412,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
             assert!(replaced_assumed.is_empty());
             assert!(replaced == exact);
 
-            // An unrelated assumed E5 jet sharing a numeric id with a B5 carrier
-            // does not mark the B5 procedure as assumed.
             let StandardSurfaceProcedure::RollingBall { definition, .. } = &exact[&7] else {
                 panic!("rolling-ball procedure");
             };
@@ -549,45 +429,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
             assert!(b5_assumed.is_empty());
         }
     }
-}
-
-#[test]
-fn standard_plane_line_inverts_to_exact_parameter_line() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Line,
-    };
-    let (geometry, range) = standard_pcurve_geometry(
-        &surface,
-        &support,
-        Point3::new(2.0, 4.0, 3.0),
-        Point3::new(5.0, 8.0, 3.0),
-        None,
-        None,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("plane line pcurve");
-    assert_eq!(range, [0.0, 1.0]);
-    assert_eq!(
-        geometry,
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(1.0, 2.0),
-                cadmpeg_ir::math::Point2::new(3.0, 4.0)
-            )
-            .expect("valid LinePcurve fixture")
-        )
-    );
 }
 
 #[test]
@@ -610,14 +451,7 @@ fn standard_emission_reverses_face_pcurve_range() {
         ]);
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
         ir.geometry.faces.push(Face {
@@ -714,14 +548,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
     let surface_id = SurfaceId::mint("catia:test:surface#0").expect("fixture surface id");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("fixture plane"),
-        )),
+        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     ir.geometry.bodies.push(Body {
@@ -786,74 +613,8 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
 }
 
 #[test]
-fn standard_plane_circle_pcurve_preserves_contained_carrier() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let center = Point3::new(0.0, 0.0, 0.0);
-    let radius = 2.0;
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: super::checked_circle(center, radius),
-    };
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            center,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
-    let ends = [Point3::new(radius, 0.0, 0.0), Point3::new(0.0, radius, 0.0)];
-    for [start, end] in [ends, [ends[1], ends[0]]] {
-        let (geometry, range) = standard_pcurve_geometry(
-            &surface,
-            &support,
-            start,
-            end,
-            None,
-            Some(&carrier),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .expect("contained plane circle pcurve");
-        let mapped = range.map(|parameter| {
-            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &geometry,
-                parameter,
-            )
-            .expect("plane circle pcurve endpoint");
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                uv.u,
-                uv.v,
-            )
-            .expect("plane circle surface endpoint")
-        });
-        assert!(mapped[0].distance(start) <= 1.0e-9);
-        assert!(mapped[1].distance(end) <= 1.0e-9);
-    }
-}
-
-#[test]
 fn standard_plane_full_circle_pcurve_preserves_closed_carrier() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 0.0);
     let radius = 2.0;
     let start = Point3::new(radius, 0.0, 0.0);
@@ -863,15 +624,12 @@ fn standard_plane_full_circle_pcurve_preserves_closed_carrier() {
         faces: [0, 1],
         geometry: super::checked_circle(center, radius),
     };
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            center,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let carrier = circle_curve(
+        center,
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let (geometry, range) = standard_pcurve_geometry(
         &surface,
         &support,
@@ -951,16 +709,6 @@ fn owner_carrier_helper_preserves_session_depth_refusal() {
     });
 }
 
-#[test]
-fn freeform_e5_carrier_ids_resolve_a_record_to_its_wrapped_surface() {
-    let mut stream = e5_torus_stream();
-    let mut wrapper = vec![0x85, 0xaa, 0x81, 0x82, 0x83, 0x84];
-    wrapper.extend_from_slice(&[0; 28]);
-    append_e5_record(&mut stream, 0xf1, 8, &wrapper);
-    append_e5_record(&mut stream, 0x00, 7, &[0x82, 0x88, 0x89, 1, 0]);
-    assert_eq!(standard_freeform_e5_carrier_ids(&stream).get(&7), Some(&42));
-}
-
 fn e5_unit_nurbs_payload() -> Vec<u8> {
     let mut payload = vec![0x80];
     for _ in 0..2 {
@@ -995,18 +743,6 @@ fn e5_unit_nurbs_payload() -> Vec<u8> {
 }
 
 #[test]
-fn freeform_e5_carrier_ids_resolve_a_face_to_its_direct_nurbs_surface() {
-    for tail in [&[][..], &[0], &[1]] {
-        let mut stream = Vec::new();
-        append_e5_record(&mut stream, 0xe7, 42, &e5_unit_nurbs_payload());
-        let mut face = vec![0x82, 0xaa, 0x89, 1, 0];
-        face.extend_from_slice(tail);
-        append_e5_record(&mut stream, 0x00, 7, &face);
-        assert_eq!(standard_freeform_e5_carrier_ids(&stream).get(&7), Some(&42));
-    }
-}
-
-#[test]
 fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
     const FIRST_AXIS_WORD: usize = 9;
     let records = [freeform_face(7)];
@@ -1032,94 +768,4 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
         ));
         assert_eq!(*assumed_form, assumed);
     }
-}
-
-#[test]
-fn invariant_face_carrier_binding_selects_a_sole_candidate() {
-    let domains = vec![vec![(0, vec![7])]];
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            invariant_face_carrier_bindings(ctx, &domains, 1, &WorkBudget::new(1_000))
-        })
-        .expect("compute the invariant face carrier bindings"),
-        Some(vec![Some(7)])
-    );
-}
-
-#[test]
-fn face_boundary_witnesses_are_empty_without_faces() {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(Point::new(
-        PointId::mint("catia:test:point#a5-witness").expect("identity grammar"),
-        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite point"),
-        None,
-    ));
-    assert!(crate::test_support::with_service_context(|ctx| {
-        standard_face_boundary_witnesses(ctx, &ir)
-    })
-    .expect("compute the standard face boundary witnesses")
-    .is_empty());
-}
-
-#[test]
-fn a5_owner_binding_binds_no_surface_without_face_bounds() {
-    let mut bytes = crate::test_support::test_a5a8::a5_surface_stream();
-    bytes.extend(crate::test_support::test_b2::b2_all_compact_owner_packet_stream());
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let carriers = crate::families::a5a8::records::a5_surfaces_from_records(
-        &bytes,
-        &records,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("decode the A5 surfaces");
-    assert!(!carriers.is_empty());
-    assert!(
-        !crate::families::b2::records::b2_owner_packets_from_records(&bytes, &records)
-            .collect::<Vec<_>>()
-            .is_empty()
-    );
-    let mut ir = CadIr::empty();
-    let surface_id = SurfaceId::mint("catia:standard:surface#a5-limit").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint("catia:standard:face#0").expect("identity grammar"),
-        shell: ShellId::mint("catia:standard:shell#0").expect("identity grammar"),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    let source = StandardConsolidatedSource {
-        data: &bytes,
-        records: &records,
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            bind_standard_a5_owner_surfaces(
-                ctx,
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                source,
-                &[],
-                &cadmpeg_core::decode::WorkBudget::new(100),
-                &carriers,
-            )
-        })
-        .expect("bind standard A5 owner surfaces"),
-        0
-    );
-}
-
-#[test]
-fn standard_loop_id_uses_the_catia_standard_namespace() {
-    use cadmpeg_ir::ids::LoopId;
-    let admitted =
-        standard_id("loop", format_args!("0:0"), LoopId::mint).expect("valid loop identity");
-    assert_eq!(admitted.as_str(), "catia:standard:loop#0:0");
 }

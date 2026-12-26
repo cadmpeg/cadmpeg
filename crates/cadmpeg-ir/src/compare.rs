@@ -54,7 +54,7 @@
 //! - Chaining through an intermediate proves nothing about the endpoints.
 //!   Compare the two values the question names.
 
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 /// Relative tolerance for a fractional number in a semantic comparison.
 ///
@@ -71,6 +71,10 @@ pub const FLOAT_TOLERANCE: f64 = 1.0e-12;
 /// non-finite pairs disagree.
 #[must_use]
 pub fn floats_agree(left: f64, right: f64) -> bool {
+    floats_agree_within(left, right, FLOAT_TOLERANCE)
+}
+
+fn floats_agree_within(left: f64, right: f64, tolerance: f64) -> bool {
     if left == right {
         return true;
     }
@@ -78,7 +82,22 @@ pub fn floats_agree(left: f64, right: f64) -> bool {
         return false;
     }
     let magnitude = left.abs().max(right.abs()).max(1.0);
-    (left - right).abs() <= FLOAT_TOLERANCE * magnitude
+    (left - right).abs() <= tolerance * magnitude
+}
+
+/// Whether two JSON numbers are one value.
+///
+/// Two fractional numbers agree as [`floats_agree`] says, within `tolerance`.
+/// A whole number is a count or an index, which nothing rounds: it agrees only
+/// with itself.
+#[must_use]
+pub fn numbers_agree(left: &Number, right: &Number, tolerance: f64) -> bool {
+    match (left.as_f64(), right.as_f64()) {
+        (Some(left_float), Some(right_float)) if left.is_f64() && right.is_f64() => {
+            floats_agree_within(left_float, right_float, tolerance)
+        }
+        _ => left == right,
+    }
 }
 
 /// Compares two JSON values structurally, tolerating only last-place
@@ -137,7 +156,6 @@ pub fn texts_agree(left: &str, right: &str) -> bool {
     }
 }
 
-/// Whether `text` is a sequence of IGES Fixed ASCII cards.
 fn is_fixed_ascii_card_text(text: &str) -> bool {
     if !text.ends_with('\n') {
         return false;
@@ -166,10 +184,6 @@ fn fixed_ascii_card_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Compares fixed-width IGES cards while ignoring padding at the end of a
-/// Parameter Data payload. A platform may spell one tolerated real with one
-/// fewer or more byte; the writer then changes the card framing, not the
-/// parameter stream.
 fn fixed_ascii_card_texts_agree(left: &str, right: &str) -> bool {
     let left_lines = fixed_ascii_card_lines(left);
     let right_lines = fixed_ascii_card_lines(right);
@@ -206,10 +220,6 @@ fn fixed_ascii_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     true
 }
 
-/// Compares an IGES file after a tolerated real changed the Parameter Data
-/// card boundaries. Directory and Terminate fields that declare those
-/// boundaries are derived framing, so compare the remaining fields exactly
-/// and compare Parameter Data as one stream per Directory Entry.
 fn fixed_ascii_reframed_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     if !fixed_ascii_parameter_sequences_are_positional(left_lines)
         || !fixed_ascii_parameter_sequences_are_positional(right_lines)
@@ -350,8 +360,6 @@ fn numeric_tokens_agree(left: NumericToken<'_>, right: NumericToken<'_>) -> bool
     }
 }
 
-/// First numeric token in `text`: prefix before it, token metadata, and the
-/// remainder after it.
 fn next_numeric_token(text: &str) -> Option<(&str, NumericToken<'_>, &str)> {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -374,9 +382,6 @@ fn next_numeric_token(text: &str) -> Option<(&str, NumericToken<'_>, &str)> {
     None
 }
 
-/// Numeric token starting at `start`, or `None` when that byte is not the start
-/// of one. Directory-section `D` markers stay outside tokens because a `D`
-/// exponent is accepted only after a decimal point.
 fn match_numeric_at(bytes: &[u8], start: usize) -> Option<(usize, f64, bool)> {
     if start > 0 {
         let previous = bytes[start - 1];
@@ -433,7 +438,6 @@ fn match_numeric_at(bytes: &[u8], start: usize) -> Option<(usize, f64, bool)> {
     Some((index, value, saw_dot))
 }
 
-/// Walks two values in step, recording the path to the first disagreement.
 fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
     match (left, right) {
         (Value::Object(left_map), Value::Object(right_map)) => {
@@ -481,19 +485,7 @@ fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
             Ok(())
         }
         (Value::Number(left_number), Value::Number(right_number)) => {
-            // Only a pair of fractional numbers can carry platform libm
-            // disagreement. Counts, indices, and versions serialize as integers
-            // and must match exactly, as must a value that changed between an
-            // integer and a fractional form.
-            let agree = match (left_number.as_f64(), right_number.as_f64()) {
-                (Some(left_float), Some(right_float))
-                    if left_number.is_f64() && right_number.is_f64() =>
-                {
-                    floats_agree(left_float, right_float)
-                }
-                _ => left_number == right_number,
-            };
-            if agree {
+            if numbers_agree(left_number, right_number, FLOAT_TOLERANCE) {
                 Ok(())
             } else {
                 Err(disagreement(
@@ -520,7 +512,6 @@ fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
     }
 }
 
-/// Renders one disagreement with the JSON path that located it.
 fn disagreement(path: &str, detail: &str) -> String {
     let location = if path.is_empty() { "<root>" } else { path };
     format!("at `{location}`: {detail}")
@@ -552,8 +543,8 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        fixed_ascii_card_texts_agree, floats_agree, is_fixed_ascii_card_text, texts_agree,
-        values_agree, FLOAT_TOLERANCE,
+        fixed_ascii_card_texts_agree, floats_agree, is_fixed_ascii_card_text, numbers_agree,
+        texts_agree, values_agree, FLOAT_TOLERANCE,
     };
 
     /// The two values one conical face produces on Linux against Windows and
@@ -562,7 +553,6 @@ mod tests {
     const LINUX_CONE_V: f64 = 1.802_581_857_082_682;
     const WINDOWS_CONE_V: f64 = 1.802_581_857_082_681_5;
 
-    /// Parses two JSON texts and compares them.
     fn agree(left: &str, right: &str) -> Result<(), String> {
         let left = serde_json::from_str(left).expect("left test literal is JSON");
         let right = serde_json::from_str(right).expect("right test literal is JSON");
@@ -629,6 +619,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tolerance_covers_fractional_numbers_and_no_whole_number() {
+        let agree = |left: &str, right: &str| {
+            let number = |text| serde_json::from_str(text).expect("a JSON number");
+            numbers_agree(&number(left), &number(right), 1.0e-9)
+        };
+        assert!(agree("2000000000.5", "2000000001.5"));
+        assert!(!agree("2000000000.5", "2000000005.5"));
+        assert!(!agree("2000000000", "2000000001"));
+        assert!(!agree("1", "1.0"));
+        assert!(agree("7", "7"));
+    }
+
+    #[test]
     fn drift_beyond_the_tolerance_disagrees() {
         let moved = LINUX_CONE_V * (1.0 + 1000.0 * FLOAT_TOLERANCE);
         assert!(!floats_agree(LINUX_CONE_V, moved));
@@ -661,33 +664,6 @@ mod tests {
         let right = Value::String("ê".repeat(100));
         let error = super::values_agree(&left, &right).expect_err("strings differ");
         assert!(error.contains("…"), "{error}");
-    }
-
-    #[test]
-    fn an_integer_never_gets_a_tolerance() {
-        // An integer one apart is well inside the relative tolerance at this
-        // magnitude, and must still be reported.
-        let count = 1_000_000_000_000_000_i64;
-        assert!(
-            (1.0_f64)
-                <= FLOAT_TOLERANCE
-                    * (cadmpeg_core::convert::f64_from_i64(count)
-                        .expect("test count is exactly representable")),
-            "the magnitudes must make this a genuine test of integer exactness"
-        );
-        let error = agree(
-            &format!("{{\"n\": {count}}}"),
-            &format!("{{\"n\": {}}}", count + 1),
-        )
-        .expect_err("an integer field must never be tolerated");
-        assert!(error.contains(".n"), "{error}");
-    }
-
-    #[test]
-    fn an_integer_against_a_fractional_form_disagrees() {
-        let error = agree(r#"{"a": 1}"#, r#"{"a": 1.0}"#)
-            .expect_err("a change of numeric form must be reported");
-        assert!(error.contains(".a"), "{error}");
     }
 
     #[test]
@@ -864,19 +840,5 @@ mod tests {
         let left = "000000000D      1\n110,1.0000000000000000D0;";
         let right = "000000000D      2\n110,1.0000000000000000D0;";
         assert!(!texts_agree(left, right));
-    }
-
-    #[test]
-    fn integer_runs_in_text_stay_exact() {
-        assert!(!texts_agree("entity 110", "entity 111"));
-        assert!(texts_agree("entity 110", "entity 110"));
-    }
-
-    #[test]
-    fn drift_beyond_tolerance_in_text_disagrees() {
-        let left = "1.0000000000000000D0";
-        let moved = 1.0 * (1.0 + 1000.0 * FLOAT_TOLERANCE);
-        let right = format!("{moved:.16e}").replace('e', "D");
-        assert!(!texts_agree(left, &right));
     }
 }

@@ -26,15 +26,10 @@ pub(super) const CONSTRUCTION_COLLECTION: u32 = 11;
 /// The record of type `47C245A2-2DBE-4B1F-9C56-762F373BB0C8` the
 /// construction collection names.
 const RECORD_47C245A2: u32 = 21;
-/// The family name of a `WorkPlane` scope.
 const FAMILY: &str = "WorkPlane";
-/// The construction word of an offset plane (`refType` `2`).
 const OFFSET_CONSTRUCTION: u32 = 0;
-/// The placement `refType` of an offset plane.
 const OFFSET_REF_TYPE: u32 = 2;
-/// The plane kind of an offset plane entity.
 const PLANE_KIND: u32 = 1;
-/// The `EntityGenesis` value of a plane entity.
 const PLANE_GENESIS: u64 = 0;
 /// The display corners of a plane entity, in plane coordinates in cm: a
 /// stored pair `(a, a)`, `(29a, 29a)` of offset planes (f3d-open-items.md
@@ -43,16 +38,13 @@ const LOWER_CORNER: [f64; 2] = [0.075, 0.075];
 const UPPER_CORNER: [f64; 2] = [2.175, 2.175];
 /// The u32 at offset 219 of a `WorkPlane` item's placement path.
 const PATH_WORD: u32 = 0;
-/// The source kinds of the plane's two parameters.
 const ALONG_DISTANCE: &str = "AlongDistance";
 const EXTRA_OFFSET: &str = "ExtraOffset";
 
-/// The record indices of one `WorkPlane` item.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct PlaneRecords {
     pub(in crate::writer::generate::design) entity: u32,
     pub(in crate::writer::generate::design) scope: u32,
-    /// The `AlongDistance` parameter, owner and companion.
     pub(in crate::writer::generate::design) along: [u32; 3],
     pub(in crate::writer::generate::design) path: u32,
     path_stamps: u32,
@@ -64,21 +56,15 @@ pub(in crate::writer::generate::design) struct PlaneRecords {
     scope_stamps: u32,
     scope_companion: u32,
     tracked: u32,
-    /// The `ExtraOffset` parameter, owner and companion.
     pub(in crate::writer::generate::design) extra: [u32; 3],
     transform: u32,
     target: u32,
     second_identity: u32,
     tracking_flag: u32,
-    /// The position of the first `Sketch` item on the plane, which the item
-    /// precedes in the timeline.
     pub(in crate::writer::generate::design) before: usize,
 }
 
 impl PlaneRecords {
-    /// The records of a `WorkPlane` item before `Sketch` item `before`, from
-    /// record `next` in Fusion's record order, with their type rows pushed
-    /// to `rows`. Returns them and the next free index.
     pub(super) fn allocate(
         before: usize,
         mut next: u32,
@@ -139,8 +125,6 @@ impl PlaneRecords {
     }
 }
 
-/// Every record of the `WorkPlane` items of `ctx` and the construction
-/// collection that lists their plane entities.
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), RecordFailure> {
     if ctx.roster.planes.is_empty() {
         return Ok(());
@@ -188,8 +172,6 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
     collection(ctx, out).map_err(RecordFailure::from)
 }
 
-/// The construction collection with the plane entities of the `WorkPlane`
-/// items in timeline order and the `WorkPlane` counter.
 fn collection(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
     let entities = ctx
         .roster
@@ -224,15 +206,12 @@ fn collection(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecErr
     Ok(())
 }
 
-/// Writes the records of one `WorkPlane` item.
 struct Item<'a> {
     ctx: &'a Context<'a>,
     classes: &'a Classes,
     records: &'a PlaneRecords,
     planned: &'a PlannedPlane<'a>,
-    /// The item's ordinal in the `WorkPlane` family, from `1`.
     ordinal: u32,
-    /// Whether the item stands after the timeline marker.
     rolled_back: bool,
 }
 
@@ -282,8 +261,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The plane entity: the constructed plane, its display corners and
-    /// name, and the tail naming the collection and the scope.
     fn entity(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let records = self.records;
         out.record(&self.ctx.class(types::ORIGIN_PLANE.guid)?, records.entity)
@@ -319,9 +296,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The `WorkPlane` scope with its 78-byte item tail, the scope's
-    /// record-timestamp table, item-tail companion and tracked-results
-    /// table.
     fn scope(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         let stamp = self.ctx.values.stamps.scope;
@@ -373,8 +347,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The offset placement, its record-timestamp table, item-tail companion
-    /// and tracking flag.
     fn placement(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         let stamp = self.ctx.values.stamps.scope;

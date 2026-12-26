@@ -6,10 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
@@ -54,7 +54,6 @@ macro_rules! topology_arenas {
 
 macro_rules! declare_arenas {
     ($($field:ident: $arena:ident,)*) => {
-        /// A `Topology` arena.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(super) enum Arena {
             $($arena,)*
@@ -74,7 +73,6 @@ macro_rules! declare_arenas {
             }
         }
 
-        /// Each record of `topology`: its arena, identity, and index.
         pub(super) fn records(topology: &Topology) -> Vec<(Arena, &str, usize)> {
             let mut records = Vec::new();
             $(for (at, record) in topology.$field.iter().enumerate() {
@@ -83,7 +81,6 @@ macro_rules! declare_arenas {
             records
         }
 
-        /// Reserves exact arena capacity in `into` for every record in `records`.
         fn reserve_arenas(into: &mut Topology, records: &[Located<'_>]) {
             #[derive(Default)]
             struct Counts {
@@ -101,7 +98,6 @@ macro_rules! declare_arenas {
         }
 
         impl Located<'_> {
-            /// Appends a copy of the record to its arena of `into`.
             fn copy_into(self, into: &mut Topology) {
                 match self.arena {
                     $(Arena::$arena => into
@@ -140,8 +136,6 @@ impl Arena {
         }
     }
 
-    /// The name kind of an entity of this arena; a subdivision cage and a
-    /// record no `EntityRef` names have none.
     pub(super) const fn name_kind(self) -> Option<NameKind> {
         match self {
             Self::Body => Some(NameKind::Body),
@@ -161,8 +155,6 @@ impl fmt::Display for Arena {
     }
 }
 
-/// A topology record of a state: the `Topology` that holds it, its index
-/// there, and its slot in the [`RefGraph`] of the walk.
 #[derive(Clone, Copy)]
 struct Located<'a> {
     arena: Arena,
@@ -171,15 +163,11 @@ struct Located<'a> {
     slot: u32,
 }
 
-/// The records that a current state's bodies reach (as `RefGraph` slots), and
-/// their name entries.
 struct ExtentSlots<'a> {
     slots: Vec<u32>,
     names: BTreeMap<&'a EntityRef, &'a NameEntry>,
 }
 
-/// What the bottom of a chain of bases reads: `'a` borrows the document and
-/// `'g` the reference graph of the walk.
 type SlotNames<'a> = HashMap<u32, Vec<(&'a EntityRef, &'a NameEntry)>>;
 
 struct Resolver<'a, 'g, 'c> {
@@ -187,14 +175,9 @@ struct Resolver<'a, 'g, 'c> {
     graph: &'g RefGraph<'g>,
     geom_first: u32,
     geom_len: usize,
-    /// Maps a `RefGraph` record id index (`0..graph.record_count()`) to its
-    /// first slot in `ir.geometry`, or `None` if absent from `ir.geometry`.
     geom_slot_by_id: Vec<Option<u32>>,
-    /// CSR offsets indexed by `slot - geom_first` (`len == geom_len + 1`).
     derived_child_offsets: Vec<u32>,
-    /// Derived child slots (body -> regions, shell -> faces).
     derived_child_slots: Vec<u32>,
-    /// The entries of `ir.design.names` by the slot of the record they name.
     names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
@@ -286,11 +269,8 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
     }
 }
 
-type ChunkPairs = Vec<Option<Vec<(u32, u32)>>>;
+const CHILD_CHUNK: usize = 2048;
 
-/// Build CSR mapping geometry `Body` slots -> `Region` slots and `Shell`
-/// slots -> `Face` slots (D29), preserving arena order and keeping the first
-/// slot on duplicate ids.
 fn build_derived_children_csr(
     geom: &Topology,
     graph: &RefGraph<'_>,
@@ -301,8 +281,6 @@ fn build_derived_children_csr(
     if geom_len == 0 {
         return (vec![0], Vec::new());
     }
-    let total_edges_hint = geom.regions.len() + geom.faces.len();
-    let workers = cadmpeg_core::parallelism();
     let lookup_slot = |id: &str| -> Option<u32> {
         graph
             .id(id)
@@ -320,99 +298,28 @@ fn build_derived_children_csr(
     };
     let region_base = geom_first + body_count_u32;
     let face_base = region_base + region_count_u32 + shell_count_u32;
-    let pairs: Vec<(u32, u32)> = if total_edges_hint >= 8192 && workers > 1 {
-        let region_count = geom.regions.len();
-        let chunk_size = 2048_usize;
-        let region_chunks = region_count.div_ceil(chunk_size);
-        let face_chunks = geom.faces.len().div_ceil(chunk_size);
-        let total_chunks = region_chunks + face_chunks;
-        let next = AtomicUsize::new(0);
-        let out: Mutex<ChunkPairs> = Mutex::new((0..total_chunks).map(|_| None).collect());
-        let worker = || loop {
-            let job = next.fetch_add(1, Ordering::Relaxed);
-            if job >= total_chunks {
-                break;
-            }
-            let mut local = Vec::new();
-            if job < region_chunks {
-                let start = job * chunk_size;
-                let end = (start + chunk_size).min(region_count);
-                local.reserve(end - start);
-                for (i, region) in geom.regions[start..end].iter().enumerate() {
-                    if let Some(parent_slot) = lookup_slot(region.body.as_str()) {
-                        if graph.located(parent_slot).arena == Arena::Body {
-                            let Ok(idx_u32) = u32::try_from(start + i) else {
-                                continue;
-                            };
-                            let own = index_from_u32(graph.own(region_base + idx_u32));
-                            if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                                local.push((parent_slot - geom_first, child_slot));
-                            }
-                        }
-                    }
-                }
-            } else {
-                let fjob = job - region_chunks;
-                let start = fjob * chunk_size;
-                let end = (start + chunk_size).min(geom.faces.len());
-                local.reserve(end - start);
-                for (i, face) in geom.faces[start..end].iter().enumerate() {
-                    if let Some(parent_slot) = lookup_slot(face.shell.as_str()) {
-                        if graph.located(parent_slot).arena == Arena::Shell {
-                            let Ok(idx_u32) = u32::try_from(start + i) else {
-                                continue;
-                            };
-                            let own = index_from_u32(graph.own(face_base + idx_u32));
-                            if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                                local.push((parent_slot - geom_first, child_slot));
-                            }
-                        }
-                    }
-                }
-            }
-            out.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)[job] = Some(local);
-        };
-        cadmpeg_core::parallelism::join_pool(workers.min(total_chunks) - 1, &worker, worker);
-        let parts = out
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total: usize = parts.iter().filter_map(Option::as_ref).map(Vec::len).sum();
-        let mut pairs = Vec::with_capacity(total);
-        for part in parts.into_iter().flatten() {
-            pairs.extend(part);
+    let pair = |parent: &str, arena: Arena, base: u32, at: usize| -> Option<(u32, u32)> {
+        let parent_slot = lookup_slot(parent)?;
+        if graph.located(parent_slot).arena != arena {
+            return None;
         }
-        pairs
-    } else {
-        let mut pairs = Vec::with_capacity(total_edges_hint);
-        for (i, region) in geom.regions.iter().enumerate() {
-            if let Some(parent_slot) = lookup_slot(region.body.as_str()) {
-                if graph.located(parent_slot).arena == Arena::Body {
-                    let Ok(idx_u32) = u32::try_from(i) else {
-                        continue;
-                    };
-                    let own = index_from_u32(graph.own(region_base + idx_u32));
-                    if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                        pairs.push((parent_slot - geom_first, child_slot));
-                    }
-                }
-            }
-        }
-        for (i, face) in geom.faces.iter().enumerate() {
-            if let Some(parent_slot) = lookup_slot(face.shell.as_str()) {
-                if graph.located(parent_slot).arena == Arena::Shell {
-                    let Ok(idx_u32) = u32::try_from(i) else {
-                        continue;
-                    };
-                    let own = index_from_u32(graph.own(face_base + idx_u32));
-                    if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                        pairs.push((parent_slot - geom_first, child_slot));
-                    }
-                }
-            }
-        }
-        pairs
+        let own = index_from_u32(graph.own(base + u32::try_from(at).ok()?));
+        let child_slot = geom_slot_by_id.get(own).copied().flatten()?;
+        Some((parent_slot - geom_first, child_slot))
     };
+    let children = geom.regions.len() + geom.faces.len();
+    let pairs = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(children >= 8192)
+        .map(children.div_ceil(CHILD_CHUNK), |chunk| {
+            let start = chunk * CHILD_CHUNK;
+            (start..children.min(start + CHILD_CHUNK))
+                .filter_map(|at| match at.checked_sub(geom.regions.len()) {
+                    None => pair(geom.regions[at].body.as_str(), Arena::Body, region_base, at),
+                    Some(at) => pair(geom.faces[at].shell.as_str(), Arena::Shell, face_base, at),
+                })
+                .collect::<Vec<_>>()
+        })
+        .concat();
     let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, geom_len + 1).collect();
     for &(parent_local, _) in &pairs {
         offsets[index_from_u32(parent_local) + 1] += 1;
@@ -434,11 +341,6 @@ fn build_derived_children_csr(
 }
 
 impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
-    /// The state a chain of bases ends on: nothing, or the extent of a
-    /// scope's current state at a position, its bodies and the records of the
-    /// current geometry they reach, through references and through the
-    /// derived child lists, their name entries, and its poses. `None` where
-    /// the scope has no current state there.
     fn bottom(&self, checks: bool, bottom: Bottom<'_>) -> Option<State<'g>> {
         let Bottom::Current(scope, position) = bottom else {
             return Some(State::empty(self.graph));
@@ -463,8 +365,6 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
         ))
     }
 
-    /// The topology records (as `RefGraph` slots) that `bodies` reach through
-    /// the derived child lists and references, with their name entries.
     fn geometry_extent<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
@@ -529,9 +429,6 @@ impl IdentitySet for HashSet<&str, FastBuildHasher> {
     }
 }
 
-/// Whether a reference to `target` from a state leaves it: the state does
-/// not hold `target` (`held` false), and `target` is a record of a
-/// `Topology` of the document or no record of it.
 pub(crate) fn leaves_state(
     held: bool,
     target: &str,
@@ -541,8 +438,6 @@ pub(crate) fn leaves_state(
     !held && (topology.contains(target) || !IdentitySet::contains(ids, target))
 }
 
-/// The topology arena of each record id of `topology`, keeping the first of
-/// a repeated one.
 fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
     let mut arenas = HashMap::default();
     for (arena, id, _) in records(topology) {
@@ -551,7 +446,6 @@ fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
     arenas
 }
 
-/// The `Topology` of each delta of `deltas`.
 fn delta_records<'a>(
     deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
 ) -> impl Iterator<Item = &'a Topology> {
@@ -638,7 +532,7 @@ pub(super) fn check_resolved_states(
             if wave.len() < 2 {
                 break;
             }
-            let forks = ctx.fork_each(workers, &wave, |fork_ctx, &idx| {
+            let checked = ctx.fork_prefix(workers, &wave, |fork_ctx, &idx| {
                 let weight = weights[idx];
                 let run = || {
                     let (below, roots) = &bottoms[idx];
@@ -687,16 +581,10 @@ pub(super) fn check_resolved_states(
                 }
                 run()
             });
-            let mut wave_refused = forks.len() < wave.len();
-            for fork in forks {
-                if !ctx.commit_fork(&fork) {
-                    wave_refused = true;
-                    break;
-                }
-                for (at, found) in fork.value {
-                    by_record[at] = found;
-                }
-                committed_bottoms += 1;
+            let wave_refused = checked.len() < wave.len();
+            committed_bottoms += checked.len();
+            for (at, found) in checked.into_iter().flatten() {
+                by_record[at] = found;
             }
             if wave_refused {
                 break;
@@ -710,9 +598,6 @@ pub(super) fn check_resolved_states(
         };
         let mut committed = 0;
         if bottoms.len() == 1 && workers > 1 && roots.len() > 1 {
-            // Each fork keeps a copy of the bottom. Bound the copies across all
-            // current bases by the amount of new topology. The empty bottom has
-            // only one group of roots.
             let changed = roots
                 .iter()
                 .filter_map(|&at| evaluations[at].content.as_ref())
@@ -726,8 +611,6 @@ pub(super) fn check_resolved_states(
             };
             let width = copies.min(workers).min(roots.len()).max(1);
             let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
-            // Each batch checks its states' rules on threads in proportion to
-            // the new topology below its roots.
             let weighted = batches
                 .iter()
                 .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
@@ -740,7 +623,7 @@ pub(super) fn check_resolved_states(
             #[cfg(test)]
             let cap =
                 crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-            let forks = ctx.fork_each(width, &weighted, |fork_ctx, &(batch, weight)| {
+            let checked = ctx.fork_prefix(width, &weighted, |fork_ctx, &(batch, weight)| {
                 let run = || {
                     let rules = StateRules::new(fork_ctx, ids.native_view());
                     let per_batch_cap = (workers / width).max(1);
@@ -778,11 +661,8 @@ pub(super) fn check_resolved_states(
                 }
                 run()
             });
-            for (fork, batch) in forks.into_iter().zip(&batches) {
-                if !ctx.commit_fork(&fork) {
-                    break;
-                }
-                for (at, found) in fork.value {
+            for (results, batch) in checked.into_iter().zip(&batches) {
+                for (at, found) in results {
                     by_record[at] = found;
                 }
                 committed += batch.len();
@@ -874,8 +754,6 @@ impl<'g> WalkBottom<'_, 'g, '_> {
     }
 }
 
-/// The vertices and edges that the deltas of `roots` and of every
-/// evaluation above them state, and one for each such evaluation.
 fn below_roots(evaluations: &[Evaluation], children: &[Vec<usize>], roots: &[usize]) -> usize {
     let mut stack = roots.to_vec();
     let mut weight = 0;
@@ -918,7 +796,6 @@ fn apply_evaluation<'a>(
     Ok(applied)
 }
 
-/// Every name entry of the current geometry names an entity of it.
 fn check_current_names(
     ir: &crate::document::CadIr,
     geometry: &HashMap<&str, Arena, FastBuildHasher>,
@@ -940,9 +817,6 @@ fn check_current_names(
     }
 }
 
-/// The resolved state's name, owner, member, instance-body, and pose entries
-/// name what the state holds; instance-body and pose paths resolve from
-/// `root`, the definition of the state's scope.
 fn check_entries(
     index: &DesignRecords<'_>,
     state: &State<'_>,
@@ -1030,10 +904,6 @@ fn check_entries(
     }
 }
 
-/// Each record of the resolved state references only topology records of the
-/// state: a reference to an id that the state does not hold is reported
-/// unless the id is a record of the document outside every `Topology`, which
-/// the reference checks resolve.
 fn check_closure(state: &State<'_>, evaluation: &str, findings: &mut Vec<Finding>) {
     for (id, target) in &state.open {
         super::error(
@@ -1189,7 +1059,6 @@ mod multi_scope_tests {
     };
     use crate::validate::design::records::DesignRecords;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn resolved_states_parallel_bottoms_matches_serial_on_multi_scope_refusals() {
@@ -1241,14 +1110,10 @@ mod multi_scope_tests {
             });
 
             let scope = DesignScope {
-                definition: scope_id.clone(),
                 roots: vec![tl_id],
                 active_configuration: Some(cfg_id.clone()),
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
                 current: ir.design.scopes[0].current.clone(),
-                unproduced: BTreeSet::default(),
-                unstated: None,
+                ..DesignScope::new(scope_id.clone())
             };
             ir.design.scopes.push(scope);
 
@@ -1308,7 +1173,6 @@ mod multi_scope_tests {
         assert!(ok_1 && ok_n);
         assert_eq!(findings_1, findings_n);
 
-        // Tighter recursion/refusal depth budget: 1T and 8T must match identically.
         let (ref_ok_1, ref_findings_1) = run(1, 1);
         let (ref_ok_n, ref_findings_n) = run(8, 1);
         assert_eq!(ref_ok_1, ref_ok_n);

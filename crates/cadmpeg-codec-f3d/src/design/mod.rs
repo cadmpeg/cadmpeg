@@ -10,6 +10,7 @@ pub(crate) mod body;
 pub(crate) mod components;
 pub(crate) mod configurations;
 pub(crate) mod constraints;
+mod curve_offset;
 pub(crate) mod datum;
 pub(crate) mod decode;
 pub(crate) mod dimensions;
@@ -28,10 +29,12 @@ pub(crate) mod profile_select;
 pub(crate) mod profiles;
 mod relation_kinds;
 pub(crate) mod revolutions;
+pub(crate) mod sketch_curves;
 pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
 pub(crate) mod sketches;
+mod solved_relation;
 pub(crate) mod stored_results;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -41,7 +44,7 @@ mod text;
 pub(crate) mod treatment_sets;
 pub(crate) mod trimmed_regions;
 
-use crate::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DesignFeatureFamily {
@@ -82,16 +85,17 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalHem,
     SheetMetalBend,
     SheetMetalConvert,
+    SheetMetalRip,
+    SheetMetalCornerClosure,
     SheetMetalContourFlange,
     SheetMetalUnfold,
     SheetMetalRefold,
 }
 
-/// Return the canonical operation family for a selected feature kind.
 pub(crate) fn design_feature_family(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> Option<DesignFeatureFamily> {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     match kind {
         Kind::Sketch => Some(DesignFeatureFamily::Sketch),
         Kind::Assemble | Kind::AsBuilt => Some(DesignFeatureFamily::Assemble),
@@ -130,6 +134,8 @@ pub(crate) fn design_feature_family(
         Kind::Hem => Some(DesignFeatureFamily::SheetMetalHem),
         Kind::Bend => Some(DesignFeatureFamily::SheetMetalBend),
         Kind::ConvertToSheetMetal => Some(DesignFeatureFamily::SheetMetalConvert),
+        Kind::Rip => Some(DesignFeatureFamily::SheetMetalRip),
+        Kind::CornerClosure => Some(DesignFeatureFamily::SheetMetalCornerClosure),
         Kind::ContourFlange => Some(DesignFeatureFamily::SheetMetalContourFlange),
         Kind::Unfold => Some(DesignFeatureFamily::SheetMetalUnfold),
         Kind::Refold => Some(DesignFeatureFamily::SheetMetalRefold),
@@ -175,11 +181,10 @@ pub(crate) fn design_feature_family(
     }
 }
 
-/// Whether a feature of `kind` makes a box, a cylinder, a sphere, or a torus.
 pub(crate) const fn is_solid_primitive(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     matches!(
         kind,
         Kind::BoxPrimitive | Kind::CylinderPrimitive | Kind::SpherePrimitive | Kind::TorusPrimitive
@@ -187,29 +192,27 @@ pub(crate) const fn is_solid_primitive(
 }
 
 /// Return whether `group` is the face seed group of a rectangular, circular,
-/// or Mirror pattern scope: role `0x0000001000000000` at scope-reference
-/// ordinal one.
+/// or Mirror pattern scope. It has role `0x0000001000000000`. A Mirror scope
+/// stores it at scope-reference ordinal one. A rectangular or circular pattern
+/// scope stores it before or after its parameter owners, and ordinal zero names
+/// another record.
 pub(crate) fn is_pattern_face_seed_group(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
-    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
 ) -> bool {
-    matches!(
-        design_feature_family(kind),
-        Some(
-            DesignFeatureFamily::RectangularPattern
-                | DesignFeatureFamily::CircularPattern
-                | DesignFeatureFamily::Mirror
-        )
-    ) && group.role() == crate::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
-        && group.scope_reference_ordinal == 1
+    let placed = match design_feature_family(kind) {
+        Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => {
+            group.scope_reference_ordinal != 0
+        }
+        Some(DesignFeatureFamily::Mirror) => group.scope_reference_ordinal == 1,
+        _ => false,
+    };
+    placed
+        && group.role() == cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
 }
 
-/// Return whether a Fillet or Chamfer scope stores a localized family name.
-///
-/// Canonical Fillet and Chamfer scopes require every selection to use a
-/// counted construction-operand group. Localized ones do not.
 fn is_localized_edge_treatment(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) -> bool {
     matches!(
         design_feature_family(&scope.kind()),
@@ -237,5 +240,3 @@ pub(crate) const fn construction_recipe_family_name_len(kind: ConstructionRecipe
         ConstructionRecipeKind::Vertex => b"vertex_recipe_data".len(),
     }
 }
-
-mod json_value;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes a body's B-rep as a `BrepArray` prim (spec §17).
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
@@ -13,7 +14,6 @@ use crate::brep::solid::{
 use crate::brep::{Brep, Catalog};
 use cadmpeg_ir::math::portable::Portable;
 
-/// The arrays of a `BrepArray` prim and the IR face of each of its faces.
 pub(super) struct BrepPrim {
     bounds: Option<[[f64; 3]; 2]>,
     trimmed: bool,
@@ -21,15 +21,10 @@ pub(super) struct BrepPrim {
     pub(super) faces: Vec<cadmpeg_ir::ids::FaceId>,
 }
 
-/// The `BrepArray` prim name of a body written with fallback prims.
 pub(super) const PRIM_NAME: &str = "Brep";
 
-/// The largest distance between two trim curves of a loop that join, as a
-/// fraction of the larger side of the parameter domain of the face surface.
 const TRIM_JOIN: f64 = 1e-9;
 
-/// Whether the trim curves of each loop of `brep`, a NURBS form with a trim
-/// curve for each oriented edge, join end to start within [`TRIM_JOIN`].
 fn loops_join(brep: &Brep) -> bool {
     let ends = |oriented: usize| {
         let (Catalog::Nurbs, index) = brep.oriented_edges.get(oriented)?.pcurve? else {
@@ -66,8 +61,6 @@ fn loops_join(brep: &Brep) -> bool {
     })
 }
 
-/// The binary32 value nearest `value` that does not lie on the inner side
-/// of it: below for a lower bound, above for an upper bound.
 fn outward(value: f64, upper: bool) -> f32 {
     let rounded = crate::text::value::round_f32(value);
     let inside = if upper {
@@ -110,8 +103,6 @@ struct Job<'ir> {
     has_wires: bool,
 }
 
-/// Geometry and losses in body order. Naming, placement and material paths
-/// depend on the parent prim and are resolved only at emission.
 pub(super) struct Prepared<'ir> {
     pub(super) body: &'ir cadmpeg_ir::ids::BodyId,
     pub(super) prims: Vec<super::Geometry<'ir>>,
@@ -226,9 +217,6 @@ impl<'ir> Prepared<'ir> {
         result
     }
 
-    /// Whether the trim curves of each loop of the NURBS form of `exported`
-    /// join end to start, or `None` when `exported` has no NURBS form with
-    /// trim curves.
     fn joined_trims(units: f64, exported: &records::Exported) -> Option<bool> {
         let records = exported.brep.divided(units);
         let converted = nurbs_only(&records)
@@ -237,7 +225,6 @@ impl<'ir> Prepared<'ir> {
         Some(loops_join(&converted.brep))
     }
 
-    /// The `BrepArray` arrays of the exported B-rep of `body`.
     fn packed(
         &mut self,
         units: f64,
@@ -346,7 +333,6 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
 }
 
 impl<'ir> Writer<'ir, '_> {
-    /// Batch whole bodies up to and including the one that reaches the face target.
     pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
     }
@@ -357,78 +343,32 @@ impl<'ir> Writer<'ir, '_> {
         target: usize,
         workers: usize,
     ) -> usize {
-        // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
-        if workers <= 1 || bodies.len() < 4 {
-            for &queued in bodies {
-                let job = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                }
-                .prepare(queued);
+        let wave_len = if workers <= 1 || bodies.len() < 4 {
+            1
+        } else {
+            self.index.child_lists();
+            workers.checked_mul(2).unwrap_or(workers).max(16)
+        };
+        'waves: for wave in bodies.chunks(wave_len) {
+            let prep = BodyJobPrep {
+                index: &self.index,
+                positions: &self.positions,
+                body_tessellations: &self.body_tessellations,
+                mesh_options: &self.mesh_options,
+            };
+            let prepared = Schedule::at_once(workers).map(wave.len(), |at| prep.prepare(wave[at]));
+            for job in prepared {
                 face_count += job.faces.len();
                 self.mesh_options
-                    .entry(queued.body.id.clone())
+                    .entry(job.body.id.clone())
                     .or_insert(job.display);
                 jobs.push(job);
                 if face_count >= target {
-                    break;
-                }
-            }
-        } else {
-            self.index.child_lists();
-            let wave_len = workers.checked_mul(2).unwrap_or(workers).max(16);
-            for chunk in bodies.chunks(wave_len) {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let collected = std::sync::Mutex::new(Vec::new());
-                let prep = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                };
-                let worker = || {
-                    let mut local = Vec::new();
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&queued) = chunk.get(idx) else {
-                            break;
-                        };
-                        local.push((idx, prep.prepare(queued)));
-                    }
-                    collected
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(local);
-                };
-                let helpers = workers.min(chunk.len()).max(1) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                let mut ordered: Vec<Option<Job<'ir>>> = (0..chunk.len()).map(|_| None).collect();
-                for part in collected
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    for (idx, job) in part {
-                        ordered[idx] = Some(job);
-                    }
-                }
-                for job in ordered.into_iter().flatten() {
-                    face_count += job.faces.len();
-                    self.mesh_options
-                        .entry(job.body.id.clone())
-                        .or_insert(job.display);
-                    jobs.push(job);
-                    if face_count >= target {
-                        break;
-                    }
-                }
-                if face_count >= target {
-                    break;
+                    break 'waves;
                 }
             }
         }
@@ -451,7 +391,6 @@ impl<'ir> Writer<'ir, '_> {
         jobs.len()
     }
 
-    /// Writes `packed` as a `BrepArray` prim named `name`.
     pub(super) fn brep_array_prim(
         &mut self,
         brep: BrepPrim,
@@ -739,8 +678,6 @@ impl Writer<'_, '_> {
     }
 }
 
-/// Writes packed NURBS curves under `prefix`, with control vertices of
-/// `point_type`.
 fn curves<const N: usize>(
     out: &mut super::Emitter,
     prefix: &str,

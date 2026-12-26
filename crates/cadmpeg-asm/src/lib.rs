@@ -13,7 +13,7 @@
 //! - [`ids`] carries the format namespace for emitted entity IDs.
 
 pub mod acis_header;
-pub mod acis_interned;
+mod analytic;
 pub mod asm_header;
 pub mod brep;
 pub mod dialect;

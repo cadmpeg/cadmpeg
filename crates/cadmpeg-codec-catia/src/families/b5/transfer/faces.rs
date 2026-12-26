@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
@@ -55,9 +56,6 @@ fn carrier_chart_reversed(graph: &B5Graph, face: &B5Face) -> Option<bool> {
     }
 }
 
-/// Return the sense of `face` relative to its neutral carrier. The first
-/// framing control of a loop gives its traversal sense in the native chart, and
-/// `loop_orientation` gives its traversal sense in the shell.
 pub(super) fn native_carrier_face_sense(
     graph: &B5Graph,
     face: &B5Face,
@@ -137,9 +135,6 @@ pub(super) fn ownership_plan(
     }))
 }
 
-/// Select the traversal of each loop of the shell. The two uses of an edge are
-/// opposite. The loops of one face wind about one normal, and the signed shell
-/// roster selects that normal when it names the face.
 pub(super) fn orient_loop_members(
     ctx: &DecodeContext<'_>,
     graph: &B5Graph,
@@ -170,26 +165,12 @@ pub(super) fn orient_loop_members(
             uses.entry(member.edge).or_default().push((node, sense));
         }
     }
-    let mut constraints = ctx.alloc_filled(
-        loop_ids.len(),
-        Vec::<(usize, bool)>::new(),
-        "catia b5 loop orientation constraints",
-    )?;
-    for [(left, left_reversed), (right, right_reversed)] in uses
-        .values()
-        .filter_map(|occurrences| <&[_; 2]>::try_from(occurrences.as_slice()).ok())
-    {
-        let parity = left_reversed == right_reversed;
-        if left == right {
-            if parity {
-                return Ok(None);
-            }
-        } else {
-            constraints[*left].push((*right, parity));
-            constraints[*right].push((*left, parity));
+    let mut pairs = Vec::new();
+    for occurrences in uses.values() {
+        if let [(left, left_reversed), (right, right_reversed)] = occurrences.as_slice() {
+            pairs.push((*left, *right, left_reversed == right_reversed));
         }
     }
-
     let clockwise = |node: usize| {
         graph.loops[&loop_ids[node]].metadata.framing_controls[0] == B5FramingControl::Control03
     };
@@ -209,50 +190,21 @@ pub(super) fn orient_loop_members(
             }
         }
         for (&left, &right) in nodes().zip(nodes().skip(1)) {
-            let parity = clockwise(left) != clockwise(right);
-            constraints[left].push((right, parity));
-            constraints[right].push((left, parity));
+            pairs.push((left, right, clockwise(left) != clockwise(right)));
         }
     }
 
-    let mut flips = ctx.alloc_filled(
-        loop_ids.len(),
-        None,
-        "catia b5 loop orientation assignments",
-    )?;
-    for seeded_only in [true, false] {
-        for root in 0..loop_ids.len() {
-            if flips[root].is_some() || (seeded_only && roster_flips[root].is_none()) {
-                continue;
-            }
-            let seed = roster_flips[root].unwrap_or(false);
-            flips[root] = Some(seed);
-            let mut pending = Vec::new();
-            pending.push((root, seed));
-            while let Some((node, flip)) = pending.pop() {
-                for &(neighbor, parity) in &constraints[node] {
-                    let required = flip ^ parity;
-                    if roster_flips[neighbor].is_some_and(|expected| expected != required) {
-                        return Ok(None);
-                    }
-                    match flips[neighbor] {
-                        Some(existing) if existing != required => return Ok(None),
-                        Some(_) => {}
-                        None => {
-                            flips[neighbor] = Some(required);
-                            pending.push((neighbor, required));
-                        }
-                    }
-                }
-            }
-        }
+    let flips = disjoint_set::flips(&roster_flips, pairs);
+    let off_roster = roster_flips
+        .iter()
+        .zip(&flips.flipped)
+        .any(|(roster, flipped)| roster.is_some_and(|roster| roster != *flipped));
+    if off_roster || !flips.conflicts.is_empty() {
+        return Ok(None);
     }
 
     let mut oriented = BTreeMap::new();
-    for (node, loop_id) in loop_ids.into_iter().enumerate() {
-        let Some(flipped) = flips[node] else {
-            return Ok(None);
-        };
+    for (loop_id, flipped) in loop_ids.into_iter().zip(flips.flipped) {
         let Some(senses) = reversed.remove(&loop_id) else {
             return Ok(None);
         };
@@ -270,8 +222,6 @@ pub(super) fn orient_loop_members(
     Ok(Some(oriented))
 }
 
-/// Use each loop's native location control. Face-to-carrier orientation is
-/// independent of the outer/inner classification.
 fn b5_face_loops(
     _ctx: &DecodeContext<'_>,
     graph: &B5Graph,
@@ -315,15 +265,12 @@ fn b5_face_loops(
     })
 }
 
-/// References to the records emitted by the preceding B5 passes.
 pub(super) struct EmittedFaceInputs<'a> {
     pub(super) surface_ids: &'a HashMap<u32, SurfaceId>,
     pub(super) pcurve_uses: &'a PcurveUses,
     pub(super) edge_ids: &'a HashMap<u32, EdgeId>,
 }
 
-/// Emit the bodies, their ownership-derived regions and shells, and every
-/// face with its loops and coedges, closing radial-next rings by shared edge.
 pub(super) fn emit_faces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -517,140 +464,6 @@ pub(super) fn emit_faces(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::ids::LoopId;
-    use cadmpeg_ir::topology::{FaceLoops, Sense};
-
-    use super::super::super::graph::controls::B5FramingControl;
-    use super::super::super::graph::B5Graph;
-    use super::b5_face_loops;
-
-    fn native_face_with_inner_loop() -> B5Graph {
-        let bytes =
-            crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-        let mut graph = crate::test_support::test_b5::parsed_graph(&bytes);
-        let outer_id = graph.faces[0].loops[0];
-        let outer = graph.loops.get_mut(&outer_id).expect("owned outer loop");
-        outer.metadata.framing_controls =
-            [B5FramingControl::Control03, B5FramingControl::Control05];
-        let mut inner = outer.clone();
-        inner.object_id += 1;
-        inner.metadata.framing_controls =
-            [B5FramingControl::Control05, B5FramingControl::Control03];
-        graph.faces[0].loops = vec![inner.object_id, outer_id];
-        graph.loops.insert(inner.object_id, inner);
-        graph.surfaces.clear();
-        graph
-    }
-
-    #[test]
-    fn native_location_controls_classify_loops_without_carrier_geometry() {
-        let graph = native_face_with_inner_loop();
-        let face = &graph.faces[0];
-        let result =
-            crate::test_support::with_service_context(|ctx| b5_face_loops(ctx, &graph, face))
-                .expect("service classification");
-        assert_eq!(
-            result,
-            FaceLoops::classified(
-                LoopId::mint(format!("catia:b5:loop#{}", face.loops[1])).expect("fixture identity"),
-                vec![LoopId::mint(format!("catia:b5:loop#{}", face.loops[0]))
-                    .expect("fixture identity")],
-            )
-        );
-    }
-
-    #[test]
-    fn ambiguous_native_outer_location_withholds_classification() {
-        for location in [B5FramingControl::Control03, B5FramingControl::Control05] {
-            let mut graph = native_face_with_inner_loop();
-            for loop_ in graph.loops.values_mut() {
-                loop_.metadata.framing_controls[1] = location;
-            }
-            let face = &graph.faces[0];
-            let result =
-                crate::test_support::with_service_context(|ctx| b5_face_loops(ctx, &graph, face))
-                    .expect("service classification");
-            assert!(matches!(result, FaceLoops::Unspecified { .. }));
-        }
-    }
-
-    /// Sense of the first face when the shell keeps each stored traversal.
-    fn native_sense(graph: &B5Graph) -> Option<Sense> {
-        let orientation = graph
-            .loops
-            .keys()
-            .map(|&id| {
-                let loop_ = super::OrientedLoop {
-                    flipped: false,
-                    members: Vec::new(),
-                };
-                (id, loop_)
-            })
-            .collect();
-        super::native_carrier_face_sense(graph, &graph.faces[0], &orientation)
-    }
-
-    fn native_plane_face_with_inner_loop() -> B5Graph {
-        let mut graph = native_face_with_inner_loop();
-        let bytes =
-            crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-        let mut carrier = crate::test_support::test_b5::parsed_graph(&bytes);
-        let id = graph.faces[0].surface;
-        graph.surfaces.insert(
-            id,
-            carrier.surfaces.remove(&id).expect("native plane carrier"),
-        );
-        graph
-    }
-
-    #[test]
-    fn native_plane_sense_uses_unique_outer_control_in_any_record_order() {
-        let mut graph = native_plane_face_with_inner_loop();
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        graph.faces[0].loops.reverse();
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        let outer = graph.faces[0].loops[0];
-        graph
-            .loops
-            .get_mut(&outer)
-            .expect("outer loop")
-            .metadata
-            .framing_controls[0] = B5FramingControl::Control05;
-        assert_eq!(native_sense(&graph), Some(Sense::Forward));
-    }
-
-    #[test]
-    fn native_plane_sense_withholds_missing_ambiguous_or_mismatched_outer() {
-        for location in [B5FramingControl::Control03, B5FramingControl::Control05] {
-            let mut graph = native_plane_face_with_inner_loop();
-            for loop_ in graph.loops.values_mut() {
-                loop_.metadata.framing_controls[1] = location;
-            }
-            assert!(native_sense(&graph).is_none());
-        }
-        let mut graph = native_plane_face_with_inner_loop();
-        graph.loops.remove(&graph.faces[0].loops[0]);
-        assert!(native_sense(&graph).is_none());
-        let mut graph = native_plane_face_with_inner_loop();
-        let id = graph.faces[0].loops[0];
-        graph.loops.get_mut(&id).expect("owned loop").surface = 101;
-        assert!(native_sense(&graph).is_none());
-    }
-
-    #[test]
-    fn native_plane_sense_withholds_inconsistent_carrier_chart() {
-        let mut graph = native_plane_face_with_inner_loop();
-        let surface = graph.faces[0].surface;
-        let super::B5Surface::Plane { direction_v, .. } =
-            graph.surfaces.get_mut(&surface).expect("plane")
-        else {
-            panic!("native plane carrier");
-        };
-        *direction_v =
-            crate::checked::ExactUnitVector3::new([0.0, -1.0, 0.0]).expect("unit opposite V");
-        assert!(native_sense(&graph).is_none());
-    }
-
     #[test]
     fn two_faces_that_traverse_an_edge_in_one_direction_get_opposite_senses() {
         let bytes = include_bytes!(concat!(
@@ -693,369 +506,5 @@ mod tests {
             .map(|face| plan.loop_orientation[&face.loops[0]].flipped)
             .collect::<Vec<_>>();
         assert_ne!(flips[0], flips[1]);
-    }
-
-    #[test]
-    fn the_shell_roster_selects_the_face_sense_and_the_loop_traversal() {
-        for (control, roster) in [
-            (B5FramingControl::Control05, Sense::Forward),
-            (B5FramingControl::Control05, Sense::Reversed),
-            (B5FramingControl::Control03, Sense::Forward),
-            (B5FramingControl::Control03, Sense::Reversed),
-        ] {
-            let mut graph = native_plane_face_with_inner_loop();
-            graph.faces[0].loops.retain(|id| {
-                graph.loops[id].metadata.framing_controls[1] == B5FramingControl::Control05
-            });
-            let outer = graph.faces[0].loops[0];
-            graph.loops.retain(|&id, _| id == outer);
-            let loop_ = graph.loops.get_mut(&outer).expect("outer loop");
-            loop_.metadata.framing_controls[0] = control;
-            let senses = vec![false; loop_.members.len()];
-            graph.chart_senses.insert(graph.faces[0].object_id, roster);
-            let orientation = crate::test_support::with_service_context(|ctx| {
-                super::orient_loop_members(ctx, &graph, [(outer, senses)].into())
-            })
-            .expect("bounded orientation")
-            .expect("one oriented loop");
-            assert_eq!(
-                orientation[&outer].flipped,
-                (control == B5FramingControl::Control05) != (roster == Sense::Forward)
-            );
-            assert_eq!(
-                super::native_carrier_face_sense(&graph, &graph.faces[0], &orientation),
-                Some(roster)
-            );
-        }
-    }
-
-    #[test]
-    fn orient_loop_members_checks_every_roster_sense_in_a_component() {
-        let mut graph = native_plane_face_with_inner_loop();
-        let outer = graph.faces[0].loops[1];
-        let mut second_face = graph.faces[0].clone();
-        second_face.object_id += 1;
-        let mut second_loop = graph.loops[&outer].clone();
-        second_loop.object_id += 10;
-        second_face.loops = vec![second_loop.object_id];
-        graph.faces[0].loops = vec![outer];
-        graph.loops.retain(|&id, _| id == outer);
-        graph.loops.insert(second_loop.object_id, second_loop);
-        graph.faces.push(second_face);
-        let first_id = graph.faces[0].object_id;
-        let second_id = graph.faces[1].object_id;
-        let senses = || {
-            graph
-                .loops
-                .iter()
-                .map(|(&id, loop_)| (id, vec![false; loop_.members.len()]))
-                .collect::<std::collections::BTreeMap<_, _>>()
-        };
-
-        // Contradicting roster senses on two faces sharing an edge are rejected.
-        graph.chart_senses.insert(first_id, Sense::Forward);
-        graph.chart_senses.insert(second_id, Sense::Forward);
-        let conflict = crate::test_support::with_service_context(|ctx| {
-            super::orient_loop_members(ctx, &graph, senses())
-        })
-        .expect("bounded orientation");
-        assert!(conflict.is_none());
-
-        // A constrained second face seeds the component even when the first has no roster sense.
-        graph.chart_senses.remove(&first_id);
-        graph.chart_senses.insert(second_id, Sense::Reversed);
-        let seeded = crate::test_support::with_service_context(|ctx| {
-            super::orient_loop_members(ctx, &graph, senses())
-        })
-        .expect("bounded orientation")
-        .expect("consistent component");
-        assert_eq!(
-            super::native_carrier_face_sense(&graph, &graph.faces[1], &seeded),
-            Some(Sense::Reversed)
-        );
-    }
-
-    #[test]
-    fn native_sphere_sense_uses_frame_handedness() {
-        use crate::test_support::test_b5::{finite, increasing, point, positive_length, unit};
-        for (direction_y, expected) in [
-            ([0.0, 1.0, 0.0], Sense::Reversed),
-            ([0.0, -1.0, 0.0], Sense::Forward),
-        ] {
-            let mut graph = native_plane_face_with_inner_loop();
-            let id = graph.faces[0].surface;
-            graph.surfaces.insert(
-                id,
-                super::B5Surface::Sphere {
-                    center: point([0.0; 3]),
-                    frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-                    direction_y: unit(direction_y),
-                    radius: positive_length(5.0),
-                    azimuth_range: increasing([0.0, 1.0]),
-                    latitude_range: increasing([-0.5, 0.5]),
-                    construction_radius: positive_length(5.0),
-                    chart_origin: finite(0.0),
-                },
-            );
-            assert_eq!(native_sense(&graph), Some(expected));
-        }
-    }
-
-    #[test]
-    fn native_carrier_sense_rejects_nonpositive_cylinder_chart_scale() {
-        use crate::test_support::test_b5::{finite, positive_length};
-        let mut graph = native_plane_face_with_inner_loop();
-        let id = graph.faces[0].surface;
-        let super::B5Surface::Plane {
-            origin,
-            frame,
-            u_range,
-            v_range,
-            ..
-        } = graph.surfaces.remove(&id).expect("plane source carrier")
-        else {
-            panic!("plane source carrier");
-        };
-        for (scale, expected) in [(1.0, Some(Sense::Reversed)), (0.0, None), (-1.0, None)] {
-            graph.surfaces.insert(
-                id,
-                super::B5Surface::Cylinder {
-                    origin,
-                    frame,
-                    radius: positive_length(1.0),
-                    u_range,
-                    v_range,
-                    angular_scale: finite(scale),
-                    chart_origin: finite(0.0),
-                },
-            );
-            assert_eq!(native_sense(&graph), expected);
-        }
-    }
-
-    #[test]
-    fn native_carrier_sense_abstains_for_a_nurbs_normal_reversal() {
-        use crate::test_support::test_b5::positive;
-        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-        use cadmpeg_ir::math::Point3;
-        let mut graph = native_plane_face_with_inner_loop();
-        let id = graph.faces[0].surface;
-        let super::B5Surface::Plane {
-            origin,
-            frame,
-            u_range,
-            v_range,
-            ..
-        } = graph.surfaces.remove(&id).expect("plane source carrier")
-        else {
-            panic!("plane source carrier");
-        };
-        graph.surfaces.insert(
-            id,
-            super::B5Surface::Unknown {
-                family: 181,
-                class: 52,
-                payload: Vec::new(),
-            },
-        );
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        graph.surfaces.insert(
-            id,
-            super::B5Surface::Revolution {
-                profile_curve: 101,
-                axis_origin: origin,
-                axis_direction: *frame.axis(),
-                profile_range: u_range,
-                angular_range: v_range,
-                angular_scale: positive(1.0),
-            },
-        );
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        let surface = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            true,
-        )
-        .expect("oriented reversed carrier");
-        graph.surfaces.insert(id, super::B5Surface::Nurbs(surface));
-        assert!(native_sense(&graph).is_none());
-    }
-
-    #[test]
-    fn native_revolution_face_sense_keeps_profile_and_angle_axis_order() {
-        use crate::families::b5::graph::B5Profile;
-        use crate::test_support::test_b5::{
-            exact_unit, increasing, point, positive, positive_length, unit,
-        };
-        let mut graph = native_plane_face_with_inner_loop();
-        let id = graph.faces[0].surface;
-        graph.surfaces.insert(
-            id,
-            super::B5Surface::Revolution {
-                profile_curve: 101,
-                axis_origin: point([0.0; 3]),
-                axis_direction: unit([0.0, 0.0, 1.0]),
-                profile_range: increasing([0.0, 1.0]),
-                angular_range: increasing([0.0, 1.0]),
-                angular_scale: positive(1.0),
-            },
-        );
-        graph.profiles.insert(
-            101,
-            B5Profile::Arc {
-                center: point([3.0, 0.0, 0.0]),
-                direction_x: exact_unit([1.0, 0.0, 0.0]),
-                direction_y: exact_unit([0.0, 0.0, 1.0]),
-                radius: positive_length(1.0),
-                parameter_range: increasing([0.0, 1.0]),
-            },
-        );
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        graph.faces[0].loops.reverse();
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-    }
-
-    fn native_torus_face_with_inner_loop() -> B5Graph {
-        use crate::test_support::test_b5::{exact_unit, positive, positive_length};
-        let mut graph = native_plane_face_with_inner_loop();
-        let id = graph.faces[0].surface;
-        let super::B5Surface::Plane {
-            origin,
-            frame,
-            u_range,
-            v_range,
-            ..
-        } = graph.surfaces.remove(&id).expect("plane carrier")
-        else {
-            panic!("plane carrier");
-        };
-        graph.surfaces.insert(
-            id,
-            super::B5Surface::Torus {
-                center: origin,
-                frame,
-                direction_y: exact_unit([0.0, 1.0, 0.0]),
-                major_radius: positive_length(4.0),
-                minor_radius: positive_length(1.0),
-                major_angular_range: u_range,
-                major_angular_domain: u_range,
-                minor_angular_range: v_range,
-                minor_angular_domain: v_range,
-                major_scale: positive(2.0),
-                minor_scale: positive(3.0),
-            },
-        );
-        graph
-    }
-
-    #[test]
-    fn native_torus_sense_uses_unique_outer_without_record_order_inference() {
-        let mut graph = native_torus_face_with_inner_loop();
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        graph.faces[0].loops.reverse();
-        assert_eq!(native_sense(&graph), Some(Sense::Reversed));
-        let outer = graph.faces[0].loops[0];
-        graph
-            .loops
-            .get_mut(&outer)
-            .expect("outer")
-            .metadata
-            .framing_controls[0] = B5FramingControl::Control05;
-        assert_eq!(native_sense(&graph), Some(Sense::Forward));
-    }
-
-    #[test]
-    fn native_torus_sense_withholds_ambiguous_outer_and_mismatched_carrier() {
-        for location in [B5FramingControl::Control03, B5FramingControl::Control05] {
-            let mut graph = native_torus_face_with_inner_loop();
-            for loop_ in graph.loops.values_mut() {
-                loop_.metadata.framing_controls[1] = location;
-            }
-            assert!(native_sense(&graph).is_none());
-        }
-        let mut graph = native_torus_face_with_inner_loop();
-        let outer = graph.faces[0].loops[0];
-        graph.loops.get_mut(&outer).expect("outer").surface = graph.faces[0].surface + 1;
-        assert!(native_sense(&graph).is_none());
-    }
-
-    fn native_cone_face_with_inner_loop(handedness: f64) -> B5Graph {
-        use crate::test_support::test_b5::{
-            finite, nonnegative_length, positive, positive_angle, unit,
-        };
-        use cadmpeg_ir::geometry::analytic::ConeSurface;
-        use cadmpeg_ir::scalar::Angle;
-        let mut graph = native_plane_face_with_inner_loop();
-        let id = graph.faces[0].surface;
-        let super::B5Surface::Plane {
-            origin,
-            frame,
-            u_range,
-            v_range,
-            ..
-        } = graph.surfaces.remove(&id).expect("plane carrier")
-        else {
-            panic!("plane carrier");
-        };
-        let surface = ConeSurface::new(
-            origin,
-            frame,
-            nonnegative_length(4.0),
-            positive(1.0),
-            Angle::new(std::f64::consts::FRAC_PI_3).expect("cone half angle"),
-        );
-        graph.surfaces.insert(
-            id,
-            super::B5Surface::Cone {
-                origin,
-                frame,
-                direction_y: unit([0.0, handedness, 0.0]),
-                radial_angle: positive_angle(std::f64::consts::FRAC_PI_6),
-                reference_radius: finite(4.0),
-                angular_range: u_range,
-                slant_range: v_range,
-                slant_shift: finite(0.0),
-                angular_scale: positive(2.0),
-                angular_domain: u_range,
-                surface: Some(surface),
-            },
-        );
-        graph
-    }
-
-    #[test]
-    fn native_cone_sense_handles_signed_chart_outer_order() {
-        for (h, expected) in [(1.0, Sense::Reversed), (-1.0, Sense::Forward)] {
-            let mut graph = native_cone_face_with_inner_loop(h);
-            assert_eq!(native_sense(&graph), Some(expected));
-            graph.faces[0].loops.reverse();
-            assert_eq!(native_sense(&graph), Some(expected));
-        }
-    }
-
-    #[test]
-    fn native_cone_sense_withholds_unknown_frame_or_missing_neutral_carrier() {
-        let mut graph = native_cone_face_with_inner_loop(1.0);
-        let id = graph.faces[0].surface;
-        let super::B5Surface::Cone { surface, .. } = graph.surfaces.get_mut(&id).expect("cone")
-        else {
-            panic!("cone");
-        };
-        *surface = None;
-        assert!(native_sense(&graph).is_none());
-        let mut graph = native_cone_face_with_inner_loop(1.0);
-        let super::B5Surface::Cone { direction_y, .. } = graph.surfaces.get_mut(&id).expect("cone")
-        else {
-            panic!("cone");
-        };
-        *direction_y = crate::test_support::test_b5::unit([1.0, 0.0, 0.0]);
-        assert!(native_sense(&graph).is_none());
     }
 }

@@ -13,13 +13,15 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{Decoded, NamedScalar};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole};
+use crate::records::{
+    ArchiveParameterClass, Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole,
+};
 use crate::resolved_features::assembly::is_supplemental_config_lane;
+use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::resolved_features::scalars::FeatureObjects;
 
 impl<'a> Decoded<'a> {
-    /// Gives each sketch of `histories` the scalars of the `Config-N` lanes
-    /// of `lanes` that it holds and that no earlier reading gave a feature,
-    /// under the names for which it holds none.
     pub(in crate::design_v11) fn hold_companion_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],
@@ -67,10 +69,92 @@ impl<'a> Decoded<'a> {
             }
         }
     }
+
+    /// Gives a dimension that no scalar of its lane states the length of the
+    /// parameter of its name in `Contents/Config-N`, where the dimension is the
+    /// only one of its name with no scalar that repeats no other one.
+    pub(in crate::design_v11) fn hold_loose_parameters(
+        &mut self,
+        histories: &'a [FeatureHistory],
+        exact: &ExactProfiles,
+    ) {
+        let stated = histories.iter().flat_map(|history| &history.features);
+        let stated = stated.flat_map(|record| {
+            let dimensions = record.parameters.iter();
+            dimensions.map(|(name, text)| ((record.id.as_str(), name.as_str()), text.as_str()))
+        });
+        let stated = stated.collect::<Vec<_>>();
+        // A dimension that repeats one with a scalar takes the value of that one.
+        let held = stated.iter();
+        let held = held.filter(|(dimension, _)| self.named.contains_key(dimension));
+        let held = held.map(|((_, name), text)| (*name, *text));
+        let held = held.collect::<HashSet<_>>();
+        let mut missing = HashMap::<_, Vec<_>>::new();
+        for (dimension, text) in stated {
+            if !held.contains(&(dimension.1, text)) {
+                missing.entry(dimension.1).or_default().push(dimension);
+            }
+        }
+        for (name, dimensions) in missing {
+            let [dimension] = dimensions[..] else {
+                continue;
+            };
+            let lengths = exact.loose_lengths(name);
+            if lengths.is_empty() {
+                continue;
+            }
+            let scalars = lengths.iter().map(|&length| NamedScalar {
+                stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                driving: false,
+                value: Some(length),
+                class: Some(ArchiveParameterClass::Length),
+            });
+            self.named.insert(dimension, scalars.collect());
+            self.loose.insert(dimension);
+        }
+    }
+
+    pub(in crate::design_v11) fn hold_displayed_dimensions(
+        &mut self,
+        histories: &'a [FeatureHistory],
+        lanes: &[FeatureInputLane],
+        exact: &ExactProfiles,
+    ) {
+        for lane in lanes {
+            let objects = FeatureObjects::new(histories, lane);
+            for record in histories.iter().flat_map(|history| &history.features) {
+                let mut missing = record
+                    .parameters
+                    .keys()
+                    .map(|name| (record.id.as_str(), name.as_str()))
+                    .filter(|dimension| !self.named.contains_key(dimension))
+                    .peekable();
+                if missing.peek().is_none() {
+                    continue;
+                }
+                let lengths = objects
+                    .span(record)
+                    .and_then(|span| exact.displayed_lengths(&lane.id, &span))
+                    .unwrap_or_default();
+                if lengths.is_empty() {
+                    continue;
+                }
+                let scalars = lengths.iter().map(|&length| NamedScalar {
+                    stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                    driving: false,
+                    value: Some(length),
+                    class: Some(ArchiveParameterClass::Length),
+                });
+                let scalars = scalars.collect::<Vec<_>>();
+                for dimension in missing.collect::<Vec<_>>() {
+                    self.named.insert(dimension, scalars.clone());
+                    self.shown.insert(dimension);
+                }
+            }
+        }
+    }
 }
 
-/// The object numbers of `numbers` that one object holds: a number that
-/// several objects hold names none of them.
 fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
     let (mut once, mut again) = (HashSet::new(), HashSet::new());
     for number in numbers {
@@ -82,7 +166,6 @@ fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
     once
 }
 
-/// The history records in the order of their object numbers.
 struct Holders<'a>(Vec<(u32, &'a Feature)>);
 
 impl<'a> Holders<'a> {
@@ -96,9 +179,6 @@ impl<'a> Holders<'a> {
         Self(records)
     }
 
-    /// The sketch record that holds the dimension object `object` named
-    /// `name`: the one record with the greatest object number below it, where
-    /// it is a sketch that shows a dimension of that name.
     fn of(&self, object: u32, name: &str) -> Option<&'a str> {
         let after = self.0.partition_point(|&(number, _)| number < object);
         let mut before = self.0[..after].iter().rev();

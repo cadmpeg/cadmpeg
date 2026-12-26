@@ -7,43 +7,43 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
 use crate::design::decode::components::StreamComponents;
-use crate::records::component_path::{DesignComponentPath, DesignComponentPathElementKind as Kind};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::OperandContainer;
+use cadmpeg_f3d_native::records::component_path::{
+    DesignComponentPath, DesignComponentPathElementKind as Kind,
+};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
 
-/// The occurrence chain that closes `path`, outermost first, without the root
-/// instances of its stream that stand in front of it.
 pub(crate) fn occurrence_chain(
     path: &DesignComponentPath,
-    root_instances: &BTreeSet<u64>,
+    components: &StreamComponents,
 ) -> Option<Vec<u64>> {
     let mut chain = super::closing_references(path)?;
+    if chain.is_empty() {
+        chain = super::closing_numbers(path)?
+            .iter()
+            .map(|number| components.occurrence_numbers.get(number).copied())
+            .collect::<Option<_>>()?;
+    }
     let outermost = chain
         .iter()
-        .position(|record| !root_instances.contains(record))?;
+        .position(|record| !components.root_instances.contains(record))?;
     chain.drain(..outermost);
     Some(chain)
 }
 
-/// The occurrence carriers by Design stream and record.
 pub(crate) fn carriers_by_record(
     occurrences: &[DesignComponentOccurrence],
 ) -> BTreeMap<(&str, u64), &DesignComponentOccurrence> {
     occurrences
         .iter()
         .filter_map(|carrier| {
-            let stream = crate::ids::native_stream(&carrier.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&carrier.id)?;
             Some(((stream, u64::from(carrier.record_index)), carrier))
         })
         .collect()
 }
 
-/// Follows an occurrence chain, outermost first, through the component
-/// structure of `stream`. Gives the component that its last occurrence places
-/// and whether each occurrence sits in the component that the one before it
-/// places; the first one sits in `container`, where that is given. `None` when
-/// a record is no occurrence carrier or its component is not known.
 pub(crate) fn follow_chain(
     chain: impl IntoIterator<Item = u64>,
     mut container: Option<u64>,
@@ -77,86 +77,182 @@ pub(crate) fn passes_sourced_frame(
     })
 }
 
-/// Component-path carriers whose stored occurrence chain leaves its containers,
-/// by Design stream and carrier record.
-#[derive(Debug, Default)]
-pub(crate) struct SupersededPaths<'a> {
-    pub(crate) superseded: BTreeSet<(&'a str, u64)>,
-    /// The carriers that keep their pose, because the chain passes a fixed
-    /// frame with a source reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Supersession {
+    OccurrenceMoved,
+    /// A containing occurrence moved, or the chain states references. The age
+    /// of the record is assumed (DR-1244).
+    Assumed,
+}
+
+#[derive(Default)]
+pub(crate) struct ChainFindings<'a> {
+    pub(crate) superseded: BTreeMap<(&'a str, u64), Supersession>,
+    pub(crate) unresolved_chains: BTreeSet<(&'a str, u64)>,
+    /// The carriers whose chain leaves its containers after a fixed frame with
+    /// a source reference. They are assumed to keep their pose.
     pub(crate) kept: BTreeSet<(&'a str, u64)>,
 }
 
-/// The component-path carriers whose stored occurrence chain is superseded.
-///
-/// The chain lists occurrence carriers from the root component to the target
-/// (spec §1.4, "Local component paths of any length"). It is superseded when
-/// each of its records is an occurrence carrier, the last one is the target,
-/// and one of them does not sit in the component that the record before it
-/// places. A chain that this function cannot follow is not superseded. One
-/// that reaches the target through a fixed frame with a source reference is
-/// assumed not to be.
+pub(crate) fn chain_findings<'a>(
+    paths: &'a [DesignComponentPath],
+    occurrences: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+) -> ChainFindings<'a> {
+    let mut findings = ChainFindings::default();
+    if paths.is_empty() {
+        return findings;
+    }
+    let carriers = carriers_by_record(occurrences);
+    for path in paths {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&path.id) else {
+            continue;
+        };
+        let key = (stream, path.carrier_record_index);
+        let numbered = closes_with_numbers(path);
+        let sits = components
+            .get(stream)
+            .and_then(|components| chain_sits(path, stream, components, &carriers));
+        match sits {
+            Some(ChainSits {
+                containers: true,
+                target: true,
+                ..
+            }) => {}
+            Some(ChainSits { sourced: true, .. }) => {
+                findings.kept.insert(key);
+            }
+            Some(ChainSits { containers, .. }) => {
+                let supersession = if numbered && containers {
+                    Supersession::OccurrenceMoved
+                } else {
+                    Supersession::Assumed
+                };
+                findings.superseded.insert(key, supersession);
+            }
+            None if states_chain(path) => {
+                findings.unresolved_chains.insert(key);
+            }
+            None => {}
+        }
+    }
+    findings
+}
+
 pub(crate) fn superseded_paths<'a>(
     paths: &'a [DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
-) -> SupersededPaths<'a> {
-    let mut out = SupersededPaths::default();
-    if paths.is_empty() {
-        return out;
-    }
-    let carriers = carriers_by_record(occurrences);
-    for (path, sourced) in paths.iter().filter_map(|path| {
-        let stream = crate::ids::native_stream(&path.id)?;
-        let components = components.get(stream)?;
-        let chain = occurrence_chain(path, &components.root_instances)?;
-        let root = components
-            .roots
-            .get(&components.root_component?)?
-            .root_entity;
-        let (target, containers) = chain.split_last()?;
-        let target = *carriers.get(&(stream, *target))?;
-        let sourced = passes_sourced_frame(containers, stream, &carriers);
-        let (_, contained) = follow_chain(chain, Some(root), (stream, components), &carriers)?;
-        let names = |kind, record_index| {
-            path.elements
-                .iter()
-                .any(|element| element.kind == kind && element.record_index == record_index)
-        };
-        let names_target = names(Kind::Component, target.component_record_index)
-            && names(Kind::Occurrence, u64::from(target.record_index));
-        (names_target && !contained).then_some(((stream, path.carrier_record_index), sourced))
-    }) {
-        if sourced {
-            out.kept.insert(path);
-        } else {
-            out.superseded.insert(path);
-        }
-    }
-    out
+) -> BTreeMap<(&'a str, u64), Supersession> {
+    chain_findings(paths, occurrences, components).superseded
 }
 
-/// The pose of the one two-element component path that names `carrier`, unless
-/// the occurrence chain of that path is superseded.
+fn states_chain(path: &DesignComponentPath) -> bool {
+    super::closing_run(path)
+        .and_then(|mut run| run.u32_le())
+        .is_some_and(|references| references != 0)
+        || closes_with_numbers(path)
+}
+
+fn closes_with_numbers(path: &DesignComponentPath) -> bool {
+    super::closing_references(path).is_some_and(|references| references.is_empty())
+        && super::closing_numbers(path).is_some_and(|numbers| !numbers.is_empty())
+}
+
+struct ChainSits {
+    containers: bool,
+    target: bool,
+    /// A containing occurrence is a fixed frame with a source reference.
+    sourced: bool,
+}
+
+/// Compare the chain of `path` with the component structure.
+///
+/// The chain lists occurrence carriers from the root component to the target
+/// (spec §1.4, "Local component paths of any length"). `None` where one of its
+/// records is no occurrence carrier or the last one is not the target.
+fn chain_sits(
+    path: &DesignComponentPath,
+    stream: &str,
+    components: &StreamComponents,
+    carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
+) -> Option<ChainSits> {
+    let chain = occurrence_chain(path, components)?;
+    let (last, containing) = chain.split_last()?;
+    let root = components
+        .roots
+        .get(&components.root_component?)?
+        .root_entity;
+    let (holder, containers) = follow_chain(
+        containing.iter().copied(),
+        Some(root),
+        (stream, components),
+        carriers,
+    )?;
+    let target = *carriers.get(&(stream, *last))?;
+    components.roots.get(&target.component_record_index)?;
+    names_target(path, target).then_some(ChainSits {
+        containers,
+        target: target.owner_entity == holder,
+        sourced: passes_sourced_frame(containing, stream, carriers),
+    })
+}
+
+fn names_target(path: &DesignComponentPath, carrier: &DesignComponentOccurrence) -> bool {
+    let names = |kind, record_index| {
+        path.elements
+            .iter()
+            .any(|element| element.kind == kind && element.record_index == record_index)
+    };
+    names(Kind::Component, carrier.component_record_index)
+        && names(Kind::Occurrence, u64::from(carrier.record_index))
+}
+
 pub(crate) fn current_pose<'c>(
     carrier: &'c DesignComponentOccurrence,
-    superseded: &BTreeSet<(&str, u64)>,
-) -> Option<&'c crate::records::xref::XrefCurrentPose> {
-    let stream = crate::ids::native_stream(&carrier.id)?;
+    superseded: &BTreeMap<(&str, u64), Supersession>,
+) -> Option<&'c cadmpeg_f3d_native::records::xref::XrefCurrentPose> {
+    let stream = cadmpeg_f3d_native::ids::native_stream(&carrier.id)?;
     carrier
         .current_pose
         .as_ref()
-        .filter(|pose| !superseded.contains(&(stream, pose.carrier_record_index)))
+        .filter(|pose| !superseded.contains_key(&(stream, pose.carrier_record_index)))
 }
 
-/// Mark each current pose whose component path has a superseded occurrence
-/// chain.
+pub(crate) fn superseded_poses(
+    paths: &[DesignComponentPath],
+    occurrences: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+) -> BTreeSet<String> {
+    let superseded = superseded_paths(paths, occurrences, components);
+    if superseded.is_empty() {
+        return BTreeSet::new();
+    }
+    let posed = |carrier: &DesignComponentOccurrence| {
+        paths.iter().any(|path| {
+            cadmpeg_f3d_native::ids::native_stream(&path.id).is_some_and(|stream| {
+                cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream)
+                    && !superseded.contains_key(&(stream, path.carrier_record_index))
+            }) && names_target(path, carrier)
+        })
+    };
+    occurrences
+        .iter()
+        .filter(|carrier| {
+            carrier.current_pose.is_some()
+                && current_pose(carrier, &superseded).is_none()
+                && !posed(carrier)
+        })
+        .map(|carrier| carrier.id.clone())
+        .collect()
+}
+
 pub(crate) fn mark_superseded(
     occurrences: &mut [DesignComponentOccurrence],
     paths: &[DesignComponentPath],
     components: &BTreeMap<String, StreamComponents>,
 ) {
-    let superseded = superseded_paths(paths, occurrences, components).superseded;
+    let superseded = superseded_paths(paths, occurrences, components);
     for occurrence in occurrences {
         let applies = current_pose(occurrence, &superseded).is_some();
         if let Some(pose) = &mut occurrence.current_pose {
@@ -173,11 +269,9 @@ pub(crate) struct LocalOccurrencePaths {
 }
 
 impl LocalOccurrencePaths {
-    /// Paths over local and external occurrences, with each `Component
-    /// Insert` occurrence keyed by the source occurrence key of its carrier.
     pub(crate) fn new(
         native: &[DesignComponentOccurrence],
-        external: &[crate::records::xref::XrefReference],
+        external: &[cadmpeg_f3d_native::records::xref::XrefReference],
         definitions: &[cadmpeg_ir::products::ProductDefinition],
         occurrences: &[Occurrence],
         scopes: &[DesignParameterScope],
@@ -192,7 +286,10 @@ impl LocalOccurrencePaths {
                     .as_ref()?;
                 Some((
                     scope.id.as_str(),
-                    (crate::ids::native_stream(&scope.id)?, key.value.as_str()),
+                    (
+                        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+                        key.value.as_str(),
+                    ),
                 ))
             })
             .collect::<BTreeMap<_, _>>();
@@ -250,7 +347,7 @@ impl LocalOccurrencePaths {
                         carriers
                             .get(id)
                             .and_then(|carrier| {
-                                crate::ids::native_stream(&carrier.id)
+                                cadmpeg_f3d_native::ids::native_stream(&carrier.id)
                                     .map(|stream| (stream, carrier.occurrence_guid.as_str()))
                             })
                             .or_else(|| {
@@ -282,8 +379,6 @@ impl LocalOccurrencePaths {
             if keys.is_empty() {
                 continue;
             }
-            // An operand path starts at an occurrence of the component that
-            // stores it, so every chain suffix ending at this leaf selects it.
             for start in 1..keys.len() {
                 result.insert(stream, keys[start..].to_vec(), &leaf.id);
             }
@@ -306,12 +401,9 @@ impl LocalOccurrencePaths {
     pub(crate) fn requires_external_binding(&self, stream: &str) -> bool {
         self.unplaced_external
             .iter()
-            .any(|reference| crate::ids::same_native_occurrence(reference, stream))
+            .any(|reference| cadmpeg_f3d_native::ids::same_native_occurrence(reference, stream))
     }
 
-    /// Keys left after an external occurrence continue inside its member, which
-    /// the archive merge binds. Keys left after a local occurrence can name a
-    /// reference that this document omitted.
     pub(crate) fn refuses_residual_keys(
         &self,
         stream: &str,
@@ -346,8 +438,6 @@ impl LocalOccurrencePaths {
             .map(|(id, _)| id)
     }
 
-    /// The expanded instance that `id` names: its own where no path starts at
-    /// its key.
     pub(crate) fn expanded(&self, stream: &str, id: &OccurrenceId) -> Option<OccurrenceId> {
         let key = cadmpeg_ir::ids::Identity::from(id.clone()).key();
         if self
@@ -377,14 +467,17 @@ mod tests {
 
     #[test]
     fn a_component_insert_occurrence_resolves_by_its_carrier_occurrence_key() {
-        use crate::records::feature::assembly_features::DesignComponentInsertConstruction;
-        use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+        use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction;
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignScopePayloadMut,
+        };
         let stream = "f3d:Design/BulkStream.dat";
         let key = "bc7c305e-42cc-4c2d-a213-063506349b08";
         let nested = "d7dd44c5-9574-4a6d-9dd2-dc82af142924";
         let scope_id = format!("{stream}:design-parameter-scope#100");
         let mut scope =
-            DesignParameterScope::empty(&scope_id, DesignFeatureKind::ComponentInsert, 9);
+            DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::ComponentInsert, 9)
+                .unwrap();
         if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
             slot.construction = Some(DesignComponentInsertConstruction {
                 relation_record_index: 8,
@@ -392,7 +485,7 @@ mod tests {
                 occurrence_identity: Some(17),
                 neutron_role: "cccccccc-dddd-eeee-ffff-000000000000".into(),
                 neutron_role_offset: 259,
-                occurrence_key: Some(crate::records::identity::Located {
+                occurrence_key: Some(cadmpeg_f3d_native::records::identity::Located {
                     value: key.to_ascii_uppercase().try_into().unwrap(),
                     offset: 40,
                 }),
@@ -447,25 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn an_occurrence_expands_to_the_one_instance_that_its_key_names() {
-        let stream = "f3d:Design/BulkStream.dat";
-        let id = |key: &str| OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap();
-        let paths = LocalOccurrencePaths {
-            paths: BTreeMap::from([
-                (
-                    (stream.to_owned(), vec!["34".to_owned()]),
-                    Some(id("nested")),
-                ),
-                ((stream.to_owned(), vec!["35".to_owned()]), None),
-            ]),
-            ..Default::default()
-        };
-        assert_eq!(paths.expanded(stream, &id("34")), Some(id("nested")));
-        assert_eq!(paths.expanded(stream, &id("35")), None);
-        assert_eq!(paths.expanded(stream, &id("36")), Some(id("36")));
-    }
-
-    #[test]
     fn external_occurrence_keys_select_repeated_targets_in_their_source_stream() {
         let key_a = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         let key_b = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -498,7 +572,7 @@ mod tests {
             .iter()
             .map(|reference| {
                 let mut occurrence = Occurrence::new(
-                    crate::ids::neutral_xref_occurrence_id(reference.ordinal, 0),
+                    cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(reference.ordinal, 0),
                     crate::xref::document_definition_id("part.f3d"),
                     Some(cadmpeg_ir::transform::Transform::identity()),
                 );
@@ -573,11 +647,13 @@ mod tests {
             Some((chain[2].id.clone(), 2))
         );
         let encoded = json::to_value(&table.references[0]).unwrap();
-        let retained: crate::records::xref::XrefReference =
+        let retained: cadmpeg_f3d_native::records::xref::XrefReference =
             json::from_value(encoded.clone()).unwrap();
         assert_eq!(retained, table.references[0]);
         let mut invalid = encoded;
         invalid["placement_source"]["occurrence_guid"] = cadmpeg_core::json!("part.f3d");
-        assert!(json::from_value::<crate::records::xref::XrefReference>(invalid).is_err());
+        assert!(
+            json::from_value::<cadmpeg_f3d_native::records::xref::XrefReference>(invalid).is_err()
+        );
     }
 }

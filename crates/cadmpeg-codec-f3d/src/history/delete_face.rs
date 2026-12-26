@@ -5,18 +5,16 @@
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::fallback_face::Withdrawals;
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use cadmpeg_core::matching;
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// One distinct member of a group: its record index, its operands, the face
-/// that they select, and the deleted faces that its recipe leaves as
-/// candidates.
 struct Member {
     record_index: u32,
     operands: Vec<usize>,
@@ -24,9 +22,6 @@ struct Member {
     candidates: Option<BTreeSet<i64>>,
 }
 
-/// Select the deleted faces for the members of each `DeleteFace` group that
-/// the operand rules leave without a face, under a loss. A recipe that names a
-/// kept face contradicts the count of its group, which then stays native.
 pub(super) fn bind_delete_face_groups(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
@@ -89,71 +84,44 @@ pub(super) fn bind_delete_face_groups(
     }
 }
 
-/// One face of `faces` for each of `members`, which are as many. The members
-/// with candidates each take one of them, and the others take what is left in
-/// increasing slot order. `None` where the candidates allow no such assignment.
 fn assign(
     members: &[&Member],
     faces: &BTreeSet<i64>,
     work: &WorkBudget,
 ) -> Result<Option<Vec<i64>>, BudgetExhausted> {
-    let mut chosen = vec![None; members.len()];
-    let mut owners = BTreeMap::<i64, usize>::new();
-    for (start, member) in members.iter().enumerate() {
-        if member.candidates.is_none() {
-            continue;
-        }
-        // Search a free face through the faces that earlier members can swap.
-        let mut found_by = BTreeMap::<i64, usize>::new();
-        let mut queue = VecDeque::from([start]);
-        let mut free = None;
-        'search: while let Some(at) = queue.pop_front() {
-            for &face in members[at].candidates.iter().flatten() {
-                if !work.charge_by(1) {
-                    return Err(BudgetExhausted);
-                }
-                if !faces.contains(&face) || found_by.contains_key(&face) {
-                    continue;
-                }
-                found_by.insert(face, at);
-                if let Some(&owner) = owners.get(&face) {
-                    queue.push_back(owner);
-                } else {
-                    free = Some(face);
-                    break 'search;
-                }
-            }
-        }
-        let Some(mut face) = free else {
-            return Ok(None);
-        };
-        while let Some(&at) = found_by.get(&face) {
-            owners.insert(face, at);
-            let Some(previous) = chosen[at].replace(face) else {
-                break;
-            };
-            face = previous;
-        }
-    }
-    let mut left = faces
+    let candidates = members
         .iter()
-        .copied()
-        .filter(|face| !owners.contains_key(face));
-    Ok(chosen
-        .into_iter()
-        .map(|face| face.or_else(|| left.next()))
+        .filter_map(|member| member.candidates.as_ref())
+        .collect::<Vec<_>>();
+    let matching = matching::complete_within(
+        candidates.len(),
+        |item| candidates[item].intersection(faces).copied(),
+        || work.charge().then_some(()).ok_or(BudgetExhausted),
+    )?;
+    let Some(matching) = matching else {
+        return Ok(None);
+    };
+    let chosen = matching.into_partners();
+    let taken = chosen.iter().copied().collect::<BTreeSet<_>>();
+    let mut chosen = chosen.into_iter();
+    let mut left = faces.difference(&taken).copied();
+    Ok(members
+        .iter()
+        .map(|member| match member.candidates {
+            Some(_) => chosen.next(),
+            None => left.next(),
+        })
         .collect())
 }
 
-/// The sole operand group of `scope`, where it is a face group.
 fn face_group<'a>(
     scope: &DesignParameterScope,
     operand_groups: &'a [DesignConstructionOperandGroup],
 ) -> Option<&'a DesignConstructionOperandGroup> {
-    let stream = crate::ids::native_stream(&scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
     let mut groups = operand_groups.iter().filter(|group| {
         group.scope_record_index == scope.record_index
-            && crate::ids::native_stream(&group.id) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(&group.id) == Some(stream)
     });
     let group = groups.next()?;
     (groups.next().is_none()
@@ -162,19 +130,17 @@ fn face_group<'a>(
         .then_some(group)
 }
 
-/// The distinct members of `group` in stored order. `None` where a member has
-/// no operand, selects several faces, or has a recipe that names a kept face.
 fn members(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
     withdrawals: &Withdrawals,
 ) -> Option<Vec<Member>> {
-    let stream = crate::ids::native_stream(&group.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)?;
     let mut by_record = HashMap::<u32, Vec<usize>>::new();
     for (index, operand) in operands.iter().enumerate() {
         if operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
-            && crate::ids::native_stream(&operand.id) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
         {
             by_record
                 .entry(operand.record_index())
@@ -213,8 +179,6 @@ fn members(
         .collect()
 }
 
-/// The faces that the operation of `scope` deletes and that no member of
-/// `members` selects yet, in increasing slot order.
 fn remaining_faces(
     scope: &DesignParameterScope,
     members: &[Member],
@@ -251,9 +215,6 @@ fn remaining_faces(
     Some(remaining)
 }
 
-/// Whether an inserted face is a deleted face again: under the same slot, or
-/// under a new slot on the same surface. The healing of a neighbour face can
-/// rebuild it this way.
 fn replaces_a_face(
     turnover: &FaceTurnover,
     preceding: &AsmHistoricalTopology,

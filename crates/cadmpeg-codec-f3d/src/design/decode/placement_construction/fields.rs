@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read bounded versioned placement members before their base level.
 
-use crate::bytes::{take_matrix_rows, take_reference};
-use crate::records::identity::Located;
-use crate::records::placement_construction::{
-    PlacementFields, PlacementReference, PlacementReferenceList,
-};
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{take_matrix_rows, take_reference};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::{
+    PlacementFields, PlacementReference, PlacementReferenceList,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Clone, Copy)]
@@ -96,7 +96,7 @@ pub(super) fn scan(
         None
     };
     if align_up_direction.as_ref().is_some_and(|value| {
-        !crate::records::placement_construction::valid_align_up_direction(&value.value)
+        !cadmpeg_f3d_native::records::placement_construction::valid_align_up_direction(&value.value)
     }) {
         return None;
     }

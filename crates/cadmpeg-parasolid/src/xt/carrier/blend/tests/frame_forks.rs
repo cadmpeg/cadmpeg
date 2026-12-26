@@ -13,7 +13,6 @@ fn surface(name: &str) -> SurfaceId {
     SurfaceId::mint(format!("test:model:entity#synthetic:{name}")).expect("identity grammar")
 }
 
-/// A section frame whose centre lies at `x` on the x axis.
 fn frame(x: f64) -> BlendSectionFrame {
     (
         (
@@ -27,7 +26,6 @@ fn frame(x: f64) -> BlendSectionFrame {
     )
 }
 
-/// A cache that holds `names` at spine parameter 0, in that order.
 fn cache_with(names: &[&str]) -> BlendSurfaceFrameCache {
     let mut cache = BlendSurfaceFrameCache::default();
     for (ordinal, name) in names.iter().enumerate() {
@@ -37,8 +35,6 @@ fn cache_with(names: &[&str]) -> BlendSurfaceFrameCache {
     cache
 }
 
-/// A cache filled to its bound with frames at spine parameter 0 of
-/// `filled-0` to `filled-{bound - 1}`, inserted in that order.
 fn full_cache() -> BlendSurfaceFrameCache {
     let mut cache = BlendSurfaceFrameCache::default();
     for ordinal in 0..MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES {
@@ -149,7 +145,6 @@ fn a_fork_that_evicts_with_its_own_insertions_reads_and_absorbs_as_in_order() {
         .expect("a cache that is not a fork freezes");
     let mut fork = BlendSurfaceFrameCache::fork(&frozen);
 
-    // An earlier item rewrites an entry, which keeps its place.
     for cache in [&mut serial, &mut parallel] {
         cache.remember(&surface("filled-1"), 0.0, false, frame(-1.0));
     }
@@ -201,16 +196,13 @@ fn idempotent_rewrite_keeps_stamp_and_allows_concurrent_reads_while_signed_zero_
     let mut reader_fork = BlendSurfaceFrameCache::fork(&frozen);
     assert_eq!(reader_fork.get(&surface("a"), 0.0, false), Some(frame(0.0)));
 
-    // Bit-identical rewrite on parent keeps stamp unchanged, so reader_fork stays admitted.
     parallel.remember(&surface("a"), 0.0, false, frame(0.0));
     assert!(parallel.admits(&reader_fork));
 
-    // Bit-identical rewrite on a fork skips recording a redundant Write and stays admitted.
     let mut writer_fork = BlendSurfaceFrameCache::fork(&frozen);
     writer_fork.remember(&surface("a"), 0.0, false, frame(0.0));
     assert!(parallel.admits(&writer_fork));
 
-    // `-0.0` vs `+0.0` is NOT bit-equal, so it must bump stamp and reject reader_fork.
     parallel.remember(&surface("a"), 0.0, false, frame(-0.0));
     assert!(!parallel.admits(&reader_fork));
     assert!(!parallel.admits(&writer_fork));
@@ -225,10 +217,7 @@ fn idempotent_rewrite_keeps_stamp_and_allows_concurrent_reads_while_signed_zero_
 #[test]
 fn certificates_fifo_eviction_and_lookup_remain_exact_across_capacity_wrap() {
     let mut cache = full_cache();
-    // Overwriting an existing entry with a different value keeps its FIFO slot.
     cache.remember(&surface("filled-1"), 0.0, false, frame(99.0));
-    // Inserting two new entries evicts filled-0 and filled-1? No: filled-1 kept its slot!
-    // Wait: filled-1 kept slot 1, so inserting two new entries evicts filled-0 then filled-1!
     cache.remember(&surface("extra-0"), 0.0, false, frame(100.0));
     assert!(cache.get(&surface("filled-0"), 0.0, false).is_none());
     assert_eq!(

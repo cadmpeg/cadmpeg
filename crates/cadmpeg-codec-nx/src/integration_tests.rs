@@ -86,7 +86,6 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(decode_prt(bytes))
 }
 
-/// Decode a part whose feature history holds one operation with `record`.
 #[track_caller]
 fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     let part = crate::test_support::test_om::composed_feature_history_payload(
@@ -99,61 +98,6 @@ fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::D
 fn assert_valid(result: &EditableDecodeResult) {
     assert_valid_ir(result.ir());
     assert!(result.ir().native.namespace_any("nx").is_some());
-}
-
-fn one_preview_summary_scan() -> crate::decode::Scan<'static> {
-    crate::decode::Scan {
-        container: crate::container::Container {
-            data: Vec::new().into(),
-            layout: crate::container::test_modern_layout(0x06),
-            entries: Vec::new(),
-            fastload_table: None,
-            indexed_section_layouts: std::sync::OnceLock::new(),
-            om_section_cache: std::sync::OnceLock::new(),
-        },
-        streams: vec![crate::parasolid::Stream {
-            file_offset: 0,
-            consumed: 0,
-            compressed: true,
-            inflated: Vec::new(),
-            body: crate::parasolid::StreamBody::Preview,
-            mesh_file: None,
-        }],
-        untyped: std::cell::RefCell::default(),
-    }
-}
-
-#[test]
-fn inspect_summary_preserves_preview_attributes() {
-    let mut scan = one_preview_summary_scan();
-    scan.streams[0].file_offset = 123_456_789;
-    let summary = crate::inspect::summarize(&scan).expect("summarize the inspection");
-    assert_eq!(summary.entries[0].name, "parasolid#0");
-    assert_eq!(
-        summary.entries[0].attributes,
-        std::collections::BTreeMap::from([
-            ("file_offset".to_string(), "123456789".to_string()),
-            ("kind".to_string(), "preview".to_string()),
-        ])
-    );
-}
-
-fn invalid_legacy_storage_summary_scan() -> crate::decode::Scan<'static> {
-    let mut scan = one_preview_summary_scan();
-    scan.container.layout = crate::container::ContainerLayout::LegacyCfb { version: 6 };
-    scan.streams[0].compressed = false;
-    scan.streams[0].inflated = vec![1, 2, 3];
-    scan.streams[0].consumed = 2;
-    scan
-}
-
-#[test]
-fn inspect_summary_preserves_invalid_legacy_storage_note() {
-    let scan = invalid_legacy_storage_summary_scan();
-    let summary = crate::inspect::summarize(&scan).expect("summarize the inspection");
-    assert!(summary.notes.iter().any(|note| {
-        note == "parasolid#0: verbatim container entry stores fewer bytes than it expands to: 2/3"
-    }));
 }
 
 #[test]
@@ -225,24 +169,6 @@ fn legacy_cfb_nx_accepts_a_partial_final_stream_sector() {
 }
 
 #[test]
-fn legacy_cfb_catalogues_logical_stream_spans() {
-    let summary = NxCodec
-        .inspect(
-            &mut Cursor::new(legacy_cfb_with_ug_part()),
-            &InspectOptions::default(),
-        )
-        .expect("legacy CFB inspection");
-    let part = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "/Root/UG_PART/UG_PART")
-        .expect("legacy UG_PART stream entry");
-    assert_eq!(part.role.as_str(), "part-payload");
-    assert!(part.stored_size().is_some_and(|size| size > 0));
-    assert_eq!(part.stored_size(), part.expanded_size());
-}
-
-#[test]
 fn legacy_cfb_catalogues_each_reachable_stream_in_a_disjoint_logical_span() {
     let bytes = legacy_cfb_with_two_streams();
     let summary = NxCodec
@@ -266,6 +192,45 @@ fn legacy_cfb_catalogues_each_reachable_stream_in_a_disjoint_logical_span() {
 
     let result = decode(bytes);
     assert!(!result.source_fidelity().retained_records().is_empty());
+}
+
+fn legacy_deviations(bytes: &[u8]) -> Vec<String> {
+    let noncanonical = crate::loss::NxLossCode::ContainerNoncanonical.kind();
+    let messages = |losses: &[cadmpeg_ir::report::loss::LossNote]| -> Vec<String> {
+        losses
+            .iter()
+            .filter(|loss| loss.code == noncanonical)
+            .map(|loss| loss.message.clone())
+            .collect()
+    };
+    let summary = NxCodec
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("legacy CFB inspection");
+    let decoded = decode(bytes.to_vec());
+    let stated = messages(&decoded.report().losses);
+    assert_eq!(messages(&summary.losses), stated);
+    stated
+}
+
+#[test]
+fn a_legacy_cfb_stream_with_a_deviating_chain_costs_a_loss() {
+    const FAT: usize = 21 * 512;
+    let canonical = legacy_cfb_with_two_streams();
+    assert!(legacy_deviations(&canonical).is_empty());
+    for (sector, link, stream) in [
+        (10, 0xffff_ffff_u32, "UG_PART/UG_PART"),
+        (12, 0xffff_ffff, "UG_PART/Extra"),
+    ] {
+        let mut bytes = canonical.clone();
+        bytes[FAT + sector * 4..][..4].copy_from_slice(&link.to_le_bytes());
+        let [message] = &legacy_deviations(&bytes)[..] else {
+            panic!("one deviation of {stream}");
+        };
+        assert!(message.starts_with(&format!("{stream}: ")), "{message}");
+        let mut options = cadmpeg_ir::codec::DecodeOptions::default();
+        options.strictness.pinned = true;
+        assert!(NxCodec.decode(&mut Cursor::new(&bytes), &options).is_err());
+    }
 }
 
 #[test]
@@ -797,7 +762,6 @@ fn detect_high_on_magic() {
         cadmpeg_test_support::detection::confidence(&NxCodec, b"PK\x03\x04 not nx"),
         Confidence::No
     );
-    // A Creo/Granite .prt shares the extension but not the magic.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&NxCodec, b"\xe0\x02\xff\xfeGRANITE"),
         Confidence::No

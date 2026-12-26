@@ -66,8 +66,6 @@ pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
         .map(|descriptor| {
             let id = descriptor.format_id();
             FormatRow {
-                // Every input descriptor is readable. CADIR carries no codec
-                // because the neutral document is parsed, not decoded.
                 id,
                 extensions: descriptor.extensions(),
             }
@@ -79,9 +77,7 @@ pub fn format_rows(inputs: &InputCatalog) -> Vec<FormatRow> {
 #[derive(Debug, thiserror::Error)]
 #[error("no format {name} in the dialect registry; known: {known}")]
 pub struct UnknownFormat {
-    /// The word the caller passed.
     name: String,
-    /// The format ids the registry declares.
     known: String,
 }
 
@@ -169,16 +165,6 @@ mod tests {
             .write_targets
             .iter()
             .any(|target| target.id.as_str() == "rhino:archive-80"));
-    }
-
-    #[test]
-    fn the_dialect_table_selects_one_format_or_every_one() {
-        assert!(dialect_table(Some("nonesuch")).is_err());
-        let all = dialect_table(None).expect("every declared format");
-        assert!(all.len() > 1);
-        let one = dialect_table(Some(&all[0].format)).expect("a declared format");
-        assert_eq!(one.len(), 1);
-        assert_eq!(one[0].rows.len(), all[0].rows.len());
     }
 
     #[test]

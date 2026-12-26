@@ -8,13 +8,12 @@ use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::wall_sides;
+use super::{is_open, wall_sides};
 
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("a finite point")
 }
 
-/// Lines through `points` in order, each drawn from one point to the next.
 fn polyline(points: &[[f64; 2]]) -> Vec<PlanarCurve> {
     points
         .windows(2)
@@ -22,7 +21,6 @@ fn polyline(points: &[[f64; 2]]) -> Vec<PlanarCurve> {
         .collect()
 }
 
-/// The side that Side1 takes, after a check that Side2 takes the other.
 fn side(curves: &[PlanarCurve]) -> Option<WallSide> {
     let [one, two] = wall_sides(&curves.iter().collect::<Vec<_>>())?;
     let other = match one {
@@ -54,8 +52,6 @@ fn side_one_lies_on_the_side_that_the_chord_closes() {
     }
 }
 
-/// The sign of the area that the chord closes decides the side where the
-/// net turn of the chain has the other sense.
 #[test]
 fn a_chain_that_crosses_its_chord_takes_the_side_of_its_signed_area() {
     for (points, expected) in [
@@ -106,7 +102,6 @@ fn a_chain_that_bounds_no_area_puts_side_one_on_its_left() {
     }
 }
 
-/// A later curve that runs against the chain counts in the chain's sense.
 #[test]
 fn a_curve_drawn_against_the_chain_follows_the_chain() {
     let curves = [
@@ -121,8 +116,6 @@ fn a_curve_drawn_against_the_chain_follows_the_chain() {
     assert_eq!(side(&curves), Some(WallSide::Right));
 }
 
-/// An arc adds the area between it and its chord. A chain of collinear
-/// chords bounds no area, and its arc then decides the side.
 #[test]
 fn an_arc_adds_its_segment_area() {
     let curves = [
@@ -162,4 +155,48 @@ fn a_chain_without_one_open_travel_has_no_side() {
     for curves in [&opposed_first[..], &gap[..], &closed[..], &point[..], &[]] {
         assert_eq!(side(curves), None, "{curves:?}");
     }
+}
+
+#[test]
+fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
+    let open = |curves: &[PlanarCurve]| is_open(&curves.iter().collect::<Vec<_>>());
+    let [first, second, third] = [
+        line([0.0, 0.0], [20.0, 0.0]),
+        line([20.0, 10.0], [20.0, 0.0]),
+        line([20.0, 10.0], [40.0, 10.0]),
+    ];
+    for curves in [
+        vec![first.clone()],
+        vec![first.clone(), second.clone(), third.clone()],
+        vec![third.clone(), first.clone(), second.clone()],
+        vec![second.clone(), first.clone(), third.clone()],
+    ] {
+        assert_eq!(open(&curves), Some(true));
+    }
+    let branch = line([20.0, 0.0], [40.0, 0.0]);
+    let closing = line([40.0, 10.0], [0.0, 0.0]);
+    for curves in [
+        Vec::new(),
+        vec![first.clone(), third.clone()],
+        vec![first.clone(), second.clone(), branch],
+        vec![first, second, third, closing],
+    ] {
+        assert_eq!(open(&curves), Some(false));
+    }
+    let triangle = polyline(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 0.0]]);
+    let tail = line([0.0, 0.0], [-5.0, 0.0]);
+    let there_and_back = polyline(&[[10.0, 0.0], [20.0, 0.0], [10.0, 0.0]]);
+    let to_it = line([0.0, 0.0], [10.0, 0.0]);
+    let round = arc([5.0, 0.0], 5.0, 0.0, std::f64::consts::TAU);
+    let from_it = line([10.0, 0.0], [20.0, 0.0]);
+    let apart = line([50.0, 0.0], [60.0, 0.0]);
+    for curves in [
+        [triangle.clone(), vec![tail]].concat(),
+        [there_and_back, vec![to_it]].concat(),
+        vec![round, from_it],
+        [triangle, vec![apart]].concat(),
+    ] {
+        assert_eq!(open(&curves), Some(false), "{curves:?}");
+    }
+    assert_eq!(open(&[PlanarCurve::Point(at(0.0, 0.0))]), None);
 }

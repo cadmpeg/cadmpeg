@@ -2,16 +2,25 @@
 //! Bounded framing for text and binary exact-shape side entries.
 
 pub(crate) mod copies;
+mod geometry_records;
 pub(crate) mod location_identity;
+mod record_source;
+mod topology_records;
 pub(crate) mod triangulation;
 
+use geometry_records::{read_curve, read_curve2d, read_surface, read_table};
+use record_source::{binary_index, binary_orientation, BinaryCursor, RecordSource, TextLexer};
+use topology_records::{
+    read_locations, read_polygons3d, read_polygons_on_triangulations, read_shape_use,
+    read_triangulations, read_tshapes, RecordLayout, TableRows,
+};
 use triangulation::TextTriangulation;
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -19,46 +28,26 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
-use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{
-    Angle, FiniteBinary32, FiniteReal, NonNegativeLength, NonNegativeReal, NonZeroLength,
-    PositiveLength, PositiveReal,
+    Angle, FiniteReal, NonNegativeLength, NonNegativeReal, NonZeroLength, PositiveLength,
+    PositiveReal,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::native::{self, EntryRecord, PropertyRecord};
 
-/// Exact-shape side-entry form.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ShapePayloadForm {
-    /// Explicit zero-byte null shape.
-    Empty,
-    /// Compact text shape-set grammar.
-    Text,
-    /// Binary shape-set grammar.
-    Binary,
-}
-
-/// One exact-shape property bound to its side entry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapePayloadRecord {
-    /// Stable payload identity.
     pub(crate) id: String,
-    /// Owning property identity.
     pub(crate) property: String,
-    /// Side-entry identity.
     pub(crate) entry: String,
-    /// Carrier payload.
     pub(crate) payload: ShapePayload,
 }
 
-/// What remains of a payload once its tables have transferred. A null
-/// shape has no root count, distinct from a table with no roots.
 #[derive(Clone, Debug)]
 pub(crate) struct ShapePayloadMeta {
     pub(crate) id: String,
@@ -78,19 +67,14 @@ impl ShapePayloadRecord {
     }
 }
 
-/// Supported text topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextTopologyVersion {
-    /// Version 1.
     V1,
-    /// Version 2.
     V2,
-    /// Version 3.
     V3,
 }
 
 impl TextTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -112,21 +96,15 @@ impl TryFrom<u8> for TextTopologyVersion {
     }
 }
 
-/// Supported binary topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryTopologyVersion {
-    /// Version 1.
     V1,
-    /// Version 2.
     V2,
-    /// Version 3.
     V3,
-    /// Version 4.
     V4,
 }
 
 impl BinaryTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -150,38 +128,20 @@ impl TryFrom<u8> for BinaryTopologyVersion {
     }
 }
 
-/// Parsed exact-shape carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ShapePayload {
-    /// Explicit zero-byte null shape.
     Empty,
-    /// Compact text shape-set grammar.
     Text {
-        /// Text grammar version.
         version: TextTopologyVersion,
-        /// Shared table contents.
         facts: ShapeSet,
     },
-    /// Binary shape-set grammar.
     Binary {
-        /// Binary grammar version.
         version: BinaryTopologyVersion,
-        /// Shared table contents.
         facts: ShapeSet,
     },
 }
 
 impl ShapePayload {
-    /// Carrier form retained on the CADIR wire.
-    const fn form(&self) -> ShapePayloadForm {
-        match self {
-            Self::Empty => ShapePayloadForm::Empty,
-            Self::Text { .. } => ShapePayloadForm::Text,
-            Self::Binary { .. } => ShapePayloadForm::Binary,
-        }
-    }
-
-    /// Returns the grammar version for a nonempty carrier.
     pub(crate) const fn topology_version(&self) -> Option<u8> {
         match self {
             Self::Empty => None,
@@ -190,7 +150,6 @@ impl ShapePayload {
         }
     }
 
-    /// Shared table contents when the carrier is text or binary.
     pub(crate) const fn shape_set(&self) -> Option<&ShapeSet> {
         match self {
             Self::Empty => None,
@@ -199,30 +158,19 @@ impl ShapePayload {
     }
 }
 
-/// Versioned prefix tables shared by text and binary shape sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapeSet {
-    /// Ordered location table with resolved transforms.
     locations: Vec<TextLocation>,
-    /// Ordered parameter-space curve table.
     curve2ds: Vec<TextCurve2d>,
-    /// Ordered 3D curve table.
     curves: Vec<TextCurve>,
-    /// Ordered standalone 3D polygons.
     polygons3d: Vec<TextPolygon3d>,
-    /// Ordered polygons indexing triangulation nodes.
     polygons_on_triangulations: Vec<TextPolygonOnTriangulation>,
-    /// Ordered exact surface table.
     surfaces: Vec<TextSurface>,
-    /// Ordered display triangulation table.
     triangulations: Vec<TextTriangulation>,
-    /// Ordered subshape-first topology records.
     tshapes: TextTShapes,
-    /// Root shape uses stored after the shape set.
     roots: Vec<TextShapeUse>,
 }
 
-/// Immutable tables from one validated shape set.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'a> {
     pub(crate) locations: &'a [TextLocation],
@@ -258,326 +206,60 @@ impl<'a> Tables<'a> {
 }
 
 impl ShapeSet {
-    /// Validate all cross-table references before a shape set enters CADIR.
-    ///
-    /// The binary and text readers perform these checks while parsing source
-    /// bytes. CADIR can also deserialize a retained shape payload directly,
-    /// so the same table bounds and subshape-first relation must be checked at
-    /// that admission boundary.
-    fn validate(&self) -> Result<(), String> {
-        for (position, location) in self.locations.iter().enumerate() {
-            for factor in &location.factors {
-                validate_one_based(factor.location, position, "location factor reference")?;
-            }
-        }
-        for (position, polygon) in self.polygons3d.iter().enumerate() {
-            if polygon
-                .parameters
-                .as_ref()
-                .is_some_and(|parameters| parameters.len() != polygon.nodes.len())
-            {
-                return Err(format!(
-                    "Polygon3D[{position}] parameters length must equal nodes length"
-                ));
-            }
-        }
-        for (position, polygon) in self.polygons_on_triangulations.iter().enumerate() {
-            if polygon.nodes.contains(&0) {
-                return Err(format!(
-                    "PolygonOnTriangulations[{position}] node indices must be one-based"
-                ));
-            }
-            if polygon
-                .parameters
-                .as_ref()
-                .is_some_and(|parameters| parameters.len() != polygon.nodes.len())
-            {
-                return Err(format!(
-                    "PolygonOnTriangulations[{position}] parameters length must equal nodes length"
-                ));
-            }
-        }
-        for (position, shape) in self.tshapes.iter().enumerate() {
-            let shape_index = position + 1;
-            for child in &shape.children {
-                validate_one_based(child.shape, self.tshapes.len(), "TShape child")?;
-                if child.shape >= shape_index {
-                    return Err(format!(
-                        "TShape {shape_index} references non-prior child {}",
-                        child.shape
-                    ));
-                }
-                validate_location_ref(child.location, self.locations.len(), "TShape child")?;
-            }
-            match &shape.geometry {
-                TextTShapeGeometry::Vertex {
-                    representations, ..
-                } => {
-                    for representation in representations {
-                        match representation {
-                            TextPointRepresentation::Curve3d {
-                                curve, location, ..
-                            } => {
-                                validate_one_based(*curve, self.curves.len(), "vertex curve")?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "vertex location",
-                                )?;
-                            }
-                            TextPointRepresentation::Pcurve {
-                                curve,
-                                surface,
-                                location,
-                                ..
-                            } => {
-                                validate_one_based(
-                                    *curve,
-                                    self.curve2ds.len(),
-                                    "vertex parameter curve",
-                                )?;
-                                validate_one_based(
-                                    *surface,
-                                    self.surfaces.len(),
-                                    "vertex surface",
-                                )?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "vertex location",
-                                )?;
-                            }
-                            TextPointRepresentation::Surface {
-                                surface, location, ..
-                            } => {
-                                validate_one_based(
-                                    *surface,
-                                    self.surfaces.len(),
-                                    "vertex surface",
-                                )?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "vertex location",
-                                )?;
-                            }
+    fn validate_indexed_polygons(&self) -> Result<(), String> {
+        for shape in self.tshapes.iter() {
+            let TextTShapeGeometry::Edge {
+                representations, ..
+            } = &shape.geometry
+            else {
+                continue;
+            };
+            for representation in representations {
+                match representation {
+                    TextEdgeRepresentation::PolygonOnTriangulation {
+                        polygon,
+                        triangulation,
+                        ..
+                    } => self.validate_indexed_polygon(*polygon, *triangulation)?,
+                    TextEdgeRepresentation::PolygonPair {
+                        polygons,
+                        triangulation,
+                        ..
+                    } => {
+                        for polygon in polygons {
+                            self.validate_indexed_polygon(*polygon, *triangulation)?;
                         }
                     }
+                    _ => {}
                 }
-                TextTShapeGeometry::Edge {
-                    representations, ..
-                } => {
-                    for representation in representations {
-                        match representation {
-                            TextEdgeRepresentation::Curve3d {
-                                curve, location, ..
-                            } => {
-                                validate_one_based(*curve, self.curves.len(), "edge curve")?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "edge curve location",
-                                )?;
-                            }
-                            TextEdgeRepresentation::Pcurve {
-                                curve,
-                                surface,
-                                location,
-                                ..
-                            } => {
-                                validate_one_based(
-                                    *curve,
-                                    self.curve2ds.len(),
-                                    "edge parameter curve",
-                                )?;
-                                validate_one_based(*surface, self.surfaces.len(), "edge surface")?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "edge surface location",
-                                )?;
-                            }
-                            TextEdgeRepresentation::PcurvePair {
-                                curves,
-                                surface,
-                                location,
-                                ..
-                            } => {
-                                for curve in curves {
-                                    validate_one_based(
-                                        *curve,
-                                        self.curve2ds.len(),
-                                        "edge parameter curve",
-                                    )?;
-                                }
-                                validate_one_based(*surface, self.surfaces.len(), "edge surface")?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "edge surface location",
-                                )?;
-                            }
-                            TextEdgeRepresentation::Regularity {
-                                surfaces,
-                                locations,
-                                ..
-                            } => {
-                                for surface in surfaces {
-                                    validate_one_based(
-                                        *surface,
-                                        self.surfaces.len(),
-                                        "edge regularity surface",
-                                    )?;
-                                }
-                                for location in locations {
-                                    validate_optional_index(
-                                        *location,
-                                        self.locations.len(),
-                                        "edge regularity location",
-                                    )?;
-                                }
-                            }
-                            TextEdgeRepresentation::Polygon3d { polygon, location } => {
-                                validate_one_based(
-                                    *polygon,
-                                    self.polygons3d.len(),
-                                    "edge 3D polygon",
-                                )?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "edge polygon location",
-                                )?;
-                            }
-                            TextEdgeRepresentation::PolygonOnTriangulation {
-                                polygon,
-                                triangulation,
-                                location,
-                            } => {
-                                self.validate_indexed_polygon(
-                                    *polygon,
-                                    *triangulation,
-                                    "edge indexed polygon",
-                                )?;
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "edge indexed polygon location",
-                                )?;
-                            }
-                            TextEdgeRepresentation::PolygonPair {
-                                polygons,
-                                triangulation,
-                                location,
-                            } => {
-                                for polygon in polygons {
-                                    self.validate_indexed_polygon(
-                                        *polygon,
-                                        *triangulation,
-                                        "edge indexed polygon",
-                                    )?;
-                                }
-                                validate_optional_index(
-                                    *location,
-                                    self.locations.len(),
-                                    "edge indexed polygon location",
-                                )?;
-                            }
-                        }
-                    }
-                }
-                TextTShapeGeometry::Face {
-                    surface,
-                    location,
-                    triangulation,
-                    ..
-                } => {
-                    if let Some(surface) = surface {
-                        validate_one_based(surface.index(), self.surfaces.len(), "face surface")?;
-                    }
-                    validate_location_ref(*location, self.locations.len(), "face location")?;
-                    if let Some(triangulation) = triangulation {
-                        validate_one_based(
-                            triangulation.index(),
-                            self.triangulations.len(),
-                            "face triangulation",
-                        )?;
-                    }
-                }
-                TextTShapeGeometry::Wire
-                | TextTShapeGeometry::Shell
-                | TextTShapeGeometry::Solid
-                | TextTShapeGeometry::CompSolid
-                | TextTShapeGeometry::Compound => {}
             }
-        }
-        for root in &self.roots {
-            validate_one_based(root.shape, self.tshapes.len(), "root TShape")?;
-            validate_location_ref(root.location, self.locations.len(), "root shape")?;
         }
         Ok(())
     }
 
-    fn validate_indexed_polygon(
-        &self,
-        polygon: usize,
-        triangulation: usize,
-        label: &str,
-    ) -> Result<(), String> {
-        let polygon_record = polygon
-            .checked_sub(1)
-            .and_then(|index| self.polygons_on_triangulations.get(index))
-            .ok_or_else(|| {
-                format!(
-                    "{label} polygon index {polygon} is out of range 1..={}",
-                    self.polygons_on_triangulations.len()
-                )
-            })?;
-        let node_count = triangulation
-            .checked_sub(1)
-            .and_then(|index| self.triangulations.get(index))
-            .ok_or_else(|| {
-                format!(
-                    "{label} triangulation index {triangulation} is out of range 1..={}",
-                    self.triangulations.len()
-                )
-            })?
-            .nodes()
-            .len();
-        for node in &polygon_record.nodes {
-            let node = usize::try_from(*node)
-                .map_err(|_| format!("{label} node index does not fit usize"))?;
-            validate_one_based(node, node_count, label)?;
+    fn validate_indexed_polygon(&self, polygon: usize, triangulation: usize) -> Result<(), String> {
+        fn row<T>(table: &[T], index: usize) -> Option<&T> {
+            table.get(index.checked_sub(1)?)
+        }
+        let nodes = row(&self.polygons_on_triangulations, polygon).map(|polygon| &polygon.nodes);
+        let node_count = row(&self.triangulations, triangulation).map(|mesh| mesh.nodes().len());
+        let (Some(nodes), Some(node_count)) = (nodes, node_count) else {
+            return Err(format!(
+                "edge indexed polygon {polygon} or triangulation {triangulation} is out of range"
+            ));
+        };
+        for node in nodes {
+            if !usize::try_from(*node).is_ok_and(|node| (1..=node_count).contains(&node)) {
+                return Err(format!(
+                    "edge indexed polygon index {node} is out of range 1..={node_count}"
+                ));
+            }
         }
         Ok(())
     }
 }
 
-fn validate_one_based(index: usize, length: usize, label: &str) -> Result<(), String> {
-    if index == 0 || index > length {
-        return Err(format!(
-            "{label} index {index} is out of range 1..={length}"
-        ));
-    }
-    Ok(())
-}
-
-fn validate_optional_index(index: usize, length: usize, label: &str) -> Result<(), String> {
-    if index > length {
-        return Err(format!(
-            "{label} index {index} is out of range 0..={length}"
-        ));
-    }
-    Ok(())
-}
-
-fn validate_location_ref(location: LocationRef, length: usize, label: &str) -> Result<(), String> {
-    validate_optional_index(location.index(), length, label)
-}
-
-/// Topological shape family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TextShapeKind {
     Vertex,
     Edge,
@@ -589,9 +271,7 @@ pub(crate) enum TextShapeKind {
     Compound,
 }
 
-/// Orientation of one shape use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextOrientation {
     Forward,
     Reversed,
@@ -599,252 +279,81 @@ pub(crate) enum TextOrientation {
     External,
 }
 
-/// One oriented, located use of a topology record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TextShapeUse {
-    /// One-based `tshapes` index.
     pub(crate) shape: usize,
-    /// Use orientation.
     pub(crate) orientation: TextOrientation,
-    /// One-based location index, or zero for identity.
     pub(crate) location: LocationRef,
 }
 
-/// One vertex point representation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    try_from = "TextPointRepresentationWire",
-    into = "TextPointRepresentationWire"
-)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextPointRepresentation {
-    /// Kind 1: point on a 3D curve.
     Curve3d {
-        /// Curve parameter.
         parameter: FiniteReal,
-        /// One-based 3D curve index.
         curve: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
     /// Kind 2: point on a parameter-space curve of a surface.
     Pcurve {
-        /// Parameter-curve parameter.
         parameter: FiniteReal,
-        /// One-based 2D curve index.
         curve: usize,
-        /// One-based surface index.
         surface: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
-    /// Kind 3: point on a surface.
     Surface {
-        /// First surface parameter.
         parameter: FiniteReal,
-        /// Second surface parameter.
         second_parameter: FiniteReal,
-        /// One-based surface index.
         surface: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
 }
 
-impl TextPointRepresentation {
-    /// Representation family code 1 through 3 retained on the CADIR wire.
-    const fn kind(&self) -> u8 {
-        match self {
-            Self::Curve3d { .. } => 1,
-            Self::Pcurve { .. } => 2,
-            Self::Surface { .. } => 3,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct TextPointRepresentationWire {
-    parameter: FiniteReal,
-    second_parameter: Option<FiniteReal>,
-    kind: u8,
-    curve: Option<usize>,
-    surface: Option<usize>,
-    location: usize,
-}
-
-impl From<TextPointRepresentation> for TextPointRepresentationWire {
-    fn from(value: TextPointRepresentation) -> Self {
-        let kind = value.kind();
-        match value {
-            TextPointRepresentation::Curve3d {
-                parameter,
-                curve,
-                location,
-            } => Self {
-                parameter,
-                second_parameter: None,
-                kind,
-                curve: Some(curve),
-                surface: None,
-                location,
-            },
-            TextPointRepresentation::Pcurve {
-                parameter,
-                curve,
-                surface,
-                location,
-            } => Self {
-                parameter,
-                second_parameter: None,
-                kind,
-                curve: Some(curve),
-                surface: Some(surface),
-                location,
-            },
-            TextPointRepresentation::Surface {
-                parameter,
-                second_parameter,
-                surface,
-                location,
-            } => Self {
-                parameter,
-                second_parameter: Some(second_parameter),
-                kind,
-                curve: None,
-                surface: Some(surface),
-                location,
-            },
-        }
-    }
-}
-
-impl TryFrom<TextPointRepresentationWire> for TextPointRepresentation {
-    type Error = String;
-
-    fn try_from(wire: TextPointRepresentationWire) -> Result<Self, Self::Error> {
-        match (
-            wire.kind,
-            wire.parameter,
-            wire.second_parameter,
-            wire.curve,
-            wire.surface,
-            wire.location,
-        ) {
-            (1, parameter, None, Some(curve), None, location) => Ok(Self::Curve3d {
-                parameter,
-                curve,
-                location,
-            }),
-            (2, parameter, None, Some(curve), Some(surface), location) => Ok(Self::Pcurve {
-                parameter,
-                curve,
-                surface,
-                location,
-            }),
-            (3, parameter, Some(second_parameter), None, Some(surface), location) => {
-                Ok(Self::Surface {
-                    parameter,
-                    second_parameter,
-                    surface,
-                    location,
-                })
-            }
-            _ => Err("vertex representation kind disagrees with payload fields".to_owned()),
-        }
-    }
-}
-
-/// One edge representation record.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "TextEdgeRepresentationWire")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextEdgeRepresentation {
-    /// Kind 1: exact 3D curve.
     Curve3d {
-        /// One-based 3D curve index.
         curve: usize,
-        /// Location index, or zero for identity.
         location: usize,
-        /// Curve parameter range.
         parameter_range: [FiniteReal; 2],
     },
     /// Kind 2: one parameter-space curve on a surface.
     Pcurve {
-        /// One-based 2D curve index.
         curve: usize,
-        /// One-based surface index.
         surface: usize,
-        /// Surface location index, or zero for identity.
         location: usize,
-        /// Parameter-curve range.
         parameter_range: [FiniteReal; 2],
-        /// Optional V2 cached UV endpoints.
         uv_endpoints: Option<[FinitePoint2; 2]>,
     },
     /// Kind 3: a pair of parameter-space curves on one surface.
     PcurvePair {
-        /// One-based primary and secondary 2D curve indices.
         curves: [usize; 2],
-        /// Continuity token joining the pair.
         continuity: String,
-        /// One-based surface index.
         surface: usize,
-        /// Surface location index, or zero for identity.
         location: usize,
-        /// Parameter-curve range.
         parameter_range: [FiniteReal; 2],
-        /// Optional V2 cached UV endpoints.
         uv_endpoints: Option<[FinitePoint2; 2]>,
     },
     /// Kind 4: regularity between two surfaces.
     Regularity {
-        /// Continuity token.
         continuity: String,
-        /// One-based first and second surface indices.
         surfaces: [usize; 2],
-        /// First and second location indices.
         locations: [usize; 2],
     },
     /// Kind 5: standalone 3D polygon.
-    Polygon3d {
-        /// One-based 3D polygon index.
-        polygon: usize,
-        /// Location index, or zero for identity.
-        location: usize,
-    },
-    /// Kind 6: polygon on one triangulation.
+    Polygon3d { polygon: usize, location: usize },
     PolygonOnTriangulation {
-        /// One-based polygon-on-triangulation index.
         polygon: usize,
-        /// One-based triangulation index.
         triangulation: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
     /// Kind 7: a pair of polygons on one triangulation.
     PolygonPair {
-        /// One-based primary and secondary polygon-on-triangulation indices.
         polygons: [usize; 2],
-        /// One-based triangulation index.
         triangulation: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
 }
 
 impl TextEdgeRepresentation {
-    /// Representation code 1 through 7 retained on the CADIR wire.
-    const fn kind(&self) -> u8 {
-        match self {
-            Self::Curve3d { .. } => 1,
-            Self::Pcurve { .. } => 2,
-            Self::PcurvePair { .. } => 3,
-            Self::Regularity { .. } => 4,
-            Self::Polygon3d { .. } => 5,
-            Self::PolygonOnTriangulation { .. } => 6,
-            Self::PolygonPair { .. } => 7,
-        }
-    }
-
-    /// Primary location index, or zero for identity.
     pub(crate) const fn location(&self) -> usize {
         match *self {
             Self::Curve3d { location, .. }
@@ -860,7 +369,6 @@ impl TextEdgeRepresentation {
         }
     }
 
-    /// Parameter range when the representation carries one.
     pub(crate) const fn parameter_range(&self) -> Option<[FiniteReal; 2]> {
         match *self {
             Self::Curve3d {
@@ -877,273 +385,6 @@ impl TextEdgeRepresentation {
     }
 }
 
-#[derive(Deserialize)]
-struct TextEdgeRepresentationWire {
-    kind: u8,
-    primary: usize,
-    secondary: Option<usize>,
-    surface: Option<usize>,
-    second_surface: Option<usize>,
-    location: usize,
-    second_location: Option<usize>,
-    parameter_range: Option<[FiniteReal; 2]>,
-    continuity: Option<String>,
-    uv_endpoints: Option<[FinitePoint2; 2]>,
-}
-
-/// The retained wire shape, borrowed from the representation it states.
-///
-/// Every other member is a scalar; the continuity token is the one value the
-/// record owns, and writing it needs no copy.
-#[derive(Serialize)]
-struct TextEdgeRepresentationOut<'a> {
-    kind: u8,
-    primary: usize,
-    secondary: Option<usize>,
-    surface: Option<usize>,
-    second_surface: Option<usize>,
-    location: usize,
-    second_location: Option<usize>,
-    parameter_range: Option<[f64; 2]>,
-    continuity: Option<&'a str>,
-    uv_endpoints: Option<[Point2; 2]>,
-}
-
-impl Serialize for TextEdgeRepresentation {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        TextEdgeRepresentationOut::new(self).serialize(serializer)
-    }
-}
-
-impl<'a> TextEdgeRepresentationOut<'a> {
-    fn new(value: &'a TextEdgeRepresentation) -> Self {
-        let kind = value.kind();
-        match *value {
-            TextEdgeRepresentation::Curve3d {
-                curve,
-                location,
-                parameter_range,
-            } => Self {
-                kind,
-                primary: curve,
-                secondary: None,
-                surface: None,
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: Some(parameter_range.map(FiniteReal::get)),
-                continuity: None,
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::Pcurve {
-                curve,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            } => Self {
-                kind,
-                primary: curve,
-                secondary: None,
-                surface: Some(surface),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: Some(parameter_range.map(FiniteReal::get)),
-                continuity: None,
-                uv_endpoints: uv_endpoints.map(|points| points.map(FinitePoint2::get)),
-            },
-            TextEdgeRepresentation::PcurvePair {
-                curves,
-                ref continuity,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            } => Self {
-                kind,
-                primary: curves[0],
-                secondary: Some(curves[1]),
-                surface: Some(surface),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: Some(parameter_range.map(FiniteReal::get)),
-                continuity: Some(continuity),
-                uv_endpoints: uv_endpoints.map(|points| points.map(FinitePoint2::get)),
-            },
-            TextEdgeRepresentation::Regularity {
-                ref continuity,
-                surfaces,
-                locations,
-            } => Self {
-                kind,
-                primary: 0,
-                secondary: None,
-                surface: Some(surfaces[0]),
-                second_surface: Some(surfaces[1]),
-                location: locations[0],
-                second_location: Some(locations[1]),
-                parameter_range: None,
-                continuity: Some(continuity),
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::Polygon3d { polygon, location } => Self {
-                kind,
-                primary: polygon,
-                secondary: None,
-                surface: None,
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: None,
-                continuity: None,
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::PolygonOnTriangulation {
-                polygon,
-                triangulation,
-                location,
-            } => Self {
-                kind,
-                primary: polygon,
-                secondary: None,
-                surface: Some(triangulation),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: None,
-                continuity: None,
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::PolygonPair {
-                polygons,
-                triangulation,
-                location,
-            } => Self {
-                kind,
-                primary: polygons[0],
-                secondary: Some(polygons[1]),
-                surface: Some(triangulation),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: None,
-                continuity: None,
-                uv_endpoints: None,
-            },
-        }
-    }
-}
-
-impl TryFrom<TextEdgeRepresentationWire> for TextEdgeRepresentation {
-    type Error = String;
-
-    fn try_from(wire: TextEdgeRepresentationWire) -> Result<Self, Self::Error> {
-        match (
-            wire.kind,
-            wire.primary,
-            wire.secondary,
-            wire.surface,
-            wire.second_surface,
-            wire.location,
-            wire.second_location,
-            wire.parameter_range,
-            wire.continuity,
-            wire.uv_endpoints,
-        ) {
-            (1, curve, None, None, None, location, None, Some(parameter_range), None, None) => {
-                Ok(Self::Curve3d {
-                    curve,
-                    location,
-                    parameter_range,
-                })
-            }
-            (
-                2,
-                curve,
-                None,
-                Some(surface),
-                None,
-                location,
-                None,
-                Some(parameter_range),
-                None,
-                uv_endpoints,
-            ) => Ok(Self::Pcurve {
-                curve,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            }),
-            (
-                3,
-                primary,
-                Some(secondary),
-                Some(surface),
-                None,
-                location,
-                None,
-                Some(parameter_range),
-                Some(continuity),
-                uv_endpoints,
-            ) => Ok(Self::PcurvePair {
-                curves: [primary, secondary],
-                continuity,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            }),
-            (
-                4,
-                0,
-                None,
-                Some(first_surface),
-                Some(second_surface),
-                location,
-                Some(second_location),
-                None,
-                Some(continuity),
-                None,
-            ) => Ok(Self::Regularity {
-                continuity,
-                surfaces: [first_surface, second_surface],
-                locations: [location, second_location],
-            }),
-            (5, polygon, None, None, None, location, None, None, None, None) => {
-                Ok(Self::Polygon3d { polygon, location })
-            }
-            (6, polygon, None, Some(triangulation), None, location, None, None, None, None) => {
-                Ok(Self::PolygonOnTriangulation {
-                    polygon,
-                    triangulation,
-                    location,
-                })
-            }
-            (
-                7,
-                primary,
-                Some(secondary),
-                Some(triangulation),
-                None,
-                location,
-                None,
-                None,
-                None,
-                None,
-            ) => Ok(Self::PolygonPair {
-                polygons: [primary, secondary],
-                triangulation,
-                location,
-            }),
-            _ => Err("edge representation kind disagrees with payload fields".to_owned()),
-        }
-    }
-}
-
-/// Geometry and flags specific to a topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextTShapeGeometry {
     Vertex {
@@ -1173,7 +414,6 @@ pub(crate) enum TextTShapeGeometry {
 }
 
 impl TextTShapeGeometry {
-    /// Shape family retained as `kind` on the CADIR wire.
     const fn kind(&self) -> TextShapeKind {
         match self {
             Self::Vertex { .. } => TextShapeKind::Vertex,
@@ -1188,13 +428,9 @@ impl TextTShapeGeometry {
     }
 }
 
-/// An identity placement or a nonzero location-table reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "usize", into = "usize")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocationRef {
-    /// The identity placement.
     Identity,
-    /// A stored placement.
     Table(TableRef<TextLocation>),
 }
 
@@ -1204,22 +440,14 @@ impl From<usize> for LocationRef {
     }
 }
 
-impl From<LocationRef> for usize {
-    fn from(value: LocationRef) -> Self {
-        value.index()
-    }
-}
-
 impl LocationRef {
-    /// Returns the location wire index.
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         match self {
             Self::Identity => 0,
             Self::Table(index) => index.index(),
         }
     }
 
-    /// Resolves a placement against the location table.
     pub(crate) fn resolve(self, table: &[TextLocation]) -> Result<Transform, CodecError> {
         match self {
             Self::Identity => Ok(Transform::identity()),
@@ -1228,7 +456,6 @@ impl LocationRef {
     }
 }
 
-/// A nonzero one-based reference to an owned table.
 #[derive(Debug)]
 pub(crate) struct TableRef<T> {
     index: std::num::NonZeroUsize,
@@ -1252,12 +479,6 @@ impl<T> Clone for TableRef<T> {
 }
 
 impl<T> TableRef<T> {
-    /// Admits a nonzero table index.
-    fn new(index: usize) -> Result<Self, String> {
-        Self::optional(index).ok_or_else(|| "table reference must be nonzero".to_owned())
-    }
-
-    /// Admits an optional one-based table index.
     fn optional(index: usize) -> Option<Self> {
         std::num::NonZeroUsize::new(index).map(|index| Self {
             index,
@@ -1265,12 +486,10 @@ impl<T> TableRef<T> {
         })
     }
 
-    /// Returns the one-based wire index.
     pub(crate) fn index(self) -> usize {
         self.index.get()
     }
 
-    /// Resolves the reference against its table.
     pub(crate) fn resolve(self, table: &[T]) -> Result<&T, CodecError> {
         table.get(self.index.get() - 1).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -1281,168 +500,23 @@ impl<T> TableRef<T> {
     }
 }
 
-/// One subshape-first topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTShape {
-    /// Family-specific geometry, including geometry-less families.
     pub(crate) geometry: TextTShapeGeometry,
-    /// Free, modified, checked, orientable, closed, infinite, convex flags.
     pub(crate) flags: [bool; 7],
-    /// Ordered child uses.
     pub(crate) children: Vec<TextShapeUse>,
 }
 
 impl TextTShape {
-    /// Shape family retained as `kind` on the CADIR wire.
     pub(crate) const fn kind(&self) -> TextShapeKind {
         self.geometry.kind()
     }
 }
 
-#[derive(Deserialize)]
-struct TextTShapeWire {
-    index: usize,
-    kind: TextShapeKind,
-    geometry: TextTShapeGeometryWire,
-    flags: [bool; 7],
-    children: Vec<TextShapeUse>,
-}
-
-#[derive(cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TextTShapeGeometryWire {
-    Vertex {
-        tolerance: FiniteReal,
-        point: FinitePoint3,
-        representations: Vec<TextPointRepresentation>,
-    },
-    Edge {
-        tolerance: FiniteReal,
-        same_parameter: bool,
-        same_range: bool,
-        degenerated: bool,
-        representations: Vec<TextEdgeRepresentation>,
-    },
-    Face {
-        natural_restriction: bool,
-        tolerance: FiniteReal,
-        surface: usize,
-        location: usize,
-        triangulation: Option<usize>,
-    },
-    Empty,
-}
-
-/// The retained wire shape of one topology record, borrowed from the record.
-///
-/// Reading owns the tables it builds; writing states the one-based position and
-/// the family, which are derived, and borrows everything else.
-#[derive(Serialize)]
-struct TextTShapeOut<'a> {
-    index: usize,
-    kind: TextShapeKind,
-    geometry: TextTShapeGeometryOut<'a>,
-    flags: [bool; 7],
-    children: &'a [TextShapeUse],
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TextTShapeGeometryOut<'a> {
-    Vertex {
-        tolerance: f64,
-        point: FinitePoint3,
-        representations: &'a [TextPointRepresentation],
-    },
-    Edge {
-        tolerance: f64,
-        same_parameter: bool,
-        same_range: bool,
-        degenerated: bool,
-        representations: &'a [TextEdgeRepresentation],
-    },
-    Face {
-        natural_restriction: bool,
-        tolerance: f64,
-        surface: usize,
-        location: usize,
-        triangulation: Option<usize>,
-    },
-    Empty,
-}
-
-impl<'a> TextTShapeOut<'a> {
-    fn new(position: usize, value: &'a TextTShape) -> Self {
-        let geometry = match &value.geometry {
-            TextTShapeGeometry::Vertex {
-                tolerance,
-                point,
-                representations,
-            } => TextTShapeGeometryOut::Vertex {
-                tolerance: tolerance.get(),
-                point: *point,
-                representations,
-            },
-            TextTShapeGeometry::Edge {
-                tolerance,
-                same_parameter,
-                same_range,
-                degenerated,
-                representations,
-            } => TextTShapeGeometryOut::Edge {
-                tolerance: tolerance.get(),
-                same_parameter: *same_parameter,
-                same_range: *same_range,
-                degenerated: *degenerated,
-                representations,
-            },
-            TextTShapeGeometry::Face {
-                natural_restriction,
-                tolerance,
-                surface,
-                location,
-                triangulation,
-            } => TextTShapeGeometryOut::Face {
-                natural_restriction: *natural_restriction,
-                tolerance: tolerance.get(),
-                surface: surface.map_or(0, TableRef::index),
-                location: location.index(),
-                triangulation: triangulation.map(TableRef::index),
-            },
-            TextTShapeGeometry::Wire
-            | TextTShapeGeometry::Shell
-            | TextTShapeGeometry::Solid
-            | TextTShapeGeometry::CompSolid
-            | TextTShapeGeometry::Compound => TextTShapeGeometryOut::Empty,
-        };
-        Self {
-            index: position + 1,
-            kind: value.kind(),
-            geometry,
-            flags: value.flags,
-            children: &value.children,
-        }
-    }
-}
-
-/// Topology records whose one-based identity is their collection position.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(try_from = "Vec<TextTShapeWire>")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TextTShapes(Vec<TextTShape>);
 
-impl Serialize for TextTShapes {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .iter()
-                .enumerate()
-                .map(|(position, value)| TextTShapeOut::new(position, value)),
-        )
-    }
-}
-
 impl TextTShapes {
-    /// Resolve a one-based topology identity without unchecked subtraction.
     pub(crate) fn resolve(&self, index: usize) -> Result<&TextTShape, CodecError> {
         index
             .checked_sub(1)
@@ -1461,122 +535,21 @@ impl std::ops::Deref for TextTShapes {
 
 impl From<Vec<TextTShape>> for TextTShapes {
     fn from(shapes: Vec<TextTShape>) -> Self {
-        // Native records have no independent index; position defines identity.
         Self(shapes)
     }
 }
 
-impl TryFrom<Vec<TextTShapeWire>> for TextTShapes {
-    type Error = String;
-
-    fn try_from(shapes: Vec<TextTShapeWire>) -> Result<Self, Self::Error> {
-        shapes
-            .into_iter()
-            .enumerate()
-            .map(|(position, wire)| {
-                if wire.index != position + 1 {
-                    return Err(format!(
-                        "tshapes[{position}].index must equal {}",
-                        position + 1
-                    ));
-                }
-                wire.try_into()
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(Self)
-    }
-}
-
-impl TryFrom<TextTShapeWire> for TextTShape {
-    type Error = String;
-
-    fn try_from(wire: TextTShapeWire) -> Result<Self, Self::Error> {
-        let geometry = match (wire.kind, wire.geometry) {
-            (
-                TextShapeKind::Vertex,
-                TextTShapeGeometryWire::Vertex {
-                    tolerance,
-                    point,
-                    representations,
-                },
-            ) => TextTShapeGeometry::Vertex {
-                tolerance,
-                point,
-                representations,
-            },
-            (
-                TextShapeKind::Edge,
-                TextTShapeGeometryWire::Edge {
-                    tolerance,
-                    same_parameter,
-                    same_range,
-                    degenerated,
-                    representations,
-                },
-            ) => TextTShapeGeometry::Edge {
-                tolerance,
-                same_parameter,
-                same_range,
-                degenerated,
-                representations,
-            },
-            (
-                TextShapeKind::Face,
-                TextTShapeGeometryWire::Face {
-                    natural_restriction,
-                    tolerance,
-                    surface,
-                    location,
-                    triangulation,
-                },
-            ) => TextTShapeGeometry::Face {
-                natural_restriction,
-                tolerance,
-                surface: TableRef::optional(surface),
-                location: location.into(),
-                triangulation: triangulation
-                    .map(TableRef::new)
-                    .transpose()
-                    .map_err(|error| format!("triangulation: {error}"))?,
-            },
-            (TextShapeKind::Wire, TextTShapeGeometryWire::Empty) => TextTShapeGeometry::Wire,
-            (TextShapeKind::Shell, TextTShapeGeometryWire::Empty) => TextTShapeGeometry::Shell,
-            (TextShapeKind::Solid, TextTShapeGeometryWire::Empty) => TextTShapeGeometry::Solid,
-            (TextShapeKind::CompSolid, TextTShapeGeometryWire::Empty) => {
-                TextTShapeGeometry::CompSolid
-            }
-            (TextShapeKind::Compound, TextTShapeGeometryWire::Empty) => {
-                TextTShapeGeometry::Compound
-            }
-            _ => return Err("TShape kind disagrees with geometry".to_owned()),
-        };
-        Ok(Self {
-            geometry,
-            flags: wire.flags,
-            children: wire.children,
-        })
-    }
-}
-
-/// One standalone 3D polygon carrier.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextPolygon3d {
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
-    /// Ordered model-space nodes.
     pub(crate) nodes: Vec<FinitePoint3>,
-    /// Optional per-node curve parameters.
     pub(crate) parameters: Option<Vec<FiniteReal>>,
 }
 
-/// One polygon whose indices address a triangulation node table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextPolygonOnTriangulation {
-    /// One-based source node indices.
     pub(crate) nodes: Vec<u32>,
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
-    /// Optional per-node curve parameters.
     pub(crate) parameters: Option<Vec<FiniteReal>>,
 }
 
@@ -1586,62 +559,30 @@ fn admit_polygon_deflection(value: FiniteReal) -> Result<NonNegativeReal, CodecE
     })
 }
 
-/// A rational or non-rational 2D B-spline curve.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NurbsCurve2d {
-    /// Curve degree.
     pub(crate) degree: u32,
-    /// Full knot vector.
     pub(crate) knots: Vec<FiniteReal>,
-    /// Ordered parameter-space poles.
     pub(crate) control_points: Vec<FinitePoint2>,
-    /// Optional rational weights.
     pub(crate) weights: Option<Vec<FiniteReal>>,
-    /// Periodicity flag.
     pub(crate) periodic: bool,
 }
 
-/// Admitted count of inline geometry records over one leaf record.
-///
-/// A geometry record states its basis or directrix inline, so one input token
-/// or byte adds a record and an input of ordinary size can nest deeper than the
-/// stack holds. `NestedCurve2d`, `NestedCurve` and `NestedSurface` own this
-/// count: every recursive field of `TextCurve2d`, `TextCurve` and `TextSurface`
-/// is one of them, and each refuses a record whose own count is already the
-/// bound. No deeper tree exists to parse, deserialize or walk, so
-/// `census_surface`, `append_text_surface`, `append_text_curve`,
-/// `surface_parameter_affine` and `pcurve_geometry` hold no budget of their
-/// own. An extrusion or revolution directrix spends the same count as its
-/// surface, so the count is the records in one table entry, not per type.
-///
-/// The six parsers restate the number because their recursion descends before
-/// any record is constructed: the parser guard bounds the parse stack, these
-/// carriers bound the value. One table entry therefore costs at most
-/// `MAX_GEOMETRY_NESTING_DEPTH + 1` parse frames on either route.
-///
-/// The native trees are not neutral carriers. `MAX_GEOMETRY_NESTING` bounds the
-/// neutral chain separately, in the carrier constructors `topology_transfer`
-/// calls.
 // resource-cap: MAX_GEOMETRY_NESTING_DEPTH = 2
 const MAX_GEOMETRY_NESTING_DEPTH: usize = 64;
 
-/// One exact parameter-space curve record.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextCurve2d {
-    /// Infinite line.
     Line {
         origin: FinitePoint2,
         direction: FinitePoint2,
     },
-    /// Full circle with its oriented parameter frame.
     Circle {
         center: FinitePoint2,
         x_axis: FinitePoint2,
         y_axis: FinitePoint2,
         radius: FiniteReal,
     },
-    /// Full ellipse.
     Ellipse {
         center: FinitePoint2,
         x_axis: FinitePoint2,
@@ -1649,14 +590,12 @@ pub(crate) enum TextCurve2d {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Parabola.
     Parabola {
         vertex: FinitePoint2,
         x_axis: FinitePoint2,
         y_axis: FinitePoint2,
         focal_distance: FiniteReal,
     },
-    /// Hyperbola.
     Hyperbola {
         center: FinitePoint2,
         x_axis: FinitePoint2,
@@ -1664,21 +603,17 @@ pub(crate) enum TextCurve2d {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Rational or non-rational B-spline.
     Nurbs(NurbsCurve2d),
-    /// Parameter restriction of an inline basis curve.
     Trimmed {
         parameter_range: [FiniteReal; 2],
         basis: NestedCurve2d,
     },
-    /// Signed planar offset of an inline basis curve.
     Offset {
         distance: FiniteReal,
         basis: NestedCurve2d,
     },
 }
 
-/// The depth of one more inline record over a basis of depth `inner`.
 fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     let depth = inner + 1;
     if depth > MAX_GEOMETRY_NESTING_DEPTH {
@@ -1689,49 +624,7 @@ fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     Ok(depth)
 }
 
-/// `range`, the parameter range that `label` stores in increasing order.
-fn increasing_range(label: &str, range: [FiniteReal; 2]) -> Result<[FiniteReal; 2], CodecError> {
-    if range[0] > range[1] {
-        return Err(CodecError::malformed(format_args!(
-            "{label} parameter range is reversed"
-        )));
-    }
-    Ok(range)
-}
-
-/// `direction`, which `label` stores as a vector that is not zero.
-fn nonzero_direction(label: &str, direction: FiniteVector3) -> Result<FiniteVector3, CodecError> {
-    if direction.get().norm() == 0.0 {
-        return Err(CodecError::malformed(format_args!("{label} is zero")));
-    }
-    Ok(direction)
-}
-
-/// The flags that a `TShape` record restores. Version 1 does not state the
-/// checked flag, whose stored value is then ignored.
-fn restored_flags(mut flags: [bool; 7], topology_version: u8) -> [bool; 7] {
-    if topology_version == 1 {
-        flags[2] = false;
-    }
-    flags
-}
-
 impl TextCurve2d {
-    fn trimmed(parameter_range: [FiniteReal; 2], basis: Self) -> Result<Self, CodecError> {
-        Ok(Self::Trimmed {
-            parameter_range: increasing_range("trimmed 2D curve", parameter_range)?,
-            basis: NestedCurve2d::try_new(basis).map_err(CodecError::malformed)?,
-        })
-    }
-
-    fn offset(distance: FiniteReal, basis: Self) -> Result<Self, CodecError> {
-        Ok(Self::Offset {
-            distance,
-            basis: NestedCurve2d::try_new(basis).map_err(CodecError::malformed)?,
-        })
-    }
-
-    /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Line { .. }
@@ -1745,16 +638,13 @@ impl TextCurve2d {
     }
 }
 
-/// One inline parameter-space basis curve, with the records it carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "Box<TextCurve2d>")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedCurve2d {
     curve: Box<TextCurve2d>,
     depth: usize,
 }
 
 impl NestedCurve2d {
-    /// Admits `curve` as the basis of one more inline record.
     pub(crate) fn try_new(curve: TextCurve2d) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "parameter-curve")?;
         Ok(Self {
@@ -1763,61 +653,35 @@ impl NestedCurve2d {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve2d {
         &self.curve
     }
 }
 
-impl TryFrom<Box<TextCurve2d>> for NestedCurve2d {
-    type Error = String;
-
-    fn try_from(curve: Box<TextCurve2d>) -> Result<Self, Self::Error> {
-        Self::try_new(*curve)
-    }
-}
-
-impl Serialize for NestedCurve2d {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.curve.serialize(serializer)
-    }
-}
-
-/// One factor in a compound location.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocationFactor {
-    /// One-based index of an earlier location.
-    location: usize,
-    /// Signed composition power.
-    power: i64,
+    pub(crate) location: usize,
+    pub(crate) power: i64,
 }
 
-/// One text B-rep location record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextLocation {
-    /// Ordered source factors; empty for an elementary transform.
     pub(crate) factors: Vec<LocationFactor>,
-    /// Fully composed affine transform.
     pub(crate) transform: Transform,
 }
 
-/// Supported byte-exact 3D curve records from the text carrier table.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextCurve {
-    /// Infinite line.
     Line {
         origin: FinitePoint3,
         direction: FiniteVector3,
     },
-    /// Full circle.
     Circle {
         center: FinitePoint3,
         axis: FiniteVector3,
         ref_direction: FiniteVector3,
         radius: FiniteReal,
     },
-    /// Full ellipse.
     Ellipse {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -1825,14 +689,12 @@ pub(crate) enum TextCurve {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Parabola.
     Parabola {
         vertex: FinitePoint3,
         axis: FiniteVector3,
         major_direction: FiniteVector3,
         focal_distance: FiniteReal,
     },
-    /// Hyperbola.
     Hyperbola {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -1840,14 +702,11 @@ pub(crate) enum TextCurve {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Rational or non-rational B-spline curve.
     Nurbs(NurbsCurve),
-    /// A parameter sub-range of an inline basis curve.
     Trimmed {
         parameter_range: [FiniteReal; 2],
         basis: NestedCurve,
     },
-    /// A signed offset from an inline basis curve in a fixed direction.
     Offset {
         distance: FiniteReal,
         direction: FiniteVector3,
@@ -1856,26 +715,6 @@ pub(crate) enum TextCurve {
 }
 
 impl TextCurve {
-    fn trimmed(parameter_range: [FiniteReal; 2], basis: Self) -> Result<Self, CodecError> {
-        Ok(Self::Trimmed {
-            parameter_range: increasing_range("trimmed curve", parameter_range)?,
-            basis: NestedCurve::try_new(basis).map_err(CodecError::malformed)?,
-        })
-    }
-
-    fn offset(
-        distance: FiniteReal,
-        direction: FiniteVector3,
-        basis: Self,
-    ) -> Result<Self, CodecError> {
-        Ok(Self::Offset {
-            distance,
-            direction: nonzero_direction("offset curve direction", direction)?,
-            basis: NestedCurve::try_new(basis).map_err(CodecError::malformed)?,
-        })
-    }
-
-    /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Line { .. }
@@ -1889,16 +728,13 @@ impl TextCurve {
     }
 }
 
-/// One inline 3D basis or directrix curve, with the records it carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "Box<TextCurve>")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedCurve {
     curve: Box<TextCurve>,
     depth: usize,
 }
 
 impl NestedCurve {
-    /// Admits `curve` as the basis or directrix of one more inline record.
     pub(crate) fn try_new(curve: TextCurve) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "3D curve")?;
         Ok(Self {
@@ -1907,38 +743,19 @@ impl NestedCurve {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve {
         &self.curve
     }
 }
 
-impl TryFrom<Box<TextCurve>> for NestedCurve {
-    type Error = String;
-
-    fn try_from(curve: Box<TextCurve>) -> Result<Self, Self::Error> {
-        Self::try_new(*curve)
-    }
-}
-
-impl Serialize for NestedCurve {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.curve.serialize(serializer)
-    }
-}
-
-/// Supported byte-exact surface records from the text carrier table.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextSurface {
-    /// Infinite plane.
     Plane {
         origin: FinitePoint3,
         axis: FiniteVector3,
         u_axis: FiniteVector3,
         v_reversed: bool,
     },
-    /// Circular cylinder.
     Cylinder {
         origin: FinitePoint3,
         axis: FiniteVector3,
@@ -1946,7 +763,6 @@ pub(crate) enum TextSurface {
         radius: FiniteReal,
         u_reversed: bool,
     },
-    /// Circular cone.
     Cone {
         origin: FinitePoint3,
         axis: FiniteVector3,
@@ -1955,7 +771,6 @@ pub(crate) enum TextSurface {
         half_angle: FiniteReal,
         u_reversed: bool,
     },
-    /// Sphere.
     Sphere {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -1963,7 +778,6 @@ pub(crate) enum TextSurface {
         radius: FiniteReal,
         u_reversed: bool,
     },
-    /// Torus.
     Torus {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -1972,25 +786,20 @@ pub(crate) enum TextSurface {
         minor_radius: FiniteReal,
         u_reversed: bool,
     },
-    /// Rational or non-rational tensor-product B-spline surface.
     Nurbs(NurbsSurface),
-    /// Translation of an inline directrix curve.
     Extrusion {
         direction: FiniteVector3,
         directrix: NestedCurve,
     },
-    /// Revolution of an inline directrix around an axis.
     Revolution {
         axis_origin: FinitePoint3,
         axis_direction: FiniteVector3,
         directrix: NestedCurve,
     },
-    /// Rectangular parameter sub-range of an inline basis surface.
     Trimmed {
         parameter_ranges: [[FiniteReal; 2]; 2],
         basis: NestedSurface,
     },
-    /// Signed normal offset from an inline basis surface.
     Offset {
         distance: FiniteReal,
         basis: NestedSurface,
@@ -1998,42 +807,6 @@ pub(crate) enum TextSurface {
 }
 
 impl TextSurface {
-    fn extrusion(direction: FiniteVector3, directrix: TextCurve) -> Result<Self, CodecError> {
-        Ok(Self::Extrusion {
-            direction: nonzero_direction("extrusion direction", direction)?,
-            directrix: NestedCurve::try_new(directrix).map_err(CodecError::malformed)?,
-        })
-    }
-
-    fn revolution(
-        axis_origin: FinitePoint3,
-        axis_direction: FiniteVector3,
-        directrix: TextCurve,
-    ) -> Result<Self, CodecError> {
-        Ok(Self::Revolution {
-            axis_origin,
-            axis_direction: nonzero_direction("revolution axis direction", axis_direction)?,
-            directrix: NestedCurve::try_new(directrix).map_err(CodecError::malformed)?,
-        })
-    }
-
-    fn trimmed([u, v]: [[FiniteReal; 2]; 2], basis: Self) -> Result<Self, CodecError> {
-        Ok(Self::Trimmed {
-            parameter_ranges: [
-                increasing_range("trimmed surface", u)?,
-                increasing_range("trimmed surface", v)?,
-            ],
-            basis: NestedSurface::try_new(basis).map_err(CodecError::malformed)?,
-        })
-    }
-
-    fn offset(distance: FiniteReal, basis: Self) -> Result<Self, CodecError> {
-        Ok(Self::Offset {
-            distance,
-            basis: NestedSurface::try_new(basis).map_err(CodecError::malformed)?,
-        })
-    }
-
     /// Whether the surface's OCCT frame is left-handed. The neutral carrier
     /// keeps the right-handed frame and a reversed parameter, so its normal is
     /// opposite the OCCT normal; a trimmed or offset surface inherits it from
@@ -2052,7 +825,6 @@ impl TextSurface {
         }
     }
 
-    /// Inline records this surface carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Plane { .. }
@@ -2069,16 +841,13 @@ impl TextSurface {
     }
 }
 
-/// One inline basis surface, with the records it carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "Box<TextSurface>")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedSurface {
     surface: Box<TextSurface>,
     depth: usize,
 }
 
 impl NestedSurface {
-    /// Admits `surface` as the basis of one more inline record.
     pub(crate) fn try_new(surface: TextSurface) -> Result<Self, String> {
         let depth = nested_depth(surface.nesting_depth(), "surface")?;
         Ok(Self {
@@ -2087,23 +856,8 @@ impl NestedSurface {
         })
     }
 
-    /// The carried record.
     pub(crate) fn surface(&self) -> &TextSurface {
         &self.surface
-    }
-}
-
-impl TryFrom<Box<TextSurface>> for NestedSurface {
-    type Error = String;
-
-    fn try_from(surface: Box<TextSurface>) -> Result<Self, Self::Error> {
-        Self::try_new(*surface)
-    }
-}
-
-impl Serialize for NestedSurface {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.surface.serialize(serializer)
     }
 }
 
@@ -2169,7 +923,6 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
     }
 }
 
-/// Parse one stored shape without adding model geometry.
 pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
     if data.is_empty() {
         Ok(ShapePayload::Empty)
@@ -2206,10 +959,6 @@ pub(crate) fn parse_payloads(
 
 pub(crate) mod pipeline;
 
-/// The carrier census of every exact-shape payload, each payload parsed and
-/// dropped on a fork of `ctx` ([`DecodeContext::map_ordered`]). An `Ok` holds
-/// the census of the parsed payloads, an `Err` in it the refusal of the
-/// census; the outer `Err` is a refusal while parsing a payload.
 pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
     properties: &[PropertyRecord],
@@ -2242,7 +991,6 @@ pub(crate) fn parsed_carrier_census(
     Ok(Ok(census))
 }
 
-/// One selected exact-shape property and the entry that holds its payload.
 struct PayloadJob<'p, 'e> {
     property: &'p PropertyRecord,
     name: String,
@@ -2268,15 +1016,10 @@ impl PayloadJob<'_, '_> {
     }
 }
 
-/// The exact-shape properties in property order.
 struct PayloadJobs<'p, 'e> {
-    /// The selected properties with their entries.
     jobs: Vec<PayloadJob<'p, 'e>>,
-    /// The properties with a side entry the selection passes over.
     passed: Vec<&'p PropertyRecord>,
-    /// The properties whose carrier does not read, each with its refusal.
     refused: Vec<(&'p PropertyRecord, CodecError)>,
-    /// The refusal that ends the decode while binding entries.
     stop: Option<CodecError>,
 }
 
@@ -2330,9 +1073,7 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
     }
 }
 
-/// The payload of shape property `property`, and `None` where it names no
-/// stored entry.
-fn stored_payload(
+pub(crate) fn stored_payload(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &[EntryRecord],
@@ -2422,8 +1163,6 @@ pub(crate) struct CarrierCensusRecord {
     pub(crate) triangulations: u64,
 }
 
-/// The family census of one parsed exact-shape payload; an empty payload has
-/// none.
 fn census_of(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
@@ -2444,10 +1183,10 @@ fn census_of(
     let mut record = CarrierCensusRecord {
         id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
         payload: payload.id.clone(),
-        form: match payload.payload.form() {
-            ShapePayloadForm::Text => CarrierCensusForm::Text,
-            ShapePayloadForm::Binary => CarrierCensusForm::Binary,
-            ShapePayloadForm::Empty => return Ok(None),
+        form: match payload.payload {
+            ShapePayload::Text { .. } => CarrierCensusForm::Text,
+            ShapePayload::Binary { .. } => CarrierCensusForm::Binary,
+            ShapePayload::Empty => return Ok(None),
         },
         topology_version: version,
         curves_2d: BTreeMap::new(),
@@ -2575,27 +1314,40 @@ fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), CodecErro
     let text = std::str::from_utf8(bytes)
         .map_err(|_| CodecError::Malformed("text B-rep is not UTF-8".into()))?;
     let mut cursor = TextLexer::new(text);
-    let topology_version = cursor.header()?;
-    let mut counts = SectionCounts {
+    let version = TextTopologyVersion::try_from(cursor.header()?).map_err(CodecError::Malformed)?;
+    let layout = RecordLayout::from(version);
+    let mut rows = TableRows {
         locations: cursor.section("Locations")?,
-        ..SectionCounts::default()
+        ..TableRows::default()
     };
-    let locations = parse_locations(&mut cursor, counts.locations)?;
-    counts.curve2ds = cursor.section("Curve2ds")?;
-    let curve2ds = parse_geometry_table(&mut cursor, counts.curve2ds, parse_curve2d)?;
-    counts.curves = cursor.section("Curves")?;
-    let curves = parse_geometry_table(&mut cursor, counts.curves, parse_curve)?;
-    counts.polygons3d = cursor.section("Polygon3D")?;
-    let polygons3d = parse_polygons3d(&mut cursor, counts.polygons3d)?;
-    counts.indexed = cursor.section("PolygonOnTriangulations")?;
-    let polygons_on_triangulations = parse_polygons_on_triangulations(&mut cursor, counts.indexed)?;
-    counts.surfaces = cursor.section("Surfaces")?;
-    let surfaces = parse_geometry_table(&mut cursor, counts.surfaces, parse_surface)?;
-    counts.triangulations = cursor.section("Triangulations")?;
-    let triangulations =
-        parse_triangulations(&mut cursor, counts.triangulations, topology_version)?;
-    counts.tshapes = cursor.section("TShapes")?;
-    let (tshapes, roots) = parse_tshapes(&mut cursor, &counts, topology_version)?;
+    let locations = read_locations(&mut cursor, rows.locations)?;
+    rows.curve2ds = cursor.section("Curve2ds")?;
+    let curve2ds = read_table(&mut cursor, rows.curve2ds, read_curve2d)?;
+    rows.curves = cursor.section("Curves")?;
+    let curves = read_table(&mut cursor, rows.curves, read_curve)?;
+    rows.polygons3d = cursor.section("Polygon3D")?;
+    let polygons3d = read_polygons3d(&mut cursor, rows.polygons3d)?;
+    rows.polygons_on_triangulations = cursor.section("PolygonOnTriangulations")?;
+    let polygons_on_triangulations =
+        read_polygons_on_triangulations(&mut cursor, rows.polygons_on_triangulations)?;
+    rows.surfaces = cursor.section("Surfaces")?;
+    let surfaces = read_table(&mut cursor, rows.surfaces, read_surface)?;
+    rows.triangulations = cursor.section("Triangulations")?;
+    let triangulations = read_triangulations(&mut cursor, rows.triangulations, layout)?;
+    rows.tshapes = cursor.section("TShapes")?;
+    let tshapes = read_tshapes(&mut cursor, &rows, layout)?;
+    let mut roots = Vec::new();
+    while !cursor.is_empty() {
+        let Some(root) = read_shape_use(&mut cursor, &rows)? else {
+            break;
+        };
+        roots.push(root);
+    }
+    if !cursor.is_empty() {
+        return Err(CodecError::Malformed(
+            "text B-rep contains tokens after root shape terminator".into(),
+        ));
+    }
     let facts = ShapeSet {
         locations,
         curve2ds,
@@ -2607,23 +1359,10 @@ fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), CodecErro
         tshapes: tshapes.into(),
         roots,
     };
-    facts.validate().map_err(CodecError::Malformed)?;
-    Ok((
-        facts,
-        TextTopologyVersion::try_from(topology_version).map_err(CodecError::Malformed)?,
-    ))
-}
-
-#[derive(Default)]
-struct SectionCounts {
-    locations: usize,
-    curve2ds: usize,
-    curves: usize,
-    polygons3d: usize,
-    indexed: usize,
-    surfaces: usize,
-    triangulations: usize,
-    tshapes: usize,
+    facts
+        .validate_indexed_polygons()
+        .map_err(CodecError::Malformed)?;
+    Ok((facts, version))
 }
 
 fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion), CodecError> {
@@ -2642,223 +1381,29 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
             .ok_or_else(|| CodecError::Malformed("unsupported binary B-rep header".into()))?;
         break version;
     };
-    let location_count = cursor.section_count("Locations")?;
-    // Each location consumes at least its 1-byte kind discriminant.
-    let mut locations: Vec<TextLocation> = Vec::new();
-    for index in 0..location_count {
-        let kind = cursor.u8("binary location kind")?;
-        let location = match kind {
-            1 => {
-                let mut rows = [[FiniteReal::ZERO; 4]; 3];
-                for row in &mut rows {
-                    for value in row {
-                        *value = cursor.finite_f64("binary location transform")?;
-                    }
-                }
-                let transform = Transform::from_finite_rows(rows);
-                invert_affine(transform)?;
-                TextLocation {
-                    factors: Vec::new(),
-                    transform,
-                }
-            }
-            2 => {
-                let mut factors = Vec::new();
-                let mut transform = Transform::identity();
-                loop {
-                    let referenced = cursor.i32("binary location factor")?;
-                    if referenced == 0 {
-                        break;
-                    }
-                    let referenced = usize::try_from(referenced).map_err(|_| {
-                        CodecError::Malformed("negative binary location factor".into())
-                    })?;
-                    if referenced == 0 || referenced > locations.len() {
-                        return Err(CodecError::malformed(format_args!(
-                            "binary location {} references unavailable location {referenced}",
-                            index + 1
-                        )));
-                    }
-                    let power = cursor.i32("binary location power")?;
-                    let powered =
-                        transform_power(locations[referenced - 1].transform, i64::from(power))?;
-                    transform = powered
-                        .compose(transform)
-                        .map_err(location_transform_error)?;
-                    factors.push(LocationFactor {
-                        location: referenced,
-                        power: i64::from(power),
-                    });
-                }
-                TextLocation { factors, transform }
-            }
-            other => {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid binary location type {other}"
-                )));
-            }
-        };
-        locations.push(location);
-    }
-    let curve_count = cursor.section_count("Curve2ds")?;
-    // Each parameter curve consumes at least its 1-byte kind discriminant.
-    let mut curve2ds = Vec::new();
-    for _ in 0..curve_count {
-        curve2ds.push(parse_binary_curve2d(&mut cursor, 0)?);
-    }
-    let curve_count = cursor.section_count("Curves")?;
-    // Each 3D curve consumes at least its 1-byte kind discriminant.
-    let mut curves = Vec::new();
-    for _ in 0..curve_count {
-        curves.push(parse_binary_curve(&mut cursor, 0)?);
-    }
-    let polygon_count = cursor.section_count("Polygon3D")?;
-    // Each 3D polygon consumes at least a 4-byte node count, a 1-byte flag, and an 8-byte deflection.
-    let mut polygons3d = Vec::new();
-    for _ in 0..polygon_count {
-        let node_count = cursor.count("binary 3D polygon node count", 24)?;
-        let has_parameters = cursor.bool("binary 3D polygon parameter flag")?;
-        let deflection = cursor.finite_f64("binary 3D polygon deflection")?;
-        let nodes = cursor.read_counted(node_count, |cursor| {
-            cursor.finite_point3("binary 3D polygon node")
-        })?;
-        let parameters = has_parameters
-            .then(|| {
-                cursor.read_counted(node_count, |cursor| {
-                    cursor.finite_f64("binary 3D polygon parameter")
-                })
-            })
-            .transpose()?;
-        polygons3d.push(TextPolygon3d {
-            deflection: admit_polygon_deflection(deflection)?,
-            nodes,
-            parameters,
-        });
-    }
-    let indexed_polygon_count = cursor.section_count("PolygonOnTriangulations")?;
-    // Each indexed polygon consumes at least a 4-byte node count, an 8-byte deflection, and a 1-byte flag.
-    let mut polygons_on_triangulations = Vec::new();
-    for _ in 0..indexed_polygon_count {
-        let node_count = cursor.count("binary indexed polygon node count", 4)?;
-        let nodes = cursor.read_counted(node_count, |cursor| {
-            let node = cursor.i32("binary indexed polygon node")?;
-            u32::try_from(node).map_err(|_| {
-                CodecError::Malformed("non-positive binary indexed polygon node".into())
-            })
-        })?;
-        if nodes.contains(&0) {
-            return Err(CodecError::Malformed(
-                "binary indexed polygon node indices are one-based".into(),
-            ));
-        }
-        let deflection = cursor.finite_f64("binary indexed polygon deflection")?;
-        let has_parameters = cursor.bool("binary indexed polygon parameter flag")?;
-        let parameters = has_parameters
-            .then(|| {
-                cursor.read_counted(node_count, |cursor| {
-                    cursor.finite_f64("binary indexed polygon parameter")
-                })
-            })
-            .transpose()?;
-        polygons_on_triangulations.push(TextPolygonOnTriangulation {
-            nodes,
-            deflection: admit_polygon_deflection(deflection)?,
-            parameters,
-        });
-    }
-    let surface_count = cursor.section_count("Surfaces")?;
-    // Each surface consumes at least its 1-byte kind discriminant.
-    let mut surfaces = Vec::new();
-    for _ in 0..surface_count {
-        surfaces.push(parse_binary_surface(&mut cursor, 0)?);
-    }
-    let triangulation_count = cursor.section_count("Triangulations")?;
-    // Each triangulation consumes at least two 4-byte counts, a 1-byte flag, and an 8-byte deflection.
-    let mut triangulations = Vec::new();
-    for _ in 0..triangulation_count {
-        let node_count = cursor.count("binary triangulation node count", 24)?;
-        let triangle_count = cursor.count("binary triangulation triangle count", 12)?;
-        let has_uv = cursor.bool("binary triangulation UV flag")?;
-        let has_normals = version >= 4 && cursor.bool("binary triangulation normal flag")?;
-        let deflection = cursor.finite_f64("binary triangulation deflection")?;
-        let nodes = cursor.read_counted(node_count, |cursor| {
-            cursor.finite_point3("binary triangulation node")
-        })?;
-        let uv_nodes = has_uv
-            .then(|| {
-                cursor.read_counted(node_count, |cursor| {
-                    cursor.finite_point2("binary triangulation UV node")
-                })
-            })
-            .transpose()?;
-        let triangles = cursor.read_counted(triangle_count, |cursor| {
-            let mut triangle = [0_u32; 3];
-            for node in &mut triangle {
-                let value = cursor.i32("binary triangulation triangle node")?;
-                *node = u32::try_from(value)
-                    .map_err(|_| CodecError::Malformed("negative binary triangle node".into()))?;
-            }
-            Ok(triangle)
-        })?;
-        let normals = has_normals
-            .then(|| {
-                cursor.read_counted(node_count, |cursor| {
-                    cursor.finite_vector3_f32("binary triangulation normal")
-                })
-            })
-            .transpose()?;
-        triangulations.push(
-            TextTriangulation::from_admitted_parts(deflection, nodes, uv_nodes, triangles, normals)
-                .map_err(CodecError::Malformed)?,
-        );
-    }
-    let tshape_count = cursor.section_count("TShapes")?;
-    // Each TShape consumes at least its 1-byte kind discriminant.
-    let mut tshapes = Vec::new();
-    for index in 0..tshape_count {
-        tshapes.push(parse_binary_tshape(
-            &mut cursor,
-            version,
-            index + 1,
-            tshape_count,
-            BinaryGeometryCounts {
-                curves: curve_count,
-                curves2d: curve2ds.len(),
-                surfaces: surfaces.len(),
-                locations: locations.len(),
-                polygons3d: polygons3d.len(),
-                indexed_polygons: polygons_on_triangulations.len(),
-                triangulations: triangulations.len(),
-            },
-        )?);
-    }
-    let roots = if cursor.remaining() == 0 {
-        Vec::new()
-    } else {
-        if cursor.remaining() != 12 {
-            return Err(CodecError::Malformed(
-                "binary B-rep root record has invalid length".into(),
-            ));
-        }
-        let shape = cursor.i32("binary root shape")?;
-        let location = cursor.i32("binary root location")?;
-        let orientation = cursor.i32("binary root orientation")?;
-        if shape == -1 && location == -1 && orientation == -1 {
-            Vec::new()
-        } else {
-            vec![TextShapeUse {
-                shape: checked_binary_reference(shape, tshape_count, false, "root shape")?,
-                location: checked_binary_reference(
-                    location,
-                    locations.len(),
-                    true,
-                    "root location",
-                )?
-                .into(),
-                orientation: binary_orientation(orientation)?,
-            }]
-        }
+    let version = BinaryTopologyVersion::try_from(version).map_err(CodecError::Malformed)?;
+    let layout = RecordLayout::from(version);
+    let mut rows = TableRows {
+        locations: cursor.section_count("Locations")?,
+        ..TableRows::default()
     };
+    let locations = read_locations(&mut cursor, rows.locations)?;
+    rows.curve2ds = cursor.section_count("Curve2ds")?;
+    let curve2ds = read_table(&mut cursor, rows.curve2ds, read_curve2d)?;
+    rows.curves = cursor.section_count("Curves")?;
+    let curves = read_table(&mut cursor, rows.curves, read_curve)?;
+    rows.polygons3d = cursor.section_count("Polygon3D")?;
+    let polygons3d = read_polygons3d(&mut cursor, rows.polygons3d)?;
+    rows.polygons_on_triangulations = cursor.section_count("PolygonOnTriangulations")?;
+    let polygons_on_triangulations =
+        read_polygons_on_triangulations(&mut cursor, rows.polygons_on_triangulations)?;
+    rows.surfaces = cursor.section_count("Surfaces")?;
+    let surfaces = read_table(&mut cursor, rows.surfaces, read_surface)?;
+    rows.triangulations = cursor.section_count("Triangulations")?;
+    let triangulations = read_triangulations(&mut cursor, rows.triangulations, layout)?;
+    rows.tshapes = cursor.section_count("TShapes")?;
+    let tshapes = read_tshapes(&mut cursor, &rows, layout)?;
+    let roots = binary_root(&mut cursor, &rows)?.into_iter().collect();
     let facts = ShapeSet {
         locations,
         curve2ds,
@@ -2870,1337 +1415,33 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
         tshapes: tshapes.into(),
         roots,
     };
-    facts.validate().map_err(CodecError::Malformed)?;
-    Ok((
-        facts,
-        BinaryTopologyVersion::try_from(version).map_err(CodecError::Malformed)?,
-    ))
+    facts
+        .validate_indexed_polygons()
+        .map_err(CodecError::Malformed)?;
+    Ok((facts, version))
 }
 
-#[derive(Clone, Copy)]
-struct BinaryGeometryCounts {
-    curves: usize,
-    curves2d: usize,
-    surfaces: usize,
-    locations: usize,
-    polygons3d: usize,
-    indexed_polygons: usize,
-    triangulations: usize,
-}
-
-fn parse_binary_tshape(
+fn binary_root(
     cursor: &mut BinaryCursor<'_>,
-    version: u8,
-    index: usize,
-    tshape_count: usize,
-    counts: BinaryGeometryCounts,
-) -> Result<TextTShape, CodecError> {
-    let BinaryGeometryCounts {
-        curves: curve_count,
-        curves2d: curve2d_count,
-        surfaces: surface_count,
-        locations: location_count,
-        triangulations: triangulation_count,
-        ..
-    } = counts;
-    let kind = match cursor.u8("binary TShape kind")? {
-        0 => TextShapeKind::Compound,
-        1 => TextShapeKind::CompSolid,
-        2 => TextShapeKind::Solid,
-        3 => TextShapeKind::Shell,
-        4 => TextShapeKind::Face,
-        5 => TextShapeKind::Wire,
-        6 => TextShapeKind::Edge,
-        7 => TextShapeKind::Vertex,
-        other => {
-            return Err(CodecError::malformed(format_args!(
-                "invalid binary TShape kind {other}"
-            )));
-        }
-    };
-    let geometry = match kind {
-        TextShapeKind::Vertex => {
-            let tolerance = cursor.finite_f64("binary vertex tolerance")?;
-            let point = cursor.finite_point3("binary vertex point")?;
-            let mut representations = Vec::new();
-            loop {
-                let representation_kind = cursor.u8("binary vertex representation kind")?;
-                if representation_kind == 0 {
-                    break;
-                }
-                let parameter = cursor.finite_f64("binary vertex parameter")?;
-                let representation = match representation_kind {
-                    1 => TextPointRepresentation::Curve3d {
-                        parameter,
-                        curve: checked_binary_reference(
-                            cursor.i32("binary vertex curve")?,
-                            curve_count,
-                            false,
-                            "vertex curve",
-                        )?,
-                        location: checked_binary_reference(
-                            cursor.i32("binary vertex location")?,
-                            location_count,
-                            true,
-                            "vertex location",
-                        )?,
-                    },
-                    2 => TextPointRepresentation::Pcurve {
-                        parameter,
-                        curve: checked_binary_reference(
-                            cursor.i32("binary vertex pcurve")?,
-                            curve2d_count,
-                            false,
-                            "vertex pcurve",
-                        )?,
-                        surface: checked_binary_reference(
-                            cursor.i32("binary vertex surface")?,
-                            surface_count,
-                            false,
-                            "vertex surface",
-                        )?,
-                        location: checked_binary_reference(
-                            cursor.i32("binary vertex location")?,
-                            location_count,
-                            true,
-                            "vertex location",
-                        )?,
-                    },
-                    3 => TextPointRepresentation::Surface {
-                        parameter,
-                        second_parameter: cursor
-                            .finite_f64("binary vertex second surface parameter")?,
-                        surface: checked_binary_reference(
-                            cursor.i32("binary vertex surface")?,
-                            surface_count,
-                            false,
-                            "vertex surface",
-                        )?,
-                        location: checked_binary_reference(
-                            cursor.i32("binary vertex location")?,
-                            location_count,
-                            true,
-                            "vertex location",
-                        )?,
-                    },
-                    other => {
-                        return Err(CodecError::malformed(format_args!(
-                            "invalid binary vertex representation kind {other}"
-                        )));
-                    }
-                };
-                representations.push(representation);
-            }
-            TextTShapeGeometry::Vertex {
-                tolerance,
-                point,
-                representations,
-            }
-        }
-        TextShapeKind::Edge => {
-            let tolerance = cursor.finite_f64("binary edge tolerance")?;
-            let same_parameter = cursor.bool("binary edge same-parameter flag")?;
-            let same_range = cursor.bool("binary edge same-range flag")?;
-            let degenerated = cursor.bool("binary edge degenerated flag")?;
-            let mut representations = Vec::new();
-            loop {
-                let representation_kind = cursor.u8("binary edge representation kind")?;
-                if representation_kind == 0 {
-                    break;
-                }
-                representations.push(parse_binary_edge_representation(
-                    cursor,
-                    version,
-                    representation_kind,
-                    counts,
-                )?);
-            }
-            TextTShapeGeometry::Edge {
-                tolerance,
-                same_parameter,
-                same_range,
-                degenerated,
-                representations,
-            }
-        }
-        TextShapeKind::Face => {
-            let natural_restriction = cursor.bool("binary face natural-restriction flag")?;
-            let tolerance = cursor.finite_f64("binary face tolerance")?;
-            let surface = checked_binary_reference(
-                cursor.i32("binary face surface")?,
-                surface_count,
-                true,
-                "face surface",
-            )?;
-            let location = checked_binary_reference(
-                cursor.i32("binary face location")?,
-                location_count,
-                true,
-                "face location",
-            )?;
-            let triangulation = match cursor.u8("binary face triangulation marker")? {
-                0 | 1 => None,
-                2 => Some(checked_binary_reference(
-                    cursor.i32("binary face triangulation")?,
-                    triangulation_count,
-                    false,
-                    "face triangulation",
-                )?),
-                other => {
-                    return Err(CodecError::malformed(format_args!(
-                        "invalid binary face triangulation marker {other}"
-                    )));
-                }
-            };
-            TextTShapeGeometry::Face {
-                natural_restriction,
-                tolerance,
-                surface: TableRef::optional(surface),
-                location: location.into(),
-                triangulation: triangulation
-                    .map(TableRef::new)
-                    .transpose()
-                    .map_err(CodecError::Malformed)?,
-            }
-        }
-        TextShapeKind::Wire => TextTShapeGeometry::Wire,
-        TextShapeKind::Shell => TextTShapeGeometry::Shell,
-        TextShapeKind::Solid => TextTShapeGeometry::Solid,
-        TextShapeKind::CompSolid => TextTShapeGeometry::CompSolid,
-        TextShapeKind::Compound => TextTShapeGeometry::Compound,
-    };
-    let mut flags = [false; 7];
-    for flag in &mut flags {
-        *flag = cursor.bool("binary TShape flag")?;
-    }
-    let flags = restored_flags(flags, version);
-    let mut children = Vec::new();
-    loop {
-        let orientation = cursor.u8("binary child orientation")?;
-        if orientation == b'*' {
-            break;
-        }
-        let reverse_index = checked_binary_reference(
-            cursor.i32("binary child reverse index")?,
-            tshape_count,
-            false,
-            "child reverse index",
-        )?;
-        let shape = tshape_count - reverse_index + 1;
-        if shape >= index {
-            return Err(CodecError::malformed(format_args!(
-                "binary TShape {index} references non-prior child {shape}"
-            )));
-        }
-        children.push(TextShapeUse {
-            shape,
-            orientation: binary_orientation(i32::from(orientation))?,
-            location: checked_binary_reference(
-                cursor.i32("binary child location")?,
-                location_count,
-                true,
-                "child location",
-            )?
-            .into(),
-        });
-    }
-    Ok(TextTShape {
-        geometry,
-        flags,
-        children,
-    })
-}
-
-fn parse_binary_edge_representation(
-    cursor: &mut BinaryCursor<'_>,
-    version: u8,
-    kind: u8,
-    counts: BinaryGeometryCounts,
-) -> Result<TextEdgeRepresentation, CodecError> {
-    let BinaryGeometryCounts {
-        curves: curve_count,
-        curves2d: curve2d_count,
-        surfaces: surface_count,
-        locations: location_count,
-        polygons3d: polygon3d_count,
-        indexed_polygons: indexed_polygon_count,
-        triangulations: triangulation_count,
-    } = counts;
-    match kind {
-        1 => {
-            let curve = checked_binary_reference(
-                cursor.i32("binary edge curve")?,
-                curve_count,
-                false,
-                "edge curve",
-            )?;
-            let location = checked_binary_reference(
-                cursor.i32("binary edge curve location")?,
-                location_count,
-                true,
-                "edge curve location",
-            )?;
-            let parameter_range = [
-                cursor.finite_f64("binary edge curve start")?,
-                cursor.finite_f64("binary edge curve end")?,
-            ];
-            Ok(TextEdgeRepresentation::Curve3d {
-                curve,
-                location,
-                parameter_range,
-            })
-        }
-        2 | 3 => {
-            let curve = checked_binary_reference(
-                cursor.i32("binary edge pcurve")?,
-                curve2d_count,
-                false,
-                "edge pcurve",
-            )?;
-            let secondary = if kind == 3 {
-                Some((
-                    checked_binary_reference(
-                        cursor.i32("binary edge secondary pcurve")?,
-                        curve2d_count,
-                        false,
-                        "edge secondary pcurve",
-                    )?,
-                    cursor.u8("binary edge continuity")?.to_string(),
-                ))
-            } else {
-                None
-            };
-            let surface = checked_binary_reference(
-                cursor.i32("binary edge surface")?,
-                surface_count,
-                false,
-                "edge surface",
-            )?;
-            let location = checked_binary_reference(
-                cursor.i32("binary edge surface location")?,
-                location_count,
-                true,
-                "edge surface location",
-            )?;
-            let parameter_range = [
-                cursor.finite_f64("binary edge pcurve start")?,
-                cursor.finite_f64("binary edge pcurve end")?,
-            ];
-            let uv_endpoints = if matches!(version, 2 | 3) {
-                Some([
-                    cursor.finite_point2("binary edge first UV endpoint")?,
-                    cursor.finite_point2("binary edge last UV endpoint")?,
-                ])
-            } else {
-                None
-            };
-            Ok(if let Some((secondary, continuity)) = secondary {
-                TextEdgeRepresentation::PcurvePair {
-                    curves: [curve, secondary],
-                    continuity,
-                    surface,
-                    location,
-                    parameter_range,
-                    uv_endpoints,
-                }
-            } else {
-                TextEdgeRepresentation::Pcurve {
-                    curve,
-                    surface,
-                    location,
-                    parameter_range,
-                    uv_endpoints,
-                }
-            })
-        }
-        4 => {
-            let continuity = cursor.u8("binary edge continuity")?.to_string();
-            let first_surface = checked_binary_reference(
-                cursor.i32("binary edge regularity surface")?,
-                surface_count,
-                false,
-                "edge regularity surface",
-            )?;
-            let location = checked_binary_reference(
-                cursor.i32("binary edge regularity location")?,
-                location_count,
-                true,
-                "edge regularity location",
-            )?;
-            let second_surface = checked_binary_reference(
-                cursor.i32("binary edge second regularity surface")?,
-                surface_count,
-                false,
-                "edge second regularity surface",
-            )?;
-            let second_location = checked_binary_reference(
-                cursor.i32("binary edge second regularity location")?,
-                location_count,
-                true,
-                "edge second regularity location",
-            )?;
-            Ok(TextEdgeRepresentation::Regularity {
-                continuity,
-                surfaces: [first_surface, second_surface],
-                locations: [location, second_location],
-            })
-        }
-        5 => {
-            let polygon = checked_binary_reference(
-                cursor.i32("binary edge 3D polygon")?,
-                polygon3d_count,
-                false,
-                "edge 3D polygon",
-            )?;
-            let location = checked_binary_reference(
-                cursor.i32("binary edge polygon location")?,
-                location_count,
-                true,
-                "edge polygon location",
-            )?;
-            Ok(TextEdgeRepresentation::Polygon3d { polygon, location })
-        }
-        6 | 7 => {
-            let polygon = checked_binary_reference(
-                cursor.i32("binary edge indexed polygon")?,
-                indexed_polygon_count,
-                false,
-                "edge indexed polygon",
-            )?;
-            let secondary = if kind == 7 {
-                Some(checked_binary_reference(
-                    cursor.i32("binary edge secondary indexed polygon")?,
-                    indexed_polygon_count,
-                    false,
-                    "edge secondary indexed polygon",
-                )?)
-            } else {
-                None
-            };
-            let triangulation = checked_binary_reference(
-                cursor.i32("binary edge triangulation")?,
-                triangulation_count,
-                false,
-                "edge triangulation",
-            )?;
-            let location = checked_binary_reference(
-                cursor.i32("binary edge triangulation location")?,
-                location_count,
-                true,
-                "edge triangulation location",
-            )?;
-            Ok(if let Some(secondary) = secondary {
-                TextEdgeRepresentation::PolygonPair {
-                    polygons: [polygon, secondary],
-                    triangulation,
-                    location,
-                }
-            } else {
-                TextEdgeRepresentation::PolygonOnTriangulation {
-                    polygon,
-                    triangulation,
-                    location,
-                }
-            })
-        }
-        other => Err(CodecError::malformed(format_args!(
-            "invalid binary edge representation kind {other}"
-        ))),
-    }
-}
-
-fn checked_binary_reference(
-    value: i32,
-    count: usize,
-    allow_zero: bool,
-    label: &str,
-) -> Result<usize, CodecError> {
-    let value = usize::try_from(value)
-        .map_err(|_| CodecError::malformed(format_args!("negative binary {label}")))?;
-    if value > count || (!allow_zero && value == 0) {
-        return Err(CodecError::malformed(format_args!(
-            "binary {label} index {value} exceeds table count {count}"
-        )));
-    }
-    Ok(value)
-}
-
-fn binary_orientation(value: i32) -> Result<TextOrientation, CodecError> {
-    match value {
-        0 => Ok(TextOrientation::Forward),
-        1 => Ok(TextOrientation::Reversed),
-        2 => Ok(TextOrientation::Internal),
-        3 => Ok(TextOrientation::External),
-        other => Err(CodecError::malformed(format_args!(
-            "invalid binary orientation {other}"
-        ))),
-    }
-}
-
-fn parse_binary_surface(
-    cursor: &mut BinaryCursor<'_>,
-    depth: usize,
-) -> Result<TextSurface, CodecError> {
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(CodecError::malformed(format_args!(
-            "binary surface nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        )));
-    }
-    Ok(match cursor.u8("binary surface kind")? {
-        1 => {
-            let origin = cursor.finite_point3("binary plane origin")?;
-            let axis = cursor.finite_vector3("binary plane axis")?;
-            let u_axis = cursor.finite_vector3("binary plane u axis")?;
-            let v_axis = cursor.finite_vector3("binary plane v axis")?;
-            TextSurface::Plane {
-                origin,
-                axis,
-                u_axis,
-                v_reversed: frame_v_reversed(axis.get(), u_axis.get(), v_axis.get()),
-            }
-        }
-        2 => {
-            let origin = cursor.finite_point3("binary cylinder origin")?;
-            let axis = cursor.finite_vector3("binary cylinder axis")?;
-            let ref_direction = cursor.finite_vector3("binary cylinder reference direction")?;
-            let y_direction = cursor.finite_vector3("binary cylinder v direction")?;
-            TextSurface::Cylinder {
-                origin,
-                axis,
-                ref_direction,
-                radius: cursor.finite_f64("binary cylinder radius")?,
-                u_reversed: frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get()),
-            }
-        }
-        3 => {
-            let origin = cursor.finite_point3("binary cone origin")?;
-            let axis = cursor.finite_vector3("binary cone axis")?;
-            let ref_direction = cursor.finite_vector3("binary cone reference direction")?;
-            let y_direction = cursor.finite_vector3("binary cone v direction")?;
-            TextSurface::Cone {
-                origin,
-                axis,
-                ref_direction,
-                radius: cursor.finite_f64("binary cone reference radius")?,
-                half_angle: cursor.finite_f64("binary cone half angle")?,
-                u_reversed: frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get()),
-            }
-        }
-        4 => {
-            let center = cursor.finite_point3("binary sphere center")?;
-            let axis = cursor.finite_vector3("binary sphere axis")?;
-            let ref_direction = cursor.finite_vector3("binary sphere reference direction")?;
-            let y_direction = cursor.finite_vector3("binary sphere v direction")?;
-            TextSurface::Sphere {
-                center,
-                axis,
-                ref_direction,
-                radius: cursor.finite_f64("binary sphere radius")?,
-                u_reversed: frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get()),
-            }
-        }
-        5 => {
-            let center = cursor.finite_point3("binary torus center")?;
-            let axis = cursor.finite_vector3("binary torus axis")?;
-            let ref_direction = cursor.finite_vector3("binary torus reference direction")?;
-            let y_direction = cursor.finite_vector3("binary torus v direction")?;
-            TextSurface::Torus {
-                center,
-                axis,
-                ref_direction,
-                major_radius: cursor.finite_f64("binary torus major radius")?,
-                minor_radius: cursor.finite_f64("binary torus minor radius")?,
-                u_reversed: frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get()),
-            }
-        }
-        6 => TextSurface::extrusion(
-            cursor.finite_vector3("binary extrusion direction")?,
-            parse_binary_curve(cursor, depth + 1)?,
-        )?,
-        7 => TextSurface::revolution(
-            cursor.finite_point3("binary revolution axis origin")?,
-            cursor.finite_vector3("binary revolution axis direction")?,
-            parse_binary_curve(cursor, depth + 1)?,
-        )?,
-        8 => {
-            let u_rational = cursor.bool("binary Bezier u-rational flag")?;
-            let v_rational = cursor.bool("binary Bezier v-rational flag")?;
-            let u_degree = usize::from(cursor.u16("binary Bezier u degree")?);
-            let v_degree = usize::from(cursor.u16("binary Bezier v degree")?);
-            let u_count = u_degree.checked_add(1).ok_or_else(|| {
-                CodecError::Malformed("binary Bezier u pole count overflow".into())
-            })?;
-            let v_count = v_degree.checked_add(1).ok_or_else(|| {
-                CodecError::Malformed("binary Bezier v pole count overflow".into())
-            })?;
-            let pole_count = checked_grid_count(u_count, v_count, "binary Bezier")?;
-            let rational = u_rational || v_rational;
-            // Each pole consumes at least a 24-byte point3.
-            cursor.bounded(pole_count, 24, "binary Bezier surface pole")?;
-            let (control_points, weights) = weighted_poles(
-                cursor,
-                pole_count,
-                rational,
-                |cursor| cursor.finite_point3("binary Bezier surface pole"),
-                |cursor| cursor.finite_f64("binary Bezier surface weight"),
-            )?;
-            TextSurface::Nurbs(
-                NurbsSurface::from_finite_lanes(
-                    NurbsSurfaceAxis::new(
-                        u32::try_from(u_degree).map_err(|_| {
-                            CodecError::Malformed("binary Bezier u degree exceeds u32".into())
-                        })?,
-                        clamped_bezier_knots(u_degree)?,
-                        false,
-                    ),
-                    NurbsSurfaceAxis::new(
-                        u32::try_from(v_degree).map_err(|_| {
-                            CodecError::Malformed("binary Bezier v degree exceeds u32".into())
-                        })?,
-                        clamped_bezier_knots(v_degree)?,
-                        false,
-                    ),
-                    NurbsSurfaceLanes::new(
-                        grid_rows(control_points, v_count)?,
-                        weights
-                            .map(|values| grid_rows(values, v_count))
-                            .transpose()?,
-                    ),
-                    false,
-                )
-                .map_err(|error| CodecError::Malformed(error.to_string()))?,
-            )
-        }
-        9 => {
-            let u_rational = cursor.bool("binary B-spline u-rational flag")?;
-            let v_rational = cursor.bool("binary B-spline v-rational flag")?;
-            let u_periodic = cursor.bool("binary B-spline u-periodic flag")?;
-            let v_periodic = cursor.bool("binary B-spline v-periodic flag")?;
-            let u_degree = u32::from(cursor.u16("binary B-spline u degree")?);
-            let v_degree = u32::from(cursor.u16("binary B-spline v degree")?);
-            let u_count = cursor.count("binary B-spline u pole count", 1)?;
-            let v_count = cursor.count("binary B-spline v pole count", 1)?;
-            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
-            let u_knot_count = cursor.count("binary B-spline u knot count", 12)?;
-            let v_knot_count = cursor.count("binary B-spline v knot count", 12)?;
-            let pole_count = checked_grid_count(u_count, v_count, "binary B-spline")?;
-            let rational = u_rational || v_rational;
-            // Each pole consumes at least a 24-byte point3.
-            cursor.bounded(pole_count, 24, "binary B-spline surface pole")?;
-            let (control_points, weights) = weighted_poles(
-                cursor,
-                pole_count,
-                rational,
-                |cursor| cursor.finite_point3("binary B-spline surface pole"),
-                |cursor| cursor.finite_f64("binary B-spline surface weight"),
-            )?;
-            TextSurface::Nurbs(normalize_periodic_surface(
-                [u_degree, v_degree],
-                [
-                    cursor.expanded_knots(
-                        u_knot_count,
-                        knot_vector_length(u_count, u_degree)?,
-                        "binary B-spline u knots",
-                    )?,
-                    cursor.expanded_knots(
-                        v_knot_count,
-                        knot_vector_length(v_count, v_degree)?,
-                        "binary B-spline v knots",
-                    )?,
-                ],
-                [u_count, v_count],
-                control_points,
-                weights,
-                [u_periodic, v_periodic],
-            )?)
-        }
-        10 => TextSurface::trimmed(
-            [
-                [
-                    cursor.finite_f64("binary surface u trim start")?,
-                    cursor.finite_f64("binary surface u trim end")?,
-                ],
-                [
-                    cursor.finite_f64("binary surface v trim start")?,
-                    cursor.finite_f64("binary surface v trim end")?,
-                ],
-            ],
-            parse_binary_surface(cursor, depth + 1)?,
-        )?,
-        11 => TextSurface::offset(
-            cursor.finite_f64("binary surface offset")?,
-            parse_binary_surface(cursor, depth + 1)?,
-        )?,
-        other => {
-            return Err(CodecError::malformed(format_args!(
-                "invalid binary surface kind {other}"
-            )));
-        }
-    })
-}
-
-fn checked_grid_count(u_count: usize, v_count: usize, label: &str) -> Result<usize, CodecError> {
-    if u_count == 0 || v_count == 0 {
-        return Err(CodecError::malformed(format_args!(
-            "{label} pole grid is empty"
-        )));
-    }
-    u_count
-        .checked_mul(v_count)
-        .ok_or_else(|| CodecError::malformed(format_args!("{label} pole count overflows")))
-}
-
-/// `count` poles, each followed by its weight when the record is rational.
-fn weighted_poles<C, P>(
-    cursor: &mut C,
-    count: usize,
-    rational: bool,
-    mut pole: impl FnMut(&mut C) -> Result<P, CodecError>,
-    mut weight: impl FnMut(&mut C) -> Result<FiniteReal, CodecError>,
-) -> Result<(Vec<P>, Option<Vec<FiniteReal>>), CodecError> {
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..count {
-        control_points.push(pole(cursor)?);
-        if let Some(weights) = &mut weights {
-            weights.push(weight(cursor)?);
+    rows: &TableRows,
+) -> Result<Option<TextShapeUse>, CodecError> {
+    match cursor.remaining() {
+        0 => return Ok(None),
+        12 => {}
+        _ => {
+            return Err(CodecError::Malformed(
+                "binary B-rep root record has invalid length".into(),
+            ));
         }
     }
-    Ok((control_points, weights))
-}
-
-fn parse_binary_curve(
-    cursor: &mut BinaryCursor<'_>,
-    depth: usize,
-) -> Result<TextCurve, CodecError> {
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(CodecError::malformed(format_args!(
-            "binary 3D curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        )));
+    if cursor.view.unread().iter().all(|byte| *byte == 0xff) {
+        return Ok(None);
     }
-    Ok(match cursor.u8("binary 3D curve kind")? {
-        1 => TextCurve::Line {
-            origin: cursor.finite_point3("binary line origin")?,
-            direction: cursor.finite_vector3("binary line direction")?,
-        },
-        2 => {
-            let center = cursor.finite_point3("binary circle center")?;
-            let axis = cursor.finite_vector3("binary circle axis")?;
-            let ref_direction = cursor.finite_vector3("binary circle reference direction")?;
-            cursor.finite_vector3("binary circle y axis")?;
-            TextCurve::Circle {
-                center,
-                axis,
-                ref_direction,
-                radius: cursor.finite_f64("binary circle radius")?,
-            }
-        }
-        3 => {
-            let center = cursor.finite_point3("binary ellipse center")?;
-            let axis = cursor.finite_vector3("binary ellipse axis")?;
-            let major_direction = cursor.finite_vector3("binary ellipse major direction")?;
-            cursor.finite_vector3("binary ellipse minor direction")?;
-            TextCurve::Ellipse {
-                center,
-                axis,
-                major_direction,
-                major_radius: cursor.finite_f64("binary ellipse major radius")?,
-                minor_radius: cursor.finite_f64("binary ellipse minor radius")?,
-            }
-        }
-        4 => {
-            let vertex = cursor.finite_point3("binary parabola vertex")?;
-            let axis = cursor.finite_vector3("binary parabola axis")?;
-            let major_direction = cursor.finite_vector3("binary parabola major direction")?;
-            cursor.finite_vector3("binary parabola minor direction")?;
-            TextCurve::Parabola {
-                vertex,
-                axis,
-                major_direction,
-                focal_distance: cursor.finite_f64("binary parabola focal distance")?,
-            }
-        }
-        5 => {
-            let center = cursor.finite_point3("binary hyperbola center")?;
-            let axis = cursor.finite_vector3("binary hyperbola axis")?;
-            let major_direction = cursor.finite_vector3("binary hyperbola major direction")?;
-            cursor.finite_vector3("binary hyperbola minor direction")?;
-            TextCurve::Hyperbola {
-                center,
-                axis,
-                major_direction,
-                major_radius: cursor.finite_f64("binary hyperbola major radius")?,
-                minor_radius: cursor.finite_f64("binary hyperbola minor radius")?,
-            }
-        }
-        6 => {
-            let rational = cursor.bool("binary Bezier rational flag")?;
-            let degree = usize::from(cursor.u16("binary Bezier degree")?);
-            let pole_count = degree
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
-            // Each pole consumes at least a 24-byte point3.
-            cursor.bounded(pole_count, 24, "binary Bezier pole")?;
-            let (control_points, weights) = weighted_poles(
-                cursor,
-                pole_count,
-                rational,
-                |cursor| cursor.finite_point3("binary Bezier pole"),
-                |cursor| cursor.finite_f64("binary Bezier weight"),
-            )?;
-            TextCurve::Nurbs(
-                NurbsCurve::from_finite_lanes(
-                    u32::try_from(degree).map_err(|_| {
-                        CodecError::Malformed("binary Bezier degree exceeds u32".into())
-                    })?,
-                    clamped_bezier_knots(degree)?,
-                    control_points,
-                    weights,
-                    false,
-                )
-                .map_err(|error| CodecError::Malformed(error.to_string()))?,
-            )
-        }
-        7 => {
-            let rational = cursor.bool("binary B-spline rational flag")?;
-            let periodic = cursor.bool("binary B-spline periodic flag")?;
-            let degree = u32::from(cursor.u16("binary B-spline degree")?);
-            // Each pole consumes at least a 24-byte point3.
-            let pole_count = cursor.count("binary B-spline pole count", 24)?;
-            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
-            let knot_count = cursor.count("binary B-spline knot count", 12)?;
-            let (mut control_points, mut weights) = weighted_poles(
-                cursor,
-                pole_count,
-                rational,
-                |cursor| cursor.finite_point3("binary B-spline pole"),
-                |cursor| cursor.finite_f64("binary B-spline weight"),
-            )?;
-            let knots = cursor.expanded_knots(
-                knot_count,
-                knot_vector_length(pole_count, degree)?,
-                "binary B-spline",
-            )?;
-            let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
-            append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
-            TextCurve::Nurbs(
-                NurbsCurve::from_finite_lanes(degree, knots, control_points, weights, periodic)
-                    .map_err(|error| CodecError::Malformed(error.to_string()))?,
-            )
-        }
-        8 => TextCurve::trimmed(
-            [
-                cursor.finite_f64("binary trim start")?,
-                cursor.finite_f64("binary trim end")?,
-            ],
-            parse_binary_curve(cursor, depth + 1)?,
-        )?,
-        9 => TextCurve::offset(
-            cursor.finite_f64("binary offset distance")?,
-            cursor.finite_vector3("binary offset direction")?,
-            parse_binary_curve(cursor, depth + 1)?,
-        )?,
-        other => {
-            return Err(CodecError::malformed(format_args!(
-                "invalid binary 3D curve kind {other}"
-            )));
-        }
-    })
-}
-
-fn parse_binary_curve2d(
-    cursor: &mut BinaryCursor<'_>,
-    depth: usize,
-) -> Result<TextCurve2d, CodecError> {
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(CodecError::malformed(format_args!(
-            "binary parameter-curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        )));
-    }
-    Ok(match cursor.u8("binary parameter-curve kind")? {
-        1 => TextCurve2d::Line {
-            origin: cursor.finite_point2("binary line origin")?,
-            direction: cursor.finite_point2("binary line direction")?,
-        },
-        2 => TextCurve2d::Circle {
-            center: cursor.finite_point2("binary circle center")?,
-            x_axis: cursor.finite_point2("binary circle x axis")?,
-            y_axis: cursor.finite_point2("binary circle y axis")?,
-            radius: cursor.finite_f64("binary circle radius")?,
-        },
-        3 => TextCurve2d::Ellipse {
-            center: cursor.finite_point2("binary ellipse center")?,
-            x_axis: cursor.finite_point2("binary ellipse x axis")?,
-            y_axis: cursor.finite_point2("binary ellipse y axis")?,
-            major_radius: cursor.finite_f64("binary ellipse major radius")?,
-            minor_radius: cursor.finite_f64("binary ellipse minor radius")?,
-        },
-        4 => TextCurve2d::Parabola {
-            vertex: cursor.finite_point2("binary parabola vertex")?,
-            x_axis: cursor.finite_point2("binary parabola x axis")?,
-            y_axis: cursor.finite_point2("binary parabola y axis")?,
-            focal_distance: cursor.finite_f64("binary parabola focal distance")?,
-        },
-        5 => TextCurve2d::Hyperbola {
-            center: cursor.finite_point2("binary hyperbola center")?,
-            x_axis: cursor.finite_point2("binary hyperbola x axis")?,
-            y_axis: cursor.finite_point2("binary hyperbola y axis")?,
-            major_radius: cursor.finite_f64("binary hyperbola major radius")?,
-            minor_radius: cursor.finite_f64("binary hyperbola minor radius")?,
-        },
-        6 => {
-            let rational = cursor.bool("binary Bezier rational flag")?;
-            let degree = usize::from(cursor.u16("binary Bezier degree")?);
-            let pole_count = degree
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
-            // Each pole consumes at least a 16-byte point2.
-            cursor.bounded(pole_count, 16, "binary Bezier parameter pole")?;
-            let (control_points, weights) = weighted_poles(
-                cursor,
-                pole_count,
-                rational,
-                |cursor| cursor.finite_point2("binary Bezier pole"),
-                |cursor| cursor.finite_f64("binary Bezier weight"),
-            )?;
-            TextCurve2d::Nurbs(NurbsCurve2d {
-                degree: u32::try_from(degree).map_err(|_| {
-                    CodecError::Malformed("binary Bezier degree exceeds u32".into())
-                })?,
-                knots: clamped_bezier_knots(degree)?,
-                control_points,
-                weights,
-                periodic: false,
-            })
-        }
-        7 => {
-            let rational = cursor.bool("binary B-spline rational flag")?;
-            let periodic = cursor.bool("binary B-spline periodic flag")?;
-            let degree = u32::from(cursor.u16("binary B-spline degree")?);
-            // Each pole consumes at least a 16-byte point2.
-            let pole_count = cursor.count("binary B-spline pole count", 16)?;
-            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
-            let knot_count = cursor.count("binary B-spline knot count", 12)?;
-            let (mut control_points, mut weights) = weighted_poles(
-                cursor,
-                pole_count,
-                rational,
-                |cursor| cursor.finite_point2("binary B-spline pole"),
-                |cursor| cursor.finite_f64("binary B-spline weight"),
-            )?;
-            let knots = cursor.expanded_knots(
-                knot_count,
-                parameter_curve_knot_bound(pole_count, degree, 1_000_000)?,
-                "binary B-spline",
-            )?;
-            let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
-            append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
-            TextCurve2d::Nurbs(NurbsCurve2d {
-                degree,
-                knots,
-                control_points,
-                weights,
-                periodic,
-            })
-        }
-        8 => TextCurve2d::trimmed(
-            [
-                cursor.finite_f64("binary trim start")?,
-                cursor.finite_f64("binary trim end")?,
-            ],
-            parse_binary_curve2d(cursor, depth + 1)?,
-        )?,
-        9 => TextCurve2d::offset(
-            cursor.finite_f64("binary offset distance")?,
-            parse_binary_curve2d(cursor, depth + 1)?,
-        )?,
-        other => {
-            return Err(CodecError::malformed(format_args!(
-                "invalid binary parameter-curve kind {other}"
-            )));
-        }
-    })
-}
-
-struct BinaryCursor<'a> {
-    view: View<'a>,
-}
-
-impl<'a> BinaryCursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Self {
-            view: View::over_retained(bytes),
-        }
-    }
-
-    fn remaining(&self) -> usize {
-        self.view.remaining()
-    }
-
-    fn read_counted<T>(
-        &mut self,
-        count: usize,
-        mut read: impl FnMut(&mut Self) -> Result<T, CodecError>,
-    ) -> Result<Vec<T>, CodecError> {
-        let mut values = Vec::new();
-        for _ in 0..count {
-            values.push(read(self)?);
-        }
-        Ok(values)
-    }
-
-    fn truncated(label: &str) -> CodecError {
-        CodecError::malformed(format_args!("truncated {label}"))
-    }
-
-    /// Clamps a declared element count to what the unread bytes can hold.
-    ///
-    /// `element_size` is the minimum encoded bytes of one element; a count that
-    /// could not physically fit in the remaining input is rejected.
-    fn bounded(&self, count: usize, element_size: usize, label: &str) -> Result<usize, CodecError> {
-        bounded_len(
-            cadmpeg_core::decode::u64_from_index(count),
-            element_size,
-            self.remaining(),
-        )
-        .ok_or_else(|| CodecError::malformed(format_args!("{label} count exceeds remaining input")))
-    }
-
-    fn take(&mut self, count: usize, label: &str) -> Result<&'a [u8], CodecError> {
-        self.view.take(count).ok_or_else(|| Self::truncated(label))
-    }
-
-    fn line(&mut self, label: &str) -> Result<&'a str, CodecError> {
-        let tail = self.view.unread();
-        let length = tail
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .ok_or_else(|| CodecError::malformed(format_args!("unterminated {label}")))?;
-        let line = self.take(length + 1, label)?;
-        std::str::from_utf8(&line[..length])
-            .map_err(|_| CodecError::malformed(format_args!("non-UTF-8 {label}")))
-    }
-
-    fn section_count(&mut self, name: &str) -> Result<usize, CodecError> {
-        let line = loop {
-            let line = self.line(name)?;
-            if !line.trim().is_empty() {
-                break line;
-            }
-        };
-        let mut tokens = line.split_ascii_whitespace();
-        if tokens.next() != Some(name) || tokens.clone().count() != 1 {
-            return Err(CodecError::malformed(format_args!(
-                "binary B-rep expected {name} section, found {line:?}"
-            )));
-        }
-        let count = tokens
-            .next()
-            .and_then(|value| value.parse::<usize>().ok())
-            .ok_or_else(|| CodecError::malformed(format_args!("invalid binary {name} count")))?;
-        // Each record of a section consumes at least one byte.
-        self.bounded(count, 1, &format!("binary {name}"))
-    }
-
-    fn u8(&mut self, label: &str) -> Result<u8, CodecError> {
-        self.view.u8().ok_or_else(|| Self::truncated(label))
-    }
-
-    fn bool(&mut self, label: &str) -> Result<bool, CodecError> {
-        match self.u8(label)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            other => Err(CodecError::malformed(format_args!(
-                "invalid {label} byte {other}"
-            ))),
-        }
-    }
-
-    fn u16(&mut self, label: &str) -> Result<u16, CodecError> {
-        self.view.u16_le().ok_or_else(|| Self::truncated(label))
-    }
-
-    fn i32(&mut self, label: &str) -> Result<i32, CodecError> {
-        self.view.i32_le().ok_or_else(|| Self::truncated(label))
-    }
-
-    fn non_negative(&mut self, label: &str) -> Result<usize, CodecError> {
-        let value = self.i32(label)?;
-        usize::try_from(value).map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
-    }
-
-    /// A declared count of elements of at least `element_size` bytes each.
-    fn count(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
-        let count = self.non_negative(label)?;
-        bounded_len(
-            cadmpeg_core::decode::u64_from_index(count),
-            element_size,
-            self.remaining(),
-        )
-        .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
-    }
-
-    fn finite_f64(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
-        let value = self.view.f64_le().ok_or_else(|| Self::truncated(label))?;
-        FiniteReal::new(value)
-            .ok_or_else(|| CodecError::malformed(format_args!("non-finite {label}")))
-    }
-
-    fn f32(&mut self, label: &str) -> Result<FiniteBinary32, CodecError> {
-        let value = self.view.f32_le().ok_or_else(|| Self::truncated(label))?;
-        FiniteBinary32::new(value)
-            .ok_or_else(|| CodecError::malformed(format_args!("non-finite {label}")))
-    }
-
-    fn finite_point2(&mut self, label: &str) -> Result<FinitePoint2, CodecError> {
-        Ok(FinitePoint2::from_coordinates(
-            self.finite_f64(label)?,
-            self.finite_f64(label)?,
-        ))
-    }
-
-    fn finite_point3(&mut self, label: &str) -> Result<FinitePoint3, CodecError> {
-        Ok(FinitePoint3::from_coordinates(
-            self.finite_f64(label)?,
-            self.finite_f64(label)?,
-            self.finite_f64(label)?,
-        ))
-    }
-
-    fn finite_vector3(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
-        Ok(FiniteVector3::from_components(
-            self.finite_f64(label)?,
-            self.finite_f64(label)?,
-            self.finite_f64(label)?,
-        ))
-    }
-
-    fn finite_vector3_f32(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
-        Ok(FiniteVector3::from_components(
-            self.f32(label)?.into(),
-            self.f32(label)?.into(),
-            self.f32(label)?.into(),
-        ))
-    }
-
-    /// The knot vector of `count` distinct knots with their multiplicities,
-    /// which number at most `maximum` together.
-    fn expanded_knots(
-        &mut self,
-        count: usize,
-        maximum: usize,
-        label: &str,
-    ) -> Result<Vec<FiniteReal>, CodecError> {
-        let mut knots = Vec::new();
-        for _ in 0..count {
-            let knot = self.finite_f64(label)?;
-            let multiplicity = self.non_negative(label)?;
-            if knots
-                .len()
-                .checked_add(multiplicity)
-                .is_none_or(|len| len > maximum)
-            {
-                return Err(surplus_knots(label, maximum));
-            }
-            knots.extend(std::iter::repeat_with(|| knot).take(multiplicity));
-        }
-        Ok(knots)
-    }
-}
-
-fn parse_locations(
-    cursor: &mut TextLexer<'_>,
-    count: usize,
-) -> Result<Vec<TextLocation>, CodecError> {
-    // Each location consumes at least its one type token.
-    let mut locations: Vec<TextLocation> = Vec::new();
-    for index in 0..count {
-        let kind = cursor.integer("location type")?;
-        let location = match kind {
-            1 => {
-                let mut rows = [[FiniteReal::ZERO; 4]; 3];
-                for row in &mut rows {
-                    for value in row {
-                        *value = cursor.finite_real("location transform value")?;
-                    }
-                }
-                let transform = Transform::from_finite_rows(rows);
-                invert_affine(transform)?;
-                TextLocation {
-                    factors: Vec::new(),
-                    transform,
-                }
-            }
-            2 => {
-                let mut factors = Vec::new();
-                let mut transform = Transform::identity();
-                loop {
-                    let referenced = cursor.integer("location factor index")?;
-                    if referenced == 0 {
-                        break;
-                    }
-                    let referenced = usize::try_from(referenced).map_err(|_| {
-                        CodecError::Malformed("negative location factor index".into())
-                    })?;
-                    if referenced == 0 || referenced > locations.len() {
-                        return Err(CodecError::malformed(format_args!(
-                            "location {} references unavailable location {referenced}",
-                            index + 1
-                        )));
-                    }
-                    let power = cursor.integer("location factor power")?;
-                    let powered = transform_power(locations[referenced - 1].transform, power)?;
-                    transform = powered
-                        .compose(transform)
-                        .map_err(location_transform_error)?;
-                    factors.push(LocationFactor {
-                        location: referenced,
-                        power,
-                    });
-                }
-                TextLocation { factors, transform }
-            }
-            other => {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid location type {other} at table index {}",
-                    index + 1
-                )));
-            }
-        };
-        locations.push(location);
-    }
-    Ok(locations)
-}
-
-fn parse_geometry_table<T>(
-    cursor: &mut TextLexer<'_>,
-    count: usize,
-    mut parse: impl FnMut(&mut TextLexer<'_>, usize, usize) -> Result<T, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    let mut records = Vec::new();
-    for index in 0..count {
-        records.push(parse(cursor, 0, index + 1)?);
-    }
-    Ok(records)
-}
-
-fn parse_curve2d(
-    cursor: &mut TextLexer<'_>,
-    depth: usize,
-    table_index: usize,
-) -> Result<TextCurve2d, CodecError> {
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(CodecError::malformed(format_args!(
-            "text B-rep 2D curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        )));
-    }
-    let kind = cursor.integer("2D curve type")?;
-    Ok(match kind {
-        1 => TextCurve2d::Line {
-            origin: cursor.finite_point2("2D line origin")?,
-            direction: cursor.finite_point2("2D line direction")?,
-        },
-        2 => TextCurve2d::Circle {
-            center: cursor.finite_point2("2D circle center")?,
-            x_axis: cursor.finite_point2("2D circle x axis")?,
-            y_axis: cursor.finite_point2("2D circle y axis")?,
-            radius: cursor.finite_real("2D circle radius")?,
-        },
-        3 => TextCurve2d::Ellipse {
-            center: cursor.finite_point2("2D ellipse center")?,
-            x_axis: cursor.finite_point2("2D ellipse x axis")?,
-            y_axis: cursor.finite_point2("2D ellipse y axis")?,
-            major_radius: cursor.finite_real("2D ellipse major radius")?,
-            minor_radius: cursor.finite_real("2D ellipse minor radius")?,
-        },
-        4 => TextCurve2d::Parabola {
-            vertex: cursor.finite_point2("2D parabola vertex")?,
-            x_axis: cursor.finite_point2("2D parabola x axis")?,
-            y_axis: cursor.finite_point2("2D parabola y axis")?,
-            focal_distance: cursor.finite_real("2D parabola focal distance")?,
-        },
-        5 => TextCurve2d::Hyperbola {
-            center: cursor.finite_point2("2D hyperbola center")?,
-            x_axis: cursor.finite_point2("2D hyperbola x axis")?,
-            y_axis: cursor.finite_point2("2D hyperbola y axis")?,
-            major_radius: cursor.finite_real("2D hyperbola major radius")?,
-            minor_radius: cursor.finite_real("2D hyperbola minor radius")?,
-        },
-        6 => TextCurve2d::Nurbs(parse_bezier_curve2d(cursor)?),
-        7 => TextCurve2d::Nurbs(parse_nurbs_curve2d(cursor)?),
-        8 => TextCurve2d::trimmed(
-            [
-                cursor.finite_real("trimmed 2D curve first parameter")?,
-                cursor.finite_real("trimmed 2D curve last parameter")?,
-            ],
-            parse_curve2d(cursor, depth + 1, table_index)?,
-        )?,
-        9 => TextCurve2d::offset(
-            cursor.finite_real("offset 2D curve distance")?,
-            parse_curve2d(cursor, depth + 1, table_index)?,
-        )?,
-        other => {
-            return Err(CodecError::NotImplemented(format!(
-                "text B-rep 2D curve family {other} at table index {table_index}"
-            )));
-        }
-    })
-}
-
-fn parse_bezier_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, CodecError> {
-    let rational = cursor.boolean("2D Bezier rational flag")?;
-    let degree = cursor.count("2D Bezier degree", 64)?;
-    let pole_count = degree + 1;
-    let (control_points, weights) = weighted_poles(
-        cursor,
-        pole_count,
-        rational,
-        |cursor| cursor.finite_point2("2D Bezier pole"),
-        |cursor| cursor.finite_real("2D Bezier weight"),
-    )?;
-    Ok(NurbsCurve2d {
-        degree: u32::try_from(degree)
-            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-        knots: clamped_bezier_knots(degree)?,
-        control_points,
-        weights,
-        periodic: false,
-    })
-}
-
-fn parse_nurbs_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, CodecError> {
-    let rational = cursor.boolean("2D B-spline rational flag")?;
-    let periodic = cursor.boolean("2D B-spline periodic flag")?;
-    let degree = cursor.count("2D B-spline degree", 64)?;
-    // Each pole consumes at least its two point2 tokens, and each knot its
-    // value and multiplicity tokens.
-    let pole_count = cursor.declared("2D B-spline pole count", 2)?;
-    let knot_count = cursor.declared("2D B-spline knot count", 2)?;
-    let (mut control_points, mut weights) = weighted_poles(
-        cursor,
-        pole_count,
-        rational,
-        |cursor| cursor.finite_point2("2D B-spline pole"),
-        |cursor| cursor.finite_real("2D B-spline weight"),
-    )?;
-    let knots = parse_knots(
-        cursor,
-        knot_count,
-        degree,
-        parameter_curve_knot_bound(pole_count, degree, 2_000_000)?,
-        "2D B-spline",
-    )?;
-    let degree = u32::try_from(degree)
-        .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?;
-    let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
-    append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
-    Ok(NurbsCurve2d {
-        degree,
-        knots,
-        control_points,
-        weights,
-        periodic,
-    })
+    Ok(Some(TextShapeUse {
+        shape: cursor.index("root shape", rows.tshapes)?,
+        location: binary_index(cursor, "binary root location", rows.locations)?.into(),
+        orientation: binary_orientation(cursor.i32("binary root orientation")?)?,
+    }))
 }
 
 fn transform_power(transform: Transform, power: i64) -> Result<Transform, CodecError> {
@@ -4223,7 +1464,6 @@ fn transform_power(transform: Transform, power: i64) -> Result<Transform, CodecE
     Ok(result)
 }
 
-/// Converts location arithmetic failure to the shape decoder error.
 pub(crate) fn location_transform_error(error: cadmpeg_ir::transform::TransformError) -> CodecError {
     CodecError::malformed(format_args!("invalid location transform: {error}"))
 }
@@ -4232,848 +1472,6 @@ fn invert_affine(transform: Transform) -> Result<Transform, CodecError> {
     transform
         .try_inverse_affine()
         .map_err(location_transform_error)
-}
-
-fn parse_polygons3d(
-    cursor: &mut TextLexer<'_>,
-    count: usize,
-) -> Result<Vec<TextPolygon3d>, CodecError> {
-    // Each polygon consumes at least a node-count, flag, and deflection token.
-    let mut polygons = Vec::new();
-    for _ in 0..count {
-        let node_count = cursor.declared("3D polygon node count", 3)?;
-        let has_parameters = cursor.boolean("3D polygon parameter flag")?;
-        let deflection = cursor.finite_real("3D polygon deflection")?;
-        // Each node consumes its three point tokens.
-        let mut nodes = Vec::new();
-        for _ in 0..node_count {
-            nodes.push(cursor.finite_point("3D polygon node")?);
-        }
-        let parameters = if has_parameters {
-            // Each parameter consumes its one token.
-            let mut parameters = Vec::new();
-            for _ in 0..node_count {
-                parameters.push(cursor.finite_real("3D polygon parameter")?);
-            }
-            Some(parameters)
-        } else {
-            None
-        };
-        polygons.push(TextPolygon3d {
-            deflection: admit_polygon_deflection(deflection)?,
-            nodes,
-            parameters,
-        });
-    }
-    Ok(polygons)
-}
-
-fn parse_polygons_on_triangulations(
-    cursor: &mut TextLexer<'_>,
-    count: usize,
-) -> Result<Vec<TextPolygonOnTriangulation>, CodecError> {
-    // Each polygon consumes at least a node-count, marker, deflection, and flag token.
-    let mut polygons = Vec::new();
-    for _ in 0..count {
-        let node_count = cursor.declared("polygon-on-triangulation node count", 1)?;
-        // Each node index consumes its one token.
-        let mut nodes = Vec::new();
-        for _ in 0..node_count {
-            let node = cursor.count(
-                "polygon-on-triangulation node index",
-                usize::try_from(u32::MAX).map_err(|_| {
-                    CodecError::Malformed("B-rep node limit exceeds address space".into())
-                })?,
-            )?;
-            if node == 0 {
-                return Err(CodecError::Malformed(
-                    "polygon-on-triangulation node index is zero".into(),
-                ));
-            }
-            nodes.push(
-                u32::try_from(node)
-                    .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-            );
-        }
-        if cursor.next("polygon-on-triangulation parameter marker")? != "p" {
-            return Err(CodecError::Malformed(
-                "polygon-on-triangulation has no parameter marker".into(),
-            ));
-        }
-        let deflection = cursor.finite_real("polygon-on-triangulation deflection")?;
-        let has_parameters = cursor.boolean("polygon-on-triangulation parameter flag")?;
-        let parameters = if has_parameters {
-            // Each parameter consumes its one token.
-            let mut parameters = Vec::new();
-            for _ in 0..node_count {
-                parameters.push(cursor.finite_real("polygon-on-triangulation parameter")?);
-            }
-            Some(parameters)
-        } else {
-            None
-        };
-        polygons.push(TextPolygonOnTriangulation {
-            nodes,
-            deflection: admit_polygon_deflection(deflection)?,
-            parameters,
-        });
-    }
-    Ok(polygons)
-}
-
-fn parse_triangulations(
-    cursor: &mut TextLexer<'_>,
-    count: usize,
-    topology_version: u8,
-) -> Result<Vec<TextTriangulation>, CodecError> {
-    // Each triangulation consumes at least two counts, a flag, and a deflection token.
-    let mut triangulations = Vec::new();
-    for _ in 0..count {
-        let node_count = cursor.declared("triangulation node count", 3)?;
-        let triangle_count = cursor.declared("triangulation triangle count", 3)?;
-        let has_uv = cursor.boolean("triangulation UV flag")?;
-        let has_normals = topology_version >= 3 && cursor.boolean("triangulation normal flag")?;
-        let deflection = cursor.finite_real("triangulation deflection")?;
-        // Each node consumes its three point tokens.
-        let mut nodes = Vec::new();
-        for _ in 0..node_count {
-            nodes.push(cursor.finite_point("triangulation node")?);
-        }
-        let uv_nodes = if has_uv {
-            // Each UV node consumes its two point2 tokens.
-            let mut uv_nodes = Vec::new();
-            for _ in 0..node_count {
-                uv_nodes.push(cursor.finite_point2("triangulation UV node")?);
-            }
-            Some(uv_nodes)
-        } else {
-            None
-        };
-        // Each triangle consumes its three index tokens.
-        let mut triangles = Vec::new();
-        for _ in 0..triangle_count {
-            let mut triangle = [0_u32; 3];
-            for node in &mut triangle {
-                let index = cursor.count("triangulation node index", node_count)?;
-                if index == 0 {
-                    return Err(CodecError::Malformed(
-                        "triangulation node index is zero".into(),
-                    ));
-                }
-                *node = u32::try_from(index)
-                    .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?;
-            }
-            triangles.push(triangle);
-        }
-        let normals = if has_normals {
-            // Each normal consumes its three vector tokens.
-            let mut normals = Vec::new();
-            for _ in 0..node_count {
-                normals.push(cursor.finite_vector("triangulation normal")?);
-            }
-            Some(normals)
-        } else {
-            None
-        };
-        triangulations.push(
-            TextTriangulation::from_admitted_parts(deflection, nodes, uv_nodes, triangles, normals)
-                .map_err(CodecError::Malformed)?,
-        );
-    }
-    Ok(triangulations)
-}
-
-fn parse_tshapes(
-    cursor: &mut TextLexer<'_>,
-    section_counts: &SectionCounts,
-    topology_version: u8,
-) -> Result<(Vec<TextTShape>, Vec<TextShapeUse>), CodecError> {
-    let count = section_counts.tshapes;
-    // Each TShape consumes at least its one kind token.
-    let mut shapes = Vec::new();
-    for index in 1..=count {
-        let token = cursor.next("TShape kind")?;
-        let kind = parse_shape_kind(token)?;
-        let geometry = parse_tshape_geometry(kind, cursor, section_counts, topology_version)?;
-        let flags_token = cursor.next("TShape flags")?;
-        let flags = parse_shape_flags(flags_token, topology_version)?;
-        let mut children = Vec::new();
-        loop {
-            if cursor.peek() == Some("*") {
-                cursor.next("TShape child terminator")?;
-                break;
-            }
-            let child = parse_shape_use(cursor, count, section_counts)?;
-            if child.shape >= index {
-                return Err(CodecError::malformed(format_args!(
-                    "TShape {index} references non-prior child {}",
-                    child.shape
-                )));
-            }
-            children.push(child);
-        }
-        shapes.push(TextTShape {
-            geometry,
-            flags,
-            children,
-        });
-    }
-    let mut roots = Vec::new();
-    while !cursor.is_empty() {
-        if cursor.peek() == Some("*") {
-            cursor.next("root shape terminator")?;
-            break;
-        }
-        roots.push(parse_shape_use(cursor, count, section_counts)?);
-    }
-    if !cursor.is_empty() {
-        return Err(CodecError::Malformed(
-            "text B-rep contains tokens after root shape terminator".into(),
-        ));
-    }
-    Ok((shapes, roots))
-}
-
-fn parse_shape_kind(token: &str) -> Result<TextShapeKind, CodecError> {
-    match token {
-        "Ve" => Ok(TextShapeKind::Vertex),
-        "Ed" => Ok(TextShapeKind::Edge),
-        "Wi" => Ok(TextShapeKind::Wire),
-        "Fa" => Ok(TextShapeKind::Face),
-        "Sh" => Ok(TextShapeKind::Shell),
-        "So" => Ok(TextShapeKind::Solid),
-        "CS" => Ok(TextShapeKind::CompSolid),
-        "Co" => Ok(TextShapeKind::Compound),
-        _ => Err(CodecError::malformed(format_args!(
-            "invalid TShape kind {token:?}"
-        ))),
-    }
-}
-
-fn parse_tshape_geometry(
-    kind: TextShapeKind,
-    cursor: &mut TextLexer<'_>,
-    counts: &SectionCounts,
-    topology_version: u8,
-) -> Result<TextTShapeGeometry, CodecError> {
-    match kind {
-        TextShapeKind::Vertex => parse_vertex_geometry(cursor, counts),
-        TextShapeKind::Edge => parse_edge_geometry(cursor, counts, topology_version),
-        TextShapeKind::Face => parse_face_geometry(cursor, counts),
-        TextShapeKind::Wire => Ok(TextTShapeGeometry::Wire),
-        TextShapeKind::Shell => Ok(TextTShapeGeometry::Shell),
-        TextShapeKind::Solid => Ok(TextTShapeGeometry::Solid),
-        TextShapeKind::CompSolid => Ok(TextTShapeGeometry::CompSolid),
-        TextShapeKind::Compound => Ok(TextTShapeGeometry::Compound),
-    }
-}
-
-fn parse_vertex_geometry(
-    cursor: &mut TextLexer<'_>,
-    counts: &SectionCounts,
-) -> Result<TextTShapeGeometry, CodecError> {
-    let tolerance = cursor.finite_real("vertex tolerance")?;
-    let point = cursor.finite_point("vertex point")?;
-    let mut representations = Vec::new();
-    loop {
-        let parameter = cursor.finite_real("vertex representation parameter")?;
-        let kind = cursor.integer("vertex representation kind")?;
-        if kind == 0 {
-            break;
-        }
-        let location_of = |cursor: &mut TextLexer<'_>| {
-            parse_reference(cursor, "vertex location", counts.locations, true)
-        };
-        let representation = match kind {
-            1 => TextPointRepresentation::Curve3d {
-                parameter,
-                curve: parse_reference(cursor, "vertex curve", counts.curves, false)?,
-                location: location_of(cursor)?,
-            },
-            2 => TextPointRepresentation::Pcurve {
-                parameter,
-                curve: parse_reference(cursor, "vertex parameter curve", counts.curve2ds, false)?,
-                surface: parse_reference(cursor, "vertex surface", counts.surfaces, false)?,
-                location: location_of(cursor)?,
-            },
-            3 => TextPointRepresentation::Surface {
-                parameter,
-                second_parameter: cursor.finite_real("vertex second surface parameter")?,
-                surface: parse_reference(cursor, "vertex surface", counts.surfaces, false)?,
-                location: location_of(cursor)?,
-            },
-            other => {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid vertex representation kind {other}"
-                )));
-            }
-        };
-        representations.push(representation);
-    }
-    Ok(TextTShapeGeometry::Vertex {
-        tolerance,
-        point,
-        representations,
-    })
-}
-
-fn parse_edge_geometry(
-    cursor: &mut TextLexer<'_>,
-    counts: &SectionCounts,
-    topology_version: u8,
-) -> Result<TextTShapeGeometry, CodecError> {
-    let tolerance = cursor.finite_real("edge tolerance")?;
-    let same_parameter = cursor.boolean("edge same-parameter flag")?;
-    let same_range = cursor.boolean("edge same-range flag")?;
-    let degenerated = cursor.boolean("edge degenerated flag")?;
-    let mut representations = Vec::new();
-    loop {
-        let kind = cursor.integer("edge representation kind")?;
-        if kind == 0 {
-            break;
-        }
-        representations.push(parse_edge_representation(
-            kind,
-            cursor,
-            counts,
-            topology_version,
-        )?);
-    }
-    Ok(TextTShapeGeometry::Edge {
-        tolerance,
-        same_parameter,
-        same_range,
-        degenerated,
-        representations,
-    })
-}
-
-fn parse_edge_representation(
-    kind: i64,
-    cursor: &mut TextLexer<'_>,
-    counts: &SectionCounts,
-    topology_version: u8,
-) -> Result<TextEdgeRepresentation, CodecError> {
-    u8::try_from(kind)
-        .map_err(|_| CodecError::Malformed("invalid edge representation kind".into()))?;
-    match kind {
-        1 => {
-            let curve = parse_reference(cursor, "edge 3D curve", counts.curves, false)?;
-            let location = parse_reference(cursor, "edge curve location", counts.locations, true)?;
-            let parameter_range = parse_range(cursor, "edge curve")?;
-            Ok(TextEdgeRepresentation::Curve3d {
-                curve,
-                location,
-                parameter_range,
-            })
-        }
-        2 | 3 => {
-            let curve = parse_reference(cursor, "edge parameter curve", counts.curve2ds, false)?;
-            let secondary = if kind == 3 {
-                let (secondary, joined_continuity) = parse_reference_suffix(
-                    cursor,
-                    "edge secondary parameter curve",
-                    counts.curve2ds,
-                )?;
-                let continuity = match joined_continuity {
-                    Some(continuity) => continuity,
-                    None => cursor.next("edge continuity")?.to_owned(),
-                };
-                Some((secondary, continuity))
-            } else {
-                None
-            };
-            let surface = parse_reference(cursor, "edge surface", counts.surfaces, false)?;
-            let location =
-                parse_reference(cursor, "edge surface location", counts.locations, true)?;
-            let parameter_range = parse_range(cursor, "edge parameter curve")?;
-            let uv_endpoints = if topology_version == 2 {
-                Some([
-                    cursor.finite_point2("edge first UV endpoint")?,
-                    cursor.finite_point2("edge last UV endpoint")?,
-                ])
-            } else {
-                None
-            };
-            Ok(if let Some((secondary, continuity)) = secondary {
-                TextEdgeRepresentation::PcurvePair {
-                    curves: [curve, secondary],
-                    continuity,
-                    surface,
-                    location,
-                    parameter_range,
-                    uv_endpoints,
-                }
-            } else {
-                TextEdgeRepresentation::Pcurve {
-                    curve,
-                    surface,
-                    location,
-                    parameter_range,
-                    uv_endpoints,
-                }
-            })
-        }
-        4 => {
-            let continuity_token = cursor.next("edge continuity")?;
-            let continuity = continuity_token.to_owned();
-            let first_surface =
-                parse_reference(cursor, "edge regularity surface", counts.surfaces, false)?;
-            let location =
-                parse_reference(cursor, "edge regularity location", counts.locations, true)?;
-            let second_surface = parse_reference(
-                cursor,
-                "edge second regularity surface",
-                counts.surfaces,
-                false,
-            )?;
-            let second_location = parse_reference(
-                cursor,
-                "edge second regularity location",
-                counts.locations,
-                true,
-            )?;
-            Ok(TextEdgeRepresentation::Regularity {
-                continuity,
-                surfaces: [first_surface, second_surface],
-                locations: [location, second_location],
-            })
-        }
-        5 => {
-            let polygon = parse_reference(cursor, "edge 3D polygon", counts.polygons3d, false)?;
-            let location =
-                parse_reference(cursor, "edge polygon location", counts.locations, true)?;
-            Ok(TextEdgeRepresentation::Polygon3d { polygon, location })
-        }
-        6 | 7 => {
-            let polygon = parse_reference(
-                cursor,
-                "edge polygon on triangulation",
-                counts.indexed,
-                false,
-            )?;
-            let secondary = if kind == 7 {
-                Some(parse_reference(
-                    cursor,
-                    "edge second polygon on triangulation",
-                    counts.indexed,
-                    false,
-                )?)
-            } else {
-                None
-            };
-            let triangulation =
-                parse_reference(cursor, "edge triangulation", counts.triangulations, false)?;
-            let location = parse_reference(
-                cursor,
-                "edge triangulation location",
-                counts.locations,
-                true,
-            )?;
-            Ok(if let Some(secondary) = secondary {
-                TextEdgeRepresentation::PolygonPair {
-                    polygons: [polygon, secondary],
-                    triangulation,
-                    location,
-                }
-            } else {
-                TextEdgeRepresentation::PolygonOnTriangulation {
-                    polygon,
-                    triangulation,
-                    location,
-                }
-            })
-        }
-        other => Err(CodecError::malformed(format_args!(
-            "invalid edge representation kind {other}"
-        ))),
-    }
-}
-
-fn parse_face_geometry(
-    cursor: &mut TextLexer<'_>,
-    counts: &SectionCounts,
-) -> Result<TextTShapeGeometry, CodecError> {
-    let natural_restriction = cursor.boolean("face natural-restriction flag")?;
-    let tolerance = cursor.finite_real("face tolerance")?;
-    let surface = parse_reference(cursor, "face surface", counts.surfaces, true)?;
-    let location = parse_reference(cursor, "face location", counts.locations, true)?;
-    let triangulation = if cursor.peek() == Some("2") {
-        cursor.next("face triangulation marker")?;
-        Some(parse_reference(
-            cursor,
-            "face triangulation",
-            counts.triangulations,
-            false,
-        )?)
-    } else {
-        None
-    };
-    Ok(TextTShapeGeometry::Face {
-        natural_restriction,
-        tolerance,
-        surface: TableRef::optional(surface),
-        location: location.into(),
-        triangulation: triangulation
-            .map(TableRef::new)
-            .transpose()
-            .map_err(CodecError::Malformed)?,
-    })
-}
-
-fn parse_shape_flags(token: &str, topology_version: u8) -> Result<[bool; 7], CodecError> {
-    if token.len() != 7 || !token.bytes().all(|byte| matches!(byte, b'0' | b'1')) {
-        return Err(CodecError::malformed(format_args!(
-            "invalid TShape flags {token:?}"
-        )));
-    }
-    let mut flags = [false; 7];
-    for (index, byte) in token.bytes().enumerate() {
-        flags[index] = byte == b'1';
-    }
-    Ok(restored_flags(flags, topology_version))
-}
-
-fn parse_shape_use(
-    cursor: &mut TextLexer<'_>,
-    shape_count: usize,
-    counts: &SectionCounts,
-) -> Result<TextShapeUse, CodecError> {
-    let token = cursor.next("shape use")?;
-    let (orientation, encoded) = match token.as_bytes().first() {
-        Some(b'+') => (TextOrientation::Forward, &token[1..]),
-        Some(b'-') => (TextOrientation::Reversed, &token[1..]),
-        Some(b'i') => (TextOrientation::Internal, &token[1..]),
-        Some(b'e') => (TextOrientation::External, &token[1..]),
-        _ => {
-            return Err(CodecError::malformed(format_args!(
-                "invalid shape use {token:?}"
-            )));
-        }
-    };
-    let encoded = encoded
-        .parse::<usize>()
-        .map_err(|_| CodecError::malformed(format_args!("invalid shape use {token:?}")))?;
-    if encoded == 0 || encoded > shape_count {
-        return Err(CodecError::malformed(format_args!(
-            "shape use index {encoded} is out of range"
-        )));
-    }
-    let shape = shape_count - encoded + 1;
-    let location = parse_reference(cursor, "shape use location", counts.locations, true)?;
-    Ok(TextShapeUse {
-        shape,
-        orientation,
-        location: location.into(),
-    })
-}
-
-fn parse_reference(
-    cursor: &mut TextLexer<'_>,
-    label: &str,
-    maximum: usize,
-    allow_zero: bool,
-) -> Result<usize, CodecError> {
-    let value = cursor.count(label, maximum)?;
-    if value == 0 && !allow_zero {
-        return Err(CodecError::malformed(format_args!("{label} index is zero")));
-    }
-    Ok(value)
-}
-
-fn parse_reference_suffix(
-    cursor: &mut TextLexer<'_>,
-    label: &str,
-    maximum: usize,
-) -> Result<(usize, Option<String>), CodecError> {
-    let token = cursor.next(label)?;
-    let split = token
-        .find(|character: char| !character.is_ascii_digit())
-        .unwrap_or(token.len());
-    let (reference, suffix) = token.split_at(split);
-    let value = reference
-        .parse::<usize>()
-        .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))?;
-    if value == 0 || value > maximum {
-        return Err(CodecError::malformed(format_args!(
-            "{label} limit exceeded"
-        )));
-    }
-    Ok((value, (!suffix.is_empty()).then(|| suffix.to_owned())))
-}
-
-fn parse_range(cursor: &mut TextLexer<'_>, label: &str) -> Result<[FiniteReal; 2], CodecError> {
-    let range = [
-        cursor.finite_real(&format!("{label} first parameter"))?,
-        cursor.finite_real(&format!("{label} last parameter"))?,
-    ];
-    increasing_range(label, range)
-}
-
-fn parse_surface(
-    cursor: &mut TextLexer<'_>,
-    depth: usize,
-    table_index: usize,
-) -> Result<TextSurface, CodecError> {
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(CodecError::malformed(format_args!(
-            "text B-rep surface nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        )));
-    }
-    let kind = cursor.integer("surface type")?;
-    Ok(match kind {
-        1 => parse_analytic_surface(AnalyticSurfaceKind::Plane, cursor)?,
-        2 => parse_analytic_surface(AnalyticSurfaceKind::Cylinder, cursor)?,
-        3 => parse_analytic_surface(AnalyticSurfaceKind::Cone, cursor)?,
-        4 => parse_analytic_surface(AnalyticSurfaceKind::Sphere, cursor)?,
-        5 => parse_analytic_surface(AnalyticSurfaceKind::Torus, cursor)?,
-        6 => TextSurface::extrusion(
-            cursor.finite_vector("extrusion direction")?,
-            parse_curve(cursor, depth + 1, table_index)?,
-        )?,
-        7 => TextSurface::revolution(
-            cursor.finite_point("revolution axis origin")?,
-            cursor.finite_vector("revolution axis direction")?,
-            parse_curve(cursor, depth + 1, table_index)?,
-        )?,
-        8 => TextSurface::Nurbs(parse_bezier_surface(cursor)?),
-        9 => TextSurface::Nurbs(parse_nurbs_surface(cursor)?),
-        10 => TextSurface::trimmed(
-            [
-                [
-                    cursor.finite_real("trimmed surface first u parameter")?,
-                    cursor.finite_real("trimmed surface last u parameter")?,
-                ],
-                [
-                    cursor.finite_real("trimmed surface first v parameter")?,
-                    cursor.finite_real("trimmed surface last v parameter")?,
-                ],
-            ],
-            parse_surface(cursor, depth + 1, table_index)?,
-        )?,
-        11 => TextSurface::offset(
-            cursor.finite_real("offset surface distance")?,
-            parse_surface(cursor, depth + 1, table_index)?,
-        )?,
-        other => {
-            return Err(CodecError::NotImplemented(format!(
-                "text B-rep surface family {other} at table index {table_index}"
-            )));
-        }
-    })
-}
-
-#[derive(Clone, Copy)]
-enum AnalyticSurfaceKind {
-    Plane,
-    Cylinder,
-    Cone,
-    Sphere,
-    Torus,
-}
-
-fn parse_analytic_surface(
-    kind: AnalyticSurfaceKind,
-    cursor: &mut TextLexer<'_>,
-) -> Result<TextSurface, CodecError> {
-    let origin = cursor.finite_point("surface origin")?;
-    let axis = cursor.finite_vector("surface axis")?;
-    let ref_direction = cursor.finite_vector("surface reference direction")?;
-    let y_direction = cursor.finite_vector("surface y direction")?;
-    let reversed = frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get());
-    Ok(match kind {
-        AnalyticSurfaceKind::Plane => TextSurface::Plane {
-            origin,
-            axis,
-            u_axis: ref_direction,
-            v_reversed: reversed,
-        },
-        AnalyticSurfaceKind::Cylinder => TextSurface::Cylinder {
-            origin,
-            axis,
-            ref_direction,
-            radius: cursor.finite_real("cylinder radius")?,
-            u_reversed: reversed,
-        },
-        AnalyticSurfaceKind::Cone => TextSurface::Cone {
-            origin,
-            axis,
-            ref_direction,
-            radius: cursor.finite_real("cone radius")?,
-            half_angle: cursor.finite_real("cone half angle")?,
-            u_reversed: reversed,
-        },
-        AnalyticSurfaceKind::Sphere => TextSurface::Sphere {
-            center: origin,
-            axis,
-            ref_direction,
-            radius: cursor.finite_real("sphere radius")?,
-            u_reversed: reversed,
-        },
-        AnalyticSurfaceKind::Torus => TextSurface::Torus {
-            center: origin,
-            axis,
-            ref_direction,
-            major_radius: cursor.finite_real("torus major radius")?,
-            minor_radius: cursor.finite_real("torus minor radius")?,
-            u_reversed: reversed,
-        },
-    })
-}
-
-fn frame_v_reversed(axis: Vector3, x_axis: Vector3, y_axis: Vector3) -> bool {
-    let expected_y = Vector3::new(
-        axis.y.mul_add(x_axis.z, -axis.z * x_axis.y),
-        axis.z.mul_add(x_axis.x, -axis.x * x_axis.z),
-        axis.x.mul_add(x_axis.y, -axis.y * x_axis.x),
-    );
-    expected_y.x.mul_add(
-        y_axis.x,
-        expected_y.y.mul_add(y_axis.y, expected_y.z * y_axis.z),
-    ) < 0.0
-}
-
-fn parse_nurbs_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, CodecError> {
-    let u_rational = cursor.boolean("B-spline u rational flag")?;
-    let v_rational = cursor.boolean("B-spline v rational flag")?;
-    let rational = u_rational || v_rational;
-    let u_periodic = cursor.boolean("B-spline u periodic flag")?;
-    let v_periodic = cursor.boolean("B-spline v periodic flag")?;
-    let u_degree = cursor.count("B-spline u degree", 64)?;
-    let v_degree = cursor.count("B-spline v degree", 64)?;
-    let u_count = cursor.declared("B-spline u pole count", 1)?;
-    let v_count = cursor.declared("B-spline v pole count", 1)?;
-    let u_knot_count = cursor.declared("B-spline u knot count", 2)?;
-    let v_knot_count = cursor.declared("B-spline v knot count", 2)?;
-    let pole_count = checked_grid_count(u_count, v_count, "B-spline surface")?;
-    // Each pole consumes its three point tokens.
-    cursor.bounded(pole_count, 3, "B-spline surface pole")?;
-    let (control_points, weights) = weighted_poles(
-        cursor,
-        pole_count,
-        rational,
-        |cursor| cursor.finite_point("B-spline surface pole"),
-        |cursor| cursor.finite_real("B-spline surface weight"),
-    )?;
-    let u_knots = parse_knots(
-        cursor,
-        u_knot_count,
-        u_degree,
-        knot_vector_length(u_count, u_degree)?,
-        "B-spline u",
-    )?;
-    let v_knots = parse_knots(
-        cursor,
-        v_knot_count,
-        v_degree,
-        knot_vector_length(v_count, v_degree)?,
-        "B-spline v",
-    )?;
-    normalize_periodic_surface(
-        [
-            u32::try_from(u_degree)
-                .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-            u32::try_from(v_degree)
-                .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-        ],
-        [u_knots, v_knots],
-        [u_count, v_count],
-        control_points,
-        weights,
-        [u_periodic, v_periodic],
-    )
-}
-
-fn parse_bezier_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, CodecError> {
-    let u_rational = cursor.boolean("Bezier u rational flag")?;
-    let v_rational = cursor.boolean("Bezier v rational flag")?;
-    let rational = u_rational || v_rational;
-    let u_degree = cursor.count("Bezier u degree", 64)?;
-    let v_degree = cursor.count("Bezier v degree", 64)?;
-    let u_count = u_degree + 1;
-    let v_count = v_degree + 1;
-    let pole_count = u_count
-        .checked_mul(v_count)
-        .ok_or_else(|| CodecError::Malformed("Bezier surface pole count overflow".into()))?;
-    let (control_points, weights) = weighted_poles(
-        cursor,
-        pole_count,
-        rational,
-        |cursor| cursor.finite_point("Bezier surface pole"),
-        |cursor| cursor.finite_real("Bezier surface weight"),
-    )?;
-    NurbsSurface::from_finite_lanes(
-        NurbsSurfaceAxis::new(
-            u32::try_from(u_degree)
-                .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-            clamped_bezier_knots(u_degree)?,
-            false,
-        ),
-        NurbsSurfaceAxis::new(
-            u32::try_from(v_degree)
-                .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-            clamped_bezier_knots(v_degree)?,
-            false,
-        ),
-        NurbsSurfaceLanes::new(
-            grid_rows(control_points, v_count)?,
-            weights
-                .map(|values| grid_rows(values, v_count))
-                .transpose()?,
-        ),
-        false,
-    )
-    .map_err(|error| CodecError::Malformed(error.to_string()))
-}
-
-/// The knot vector of `knot_count` distinct knots with their multiplicities,
-/// each at most the degree plus one and together at most `maximum`.
-fn parse_knots(
-    cursor: &mut TextLexer<'_>,
-    knot_count: usize,
-    degree: usize,
-    maximum: usize,
-    label: &str,
-) -> Result<Vec<FiniteReal>, CodecError> {
-    let mut knots = Vec::new();
-    for _ in 0..knot_count {
-        let knot = cursor.finite_real(&format!("{label} knot"))?;
-        let multiplicity = cursor.count(&format!("{label} knot multiplicity"), degree + 1)?;
-        if knots
-            .len()
-            .checked_add(multiplicity)
-            .is_none_or(|count| count > maximum)
-        {
-            return Err(surplus_knots(label, maximum));
-        }
-        knots.extend(std::iter::repeat_with(|| knot).take(multiplicity));
-    }
-    Ok(knots)
-}
-
-/// The knot vector length of a nonperiodic B-spline with `poles` poles of
-/// degree `degree`. A periodic B-spline stores fewer knots, so this bounds
-/// every B-spline's knot multiplicities.
-fn knot_vector_length(poles: usize, degree: impl TryInto<usize>) -> Result<usize, CodecError> {
-    degree
-        .try_into()
-        .ok()
-        .and_then(|degree| poles.checked_add(degree)?.checked_add(1))
-        .ok_or_else(|| CodecError::Malformed("B-spline knot vector length overflows".into()))
-}
-
-/// The most knots a parameter curve keeps: a surplus vector up to this many
-/// is read as stored, and the transfer refuses the pcurve.
-fn parameter_curve_knot_bound(
-    poles: usize,
-    degree: impl TryInto<usize>,
-    kept: usize,
-) -> Result<usize, CodecError> {
-    Ok(knot_vector_length(poles, degree)?.max(kept))
-}
-
-fn surplus_knots(label: &str, maximum: usize) -> CodecError {
-    CodecError::malformed(format_args!("{label} knot multiplicities exceed {maximum}"))
 }
 
 pub(super) fn periodic_knot_padding(
@@ -5106,21 +1504,6 @@ pub(super) fn periodic_knot_padding(
     Ok(degree + 1 - first_multiplicity)
 }
 
-fn normalize_periodic_knots(
-    knots: Vec<FiniteReal>,
-    degree: u32,
-    periodic: bool,
-) -> Result<(Vec<FiniteReal>, usize), CodecError> {
-    if !periodic {
-        return Ok((knots, 0));
-    }
-    let padding = periodic_knot_padding(&knots, degree)?;
-    let normalized = extend_periodic_knots(&knots, padding).ok_or_else(|| {
-        CodecError::malformed("periodic B-spline extension has no finite knot vector")
-    })?;
-    Ok((normalized, padding))
-}
-
 pub(super) fn extend_periodic_knots(
     knots: &[FiniteReal],
     padding: usize,
@@ -5141,505 +1524,6 @@ pub(super) fn extend_periodic_knots(
         normalized.push(FiniteReal::new(last.get() + (knot.get() - first.get()))?);
     }
     Some(normalized)
-}
-
-fn append_periodic_curve_poles<T: Clone>(
-    control_points: &mut Vec<T>,
-    weights: Option<&mut Vec<FiniteReal>>,
-    padding: usize,
-) -> Result<(), CodecError> {
-    if padding == 0 {
-        return Ok(());
-    }
-    if control_points.len() < padding {
-        return Err(CodecError::Malformed(
-            "periodic B-spline has insufficient poles".into(),
-        ));
-    }
-    control_points.extend_from_within(..padding);
-    if let Some(weights) = weights {
-        if weights.len() < padding {
-            return Err(CodecError::Malformed(
-                "periodic B-spline has insufficient weights".into(),
-            ));
-        }
-        weights.extend_from_within(..padding);
-    }
-    Ok(())
-}
-
-fn normalize_periodic_surface(
-    degrees: [u32; 2],
-    knots: [Vec<FiniteReal>; 2],
-    counts: [usize; 2],
-    control_points: Vec<FinitePoint3>,
-    weights: Option<Vec<FiniteReal>>,
-    periodic: [bool; 2],
-) -> Result<NurbsSurface, CodecError> {
-    let [u_source_knots, v_source_knots] = knots;
-    let (u_knots, u_padding) = normalize_periodic_knots(u_source_knots, degrees[0], periodic[0])?;
-    let (v_knots, v_padding) = normalize_periodic_knots(v_source_knots, degrees[1], periodic[1])?;
-    let [old_u, old_v] = counts;
-    let source_count = checked_grid_count(old_u, old_v, "B-spline")?;
-    if control_points.len() != source_count
-        || weights
-            .as_ref()
-            .is_some_and(|values| values.len() != source_count)
-    {
-        return Err(CodecError::Malformed(
-            "B-spline pole grid cardinality mismatch".into(),
-        ));
-    }
-    let new_u = old_u
-        .checked_add(u_padding)
-        .ok_or_else(|| CodecError::Malformed("periodic B-spline u pole limit exceeded".into()))?;
-    let new_v = old_v
-        .checked_add(v_padding)
-        .ok_or_else(|| CodecError::Malformed("periodic B-spline v pole limit exceeded".into()))?;
-    let padded = u_padding != 0 || v_padding != 0;
-    if padded {
-        new_u
-            .checked_mul(new_v)
-            .filter(|count| *count <= 2_000_000)
-            .ok_or_else(|| CodecError::Malformed("periodic B-spline pole limit exceeded".into()))?;
-    }
-    let (control_points, weights) = if padded {
-        let old_points = &control_points;
-        let old_weights = weights.as_deref();
-        let mut points = Vec::new();
-        let mut weights = (old_weights.is_some()).then(Vec::new);
-        for u in 0..new_u {
-            for v in 0..new_v {
-                let source = (u % old_u) * old_v + v % old_v;
-                points.push(old_points[source]);
-                if let (Some(source_weights), Some(target_weights)) = (old_weights, &mut weights) {
-                    target_weights.push(source_weights[source]);
-                }
-            }
-        }
-        (points, weights)
-    } else {
-        (control_points, weights)
-    };
-    let v_count = u32::try_from(new_v)
-        .map_err(|_| CodecError::Malformed("periodic B-spline v pole count exceeds u32".into()))?;
-    NurbsSurface::from_finite_lanes(
-        NurbsSurfaceAxis::new(degrees[0], u_knots, periodic[0]),
-        NurbsSurfaceAxis::new(degrees[1], v_knots, periodic[1]),
-        NurbsSurfaceLanes::new(
-            grid_rows(
-                control_points,
-                usize::try_from(v_count).map_err(|_| {
-                    CodecError::Malformed(
-                        "periodic B-spline v pole count exceeds address space".into(),
-                    )
-                })?,
-            )?,
-            weights
-                .map(|values| {
-                    grid_rows(
-                        values,
-                        usize::try_from(v_count).map_err(|_| {
-                            CodecError::Malformed(
-                                "periodic B-spline v pole count exceeds address space".into(),
-                            )
-                        })?,
-                    )
-                })
-                .transpose()?,
-        ),
-        false,
-    )
-    .map_err(|error| CodecError::Malformed(error.to_string()))
-}
-
-fn parse_curve(
-    cursor: &mut TextLexer<'_>,
-    depth: usize,
-    table_index: usize,
-) -> Result<TextCurve, CodecError> {
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(CodecError::malformed(format_args!(
-            "text B-rep 3D curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        )));
-    }
-    let kind = cursor.integer("curve type")?;
-    Ok(match kind {
-        1 => TextCurve::Line {
-            origin: cursor.finite_point("line origin")?,
-            direction: cursor.finite_vector("line direction")?,
-        },
-        2 => {
-            let center = cursor.finite_point("circle center")?;
-            let axis = cursor.finite_vector("circle axis")?;
-            let ref_direction = cursor.finite_vector("circle reference direction")?;
-            cursor.finite_vector("circle y direction")?;
-            TextCurve::Circle {
-                center,
-                axis,
-                ref_direction,
-                radius: cursor.finite_real("circle radius")?,
-            }
-        }
-        3 => {
-            let center = cursor.finite_point("ellipse center")?;
-            let axis = cursor.finite_vector("ellipse axis")?;
-            let major_direction = cursor.finite_vector("ellipse major direction")?;
-            cursor.finite_vector("ellipse y direction")?;
-            TextCurve::Ellipse {
-                center,
-                axis,
-                major_direction,
-                major_radius: cursor.finite_real("ellipse major radius")?,
-                minor_radius: cursor.finite_real("ellipse minor radius")?,
-            }
-        }
-        4 => {
-            let vertex = cursor.finite_point("parabola vertex")?;
-            let axis = cursor.finite_vector("parabola axis")?;
-            let major_direction = cursor.finite_vector("parabola major direction")?;
-            cursor.finite_vector("parabola y direction")?;
-            TextCurve::Parabola {
-                vertex,
-                axis,
-                major_direction,
-                focal_distance: cursor.finite_real("parabola focal distance")?,
-            }
-        }
-        5 => {
-            let center = cursor.finite_point("hyperbola center")?;
-            let axis = cursor.finite_vector("hyperbola axis")?;
-            let major_direction = cursor.finite_vector("hyperbola major direction")?;
-            cursor.finite_vector("hyperbola y direction")?;
-            TextCurve::Hyperbola {
-                center,
-                axis,
-                major_direction,
-                major_radius: cursor.finite_real("hyperbola major radius")?,
-                minor_radius: cursor.finite_real("hyperbola minor radius")?,
-            }
-        }
-        6 => TextCurve::Nurbs(parse_bezier_curve(cursor)?),
-        7 => TextCurve::Nurbs(parse_nurbs_curve(cursor)?),
-        8 => TextCurve::trimmed(
-            [
-                cursor.finite_real("trimmed curve first parameter")?,
-                cursor.finite_real("trimmed curve last parameter")?,
-            ],
-            parse_curve(cursor, depth + 1, table_index)?,
-        )?,
-        9 => TextCurve::offset(
-            cursor.finite_real("offset curve distance")?,
-            cursor.finite_vector("offset curve direction")?,
-            parse_curve(cursor, depth + 1, table_index)?,
-        )?,
-        other => {
-            return Err(CodecError::NotImplemented(format!(
-                "text B-rep 3D curve family {other} at table index {table_index}"
-            )));
-        }
-    })
-}
-
-fn parse_nurbs_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecError> {
-    let rational = cursor.boolean("B-spline rational flag")?;
-    let periodic = cursor.boolean("B-spline periodic flag")?;
-    let degree = cursor.count("B-spline degree", 64)?;
-    // Each pole consumes its three point tokens, and each knot its value and
-    // multiplicity tokens.
-    let pole_count = cursor.declared("B-spline pole count", 3)?;
-    let knot_count = cursor.declared("B-spline knot count", 2)?;
-    let (mut control_points, mut weights) = weighted_poles(
-        cursor,
-        pole_count,
-        rational,
-        |cursor| cursor.finite_point("B-spline pole"),
-        |cursor| cursor.finite_real("B-spline weight"),
-    )?;
-    let knots = parse_knots(
-        cursor,
-        knot_count,
-        degree,
-        knot_vector_length(pole_count, degree)?,
-        "B-spline",
-    )?;
-    let (knots, padding) = normalize_periodic_knots(
-        knots,
-        u32::try_from(degree)
-            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-        periodic,
-    )?;
-    append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
-    NurbsCurve::from_finite_lanes(
-        u32::try_from(degree)
-            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-        knots,
-        control_points,
-        weights,
-        periodic,
-    )
-    .map_err(|error| CodecError::Malformed(error.to_string()))
-}
-
-fn parse_bezier_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecError> {
-    let rational = cursor.boolean("Bezier rational flag")?;
-    let degree = cursor.count("Bezier degree", 64)?;
-    let pole_count = degree + 1;
-    let (control_points, weights) = weighted_poles(
-        cursor,
-        pole_count,
-        rational,
-        |cursor| cursor.finite_point("Bezier pole"),
-        |cursor| cursor.finite_real("Bezier weight"),
-    )?;
-    NurbsCurve::from_finite_lanes(
-        u32::try_from(degree)
-            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-        clamped_bezier_knots(degree)?,
-        control_points,
-        weights,
-        false,
-    )
-    .map_err(|error| CodecError::Malformed(error.to_string()))
-}
-
-fn clamped_bezier_knots(degree: usize) -> Result<Vec<FiniteReal>, CodecError> {
-    let half = degree
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed("FreeCAD Bezier degree overflows"))?;
-    half.checked_mul(2)
-        .ok_or_else(|| CodecError::malformed("FreeCAD Bezier knot count overflows"))?;
-    let mut knots = Vec::new();
-    knots.extend(std::iter::repeat_with(|| FiniteReal::ZERO).take(half));
-    knots.extend(std::iter::repeat_with(|| FiniteReal::ONE).take(half));
-    Ok(knots)
-}
-
-fn grid_rows<T>(values: Vec<T>, width: usize) -> Result<Vec<Vec<T>>, CodecError> {
-    if width == 0 || !values.len().is_multiple_of(width) {
-        return Err(CodecError::malformed(
-            "surface grid dimensions do not match pole count",
-        ));
-    }
-    let mut rows = Vec::new();
-    let mut values = values.into_iter();
-    while values.len() != 0 {
-        let mut row = Vec::new();
-        row.extend(values.by_ref().take(width));
-        rows.push(row);
-    }
-    Ok(rows)
-}
-
-/// A suffix of the UTF-8 input. ASCII whitespace always falls on character boundaries.
-#[derive(Clone, Copy)]
-struct TextLexer<'a> {
-    rest: &'a str,
-}
-
-const SECTIONS: [&str; 8] = [
-    "Locations",
-    "Curve2ds",
-    "Curves",
-    "Polygon3D",
-    "PolygonOnTriangulations",
-    "Surfaces",
-    "Triangulations",
-    "TShapes",
-];
-
-impl<'a> TextLexer<'a> {
-    fn new(text: &'a str) -> Self {
-        Self {
-            rest: text.trim_ascii_start(),
-        }
-    }
-
-    fn header(&mut self) -> Result<u8, CodecError> {
-        let mut version = None;
-        while let Some(token) = self.peek() {
-            if token == "Locations" {
-                break;
-            }
-            if SECTIONS.contains(&token) {
-                return Err(CodecError::malformed(format_args!(
-                    "text B-rep {token} table is out of order"
-                )));
-            }
-            if let Some(offset) = token.strip_suffix("CASCADE").map(str::len) {
-                let tail = &self.rest[offset..];
-                for (header, number) in [
-                    ("CASCADE Topology V1, (c) Matra-Datavision", 1),
-                    ("CASCADE Topology V2, (c) Matra-Datavision", 2),
-                    ("CASCADE Topology V3, (c) Open Cascade", 3),
-                ] {
-                    if tail.starts_with(header) {
-                        match version.replace(number) {
-                            Some(old) if old == number => {
-                                return Err(CodecError::Malformed(
-                                    "text B-rep has duplicate topology headers".into(),
-                                ))
-                            }
-                            Some(_) => {
-                                return Err(CodecError::Malformed(
-                                    "text B-rep has multiple topology headers".into(),
-                                ))
-                            }
-                            None => {}
-                        }
-                    }
-                }
-            }
-            self.take();
-        }
-        version.ok_or_else(|| {
-            CodecError::Malformed("text B-rep has no supported topology header".into())
-        })
-    }
-
-    fn section(&mut self, name: &str) -> Result<usize, CodecError> {
-        let token = self.take();
-        if token != Some(name) {
-            if let Some(found) = token.and_then(|t| SECTIONS.iter().position(|&s| s == t)) {
-                if SECTIONS[..found].contains(&name) {
-                    return Err(CodecError::malformed(format_args!(
-                        "text B-rep {name} table is out of order"
-                    )));
-                }
-                return Err(CodecError::Malformed(
-                    "text B-rep has duplicate section markers".into(),
-                ));
-            }
-            return Err(CodecError::malformed(format_args!(
-                "text B-rep has no {name} table"
-            )));
-        }
-        let count = self
-            .take()
-            .and_then(|s| s.parse::<usize>().ok())
-            .ok_or_else(|| CodecError::malformed(format_args!("invalid {name} count")))?;
-        // Records are pushed only after parsing. For short input check the
-        // token bound here, before a truncated row can hide an excessive count.
-        if !self.fits(count, 1) {
-            return Err(CodecError::malformed(format_args!(
-                "{name} count exceeds remaining input"
-            )));
-        }
-        Ok(count)
-    }
-
-    fn is_empty(&self) -> bool {
-        self.rest.is_empty()
-    }
-
-    fn fits(&self, count: usize, width: usize) -> bool {
-        let Some(needed) = count.checked_mul(width) else {
-            return false;
-        };
-        needed <= self.rest.len().div_ceil(2)
-            && self.rest.split_ascii_whitespace().take(needed).count() == needed
-    }
-
-    fn bounded(&self, count: usize, element_size: usize, label: &str) -> Result<usize, CodecError> {
-        self.fits(count, element_size)
-            .then_some(count)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("{label} count exceeds available tokens"))
-            })
-    }
-
-    fn take(&mut self) -> Option<&'a str> {
-        if self.rest.is_empty() {
-            return None;
-        }
-        let len = self
-            .rest
-            .as_bytes()
-            .iter()
-            .position(u8::is_ascii_whitespace)
-            .unwrap_or(self.rest.len());
-        let (token, rest) = self.rest.split_at(len);
-        self.rest = rest.trim_ascii_start();
-        Some(token)
-    }
-
-    fn peek(&self) -> Option<&'a str> {
-        self.rest.split_ascii_whitespace().next()
-    }
-
-    fn integer(&mut self, label: &str) -> Result<i64, CodecError> {
-        self.next(label)?.parse().map_err(|_| {
-            CodecError::malformed(format_args!("invalid {label} in text B-rep Curves table"))
-        })
-    }
-
-    /// A declared count of elements of at least `element_size` tokens each.
-    fn declared(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
-        let count = self.count(label, usize::MAX)?;
-        self.fits(count, element_size)
-            .then_some(count)
-            .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
-    }
-
-    fn count(&mut self, label: &str, maximum: usize) -> Result<usize, CodecError> {
-        let value = self.integer(label)?;
-        let value = usize::try_from(value)
-            .map_err(|_| CodecError::malformed(format_args!("negative {label}")))?;
-        if value > maximum {
-            return Err(CodecError::malformed(format_args!(
-                "{label} limit exceeded"
-            )));
-        }
-        Ok(value)
-    }
-
-    fn boolean(&mut self, label: &str) -> Result<bool, CodecError> {
-        match self.integer(label)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(CodecError::malformed(format_args!("invalid {label}"))),
-        }
-    }
-
-    fn finite_real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
-        let value = self.next(label)?.parse::<f64>().map_err(|_| {
-            CodecError::malformed(format_args!("invalid {label} in text B-rep Curves table"))
-        })?;
-        FiniteReal::new(value).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "non-finite {label} in text B-rep Curves table"
-            ))
-        })
-    }
-
-    fn finite_point(&mut self, label: &str) -> Result<FinitePoint3, CodecError> {
-        Ok(FinitePoint3::from_coordinates(
-            self.finite_real(label)?,
-            self.finite_real(label)?,
-            self.finite_real(label)?,
-        ))
-    }
-
-    fn finite_point2(&mut self, label: &str) -> Result<FinitePoint2, CodecError> {
-        Ok(FinitePoint2::from_coordinates(
-            self.finite_real(label)?,
-            self.finite_real(label)?,
-        ))
-    }
-
-    fn finite_vector(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
-        Ok(FiniteVector3::from_components(
-            self.finite_real(label)?,
-            self.finite_real(label)?,
-            self.finite_real(label)?,
-        ))
-    }
-
-    fn next(&mut self, label: &str) -> Result<&'a str, CodecError> {
-        self.take().ok_or_else(|| {
-            CodecError::malformed(format_args!("truncated {label} in text B-rep Curves table"))
-        })
-    }
 }
 
 #[derive(Default)]
@@ -5816,8 +1700,6 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
-            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
-            // the curve under both.
             let mut basis = basis.curve();
             while let TextCurve::Trimmed { basis: inner, .. } = basis {
                 basis = inner.curve();
@@ -5972,15 +1854,6 @@ fn append_text_surface(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::new(*origin, frame, radius),
             ))
         }
-        // The persisted b-rep cone holds a signed half angle in
-        // `0 < |half_angle| < pi/2`, and the sign selects the direction the
-        // cross-section grows along the frame axis. The reader keeps it: the
-        // slant-to-axial conversion `surface_parameter_affine` applies to the
-        // cone's pcurves is `cos(half_angle)`, which is even, so a negative
-        // angle converts as consistently as a positive one. Both decode goldens
-        // that hold cones hold negative half angles, so a positive interval here
-        // would fail those decodes. Each arm of this match refuses what its IR
-        // carrier refuses and nothing more.
         TextSurface::Cone {
             origin,
             axis,

@@ -40,7 +40,6 @@ fn meeting(faces: &[TopoName]) -> TopoName {
     }
 }
 
-/// The cube with each face named `face_name(i, None)` by its position.
 fn named() -> CadIr {
     let mut ir = document();
     let entries: BTreeMap<EntityRef, NameEntry> = ir
@@ -62,7 +61,6 @@ fn named() -> CadIr {
     ir
 }
 
-/// The positions of the faces that use each edge, by edge position.
 fn edge_faces(ir: &CadIr) -> Vec<BTreeSet<usize>> {
     let face_at: BTreeMap<&FaceId, usize> = ir
         .geometry
@@ -92,7 +90,6 @@ fn edge_faces(ir: &CadIr) -> Vec<BTreeSet<usize>> {
         .collect()
 }
 
-/// Two faces that share an edge, and a face that shares none with the first.
 fn adjacent_and_opposite(ir: &CadIr) -> (usize, usize, usize) {
     let sides = edge_faces(ir);
     let pair: Vec<usize> = sides[0].iter().copied().collect();

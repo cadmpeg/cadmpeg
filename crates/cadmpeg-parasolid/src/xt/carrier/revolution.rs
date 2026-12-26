@@ -8,46 +8,30 @@
 //! so the same meridian search seeds it.
 
 use super::geometry_work::GeometryWorkBudget;
-use super::offset::refine_offset_surface_parameters_with_index_and_budget;
+use super::offset::{model_surface_foot, refine_offset_surface_parameters_with_index_and_budget};
 use super::offset_basis;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::{
-    finite_or_refusal, model_curve_point_by_id, model_surface_partials_by_id,
-    model_surface_point_by_id, nurbs_curve_parameter_domain,
-};
+use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_parameter_domain};
 use cadmpeg_ir::geometry::{procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Directrix samples per directrix control point in the unseeded meridian
-/// search.
 const REVOLUTION_DIRECTRIX_SAMPLES_PER_CONTROL_POINT: usize = 2;
 
-/// Fewest directrix samples in the unseeded meridian search.
 const MIN_REVOLUTION_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Most directrix samples in the unseeded meridian search.
 // resource-cap: MAX_REVOLUTION_DIRECTRIX_SAMPLES = 4
 const MAX_REVOLUTION_DIRECTRIX_SAMPLES: usize = 256;
 
-/// Directrix samples over one turn of a circle or ellipse directrix.
 const REVOLUTION_CONIC_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Newton iterations of one revolution parameter refinement.
-const REVOLUTION_NEWTON_ITERATIONS: usize = 32;
-
-/// Step halvings of one Newton line search.
-const REVOLUTION_LINE_SEARCH_STEPS: usize = 8;
-
-/// Offset-chain links followed from a surface to its axis revolution.
 // resource-cap: MAX_REVOLUTION_OFFSET_DEPTH = 2
 const MAX_REVOLUTION_OFFSET_DEPTH: usize = 8;
 
-/// The axis and directrix of the axis revolution a surface is, or offsets.
 struct RevolutionFrame<'a> {
     directrix: &'a CurveId,
     origin: Point3,
@@ -56,7 +40,6 @@ struct RevolutionFrame<'a> {
 }
 
 impl RevolutionFrame<'_> {
-    /// Axial height and radial vector of `point`.
     fn meridian(&self, point: Point3) -> (f64, Vector3) {
         let displacement = Vector3::new(
             point.x - self.origin.x,
@@ -109,8 +92,6 @@ fn directrix_point(
     .map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
-/// The meridian distance of the directrix point at `parameter` from
-/// `target`, or `None` when the directrix does not evaluate there.
 fn meridian_distance(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -126,11 +107,6 @@ fn meridian_distance(
     Ok(distance.is_finite().then_some(distance))
 }
 
-/// The directrix parameters the unseeded meridian search compares: evenly
-/// spaced over the knot domain of a NURBS directrix and over one turn of a
-/// circle or ellipse. A line directrix gives the parameters where its
-/// meridian point reaches the target height, reaches the target axis
-/// distance, and comes nearest the axis.
 fn directrix_candidates(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -179,9 +155,6 @@ fn directrix_candidates(
         .collect())
 }
 
-/// The line parameters where the meridian point of a line directrix reaches
-/// the target height, reaches the target axis distance, and comes nearest
-/// the axis.
 fn line_directrix_candidates(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -220,8 +193,6 @@ fn line_directrix_candidates(
     Ok(Some(candidates))
 }
 
-/// The directrix parameter whose meridian point is nearest the meridian
-/// point of `target`, among the candidates of `directrix_candidates`.
 fn nearest_directrix_parameter(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -247,8 +218,6 @@ fn nearest_directrix_parameter(
     Ok(best.map(|(parameter, _)| parameter))
 }
 
-/// The angle that revolves `from` onto `to` about the frame axis, nearest
-/// `near` modulo a full turn.
 fn revolution_angle(
     frame: &RevolutionFrame<'_>,
     from: Vector3,
@@ -265,12 +234,9 @@ fn revolution_angle(
     let Some(near) = near.filter(|near| near.is_finite()) else {
         return Some(angle);
     };
-    let turns = ((near - angle) / std::f64::consts::TAU).round();
-    Some(angle + turns * std::f64::consts::TAU)
+    Some(nearest_turn(angle, near, std::f64::consts::TAU))
 }
 
-/// Refine `seed` by damped Gauss-Newton steps on `surface` and return
-/// it when its image lies within `fit_tolerance` of `point`.
 pub(super) fn refine_surface_parameters(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,
@@ -279,88 +245,20 @@ pub(super) fn refine_surface_parameters(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, ResourceLimit> {
-    let evaluate = |parameters: Point2| -> Result<Option<Point3>, ResourceLimit> {
-        Ok(finite_or_refusal(
-            EvaluationAdmission::Decode(geometry_budget.ctx).within_work_slice(
-                geometry_budget,
-                |admission| {
-                    model_surface_point_by_id(admission, index, surface, parameters.u, parameters.v)
-                },
-            ),
-        )?
-        .map(cadmpeg_ir::units::FinitePoint3::get))
-    };
-    let mut parameters = seed;
-    for _ in 0..REVOLUTION_NEWTON_ITERATIONS {
-        if !geometry_budget.charge() {
-            return Ok(None);
-        }
-        let Some(partials) = finite_or_refusal(
-            EvaluationAdmission::Decode(geometry_budget.ctx).within_work_slice(
-                geometry_budget,
-                |admission| {
-                    model_surface_partials_by_id(
-                        admission,
-                        index,
-                        surface,
-                        parameters.u,
-                        parameters.v,
-                    )
-                },
-            ),
-        )?
-        else {
-            return Ok(None);
-        };
-        let partials = partials.into_raw();
-        let residual = Vector3::new(
-            partials.point.x - point.x,
-            partials.point.y - point.y,
-            partials.point.z - point.z,
-        );
-        let current = residual.norm();
-        if current <= fit_tolerance {
-            return Ok(Some(parameters));
-        }
-        let Some((step_u, step_v)) = cadmpeg_ir::units::FiniteVector3::new(partials.du)
-            .zip(cadmpeg_ir::units::FiniteVector3::new(partials.dv))
-            .and_then(|(du, dv)| least_squares_step(du, dv, residual))
-        else {
-            return Ok(None);
-        };
-        let (step_u, step_v) = (step_u.get(), step_v.get());
-        let mut scale = 1.0;
-        let mut accepted = None;
-        for _ in 0..REVOLUTION_LINE_SEARCH_STEPS {
-            let candidate =
-                Point2::new(parameters.u - scale * step_u, parameters.v - scale * step_v);
-            if let Some(image) = evaluate(candidate)? {
-                let distance = Point3::distance(image, point);
-                if distance.is_finite() && distance < current {
-                    accepted = Some(candidate);
-                    break;
-                }
-            }
-            if geometry_budget.exhausted() {
-                return Ok(None);
-            }
-            scale *= 0.5;
-        }
-        let Some(candidate) = accepted else {
-            return Ok(None);
-        };
-        parameters = candidate;
-    }
-    Ok(evaluate(parameters)?
-        .is_some_and(|image| Point3::distance(image, point) <= fit_tolerance)
-        .then_some(parameters))
+    let foot = model_surface_foot(
+        index,
+        surface,
+        point,
+        seed,
+        None,
+        fit_tolerance,
+        geometry_budget,
+    )?;
+    Ok(foot
+        .filter(|(_, distance)| *distance <= fit_tolerance)
+        .map(|(parameters, _)| parameters))
 }
 
-/// Surface parameters of `point` on an axis revolution, or on an offset of
-/// one, whose image lies within `fit_tolerance` of `point`. A seed selects
-/// the directrix branch and the angular turn; without a seed, the nearest
-/// sampled directrix meridian point selects the branch. Any other surface
-/// returns `None` without evaluation.
 pub(super) fn axis_revolution_surface_parameters_with_index_and_budget(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,

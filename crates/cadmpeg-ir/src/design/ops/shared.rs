@@ -80,8 +80,8 @@ pub enum Span<Q> {
             deserialize_with = "deserialize_measure"
         )]
         measure: Option<SymmetricMeasure>,
-        /// The limit on both sides where no `amount` is stated, such as
-        /// `ThroughAll`.
+        /// The limit on both sides where no `amount` is stated: the source
+        /// finds it on one side and mirrors it, as for a `ToPoint`.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -89,6 +89,51 @@ pub enum Span<Q> {
         )]
         limit: Option<Box<Limit<Q>>>,
     },
+}
+
+impl<Q> Span<Q> {
+    /// From the operation's origin to `end`, along the direction.
+    pub fn one_side(end: Limit<Q>) -> Self {
+        Self::between(Limit::AtOrigin, end)
+    }
+
+    /// From `start`, against the direction, to `end`, along it.
+    pub fn between(start: Limit<Q>, end: Limit<Q>) -> Self {
+        Self::Between {
+            start: Box::new(start),
+            end: Box::new(end),
+        }
+    }
+
+    /// To the limit that each side finds on its own, such as `ThroughAll`. A
+    /// point or a face that one side reaches is the `limit` of a `Symmetric`.
+    pub fn each_side(limit: Limit<Q>) -> Self
+    where
+        Q: Clone,
+    {
+        Self::between(limit.clone(), limit)
+    }
+
+    /// The `amount` that the source stores for both sides equally.
+    pub fn symmetric(amount: Dimension<Q>, measure: SymmetricMeasure) -> Self {
+        Self::Symmetric {
+            amount: Some(amount),
+            measure: Some(measure),
+            limit: None,
+        }
+    }
+
+    /// The same material, measured along the opposite direction.
+    #[must_use]
+    pub fn turned(self) -> Self {
+        match self {
+            Self::Between { start, end } => Self::Between {
+                start: end,
+                end: start,
+            },
+            symmetric @ Self::Symmetric { .. } => symmetric,
+        }
+    }
 }
 
 /// One end of a span.
@@ -139,8 +184,9 @@ pub enum Limit<Q> {
             deserialize_with = "deserialize_extend"
         )]
         extend: Option<Dimension<bool>>,
-        /// Where `target` picks bodies, whether the limit is the far side of
-        /// the body the profile meets.
+        /// Whether the limit is the farthest of the places where the profile
+        /// meets the target along the travel, or the nearest. On a body these
+        /// are its far side and its near side.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -157,6 +203,21 @@ pub enum Limit<Q> {
     /// A limit the source states but the decoder did not read.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Unread,
+}
+
+impl<Q> Span<Q> {
+    /// The signed amount of a span that reaches from the operation's origin
+    /// to one side, and whether that side is the one against the direction.
+    pub fn one_sided(&self) -> Option<(&Dimension<Q>, bool)> {
+        let Self::Between { start, end } = self else {
+            return None;
+        };
+        match (start.as_ref(), end.as_ref()) {
+            (Limit::AtOrigin, Limit::Amount(amount)) => Some((amount, false)),
+            (Limit::Amount(amount), Limit::AtOrigin) => Some((amount, true)),
+            _ => None,
+        }
+    }
 }
 
 /// A function of a quantity along a path parameter from 0 to 1.
@@ -1454,7 +1515,9 @@ pub struct JointDrive {
 
 /// The degree of freedom a drive acts on, an axis of the first connector's
 /// frame.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

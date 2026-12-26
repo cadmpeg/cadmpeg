@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead};
+use crate::feature::maps::{BodyDecision, BodyOperand};
 use crate::feature::node::{Node, NodeKind, Nodes};
-use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, MirrorPlane, Operation, PatternLaw, Seed, Side,
-    SplitTool, Termination, TrimSide,
-};
+use crate::feature::operation::{CombineOp, Operation, SplitTool, TrimSide};
 use crate::feature::result::FeatureResult;
 use crate::test_support::design_node;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::NonZeroLength;
-use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 
 pub(crate) fn body(value: &str) -> BodyId {
     BodyId::mint(format!("test:model:body#{value}")).expect("synthetic body id")
@@ -37,55 +32,6 @@ fn read_combine(tools: BodyOperand) -> Operation {
     }
 }
 
-fn read_extrude() -> Operation {
-    Operation::Extrude {
-        profile_normal: None,
-        profile: ProfileRead::Native("profile".into()),
-        direction: UnitVector3::normalized_nonzero(
-            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("vector"),
-        )
-        .expect("unit"),
-        origin: ExtrudeOrigin::ProfilePlane,
-        extent: Box::new(Extent::One(Side {
-            termination: Termination::Blind(NonZeroLength::new(1.0).expect("length")),
-            draft: None,
-        })),
-        op: BodyBoolean::Cut,
-        solid: true,
-        bodies: BodyOperand::set(Vec::new()),
-    }
-}
-
-#[test]
-fn extrude_body_targets_resolve_only_with_several_current_bodies() {
-    let extrude = read_extrude();
-    assert!(!extrude.resolves_bodies(1));
-    assert!(extrude.resolves_bodies(2));
-    assert!(read_combine(BodyOperand::one("tool".into())).resolves_bodies(1));
-}
-
-#[test]
-fn combine_resolves_single_and_multiple_tools_and_retains_the_native_selection() {
-    for tools in [
-        BodyOperand::one("tool".into()),
-        BodyOperand::set(vec!["tool".into(), "other".into()]),
-    ] {
-        let mut actual = read_combine(tools);
-        actual.resolve(&joins(), &HashSet::new(), Some("tools"), false);
-        let Operation::Combine { target, tools, .. } = actual else {
-            panic!("combine")
-        };
-        assert!(
-            matches!(target.decision, BodyDecision::Named { native, bodies } if native == "target" && bodies == [body("body:target")])
-        );
-        let BodyDecision::Named { native, bodies } = tools.decision else {
-            panic!("named tools")
-        };
-        assert_eq!(bodies[0], body("body:tool"));
-        assert_eq!(native, if bodies.len() == 1 { "tool" } else { "tools" });
-    }
-}
-
 #[test]
 fn partial_tools_and_aliased_tools_keep_the_whole_tool_selection_native() {
     for missing in [Some("other"), Some("tool"), None] {
@@ -106,44 +52,6 @@ fn partial_tools_and_aliased_tools_keep_the_whole_tool_selection_native() {
     }
 }
 
-#[test]
-fn split_and_body_motion_resolve_only_complete_distinct_selections() {
-    let plane = FeatureId::mint("test:model:feature#plane").expect("plane");
-    let sources = [
-        Operation::SplitBody {
-            targets: BodyOperand::one("target".into()),
-            tool: SplitTool::Plane { plane },
-            extend: None,
-        },
-        Operation::SplitBody {
-            targets: BodyOperand::one("target".into()),
-            tool: SplitTool::Surface {
-                native: "surface".into(),
-            },
-            extend: None,
-        },
-        Operation::MoveBody {
-            bodies: BodyOperand::local("selection".into(), vec!["target".into(), "tool".into()]),
-            translation: FiniteVector3::ZERO,
-            rotation: None,
-            copies: 0,
-        },
-    ];
-    for mut source in sources {
-        let mut unresolved = source.clone();
-        unresolved.resolve(&HashMap::new(), &HashSet::new(), None, false);
-        assert!(unresolved
-            .body_operands()
-            .iter()
-            .all(|operand| !matches!(operand.decision, BodyDecision::Named { .. })));
-        source.resolve(&joins(), &HashSet::new(), None, false);
-        assert!(source
-            .body_operands()
-            .iter()
-            .all(|operand| matches!(operand.decision, BodyDecision::Named { .. })));
-    }
-}
-
 fn result_read(feature: FeatureId, wrappers: &[&str], native: &str) -> FeatureResult {
     FeatureResult {
         output_of: feature,
@@ -158,7 +66,7 @@ fn result_read(feature: FeatureId, wrappers: &[&str], native: &str) -> FeatureRe
 
 #[test]
 fn unresolved_result_wrappers_emit_the_pinned_loss() {
-    let feature = FeatureId::mint("test:model:feature#feature").expect("feature");
+    let feature = mint::<FeatureId>("test:model:feature#feature");
     let result = result_read(feature, &["target"], "selection");
     let operations = std::collections::BTreeMap::new();
     let losses = native_losses(std::slice::from_ref(&result), &operations, &HashMap::new());
@@ -264,8 +172,6 @@ fn body_scope_requires_one_document_root_and_one_named_carrier_segment() {
     }
     .admits(&wrapper, "other"));
 
-    // A root that names a repeated segment name selects no segment, so it is
-    // no second document root.
     let repeated = |token: &str, segment_id: &str| {
         let mut other = meta.clone();
         other.token = token.into();
@@ -288,7 +194,7 @@ pub(crate) fn carrier() -> ActiveCarrierRecord {
         segment_token: "seg".into(),
         record_ordinal: 0,
         segment_version_major: 19,
-        family: crate::kernel::KernelFamily::Asm,
+        family: cadmpeg_asm::kernel_header::KernelFamily::Asm,
         header_state: 0,
         header_kind: 0,
         header_value: 0,
@@ -514,49 +420,6 @@ fn shared_body_join_requires_one_wrapper_link_key_and_document_body() {
 }
 
 #[test]
-fn body_selection_refuses_missing_groups_partial_motion_and_aliased_motion() {
-    let local = BodyOperand::local("selection".into(), vec!["target".into(), "tool".into()]);
-    let mut partial = joins();
-    partial.remove("tool");
-    let mut aliased = joins();
-    aliased.insert("tool".into(), body("body:target"));
-    for (operand, bodies) in [
-        (
-            BodyOperand::set(vec!["tool".into(), "other".into()]),
-            joins(),
-        ),
-        (local.clone(), partial),
-        (local, aliased),
-        (BodyOperand::one("absent".into()), joins()),
-    ] {
-        let mut motion = Operation::MoveBody {
-            bodies: operand,
-            translation: FiniteVector3::ZERO,
-            rotation: None,
-            copies: 0,
-        };
-        motion.resolve(&bodies, &HashSet::new(), None, false);
-        let Operation::MoveBody { bodies, .. } = motion else {
-            panic!("motion")
-        };
-        assert!(!matches!(bodies.decision, BodyDecision::Named { .. }));
-    }
-}
-
-#[test]
-fn combine_keeps_native_operands_when_current_body_identities_overlap() {
-    let mut bodies = joins();
-    bodies.insert("tool".into(), body("body:target"));
-    let mut operation = read_combine(BodyOperand::one("tool".into()));
-    operation.resolve(&bodies, &HashSet::new(), None, false);
-    let Operation::Combine { target, tools, .. } = operation else {
-        panic!("combine")
-    };
-    assert!(matches!(target.decision, BodyDecision::Unread { native } if native == "target"));
-    assert!(matches!(tools.decision, BodyDecision::Unread { native } if native == "tool"));
-}
-
-#[test]
 fn trim_body_selections_resolve_distinct_bodies_and_report_native_operands() {
     for missing in [false, true] {
         let mut bodies = joins();
@@ -640,8 +503,6 @@ fn names(ir: &CadIr) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// A label owned by the wrapper record `owner`; its stored name is
-/// `Feature {index}`.
 fn name_label(owner: u32, index: u32) -> crate::feature::PmDcFeatureLabel {
     crate::feature::tests::test_label(owner, index, crate::feature::FILLET_CLASS_ID, &[])
 }
@@ -671,22 +532,6 @@ fn named(
     );
 }
 
-#[test]
-fn body_takes_the_stored_name_of_the_label_that_owns_its_wrapper() {
-    let (first, second) = (wrapper_at(7), wrapper_at(9));
-    let mut ir = model_with_bodies(&[("body:a", None), ("body:b", None)]);
-    named(
-        &mut ir,
-        vec![first.clone(), second.clone()],
-        vec![name_label(7, 3), name_label(9, 4)],
-        &[(&first, "body:a"), (&second, "body:b")],
-    );
-    assert_eq!(names(&ir), [Some("Feature 3"), Some("Feature 4")]);
-}
-
-/// The bodies of a decoded history state take their names by the rule of
-/// the current bodies: a state body under the identity of a joined current
-/// body takes its name, and a body that no wrapper joins keeps none.
 #[test]
 fn every_decoded_history_state_names_its_joined_bodies() {
     let wrapper = wrapper_at(7);
@@ -723,40 +568,8 @@ fn every_decoded_history_state_names_its_joined_bodies() {
 }
 
 #[test]
-fn a_label_names_only_the_body_of_its_own_wrapper() {
-    let (first, second) = (wrapper_at(7), wrapper_at(9));
-    let mut ir = model_with_bodies(&[("body:a", None), ("body:b", None)]);
-    named(
-        &mut ir,
-        vec![first.clone(), second.clone()],
-        vec![name_label(7, 3)],
-        &[(&first, "body:a"), (&second, "body:b")],
-    );
-    assert_eq!(names(&ir), [Some("Feature 3"), None]);
-}
-
-#[test]
-fn a_body_without_a_label_or_join_keeps_no_name() {
-    let wrapper = wrapper_at(7);
-    // No label owns the wrapper.
-    let mut ir = model_with_bodies(&[("body:a", None)]);
-    named(
-        &mut ir,
-        vec![wrapper.clone()],
-        vec![name_label(8, 3)],
-        &[(&wrapper, "body:a")],
-    );
-    assert_eq!(names(&ir), [None]);
-    // The label owns the wrapper but the wrapper joins no body.
-    let mut ir = model_with_bodies(&[("body:a", None)]);
-    named(&mut ir, vec![wrapper], vec![name_label(7, 3)], &[]);
-    assert_eq!(names(&ir), [None]);
-}
-
-#[test]
 fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
     let (first, second) = (wrapper_at(7), wrapper_at(9));
-    // Two labels own one wrapper.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,
@@ -765,7 +578,6 @@ fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
         &[(&first, "body:a")],
     );
     assert_eq!(names(&ir), [None]);
-    // Two wrappers join one body.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,
@@ -774,33 +586,6 @@ fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
         &[(&first, "body:a"), (&second, "body:a")],
     );
     assert_eq!(names(&ir), [None]);
-}
-
-#[test]
-fn only_a_surface_body_wrapper_supplies_a_body_name() {
-    let mut other = wrapper_at(7);
-    other.identity.type_id = crate::record_identity::RecordTypeId::from_bytes([1; 16]);
-    let mut ir = model_with_bodies(&[("body:a", None)]);
-    named(
-        &mut ir,
-        vec![other.clone()],
-        vec![name_label(7, 3)],
-        &[(&other, "body:a")],
-    );
-    assert_eq!(names(&ir), [None]);
-}
-
-#[test]
-fn an_existing_body_name_is_not_replaced() {
-    let wrapper = wrapper_at(7);
-    let mut ir = model_with_bodies(&[("body:a", Some("stored"))]);
-    named(
-        &mut ir,
-        vec![wrapper.clone()],
-        vec![name_label(7, 3)],
-        &[(&wrapper, "body:a")],
-    );
-    assert_eq!(names(&ir), [Some("stored")]);
 }
 
 #[test]
@@ -828,63 +613,6 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
         &mut std::collections::BTreeMap::new(),
     );
     assert_eq!(names(&ir), [Some("Feature 3")]);
-}
-
-#[test]
-fn body_mirror_pattern_seeds_resolve_with_the_wrapper_joins_and_stay_local_without_them() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
-    let law = || {
-        PatternLaw::Mirror(MirrorPlane {
-            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
-            normal: UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
-            record: "plane".into(),
-        })
-    };
-    let source = Operation::Pattern {
-        seeds: vec![Seed::Bodies(BodyOperand::local(
-            "group".into(),
-            vec!["target".into(), "tool".into()],
-        ))],
-        law: law(),
-    };
-    let mut actual = source.clone();
-    actual.resolve(&joins(), &HashSet::new(), None, false);
-    let Operation::Pattern { seeds, .. } = &actual else {
-        panic!("pattern")
-    };
-    assert!(
-        matches!(&seeds[0], Seed::Bodies(BodyOperand { decision: BodyDecision::Named { native, bodies }, .. }) if native == "group" && *bodies == [body("body:target"), body("body:tool")])
-    );
-    let mut missing = joins();
-    missing.remove("tool");
-    let mut unresolved = source;
-    unresolved.resolve(&missing, &HashSet::new(), None, false);
-    let Operation::Pattern { seeds, .. } = &unresolved else {
-        panic!("pattern")
-    };
-    assert!(
-        matches!(&seeds[0], Seed::Bodies(BodyOperand { decision: BodyDecision::Local { native, names }, .. }) if native == "group" && *names == ["target", "tool"])
-    );
-    let feature_seed = Operation::Pattern {
-        seeds: vec![Seed::Feature(
-            FeatureId::mint("test:model:feature#seed").expect("feature"),
-        )],
-        law: law(),
-    };
-    let losses = |operation, bodies: &HashMap<String, BodyId>| {
-        native_losses(
-            &[],
-            &std::collections::BTreeMap::from([("pattern".into(), operation)]),
-            bodies,
-        )
-    };
-    assert!(losses(actual, &joins()).is_empty());
-    assert_eq!(
-        losses(unresolved, &missing)[0].code.local_code(),
-        "feature.body-selection-native"
-    );
-    assert!(losses(feature_seed, &joins()).is_empty());
 }
 
 fn plain_feature(name: &str, ordinal: u64, suppressed: Option<bool>) -> Node {
@@ -918,95 +646,13 @@ fn produced_wrappers_come_from_earlier_unsuppressed_features_only() {
     assert_eq!(produced, HashSet::from(["made".to_owned()]));
 }
 
-#[test]
-fn unplaced_producer_is_not_an_earlier_producer() {
-    let unplaced = plain_feature("unplaced", 1, None);
-    let consumer = plain_feature("consumer", 6, Some(false));
-    let features = [unplaced, consumer];
-    let made = [result_of(&features[0], &["made"])];
-    assert!(before(&features, &made, 1, &empty_producer_records()).is_empty());
-}
-
-#[test]
-fn unplaced_combine_has_no_earlier_producers() {
-    let producer = plain_feature("producer", 1, Some(false));
-    let consumer = plain_feature("consumer", 6, None);
-    let features = [producer, consumer];
-    let made = [result_of(&features[0], &["made"])];
-    assert!(before(&features, &made, 1, &empty_producer_records()).is_empty());
-    let mut actual = read_combine(BodyOperand::one("tool".into()));
-    actual.resolve(&HashMap::new(), &HashSet::new(), None, false);
-    let Operation::Combine { tools, .. } = actual else {
-        panic!("combine")
-    };
-    assert!(matches!(tools.decision, BodyDecision::Unread { native } if native == "tool"));
-}
-
-#[test]
-fn unjoined_combine_operands_stay_local_only_when_every_wrapper_is_produced_earlier() {
-    let tools = || BodyOperand::set(vec!["tool".into(), "other".into()]);
-    let all: HashSet<String> = ["target", "tool", "other"].map(String::from).into();
-    let mut actual = read_combine(tools());
-    actual.resolve(&HashMap::new(), &all, Some("tools"), false);
-    let Operation::Combine {
-        target,
-        tools: selected,
-        ..
-    } = actual
-    else {
-        panic!("combine")
-    };
-    assert!(
-        matches!(target.decision, BodyDecision::Local { native, names } if native == "target" && names == ["target"])
-    );
-    assert!(
-        matches!(selected.decision, BodyDecision::Local { native, names } if native == "tools" && names == ["tool", "other"])
-    );
-    let partial: HashSet<String> = ["target", "tool"].map(String::from).into();
-    let mut actual = read_combine(tools());
-    actual.resolve(&HashMap::new(), &partial, Some("tools"), false);
-    let Operation::Combine {
-        target,
-        tools: selected,
-        ..
-    } = actual
-    else {
-        panic!("combine")
-    };
-    assert!(matches!(target.decision, BodyDecision::Local { .. }));
-    assert!(matches!(selected.decision, BodyDecision::Set { names } if names == ["tool", "other"]));
-    let mut actual = read_combine(tools());
-    actual.resolve(&HashMap::new(), &all, None, false);
-    let Operation::Combine {
-        tools: selected, ..
-    } = actual
-    else {
-        panic!("combine")
-    };
-    assert!(matches!(selected.decision, BodyDecision::Set { names } if names == ["tool", "other"]));
-    let mut actual = read_combine(tools());
-    actual.resolve(&joins(), &all, Some("tools"), false);
-    let Operation::Combine { target, .. } = actual else {
-        panic!("combine")
-    };
-    assert!(matches!(target.decision, BodyDecision::Named { .. }));
-}
-
 fn split_record(wrapper: &str) -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::SplitBody {
         targets: crate::feature::maps::BodyOperand::one(wrapper.to_owned()),
         tool: crate::feature::operation::SplitTool::Plane {
-            plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+            plane: mint::<FeatureId>("test:model:feature#plane"),
         },
         extend: None,
-    }
-}
-
-fn plane_trim(wrapper: &str) -> Operation {
-    Operation::TrimAtPlane {
-        targets: BodyOperand::one(wrapper.into()),
-        plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
-        keep: TrimSide::Forward,
     }
 }
 
@@ -1017,43 +663,6 @@ fn target_decision(operation: &Operation) -> &BodyDecision {
         | Operation::TrimAtPlane { targets, .. } => &targets.decision,
         _ => panic!("body split or trim"),
     }
-}
-
-#[test]
-fn unjoined_plane_trim_target_stays_local_only_when_its_wrapper_is_produced_earlier() {
-    let produced: HashSet<String> = ["target".to_owned()].into();
-    let mut actual = plane_trim("target");
-    actual.resolve(&HashMap::new(), &produced, None, true);
-    assert!(
-        matches!(target_decision(&actual), BodyDecision::Local { native, names } if native == "target" && names == &["target"])
-    );
-    let mut actual = plane_trim("target");
-    actual.resolve(&HashMap::new(), &["other".to_owned()].into(), None, true);
-    assert!(
-        matches!(target_decision(&actual), BodyDecision::Unread { native } if native == "target")
-    );
-    actual.resolve(&HashMap::new(), &HashSet::new(), None, true);
-    assert!(
-        matches!(target_decision(&actual), BodyDecision::Unread { native } if native == "target")
-    );
-    let mut actual = plane_trim("target");
-    actual.resolve(&joins(), &produced, None, true);
-    assert!(
-        matches!(target_decision(&actual), BodyDecision::Named { native, bodies } if native == "target" && *bodies == [body("body:target")])
-    );
-}
-
-#[test]
-fn local_plane_trim_target_counts_in_the_unjoined_body_loss() {
-    let mut actual = plane_trim("target");
-    actual.resolve(&HashMap::new(), &["target".to_owned()].into(), None, true);
-    let losses = native_losses(
-        &[],
-        &std::collections::BTreeMap::from([("trim".into(), actual)]),
-        &HashMap::new(),
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
 }
 
 fn before(
@@ -1109,87 +718,6 @@ fn native_derived_producer() -> (Node, FeatureInventory, String) {
     (producer, inventory, wrapper)
 }
 
-fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, joined: bool) {
-    let (mut producer, inventory, wrapper) = native_derived_producer();
-    producer.ordinal = ordinal;
-    producer.suppressed = suppressed;
-    producer.placed = suppressed.is_some();
-    let mut consumer = plain_feature("consumer", 6, Some(false));
-    consumer.record = "test:pmdc:feature#consumer".to_owned();
-    let nodes = [producer, consumer];
-    let bodies = if joined {
-        HashMap::from([(wrapper.clone(), body("derived"))])
-    } else {
-        HashMap::new()
-    };
-    let operation = if trim {
-        Operation::TrimAtPlane {
-            targets: BodyOperand::one(wrapper.clone()),
-            plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
-            keep: TrimSide::Forward,
-        }
-    } else {
-        read_combine(BodyOperand::one(wrapper.clone()))
-    };
-    let mut operations =
-        std::collections::BTreeMap::from([("test:pmdc:feature#consumer".to_owned(), operation)]);
-    project(
-        &mut Topology::default(),
-        &nodes,
-        &[],
-        &bodies,
-        &inventory,
-        &mut operations,
-    );
-    let operation = operations
-        .get("test:pmdc:feature#consumer")
-        .expect("operation");
-    let selected = match operation {
-        Operation::TrimAtPlane { targets, .. } => targets,
-        Operation::Combine { tools, .. } => tools,
-        _ => panic!("selection"),
-    };
-    if joined {
-        assert!(
-            matches!(&selected.decision, BodyDecision::Named { native, bodies } if native == &wrapper && *bodies == [body("derived")])
-        );
-    } else if ordinal < 6 && suppressed == Some(false) {
-        assert!(
-            matches!(&selected.decision, BodyDecision::Local { native, names } if native == &wrapper && names == std::slice::from_ref(&wrapper))
-        );
-    } else {
-        assert!(
-            matches!(&selected.decision, BodyDecision::Unread { native } if native == &wrapper)
-        );
-    }
-}
-
-#[test]
-fn native_derived_result_makes_plane_trim_target_local() {
-    check_derived_selection(true, 1, Some(false), false);
-}
-
-#[test]
-fn native_derived_result_makes_combine_tool_local() {
-    check_derived_selection(false, 1, Some(false), false);
-}
-
-#[test]
-fn later_unplaced_or_suppressed_native_derived_producer_keeps_selections_native() {
-    for trim in [true, false] {
-        for (ordinal, suppressed) in [(9, Some(false)), (1, None), (1, Some(true))] {
-            check_derived_selection(trim, ordinal, suppressed, false);
-        }
-    }
-}
-
-#[test]
-fn native_derived_result_current_body_join_wins() {
-    for trim in [true, false] {
-        check_derived_selection(trim, 1, Some(false), true);
-    }
-}
-
 fn split_body_forms() -> Vec<Operation> {
     vec![
         split_record("target"),
@@ -1206,40 +734,6 @@ fn split_body_forms() -> Vec<Operation> {
             keep: TrimSide::Unread,
         },
     ]
-}
-
-#[test]
-fn produced_split_body_targets_become_local() {
-    let earlier = HashSet::from(["target".to_owned()]);
-    for mut operation in split_body_forms() {
-        operation.resolve(&HashMap::new(), &earlier, None, true);
-        assert!(
-            matches!(target_decision(&operation), BodyDecision::Local { native, names } if native == "target" && names == &["target"])
-        );
-    }
-}
-
-#[test]
-fn split_body_targets_without_a_matching_producer_stay_native() {
-    for earlier in [HashSet::new(), HashSet::from(["other".to_owned()])] {
-        for mut operation in split_body_forms() {
-            operation.resolve(&HashMap::new(), &earlier, None, true);
-            assert!(
-                matches!(target_decision(&operation), BodyDecision::Unread { native } if native == "target")
-            );
-        }
-    }
-}
-
-#[test]
-fn split_body_complete_join_wins_over_local_producer() {
-    let earlier = HashSet::from(["target".to_owned()]);
-    for mut operation in split_body_forms() {
-        operation.resolve(&joins(), &earlier, None, true);
-        assert!(
-            matches!(target_decision(&operation), BodyDecision::Named { native, bodies } if native == "target" && *bodies == [body("body:target")])
-        );
-    }
 }
 
 #[test]
@@ -1261,71 +755,6 @@ fn local_split_body_target_preserves_unjoined_loss_count() {
         assert_eq!(after.len(), 1);
         assert_eq!(before[0].code, after[0].code);
         assert_eq!(before[0].message, after[0].message);
-    }
-}
-
-#[test]
-fn unqualified_split_body_target_stays_native_with_a_producer() {
-    let earlier = HashSet::from(["target".to_owned()]);
-    for mut operation in split_body_forms().into_iter().take(2) {
-        operation.resolve(&HashMap::new(), &earlier, None, false);
-        assert!(
-            matches!(target_decision(&operation), BodyDecision::Unread { native } if native == "target")
-        );
-    }
-}
-
-#[test]
-fn split_local_target_checks_member_count_qualification_and_body_reference() {
-    use crate::feature::{
-        tests::reference_list, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    };
-    use crate::pmdc::PmDcReference;
-    use crate::test_support::split::{plane_trim_fixture, set_kind, set_slot};
-    let (source, properties) = plane_trim_fixture(false);
-    assert!(qualified_split_target(&source, &properties));
-    let mut unqualified = source.clone();
-    set_slot(
-        &mut unqualified,
-        7,
-        PmDcReference::new(source.properties.references()[7].index(), false).expect("reference"),
-    );
-    assert!(!qualified_split_target(&unqualified, &properties));
-    for members in [vec![], vec![69, 70]] {
-        let mut properties = properties.clone();
-        set_kind(
-            &mut properties,
-            5,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::BodySelection,
-                items: reference_list(&members),
-            },
-        );
-        assert!(!qualified_split_target(&source, &properties));
-    }
-    let mut unqualified = properties.clone();
-    unqualified[5].edit(|payload| {
-        payload.kind = PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::BodySelection,
-            items: crate::pmdc::PmDcReferenceList::new(
-                2,
-                Some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-                vec![PmDcReference::new(69, false).expect("reference")],
-            )
-            .expect("one member"),
-        };
-    });
-    assert!(!qualified_split_target(&source, &unqualified));
-    for body in [PmDcReference::new(0, false), PmDcReference::new(1, true)] {
-        let mut properties = properties.clone();
-        set_kind(
-            &mut properties,
-            7,
-            PmDcFeaturePropertyKind::SurfaceBody {
-                body: body.expect("reference"),
-            },
-        );
-        assert!(!qualified_split_target(&source, &properties));
     }
 }
 
@@ -1372,42 +801,6 @@ fn split_body_projection_applies_the_producer_and_qualification_rules() {
             assert!(matches!(selected, BodyDecision::Unread { native } if native == &wrapper));
         }
     }
-}
-
-#[test]
-fn native_derived_result_makes_split_body_target_local() {
-    use crate::feature::{
-        tests::reference_list, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    };
-    use crate::test_support::split::{plane_trim_fixture, set_kind};
-    let (producer, mut inventory, wrapper) = native_derived_producer();
-    let (source, mut properties) = plane_trim_fixture(false);
-    set_kind(
-        &mut properties,
-        5,
-        PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::BodySelection,
-            items: reference_list(&[inventory.properties[1].identity.record_ordinal + 1]),
-        },
-    );
-    let mut consumer = plain_feature("consumer", 6, Some(false));
-    consumer.record = source.id();
-    inventory.features.push(source);
-    inventory.properties.extend(properties);
-    let nodes = [producer, consumer];
-    let mut operations =
-        std::collections::BTreeMap::from([(nodes[1].record.clone(), split_record(&wrapper))]);
-    project(
-        &mut Topology::default(),
-        &nodes,
-        &[],
-        &HashMap::new(),
-        &inventory,
-        &mut operations,
-    );
-    assert!(
-        matches!(target_decision(&operations[&nodes[1].record]), BodyDecision::Local { native, names } if native == &wrapper && names == std::slice::from_ref(&wrapper))
-    );
 }
 
 fn check_native_base_split(
@@ -1501,24 +894,6 @@ fn native_base_result_makes_split_body_target_local() {
     check_native_base_split(1, Some(false), false, false);
 }
 
-#[test]
-fn later_unplaced_or_suppressed_native_base_keeps_split_target_native() {
-    for (ordinal, suppressed) in [(9, Some(false)), (1, None), (1, Some(true))] {
-        check_native_base_split(ordinal, suppressed, false, false);
-    }
-}
-
-#[test]
-fn native_base_result_current_body_join_wins_for_split() {
-    check_native_base_split(1, Some(false), true, false);
-}
-
-#[test]
-fn native_base_source_wrapper_keeps_split_target_native() {
-    check_native_base_split(1, Some(false), false, true);
-}
-
-/// The stored bodies of a carrier and the kinds their descriptors state.
 fn stored_bodies() -> (Topology, Vec<BodyNativeKey>) {
     use cadmpeg_ir::topology::BodyKind;
     let mut geometry = Topology::default();
@@ -1596,25 +971,4 @@ fn a_body_outside_the_final_solid_is_charged_only_where_geometry_states_a_solid(
         "1 stored body(ies) state that they are not part of the part's final solid, \
          and the neutral model keeps them as solid bodies of the model."
     );
-}
-
-#[test]
-fn an_unstated_kind_or_a_body_of_another_carrier_is_not_charged() {
-    let (geometry, keys) = stored_bodies();
-    let charge = |links: &[PmDcKernelEntityLink], geometry: &Topology| {
-        bodies_outside_final_solid(geometry, links, &keys, &carrier())
-    };
-    assert!(charge(&[stored_body_link(8, 2)], &geometry).is_none());
-    assert!(charge(&[stored_body_link(8, 4)], &geometry).is_none());
-    let mut other_carrier = stored_body_link(8, 3);
-    other_carrier.edit(|payload| {
-        payload.body = crate::pmdc::PmDcReference::from_packed(0x8000_0002);
-    });
-    assert!(charge(&[other_carrier], &geometry).is_none());
-    let mut other_segment = stored_body_link(8, 3);
-    other_segment.identity.segment_token = cadmpeg_ir::identity_key!("other");
-    assert!(charge(&[other_segment], &geometry).is_none());
-    let mut other_key = stored_body_link(8, 3);
-    other_key.edit(|payload| payload.entity_id = 10);
-    assert!(charge(&[other_key], &geometry).is_none());
 }

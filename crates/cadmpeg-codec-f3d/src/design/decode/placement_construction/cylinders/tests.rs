@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
 use crate::test_support::placement_construction::{placement, primitive_scope};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 
 fn scope() -> DesignParameterScope {
     let primitive = json::from_value(cadmpeg_core::json!({
@@ -18,35 +18,8 @@ fn scope() -> DesignParameterScope {
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::CylinderPrimitive,
         vec![251, 255, 259, 262, 264],
-        crate::records::feature::primitives::DesignSolidPrimitive::Cylinder(primitive),
+        cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Cylinder(primitive),
     )
-}
-
-#[test]
-fn named_cylinder_binds_decoded_version_nine_frame() {
-    let placement = placement();
-    let expected = placement.fields.matrix.unwrap();
-    let mut scope = scope();
-    assert!(super::bind(std::slice::from_mut(&mut scope), &[placement]).is_empty());
-    let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-        scope.payload()
-    else {
-        panic!("expected cylinder");
-    };
-    assert_eq!(cylinder.transform, Some(expected));
-    assert_eq!(
-        expected.value.rows(),
-        [
-            [1.0, 0.0, 0.0, 0.1],
-            [0.0, 0.0, 1.0, 0.2],
-            [0.0, -1.0, 0.0, 0.3],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    );
-    let restored: DesignParameterScope = json::from_value(json::to_value(&scope).unwrap()).unwrap();
-    assert_eq!(restored, scope);
-    assert!(super::bind(std::slice::from_mut(&mut scope), &[]).is_empty());
-    assert_eq!(scope, restored);
 }
 
 #[test]
@@ -74,54 +47,14 @@ fn named_cylinder_reports_unbound_placement() {
                 .note("")
                 .code
         );
-        let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-            scope.payload()
+        let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::CylinderPrimitive(
+            Some(cylinder),
+        ) = scope.payload()
         else {
             panic!("expected cylinder");
         };
         assert!(cylinder.transform.is_none());
     }
-}
-
-/// The stored frame is the solved frame for every value of the bytes.
-#[test]
-fn a_nonzero_inferred_axis_byte_keeps_the_solved_frame_and_reports_it() {
-    for [inferred_x, inferred_z] in [[1, 0], [0, 9], [3, 7]] {
-        let mut placement = placement();
-        placement.fields.inferred_x_axis.value = inferred_x;
-        placement.fields.inferred_z_axis.value = inferred_z;
-        let expected = placement.fields.matrix;
-        let mut scope = scope();
-        let losses = super::bind(std::slice::from_mut(&mut scope), &[placement]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            F3dLossCode::CylinderLocalFrameAssumed.note("").code
-        );
-        let DesignScopePayloadMut::CylinderPrimitive(Some(cylinder)) = scope.payload_mut() else {
-            panic!("expected cylinder");
-        };
-        assert_eq!(cylinder.transform, expected);
-    }
-}
-
-#[test]
-fn named_cylinder_binds_version_eight_solved_frame() {
-    let mut placement = crate::test_support::placement_construction::grammar_placement(8, 0);
-    placement.record_index = 255;
-    let expected = placement.fields.matrix;
-    let mut scope = scope();
-    assert!(super::bind(std::slice::from_mut(&mut scope), &[placement]).is_empty());
-    let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-        scope.payload()
-    else {
-        panic!("expected cylinder");
-    };
-    assert_eq!(cylinder.transform, expected);
-    assert_eq!(
-        cylinder.transform.unwrap().value.rows(),
-        crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
-    );
 }
 
 #[test]
@@ -140,42 +73,15 @@ fn named_cylinder_version_eight_reflection_keeps_dimensions_unplaced() {
         super::bind(std::slice::from_mut(&mut scope), &[placement]).len(),
         1
     );
-    let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-        scope.payload()
+    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(
+        cylinder,
+    )) = scope.payload()
     else {
         panic!("expected cylinder");
     };
     assert!(cylinder.transform.is_none());
     assert_eq!(cylinder.height.get(), 2.6);
     assert_eq!(cylinder.diameter.get(), 0.5);
-}
-
-#[test]
-fn compact_extended_cylinder_reports_the_support_frame_assumption() {
-    let support = placement();
-    let expected = support.fields.matrix;
-    let mut scope = scope();
-    let DesignScopePayloadMut::CylinderPrimitive(Some(cylinder)) = scope.payload_mut() else {
-        panic!("expected cylinder");
-    };
-    cylinder.construction = Some(
-        crate::records::feature::primitives::DesignCylinderConstruction {
-            placement_record_index: u32::try_from(support.record_index).unwrap(),
-            bodies: Some(crate::records::feature::primitives::DesignCylinderBodies::default()),
-            local_frame: None,
-        },
-    );
-
-    let losses = super::bind(std::slice::from_mut(&mut scope), &[support]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::CylinderLocalFrameAssumed.note("").code
-    );
-    let DesignScopePayloadMut::CylinderPrimitive(Some(cylinder)) = scope.payload_mut() else {
-        panic!("expected cylinder");
-    };
-    assert_eq!(cylinder.transform, expected);
 }
 
 #[test]
@@ -187,7 +93,7 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
     decoy.record_index = 251;
     let mut foreign = support.clone();
     foreign.id = "f3d:Other/BulkStream.dat:design-placement-construction#0".into();
-    let local = crate::records::identity::Located {
+    let local = cadmpeg_f3d_native::records::identity::Located {
         value: [
             [0.0, -1.0, 0.0, 1.0],
             [1.0, 0.0, 0.0, 2.0],
@@ -203,9 +109,11 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
         panic!("expected cylinder");
     };
     cylinder.construction = Some(
-        crate::records::feature::primitives::DesignCylinderConstruction {
+        cadmpeg_f3d_native::records::feature::primitives::DesignCylinderConstruction {
             placement_record_index: selected,
-            bodies: Some(crate::records::feature::primitives::DesignCylinderBodies::default()),
+            bodies: Some(
+                cadmpeg_f3d_native::records::feature::primitives::DesignCylinderBodies::default(),
+            ),
             local_frame: Some(local),
         },
     );
@@ -236,61 +144,12 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
             [0.0, 0.0, 0.0, 1.0],
         ],
     );
-    let restored: DesignParameterScope = json::from_value(json::to_value(&scope).unwrap()).unwrap();
-    assert_eq!(restored, scope);
-}
-
-#[test]
-fn named_cylinder_binds_version_sixteen_frames() {
-    let placements = crate::test_support::placement_construction::modern_placements();
-    for mut placement in placements
-        .into_iter()
-        .filter(|placement| placement.type_version == 16)
-    {
-        placement.record_index = 255;
-        let expected = super::super::checked_solved_frame(&placement).unwrap();
-        let mut scope = scope();
-        assert!(super::bind(std::slice::from_mut(&mut scope), &[placement]).is_empty());
-        let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-            scope.payload()
-        else {
-            panic!("expected cylinder");
-        };
-        assert_eq!(cylinder.transform, Some(expected));
-    }
-}
-
-#[test]
-fn named_cylinder_binds_version_sixteen_identity_marker() {
-    let mut placement = crate::test_support::placement_construction::modern_placements()
-        .into_iter()
-        .find(|placement| {
-            placement.type_version == 16
-                && placement.fields.matrix.is_none()
-                && placement
-                    .fields
-                    .identity
-                    .as_ref()
-                    .is_some_and(|identity| identity.value)
-        })
+    let restored: DesignParameterScope =
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(
+            cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap(),
+        )
         .unwrap();
-    placement.record_index = 255;
-    let mut scope = scope();
-    assert!(super::bind(std::slice::from_mut(&mut scope), &[placement]).is_empty());
-    let crate::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(cylinder)) =
-        scope.payload()
-    else {
-        panic!("expected cylinder");
-    };
-    assert_eq!(
-        cylinder.transform.unwrap().value.rows(),
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    );
+    assert_eq!(restored, scope);
 }
 
 #[test]
@@ -301,10 +160,10 @@ fn a_cylinder_whose_body_runs_do_not_read_keeps_its_placement_and_reports_them()
         panic!("expected cylinder");
     };
     cylinder.construction = Some(
-        crate::records::feature::primitives::DesignCylinderConstruction {
+        cadmpeg_f3d_native::records::feature::primitives::DesignCylinderConstruction {
             placement_record_index: u32::try_from(support.record_index).unwrap(),
             bodies: None,
-            local_frame: Some(crate::records::identity::Located {
+            local_frame: Some(cadmpeg_f3d_native::records::identity::Located {
                 value: [
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 0.0],

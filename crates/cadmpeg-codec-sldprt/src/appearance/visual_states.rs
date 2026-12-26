@@ -15,6 +15,7 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
 use crate::design_read::configurations::Configuration;
 use crate::design_read::DesignRead;
+use crate::framed_string;
 use crate::layout::{
     identity_hop_body as hop, visual_component_body_prefix as body_prefix,
     visual_states_feature_appearance_prefix as record,
@@ -71,33 +72,6 @@ fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice)
     }
 }
 
-fn framed_string(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    at: usize,
-) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(marker_end) = at.checked_add(3) else {
-        return Ok(None);
-    };
-    if bytes.get(at..marker_end) != Some(&[0xff, 0xfe, 0xff]) {
-        return Ok(None);
-    }
-    let Some(count) = bytes.get(at + 3).map(|n| usize::from(*n)) else {
-        return Ok(None);
-    };
-    let end = at + 4 + count * 2;
-    let Some(raw) = bytes.get(at + 4..end) else {
-        return Ok(None);
-    };
-    match ctx.utf16le_text(raw, count, false, "decode native appearance state key") {
-        Ok(value) => Ok(Some((value, end))),
-        Err(CodecError::Malformed(_)) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// The configuration whose exact name prefixes `key`, where that name is the
-/// only one that does.
 fn named_configuration<'a>(
     configurations: &'a [Configuration],
     key: &str,
@@ -134,10 +108,10 @@ fn selected_bodies(
     {
         let part = &bytes[class.content.start()..class.content.end()];
         for (at, marker) in part.windows(3).enumerate() {
-            if marker != [0xff, 0xfe, 0xff] {
+            if marker != framed_string::MARKER {
                 continue;
             }
-            if let Some((key, _)) = framed_string(ctx, part, at)? {
+            if let Some((key, _)) = framed_string::string_at(ctx, part, at)? {
                 if !key.is_empty() {
                     keys.push(key);
                 }
@@ -168,16 +142,8 @@ fn selected_bodies(
 }
 
 fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<FaceId> {
-    let shells: BTreeSet<_> = geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .collect();
     geometry
-        .faces
-        .iter()
-        .filter(|face| shells.contains(&face.shell))
+        .faces_of_bodies(|body| bodies.contains(body))
         .map(|face| face.id.clone())
         .collect()
 }
@@ -223,7 +189,6 @@ fn record_definition(
     })
 }
 
-/// The head of an identity object: the producer and the timestamp it names.
 fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     if View::u16_le_at(bytes, head + hop::ZERO)? != hop::ZERO_VALUE {
         return None;
@@ -240,8 +205,6 @@ fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     Some((producer, timestamp))
 }
 
-/// The identity object that ends at `at`, and the class that opens it where a
-/// declaration does.
 fn abutting_identity<'a>(
     bytes: &[u8],
     at: usize,
@@ -263,8 +226,6 @@ fn abutting_identity<'a>(
     unclassified.map(|head| (head, None))
 }
 
-/// The faces whose `FACE_ID_2001` list starts with `list`. A list that carries
-/// further path fields still carries the words before them.
 fn faces_with_list(faces: &[NativeIdentity<FaceId>], list: &[u32]) -> BTreeSet<FaceId> {
     faces
         .iter()
@@ -312,21 +273,15 @@ fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
         .map(move |words| &own[..4 * words])
 }
 
-/// What a face-scope appearance record names.
 enum FaceScope {
-    /// The one face its identity object names, the identity it carries, and
-    /// whether the colour stored on that face confirms the join.
     Face {
         face: FaceId,
         identity: String,
         confirmed: bool,
     },
-    /// The identity it carries or the reason no face follows from it.
     Unresolved(String, &'static str),
 }
 
-/// The face a face-scope appearance record at `at` of `colour` names among
-/// `faces`, and whether that face stores `colour`.
 fn appearance_face(
     bytes: &[u8],
     at: usize,
@@ -397,7 +352,6 @@ fn appearance_face(
     }
 }
 
-/// Count a face-scope instance that names no face, and keep its record.
 fn unresolved_face_scope(
     plan: &mut Plan,
     owner_class: &str,

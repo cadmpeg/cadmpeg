@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic naming reports (`catia.md` §7.7).
 
-/// One result of a report.
 pub(crate) struct ResultRow {
     pub(crate) id: u32,
     pub(crate) entity: u32,
@@ -11,11 +10,9 @@ pub(crate) struct ResultRow {
     pub(crate) tags: Vec<u32>,
 }
 
-/// One member of a report.
 pub(crate) struct MemberRow {
     pub(crate) id: u32,
     pub(crate) result: u32,
-    /// A text, or `*` and an integer in hexadecimal digits.
     pub(crate) key: &'static str,
     pub(crate) sources: Vec<u32>,
     pub(crate) tags: Vec<u32>,
@@ -40,13 +37,10 @@ fn row(bytes: &mut Vec<u8>, kind: u8, id: u32, body: &[u8]) {
     bytes.extend(body);
 }
 
-/// A report of `version`. Each optional field that the version has holds 9.
-/// The members of a version before 11 have no last byte.
 pub(crate) fn report(version: u8, results: &[ResultRow], members: &[MemberRow]) -> Vec<u8> {
     report_with_ends(version, results, members, true)
 }
 
-/// A report of `version` whose members have a last byte where `ends_members`.
 pub(crate) fn report_with_ends(
     version: u8,
     results: &[ResultRow],
@@ -67,13 +61,12 @@ pub(crate) fn report_with_ends(
         let mut body = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 0];
         body.extend(result.entity.to_le_bytes());
         body.extend(optional(10, &[1]));
-        if version < 12 {
+        if version < 11 {
             short(&mut body, result.members.len());
         } else {
             long(&mut body, result.members.len());
         }
         words(&mut body, &result.members);
-        // One extra word, and one tag entry without a tag.
         body.extend(optional(10, &[1, 0, 7, 0, 0, 0]));
         short(&mut body, result.tags.len() + 1);
         body.extend([0, 0]);
@@ -104,7 +97,6 @@ pub(crate) fn report_with_ends(
             long(&mut body, member.key.len());
             body.extend(member.key.as_bytes());
         }
-        // The second key is an integer.
         body.extend([4, 0, 5, 0, 0, 0]);
         body.extend(optional(10, &[1]));
         body.extend(optional(15, &[9]));
@@ -122,8 +114,6 @@ pub(crate) fn report_with_ends(
     bytes
 }
 
-/// The segment of a report of `version` whose results have an entity and a tag
-/// each.
 pub(crate) fn tagged(version: u8, results: &[(u8, u8)]) -> Vec<u8> {
     let results = (1..)
         .zip(results)
@@ -138,8 +128,6 @@ pub(crate) fn tagged(version: u8, results: &[(u8, u8)]) -> Vec<u8> {
     segment(&report(version, &results, &[]))
 }
 
-/// The `FINJPL` segment that stores `report` after a property table of twelve
-/// bytes.
 pub(crate) fn segment(report: &[u8]) -> Vec<u8> {
     let mut bytes = b"FINJPL  ".to_vec();
     bytes.extend(12_u32.to_be_bytes());

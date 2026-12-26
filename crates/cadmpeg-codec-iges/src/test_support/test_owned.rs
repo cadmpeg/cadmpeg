@@ -15,7 +15,6 @@ pub(crate) struct OwnedTestEntity {
 }
 
 impl OwnedTestEntity {
-    /// An entity from its type, form, label, status number and parameter record.
     pub(crate) fn new(
         entity_type: i64,
         form: i64,
@@ -37,10 +36,8 @@ impl OwnedTestEntity {
 /// The Global record of most fixtures: millimetres, IGES 5.3 and 32-bit integers.
 pub(crate) const FIXTURE_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// [`FIXTURE_GLOBAL`] with 64-bit integers, the record of [`owned_test_file`].
 const INT64_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// Directory fields that are not zero, as (Directory sequence, value).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DirectoryFields<'a> {
     pub(crate) colors: &'a [(u32, i64)],
@@ -54,6 +51,83 @@ pub(crate) struct DirectoryFields<'a> {
 
 pub(crate) fn owned_test_file(entities: &[OwnedTestEntity]) -> Vec<u8> {
     owned_test_file_with_colors(entities, &[])
+}
+
+fn parse_status(status: &str) -> &'static str {
+    match status {
+        "00000000" => "00000000",
+        "00000100" => "00000100",
+        "00000200" => "00000200",
+        "00000300" => "00000300",
+        "00000400" => "00000400",
+        "00000600" => "00000600",
+        "00010000" => "00010000",
+        "00010001" => "00010001",
+        "00010100" => "00010100",
+        "00010200" => "00010200",
+        "00010500" => "00010500",
+        "00020100" => "00020100",
+        "00030000" => "00030000",
+        other => panic!("unknown fixture status code {other}"),
+    }
+}
+
+/// Parses one entity per non-empty line: `LABEL[/FORM][@STATUS] PARAMS`.
+/// The entity type comes from the leading integer of `PARAMS` (before `,` or `;`).
+/// Omitted form defaults to `0`; omitted status defaults to `"00000000"`.
+pub(crate) fn parse_owned_entities(spec: &str) -> Vec<OwnedTestEntity> {
+    spec.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (head, params) = line
+                .split_once(char::is_whitespace)
+                .unwrap_or_else(|| panic!("fixture line missing parameters: {line}"));
+            let params = params.trim();
+            let (label_form, status) = match head.split_once('@') {
+                Some((lf, s)) => (lf, parse_status(s)),
+                None => (head, "00000000"),
+            };
+            let (label, form) = match label_form.split_once('/') {
+                Some((l, f)) => (l, f.parse::<i64>().expect("fixture form")),
+                None => (label_form, 0),
+            };
+            let type_text = params
+                .split([',', ';'])
+                .next()
+                .expect("fixture entity type");
+            let entity_type = type_text.parse::<i64>().expect("fixture entity type");
+            OwnedTestEntity::new(entity_type, form, label, status, params)
+        })
+        .collect()
+}
+
+pub(crate) fn owned_spec(spec: &str) -> Vec<u8> {
+    owned_test_file(&parse_owned_entities(spec))
+}
+
+pub(crate) fn owned_spec_with_global(spec: &str, global: &[u8]) -> Vec<u8> {
+    owned_test_file_with_global(&parse_owned_entities(spec), global)
+}
+
+pub(crate) fn owned_spec_with_fields(
+    spec: &str,
+    global: &[u8],
+    fields: DirectoryFields<'_>,
+) -> Vec<u8> {
+    owned_test_file_with_fields(&parse_owned_entities(spec), global, fields)
+}
+
+pub(crate) fn owned_spec_with_structures(spec: &str, structures: &[(u32, i64)]) -> Vec<u8> {
+    owned_test_file_with_structures(&parse_owned_entities(spec), structures)
+}
+
+pub(crate) fn owned_spec_with_global_and_line_fonts(
+    spec: &str,
+    global: &[u8],
+    line_fonts: &[(u32, i64)],
+) -> Vec<u8> {
+    owned_test_file_with_global_and_line_fonts(&parse_owned_entities(spec), global, line_fonts)
 }
 
 pub(crate) fn owned_test_file_with_raw_parameters(entities: &[OwnedTestEntity]) -> Vec<u8> {
@@ -80,13 +154,6 @@ pub(super) fn owned_test_file_with_levels(
     levels: &[(u32, i64)],
 ) -> Vec<u8> {
     owned_test_file_with_attributes(entities, &[], &[], levels, &[])
-}
-
-pub(super) fn owned_test_file_with_line_weights(
-    entities: &[OwnedTestEntity],
-    line_weights: &[(u32, i64)],
-) -> Vec<u8> {
-    owned_test_file_with_attributes(entities, &[], &[], &[], line_weights)
 }
 
 fn owned_test_file_with_attributes(
@@ -122,19 +189,6 @@ pub(crate) fn owned_test_file_with_directory_fields(
         levels,
         line_weights,
         structures,
-    )
-}
-
-/// A file of one entity whose Directory Entry states a color, a line font, a
-/// level, a line weight and a structure.
-pub(crate) fn owned_test_file_with_every_display_field(entity: OwnedTestEntity) -> Vec<u8> {
-    owned_test_file_with_directory_fields(
-        &[entity],
-        &[(1, 9)],
-        &[(1, 7)],
-        &[(1, 4)],
-        &[(1, 3)],
-        &[(1, 8)],
     )
 }
 

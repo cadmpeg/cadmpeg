@@ -8,9 +8,6 @@ use crate::sab::{Record, Token};
 
 #[test]
 fn tolerant_coedge_extension_retains_the_release_band() {
-    // Base layout without the reserved integer: the pcurve reference sits at
-    // chunk 9 and the parameters at chunks 10 and 11 (save formats 214, 216,
-    // 217).
     let legacy = |suffix: &[Token]| {
         let mut tokens = vec![
             Token::Ref(-1),
@@ -29,8 +26,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
         tokens.extend_from_slice(suffix);
         tokens
     };
-    // Base layout with the reserved integer: the pcurve reference sits at
-    // chunk 10 and the parameters at chunks 11 and 12.
     let modern = |suffix: &[Token]| {
         let mut tokens = vec![
             Token::Ref(-1),
@@ -50,7 +45,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
         tokens.extend_from_slice(suffix);
         tokens
     };
-    // One balanced embedded curve payload between the subtype delimiters.
     let embedded = |suffix: &[Token]| {
         let mut tokens = modern(&[
             Token::Ref(-1),
@@ -104,19 +98,18 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             )
             .unwrap();
             assert!(out.tolerant_coedge_parameters.len() <= 1);
+            let count = |kind| out.stats.other_record_kinds.get(kind).copied().unwrap_or(0);
             (
                 out.tolerant_coedge_parameters
                     .first()
                     .map(|parameters| parameters.extension.clone()),
                 (
-                    out.stats.tcoedge_extensions_unsettled(),
-                    out.stats.tcoedge_extension_tails_unread(),
+                    count(crate::brep::stats::TCOEDGE_EXTENSION_UNSETTLED),
+                    count(crate::brep::stats::TCOEDGE_EXTENSION_TAIL_UNREAD),
                 ),
             )
         };
     for (tokens, major, expected, counts) in [
-        // Save formats 214, 216, and 217 end the record after one nullable
-        // reference that follows the parameters.
         (
             legacy(&[Token::Ref(5)]),
             214,
@@ -135,30 +128,24 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::Reference { target: None }),
             (0, 0),
         ),
-        // A record without the reference reads no extension fields.
         (
             legacy(&[]),
             216,
             Some(TolerantCoedgeExtension::None {}),
             (0, 0),
         ),
-        // A field other than a reference does not match the layout: the
-        // record reports its unread tail.
         (
             legacy(&[Token::Long(3)]),
             214,
             Some(TolerantCoedgeExtension::None {}),
             (0, 1),
         ),
-        // Save format 213 has no settled extension layout.
         (
             legacy(&[Token::Ref(5)]),
             213,
             Some(TolerantCoedgeExtension::None {}),
             (1, 0),
         ),
-        // Save formats 218 and 219 carry a selector that ends at the record
-        // boundary: zero selects no curve payload.
         (
             modern(&[Token::Ref(-1), Token::Long(0)]),
             218,
@@ -171,7 +158,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::Empty { target: Some(7) }),
             (0, 0),
         ),
-        // One inlines a curve whose suffix ends at the record boundary.
         (
             embedded(&[Token::False, Token::False]),
             218,
@@ -201,7 +187,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             }),
             (0, 0),
         ),
-        // Save formats 220 to 224 end at the record boundary, as 218 and 219 do.
         (
             modern(&[Token::Ref(-1), Token::Long(0)]),
             220,
@@ -214,8 +199,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::Empty { target: Some(7) }),
             (0, 0),
         ),
-        // A terminating LONG zero is the tail of save format 225 and later,
-        // and it is not the tail of save formats 220 to 224.
         (
             modern(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
             222,
@@ -228,8 +211,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::Empty { target: None }),
             (0, 0),
         ),
-        // Save format 225 on the base layout that has no reserved integer:
-        // the parameters sit at chunks 10 and 11, and the extension follows them.
         (
             legacy(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
             225,
@@ -253,17 +234,12 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::None {}),
             (0, 1),
         ),
-        // A settled record that ends after the parameters keeps its interval
-        // and reports the unread tail.
         (
             modern(&[]),
             218,
             Some(TolerantCoedgeExtension::None {}),
             (0, 1),
         ),
-        // Save format 215 reads no extension field and reports the unsettled
-        // layout, whether the reference is present or the record ends after
-        // the parameters.
         (
             modern(&[Token::Ref(-1)]),
             215,
@@ -282,7 +258,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::None {}),
             (1, 0),
         ),
-        // Lower save formats read no extension fields.
         (
             modern(&[]),
             214,

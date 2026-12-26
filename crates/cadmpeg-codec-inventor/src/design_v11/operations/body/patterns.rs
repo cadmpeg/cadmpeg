@@ -16,12 +16,12 @@ use cadmpeg_ir::design::ops::{
         Spacing,
     },
 };
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::reference::ReferenceRule;
 
 use super::super::{selections, swept, Projected};
 
-/// The plane of a mirror: its value, coincident with the plane record.
 fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     let record = selections::named(&plane.record, None)?;
     Ok(PatternLayout::Mirror(MirrorLayout {
@@ -39,9 +39,12 @@ fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     }))
 }
 
-/// One run of a linear pattern. A whole-length run states the distance from its
-/// first instance to its last, so its instances split that distance evenly.
-/// A count that a parameter drives binds that parameter.
+fn count_dimension(count: u32, parameter: Option<&ParameterId>) -> Dimension<u32> {
+    parameter.map_or(Dimension::Literal(count), |parameter| {
+        Dimension::Parameter(parameter.clone())
+    })
+}
+
 fn run(
     spacing: cadmpeg_ir::scalar::PositiveLength,
     count: u32,
@@ -52,11 +55,7 @@ fn run(
     if symmetric {
         return Err("the alternating symmetric pattern indices have no equivalent v11 run");
     }
-    let count = Some(
-        count_parameter.map_or(Dimension::Literal(count), |parameter| {
-            Dimension::Parameter(parameter.clone())
-        }),
-    );
+    let count = Some(count_dimension(count, count_parameter));
     let distance = Some(Dimension::Literal(
         Length::new(spacing.get()).ok_or("the pattern spacing is invalid")?,
     ));
@@ -84,7 +83,7 @@ pub(in crate::design_v11::operations) fn from_record(
                 seeds
                     .iter()
                     .map(|seed| match seed {
-                        Seed::Feature(id) => Ok(selections::picked(
+                        Seed::Feature(id) => Ok(Picked::new(
                             cadmpeg_ir::design::selection::PickTarget::FeatureResult(id.clone()),
                         )),
                         Seed::Bodies(_) => Err("the pattern mixes seed kinds"),
@@ -163,6 +162,7 @@ pub(in crate::design_v11::operations) fn from_record(
             direction,
             angle,
             count,
+            count_parameter,
             step,
             omitted,
         } => {
@@ -173,14 +173,15 @@ pub(in crate::design_v11::operations) fn from_record(
                     change: new::InstanceChange::Skipped,
                 });
             }
+            let count = Some(count_dimension(*count, count_parameter.as_ref()));
             let spacing = if *step {
                 Spacing::Pitch {
-                    count: Some(Dimension::Literal(*count)),
+                    count,
                     pitch: Some(Dimension::Literal(*angle)),
                 }
             } else {
                 Spacing::Span {
-                    count: Some(Dimension::Literal(*count)),
+                    count,
                     span: Some(Dimension::Literal(*angle)),
                 }
             };
@@ -202,8 +203,6 @@ pub(in crate::design_v11::operations) fn from_record(
     })
 }
 
-/// Bodies mirrored across a plane. The record does not say whether the source
-/// stays, so the pattern states no join.
 pub(in crate::design_v11::operations) fn mirrored_bodies(
     source: &BodyOperand,
     plane: &MirrorPlane,

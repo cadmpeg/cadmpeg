@@ -13,6 +13,7 @@ use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiTarget,
 };
 use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_test_support::bytes::push_fields;
 
 const FEATURE_REFERENCE_TAG: u16 = 0x8040;
 const OTHER_FEATURE_REFERENCE_TAG: u16 = 0x8041;
@@ -20,8 +21,6 @@ const MIRROR_TAG: u16 = 0x8050;
 const SCHEMA_VERSION: u32 = 11000;
 const NO_ID: u32 = u32::MAX;
 
-/// A name object (`moNodeName_c` tag and string) followed by the named-object
-/// header with its object ID at +8.
 fn name(text: &str, id: u32) -> Vec<u8> {
     let mut bytes = 0x8003u16.to_le_bytes().to_vec();
     bytes.extend(cstring(text));
@@ -79,9 +78,7 @@ fn gtol(first: bool, display: &Gtol<'_>) -> Vec<u8> {
         bytes.extend_from_slice(&[0; 16]);
         bytes.extend(declaration("moGtolData_c"));
     } else {
-        bytes.extend_from_slice(&0x800au16.to_le_bytes());
-        bytes.extend_from_slice(&[0; 16]);
-        bytes.extend_from_slice(&0x800cu16.to_le_bytes());
+        push_fields(&mut bytes, "u16:0x800a 00*16 u16:0x800c");
     }
     bytes.extend(name(display.name, NO_ID));
     for path in &display.paths {
@@ -174,8 +171,6 @@ fn flatness(feature: &str, tolerance: f64) -> Entity {
     annotation
 }
 
-/// Two planes (`UserAttribute` 100 and `ObjectName` "Plane B"), two
-/// flatness frames on the first plane and one on the second.
 fn root() -> Entity {
     let mut root = Entity {
         class: ROOT_CLASS.into(),
@@ -781,8 +776,6 @@ fn an_attribute_whose_feature_name_differs_from_the_object_name_selects_no_featu
     assert!(linked(&presentations).iter().all(Vec::is_empty));
 }
 
-/// The composite-profile display of the face-route test with the given rows,
-/// decoded against `projected`; returns the projected PMI afterwards.
 fn composite_transfer(
     rows: &[(&str, &str, &[&str])],
     projected: Vec<PmiAnnotation>,
@@ -862,16 +855,53 @@ fn transferred(projected: &[PmiAnnotation]) -> (Vec<String>, Vec<String>) {
     )
 }
 
+fn marked(projected: &[PmiAnnotation]) -> Vec<&str> {
+    projected
+        .iter()
+        .filter(|annotation| annotation.unstated.is_some())
+        .filter_map(|annotation| annotation.id.as_str().strip_prefix("sldprt:model:pmi#"))
+        .collect()
+}
+
 #[test]
-fn a_modified_datum_label_withholds_the_display_datum_systems() {
+fn a_row_with_a_modified_or_common_datum_marks_its_tolerance() {
+    let rows: [&[&str]; 4] = [
+        &["D", "<MOD-MMC>", "G", "H"],
+        &["D-G", "H"],
+        &["D-K", "H"],
+        &["", "", "", "D", "G", "", "", "", "", "", ""],
+    ];
+    for upper in rows {
+        let projected = composite_transfer(
+            &[
+                ("<GTOL-SPROF>", "2", upper),
+                ("<GTOL-SPROF>", "0.2", &["D"]),
+            ],
+            composite_projected(),
+        );
+        assert_eq!(
+            transferred(&projected),
+            (vec![], vec!["D".to_owned()]),
+            "{upper:?}"
+        );
+        assert_eq!(marked(&projected), ["A1"], "{upper:?}");
+    }
+}
+
+#[test]
+fn a_compartment_with_a_number_names_no_datum() {
     let projected = composite_transfer(
         &[
-            ("<GTOL-SPROF>", "2", &["D", "<MOD-MMC>", "G", "H"]),
+            ("<GTOL-SPROF>", "2", &["D", "G", "1.5-2"]),
             ("<GTOL-SPROF>", "0.2", &["D"]),
         ],
         composite_projected(),
     );
-    assert_eq!(transferred(&projected), (vec![], vec![]));
+    assert_eq!(
+        transferred(&projected),
+        (vec!["D".to_owned(), "G".to_owned()], vec!["D".to_owned()])
+    );
+    assert!(marked(&projected).is_empty());
 }
 
 #[test]
@@ -888,12 +918,7 @@ fn a_drawn_datum_that_does_not_transfer_leaves_its_tolerance_marked() {
     projected.retain(|annotation| annotation.id != pmi("G"));
     let projected = composite_transfer_in(&root, COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec![], vec!["D".to_owned()]));
-    let marked: Vec<_> = projected
-        .iter()
-        .filter(|annotation| annotation.unstated.is_some())
-        .map(|annotation| annotation.id.as_str())
-        .collect();
-    assert_eq!(marked, ["sldprt:model:pmi#A1"]);
+    assert_eq!(marked(&projected), ["A1"]);
 }
 
 #[test]
@@ -921,11 +946,12 @@ fn a_drawn_row_states_the_datums_that_the_stored_references_do_not() {
 }
 
 #[test]
-fn an_ambiguous_datum_label_withholds_the_display_datum_systems() {
+fn an_ambiguous_datum_label_marks_each_tolerance_that_names_it() {
     let mut projected = composite_projected();
     projected.push(datum("D2", "D"));
     let projected = composite_transfer(COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec![], vec![]));
+    assert_eq!(marked(&projected), ["A1", "A1:lower-tier"]);
 }
 
 #[test]
@@ -958,6 +984,7 @@ fn a_disagreeing_datum_system_withholds_the_display_datum_systems() {
     });
     let projected = composite_transfer(COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec!["G".to_owned()], vec![]));
+    assert_eq!(marked(&projected), ["A1:lower-tier"]);
 }
 
 #[test]
@@ -970,10 +997,9 @@ fn tier_literals_whose_ratio_differs_from_the_magnitudes_withhold_the_tier_datum
         composite_projected(),
     );
     assert_eq!(transferred(&projected), (vec![], vec![]));
+    assert_eq!(marked(&projected), ["A1", "A1:lower-tier"]);
 }
 
-/// The loss codes of a decode whose two flatness displays select faces, the
-/// first through `first`, in a file with the given `swVersion` declaration.
 fn face_route_loss_codes(first: Vec<u8>, sw_version: Option<u32>) -> Vec<String> {
     let image = Image {
         count: None,

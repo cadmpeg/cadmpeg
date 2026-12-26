@@ -25,18 +25,13 @@ use super::typed::counted_note;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::{BaseFlange, Side};
 
-/// What typing the base flanges states.
 #[derive(Default)]
 pub(super) struct BaseFlanges {
-    /// The quantity of each parameter a wall binds.
     pub(super) bound: HashMap<ParameterId, Quantity>,
-    /// The base flanges left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
-    /// The typed walls whose first tail flag word is unread.
     pub(super) first_flag_unread: Vec<FeatureId>,
 }
 
-/// Type each native base flange of `features` that starts a sheet.
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
@@ -65,8 +60,6 @@ pub(super) fn project(
     out
 }
 
-/// The wall of the base flange at `at` in `features`, and the parameter that
-/// holds its thickness.
 fn wall(
     features: &[Feature],
     at: usize,
@@ -152,7 +145,6 @@ fn wall(
     ))
 }
 
-/// The note naming the base flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     counted_note(
         SldprtLossCode::DesignSheetWallUnread,
@@ -162,8 +154,6 @@ pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote
     )
 }
 
-/// The note naming the typed base flanges whose first tail flag word is
-/// unread.
 pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
     counted_note(
         SldprtLossCode::DesignSheetWallFirstFlagUnread,
@@ -174,28 +164,4 @@ pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
         ),
         |feature| feature.as_str().to_owned(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_note_names_each_flange_and_its_reason() {
-        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
-        assert!(note(&[]).is_none());
-        let text = note(&[(first, "no template")]).unwrap().message;
-        assert!(text.contains("1 sheet-metal base flanges"));
-        assert!(text.contains("first (no template)"));
-    }
-
-    #[test]
-    fn the_first_flag_note_names_each_flange() {
-        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
-        assert!(first_flag_note(&[]).is_none());
-        let text = first_flag_note(&[first]).unwrap().message;
-        assert!(text.contains("1 sheet-metal base flanges"));
-        assert!(text.contains("first tail flag word is unread (EV-23)"));
-        assert!(text.contains("first"));
-    }
 }

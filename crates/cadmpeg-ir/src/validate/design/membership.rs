@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::design::ids::FeatureId;
+use crate::design::ops::assembly::creating_features;
 use crate::design::refs::Evaluated;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::ids::ProductDefinitionId;
@@ -16,18 +18,13 @@ use super::index::{DesignIndex, StateAt};
 use super::records::MemberKey;
 use super::states::States;
 
-/// Member entries and pose paths of a state name occurrences existing in it;
-/// a resolved state's instance-body and pose paths resolve their first step
-/// against the state's membership.
 pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut Vec<Finding>) {
     let ir = index.records.ir;
-    let creators: BTreeMap<&str, Vec<&str>> = index
-        .records
-        .occurrence_namers()
+    let creators: BTreeMap<&str, Vec<&str>> = creating_features(&ir.design.features)
         .into_iter()
-        .map(|(occurrence, namers)| {
-            let features = namers.into_iter().map(|(feature, _, _)| feature);
-            (occurrence, features.collect())
+        .map(|(occurrence, (_, creating))| {
+            let features = creating.into_iter().map(FeatureId::as_str);
+            (occurrence.as_str(), features.collect())
         })
         .collect();
     let exists = |scope: &str, features: &HashSet<&str>, occurrence: &str| {
@@ -109,7 +106,6 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
     }
 }
 
-/// A pose path's first occurrence exists in the state.
 fn check_pose(
     path: &OccurrencePath,
     exists: impl Fn(&str) -> bool,
@@ -128,7 +124,6 @@ fn check_pose(
     }
 }
 
-/// The occurrence a path's first step names.
 fn first_occurrence(path: &OccurrencePath) -> Option<&str> {
     match &path.0.first()?.occurrence {
         StepRef::Occurrence(occurrence) => Some(occurrence.as_str()),

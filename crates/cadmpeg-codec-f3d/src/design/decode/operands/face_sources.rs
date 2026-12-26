@@ -3,10 +3,8 @@
 
 use super::extrude_selections::parse_extrude_identity_member;
 use super::sketch_profiles::parse_sketch_profile;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::{
     indexed_design_record_header as indexed_header,
     sheet_metal_region_carrier_prefix as region_carrier,
@@ -14,21 +12,22 @@ use crate::layout::{
     sheet_metal_region_identity_reference as region_reference,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
-use crate::records::topology::construction::DesignConstructionPersistentIdentity;
-use crate::records::topology::face::{DesignFaceSourceGroup, DesignFaceSourceMember};
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionPersistentIdentity;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceSourceGroup, DesignFaceSourceMember};
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use std::collections::{HashMap, HashSet};
 
-/// Decode ordered sheet-metal source-region identities.
 pub(crate) fn decode_face_source_groups(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -37,10 +36,9 @@ pub(crate) fn decode_face_source_groups(
     entities: &[DesignEntityHeader],
 ) -> Result<Vec<DesignFaceSourceGroup>, CodecError> {
     let mut out = Vec::new();
-    for scope in scopes
-        .iter()
-        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Face)
-    {
+    for scope in scopes.iter().filter(|scope| {
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Face
+    }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -137,7 +135,7 @@ pub(crate) fn decode_face_source_groups(
                     let Ok(offset) = u64::try_from(offset) else { return Ok(None); };
                     let Ok(class_tag) = crate::design::decode::text::class_tag_from_view(source_class_tag) else { return Ok(None); };
                     let (Ok(asset_id), Ok(context_id)) = (member.asset_id.try_into(), member.context_id.try_into()) else { return Ok(None); };
-                    let Some(persistent_identity) = DesignConstructionPersistentIdentity::try_new(crate::records::topology::construction::DesignConstructionPersistentIdentityDraft {
+                    let Some(persistent_identity) = DesignConstructionPersistentIdentity::try_new(cadmpeg_f3d_native::records::topology::construction::DesignConstructionPersistentIdentityDraft {
                         local_id: member.local_id,
                         local_id_offset: member.local_id_offset,
                         asset_id,
@@ -149,7 +147,7 @@ pub(crate) fn decode_face_source_groups(
                         next_record_index: member.next_record_index,
                         next_byte_offset: member.next_byte_offset,
                     }).ok() else { return Ok(None); };
-                    Ok(Some(crate::records::identity::Located {
+                    Ok(Some(cadmpeg_f3d_native::records::identity::Located {
                         offset,
                         value: DesignFaceSourceMember {
                             record_index: source_record_index,
@@ -179,9 +177,10 @@ pub(crate) fn decode_face_source_groups(
             ) else {
                 continue;
             };
-            let Some(carrier_span) =
-                crate::records::identity::NonEmptyByteSpan::new(carrier_start, carrier_end)
-            else {
+            let Some(carrier_span) = cadmpeg_f3d_native::records::identity::NonEmptyByteSpan::new(
+                carrier_start,
+                carrier_end,
+            ) else {
                 continue;
             };
             let (Ok(carrier_class_tag), Ok(paired_class_tag)) = (
@@ -254,7 +253,6 @@ pub(super) fn face_source_reference_headers<'a, 'r>(
         .collect()
 }
 
-/// Counted source-reference run followed by an opaque scalar lane.
 #[derive(Clone, Copy)]
 pub(crate) struct FaceSourceCarrierLayout {
     pub(crate) source_count: usize,
@@ -275,7 +273,7 @@ pub(crate) enum FaceSourceType {
 impl FaceSourceType {
     pub(super) fn matches(
         self,
-        registration: &crate::records::entity_header::SegmentTypeData,
+        registration: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
     ) -> bool {
         let (guid, module, versions): (&str, &str, &[u32]) = match self {
             Self::Scope => ("7AFA0A65-B53C-472C-ACA4-5C7C0A65001C", "Fusion", &[3, 4, 7]),
@@ -302,11 +300,11 @@ pub(crate) fn face_source_record_is_registered(
     class_tag: &str,
     role: FaceSourceType,
 ) -> bool {
-    let Some(segment) = crate::ids::design_segment(source_id) else {
+    let Some(segment) = cadmpeg_f3d_native::ids::design_segment(source_id) else {
         return false;
     };
     let mut matches = types.iter().filter(|row| {
-        crate::ids::design_segment(row.id()) == Some(segment)
+        cadmpeg_f3d_native::ids::design_segment(row.id()) == Some(segment)
             && role.matches(row)
             && row
                 .entities
@@ -322,18 +320,13 @@ pub(crate) fn face_source_record_is_registered(
     let ordinal = types
         .iter()
         .filter(|other| {
-            crate::ids::design_segment(other.id()) == Some(segment)
+            cadmpeg_f3d_native::ids::design_segment(other.id()) == Some(segment)
                 && other.byte_offset < row.byte_offset
         })
         .count();
-    ordinal
-        .checked_add(256)
-        .is_some_and(|value| value.to_string() == class_tag)
+    cadmpeg_f3d_native::records::references::tagged_row(class_tag) == Some(ordinal)
 }
 
-/// The sketch-profile operand of the source-pair member `record` at scope
-/// reference `ordinal`, framed at the header that the Face scope's reference
-/// table locates.
 pub(super) fn source_profile(
     bytes: &[u8],
     (stream, scope): (&str, &str),
@@ -354,8 +347,6 @@ pub(super) fn source_profile(
     parse_sketch_profile(bytes, stream, ordinal, &header, entities)
 }
 
-/// The scope-reference ordinal and record of the sketch-profile member of each
-/// source pair, in scope-reference order.
 pub(crate) fn face_source_profile_members<'a>(
     types: &[SegmentType],
     scope: &DesignParameterScope,
@@ -471,7 +462,6 @@ pub(super) fn marked_face_source_reference(bytes: &[u8], offset: usize) -> Optio
         .filter(|record| *record != 0)
 }
 
-/// Index recipes by their final record for each native recipe identity.
 pub(super) fn indexed_operand_recipes(
     recipes: &[ConstructionRecipe],
 ) -> HashMap<&str, &ConstructionRecipe> {
@@ -497,7 +487,7 @@ pub(super) fn indexed_operand_headers(
 }
 
 pub(super) fn referenced_operand_faces(
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     design_reference: i64,
 ) -> HashSet<&cadmpeg_ir::ids::FaceId> {
     let mut referenced = HashSet::new();

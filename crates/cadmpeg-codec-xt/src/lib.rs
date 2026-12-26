@@ -77,7 +77,6 @@ impl CodecBackend for XtCodec {
 impl EncoderBackend for XtCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "XT";
-    /// The transmit stream carries B-Rep topology, carriers, and occurrences.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
@@ -86,12 +85,12 @@ impl EncoderBackend for XtCodec {
 
     fn plan_resolved(
         &self,
-        _ctx: &DecodeContext<'_>,
+        ctx: &DecodeContext<'_>,
         _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        encode::encode(input)
+        encode::encode(ctx, input)
     }
 }
 

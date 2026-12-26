@@ -495,10 +495,7 @@ fn assert_recipe_pad_topology(ir: &cadmpeg_ir::CadIr, periodic: bool, height: f6
             .geometry
         {
             SurfaceGeometry::Procedural { cache, .. } => {
-                assert!(
-                    matches!(cache, Some(SolvedSurfaceGeometry::Unknown { .. })),
-                    "{label}: source extrusion cache"
-                );
+                assert_eq!(cache, &None, "{label}: source extrusion cache");
                 output_face_surfaces[0] += 1;
             }
             SurfaceGeometry::Solved(geometry) if is_plane_surface(geometry) => {

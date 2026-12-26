@@ -11,7 +11,13 @@ use cadmpeg_ir::units::Tolerances;
 
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
-use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
+use super::{
+    engine, Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK,
+};
+
+mod null_keys;
+mod serial_parity;
+mod shadow_oracle;
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -42,20 +48,6 @@ fn a_slot_that_a_later_board_updates_twice_stays_ambiguous_until_an_earlier_boar
     assert_eq!(ambiguous.first(), None);
 }
 
-#[test]
-fn a_board_that_updates_each_slot_once_leaves_no_slot_ambiguous() {
-    let mut ambiguous = Ambiguous::default();
-    ambiguous.undo(&state(
-        9,
-        vec![
-            EntityChange::Update { old: 1, new: 5 },
-            EntityChange::Update { old: 3, new: 6 },
-            EntityChange::Delete { old: 7 },
-        ],
-    ));
-    assert_eq!(ambiguous.first(), None);
-}
-
 fn blob(bytes: &[u8]) -> Blob<'_> {
     Blob {
         bytes,
@@ -67,28 +59,36 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
 }
 
 #[test]
-fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribute_pointers_alone() {
-    use crate::test_support::history_stream::one_edge_update_smbh;
+fn the_states_after_a_state_keep_its_records_only_where_each_holds_equal_ones() {
+    use crate::test_support::history_stream::{edge_revisions_smbh, OneEdge};
 
-    let same = |bytes: &[u8], state| {
+    let kept = |archived: &[OneEdge], state| {
+        let bytes = edge_revisions_smbh(0, archived);
         crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
-            super::same_geometry_since(ctx, &blob(bytes), state).expect("no ceiling")
+            let blob = blob(&bytes);
+            let geometry = super::same_geometry_since(ctx, &blob, state).expect("no ceiling");
+            let records = super::same_records_since(ctx, &blob, state).expect("no ceiling");
+            (geometry, records)
         })
     };
-    let equal = one_edge_update_smbh(|_| {});
-    let pointer = one_edge_update_smbh(|edge| edge.attribute = 0);
-    let geometry = one_edge_update_smbh(|edge| edge.parameter_end = 0.5);
-    assert!(same(&equal, 3));
-    assert!(same(&pointer, 3));
-    assert!(!same(&geometry, 3));
-    assert!(same(&geometry, 4));
-    // The model follows state 2 in no later change but the edge.
-    assert!(same(&pointer, 2));
-    assert!(!same(&pointer, 1), "the history stores no state 1");
-    assert!(!same(b"no history", 3));
+    let equal = OneEdge::default;
+    let moved = || OneEdge {
+        parameter_end: 0.5,
+        ..equal()
+    };
+    let pointer = || OneEdge {
+        attribute: 0,
+        ..equal()
+    };
+    assert_eq!(kept(&[equal(), equal()], 2), (true, true));
+    assert_eq!(kept(&[equal(), equal()], 4), (true, true));
+    assert_eq!(kept(&[equal(), pointer()], 2), (true, false));
+    assert_eq!(kept(&[equal(), pointer()], 3), (true, true));
+    assert_eq!(kept(&[equal(), moved()], 2), (false, false));
+    assert_eq!(kept(&[moved(), equal()], 2), (true, false));
+    assert_eq!(kept(&[equal(), equal()], 9), (false, false));
 }
 
-/// The read of the head of the history `bytes`, charged to `budget`.
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -102,6 +102,7 @@ fn read_head(
             current: &BTreeSet::new(),
             keys: &BTreeSet::new(),
             ordinal_keys: false,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         },
@@ -110,7 +111,6 @@ fn read_head(
     )
 }
 
-/// The wanted states that a read gives, in order.
 #[derive(Default)]
 struct Collected(Vec<(Want, Result<StateRecords, String>)>);
 
@@ -122,7 +122,6 @@ impl super::Sink for Collected {
     }
 }
 
-/// The entities that `work` charges under the desktop policy.
 fn entities(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
     crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
         work(ctx);
@@ -130,8 +129,6 @@ fn entities(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
     })
 }
 
-/// The read of the head of the history `bytes` under an allowance of `limit`
-/// entities, which leaves the decode unrefused.
 fn read_within(bytes: &[u8], limit: u64) -> Result<Read, String> {
     let mut policy = DecodePolicy::desktop();
     policy.limits.max_entities = limit;
@@ -211,6 +208,7 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
                     current: &BTreeSet::new(),
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -256,6 +254,7 @@ fn a_head_that_stores_the_identity_zero_is_above_the_states_before_it() {
                         current: &BTreeSet::new(),
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: true,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -305,6 +304,7 @@ fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states
                         current: &BTreeSet::new(),
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -331,7 +331,6 @@ fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states
     }
 }
 
-/// The wants of the states `states` that keep no consumed body.
 fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
     states
         .iter()
@@ -342,9 +341,6 @@ fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
         .collect()
 }
 
-/// The read of the wants `wanted` of the history `bytes`, whose states keep
-/// the unnamed bodies of its head, by `reader`, with the wanted states it
-/// gives in order.
 fn read_unnamed(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -361,6 +357,7 @@ fn read_unnamed(
                 current: &BTreeSet::new(),
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: true,
                 unconsumed: &BTreeSet::new(),
             },
@@ -379,7 +376,6 @@ fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
         assert!(read_unnamed(ctx, &bytes, &BTreeSet::new(), &reader).is_ok());
     });
     let mut policy = DecodePolicy::desktop();
-    // The state before the head holds no entity.
     policy.limits.max_entities = head;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
@@ -425,8 +421,6 @@ fn a_plain_head_want_takes_no_work_beyond_that_of_the_head() {
     });
 }
 
-/// A history whose states insert bodies, update edges of earlier bodies, and
-/// insert and delete a tool body.
 const CHANGES: crate::test_support::history_stream::DesignScale =
     crate::test_support::history_stream::DesignScale {
         states: 6,
@@ -435,7 +429,6 @@ const CHANGES: crate::test_support::history_stream::DesignScale =
         updates_per_state: 2,
     };
 
-/// The bodies of the head of the history `bytes` and each of its states.
 fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, BTreeSet<Want>) {
     let wanted = super::state_ids(&blob(bytes))
         .expect("state headers")
@@ -456,8 +449,6 @@ fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, B
     (current, wanted)
 }
 
-/// The states `wanted` of the history `bytes` whose head bodies `current`
-/// are current, read on `ctx`.
 fn read_states(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -475,6 +466,7 @@ fn read_states(
                 current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             },
@@ -503,7 +495,6 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
     }
 }
 
-/// A sink that uses no state after the first `left` states it takes.
 struct Taking {
     left: usize,
     taken: Vec<Want>,
@@ -543,6 +534,7 @@ fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
                     current: &current,
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -561,10 +553,13 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
     let (current, wanted) = head_bodies_and_states(&bytes);
     let current = current
         .iter()
-        .map(|body| crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, "source", body))
+        .map(|body| {
+            crate::brep::Brep::qualified_body(cadmpeg_f3d_native::ids::ID_FORMAT, "source", body)
+        })
         .collect::<Result<BTreeSet<_>, _>>()
         .expect("qualified body ids");
-    let states = crate::test_support::with_decode_context(|ctx| {
+    let (states, transfers) = crate::test_support::with_decode_context(|ctx| {
+        let _ = engine::take_observed();
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let mut states = Collected::default();
         let read = reader
@@ -579,6 +574,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                     current: &current,
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -587,7 +583,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
             )
             .expect("no ceiling");
         assert!(read.is_ok(), "{:?}", read.err());
-        states.0
+        (states.0, engine::take_observed().transfers)
     });
     assert_eq!(states.len(), CHANGES.states);
     for (want, records) in &states {
@@ -601,8 +597,14 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
             "state {} holds an unqualified face",
             want.state
         );
-        assert!(records.dirty.is_some() || records.sequence == 1);
     }
+    assert!(
+        transfers.len() >= CHANGES.states
+            && transfers
+                .iter()
+                .all(|t| *t != engine::TransferEligibility::Fresh),
+        "namespaced blob must stay on the incremental hot path without Fresh fallback: {transfers:?}"
+    );
 }
 
 #[test]
@@ -622,23 +624,9 @@ fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it
     let refused = read_within(head);
     assert_eq!(refused.len(), CHANGES.states);
     assert!(refused.iter().all(|(_, records)| records.is_err()));
-    // The records of one state at a time need room, however many are read.
     let read = read_within(2 * head);
     assert_eq!(read.len(), CHANGES.states);
     assert!(read.iter().all(|(_, records)| records.is_ok()));
-}
-
-#[test]
-fn the_decode_gets_back_the_charges_of_the_stored_states() {
-    let bytes = CHANGES.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    let head = entities(|ctx| {
-        read_states(ctx, &bytes, &current, &BTreeSet::new());
-    });
-    let all = entities(|ctx| {
-        read_states(ctx, &bytes, &current, &wanted);
-    });
-    assert_eq!(all, head);
 }
 
 #[test]
@@ -653,7 +641,6 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     };
     let bytes = scale.history_smbh();
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    // Enough states for the parallel walk.
     assert!(wanted.len() >= 24);
     let head = entities(|ctx| {
         read_states(ctx, &bytes, &current_bodies, &BTreeSet::new());
@@ -678,6 +665,7 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
                 current: &current_bodies,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -697,7 +685,6 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
             .all(|change| !matches!(change, Change::Failed(_)))
     };
 
-    // Room for the head and a few states of the size of the head.
     let few = 5 * head;
     let all = DecodePolicy::desktop().limits.max_entities;
     assert!(complete(&steps(&in_walk_order, 1, few)));
@@ -717,34 +704,10 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     }
 }
 
-#[test]
-fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
-    let bytes = CHANGES.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    let states =
-        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
-    // Each state updates edges of earlier bodies or inserts or deletes a
-    // tool body; the face rows of a body whose edges change stay equal.
-    let narrowed = states
-        .iter()
-        .filter_map(|(_, records)| records.as_ref().ok())
-        .filter(|records| {
-            records
-                .dirty
-                .as_ref()
-                .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
-        })
-        .count();
-    assert_eq!(narrowed, CHANGES.states);
-}
-
-/// The wanted states that a read gives, in order, where the sink releases
-/// the records of each state it takes for the state read next.
 #[derive(Default)]
 struct Releasing {
     states: Vec<(Want, Result<StateRecords, String>)>,
     last: Option<StateRecords>,
-    /// The number of states built from the records of the state before.
     built: usize,
 }
 
@@ -789,9 +752,11 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         let current = current
             .iter()
             .map(|body| match namespace {
-                Some(namespace) => {
-                    crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)
-                }
+                Some(namespace) => crate::brep::Brep::qualified_body(
+                    cadmpeg_f3d_native::ids::ID_FORMAT,
+                    namespace,
+                    body,
+                ),
                 None => Ok(body.clone()),
             })
             .collect::<Result<BTreeSet<_>, _>>()
@@ -817,6 +782,7 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                             current: &current,
                             keys: &BTreeSet::new(),
                             ordinal_keys: false,
+                            null_keys: false,
                             unnamed: false,
                             unconsumed: &BTreeSet::new(),
                         },
@@ -827,11 +793,22 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                     .map(drop)
             })
         };
+        let _ = engine::take_observed();
         let mut built = Releasing::default();
         assert_eq!(read(&mut built), Ok(()));
+        let built_transfers = engine::take_observed().transfers;
         let mut decoded = Collected::default();
         assert_eq!(read(&mut decoded), Ok(()));
-        assert!(built.built > 0);
+        assert!(
+            built_transfers.contains(&engine::TransferEligibility::LivePatch),
+            "releasing sink must exercise LivePatch on the incremental hot path: {built_transfers:?}"
+        );
+        assert!(
+            built_transfers
+                .iter()
+                .all(|t| *t != engine::TransferEligibility::Fresh),
+            "releasing sink must not fall back to Fresh: {built_transfers:?}"
+        );
         let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
             states
                 .into_iter()
@@ -840,55 +817,6 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         };
         assert_eq!(stated(built.states), stated(decoded.0));
     }
-}
-
-#[test]
-fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 16,
-        bodies: 16,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
-        states
-            .into_iter()
-            .map(|(want, records)| (want, records.map(StateRecords::stated)))
-            .collect::<Vec<_>>()
-    };
-
-    let run = |policy: &DecodePolicy| {
-        crate::test_support::with_decode_policy(policy, |ctx| {
-            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-            let mut releasing = Releasing::default();
-            reader
-                .read(
-                    ctx,
-                    &blob(&bytes),
-                    &HeadBodies {
-                        prefix: "",
-                        current: &current,
-                        keys: &BTreeSet::new(),
-                        ordinal_keys: false,
-                        unnamed: false,
-                        unconsumed: &BTreeSet::new(),
-                    },
-                    &wanted,
-                    &mut releasing,
-                )
-                .expect("no ceiling")
-                .expect("history read ok");
-            stated(releasing.states)
-        })
-    };
-
-    let unconstrained = run(&DecodePolicy::default());
-    let mut fallback_policy = DecodePolicy::default();
-    fallback_policy.limits.max_recursion_depth = 18;
-    let constrained = run(&fallback_policy);
-    assert_eq!(unconstrained, constrained);
 }
 
 #[test]
@@ -901,7 +829,6 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
     };
     let bytes = scale.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);
-    // Enough states for the parallel walk.
     assert!(wanted.len() >= 24);
 
     let run = |workers: usize, max_recursion_depth: u64| {
@@ -914,6 +841,7 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
                 current: &current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -938,11 +866,13 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
 
 #[test]
 fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
-    use crate::design_v11::states::steps::{Current, Source, StepStop, Stepper, Steps};
+    use crate::design_v11::states::steps::{
+        CompactChangeDelta, Current, Source, StepStop, Stepper, Steps,
+    };
 
     struct StopAt(usize);
     impl StepStop for StopAt {
-        fn stops(&mut self, _: &cadmpeg_ir::design::evaluation::StateDelta, _: &Source) -> bool {
+        fn stops(&mut self, _: &CompactChangeDelta, _: &Source) -> bool {
             if self.0 == 0 {
                 return true;
             }
@@ -993,6 +923,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                         current: &current_bodies,
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -1092,6 +1023,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                 current: &current_bodies,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             },
@@ -1124,8 +1056,6 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
     }
 }
 
-/// One read of `targets` by `workers` workers under `work_limit`: the steps it
-/// settles, the work it consumes and its refusal.
 fn read_targets(
     bytes: &[u8],
     current_bodies: &BTreeSet<cadmpeg_ir::ids::BodyId>,
@@ -1151,6 +1081,7 @@ fn read_targets(
             current: current_bodies,
             keys: &BTreeSet::new(),
             ordinal_keys: false,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         };
@@ -1166,116 +1097,12 @@ fn read_targets(
 }
 
 #[test]
-fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 48,
-        bodies: 48,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    assert!(wanted.len() >= 18);
-
-    // Repeat several wanted states and include both ascending/descending pairs to exercise
-    // multi_use boundary materialization alongside interior O(delta) compaction.
-    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    if let (Some(a), Some(b)) = (wanted.iter().nth(4), wanted.iter().nth(12)) {
-        targets.push(Some(a.clone()));
-        targets.push(Some(b.clone()));
-        targets.push(Some(a.clone()));
-    }
-
-    let run = |workers: usize, work_limit: usize| {
-        read_targets(
-            &bytes,
-            &current_bodies,
-            &wanted,
-            &targets,
-            workers,
-            work_limit,
-        )
-    };
-
-    let serial_full = run(1, MAX_STATE_WORK);
-    let full_consumed = serial_full.1;
-    assert!(full_consumed > 0);
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers, MAX_STATE_WORK), serial_full);
-    }
-
-    // Tight budgets forcing mid-wave work exhaustion must remain identical across [1, 2, 4, 8].
-    for budget in [full_consumed / 2, full_consumed / 3, 64] {
-        let expected = run(1, budget);
-        for workers in [2, 4, 8] {
-            assert_eq!(run(workers, budget), expected);
-        }
-    }
-}
-
-#[test]
-fn each_state_after_a_refused_head_state_gives_the_same_reason() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 36,
-        bodies: 36,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    // Enough states for the parallel walk.
-    assert!(wanted.len() >= 24);
-    let read = |wanted: &BTreeSet<Want>, workers: usize, work: usize| {
-        crate::test_support::with_decode_context(|ctx| {
-            let reader = StateReader::new(Tolerances::default(), work);
-            let held = HeadBodies {
-                prefix: "",
-                current: &current,
-                keys: &BTreeSet::new(),
-                ordinal_keys: false,
-                unnamed: false,
-                unconsumed: &BTreeSet::new(),
-            };
-            let mut sink = Collected::default();
-            reader
-                .read_with_workers(ctx, &blob(&bytes), &held, wanted, &mut sink, workers)
-                .expect("no ceiling")
-                .expect("history read");
-            let reasons = sink
-                .0
-                .into_iter()
-                .map(|(_, records)| records.err())
-                .collect::<Vec<_>>();
-            (reasons, reader.work.consumed())
-        })
-    };
-    // Work for the table of the head, and none for the states.
-    let (_, head) = read(&BTreeSet::new(), 1, MAX_STATE_WORK);
-    for workers in [1, 4] {
-        let (reasons, _) = read(&wanted, workers, head);
-        assert_eq!(reasons.len(), wanted.len());
-        assert_eq!(
-            reasons[0].as_deref(),
-            Some("the state work bound is reached")
-        );
-        for reason in &reasons[1..] {
-            assert_eq!(
-                reason.as_deref(),
-                Some("a later state is not read (the state work bound is reached)")
-            );
-        }
-    }
-}
-
-#[test]
 fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
     use crate::design_v11::states::steps::Change;
 
-    // The head and the states before it hold equal edges in two revisions.
     let bytes =
         crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    // The steps go from the head to the oldest state, then to the others.
     let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
     targets[1..].rotate_right(1);
     let run = |workers: usize| {
@@ -1305,13 +1132,10 @@ fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
 fn a_step_from_the_head_that_the_steps_go_back_to_restates_an_equal_record() {
     use crate::design_v11::states::steps::Change;
 
-    // The head and the states before it hold equal edges in two revisions.
     let bytes =
         crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
     let (current_bodies, mut wanted) = head_bodies_and_states(&bytes);
     let head = wanted.pop_last().expect("the head state");
-    // The steps go from the head to the state before it, back to the head,
-    // and then to the others.
     let mut targets = vec![Some(head.clone())];
     targets.extend(wanted.iter().rev().cloned().map(Some));
     targets.insert(2, Some(head));
@@ -1335,38 +1159,6 @@ fn a_step_from_the_head_that_the_steps_go_back_to_restates_an_equal_record() {
         assert_eq!(delta.records.edges.len(), 1);
         assert!(delta.removed.is_empty());
     }
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers), serial);
-    }
-}
-
-#[test]
-fn a_timeline_that_returns_to_a_state_steps_alike_with_any_number_of_workers() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 40,
-        bodies: 40,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    // The states A, C, B, C for the stored order A, B, C.
-    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let again = targets[12].clone();
-    targets.insert(11, again);
-    let run = |workers: usize| {
-        read_targets(
-            &bytes,
-            &current_bodies,
-            &wanted,
-            &targets,
-            workers,
-            MAX_STATE_WORK,
-        )
-    };
-    let serial = run(1);
-    let steps = serial.0.as_ref().expect("history read");
-    assert_eq!(steps.changes.len(), targets.len() - 1);
     for workers in [2, 4, 8] {
         assert_eq!(run(workers), serial);
     }
@@ -1399,6 +1191,7 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
                         current,
                         keys: &keys,
                         ordinal_keys: true,
+                        null_keys: true,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -1422,7 +1215,6 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
         .into_keys()
         .rev()
         .collect::<Vec<_>>();
-    // Each consumed body is older than this state.
     let shared = states[states.len() / 2];
     let current_topology = cadmpeg_ir::document::Topology::default();
     let current = crate::design_v11::states::steps::Current::new(&current_topology);
@@ -1482,40 +1274,6 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
                 "{workers} workers, consumed bodies {order:?}"
             );
         }
-    }
-}
-
-#[test]
-fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 64,
-        bodies: 64,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    assert!(wanted.len() >= 24);
-    let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let run = |workers: usize, work_limit: usize| {
-        read_targets(
-            &bytes,
-            &current_bodies,
-            &wanted,
-            &targets,
-            workers,
-            work_limit,
-        )
-    };
-
-    let serial = run(1, MAX_STATE_WORK);
-    let full_consumed = serial.1;
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers, MAX_STATE_WORK), serial);
-    }
-    let tight = run(1, full_consumed / 2);
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers, full_consumed / 2), tight);
     }
 }
 
@@ -1689,7 +1447,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             linear: None,
             angular: None,
         };
-        let archive = crate::history_records::archive::HistoricalRecordArchive::new();
+        let archive = cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::new();
         let budget = cadmpeg_core::decode::WorkBudget::new(MAX_STATE_WORK);
         let tolerances = Tolerances::default();
         let b = blob(&[]);
@@ -1698,31 +1456,35 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             blob: &b,
             header: &header,
             carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&empty_subtypes),
-            archive: &archive,
+            archive: super::table::StateArchive::Legacy(&archive),
             tolerances: &tolerances,
             budget: &budget,
+            engine: std::cell::RefCell::new(super::engine::F3dIncrementalDecoder::new(
+                b.namespace,
+                tolerances,
+            )),
+            pending_delta_slots: std::cell::RefCell::new(None),
             table: std::cell::RefCell::default(),
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
             unit_workers: 1,
+            oracle: std::cell::RefCell::new(None),
             last: std::cell::RefCell::default(),
             shadow: std::cell::Cell::new(None),
         };
         let selected = [BodyId::mint("f3d:brep:body#1").unwrap()];
         let mut patch = super::patch::Patch::default();
 
-        // Step 0: full decode with items 10, 20.
         let asm0 = make_brep(&[(10, false), (20, false)]);
         let orig0 = full_origins(&asm0);
         let p0 = patch
             .records(ctx, &decoder, &asm0, Some(&orig0), &selected, 0)
             .unwrap();
-        let r0 = patch.commit(asm0, p0);
+        let r0 = patch.commit(asm0, p0, Some(&orig0));
         assert_eq!(r0.records.procedural_curves.len(), 2);
         let before0 = r0.records.clone();
 
-        // Step 1: add item 30 (prefix 2 on procedural_curves/surfaces/curves/surfaces).
         *decoder.prior.borrow_mut() = Some(r0);
         let asm1 = make_brep(&[(10, false), (20, false), (30, false)]);
         let orig1 = Origins {
@@ -1740,13 +1502,12 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p1 = patch
             .records(ctx, &decoder, &asm1, Some(&orig1), &selected, 1)
             .unwrap();
-        let r1 = patch.commit(asm1, p1);
+        let r1 = patch.commit(asm1, p1, Some(&orig1));
         assert_eq!(r1.records.procedural_curves.len(), 3);
         let dirty1 = r1.dirty.as_ref().expect("dirty1");
         super::patch::verify(dirty1, &before0, &r1.records);
         let before1 = r1.records.clone();
 
-        // Step 2: replace item 20 and drop item 30 (eviction + replacement).
         *decoder.prior.borrow_mut() = Some(r1);
         let asm2 = make_brep(&[(10, false), (20, true)]);
         let orig2 = Origins {
@@ -1764,13 +1525,11 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p2 = patch
             .records(ctx, &decoder, &asm2, Some(&orig2), &selected, 2)
             .unwrap();
-        let r2 = patch.commit(asm2, p2);
+        let r2 = patch.commit(asm2, p2, Some(&orig2));
         assert_eq!(r2.records.procedural_curves.len(), 2);
         let dirty2 = r2.dirty.as_ref().expect("dirty2");
         super::patch::verify(dirty2, &before1, &r2.records);
 
-        // Step 3: duplicate edge key (unique == false) triggers full fallback, then
-        // Step 4 restores unique == true and re-enters incremental mode cleanly.
         *decoder.prior.borrow_mut() = Some(r2);
         let mut asm3 = make_brep(&[(10, false), (20, true)]);
         let dup_edge = asm3.edges[0].clone();
@@ -1790,13 +1549,12 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p3 = patch
             .records(ctx, &decoder, &asm3, Some(&orig3), &selected, 3)
             .unwrap();
-        let r3 = patch.commit(asm3, p3);
+        let r3 = patch.commit(asm3, p3, Some(&orig3));
         assert!(
             r3.dirty.is_none(),
             "duplicate entity key must disable dirty mode"
         );
 
-        // Step 4 restores unique == true (still decoded full because prior state was non-unique).
         *decoder.prior.borrow_mut() = Some(r3);
         let asm4 = make_brep(&[(10, false), (20, true), (40, false)]);
         let orig4 = Origins {
@@ -1814,14 +1572,13 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p4 = patch
             .records(ctx, &decoder, &asm4, Some(&orig4), &selected, 4)
             .unwrap();
-        let r4 = patch.commit(asm4, p4);
+        let r4 = patch.commit(asm4, p4, Some(&orig4));
         assert!(
             r4.dirty.is_none(),
             "first unique state after non-unique decodes full"
         );
         let before4 = r4.records.clone();
 
-        // Step 5 re-enters incremental mode cleanly with dirty = Some.
         *decoder.prior.borrow_mut() = Some(r4);
         let asm5 = make_brep(&[(10, false), (20, true), (40, true)]);
         let orig5 = Origins {
@@ -1839,7 +1596,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
         let p5 = patch
             .records(ctx, &decoder, &asm5, Some(&orig5), &selected, 5)
             .unwrap();
-        let r5 = patch.commit(asm5, p5);
+        let r5 = patch.commit(asm5, p5, Some(&orig5));
         let dirty5 = r5
             .dirty
             .as_ref()
@@ -1853,7 +1610,7 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
     let body_keys =
         [(0, 1), (1, 5), (2, 9)].map(|(ordinal, key)| cadmpeg_asm::brep::records::BodyNativeKey {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             body: cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep:entity#{ordinal}"))
                 .expect("identity grammar"),
@@ -1869,6 +1626,7 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
             current: &BTreeSet::new(),
             keys: &keys,
             ordinal_keys,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         };

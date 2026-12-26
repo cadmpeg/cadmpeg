@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
-use super::{bodyhead, feature, framed_members, isclass, objat, units, BODY_SELECTOR_IDS, PMARK};
-use crate::carchive::reader::{bad, Reader, Res, V};
+use super::sweep_options::curve_source;
+use super::{
+    bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, units, PMARK,
+};
+use crate::carchive::reader::{bad, GuideContour, Ptr, Reader, Res, WalkedGuides, V};
 
-/// The most bytes a loft's block spans between its objects.
 const LOFT_FRAME_REACH: usize = 32768;
 
-/// The classes a loft's block holds among its values.
 const LOFT_MEMBERS: &[&str] = &[
     "moGeneralCurveRef_w",
     "moCompEntGroup_c",
@@ -21,6 +22,56 @@ const LOFT_MEMBERS: &[&str] = &[
 
 /// The u32 `1` and u16 `1` before a loft cut's units.
 const LOFT_CUT_UNITS_LEAD: [u8; 6] = [1, 0, 0, 0, 1, 0];
+
+/// The bytes that end a solid loft, after the word that states whether it merges its result. Its
+/// 201-byte options block ends with four zero bytes more.
+const LOFT_ENDS: [&[u8]; 2] = [&[1; 5], &[1, 1, 1, 1, 1, 0, 0, 0, 0]];
+
+/// Keep the merge word of the solid loft (`moBlend_c`) that ends at the read position.
+pub(crate) fn note_merge(r: &mut Reader<'_>) {
+    let name = r.open.last().and_then(|(_, at)| r.names.get(at).cloned());
+    let mut ends = LOFT_ENDS.iter().filter_map(|end| {
+        let at = r.p.checked_sub(end.len())?;
+        r.eq(at, end).then_some(at)
+    });
+    let end = ends.next();
+    let word = end.and_then(|end| r.pu32(end.checked_sub(size_of::<u32>())?).ok());
+    if let (Some(name), Some(word)) = (name, word) {
+        r.loft_merges.push((name, word));
+    }
+}
+
+/// The members of the group of entities (`moCompEntGroup_c`) that `curve` refers to.
+fn group_members(curve: &Ptr) -> Option<&[V]> {
+    let value = curve.value()?;
+    if curve.obj_class() == Some("moCompEntGroup_c") {
+        return value.as_list();
+    }
+    // A curve reference is its entity, or a list that starts with it.
+    let entity = value.as_list().map_or(Some(value), <[V]>::first)?;
+    match entity {
+        V::Ptr(entity) => group_members(entity),
+        _ => None,
+    }
+}
+
+/// The contour of a sketch that the guide `curve` is: a group of one component profile whose
+/// chooser holds a chain for each contour chosen in the sketch, and the number of its own. The
+/// curve was read from `from` on.
+fn guide_contour(r: &Reader<'_>, curve: &Ptr, from: usize) -> Option<GuideContour> {
+    let [member] = group_members(curve)? else {
+        return None;
+    };
+    let sketch = curve_source(member)?;
+    let contours = r.contours.iter().filter(|(end, _)| *end > from);
+    let (_, contour) = crate::sole::sole(contours)?;
+    let chains = r.sketch_chains.iter().filter(|chain| chain.end > from);
+    let chain = crate::sole::sole(chains.filter(|chain| chain.contour == *contour))?;
+    (!chain.curves.is_empty()).then(|| GuideContour {
+        sketch,
+        curves: chain.curves.clone(),
+    })
+}
 
 /// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
 /// the profile ids, a closing id, the option words (a loft cut's units), a
@@ -57,9 +108,12 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     }
     let c = r.u16()?;
     let mut contacts = Vec::new();
+    let mut guides = Vec::new();
     for _ in 0..c {
         let contact = r.ptr(Some(&["moWireContact_c"]))?;
+        let curve_at = r.p;
         let curve = r.ptr(None)?;
+        guides.push(guide_contour(r, &curve, curve_at));
         contacts.push(V::List(vec![V::from(contact), V::from(curve)]));
     }
     let at = r.p;
@@ -72,6 +126,10 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     n.set("mark", V::from(mark));
     n.set("curves", V::from(curves));
     n.set("contacts", V::from(contacts));
+    if let (V::Str(name), true) = (n.get("name"), guides.iter().any(Option::is_some)) {
+        let name = name.clone();
+        r.guides.push(WalkedGuides { name, guides });
+    }
     n.set("parts", V::from(parts));
     n.set("block", V::Bytes(block));
     Ok(n)
@@ -82,10 +140,8 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
 const LOFT_OPTIONS: [u8; 30] = [
     1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
 ];
-/// The most profile ids a loft holds.
 const LOFT_PROFILES: u32 = 1024;
 
-/// A loft's u32 profile count and that many u32 profile ids.
 fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u32()?;
     if n > LOFT_PROFILES {
@@ -100,7 +156,6 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.
 pub(super) const BODY_LIST_HEAD_ZEROS: usize = 10;
-/// The most bodies such a head lists.
 const BODY_LIST_HEAD_BODIES: u16 = 64;
 
 /// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.
@@ -118,23 +173,74 @@ pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
 /// body selector before each body after the first.
 pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
-    let found = r.u16()?;
-    let mut bodies = Vec::new();
-    for i in 0..found {
-        if i != 0 {
-            if let Some(len) = body_selector_before_object(r) {
-                r.skip(len);
-            }
-        }
-        bodies.push(r.ptr(None)?);
-    }
-    Ok(V::from(bodies))
+    bodies_with_selectors(r).map(V::from)
 }
 
-/// The length of the body selector at the read position when the next body follows it: a u32
-/// count, that many identifiers and twelve bytes.
-fn body_selector_before_object(r: &Reader<'_>) -> Option<usize> {
-    let raw = r.pu32(r.p).ok()?;
-    let len = 4 + 4 * usize::try_from(raw).ok()? + 12;
-    (0 < raw && raw <= BODY_SELECTOR_IDS && objat(r, r.p + len) && !objat(r, r.p)).then_some(len)
+#[cfg(test)]
+mod tests {
+    use super::guide_contour;
+    use crate::carchive::reader::{GuideContour, Ptr, SketchChain, V};
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn the_merge_word_of_a_loft_stands_before_five_bytes_of_one() {
+        let merge = |bytes: &[u8]| {
+            read_with(bytes, None, |reader| {
+                reader.open.push(("moBlend_c".into(), 0));
+                reader.names.insert(0, "Loft1".to_owned());
+                reader.p = bytes.len();
+                super::note_merge(reader);
+                reader.loft_merges.clone()
+            })
+        };
+        let ends =
+            |word: u8, last: u8| [&[1, 0, 0, 0, word, 0, 0, 0][..], &[1, 1, 1, 1, last]].concat();
+        assert_eq!(merge(&ends(0, 1)), [("Loft1".to_owned(), 0)]);
+        assert_eq!(merge(&ends(2, 1)), [("Loft1".to_owned(), 2)]);
+        let block = [&ends(1, 1)[..], &[0; 4]].concat();
+        assert_eq!(merge(&block), [("Loft1".to_owned(), 1)]);
+        assert_eq!(merge(&ends(1, 0)), []);
+        assert_eq!(merge(&[1; 5]), []);
+    }
+
+    /// The curve reference to a group of the component profile of the sketch 100, `members`
+    /// times.
+    fn group(members: usize) -> Ptr {
+        let profile = V::map([("fid", V::from(100_u32))]);
+        let group = Ptr::Obj {
+            class: "moCompEntGroup_c".into(),
+            value: V::List(vec![profile; members]),
+        };
+        Ptr::Obj {
+            class: "moGeneralCurveRef_w".into(),
+            value: V::List(vec![V::from(group), V::from(1_u32)]),
+        }
+    }
+
+    #[test]
+    fn a_guide_is_the_chain_of_its_own_contour() {
+        read_with(&[0; 64], None, |reader| {
+            // The chooser of the second guide holds the contours of both.
+            for (end, contour, curves) in [(10, 1, vec![7]), (30, 1, vec![7]), (32, 2, vec![3, 5])]
+            {
+                reader.sketch_chains.push(SketchChain {
+                    end,
+                    contour,
+                    curves,
+                });
+            }
+            reader.contours = vec![(12, 1), (34, 2)];
+            let of = |curves| {
+                Some(GuideContour {
+                    sketch: 100,
+                    curves,
+                })
+            };
+            assert_eq!(guide_contour(reader, &group(1), 20), of(vec![3, 5]));
+            // Two profiles, and a contour without a chain.
+            assert_eq!(guide_contour(reader, &group(2), 20), None);
+            reader.contours = vec![(34, 4)];
+            assert_eq!(guide_contour(reader, &group(1), 20), None);
+        });
+    }
 }

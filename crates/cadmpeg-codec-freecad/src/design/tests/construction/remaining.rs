@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::test_archive::decode_entries;
+use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
 #[test]
 fn rejects_ambiguous_single_source_design_operands() {
@@ -90,7 +90,6 @@ fn indexed_subelement_selections_resolve_to_the_linked_shape() {
   <Property name="Size" type="App::PropertyLength"><Float value="1"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    // One face bounded by two edges.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 2

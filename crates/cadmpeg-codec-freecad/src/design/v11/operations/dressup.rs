@@ -26,7 +26,6 @@ use super::{
     NativeOption, Picked, Picks, RuleTerm, Selection, SelectionRule, Stating,
 };
 
-/// The design fillet of `read`, and whether a stored operand is not in it.
 pub(super) fn fillet(
     read: &ReadFillet,
     stating: &Stating<'_>,
@@ -57,7 +56,6 @@ pub(super) fn fillet(
     (operation, false)
 }
 
-/// The design chamfer of `read`, and whether a stored operand is not in it.
 pub(super) fn chamfer(
     read: &ReadChamfer,
     stating: &Stating<'_>,
@@ -76,26 +74,64 @@ pub(super) fn chamfer(
             angle: Some(stating.dimension("Angle", angle, angle.get())),
         },
     };
-    let set = ChamferSet {
-        edges: edges(&read.edges, stating, &mut dropped),
-        size: Some(size),
-        reference: None,
-        flip: Some(Dimension::Literal(read.flip)),
-        measure: None,
-    };
+    let sets = chamfer_sets(
+        &read.edges,
+        read.against.as_deref(),
+        &size,
+        read.flip,
+        stating,
+        &mut dropped,
+    );
+    let mut native_options = NativeOptions::new();
+    if read.flip && sets.iter().any(|set| set.flip.is_none()) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FlipDirection"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
-        sets: vec![set],
+        sets,
         controls: BlendControls::default(),
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
 }
 
-/// The design shell of `read`, and whether a stored operand is not in it. A
-/// `PartDesign` thickness shells its base feature. A Part thickness shells the
-/// object its faces are in.
+pub(super) fn chamfer_sets(
+    read: &ReadEdges,
+    against: Option<&[bool]>,
+    size: &ChamferSize,
+    flip: bool,
+    stating: &Stating<'_>,
+    dropped: &mut Vec<&'static str>,
+) -> Vec<ChamferSet> {
+    let set = |edges, flip: Option<bool>| ChamferSet {
+        edges,
+        size: Some(size.clone()),
+        reference: None,
+        flip: flip.map(Dimension::Literal),
+        measure: None,
+    };
+    if matches!(size, ChamferSize::Distance(_)) {
+        return vec![set(edges(read, stating, dropped), Some(flip))];
+    }
+    let sides = against.and_then(|against| Some((against, *against.first()?)));
+    let Some((against, first)) = sides else {
+        dropped.push("face that the first size of the chamfer is on");
+        return vec![set(edges(read, stating, dropped), None)];
+    };
+    [first, !first]
+        .into_iter()
+        .filter(|side| against.contains(side))
+        .filter_map(|side| {
+            let part = read.filtered(|place| against.get(place) == Some(&side))?;
+            Some(set(edges(&part, stating, dropped), Some(flip != side)))
+        })
+        .collect()
+}
+
 pub(super) fn thickness(
     read: &ReadThickness,
     stating: &Stating<'_>,
@@ -110,7 +146,6 @@ pub(super) fn thickness(
             .map(|picks| stating.selection(Some(picks), selection)),
         _ => None,
     };
-    // A positive length is not bound to the negation of a parameter.
     let value = read.wall().map(|wall| {
         if read.value.get() > 0.0 {
             stating.dimension("Value", wall, wall.get())
@@ -140,8 +175,6 @@ pub(super) fn thickness(
     (operation, false)
 }
 
-/// The corner law of an offset. Open CASCADE runs a tangent join on to the
-/// intersection of the neighbours.
 pub(super) fn offset_join(join: ReadOffsetJoin) -> OffsetJoin {
     match join {
         ReadOffsetJoin::Arc => OffsetJoin::Round,
@@ -157,7 +190,6 @@ pub(super) fn face_meeting(intersection: bool) -> FaceMeeting {
     }
 }
 
-/// The settings of an offset that its modeler stores and never reads.
 pub(super) fn offset_settings(
     mode: Option<ReadOffsetMode>,
     self_intersection: Option<bool>,
@@ -183,7 +215,6 @@ pub(super) fn offset_settings(
     mode.into_iter().chain(self_intersection).collect()
 }
 
-/// The design draft of `read`, and whether a stored operand is not in it.
 pub(super) fn draft(
     read: &ReadDraft,
     stating: &Stating<'_>,
@@ -212,9 +243,15 @@ pub(super) fn draft(
         ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
-    let mut pull = Construction::<kinds::Direction>::new(vec![input(relation, source)], read.pull);
+    let mut pull_input = input(relation.clone(), source);
+    if matches!(read.pull_source, ReadPullSource::Link(_)) {
+        super::along_line(&mut pull_input, source, relation);
+    }
+    let mut pull = Construction::<kinds::Direction>::new(vec![pull_input], read.pull);
     if read.reversed {
         pull = pull.flipped(stating.flag("Reversed", true));
+    } else {
+        pull.after = stating.flips("Reversed", false);
     }
     let mut dropped = Vec::new();
     let faces = faces(&read.faces, stating, &mut dropped);
@@ -239,8 +276,6 @@ pub(super) fn draft(
     (operation, false)
 }
 
-/// The faces a selection names. A link that names an object and no face of it
-/// selects no face, so the selection is unread.
 fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str>) -> SetSelection {
     let selection = &read.selection;
     let whole = selection
@@ -263,7 +298,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     stating.selection(picks, selection)
 }
 
-fn edges<O: MemberOrder>(
+pub(super) fn edges<O: MemberOrder>(
     read: &ReadEdges,
     stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,
@@ -316,7 +351,6 @@ fn edges<O: MemberOrder>(
     }
 }
 
-/// Every edge of the one object `base` links.
 fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Option<Picks<O>> {
     let [Some(link)] = base.links.as_slice() else {
         return None;
@@ -341,8 +375,6 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
     })
 }
 
-/// The edges that the sub-elements of `base` name, or that `numbers` counts
-/// on the object it links.
 fn named_edges(
     base: &ReadSelection,
     numbers: Option<&[i32]>,

@@ -5,6 +5,8 @@
 use cadmpeg_test_support::decode::demanding;
 use std::io::Cursor;
 
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::F3dCodec;
@@ -31,8 +33,6 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         .count();
     assert_eq!(joints, 1);
 
-    // The associated references name the scope and its second connector's
-    // construction.
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let mut joints = native.design_parameter_scopes.iter().filter_map(|scope| {
         scope.assembly_alignment().and_then(|alignment| {
@@ -55,8 +55,6 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         [scope.record_index, operand_frames[1].reference_record_index]
     );
 
-    // The version-6 joint record states its motion in one lane: a revolute
-    // joint with limits -30 to 60 degrees.
     assert!(
         result
             .report()
@@ -153,6 +151,8 @@ fn a_joint_with_a_suppressed_timeline_item_projects_suppressed_without_an_assump
         crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed,
         crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed,
         crate::loss::F3dLossCode::AssemblyJointActivationAssumed,
+        crate::loss::F3dLossCode::AssemblyJointMotionRecordUnbound,
+        crate::loss::F3dLossCode::AssemblyJointStateNative,
     ] {
         assert!(
             result
@@ -164,4 +164,71 @@ fn a_joint_with_a_suppressed_timeline_item_projects_suppressed_without_an_assump
             result.report().losses
         );
     }
+}
+
+#[test]
+fn the_light_bulb_of_a_joint_with_a_suppressed_timeline_item_reaches_its_feature() {
+    let bytes = include_bytes!("../../../../corpus/f3d/joint_suppressed.f3d");
+    let decode = |bytes: &[u8]| {
+        F3dCodec
+            .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
+            .expect("decode the corpus file")
+    };
+    let scopes =
+        crate::test_support::native_fixture::f3d_native(decode(bytes).ir()).design_parameter_scopes;
+    let unlit = crate::test_support::zip_fixture::with_scan(bytes, |scan| {
+        let types = crate::design::decode::meta::decode_types(scan).unwrap();
+        let motions =
+            crate::design::decode::joint_motion::decode_joint_motions(scan, &scopes, &types)
+                .unwrap();
+        assert!(motions.unnamed.is_empty());
+        let [motion] = motions.motions.as_slice() else {
+            panic!("one joint motion: {:#?}", motions.motions)
+        };
+        let state = motion.activation.expect("the state of the joint");
+        assert!(state.locked.is_none());
+        assert!(!state.suppressed.value && state.light_bulb.value);
+
+        let entry = scan
+            .entries
+            .iter()
+            .find(|entry| {
+                scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+            })
+            .expect("a Design stream");
+        let mut stream = scan.entry_bytes(&entry.name).unwrap().to_vec();
+        stream[usize::try_from(state.light_bulb.offset).unwrap()] = 0;
+        super::configuration_wire::replaced(bytes, &entry.name, &stream)
+    });
+
+    let result = decode(&unlit);
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Joint(joint) => Some((feature, joint)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(feature, joint)] = joints.as_slice() else {
+        panic!("one joint: {joints:#?}")
+    };
+    assert_eq!(
+        feature.suppressed,
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(true))
+    );
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "joint_light_bulb").unwrap();
+    assert_eq!(
+        joint.native_options.get(&name),
+        Some(&NativeOption::Bool(
+            cadmpeg_ir::design::dimension::Dimension::Literal(false)
+        ))
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::AssemblyJointStateNative.kind()));
 }

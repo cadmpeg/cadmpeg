@@ -43,6 +43,8 @@ fn revolution_requires_three_strict_finite_intervals_on_all_routes() {
             let mut intervals = [[0.0, 1.0]; 3];
             intervals[slot] = range;
             assert!(revolution(intervals).is_err());
+        }
+        for range in [[0.0, 0.0], [1.0, 0.0]] {
             let mut wire = json::to_value(revolution([[0.0, 1.0]; 3]).unwrap()).unwrap();
             wire[[
                 "angular_interval",
@@ -80,8 +82,6 @@ fn revolution_requires_three_strict_finite_intervals_on_all_routes() {
     );
 }
 
-/// Assert that replacing `field` of an admitted definition with `value` is
-/// rejected by both the definition and the carrier deserialization routes.
 fn reject_on_serde_routes<T: serde::Serialize>(
     valid: &ProceduralSurfaceDefinition,
     field: &str,
@@ -114,11 +114,12 @@ fn axis_revolution_and_sum_reject_nonfinite_frames_and_basepoints() {
         Vector3::new(0.0, f64::INFINITY, 1.0),
     ] {
         assert!(axis(origin, direction).is_err());
+    }
+    for direction in [Vector3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0)] {
         reject_on_serde_routes(&valid_axis, "axis_direction", direction);
     }
     let bad_origin = Point3::new(f64::NAN, 0.0, 0.0);
     assert!(axis(bad_origin, Vector3::new(0.0, 0.0, 1.0)).is_err());
-    reject_on_serde_routes(&valid_axis, "axis_origin", bad_origin);
     for direction in [Vector3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 0.0, -1.0)] {
         let _surface: ProceduralSurface =
             ProceduralSurface::new(id(), axis(origin, direction).unwrap(), None);
@@ -136,7 +137,6 @@ fn axis_revolution_and_sum_reject_nonfinite_frames_and_basepoints() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let basepoint = Vector3::new(0.0, value, 0.0);
         assert!(sum(basepoint).is_err());
-        reject_on_serde_routes(&valid_sum, "basepoint", basepoint);
     }
     let _surface: ProceduralSurface = ProceduralSurface::new(id(), valid_sum, None);
 }

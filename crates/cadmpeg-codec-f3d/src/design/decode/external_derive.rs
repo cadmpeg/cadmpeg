@@ -2,70 +2,44 @@
 //! The `ExternalDerived` record that names the source document of a derive
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
-use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
 use crate::container::ContainerScan;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
 };
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 
 use super::meta::metadata_for_bulk_stream;
 
-/// Type GUID of the record that holds a derive operation.
 pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
-/// Record version of the derive record.
 const EXTERNAL_DERIVE_VERSION: u32 = 4;
-/// Type GUID of a source body element.
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
-/// Type GUID of a source sketch element.
 const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
-/// Kind string that distinguishes a derive record from the other records of
-/// its type.
 const KIND: &str = "ExternalDerived";
-/// UTF-16 code units of [`KIND`].
 const KIND_UNITS: u32 = 15;
 
-/// Bytes of the indexed header: the three-digit LP-ASCII class tag and the u32
-/// record index.
 const HEADER_LEN: usize = 11;
-/// Largest distance from the end of the result run to the source asset GUID.
 const ASSET_SEARCH: usize = 16;
-/// Bytes between the kind string and the derived name.
 const NAME_GAP: usize = 8;
 
-/// One derive operation recorded in a Design stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignExternalDerive {
-    /// Record index of the derive record.
     pub(crate) record_index: u32,
-    /// GUID of the source document's Design asset.
     pub(crate) source_asset_guid: String,
-    /// Display name of the source document.
     pub(crate) source_name: String,
-    /// Display name of the derive operation.
     pub(crate) derived_name: String,
-    /// Records the derive record names between the source name and its first
-    /// source element, in order. They include the derived-base scope.
     pub(crate) scope_records: Vec<u64>,
-    /// Number of host result entities the record lists.
     pub(crate) result_count: usize,
-    /// Record indices, in the source document, of the source elements the
-    /// record lists, in order.
     pub(crate) source_targets: Vec<u64>,
-    /// Record indices, in the source document, of the source elements that
-    /// are bodies, in order.
     pub(crate) body_targets: Vec<u64>,
-    /// Record indices, in the source document, of the source elements that
-    /// are sketches, in order.
     pub(crate) sketch_targets: Vec<u64>,
 }
 
-/// Decodes every derive record of every Design stream in `scan`.
 pub(crate) fn decode_external_derives(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignExternalDerive>, CodecError> {
@@ -111,7 +85,6 @@ pub(crate) fn decode_external_derives(
     Ok(derives)
 }
 
-/// Reads the primary frame of a derive record, or `None` when it is not one.
 pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExternalDerive> {
     let (tag, after_tag) = lp_ascii(frame, 0)?;
     if tag.len() != 3
@@ -206,8 +179,6 @@ fn plain_reference(frame: &[u8], at: usize) -> Option<u64> {
     (target != 0 && target < u64::from(u32::MAX)).then_some(target)
 }
 
-/// A cross-document typed reference element at `at`: marker one, u64 target,
-/// marker one, u64 document key, a zero byte, and an LP-ASCII type GUID.
 fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usize)> {
     if *frame.get(at)? != 1
         || *frame.get(at.checked_add(element::DOCUMENT_MARKER)?)? != 1
@@ -222,22 +193,17 @@ fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usiz
         .then(|| ((target, key, type_guid.to_owned()), end))
 }
 
-/// A u32-length-prefixed printable ASCII string at `at`, and the offset after it.
 fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
     lp_ascii_filtered_view(frame, at, 0..=usize::MAX, |byte| {
         (0x20..0x7f).contains(byte)
     })
 }
 
-/// A u32-count-prefixed UTF-16LE name without control characters at `at`, and
-/// the offset after it.
 fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
     let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
     Some((text.to_owned_string(), end))
 }
 
-/// A u32-count-prefixed printable ASCII UTF-16LE string at `at`, and the
-/// offset after it.
 fn lp_utf16(frame: &[u8], at: usize) -> Option<(String, usize)> {
     let units = usize::try_from(View::u32_le_at(frame, at)?).ok()?;
     let start = at.checked_add(4)?;
