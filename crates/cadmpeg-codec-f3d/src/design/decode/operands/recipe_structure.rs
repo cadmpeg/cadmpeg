@@ -685,13 +685,19 @@ pub(super) fn edge_recipe_topology_triplet(
     words: &[i32],
     boundary_edge_count: std::num::NonZeroU32,
 ) -> Option<DesignTopologyRecipeTriplet> {
-    let [outer, middle, repeated_outer] = words else {
+    let [outer, middle, third] = words else {
         return None;
     };
-    if outer != repeated_outer {
-        return None;
+    let vertex = |word: i32| std::num::NonZeroU32::new(u32::try_from(word).ok()?);
+    let (outer, third) = (vertex(*outer)?, vertex(*third)?);
+    if third != outer {
+        return (third <= boundary_edge_count).then_some(DesignTopologyRecipeTriplet {
+            outer,
+            middle: *middle,
+            outer_end: Some(third),
+            incident: None,
+        });
     }
-    let outer = std::num::NonZeroU32::new(u32::try_from(*outer).ok()?)?;
     let vertex_ordinal = outer.get().checked_sub(1)?;
     let incident = if *middle == i32::try_from(outer.get()).ok()? {
         Some((
@@ -712,6 +718,7 @@ pub(super) fn edge_recipe_topology_triplet(
     Some(DesignTopologyRecipeTriplet {
         outer,
         middle: *middle,
+        outer_end: None,
         incident: incident.map(|(side, ordinal)| {
             cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
                 ordinal,

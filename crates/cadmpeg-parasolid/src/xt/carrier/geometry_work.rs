@@ -31,6 +31,21 @@ pub(crate) const MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK: usize = 8_000_000;
 // resource-cap: MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK = 4
 pub(crate) const MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK: usize = 8_000_000;
 
+/// Geometry evaluation work admitted for the tangent at one inner point of a
+/// chart that stores points alone. A chart has the work of its own points, so
+/// a chart whose supports are costly does not take the work of the next.
+pub(crate) const CHART_POINT_GEOMETRY_WORK: usize = 1 << 19;
+
+/// Geometry evaluation work admitted once for each such chart, for the first
+/// feet on its supports. They are searched without a near start, on each blend
+/// of a chain, however few points the chart has.
+pub(crate) const CHART_START_GEOMETRY_WORK: usize = 1 << 20;
+
+/// Geometry evaluation work admitted for the tangents of all charts of one
+/// decoded or written model that store points alone.
+// resource-cap: MAX_POINT_CHART_GEOMETRY_WORK = 4
+pub(crate) const MAX_POINT_CHART_GEOMETRY_WORK: usize = 1 << 29;
+
 pub(super) const GEOMETRY_WORK_PER_RECORD: usize = 4096;
 
 pub(crate) fn model_geometry_work_limit(floor: usize, records: usize) -> usize {
@@ -117,12 +132,14 @@ impl<'a> GeometryWorkBudget<'a> {
         )
     }
 
-    pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
+    pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) -> bool {
         let assumed = slice.take_blend_section_orders_assumed();
         let read = slice.take_blend_section_orders_read();
+        let any = !(assumed.is_empty() && read.is_empty());
         let mut cache = self.blend_frame_cache.borrow_mut();
         cache.extend_section_orders_assumed(assumed);
         cache.extend_section_orders_read(read);
+        any
     }
 
     pub(crate) fn clear_blend_frame_cache(&self) {
