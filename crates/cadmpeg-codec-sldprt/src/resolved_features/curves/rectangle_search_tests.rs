@@ -9,7 +9,7 @@ use super::unique_dimensioned_rectangle_markers;
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::math::Point2;
 
-const QUANTUM: f64 = super::EPS_CURVE_POSITION;
+use super::QUANTUM;
 
 fn marker(id: usize, u_mm: f64, v_mm: f64) -> SketchInputEntity {
     let mut marker = SketchInputEntity::new(

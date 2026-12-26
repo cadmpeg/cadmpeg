@@ -8,7 +8,7 @@ use super::endpoints::{
     minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::{quantize, NATIVE_TO_IR};
+use super::grid::{native_cell, QUANTUM};
 use super::markers::{
     compact_legacy_marker_body, finite_coordinate_pair, marker_head, marker_native_code,
     sketch_marker_follows, sketch_marker_prefix_at,
@@ -33,7 +33,6 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
 
 #[derive(Clone, Copy, Debug)]
@@ -2020,19 +2019,14 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     markers: &[&'a SketchInputEntity],
     dimensions_mm: &[f64],
 ) -> Option<[&'a SketchInputEntity; 4]> {
-    const QUANTUM: f64 = EPS_CURVE_POSITION;
     if dimensions_mm.len() < 2 {
         return None;
     }
     let mut cells = HashMap::<(i64, i64), Option<&'a SketchInputEntity>>::new();
     for marker in markers {
-        let Some([u, v]) = marker
+        let Some(cell) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-        else {
-            continue;
-        };
-        let Some(cell) = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM).cells()
+            .and_then(|stored| native_cell(stored.get()).cells())
         else {
             continue;
         };
