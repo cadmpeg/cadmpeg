@@ -41,7 +41,7 @@ fn split_top(plane: u64) -> [Value; 2] {
 fn read(features: Vec<Value>) -> CadIr {
     design_ir(
         &json!({"format": "solidcraft/87", "name": "Design", "units": "mm", "params": [],
-        "features": features}),
+        "features": Value::Array(features)}),
     )
 }
 

@@ -279,7 +279,7 @@ impl AssemblyPlan {
                         .map(Some)
                         .chain(nested.path.0.iter().map(|step| match &step.occurrence {
                             StepRef::Occurrence(id) => Some(id),
-                            _ => None,
+                            StepRef::Native(_) => None,
                         }));
                 let path = path.map(|step| occurrences.get(step?).copied());
                 hidden_occurrences.push(path.collect::<Option<_>>().ok_or_else(|| {
