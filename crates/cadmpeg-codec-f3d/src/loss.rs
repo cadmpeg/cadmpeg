@@ -137,6 +137,13 @@ pub(crate) enum F3dLossCode {
     ConstructionClosingFlagAssumed,
     SketchFixedPointAssumed,
     SketchCurveTailConstructionAssumed,
+    /// Sketch splines whose references, or whose u32 after the fit tolerance, no
+    /// settled form has, or that hold a value that is not usable at its place, are
+    /// read in the form that their other values fit.
+    SketchSplineLayoutAssumed,
+    /// Sketch lines, circles, arcs, and ellipses with an inline-typed reference after
+    /// their identity properties take their values from the bytes after it.
+    SketchTypedReferenceCurveAssumed,
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
@@ -167,6 +174,15 @@ pub(crate) enum F3dLossCode {
     ComponentBodyOwnerPlacementAgreed,
     StoredFrameOccurrence,
     LocalOccurrenceInstanceNameAssumed,
+    /// A fixed local occurrence frame with a source reference states the
+    /// occurrence key or places a component of a frame of another form, places
+    /// the owner of a posed external occurrence, or stands in the occurrence
+    /// chain of a component path. The other frame, the pose and the path are
+    /// assumed to hold.
+    LocalOccurrenceCarrierAssumed,
+    /// Fixed local occurrence frames are assumed to store a source reference
+    /// before their repeated component reference.
+    LocalOccurrenceSourceFrameAssumed,
     LocalOccurrenceOwnerCycle,
     LocalOccurrenceExpansionLimit,
     FeatureOccurrencePathUnresolved,
@@ -371,7 +387,11 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeWallBlockUnparsed,
     FeatureRectangularPatternDirectionRecordDisagrees,
     FeatureOutputStateChainUnbound,
+    /// An affected body slot has no unique active body in the selected BREP. A
+    /// slot whose body the state directly after the feature holds is not
+    /// reported, unless that state is an inference.
     FeatureOutputBodyUnbound,
+    FeatureSweepPathUnresolved,
     FeatureSweepResultModeInferred,
     FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
@@ -450,6 +470,7 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionFrameUnread,
     DimensionAngleSectorUnread,
     DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
@@ -579,6 +600,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeFaceControlAssumed,
     /// The place that an unsettled target word selects is assumed (DR-329).
     FeatureExtrudeTargetWordAssumed,
+    /// The faces that the face-extend option selects as the end of an Extrude
+    /// are assumed (DR-4774).
+    FeatureExtrudeFaceExtendAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
@@ -588,6 +612,9 @@ pub(crate) enum F3dLossCode {
     /// The prefix byte `1` before the operation of an Extrude is assumed to
     /// keep the fields behind it (DR-4586).
     FeatureExtrudePrefixByteAssumed,
+    /// The byte `1` before the measurement word of a thin Extrude is assumed to
+    /// keep the thin-wall block behind it (DR-4208B).
+    FeatureExtrudeWallBlockFlagAssumed,
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
@@ -692,7 +719,9 @@ pub(crate) enum F3dLossCode {
     FeatureFormTrackingFixedSlotsAssumed,
     FeatureFormSerializerReferenceUnresolved,
     FeatureFormMembershipConflict,
-    FeatureScaleFrameLengthFormAssumed,
+    /// A Scale scope stores what the specification states for no uniform or
+    /// per-axis record; its members are read in the order of the stated records.
+    FeatureScaleLayoutAssumed,
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
     FeatureWorkAxisInputRolesUnchecked,
@@ -794,6 +823,13 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     FeatureSplitSketchNormalAssumed,
     FeatureSelectionSketchOrBodyAssumed,
+    /// A `DerivedContext` record that a feature links is read in the form
+    /// that the version of its base type is assumed to select. The document
+    /// that it names is read as the source of its derive, and a body element
+    /// with the source identity of the root component element as a body in
+    /// it. Records are read as naming one
+    /// document, one of several definitions as that document, or none.
+    FeatureDerivedSourceAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
@@ -1082,6 +1118,8 @@ impl F3dLossCode {
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchSplineLayoutAssumed => "sketch.spline-layout-assumed",
+            Self::SketchTypedReferenceCurveAssumed => "sketch.typed-reference-curve-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -1111,6 +1149,10 @@ impl F3dLossCode {
             Self::StoredFrameOccurrence => "assembly.stored-frame-occurrence",
             Self::LocalOccurrenceInstanceNameAssumed => {
                 "assembly.local-occurrence-instance-name-assumed"
+            }
+            Self::LocalOccurrenceCarrierAssumed => "assembly.local-occurrence-carrier-assumed",
+            Self::LocalOccurrenceSourceFrameAssumed => {
+                "assembly.local-occurrence-source-frame-assumed"
             }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::ComponentBodyOwnerRosterAssumed => "assembly.component-body-owner-roster-assumed",
@@ -1372,6 +1414,7 @@ impl F3dLossCode {
             }
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
+            Self::FeatureSweepPathUnresolved => "feature.sweep-path-unresolved",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
             Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
@@ -1476,6 +1519,7 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionFrameUnread => "dimension.frame-unread",
             Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
             Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
@@ -1645,12 +1689,14 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
             Self::FeatureExtrudeTargetWordAssumed => "feature.extrude-target-word-assumed",
+            Self::FeatureExtrudeFaceExtendAssumed => "feature.extrude-face-extend-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
             }
             Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
             Self::FeatureExtrudePrefixByteAssumed => "feature.extrude-prefix-byte-assumed",
+            Self::FeatureExtrudeWallBlockFlagAssumed => "feature.extrude-wall-block-flag-assumed",
             Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
                 "feature.extrude-shape-target-ordinal-assumed"
             }
@@ -1791,7 +1837,7 @@ impl F3dLossCode {
                 "feature.form-serializer-reference-unresolved"
             }
             Self::FeatureFormMembershipConflict => "feature.form-membership-conflict",
-            Self::FeatureScaleFrameLengthFormAssumed => "feature.scale-frame-length-form-assumed",
+            Self::FeatureScaleLayoutAssumed => "feature.scale-layout-assumed",
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
             Self::FeatureWorkAxisInputRolesUnchecked => "feature.work-axis-input-roles-unchecked",
@@ -1931,6 +1977,7 @@ impl F3dLossCode {
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
+            Self::FeatureDerivedSourceAssumed => "feature.derived-source-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
             Self::FeatureSurfaceExtendMethodUnresolved => {
@@ -2339,6 +2386,8 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -2367,6 +2416,8 @@ impl F3dLossCode {
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
             | Self::LocalOccurrenceInstanceNameAssumed
+            | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -2513,6 +2564,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -2585,6 +2637,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -2699,10 +2752,12 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetWordAssumed
+            | Self::FeatureExtrudeFaceExtendAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -2792,7 +2847,7 @@ impl F3dLossCode {
             | Self::FeatureFormTrackingFixedSlotsAssumed
             | Self::FeatureFormSerializerReferenceUnresolved
             | Self::FeatureFormMembershipConflict
-            | Self::FeatureScaleFrameLengthFormAssumed
+            | Self::FeatureScaleLayoutAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisInputRolesUnchecked
@@ -2884,6 +2939,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3110,6 +3166,8 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -3272,6 +3330,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -3364,6 +3423,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -3458,10 +3518,12 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetWordAssumed
+            | Self::FeatureExtrudeFaceExtendAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -3551,7 +3613,7 @@ impl F3dLossCode {
             | Self::FeatureFormTrackingFixedSlotsAssumed
             | Self::FeatureFormSerializerReferenceUnresolved
             | Self::FeatureFormMembershipConflict
-            | Self::FeatureScaleFrameLengthFormAssumed
+            | Self::FeatureScaleLayoutAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisInputRolesUnchecked
@@ -3643,6 +3705,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3745,6 +3808,8 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
             | Self::LocalComponentPathNative
@@ -4036,6 +4101,8 @@ mod tests {
                 "feature.construction-closing-flag-assumed",
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.spline-layout-assumed",
+                "sketch.typed-reference-curve-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
@@ -4064,6 +4131,8 @@ mod tests {
                 "assembly.component-body-owner-placement-agreed",
                 "assembly.stored-frame-occurrence",
                 "assembly.local-occurrence-instance-name-assumed",
+                "assembly.local-occurrence-carrier-assumed",
+                "assembly.local-occurrence-source-frame-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",
@@ -4251,6 +4320,7 @@ mod tests {
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
+                "feature.sweep-path-unresolved",
                 "feature.sweep-result-mode-inferred",
                 "feature.sweep-rail-turn-assumed",
                 "feature.pipe-path-parameterization-assumed",
@@ -4320,6 +4390,7 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.frame-unread",
                 "dimension.angle-sector-unread",
                 "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
@@ -4444,10 +4515,12 @@ mod tests {
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-word-assumed",
+                "feature.extrude-face-extend-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
                 "feature.extrude-prefix-byte-assumed",
+                "feature.extrude-wall-block-flag-assumed",
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
@@ -4537,7 +4610,7 @@ mod tests {
                 "feature.form-tracking-fixed-slots-assumed",
                 "feature.form-serializer-reference-unresolved",
                 "feature.form-membership-conflict",
-                "feature.scale-frame-length-form-assumed",
+                "feature.scale-layout-assumed",
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
                 "feature.work-axis-input-roles-unchecked",
@@ -4628,6 +4701,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

@@ -54,6 +54,139 @@ fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread(
     );
 }
 
+/// [`project_blob`] of a document with the parameter scopes `scopes`, with the
+/// features whose bodies its states give.
+pub(super) fn project_scopes(
+    design: &mut Design,
+    tails: &Tails<'_>,
+    smbh: &[u8],
+    body_states: &[i64],
+    scopes: Vec<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope>,
+) -> (Vec<LossNote>, crate::design_v11::StatedOutputs) {
+    let bytes = f3d_with_smbh(smbh);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("the archive opens");
+    let scan = crate::container::scan(&ctx, root).expect("the archive scans");
+    let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
+    let scope_histories = std::collections::HashMap::new();
+    let history_owners = std::collections::HashMap::new();
+    let walk = crate::design_v11::Walk {
+        histories: crate::design_v11::states::HistorySource::Member(&scan),
+        scope_histories: &scope_histories,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let body_states = crate::design_v11::states::histories(walk.histories)
+        .expect("the archive reads")
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|history| {
+            body_states
+                .iter()
+                .filter_map(move |state| history.states.get(state).cloned())
+        })
+        .collect();
+    let records = crate::design_v11::records::Records {
+        body_states,
+        design_parameter_scopes: scopes,
+        ..Default::default()
+    };
+    let mut losses = Vec::new();
+    let projection = project(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut design.ir,
+        (&records, &walk),
+        &design.scope,
+        tails,
+        &mut losses,
+    )
+    .expect("the states project");
+    assert!(projection.carried.is_empty());
+    (losses, projection.stated_outputs)
+}
+
+/// The names of the items of a timeline of `items` that still report one
+/// unbound output once the states are stated. Each item changed the first of
+/// three bodies, of which state `n` holds the first `n - 1`.
+fn reported(items: &[(&'static str, Option<i64>)]) -> Vec<&'static str> {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let smbh = crate::test_support::history_stream::DesignScale {
+        states: 3,
+        bodies: 3,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "three bodies");
+    let geometry = decoded.ir().geometry.clone();
+    let first = geometry.bodies[0].id.clone();
+    let names = items.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    let mut design = design(&names, names[names.len() - 1], geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    let mut tails = Tails::new();
+    let mut scopes = Vec::new();
+    let mut losses = Vec::new();
+    for (record, (name, state)) in (10_u32..).zip(items) {
+        if let Some(state) = *state {
+            let tail = Tail {
+                state: Some(state),
+                previous: Some(state - 1),
+                flags: None,
+                history: None,
+                linked: &[],
+            };
+            tails.insert((STREAM, u64::from(record)), tail);
+        }
+        let id = format!("{STREAM}:design-parameter-scope#{record}");
+        let mut scope =
+            DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
+        scope.unbound_outputs = vec![first.clone()];
+        scopes.push(scope);
+        losses.push(F3dLossCode::FeatureOutputBodyUnbound.note(format!(
+            "{} has 1 affected body slot(s) without a unique active body in its BREP namespace.",
+            feature_id(name)
+        )));
+    }
+    let reports = losses.clone();
+    let (_, outputs) = project_scopes(&mut design, &tails, &smbh, &[2], scopes);
+    outputs.note(&mut losses);
+    names
+        .into_iter()
+        .zip(reports)
+        .filter(|(_, report)| losses.contains(report))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// No state follows the current item `y`. The state after `x` is a stored
+/// state, and the walk infers the one before it.
+#[test]
+fn an_unbound_output_stays_reported_where_the_walk_infers_the_state() {
+    assert_eq!(
+        reported(&[("x", Some(2)), ("y", Some(3))]),
+        ["y"],
+        "each state is stored"
+    );
+    assert_eq!(
+        reported(&[("joint", None), ("x", Some(3)), ("y", Some(4))]),
+        ["joint", "y"],
+        "a body that no item makes"
+    );
+    assert_eq!(
+        reported(&[("x", Some(2)), ("joint", None), ("y", Some(4))]),
+        ["joint", "y"],
+        "a gap"
+    );
+    assert_eq!(
+        reported(&[("x", Some(2)), ("a", None), ("y", Some(4))]),
+        ["a", "y"],
+        "an item that takes a gap"
+    );
+}
+
 #[test]
 fn a_body_before_the_first_item_of_a_history_is_charged() {
     let design = design(&["a", "b"], "b", vec![body("1", None)]);

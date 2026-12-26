@@ -357,6 +357,7 @@ fn parameters_with_scalars_and_records(
     .parameters(
         &ir.design.scopes[0].definition,
         &super::super::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded,
             length_unit,
             length_places,

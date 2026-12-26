@@ -639,6 +639,19 @@ pub(crate) struct NestedFeature {
     pub(crate) headed: bool,
 }
 
+/// The turn words of a helix (`moHelix_c`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HelixWords {
+    /// The number of the helix feature.
+    pub(crate) feature: u32,
+    /// Whether the helix advances along the normal of its sketch, or against it.
+    pub(crate) along_normal: bool,
+    /// Whether it turns clockwise about that normal.
+    pub(crate) clockwise: bool,
+    /// The advance per turn, in metres.
+    pub(crate) pitch_m: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
@@ -855,6 +868,54 @@ pub(crate) enum MeshSource {
     Feature(u32),
 }
 
+/// How a reference places a plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PlaneRelation {
+    Coincident,
+    Parallel,
+    Perpendicular,
+    Tangent,
+    /// At this angle, in radians.
+    Angle(f64),
+    /// Midway between this reference and another one.
+    Midway,
+}
+
+/// One reference of a plane that constraints place.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPlaneReference {
+    /// `None` for an angle that the walk did not read.
+    pub(crate) relation: Option<PlaneRelation>,
+    /// What the reference names, where it names one entity.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
+/// The references of a plane that constraints place (`moConstraintRefplaneInterfaceData_c`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPlane {
+    /// The name of the plane.
+    pub(crate) name: String,
+    pub(crate) references: Vec<WalkedPlaneReference>,
+}
+
+/// How the reference of a point places it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointPlace {
+    /// On a curve, at this distance in metres along it.
+    AlongCurve(f64),
+    /// At the center of an edge.
+    EdgeCenter,
+}
+
+/// The reference of a point, and where its data object ends.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPoint {
+    pub(crate) end: usize,
+    pub(crate) place: PointPlace,
+    /// What the reference names, where it names one entity.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
@@ -931,7 +992,8 @@ pub(crate) enum WalkedEndTarget {
         foreign: Option<ForeignVertex>,
     },
     Plane(u32),
-    Body(Vec<u32>),
+    /// A solid or surface body, by one of its faces.
+    Body(Box<WalkedEntity>),
 }
 
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
@@ -1018,6 +1080,11 @@ pub(crate) struct Reader<'b> {
     pub(crate) wraps: Vec<WalkedWrap>,
     /// The drafts read, in stream order.
     pub(crate) drafts: Vec<WalkedDraft>,
+    /// The references of the planes that constraints place, in stream order.
+    pub(crate) plane_references: Vec<WalkedPlane>,
+    /// The turn words of each helix read, in stream order.
+    pub(crate) helices: Vec<HelixWords>,
+    pub(crate) point_references: Vec<WalkedPoint>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1095,6 +1162,37 @@ pub(crate) struct PatternSeedList {
     pub(crate) directions: [Option<WalkedEntity>; 2],
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<TablePatternData>,
+}
+
+/// The walked skipped-instance records of a table-driven pattern (`moTablePatternItemId_c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TablePatternSkipped {
+    /// Distinct one-based row indices in `1..=points.len()`, sorted in ascending order.
+    Rows(Vec<u32>),
+    /// A skipped-instance array contained a malformed, duplicate, or out-of-range entry.
+    Unread,
+}
+
+impl Default for TablePatternSkipped {
+    fn default() -> Self {
+        Self::Rows(Vec::new())
+    }
+}
+
+/// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TablePatternData {
+    /// Ordered `(x, y)` copy coordinates in metres, in the referenced coordinate system's frame.
+    pub(crate) points: Vec<[f64; 2]>,
+    /// The feature source id of the referenced `moCoordSys_c`, if stated.
+    pub(crate) coordinate_system: Option<u32>,
+    /// The world-space reference point in metres from the trailing triple.
+    pub(crate) reference_point: [f64; 3],
+    /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
+    pub(crate) has_selected_reference_point: bool,
+    /// Skipped one-based table row indices, or `Unread` when the skip array could not be decoded.
+    pub(crate) skipped_instances: TablePatternSkipped,
 }
 
 /// The values of a circular body pattern that have no portable
@@ -1179,6 +1277,9 @@ pub(crate) struct Snapshot {
     split_lines: usize,
     wraps: usize,
     drafts: usize,
+    plane_references: usize,
+    helices: usize,
+    point_references: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1283,6 +1384,9 @@ impl<'b> Reader<'b> {
             split_lines: Vec::new(),
             wraps: Vec::new(),
             drafts: Vec::new(),
+            plane_references: Vec::new(),
+            helices: Vec::new(),
+            point_references: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1428,6 +1532,9 @@ impl<'b> Reader<'b> {
             split_lines: self.split_lines.len(),
             wraps: self.wraps.len(),
             drafts: self.drafts.len(),
+            plane_references: self.plane_references.len(),
+            helices: self.helices.len(),
+            point_references: self.point_references.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1521,6 +1628,9 @@ impl<'b> Reader<'b> {
         self.split_lines.truncate(snapshot.split_lines);
         self.wraps.truncate(snapshot.wraps);
         self.drafts.truncate(snapshot.drafts);
+        self.plane_references.truncate(snapshot.plane_references);
+        self.helices.truncate(snapshot.helices);
+        self.point_references.truncate(snapshot.point_references);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -1711,6 +1821,7 @@ impl<'b> Reader<'b> {
             other_sources: false,
             mirror_plane: None,
             reverse: None,
+            table_pattern: None,
         });
     }
 
@@ -1855,6 +1966,14 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.mirror_plane = plane;
+        }
+    }
+
+    /// Give the seed list of the table-driven pattern being read its walked
+    /// table fields (sldprt.md §2.3).
+    pub(crate) fn note_table_pattern(&mut self, data: TablePatternData) {
+        if let Some(list) = self.open_pattern_list() {
+            list.table_pattern = Some(data);
         }
     }
 
@@ -2663,6 +2782,20 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn entity_from(&self, start: usize) -> Option<WalkedEntity> {
         self.entity_in(start..usize::MAX)
+    }
+
+    /// Keep the reference of a point, whose component stands in `named`.
+    pub(crate) fn note_point_reference(
+        &mut self,
+        named: std::ops::Range<usize>,
+        place: PointPlace,
+    ) {
+        let entity = self.entity_in(named);
+        self.point_references.push(WalkedPoint {
+            end: self.p,
+            place,
+            entity,
+        });
     }
 
     pub(crate) fn entity_in(&self, span: std::ops::Range<usize>) -> Option<WalkedEntity> {

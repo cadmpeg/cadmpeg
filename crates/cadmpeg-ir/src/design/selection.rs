@@ -978,7 +978,7 @@ pub struct Witness {
     deny_unknown_fields
 )]
 pub enum PickDomain {
-    /// An interval in the parameter of the edge's carrier.
+    /// An interval in the parameter of the carrier of an edge or of a spatial-sketch curve.
     EdgeInterval {
         /// The start of the interval.
         start: FiniteReal,

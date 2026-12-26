@@ -37,7 +37,7 @@ pub(super) fn validate_edge_identity_operands<'a>(
                 operands,
                 &native.design_construction_operand_identities,
                 &native.design_parameter_scopes,
-                history::binding_histories::BindingHistories::Shared(histories),
+                histories,
                 scope_histories,
                 &HashSet::new(),
             );
@@ -120,7 +120,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &mut expected_operands,
         &native.construction_recipes,
         &native.design_parameter_scopes,
-        history::binding_histories::BindingHistories::Shared(&native.asm_histories),
+        &native.asm_histories,
     );
     history::combine_tools::bind_combine_tools(
         &mut expected_operands,

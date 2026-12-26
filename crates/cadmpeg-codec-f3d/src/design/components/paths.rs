@@ -64,6 +64,19 @@ pub(crate) fn follow_chain(
     Some((container?, contained))
 }
 
+/// Whether an occurrence of `chain` is a fixed frame with a source reference.
+pub(crate) fn passes_sourced_frame(
+    chain: &[u64],
+    stream: &str,
+    carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
+) -> bool {
+    chain.iter().any(|&record| {
+        carriers
+            .get(&(stream, record))
+            .is_some_and(|carrier| carrier.has_fixed_source_record())
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Supersession {
     OccurrenceMoved,
@@ -76,6 +89,9 @@ pub(crate) enum Supersession {
 pub(crate) struct ChainFindings<'a> {
     pub(crate) superseded: BTreeMap<(&'a str, u64), Supersession>,
     pub(crate) unresolved_chains: BTreeSet<(&'a str, u64)>,
+    /// The carriers whose chain leaves its containers after a fixed frame with
+    /// a source reference. They are assumed to keep their pose.
+    pub(crate) kept: BTreeSet<(&'a str, u64)>,
 }
 
 pub(crate) fn chain_findings<'a>(
@@ -101,7 +117,11 @@ pub(crate) fn chain_findings<'a>(
             Some(ChainSits {
                 containers: true,
                 target: true,
+                ..
             }) => {}
+            Some(ChainSits { sourced: true, .. }) => {
+                findings.kept.insert(key);
+            }
             Some(ChainSits { containers, .. }) => {
                 let supersession = if numbered && containers {
                     Supersession::OccurrenceMoved
@@ -142,6 +162,8 @@ fn closes_with_numbers(path: &DesignComponentPath) -> bool {
 struct ChainSits {
     containers: bool,
     target: bool,
+    /// A containing occurrence is a fixed frame with a source reference.
+    sourced: bool,
 }
 
 /// Compare the chain of `path` with the component structure.
@@ -172,6 +194,7 @@ fn chain_sits(
     names_target(path, target).then_some(ChainSits {
         containers,
         target: target.owner_entity == holder,
+        sourced: passes_sourced_frame(containing, stream, carriers),
     })
 }
 

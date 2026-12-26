@@ -870,15 +870,16 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        let curve_xmt = fields
-            .curve
-            .map(u32::from)
-            .filter(|xmt| *xmt > 1)
-            .or_else(|| {
-                edge_fin_curve_xmt(graph, fin.xmt(), |xmt| {
+        let edge_curve_xmt = fields.curve.map(u32::from).filter(|xmt| *xmt > 1);
+        let fin_curve = edge_curve_xmt
+            .is_none()
+            .then(|| {
+                edge_fin_curve(graph, fin.xmt(), |xmt| {
                     curves.contains_key(&xmt) || pcurves.contains_key(&xmt)
                 })
-            });
+            })
+            .flatten();
+        let curve_xmt = edge_curve_xmt.or(fin_curve.map(|(_, xmt)| xmt));
         let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
@@ -985,6 +986,29 @@ pub(crate) fn emit_topology(
             }
             (None, None)
         };
+        // A null EDGE.curve states no curve sense: a carrier lifted from a
+        // FIN.curve takes its direction from the FIN that names it.
+        let lifted_sense = fin_curve
+            .filter(|_| lifted.is_some() && pole.and_then(FinitePoint3::new).is_none())
+            .and_then(|(owner, xmt)| {
+                let trim = graph
+                    .get(NodeKind::TrimmedCurve, xmt)
+                    .and_then(|_| trim_ranges.get(&xmt));
+                let runs_along_carrier = match trim {
+                    Some([first, last]) => first < last,
+                    None => {
+                        curve_sense(graph, reversed_curves, xmt)
+                            != Some(cadmpeg_ir::topology::Sense::Reversed)
+                    }
+                };
+                let fin_forward =
+                    graph.fin_fields_of(owner)?.sense == cadmpeg_ir::topology::Sense::Forward;
+                Some(if fin_forward == runs_along_carrier {
+                    cadmpeg_ir::topology::Sense::Forward
+                } else {
+                    cadmpeg_ir::topology::Sense::Reversed
+                })
+            });
         edge_inputs.push((
             node,
             fields,
@@ -998,6 +1022,7 @@ pub(crate) fn emit_topology(
             trim_unbound,
             pole,
             lifted,
+            lifted_sense,
         ));
     }
     drop(source_index);
@@ -1014,6 +1039,7 @@ pub(crate) fn emit_topology(
         trim_unbound,
         pole,
         lifted,
+        lifted_sense,
     ) in edge_inputs
     {
         if curve.is_none() {
@@ -1249,11 +1275,13 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        let sense = fields
-            .curve
-            .filter(|target| u32::from(*target) > 1)
-            .map(u32::from)
-            .and_then(|target| curve_sense(graph, reversed_curves, target));
+        let sense = lifted_sense.or_else(|| {
+            fields
+                .curve
+                .filter(|target| u32::from(*target) > 1)
+                .map(u32::from)
+                .and_then(|target| curve_sense(graph, reversed_curves, target))
+        });
         let [mut start, mut end] = ends_along_curve(fin_fields.sense, sense, start, end);
         let mut against_source = sense == Some(cadmpeg_ir::topology::Sense::Reversed);
         let id: EdgeId = scope.id_from_display_kind(
@@ -2806,11 +2834,13 @@ pub(crate) fn retain_unresolved_topology_carriers(
     Ok(())
 }
 
-fn edge_fin_curve_xmt(
+/// The first `FIN.curve` that `resolves` accepts among the FINs of an edge, in
+/// radial order from `first_fin`, and the FIN that names it, which comes first.
+fn edge_fin_curve(
     graph: &Graph,
     first_fin: u32,
     resolves: impl Fn(u32) -> bool,
-) -> Option<u32> {
+) -> Option<(u32, u32)> {
     let mut visited = BTreeSet::new();
     let mut current = first_fin;
     while visited.insert(current) {
@@ -2820,7 +2850,7 @@ fn edge_fin_curve_xmt(
             .map(u32::from)
             .filter(|xmt| *xmt > 1 && resolves(*xmt))
         {
-            return Some(xmt);
+            return Some((current, xmt));
         }
         current = u32::from(fields.other?);
     }

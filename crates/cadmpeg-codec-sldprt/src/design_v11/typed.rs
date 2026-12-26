@@ -40,6 +40,8 @@ pub(super) struct Typed<'a> {
     pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) conic_ratio: HashSet<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
@@ -48,6 +50,7 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: SketchNotes,
     pub(super) operations: Vec<LossNote>,
     pub(super) unread: Vec<(FeatureId, &'static str)>,
+    pub(super) configured_unread: Vec<(FeatureId, &'static str)>,
     pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     pub(super) configured: Vec<Stated>,
     pub(super) active: Vec<Feature>,
@@ -105,6 +108,15 @@ pub(super) struct Scope<'a> {
     pub(super) active: Option<&'a ConfigurationId>,
     pub(super) built: Option<usize>,
     pub(super) sheet: sheet_metal::Inputs<'a>,
+}
+
+/// Those of `features` that are suppressed, or that stand after the first `built` ones.
+fn idle(features: &[Feature], built: Option<usize>) -> HashSet<FeatureId> {
+    let features = features.iter().enumerate();
+    let idle = features.filter(|(index, feature)| {
+        feature.is_suppressed() || built.is_some_and(|built| *index >= built)
+    });
+    idle.map(|(_, feature)| feature.id.clone()).collect()
 }
 
 pub(super) fn project<'a>(
@@ -202,6 +214,7 @@ pub(super) fn project<'a>(
                     .find(|feature| swept::changes_body(feature, read))
             })
             .map(|feature| feature.id.clone()),
+        idle: idle(&timeline.features, scope.built),
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
@@ -219,6 +232,14 @@ pub(super) fn project<'a>(
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
     let mut active = Vec::new();
+    let mut configured_unread = Vec::new();
+    let mut push_unread = |items: Vec<(FeatureId, &'static str)>| {
+        for item in items {
+            if !configured_unread.contains(&item) {
+                configured_unread.push(item);
+            }
+        }
+    };
     let mut lanes = scope.configured.iter();
     if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
         context.read = read;
@@ -231,12 +252,14 @@ pub(super) fn project<'a>(
         context.stated_profiles = stated_profiles(nodes);
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         active.clone_from(&untyped);
-        ops::project(&mut active, &context);
+        let projected = ops::project(&mut active, &context);
+        push_unread(projected.table_pattern_unread_operands());
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut turns: HashSet<ParameterId> = operations.turns.iter().cloned().collect();
     let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
         context.read = read;
@@ -253,7 +276,11 @@ pub(super) fn project<'a>(
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
+        if scope.active != Some(configuration) {
+            push_unread(projected.table_pattern_unread_operands());
+        }
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        turns.extend(projected.turns.iter().cloned());
         external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
@@ -299,7 +326,7 @@ pub(super) fn project<'a>(
     let loss = loss(&sketches.unprojected);
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let mut notes = operations.notes();
+    let mut notes = operations.notes_with_configured(&configured_unread);
     notes.extend(sketch_records_unread(
         &operations.picked_sketches(),
         &sketches,
@@ -378,6 +405,7 @@ pub(super) fn project<'a>(
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
         conic_ratio,
+        turns,
         sketches,
         names,
         loss,
@@ -386,6 +414,7 @@ pub(super) fn project<'a>(
         sketch_notes,
         operations: notes,
         unread: operations.unread_operands(),
+        configured_unread,
         extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,
@@ -902,6 +931,33 @@ mod tests {
     use super::super::profile_check::Difference;
     use super::super::sketch::selection;
     use crate::loss::SldprtLossCode;
+
+    #[test]
+    fn a_suppressed_or_rolled_back_feature_is_idle() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+        use cadmpeg_test_support::design::bare_feature;
+        use cadmpeg_test_support::ids::mint;
+
+        let feature = |key: &str, suppressed: bool| {
+            let id = mint::<FeatureId>(&format!("synthetic:test:feature#{key}"));
+            let sketch = mint::<SketchId>("synthetic:test:sketch#one");
+            let mut feature = bare_feature(id, FeatureOperation::Sketch(sketch));
+            feature.suppressed = Some(Dimension::Literal(suppressed));
+            feature
+        };
+        let features = [feature("a", false), feature("b", true), feature("c", false)];
+        let idle = |built| {
+            let idle = super::idle(&features, built);
+            features
+                .iter()
+                .map(|feature| idle.contains(&feature.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(idle(None), [false, true, false]);
+        assert_eq!(idle(Some(2)), [false, true, true]);
+    }
 
     #[test]
     fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {

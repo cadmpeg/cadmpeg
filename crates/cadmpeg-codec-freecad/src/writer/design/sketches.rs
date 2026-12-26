@@ -62,7 +62,7 @@ pub(super) struct WrittenSketch {
     pub(super) construction_lines: Vec<SketchEntityId>,
 }
 
-fn principal(entity: &PrincipalEntity) -> Option<Frame> {
+fn principal(entity: PrincipalEntity) -> Option<Frame> {
     let origin = [0.0; 3];
     match entity {
         PrincipalEntity::XyPlane => Some(Frame {
@@ -112,7 +112,7 @@ fn frame(out: &mut Out<'_>, sketch: &Sketch) -> Option<Frame> {
         };
         for picked in members.as_slice() {
             entity = entity.or_else(|| match &picked.target {
-                PickTarget::Principal { entity, .. } => Some(entity.clone()),
+                PickTarget::Principal { entity, .. } => Some(*entity),
                 PickTarget::Datum { feature, .. } => out
                     .ir
                     .design
@@ -130,7 +130,7 @@ fn frame(out: &mut Out<'_>, sketch: &Sketch) -> Option<Frame> {
             });
         }
     }
-    let frame = principal(entity.as_ref()?)?;
+    let frame = principal(entity?)?;
     out.loss(
         FreecadLossCode::WriterDesignReadingAssumed,
         format!(
@@ -156,7 +156,7 @@ fn principal_input(
             .as_slice()
             .iter()
             .find_map(|picked| match &picked.target {
-                PickTarget::Principal { entity, .. } => Some(entity.clone()),
+                PickTarget::Principal { entity, .. } => Some(*entity),
                 _ => None,
             })
     })
@@ -429,7 +429,7 @@ fn straight_ref(line: Straight) -> (i64, i64) {
 }
 
 fn index(geometry: usize) -> i64 {
-    i64::try_from(geometry).expect("a Sketcher geometry index fits i64")
+    i64::try_from(geometry).unwrap_or(i64::MAX)
 }
 
 /// One `Sketcher::Constraint` row.

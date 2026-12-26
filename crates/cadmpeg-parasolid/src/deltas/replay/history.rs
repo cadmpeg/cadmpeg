@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Delta, MainLine, MainLineError, ReplayError};
+use super::{Delta, MainLine, MainLineError, ReplayError, State};
 use crate::records::node_type::{BODY, EDGE, FACE, MEMBER_OF_GROUP, VERTEX};
 use crate::records::{DeltasRecords, PrimaryRecords};
 
@@ -42,18 +42,63 @@ impl std::error::Error for HistoryError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MarkOrdinal(usize);
 
-#[derive(Debug, Clone, Copy)]
-struct Membership {
-    created: MarkOrdinal,
-    group: u32,
-    owner: u32,
+/// The GROUP and the entity that a `MEMBER_OF_GROUP` node joins.
+type Membership = (u32, u32);
+
+/// The memberships that every state from the replay's mark to the current mark
+/// holds, with the number of nodes that state each one.
+struct Held(BTreeMap<Membership, usize>);
+
+fn membership(state: &State<'_>, xmt: u32) -> Option<Membership> {
+    let node = state.nodes.get(&xmt)?;
+    if node.kind() != MEMBER_OF_GROUP {
+        return None;
+    }
+    match *node.pointer_targets()? {
+        [group, owner, ..] => Some((group, owner)),
+        _ => None,
+    }
+}
+
+impl Held {
+    fn at_partition(state: &State<'_>) -> Self {
+        let mut nodes = BTreeMap::new();
+        for membership in state.nodes.keys().filter_map(|&xmt| membership(state, xmt)) {
+            *nodes.entry(membership).or_default() += 1;
+        }
+        Self(nodes)
+    }
+
+    /// Replace the nodes that state `left` with the nodes that state
+    /// `entered`, and return the memberships that no node states any more.
+    fn step(&mut self, left: &[Membership], entered: &[Membership]) -> Vec<Membership> {
+        for membership in entered {
+            if let Some(nodes) = self.0.get_mut(membership) {
+                *nodes += 1;
+            }
+        }
+        left.iter()
+            .copied()
+            .filter(|membership| {
+                let Some(nodes) = self.0.get_mut(membership) else {
+                    return false;
+                };
+                *nodes -= 1;
+                let none = *nodes == 0;
+                if none {
+                    self.0.remove(membership);
+                }
+                none
+            })
+            .collect()
+    }
 }
 
 /// The history that a complete main-line replay states of one partition.
 #[derive(Debug, Clone)]
 pub struct PartitionHistory {
     created: BTreeMap<u32, MarkOrdinal>,
-    memberships: BTreeMap<u32, Membership>,
+    memberships: BTreeMap<Membership, MarkOrdinal>,
     surfaces: BTreeMap<u32, u32>,
     redundant: BTreeSet<u32>,
 }
@@ -110,6 +155,7 @@ impl PartitionHistory {
                 .collect(),
             redundant: BTreeSet::new(),
         };
+        let mut held = Held::at_partition(walk.state());
         let mut same_as_partition = true;
         for (applied, delta) in line.deltas.iter().enumerate() {
             let ordinal = MarkOrdinal(line.deltas.len() - applied);
@@ -122,26 +168,19 @@ impl PartitionHistory {
                     continue;
                 }
                 out.created.insert(xmt, ordinal);
-                if entry.kind() != MEMBER_OF_GROUP {
-                    continue;
-                }
-                let targets = walk
-                    .state()
-                    .nodes
-                    .get(&xmt)
-                    .and_then(super::StateNode::pointer_targets);
-                if let Some(&[group, owner, ..]) = targets.as_deref() {
-                    out.memberships.insert(
-                        xmt,
-                        Membership {
-                            created: ordinal,
-                            group,
-                            owner,
-                        },
-                    );
-                }
             }
+            let touched: BTreeSet<u32> = delta.touched_xmt().collect();
+            let memberships = |state: &State<'_>| -> Vec<Membership> {
+                touched
+                    .iter()
+                    .filter_map(|&xmt| membership(state, xmt))
+                    .collect()
+            };
+            let left = memberships(walk.state());
             walk.step().map_err(HistoryError::Replay)?;
+            for membership in held.step(&left, &memberships(walk.state())) {
+                out.memberships.insert(membership, ordinal);
+            }
             topology = topology + restored_topology(delta) - created_topology(delta);
             same_as_partition &= delta.is_empty();
         }
@@ -166,15 +205,13 @@ impl PartitionHistory {
         self.created(*self.surfaces.get(&face)?)
     }
 
-    /// The mark whose change creates the `MEMBER_OF_GROUP` node at `member`,
-    /// where the node's image at that mark names both the GROUP at `group`
-    /// and the entity at `owner`.
+    /// The mark whose change puts the entity at `owner` in the GROUP at
+    /// `group`: that state and each later state hold a `MEMBER_OF_GROUP` node
+    /// that names both. A later change can replace the node with another one.
     #[must_use]
-    pub fn member_since(&self, member: u32, group: u32, owner: u32) -> Option<MarkOrdinal> {
-        self.memberships
-            .get(&member)
-            .filter(|membership| (membership.group, membership.owner) == (group, owner))
-            .map(|membership| membership.created)
+    pub fn member_since(&self, group: u32, owner: u32) -> Option<MarkOrdinal> {
+        let since = *self.memberships.get(&(group, owner))?;
+        Some(since.max(self.created(group)?).max(self.created(owner)?))
     }
 
     /// The node indices of the main-line marks whose state is the partition

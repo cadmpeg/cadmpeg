@@ -764,7 +764,7 @@ pub(crate) fn bind_treatment_edges(
     }
     let treatments_ref: &[Treatment<'_>] = treatments;
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |all,

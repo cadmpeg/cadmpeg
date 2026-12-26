@@ -272,6 +272,50 @@ fn an_element_that_two_records_select_is_one_element() {
 }
 
 #[test]
+fn a_join_an_intersection_and_a_plain_fill_have_known_inputs() {
+    let assumed = |user, operands| losses(&after_surfaces(user, operands))[1];
+    let join = || feature("GSMAssemble").list("Elements", &[SURFACE, OTHER]);
+    assert!(!assumed(join(), Vec::new()));
+    assert!(assumed(
+        join().list("SubElementsToRemove", &[OTHER]),
+        Vec::new()
+    ));
+
+    let crossing = || {
+        feature("GSMIntersect")
+            .one("ToIntersect1", SURFACE)
+            .one("ToIntersect2", PLANE)
+    };
+    let mode = |value| crossing().property("IntersectSolid", Property::Integer(value));
+    assert!(!assumed(crossing(), Vec::new()));
+    assert!(!assumed(mode(0), Vec::new()));
+    assert!(assumed(mode(1), Vec::new()));
+    assert!(assumed(
+        feature("GSMIntersect").one("ToIntersect1", SURFACE),
+        Vec::new()
+    ));
+
+    let fill = || feature("GSMFill").list("Boundary", &[22]);
+    let edge = || {
+        NamedEntity::new(22, "GSMIntersect")
+            .one("ToIntersect1", SURFACE)
+            .one("ToIntersect2", PLANE)
+    };
+    assert!(!assumed(fill(), vec![edge()]));
+    assert!(assumed(
+        fill().property("Continuity", Property::Integer(1)),
+        vec![edge()]
+    ));
+    let supported = NamedEntity::new(23, "GSMFillBoundary")
+        .one("BoundaryWire", 22)
+        .one("Support", SURFACE);
+    assert!(assumed(
+        feature("GSMFill").list("Boundary", &[23]),
+        vec![edge(), supported]
+    ));
+}
+
+#[test]
 fn a_symmetry_about_a_cycle_of_transforms_has_no_motion() {
     let stream = named_part(
         &[SURFACE, USER],

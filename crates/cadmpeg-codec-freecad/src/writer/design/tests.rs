@@ -45,7 +45,7 @@ fn parameter(id: &str, owner: &str, text: &str, value: f64, driven: bool) -> ser
     })
 }
 
-/// The design of corpus/sldprt/Pair1/plane_front_blind.SLDPRT: a 20 x 10
+/// The design of `corpus/sldprt/Pair1/plane_front_blind.SLDPRT`: a 20 x 10
 /// rectangle on the front plane, extruded 10 mm.
 fn rectangle_extrusion() -> CadIr {
     let counter = std::cell::Cell::new(0);

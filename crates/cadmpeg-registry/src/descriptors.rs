@@ -37,7 +37,11 @@ type ScanConstructor = fn(
     feature = "shapr3d",
     feature = "vwx",
     feature = "3dxml",
-    feature = "skp"
+    feature = "skp",
+    feature = "prc",
+    feature = "rvt",
+    feature = "jt",
+    feature = "dwg"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -108,7 +112,11 @@ pub(crate) enum FormatKind {
         feature = "shapr3d",
         feature = "vwx",
         feature = "3dxml",
-        feature = "skp"
+        feature = "skp",
+        feature = "prc",
+        feature = "rvt",
+        feature = "jt",
+        feature = "dwg"
     ))]
     Native(NativeDescriptor),
 }
@@ -186,7 +194,11 @@ impl FormatDescriptor {
                 feature = "shapr3d",
                 feature = "vwx",
                 feature = "3dxml",
-                feature = "skp"
+                feature = "skp",
+                feature = "prc",
+                feature = "rvt",
+                feature = "jt",
+                feature = "dwg"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -221,7 +233,11 @@ impl FormatDescriptor {
                 feature = "shapr3d",
                 feature = "vwx",
                 feature = "3dxml",
-                feature = "skp"
+                feature = "skp",
+                feature = "prc",
+                feature = "rvt",
+                feature = "jt",
+                feature = "dwg"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -254,7 +270,11 @@ impl FormatDescriptor {
                 feature = "shapr3d",
                 feature = "vwx",
                 feature = "3dxml",
-                feature = "skp"
+                feature = "skp",
+                feature = "prc",
+                feature = "rvt",
+                feature = "jt",
+                feature = "dwg"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -276,7 +296,11 @@ impl FormatDescriptor {
     feature = "shapr3d",
     feature = "vwx",
     feature = "3dxml",
-    feature = "skp"
+    feature = "skp",
+    feature = "prc",
+    feature = "rvt",
+    feature = "jt",
+    feature = "dwg"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -388,6 +412,22 @@ reader!(
 #[cfg(feature = "skp")]
 reader!(SKP, cadmpeg_ir::format_id!("skp"), &["skp", "skb"], || {
     Box::new(cadmpeg_codec_skp::SkpCodec)
+});
+#[cfg(feature = "prc")]
+reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
+    Box::new(cadmpeg_codec_prc::PrcCodec)
+});
+#[cfg(feature = "rvt")]
+reader!(RVT, cadmpeg_ir::format_id!("rvt"), &["rvt", "rfa"], || {
+    Box::new(cadmpeg_codec_rvt::RvtCodec)
+});
+#[cfg(feature = "jt")]
+reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
+    cadmpeg_codec_jt::JtCodec
+));
+#[cfg(feature = "dwg")]
+reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || {
+    Box::new(cadmpeg_codec_dwg::DwgCodec)
 });
 #[cfg(feature = "inventor")]
 reader!(
@@ -643,10 +683,18 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &VWX,
     #[cfg(feature = "skp")]
     &SKP,
+    #[cfg(feature = "prc")]
+    &PRC,
+    #[cfg(feature = "rvt")]
+    &RVT,
+    #[cfg(feature = "dwg")]
+    &DWG,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "3dxml")]
     &THREE_DXML,
+    #[cfg(feature = "jt")]
+    &JT,
     &CADIR,
 ];
 

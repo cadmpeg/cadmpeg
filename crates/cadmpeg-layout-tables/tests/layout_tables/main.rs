@@ -58,6 +58,7 @@ const EXPECTED_FORMATS: &[&str] = &[
     "catia",
     "creo",
     "creo_view_pvz",
+    "jt",
     "edrawings",
     "f3d",
     "freecad",

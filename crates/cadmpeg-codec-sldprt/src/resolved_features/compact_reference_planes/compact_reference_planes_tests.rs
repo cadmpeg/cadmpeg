@@ -108,3 +108,51 @@ fn principal_top_uses_positive_y_normal() {
         )
     );
 }
+
+/// A principal-plane component record (`sldprt.md` §2) with the feature number
+/// `3` and no second frame.
+fn principal_record_bytes(selector: u32, matrix: [f64; 9]) -> Vec<u8> {
+    use crate::layout::compact_principal_plane_component as layout;
+    let mut record = vec![0u8; layout::TRAILER_RESERVED];
+    record[layout::SOURCE..layout::SOURCE + 4].copy_from_slice(&3u32.to_le_bytes());
+    record[layout::SELECTOR..layout::SELECTOR + 4].copy_from_slice(&selector.to_le_bytes());
+    record[layout::MATRIX_PRESENT] = 1;
+    for (index, value) in matrix.into_iter().chain([0.0, 0.0, 0.0, 1.0]).enumerate() {
+        let offset = layout::BASIS + index * 8;
+        record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    record.extend([0; 3]);
+    record.extend(4u32.to_le_bytes());
+    record.extend([0xff; 4]);
+    record.extend([0; 8]);
+    record
+}
+
+/// A Front record can turn the plane's axes about its normal: the sketch's
+/// u-axis is then not the model X axis. It names no Front fallback.
+#[test]
+fn a_turned_front_record_gives_the_sketch_axes() {
+    // Columns: u = +Y, v = -X, n = +Z.
+    let turned = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let record = principal_record_bytes(3, turned);
+    let index = CompactReferencePlaneIndex::new(&record);
+    let placement = index
+        .principal_profile_plane(0, record.len())
+        .expect("a Front record");
+    assert_eq!(placement.plane, PrincipalPlane::Front);
+    assert_eq!(
+        placement.frame,
+        (
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+    );
+    assert!(!placement.axes_assumed);
+    assert_eq!(index.preserved_principal_fallback(0, record.len()), None);
+    // A matrix whose normal is not the Front normal is no Front record.
+    let top = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+    let record = principal_record_bytes(3, top);
+    let index = CompactReferencePlaneIndex::new(&record);
+    assert_eq!(index.principal_profile_plane(0, record.len()), None);
+}

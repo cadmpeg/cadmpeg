@@ -1271,6 +1271,15 @@ pub struct DesignParameterScope {
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The changed body slots that no current body has, as the ids that the
+    /// bodies of these slots take in a stored state. A slot of a BREP whose
+    /// body ids are not known is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unbound_outputs: Vec<cadmpeg_ir::ids::BodyId>,
+    /// Several histories hold the feature's states, and the one that the
+    /// decoder reads is an inference.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history_inferred: bool,
     /// The one kind of the bodies with faces that the history transition of a
     /// new-body `Loft` or `Sweep` without a stored form inserts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1435,6 +1444,10 @@ struct DesignParameterScopeSerde {
     datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unbound_outputs: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    history_inferred: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2271,6 +2284,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
             extrude.extrude_prologue.is_none()
                 && extrude.extrude_side_controls.is_none()
                 && extrude.extrude_target_words.is_none()
+                && extrude.extrude_walls.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
@@ -3315,6 +3329,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let input_states = std::mem::take(&mut wire.input_states);
         let datum_inputs = std::mem::take(&mut wire.datum_inputs);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let unbound_outputs = std::mem::take(&mut wire.unbound_outputs);
+        let history_inferred = wire.history_inferred;
         let inserted_body_kind = wire.inserted_body_kind.take();
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
@@ -3562,6 +3578,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.input_states = input_states;
         admitted.datum_inputs = datum_inputs;
         admitted.output_bodies = output_bodies;
+        admitted.unbound_outputs = unbound_outputs;
+        admitted.history_inferred = history_inferred;
         admitted.inserted_body_kind = inserted_body_kind;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
@@ -3639,6 +3657,8 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             input_states: scope.input_states,
             datum_inputs: scope.datum_inputs,
             output_bodies: scope.output_bodies,
+            unbound_outputs: scope.unbound_outputs,
+            history_inferred: scope.history_inferred,
             inserted_body_kind: scope.inserted_body_kind,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
@@ -4329,6 +4349,8 @@ impl DesignParameterScope {
             input_states: Vec::new(),
             datum_inputs: Vec::new(),
             output_bodies: Vec::new(),
+            unbound_outputs: Vec::new(),
+            history_inferred: false,
             inserted_body_kind: None,
             product_owner: None,
             configured_suppression: None,

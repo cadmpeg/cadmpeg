@@ -6,7 +6,6 @@ use super::{bind, BoundFace};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{Sketch, SketchFrame};
-use crate::history::binding_histories::BindingHistories;
 use crate::history::extrude_target::Inputs;
 use crate::history::face_operand_history::{bind_face_operand_history_candidates, OwnNameFace};
 use crate::loss::F3dLossCode;
@@ -169,7 +168,7 @@ fn limit_after(
             std::slice::from_ref(&scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &scope_histories,
         )
     })

@@ -98,10 +98,15 @@ pub(crate) enum StepLossCode {
     NoExportableSolids,
     LayerItemWithoutCarrier,
     LayerHierarchyFlattened,
+    /// A layer item of one placed instance is written for every instance.
+    LayerItemInstanceWidened,
     OccurrenceUnresolvedParent,
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
     BodyNonRigidTransform,
+    /// A scale or a reflection was written as a transformation operator, which
+    /// some readers do not apply.
+    PlacementOperator,
     HiddenBodyVisibilityUnsupported,
     HiddenAppearanceVisibilityUnsupported,
     HiddenPresentationLayerVisibilityUnsupported,
@@ -156,6 +161,11 @@ pub(crate) enum StepLossCode {
     AssemblyJointOmitted,
     ProductNonPartKind,
     ProductBomPropertyOmitted,
+    /// The summary title of a product definition was not represented.
+    ProductTitleOmitted,
+    /// A material or mass property has no written product definition or no
+    /// STEP form.
+    MaterialPropertyNotWritten,
     OccurrenceExternalProduct,
     ExternalDocumentReduced,
     OccurrenceNoWritableProduct,
@@ -360,10 +370,12 @@ impl StepLossCode {
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
+            Self::LayerItemInstanceWidened => "layer.item-instance-widened",
             Self::OccurrenceUnresolvedParent => "occurrence.unresolved-parent",
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
             Self::BodyNonRigidTransform => "body.non-rigid-transform",
+            Self::PlacementOperator => "placement.transformation-operator",
             Self::HiddenBodyVisibilityUnsupported => "body.hidden-visibility-unsupported",
             Self::HiddenAppearanceVisibilityUnsupported => {
                 "presentation.hidden-appearance-visibility-unsupported"
@@ -424,6 +436,8 @@ impl StepLossCode {
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
             Self::ProductBomPropertyOmitted => "product.bom-property-omitted",
+            Self::ProductTitleOmitted => "product.title-omitted",
+            Self::MaterialPropertyNotWritten => "material.property-not-written",
             Self::OccurrenceExternalProduct => "occurrence.external-product",
             Self::ExternalDocumentReduced => "product.external-document-reduced",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
@@ -578,6 +592,7 @@ impl StepLossCode {
             | Self::AssemblyJointOmitted
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
             | Self::SourceAssociationOmitted
@@ -593,7 +608,8 @@ impl StepLossCode {
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
             | Self::GeometryConstructionCarrierNotWritten
-            | Self::OccurrencePlacementInferred => Severity::Info,
+            | Self::OccurrencePlacementInferred
+            | Self::PlacementOperator => Severity::Info,
             _ => Severity::Warning,
         }
     }
@@ -637,6 +653,8 @@ impl StepLossCode {
             | Self::DrawingFactUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
+            | Self::MaterialPropertyNotWritten
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
@@ -645,6 +663,7 @@ impl StepLossCode {
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
+            | Self::LayerItemInstanceWidened
             | Self::HiddenBodyVisibilityUnsupported
             | Self::HiddenAppearanceVisibilityUnsupported
             | Self::HiddenPresentationLayerVisibilityUnsupported
@@ -772,9 +791,9 @@ impl StepLossCode {
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
-                LossTaxonomy::BodyTransformNotApplied
-            }
+            Self::OccurrencePlacementNotRigid
+            | Self::BodyNonRigidTransform
+            | Self::PlacementOperator => LossTaxonomy::BodyTransformNotApplied,
             Self::TessellationRequiresAp242
             | Self::TessellationInvalidCardinality
             | Self::TessellationRowInvalid
@@ -953,10 +972,12 @@ mod tests {
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",
+                "layer.item-instance-widened",
                 "occurrence.unresolved-parent",
                 "occurrence.no-local-product",
                 "occurrence.placement-not-rigid",
                 "body.non-rigid-transform",
+                "placement.transformation-operator",
                 "body.hidden-visibility-unsupported",
                 "presentation.hidden-appearance-visibility-unsupported",
                 "presentation.hidden-layer-visibility-unsupported",
@@ -1009,6 +1030,8 @@ mod tests {
                 "assembly.joint-omitted",
                 "product.non-part-kind",
                 "product.bom-property-omitted",
+                "product.title-omitted",
+                "material.property-not-written",
                 "occurrence.external-product",
                 "product.external-document-reduced",
                 "occurrence.no-writable-product",

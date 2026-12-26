@@ -369,21 +369,6 @@ pub(crate) fn compute_edge_projection(
     (Some(parameters), out)
 }
 
-pub(crate) fn project_edge(
-    edge: &mut cadmpeg_ir::topology::Edge,
-    linear: f64,
-    line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
-    ends: [End<'_>; 2],
-) -> Result<Projection, CodecError> {
-    let (parameters, out) = compute_edge_projection(edge, linear, line, ends);
-    if let Some(parameters) = parameters {
-        edge.carrier =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
-                .map_err(CodecError::malformed)?;
-    }
-    Ok(out)
-}
-
 pub(crate) fn record_projected(coverage: &mut cadmpeg_ir::report::decode::Coverage, count: usize) {
     if count != 0 {
         let key =
