@@ -628,6 +628,7 @@ fn an_elliptical_cone_net_holds_the_peak_of_a_spline_edge() {
         _ => None,
     });
     let poles = net.expect("the net of the cone").poles();
-    let top = poles.map(|pole| pole.get().z).fold(f64::MIN, f64::max);
+    let heights = poles.iter().map(|pole| pole.get().z);
+    let top = heights.fold(f64::MIN, f64::max);
     assert!(top >= PEAK, "the net ends at {top}");
 }
