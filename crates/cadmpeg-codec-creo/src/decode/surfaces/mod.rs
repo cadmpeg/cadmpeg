@@ -74,16 +74,12 @@ fn select_native_surface_namespace(
 pub(super) struct NativeSurfaceNamespaces<'a> {
     visible: UniqueById<'a, crate::surface::SurfaceRow>,
     nonvisible: BTreeSet<u32>,
-    active_datum: BTreeMap<u32, &'a crate::datum::DatumCylinder>,
+    active_datum: UniqueById<'a, crate::datum::DatumCylinder>,
     active_planes: BTreeMap<u32, &'a crate::datum::boundary_planes::BoundaryPlane>,
 }
 
 impl<'a> NativeSurfaceNamespaces<'a> {
     pub(super) fn new(scan: &'a ContainerScan) -> Self {
-        let mut active_datum = BTreeMap::new();
-        for cylinder in &scan.planes.datum_cylinders {
-            active_datum.entry(cylinder.id).or_insert(cylinder);
-        }
         let active_planes = scan
             .planes
             .datum_boundary_planes
@@ -107,7 +103,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
                 .iter()
                 .map(|row| row.id)
                 .collect(),
-            active_datum,
+            active_datum: UniqueById::new(&scan.planes.datum_cylinders, |datum| datum.id),
         }
     }
 
@@ -115,8 +111,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
         select_native_surface_namespace(
             self.visible.contains(surface_id),
             self.nonvisible.contains(&surface_id),
-            self.active_datum.contains_key(&surface_id)
-                || self.active_planes.contains_key(&surface_id),
+            self.active_datum.contains(surface_id) || self.active_planes.contains_key(&surface_id),
         )
     }
 
@@ -150,7 +145,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
     }
 
     pub(super) fn active_datum(&self, surface_id: u32) -> Option<&'a crate::datum::DatumCylinder> {
-        self.active_datum.get(&surface_id).copied()
+        self.active_datum.get(surface_id)
     }
 }
 
@@ -236,11 +231,13 @@ mod tests {
                 namespaces
                     .active_datum(id)
                     .map(|datum| datum.offset_in_payload),
-                scan.planes
-                    .datum_cylinders
-                    .iter()
-                    .find(|datum| datum.id == id)
-                    .map(|datum| datum.offset_in_payload),
+                crate::decode::uniqueness::exactly_one(
+                    scan.planes
+                        .datum_cylinders
+                        .iter()
+                        .filter(|datum| datum.id == id)
+                )
+                .map(|datum| datum.offset_in_payload),
                 "{id}"
             );
         }

@@ -101,11 +101,22 @@ pub(in super::super) fn transfer_active_datum_cylinders(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
     let namespaces = super::NativeSurfaceNamespaces::new(scan);
     for datum in &scan.planes.datum_cylinders {
+        if namespaces.active_datum(datum.id).is_none() {
+            losses.push(
+                crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                    "ActDatums cylinder {} at byte {} shares its id with another cylinder and gives \
+                     no carrier",
+                    datum.id, datum.offset_in_payload
+                )),
+            );
+            continue;
+        }
         let id = namespaces.surface_id(datum.id)?;
         let frame = datum.frame;
         let radius = frame.radius();

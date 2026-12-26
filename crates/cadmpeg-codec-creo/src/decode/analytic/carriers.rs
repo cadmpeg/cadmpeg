@@ -1246,8 +1246,11 @@ pub(in crate::decode) fn native_face_orientations(scan: &ContainerScan) -> BTree
             orientations.insert(id, row.reversed);
         }
     }
+    let datums = UniqueById::new(&scan.planes.datum_cylinders, |datum| datum.id);
     for datum in &scan.planes.datum_cylinders {
-        orientations.insert(datum.id, datum.reversed);
+        if datums.get(datum.id).is_some() {
+            orientations.insert(datum.id, datum.reversed);
+        }
     }
     for plane in &scan.planes.datum_boundary_planes {
         if plane.admitted(
