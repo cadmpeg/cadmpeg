@@ -268,6 +268,11 @@ impl<'a> Objects<'a> {
         for (record, base) in &base.profiles {
             self.profiles.entry(record).or_insert(base);
         }
+        for (record, base) in &base.sweeps {
+            let own = self.sweeps.entry(record.clone());
+            own.and_modify(|own| own.inherit(base))
+                .or_insert_with(|| base.clone());
+        }
         for (record, base) in &base.revolutions.inputs {
             let own = self.revolutions.inputs.entry(record.clone());
             own.and_modify(|own| own.inherit(base))
@@ -284,6 +289,7 @@ impl<'a> Objects<'a> {
             .clone_from(&other.assumed_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);
+        self.sweeps.clone_from(&other.sweeps);
         let inputs = &mut self.revolutions.inputs;
         inputs.clone_from(&other.revolutions.inputs);
     }

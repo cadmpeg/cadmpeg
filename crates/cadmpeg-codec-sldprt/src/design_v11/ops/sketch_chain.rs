@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one chain that the curves of a sketch make.
 
+use crate::resolved_features::sweeps::paths;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
-use cadmpeg_ir::design::regions::chains::path;
-use cadmpeg_ir::math::point_grid::PointGrid;
-use cadmpeg_ir::math::Point2;
-
-const EPS_CHAIN_END_MM: f64 = 1.0e-6;
 
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
-    if let [curve] = curves {
-        if curve.ends().is_none() {
-            return Some((vec![0], false));
-        }
-    }
-    let mut joints = PointGrid::<Point2, 2>::new(EPS_CHAIN_END_MM);
     let ends = curves
         .iter()
-        .map(|curve| Some(curve.ends()?.map(|end| joints.weld(end.get()))))
-        .collect::<Option<Vec<_>>>()?;
-    let path = path(&ends, |index| index)?;
-    let stated = path.stated();
-    let order = path.links.into_iter().map(|link| link.curve).collect();
-    Some((order, stated))
+        .map(|curve| Some(curve.ends()?.map(|end| end.get())))
+        .collect::<Vec<_>>();
+    let is_line = |curve: usize| matches!(curves[curve], PlanarCurve::Line { .. });
+    paths::order(&ends, is_line, |curve| curve)
 }
 
 pub(super) fn curve(definition: &EntityDefinition<Planar>) -> Option<&PlanarCurve> {

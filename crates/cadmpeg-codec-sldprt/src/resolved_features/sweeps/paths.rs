@@ -6,13 +6,13 @@ use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::regions::chains::path;
+use cadmpeg_ir::design::regions::chains::{bounds_area, path};
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::Sense;
 
-const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
+const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
 const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
@@ -35,9 +35,24 @@ pub(super) struct Curve<G> {
     pub(super) offset: usize,
     pub(super) native: String,
     pub(super) geometry: G,
-    pub(super) start: Point3,
-    pub(super) end: Point3,
+    pub(super) ends: Option<[Point3; 2]>,
     pub(super) assumed: Option<Assumption>,
+}
+
+pub(super) fn same_line(left: &SpatialSketchGeometry, right: &SpatialSketchGeometry) -> bool {
+    let near = |left: Point3, right: Point3| {
+        let apart = left.vector_from(right);
+        [apart.x, apart.y, apart.z]
+            .iter()
+            .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
+    };
+    use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition as Definition;
+    let (Definition::Line { start, end }, Definition::Line { start: a, end: b }) =
+        (left.definition(), right.definition())
+    else {
+        return false;
+    };
+    near(start.get(), a.get()) && near(end.get(), b.get())
 }
 
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
@@ -169,11 +184,16 @@ pub(super) fn planar(
             classes,
         )?
         .ok()?;
-        let assumed = None;
         let geometry = entity.geometry;
-        let [start, end] = geometry
-            .edge_ends()?
-            .map(|end| Point3::new(end.u, end.v, 0.0));
+        if matches!(
+            geometry.definition(),
+            SketchGeometryDefinition::Native { .. }
+        ) {
+            return None;
+        }
+        let ends = geometry
+            .edge_ends()
+            .map(|ends| ends.map(|end| Point3::new(end.u, end.v, 0.0)));
         if curves.len() == MAX_SWEEP_PATH_CURVES {
             return None;
         }
@@ -181,34 +201,12 @@ pub(super) fn planar(
             offset,
             native: marker.id().to_owned(),
             geometry,
-            start,
-            end,
-            assumed,
+            ends,
+            assumed: None,
         });
     }
-    read_planar(curves)
-}
-
-fn read_planar(curves: Vec<Curve<SketchGeometry>>) -> Option<ReadPath<SketchGeometry>> {
-    let circle = |curve: &Curve<SketchGeometry>| {
-        matches!(
-            curve.geometry.definition(),
-            SketchGeometryDefinition::Circle { .. }
-        )
-    };
-    if curves.len() == 1 && curves.first().is_some_and(circle) {
-        return Some(ReadPath {
-            curves,
-            orientation_assumed: true,
-        });
-    }
-    if curves.iter().any(circle) {
-        return None;
-    }
-    let (curves, orientation_assumed) = ordered(curves)?;
-    Some(ReadPath {
-        curves,
-        orientation_assumed,
+    ordered(curves, |geometry| {
+        matches!(geometry.definition(), SketchGeometryDefinition::Line { .. })
     })
 }
 
@@ -294,16 +292,11 @@ pub(super) fn spatial(
             offset,
             native: marker.id().to_owned(),
             geometry,
-            start,
-            end,
+            ends: Some([start, end]),
             assumed,
         });
     }
-    let (curves, orientation_assumed) = ordered(curves)?;
-    Some(ReadPath {
-        curves,
-        orientation_assumed,
-    })
+    ordered(curves, |_| true)
 }
 
 fn spatial_primary_points(
@@ -343,24 +336,45 @@ fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
     cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
-fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {
-    let mut joints = PointGrid::<Point3, 3>::new(PATH_JOIN_TOLERANCE_MM);
-    let ends: Vec<_> = curves
+fn ordered<G>(curves: Vec<Curve<G>>, is_line: impl Fn(&G) -> bool) -> Option<ReadPath<G>> {
+    let ends = curves.iter().map(|curve| curve.ends).collect::<Vec<_>>();
+    let (order, stated) = order(
+        &ends,
+        |curve| is_line(&curves[curve].geometry),
+        |curve| curves[curve].offset,
+    )?;
+    let mut taken: Vec<_> = curves.into_iter().map(Some).collect();
+    Some(ReadPath {
+        curves: order
+            .into_iter()
+            .map(|curve| taken[curve].take())
+            .collect::<Option<_>>()?,
+        orientation_assumed: !stated,
+    })
+}
+
+/// The order of the curves in the one path that they make, and whether they
+/// state where it starts and which way it runs. A curve without `ends` is a
+/// path by itself only.
+pub(crate) fn order<P: Copy + Into<[f64; N]>, const N: usize>(
+    ends: &[Option<[P; 2]>],
+    is_line: impl Fn(usize) -> bool,
+    key: impl Fn(usize) -> usize,
+) -> Option<(Vec<usize>, bool)> {
+    if let [None] = ends {
+        return Some((vec![0], false));
+    }
+    let mut joints = PointGrid::<P, N>::new(PATH_JOIN_TOLERANCE_MM);
+    let ends = ends
         .iter()
-        .map(|curve| [curve.start, curve.end].map(|point| joints.weld(point)))
-        .collect();
-    let path = path(&ends, |curve| curves[curve].offset)?;
-    if path.closed && path.links.len() == 1 {
+        .map(|ends| Some((*ends)?.map(|end| joints.weld(end))))
+        .collect::<Option<Vec<_>>>()?;
+    let path = path(&ends, key)?;
+    if path.closed && !bounds_area(&path.links, is_line) {
         return None;
     }
-    let orientation_assumed = !path.stated();
-    let mut taken: Vec<_> = curves.into_iter().map(Some).collect();
-    let curves = path
-        .links
-        .iter()
-        .map(|link| taken[link.curve].take())
-        .collect::<Option<Vec<_>>>()?;
-    Some((curves, orientation_assumed))
+    let stated = path.stated();
+    Some((path.links.iter().map(|link| link.curve).collect(), stated))
 }
 
 #[cfg(test)]

@@ -10,13 +10,23 @@ fn planar_path_orders_the_lines_and_arc_by_their_endpoints() {
     assert!(!read.orientation_assumed);
     let curves = &read.curves;
     assert_eq!(curves.len(), 3);
-    assert_eq!(curves[0].start, Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(curves[2].end, Point3::new(18.0, 22.0, 0.0));
+    assert_eq!(curves[0].ends.unwrap()[0], Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(curves[2].ends.unwrap()[1], Point3::new(18.0, 22.0, 0.0));
     assert!(
         matches!(curves[1].geometry.definition(), SketchGeometryDefinition::Arc { radius, .. } if (radius.get() - 6.0).abs() < EPS_TEST)
     );
-    assert!(curves[0].end.vector_from(curves[1].start).norm() <= PATH_JOIN_TOLERANCE_MM);
-    assert!(curves[1].end.vector_from(curves[2].start).norm() <= PATH_JOIN_TOLERANCE_MM);
+    assert!(
+        curves[0].ends.unwrap()[1]
+            .vector_from(curves[1].ends.unwrap()[0])
+            .norm()
+            <= PATH_JOIN_TOLERANCE_MM
+    );
+    assert!(
+        curves[1].ends.unwrap()[1]
+            .vector_from(curves[2].ends.unwrap()[0])
+            .norm()
+            <= PATH_JOIN_TOLERANCE_MM
+    );
 }
 
 fn line(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
@@ -81,8 +91,7 @@ fn placed(offset: usize, start: [f64; 2], end: [f64; 2]) -> Curve<SketchGeometry
         offset,
         native: format!("curve-{offset}"),
         geometry: line(start, end),
-        start: Point3::new(start[0], start[1], 0.0),
-        end: Point3::new(end[0], end[1], 0.0),
+        ends: Some([start, end].map(|[u, v]| Point3::new(u, v, 0.0))),
         assumed: None,
     }
 }
@@ -96,10 +105,38 @@ fn a_path_that_meets_itself_has_no_order() {
                 .enumerate()
                 .map(|(offset, ends)| placed(offset, ends[0], ends[1]))
                 .collect(),
+            |_| true,
         )
     };
     let [a, b, c, d] = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
     assert!(run(&[a, b, c, d]).is_some());
     assert!(run(&[a, b, c, b]).is_none());
     assert!(run(&[a, b, c, d, b]).is_none());
+}
+
+#[test]
+fn curves_that_part_by_less_than_the_join_make_a_path() {
+    let gap = 5.0e-7;
+    let first = placed(0, [0.0, 0.0], [1.0, 0.0]);
+    let next = placed(1, [1.0 + gap, 0.0], [2.0, 0.0]);
+    assert!(ordered(vec![first, next], |_| true).is_some());
+}
+
+#[test]
+fn a_closed_spline_is_a_path() {
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+        [[0.0, 0.0], [4.0, 0.0], [0.0, 4.0], [0.0, 0.0]]
+            .map(|[u, v]| Point2::new(u, v))
+            .to_vec(),
+        None,
+        false,
+    )
+    .unwrap();
+    let mut spline = placed(0, [0.0, 0.0], [0.0, 0.0]);
+    spline.geometry = SketchGeometry::nurbs(curve);
+    let read = ordered(vec![spline], |_| false).unwrap();
+    assert_eq!(read.curves.len(), 1);
+    assert!(read.orientation_assumed);
 }
