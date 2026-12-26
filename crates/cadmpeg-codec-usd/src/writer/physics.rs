@@ -33,6 +33,11 @@ use super::text::{float, floats, quoted, Names};
 use super::Writer;
 
 pub(super) const PHYSICS: &str = "Physics";
+const MESH_COLLISION: &str = "PhysicsMeshCollisionAPI";
+/// The rounding of a frame that a source states with six digits.
+const ROTATION_TOLERANCE: f64 = 1e-5;
+const APPROXIMATION: &str = "uniform token physics:approximation = ";
+
 fn density_scale(length: f64) -> f64 {
     length.powi(3)
 }
@@ -204,7 +209,7 @@ impl Plan {
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
             let collision = matches!(
                 schema,
-                "PhysicsCollisionAPI" | "PhysicsMeshCollisionAPI" | "MaterialBindingAPI"
+                "PhysicsCollisionAPI" | MESH_COLLISION | "MaterialBindingAPI"
             ) || crate::schema::physx::holder(
                 crate::schema::physx::split(schema).0,
             ) == Some(crate::schema::physx::Holder::Collision);
@@ -389,11 +394,8 @@ impl Plan {
             if let Some(approximation) = approximation {
                 add(
                     &collider.target.entity,
-                    "PhysicsMeshCollisionAPI",
-                    vec![format!(
-                        "uniform token physics:approximation = {}",
-                        quoted(approximation)
-                    )],
+                    MESH_COLLISION,
+                    vec![format!("{APPROXIMATION}{}", quoted(approximation))],
                 );
             }
             if let Some(material) = collider.material.as_ref().and_then(|id| materials.get(id)) {
@@ -575,9 +577,35 @@ impl Plan {
         out
     }
 
+    /// The bodies that a rigid body, a mass or a velocity acts on.
+    pub(super) fn body_targets(&self) -> impl Iterator<Item = &BodyId> {
+        self.bodies.keys()
+    }
+
+    pub(super) fn collider_targets(&self) -> impl Iterator<Item = &BodyId> {
+        self.colliders.keys()
+    }
+
     pub(super) fn collider(&self, id: &BodyId) -> PrimPhysics {
         self.colliders.get(id).cloned().unwrap_or_default()
     }
+}
+
+/// Whether `collider` states an approximation, which only a mesh can have.
+pub(super) fn is_approximated(collider: &PrimPhysics) -> bool {
+    collider
+        .1
+        .iter()
+        .any(|line| line.starts_with(APPROXIMATION))
+}
+
+pub(super) fn without_approximation(collider: &PrimPhysics) -> PrimPhysics {
+    let mesh_schema = schemas(&[MESH_COLLISION]);
+    let kept = |lines: &[String]| -> Vec<String> {
+        let kept = |line: &&String| **line != mesh_schema && !line.starts_with(APPROXIMATION);
+        lines.iter().filter(kept).cloned().collect()
+    };
+    (kept(&collider.0), kept(&collider.1))
 }
 
 fn joint_type(joint: &Joint) -> Option<&'static str> {

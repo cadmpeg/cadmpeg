@@ -73,10 +73,12 @@ pub(crate) enum UsdLossCode {
     ExportCurveNotWritten,
     ExportCurveRangeNotWritten,
     ExportChannelNotWritten,
+    ExportMeshPropertyNotWritten,
     ExportDisplayMeshNotWritten,
     ExportMeshRoleUnresolved,
     ExportAppearanceReduced,
     ExportTextureExternal,
+    ExportBodyNotWritten,
     ExportTopologyTessellated,
     ExportBrepNotWritten,
     ExportBrepUntrimmed,
@@ -323,6 +325,11 @@ impl UsdLossCode {
                 Info,
                 T::AttributesNotTransferred,
             ),
+            Self::ExportMeshPropertyNotWritten => (
+                "export.mesh-property-not-written",
+                Info,
+                T::AttributesNotTransferred,
+            ),
             Self::ExportDisplayMeshNotWritten => (
                 "export.display-mesh-not-written",
                 Warning,
@@ -339,6 +346,11 @@ impl UsdLossCode {
             Self::ExportAppearanceReduced => {
                 ("export.appearance-reduced", Info, T::AppearanceReduced)
             }
+            Self::ExportBodyNotWritten => (
+                "export.body-not-written",
+                Warning,
+                T::GeometryNotTransferred,
+            ),
             Self::ExportTopologyTessellated => (
                 "export.topology-tessellated",
                 Warning,

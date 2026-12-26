@@ -311,13 +311,14 @@ fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
 #[derive(Default)]
 struct Unwritten {
     tessellated_bodies: usize,
-    body_physics: Vec<String>,
+    body_physics: BTreeSet<BodyId>,
+    colliders: BTreeSet<BodyId>,
+    split_approximations: BTreeSet<BodyId>,
     breps: Vec<String>,
     untrimmed_breps: Vec<String>,
     pole_breps: Vec<String>,
     curves: usize,
     whole_curves: usize,
-    channels: usize,
     reduced_appearances: BTreeSet<String>,
     external_files: BTreeSet<String>,
     references: BTreeSet<String>,
@@ -486,6 +487,23 @@ const fn read_from_the_mesh(property: MeshProperty) -> bool {
     }
 }
 
+/// The loss of a mesh property that a `Mesh` prim has no attribute for.
+const fn unwritten_mesh_property(property: MeshProperty) -> Option<UsdLossCode> {
+    match property {
+        MeshProperty::Channels | MeshProperty::TextureAssignments => {
+            Some(UsdLossCode::ExportChannelNotWritten)
+        }
+        MeshProperty::ChordalDeflection | MeshProperty::FeatureEdges | MeshProperty::Strips => {
+            Some(UsdLossCode::ExportMeshPropertyNotWritten)
+        }
+        MeshProperty::SourceObject
+        | MeshProperty::CornerNormals
+        | MeshProperty::TriangleGroups
+        | MeshProperty::TextureCoordinates
+        | MeshProperty::Colors => None,
+    }
+}
+
 fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
     let mut points = Vec::with_capacity(tessellation.vertex_count());
     let mut points_past_range = false;
@@ -599,6 +617,7 @@ struct Writer<'ir, 'spool> {
     face_bindings: BTreeSet<String>,
     colored_faces: BTreeSet<String>,
     written_display_meshes: BTreeSet<String>,
+    written_bodies: BTreeSet<&'ir BodyId>,
     body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
     shared: BTreeMap<ProductDefinitionId, String>,
     owned: BTreeSet<BodyId>,
@@ -827,6 +846,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             face_bindings: BTreeSet::new(),
             colored_faces: BTreeSet::new(),
             written_display_meshes: BTreeSet::new(),
+            written_bodies: BTreeSet::new(),
             body_tessellations: {
                 let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
                 for mesh in &ir.model.tessellations {
@@ -1912,8 +1932,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         name: Option<&str>,
     ) {
         let mut prims = self.geometry(body);
-        if prims.is_empty() && name.is_none() {
-            return;
+        if prims.is_empty() {
+            if name.is_none() {
+                return;
+            }
+        } else {
+            self.written_bodies.insert(&body.id);
         }
         let mut placement = placement.clone();
         placement.hidden |= !self.display.is_shown(&body.id);
@@ -1927,6 +1951,15 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             str::to_owned,
         );
         let collider = self.physics.collider(&body.id);
+        let count =
+            |shape: fn(&Geometry<'_>) -> bool| prims.iter().filter(|prim| shape(prim)).count();
+        let meshes = count(|prim| matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..)));
+        let patches = count(|prim| matches!(prim, Geometry::Patch(..)));
+        if !collider.0.is_empty() && meshes + patches == 0 {
+            self.unwritten.colliders.insert(body.id.clone());
+        } else if physics::is_approximated(&collider) && (patches > 0 || meshes > 1) {
+            self.unwritten.split_approximations.insert(body.id.clone());
+        }
         if body.transform.is_none() && prims.len() == 1 {
             let (schemas, properties) = self.physics.body(&body.id, placement.turn);
             placement.metadata.extend(schemas);
@@ -1942,7 +1975,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             metadata.extend(schemas);
             placement.properties.extend(physics);
         } else if !schemas.is_empty() || !physics.is_empty() {
-            self.unwritten.body_physics.push(name.clone());
+            self.unwritten.body_physics.insert(body.id.clone());
         }
         self.prim_head("def Xform", &name, &metadata);
         self.out.open();
@@ -2016,8 +2049,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
             Geometry::Patch(face, nurbs, trims) => {
                 let mut placement = placement.clone();
-                placement.metadata.extend(collider.0.iter().cloned());
-                placement.properties.extend(collider.1.iter().cloned());
+                let (schemas, properties) = physics::without_approximation(collider);
+                placement.metadata.extend(schemas);
+                placement.properties.extend(properties);
                 self.patch((face, nurbs, trims.as_deref()), body, name, &placement);
             }
             Geometry::Wires(curves) => self.wire_prim(&curves, Some(body), name, placement),
@@ -2433,16 +2467,6 @@ impl<'ir> Writer<'ir, '_> {
             }
         }
         self.out.line("uniform token subdivisionScheme = \"none\"");
-        if tessellation.is_some_and(|tessellation| {
-            tessellation.stated_properties().any(|property| {
-                matches!(
-                    property,
-                    MeshProperty::Channels | MeshProperty::TextureAssignments
-                )
-            })
-        }) {
-            self.unwritten.channels += 1;
-        }
         let tessellation_id_str = tessellation_id.to_string();
         let triangle_groups = tessellation.map_or(&[][..], Tessellation::triangle_groups);
         let bound: Vec<Option<String>> = triangle_groups
@@ -2998,13 +3022,44 @@ impl<'ir> Writer<'ir, '_> {
                 }
             }
         }
-        if !self.unwritten.body_physics.is_empty() {
-            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
-                "the rigid body, mass, or velocities of {} bodies with a transform of their own \
-                 were not written: {}",
-                self.unwritten.body_physics.len(),
-                self.unwritten.body_physics.join(", ")
-            )));
+        let bodies = &self.ir.geometry.bodies;
+        let without_prims: BTreeSet<_> = bodies
+            .iter()
+            .map(|body| &body.id)
+            .filter(|body| !self.written_bodies.contains(body))
+            .collect();
+        let has_no_prim = |body: &&BodyId| without_prims.contains(body);
+        let of_bodies = self.physics.body_targets().filter(has_no_prim);
+        let of_colliders = self.physics.collider_targets().filter(has_no_prim);
+        let named = [
+            (
+                UsdLossCode::ExportBodyNotWritten,
+                without_prims.clone(),
+                "bodies have no geometry prim",
+            ),
+            (
+                UsdLossCode::ExportPhysicsNotWritten,
+                of_bodies.chain(&self.unwritten.body_physics).collect(),
+                "bodies have a rigid body, a mass or a velocity, which was not written: they \
+                 have a transform of their own or no geometry prim",
+            ),
+            (
+                UsdLossCode::ExportPhysicsNotWritten,
+                of_colliders.chain(&self.unwritten.colliders).collect(),
+                "bodies have a collider, which was not written: they have no mesh or patch prim",
+            ),
+            (
+                UsdLossCode::ExportPhysicsNotWritten,
+                self.unwritten.split_approximations.iter().collect(),
+                "bodies have a collider with an approximation and more than one mesh, or a \
+                 patch: each mesh is approximated on its own, and a patch is not",
+            ),
+        ];
+        for (code, bodies, what) in named {
+            if !bodies.is_empty() {
+                let ids: Vec<_> = bodies.iter().map(|body| body.as_str()).collect();
+                losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
+            }
         }
         let inertias = &self.physics.unwritten_inertias;
         if !inertias.is_empty() {
@@ -3032,6 +3087,7 @@ impl<'ir> Writer<'ir, '_> {
                     .join(", ")
             )));
         }
+        let mut mesh_properties: BTreeMap<_, Vec<&str>> = BTreeMap::new();
         for mesh in &self.ir.model.tessellations {
             match mesh.of {
                 Meshed::Body { .. } if self.written_display_meshes.contains(mesh.id.as_str()) => {}
@@ -3040,12 +3096,27 @@ impl<'ir> Writer<'ir, '_> {
                         UsdLossCode::ExportDisplayMeshNotWritten
                             .note(format!("display mesh '{}' was not written", mesh.id)),
                     );
+                    continue;
                 }
                 Meshed::Unresolved => losses.push(UsdLossCode::ExportMeshRoleUnresolved.note(
                     format!("mesh '{}' was written with an unresolved role", mesh.id),
                 )),
                 Meshed::Definition { .. } => {}
             }
+            for property in mesh.stated_properties() {
+                if let Some(code) = unwritten_mesh_property(property) {
+                    let meshes = mesh_properties.entry((property, code)).or_default();
+                    meshes.push(mesh.id.as_str());
+                }
+            }
+        }
+        for ((property, code), meshes) in mesh_properties {
+            losses.push(code.note(format!(
+                "the {} of {} meshes were not written: {}",
+                property.name(),
+                meshes.len(),
+                meshes.join(", ")
+            )));
         }
         let unwritten = &self.unwritten;
         let model = &self.ir.model;
@@ -3187,12 +3258,6 @@ impl<'ir> Writer<'ir, '_> {
             losses.push(UsdLossCode::ExportGroupFaceNotWritten.note(format!(
                 "{} triangle group faces were not written",
                 unwritten.group_faces
-            )));
-        }
-        if unwritten.channels > 0 {
-            losses.push(UsdLossCode::ExportChannelNotWritten.note(format!(
-                "channels or texture assignments of {} tessellations were not written",
-                unwritten.channels
             )));
         }
         if !unwritten.external_files.is_empty() {

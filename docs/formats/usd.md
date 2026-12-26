@@ -896,6 +896,8 @@ For `rightHanded`, the front side of a face is the side from which its vertices 
 
 A face-varying primvar has one value per entry of `faceVertexIndices`. A uniform primvar has one value per face.
 
+A `Mesh` has no attribute for the chordal deflection, the feature edges, or the strip partition of a tessellation. The writer reports each (`usd/export.mesh-property-not-written`).
+
 ### 12.1 Geometry subsets
 
 A `GeomSubset` child prim of a Mesh names a subset of the mesh's elements.
@@ -1189,6 +1191,8 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `boundingCube` | the bounding box |
 | `boundingSphere` | the bounding sphere |
 | `meshSimplification` | a mesh with fewer faces |
+
+The writer puts the collider of a body on each `Mesh` and `NurbsPatch` prim of the body, and the approximation on its `Mesh` prims only. An approximation of a body that has a patch or more than one mesh covers only a part of the body on each prim, and is reported. The physical records of a definition are on each prim that places the definition, and those of the root definition are on the root prim. The physical records of a body or a definition with no prim are reported (`usd/export.physics-not-written`). A body with no geometry prim is reported (`usd/export.body-not-written`).
 
 A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. The prim has no children and no external arcs, and it states only its shape, its transform, its collision schemas, and its physics material binding; another such prim is geometry. A primitive collider is not a fallback of a `BrepArray` in its group. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
 
