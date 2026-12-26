@@ -5792,8 +5792,8 @@ fn basis(
 ) -> bool {
     match degree {
         1 => basis_degree_1(knots, span, t, values, slopes),
-        2 => eval_basis_fixed::<3, 2>(knots, span, t, values, slopes),
-        3 => eval_basis_fixed::<4, 3>(knots, span, t, values, slopes),
+        2 => basis_order::<3, 2>(knots, span, t, values, slopes),
+        3 => basis_order::<4, 3>(knots, span, t, values, slopes),
         4 => eval_basis_fixed::<5, 4>(knots, span, t, values, slopes),
         5 => basis_order::<6, 5>(knots, span, t, values, slopes),
         _ => basis_sized::<{ MAX_COLUMN_DEGREE + 1 }>(knots, degree, span, t, values, slopes),
@@ -5882,8 +5882,8 @@ fn eval_basis_fixed<const N: usize, const P: usize>(
                                 .chain(&slopes[..=P])
                                 .all(|v| v.is_finite());
                         } else if (1.0e-60..=1.0e60).contains(&width)
-                            && (rem == 0.0 || rem >= 1.0e-60)
-                            && (param == 0.0 || param >= 1.0e-60)
+                            && (rem.to_bits() == 0 || rem >= 1.0e-60)
+                            && (param.to_bits() == 0 || param >= 1.0e-60)
                         {
                             let q0 = rem * rem;
                             let q1 = rem * param + param * rem;
@@ -8462,6 +8462,27 @@ mod batch_curve_tests {
                     assert_eq!(df[lane].to_bits(), ds[lane].to_bits());
                 }
             }
+        }
+        // Signed-zero right endpoint must match basis_order bit-for-bit.
+        let neg_zero_knots = [-1.0, -1.0, -1.0, -1.0, -1.0, -0.0, -0.0, -0.0, -0.0, -0.0];
+        let (mut vf, mut df, mut vb, mut db) = ([0.0; 5], [0.0; 5], [0.0; 5], [0.0; 5]);
+        assert!(eval_basis_fixed::<5, 4>(
+            &neg_zero_knots,
+            4,
+            0.0,
+            &mut vf,
+            &mut df
+        ));
+        assert!(basis_order::<5, 4>(
+            &neg_zero_knots,
+            4,
+            0.0,
+            &mut vb,
+            &mut db
+        ));
+        for lane in 0..5 {
+            assert_eq!(vf[lane].to_bits(), vb[lane].to_bits());
+            assert_eq!(df[lane].to_bits(), db[lane].to_bits());
         }
         // Non-uniform multi-span degree-4 knot vector.
         let knots = [0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0, 1.0];

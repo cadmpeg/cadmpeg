@@ -880,6 +880,8 @@ fn dekker_two_prod_err_matches_mul_add_bit_exact() {
         1.0e286,
         1.0e295,
         -1.0e-295,
+        (2.0 - 2.0_f64.powi(-27)) * 2.0_f64.powi(511),
+        2.0_f64.powi(512),
         f64::MIN_POSITIVE,
         f64::from_bits(1),
     ];
@@ -898,6 +900,10 @@ fn dekker_two_prod_err_matches_mul_add_bit_exact() {
             );
         }
     }
+    let overflow_p = 1.0e200_f64 * 1.0e200_f64;
+    let got_overflow = super::two_prod_err(1.0e200, 1.0e200, overflow_p, overflow_p.abs());
+    let want_overflow = 1.0e200_f64.mul_add(1.0e200, -overflow_p);
+    assert_eq!(got_overflow.is_nan(), want_overflow.is_nan());
 }
 
 #[test]

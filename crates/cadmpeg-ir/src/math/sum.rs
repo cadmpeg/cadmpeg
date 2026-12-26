@@ -983,8 +983,12 @@ fn two_sum(x: f64, y: f64) -> (f64, f64) {
 fn two_prod_err(a: f64, b: f64, p: f64, abs_p: f64) -> f64 {
     const DEKKER_FACTOR_MAX: f64 = 1.0e290;
     const DEKKER_PROD_MIN: f64 = 1.0e-285;
+    const DEKKER_PROD_MAX: f64 = 1.0e300;
     const SPLIT: f64 = 134_217_729.0; // 2^27 + 1
-    if a.abs() <= DEKKER_FACTOR_MAX && b.abs() <= DEKKER_FACTOR_MAX && abs_p >= DEKKER_PROD_MIN {
+    if a.abs() <= DEKKER_FACTOR_MAX
+        && b.abs() <= DEKKER_FACTOR_MAX
+        && (DEKKER_PROD_MIN..=DEKKER_PROD_MAX).contains(&abs_p)
+    {
         let ca = SPLIT * a;
         let a_hi = ca - (ca - a);
         let a_lo = a - a_hi;
