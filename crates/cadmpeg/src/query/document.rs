@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::item::{unknown_arena_message, ArenaTarget, ParsedArena};
 use super::{sniff_kind, ArtifactKind};
-use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
+use crate::selection::resolve_ids;
 
 #[derive(Debug)]
 pub(in crate::query) struct Arena {
@@ -33,6 +33,35 @@ pub(super) struct RecordRef {
 pub(super) struct CadirDocument {
     arenas: Vec<Arena>,
     by_id: BTreeMap<String, Vec<RecordRef>>,
+}
+
+pub(super) const MISSING_ARENA: &str =
+    "missing required argument: ARENA (pass positional ARENA or --arena ARENA)";
+
+#[derive(Debug, clap::Args)]
+struct ArenaFlag {
+    /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
+    /// `design`, or `process`, `native.<codec>.<arena>`, or a unique bare
+    /// `<arena>` name (including `names` for `design.names`). Same dotted names
+    /// as `query counts --json`.
+    #[arg(long = "arena", value_name = "ARENA")]
+    arena_flag: Option<String>,
+}
+
+/// One arena address, positional or as `--arena`.
+#[derive(Debug, clap::Args)]
+pub(super) struct ArenaArg {
+    /// Arena address (same spelling as `--arena`).
+    #[arg(conflicts_with = "arena_flag")]
+    arena: Option<String>,
+    #[command(flatten)]
+    flag: ArenaFlag,
+}
+
+impl ArenaArg {
+    pub(super) fn given(&self) -> Option<&str> {
+        self.arena.as_deref().or(self.flag.arena_flag.as_deref())
+    }
 }
 
 #[derive(Debug)]
@@ -60,7 +89,7 @@ impl ArenaSelection {
 
 impl clap::Args for ArenaSelection {
     fn augment_args(command: clap::Command) -> clap::Command {
-        command
+        ArenaFlag::augment_args(command)
             .arg(
                 clap::Arg::new("operands")
                     .value_name("ARENA ID")
@@ -70,17 +99,6 @@ impl clap::Args for ArenaSelection {
                     )
                     .num_args(0..)
                     .action(clap::ArgAction::Append)
-                    .value_parser(clap::value_parser!(String)),
-            )
-            .arg(
-                clap::Arg::new("arena_flag")
-                    .long("arena")
-                    .value_name("ARENA")
-                    .help(
-                        "Arena address: `<home>.<arena>` (`geometry`, `model`, `design`, \
-                         `process`), `native.<codec>.<arena>`, or a unique bare `<arena>` \
-                         (same names as `query counts --json`).",
-                    )
                     .value_parser(clap::value_parser!(String)),
             )
             .arg(
@@ -105,13 +123,16 @@ impl clap::FromArgMatches for ArenaSelection {
             .flatten()
             .cloned()
             .collect();
-        let (arena, ids) = match (matches.get_one::<String>("arena_flag"), operands.as_slice()) {
-            (Some(arena), ids) => (arena.clone(), ids.to_vec()),
+        let (arena, ids) = match (
+            ArenaFlag::from_arg_matches(matches)?.arena_flag,
+            operands.as_slice(),
+        ) {
+            (Some(arena), ids) => (arena, ids.to_vec()),
             (None, [arena, ids @ ..]) => (arena.clone(), ids.to_vec()),
             (None, []) => {
                 return Err(clap::Error::raw(
                     clap::error::ErrorKind::MissingRequiredArgument,
-                    "missing required argument: ARENA (pass positional ARENA or --arena ARENA)",
+                    MISSING_ARENA,
                 ));
             }
         };
@@ -139,11 +160,7 @@ impl CadirDocument {
         view: &str,
     ) -> Result<Self, crate::application::refusal::ApplicationError> {
         let bytes = super::load::load_cadir_bytes(inputs, path, decode, view)?;
-        Self::from_bytes(&bytes, path).map_err(crate::application::refusal::ApplicationError::from)
-    }
-
-    pub(super) fn from_bytes(bytes: &[u8], path: &Path) -> Result<Self> {
-        let root: Value = json::from_slice(bytes)
+        let root: Value = json::from_slice(&bytes)
             .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
         Ok(Self::from_value(root))
     }
@@ -301,35 +318,21 @@ impl CadirDocument {
             RecordSelection::Ids(ids) => ids,
         };
 
-        let indexed = arena
-            .records
-            .iter()
-            .enumerate()
-            .map(|(rec, value)| (record_id(value), RecordRef { arena: ai, rec }));
-
+        let indexed = arena.records.iter().enumerate().filter_map(|(rec, value)| {
+            record_id(value).map(|id| (id, RecordRef { arena: ai, rec }))
+        });
         let mut records = Vec::new();
         let mut errors = Vec::new();
-        let mut all_ids = None;
-        for request in ids {
-            match resolve_one(request, indexed.clone()) {
+        for resolved in resolve_ids(
+            ids,
+            &arena.target.dotted(),
+            cadmpeg_core::decode::u64_from_index(arena.records.len()),
+            indexed.clone(),
+            indexed.map(|(id, _)| id),
+        ) {
+            match resolved {
                 Ok(record) => records.push(record),
-                Err(ResolveError::Ambiguous(matches)) => {
-                    errors.push(ambiguous_message(request, &arena.target.dotted(), &matches));
-                }
-                Err(ResolveError::Missing) => {
-                    let all_ids = all_ids.get_or_insert_with(|| {
-                        indexed
-                            .clone()
-                            .filter_map(|(id, _)| id.map(str::to_owned))
-                            .collect::<Vec<_>>()
-                    });
-                    errors.push(miss_id_message(
-                        &arena.target.dotted(),
-                        request,
-                        cadmpeg_core::decode::u64_from_index(arena.records.len()),
-                        all_ids,
-                    ));
-                }
+                Err(message) => errors.push(message),
             }
         }
         Ok((records, errors))

@@ -10,10 +10,11 @@ use cadmpeg_core::decode::u64_from_index;
 use std::collections::HashMap;
 use std::io::{self, Write};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use clap::Args;
 use serde::Serialize;
 
+use super::document::{ArenaArg, CadirDocument, MISSING_ARENA};
 use super::field_path::{reach, FieldPath, PathCheck, ValueKey};
 use super::item::{record_matches, WhereClause};
 use super::print_json;
@@ -28,14 +29,8 @@ use super::print_json;
 pub(crate) struct GroupArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
-    /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
-    /// `design`, or `process`, `native.<codec>.<arena>`, or a unique bare
-    /// `<arena>` name (including `names` for `design.names`). Same dotted names
-    /// as `query counts --json`.
-    arena: Option<String>,
-    /// Arena address (same spelling as the positional ARENA argument).
-    #[arg(long = "arena", value_name = "ARENA")]
-    arena_flag: Option<String>,
+    #[command(flatten)]
+    arena: ArenaArg,
     /// Dotted object-key path to group by.
     ///
     /// A missing field, JSON `null`, an array, and an object are separate
@@ -73,19 +68,12 @@ pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &GroupArgs,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
-    let bytes = super::load::load_cadir_bytes(inputs, &args.file, &args.decode, "group")?;
-    project(args, &bytes).map_err(crate::application::refusal::ApplicationError::from)
+    let document = CadirDocument::open(inputs, &args.file, &args.decode, "group")?;
+    Ok(project(args, &document)?)
 }
 
-fn project(args: &GroupArgs, bytes: &[u8]) -> Result<()> {
-    let arena_spec = args
-        .arena
-        .as_deref()
-        .or(args.arena_flag.as_deref())
-        .ok_or_else(|| {
-            anyhow!("missing required argument: ARENA (pass positional ARENA or --arena ARENA)")
-        })?;
-    let document = super::document::CadirDocument::from_bytes(bytes, &args.file)?;
+fn project(args: &GroupArgs, document: &CadirDocument) -> Result<()> {
+    let arena_spec = args.arena.given().context(MISSING_ARENA)?;
     let target = document.resolve_target(arena_spec)?;
     let arena = document.require_arena(&target)?;
     let mut paths = PathCheck::new(
@@ -141,7 +129,7 @@ fn group_records(records: &[serde_json::Value], path: &str, clauses: &[WhereClau
         right
             .count
             .cmp(&left.count)
-            .then_with(|| rank(&left.key).cmp(&rank(&right.key)))
+            .then_with(|| kind(&left.key).cmp(&kind(&right.key)))
             .then_with(|| left.display.cmp(&right.display))
     });
     Grouped {
@@ -162,27 +150,16 @@ fn shown(key: &ValueKey, value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-fn rank(key: &ValueKey) -> u8 {
+/// The place of a key's JSON kind among groups of one size, and its name.
+fn kind(key: &ValueKey) -> (u8, &'static str) {
     match key {
-        ValueKey::Missing => 0,
-        ValueKey::Null => 1,
-        ValueKey::Bool(_) => 2,
-        ValueKey::Int(_) | ValueKey::Float(_) => 3,
-        ValueKey::String(_) => 4,
-        ValueKey::Array => 5,
-        ValueKey::Object => 6,
-    }
-}
-
-fn kind_name(key: &ValueKey) -> &'static str {
-    match key {
-        ValueKey::Missing => "missing",
-        ValueKey::Null => "null",
-        ValueKey::Bool(_) => "boolean",
-        ValueKey::Int(_) | ValueKey::Float(_) => "number",
-        ValueKey::String(_) => "string",
-        ValueKey::Array => "array",
-        ValueKey::Object => "object",
+        ValueKey::Missing => (0, "missing"),
+        ValueKey::Null => (1, "null"),
+        ValueKey::Bool(_) => (2, "boolean"),
+        ValueKey::Int(_) | ValueKey::Float(_) => (3, "number"),
+        ValueKey::String(_) => (4, "string"),
+        ValueKey::Array => (5, "array"),
+        ValueKey::Object => (6, "object"),
     }
 }
 
@@ -194,7 +171,7 @@ fn write_tsv(groups: &[Accum]) -> Result<()> {
             out,
             "{}\t{}\t{}",
             super::cell(&group.display),
-            kind_name(&group.key),
+            kind(&group.key).1,
             group.count
         )?;
     }
@@ -214,7 +191,7 @@ impl Grouped {
                 .iter()
                 .map(|group| GroupJson {
                     value: &group.value,
-                    kind: kind_name(&group.key),
+                    kind: kind(&group.key).1,
                     count: group.count,
                 })
                 .collect(),

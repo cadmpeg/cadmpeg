@@ -43,19 +43,11 @@ enum SchemaTarget {
         arena: Option<String>,
     },
     /// Infer arena fields from a CADIR document or a native CAD file.
-    #[command(group(
-        clap::ArgGroup::new("arena_input")
-            .args(["arena", "arena_flag"])
-            .required(false)
-    ))]
     File {
         /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
         file: std::path::PathBuf,
-        /// Arena to describe.
-        arena: Option<String>,
-        /// Arena to describe (same spelling as the positional ARENA argument).
-        #[arg(long = "arena", value_name = "ARENA")]
-        arena_flag: Option<String>,
+        #[command(flatten)]
+        arena: super::document::ArenaArg,
         /// Native decode selection.
         #[command(flatten)]
         decode: super::load::QueryDecodeArgs,
@@ -108,15 +100,8 @@ pub(super) fn run(inputs: &InputCatalog, args: &SchemaArgs) -> Result<(), Applic
         Some(SchemaTarget::File {
             file,
             arena,
-            arena_flag,
             decode,
-        }) => super::schema_infer::run(
-            inputs,
-            file,
-            arena.as_deref().or(arena_flag.as_deref()),
-            args.json,
-            decode,
-        ),
+        }) => super::schema_infer::run(inputs, file, arena.given(), args.json, decode),
         Some(SchemaTarget::Sidecar) => sidecar(args.json).map_err(ApplicationError::from),
     }
 }

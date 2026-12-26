@@ -24,7 +24,7 @@ use super::document::{ArenaSelection, RecordSelection};
 use super::field_path::{numbers_equal, reach, FieldPath, PathCheck, Reached, LIST_FIELDS_HINT};
 use super::output::{Output, OutputArgs};
 use super::print_json;
-use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
+use crate::selection::resolve_ids;
 
 /// Input selection for `query item`.
 #[derive(Debug, Args)]
@@ -357,7 +357,7 @@ pub(super) fn run(
     args: &ItemArgs,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
     let bytes = super::load::load_cadir_bytes(inputs, &args.file, &args.decode, "item")?;
-    project(args, &bytes).map_err(crate::application::refusal::ApplicationError::from)
+    Ok(project(args, &bytes)?)
 }
 
 struct SelectOutcome {
@@ -464,14 +464,15 @@ fn select(args: &ItemArgs, bytes: &[u8]) -> Result<SelectOutcome> {
             all_ids,
             entry_count,
         } => {
-            let (values, errors) = resolve_ids(
+            let resolved = resolve_ids(
                 requests,
-                &matched,
-                &all_ids,
-                entry_count,
                 &requested,
-                &args.where_clauses,
-            )?;
+                entry_count,
+                matched.iter().map(|(id, raw)| (id.as_str(), *raw)),
+                all_ids.iter().map(String::as_str),
+            );
+            let (values, errors) =
+                read_matches(requests, resolved, &requested, &args.where_clauses)?;
             Ok(SelectOutcome {
                 values,
                 errors,
@@ -491,41 +492,32 @@ fn parse_kept(kept: &[&RawValue]) -> Result<Vec<serde_json::Value>> {
         .collect()
 }
 
-fn resolve_ids(
+fn read_matches(
     ids: &[String],
-    matched: &[(String, &RawValue)],
-    all_ids: &[String],
-    entry_count: u64,
+    resolved: Vec<Result<&RawValue, String>>,
     dotted: &str,
     where_clauses: &[WhereClause],
 ) -> Result<(Vec<serde_json::Value>, Vec<String>)> {
     let mut values = Vec::new();
     let mut errors = Vec::new();
-
-    for request in ids {
-        match resolve_one(
-            request,
-            matched.iter().map(|(id, raw)| (Some(id.as_str()), *raw)),
-        ) {
-            Ok(raw) => {
-                let value: serde_json::Value = serde_json::from_str(raw.get())
-                    .with_context(|| format!("parsing record for id {request:?}"))?;
-                if record_matches(&value, where_clauses) {
-                    values.push(value);
-                } else {
-                    let id = value
-                        .get("id")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or(request.as_str());
-                    errors.push(where_rejected_message(dotted, id));
-                }
+    for (request, resolved) in ids.iter().zip(resolved) {
+        let raw = match resolved {
+            Ok(raw) => raw,
+            Err(message) => {
+                errors.push(message);
+                continue;
             }
-            Err(ResolveError::Ambiguous(matches)) => {
-                errors.push(ambiguous_message(request, dotted, &matches));
-            }
-            Err(ResolveError::Missing) => {
-                errors.push(miss_id_message(dotted, request, entry_count, all_ids));
-            }
+        };
+        let value: serde_json::Value = serde_json::from_str(raw.get())
+            .with_context(|| format!("parsing record for id {request:?}"))?;
+        if record_matches(&value, where_clauses) {
+            values.push(value);
+        } else {
+            let id = value
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(request.as_str());
+            errors.push(where_rejected_message(dotted, id));
         }
     }
     Ok((values, errors))

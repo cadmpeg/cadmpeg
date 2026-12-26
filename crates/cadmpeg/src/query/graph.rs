@@ -71,7 +71,7 @@ pub(super) fn run(
     args: &GraphArgs,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
     let mut doc = CadirDocument::open(inputs, &args.file, &args.decode, "graph")?;
-    project(args, &mut doc).map_err(crate::application::refusal::ApplicationError::from)
+    Ok(project(args, &mut doc)?)
 }
 
 fn project(args: &GraphArgs, doc: &mut CadirDocument) -> Result<()> {

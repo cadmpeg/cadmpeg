@@ -38,13 +38,16 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::dialect::{Admission, DialectLayers, DialectMatch};
-use cadmpeg_ir::SourceMeta;
+use cadmpeg_ir::{ArenaHome, ArenaName, CensusKey, SourceMeta};
 use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::de::{IoRead, Read as JsonRead, SliceRead};
 use serde_json::Value;
+
+use crate::application::document::LoadedDocument;
 
 use assembly::AssemblyArgs;
 use dependents::DependentsArgs;
@@ -356,12 +359,8 @@ struct ReportProbe {
     refusal: Option<RefusalProbe>,
     #[serde(default)]
     summary: Option<ContainerSummaryProbe>,
-    #[serde(default)]
-    decode_report: Option<DecodeReportProbe>,
-    #[serde(default)]
-    read_report: Option<DecodeReportProbe>,
-    #[serde(default)]
-    sidecar_stale: Option<LossProbe>,
+    #[serde(flatten)]
+    load: LoadReportProbe,
     #[serde(default)]
     inputs: Vec<LoadReportProbe>,
     #[serde(default)]
@@ -459,6 +458,7 @@ impl<'de> Deserialize<'de> for SectionShape {
     }
 }
 
+/// The load of one document: the report's own, or one of its `inputs`.
 #[derive(Deserialize)]
 struct LoadReportProbe {
     #[serde(default)]
@@ -809,9 +809,55 @@ struct CadirProbe {
     process: BTreeMap<String, ArenaLen>,
     #[serde(default)]
     native: BTreeMap<String, BTreeMap<String, ArenaLen>>,
+    /// The report of the decode that made the document. A document on disk
+    /// keeps it in its sidecar.
+    #[serde(skip)]
+    decode: Option<DecodeReportProbe>,
 }
 
 impl CadirProbe {
+    fn of(document: &LoadedDocument) -> Result<Self> {
+        let ir = &document.ir;
+        let census = ir.census();
+        let len = |count| ArenaLen(cadmpeg_core::decode::u64_from_index(count));
+        let arenas = |home| {
+            ArenaName::ALL
+                .iter()
+                .filter(|name| name.home() == home)
+                .map(|name| {
+                    let count = census.get(&CensusKey::arena(*name)).copied();
+                    (name.key().to_owned(), len(count.unwrap_or_default()))
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let mut design = arenas(ArenaHome::Design);
+        design.insert("names".to_owned(), len(ir.design.names.entries().len()));
+        let decode = document
+            .decode_report()
+            .map(|report| json::from_value(json::to_value(report)?))
+            .transpose()
+            .context("reading the decode report")?;
+        Ok(Self {
+            ir_version: ir.ir_version().to_owned(),
+            source: ir.source.clone(),
+            geometry: arenas(ArenaHome::Geometry),
+            model: arenas(ArenaHome::Model),
+            design,
+            process: arenas(ArenaHome::Process),
+            native: ir
+                .native
+                .iter_any()
+                .map(|(codec, namespace)| {
+                    let arenas = namespace.arenas().iter();
+                    let arenas = arenas
+                        .map(|(arena, records)| (arena.as_str().to_owned(), len(records.len())));
+                    (codec.to_string(), arenas.collect())
+                })
+                .collect(),
+            decode,
+        })
+    }
+
     fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
         [
             ("geometry", &self.geometry),
@@ -917,16 +963,19 @@ fn run_summary(
     inputs: &InputCatalog,
     args: &CadirQueryArgs,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
-    use crate::application::refusal::ApplicationError;
+    let artifact = load_artifact(inputs, args)?;
+    summary(&artifact, args.json).map_err(crate::application::refusal::ApplicationError::from)
+}
+
+fn load_artifact(
+    inputs: &InputCatalog,
+    args: &CadirQueryArgs,
+) -> Result<Artifact, crate::application::refusal::ApplicationError> {
     match load::load_query_input(inputs, &args.file, &args.decode)? {
-        load::QueryInput::Json(bytes) => {
-            let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
-            summary(&artifact, args.json).map_err(ApplicationError::from)
-        }
-        load::QueryInput::Native(document) => {
-            summary_document(&document, args.json).map_err(ApplicationError::from)
-        }
+        load::QueryInput::Json(bytes) => detect(&bytes, &args.file),
+        load::QueryInput::Native(document) => CadirProbe::of(&document).map(Artifact::Cadir),
     }
+    .map_err(crate::application::refusal::ApplicationError::from)
 }
 
 fn run_counts(
@@ -941,19 +990,12 @@ fn run_counts(
             .len();
         if len > MAX_QUERY_INPUT_BYTES && load::is_json_artifact(inputs, &args.file, &args.decode)?
         {
-            return counts_large_file(args).map_err(ApplicationError::from);
+            let artifact = detect_large_file(&args.file, len).map_err(ApplicationError::from)?;
+            return counts(&artifact, args.json).map_err(ApplicationError::from);
         }
     }
-    match load::load_query_input(inputs, &args.file, &args.decode)? {
-        load::QueryInput::Json(bytes) => {
-            let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
-            counts(&artifact, args.json).map_err(ApplicationError::from)
-        }
-        load::QueryInput::Native(document) => {
-            print_count_rows(&load::arena_counts(&document.ir), args.json)
-                .map_err(ApplicationError::from)
-        }
-    }
+    let artifact = load_artifact(inputs, args)?;
+    counts(&artifact, args.json).map_err(ApplicationError::from)
 }
 
 // resource-cap: MAX_QUERY_INPUT_BYTES = N
@@ -961,47 +1003,35 @@ const MAX_QUERY_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 // resource-cap: MAX_COUNTS_INPUT_BYTES = N
 const MAX_COUNTS_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 
-fn counts_large_file(args: &CadirQueryArgs) -> Result<()> {
-    let file = std::fs::File::open(&args.file)
-        .with_context(|| format!("reading {}", args.file.display()))?;
-    if file.metadata()?.len() > MAX_COUNTS_INPUT_BYTES {
+/// Reads a file over [`MAX_QUERY_INPUT_BYTES`] without holding its bytes.
+fn detect_large_file(path: &Path, len: u64) -> Result<Artifact> {
+    if len > MAX_COUNTS_INPUT_BYTES {
         bail!(
             "{} exceeds the query counts input limit of 1 GiB",
-            args.file.display()
+            path.display()
         );
     }
-    let mut reader = BufReader::new(file);
-    let start = json_payload_start(&mut reader)?;
-    let sniff: KindProbe = serde_json::from_reader(&mut reader)
-        .with_context(|| format!("parsing {}", args.file.display()))?;
-    let kind = classify_kind(&sniff, &args.file)?;
-    reader.seek(SeekFrom::Start(start))?;
-    let artifact = match kind {
-        ArtifactKind::Report => Artifact::Report(Box::new(serde_json::from_reader(&mut reader)?)),
-        ArtifactKind::Cadir => Artifact::Cadir(serde_json::from_reader(&mut reader)?),
-        ArtifactKind::Sidecar => Artifact::Sidecar(serde_json::from_reader(&mut reader)?),
+    let open = || -> Result<_> {
+        let file =
+            std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut reader = BufReader::new(file);
+        json_payload_start(&mut reader)?;
+        Ok(IoRead::new(reader))
     };
-    counts(&artifact, args.json)
+    parse_artifact(sniff(open()?, path)?, open()?, path)
 }
 
 fn read_input(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     if path == Path::new("-") {
-        std::io::copy(
-            &mut std::io::stdin().lock().take(MAX_QUERY_INPUT_BYTES + 1),
-            &mut bytes,
-        )
-        .context("reading standard input")?;
+        let input = std::io::stdin().lock();
+        input
+            .take(MAX_QUERY_INPUT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .context("reading standard input")?;
     } else {
-        let file =
-            std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-        if file.metadata()?.len() > MAX_QUERY_INPUT_BYTES {
-            bail!(
-                "{} exceeds the query input limit of 256 MiB",
-                path.display()
-            );
-        }
-        std::io::copy(&mut file.take(MAX_QUERY_INPUT_BYTES + 1), &mut bytes)
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_QUERY_INPUT_BYTES + 1).read_to_end(&mut bytes))
             .with_context(|| format!("reading {}", path.display()))?;
     }
     if u64::try_from(bytes.len())? > MAX_QUERY_INPUT_BYTES {
@@ -1053,7 +1083,11 @@ pub(super) enum ArtifactKind {
 }
 
 pub(super) fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
-    let sniff: KindProbe = json::from_slice(bytes).with_context(|| {
+    sniff(SliceRead::new(bytes), path)
+}
+
+fn sniff<'de>(json: impl JsonRead<'de>, path: &Path) -> Result<ArtifactKind> {
+    let sniff: KindProbe = parse_json(json).with_context(|| {
         format!(
             "{} is not a JSON object; query reads a command report (--report/-o), \
              a decoded CADIR document, or a .fidelity.json decode sidecar",
@@ -1061,6 +1095,13 @@ pub(super) fn sniff_kind(bytes: &[u8], path: &Path) -> Result<ArtifactKind> {
         )
     })?;
     classify_kind(&sniff, path)
+}
+
+fn parse_json<'de, T: Deserialize<'de>>(json: impl JsonRead<'de>) -> serde_json::Result<T> {
+    let mut deserializer = serde_json::Deserializer::new(json);
+    let value = cadmpeg_core::serde_erase::deserialize(&mut deserializer)?;
+    deserializer.end()?;
+    Ok(value)
 }
 
 fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
@@ -1096,39 +1137,45 @@ fn gate_ir_version(sniff: &KindProbe, path: &Path) -> Result<()> {
 }
 
 fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
-    match sniff_kind(bytes, path)? {
+    parse_artifact(sniff_kind(bytes, path)?, SliceRead::new(bytes), path)
+}
+
+fn parse_artifact<'de>(
+    kind: ArtifactKind,
+    json: impl JsonRead<'de>,
+    path: &Path,
+) -> Result<Artifact> {
+    let path = path.display();
+    match kind {
         ArtifactKind::Report => {
-            let mut report: ReportProbe = json::from_slice(bytes)
-                .with_context(|| format!("parsing the command report {}", path.display()))?;
+            let mut report: ReportProbe =
+                parse_json(json).with_context(|| format!("parsing the command report {path}"))?;
             report.other_sections.remove("ir_version");
             Ok(Artifact::Report(Box::new(report)))
         }
-        ArtifactKind::Cadir => {
-            let cadir: CadirProbe = json::from_slice(bytes)
-                .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
-            Ok(Artifact::Cadir(cadir))
-        }
-        ArtifactKind::Sidecar => {
-            let sidecar: SidecarProbe = json::from_slice(bytes).with_context(|| {
-                format!(
-                    "decode sidecar report is unread by this build: {}",
-                    path.display()
-                )
-            })?;
-            Ok(Artifact::Sidecar(sidecar))
-        }
+        ArtifactKind::Cadir => parse_json(json)
+            .map(Artifact::Cadir)
+            .with_context(|| format!("parsing the CADIR document {path}")),
+        ArtifactKind::Sidecar => parse_json(json)
+            .map(Artifact::Sidecar)
+            .with_context(|| format!("decode sidecar report is unread by this build: {path}")),
     }
 }
 
 pub(crate) fn cell(text: &str) -> String {
+    escape_with(
+        text,
+        &[('\\', "\\\\"), ('\t', "\\t"), ('\n', "\\n"), ('\r', "\\r")],
+    )
+}
+
+/// `text` with each character that `escapes` names replaced.
+pub(crate) fn escape_with(text: &str, escapes: &[(char, &str)]) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            other => out.push(other),
+        match escapes.iter().find(|(from, _)| *from == c) {
+            Some((_, to)) => out.push_str(to),
+            None => out.push(c),
         }
     }
     out
@@ -1244,7 +1291,7 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                     summary.identity.dialects.as_ref(),
                 )?;
             }
-            match &report.decode_report {
+            match &report.load.decode_report {
                 Some(decode) => push_decode_summary(&mut rows, decode, true)?,
                 None => rows.push(("decode_report".to_owned(), "null".to_owned().into())),
             }
@@ -1330,32 +1377,19 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                 }
                 None => rows.push(("source".to_owned(), "null".to_owned().into())),
             }
-            for (home, arenas) in cadir.homes() {
-                rows.push((format!("{home}_arenas"), arenas.len().to_string().into()));
-                rows.push((
-                    format!("{home}_entities"),
-                    arenas
-                        .values()
-                        .map(|len| len.0)
-                        .sum::<u64>()
-                        .to_string()
-                        .into(),
-                ));
+            if let Some(decode) = &cadir.decode {
+                let source_dialects = cadir.source.as_ref().and_then(SourceMeta::dialects);
+                let distinct = decode.identity.dialects.as_ref() != source_dialects;
+                push_decode_summary(&mut rows, decode, distinct)?;
             }
-            for (namespace, arenas) in &cadir.native {
-                rows.push((
-                    format!("native.{namespace}.arenas"),
-                    arenas.len().to_string().into(),
-                ));
-                rows.push((
-                    format!("native.{namespace}.entities"),
-                    arenas
-                        .values()
-                        .map(|len| len.0)
-                        .sum::<u64>()
-                        .to_string()
-                        .into(),
-                ));
+            let homes = cadir.homes().into_iter();
+            let homes = homes.map(|(home, arenas)| (format!("{home}_"), arenas));
+            let natives = cadir.native.iter();
+            let natives = natives.map(|(codec, arenas)| (format!("native.{codec}."), arenas));
+            for (prefix, arenas) in homes.chain(natives) {
+                let entities = arenas.values().map(|len| len.0).sum::<u64>();
+                rows.push((format!("{prefix}arenas"), arenas.len().to_string().into()));
+                rows.push((format!("{prefix}entities"), entities.to_string().into()));
             }
         }
         Artifact::Sidecar(sidecar) => {
@@ -1368,55 +1402,6 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                 None => rows.push(("report".to_owned(), "null".to_owned().into())),
             }
         }
-    }
-    emit_summary(rows, json_output)
-}
-
-fn summary_document(
-    document: &crate::application::document::LoadedDocument,
-    json_output: bool,
-) -> Result<()> {
-    let ir = &document.ir;
-    let mut rows: Vec<(String, SummaryCell)> = vec![
-        ("kind".to_owned(), "CADIR document".to_owned().into()),
-        ("ir_version".to_owned(), cell(ir.ir_version()).into()),
-    ];
-    match ir.source.as_ref() {
-        Some(source) => {
-            rows.push(("source_format".to_owned(), cell(source.format()).into()));
-            push_dialect_layers_summary(&mut rows, "source", source.dialects())?;
-        }
-        None => rows.push(("source".to_owned(), "null".to_owned().into())),
-    }
-    if let Some(report) = document.decode_report() {
-        let decode: DecodeReportProbe =
-            json::from_value(json::to_value(report)?).context("reading the decode report")?;
-        let source_dialects = ir.source.as_ref().and_then(SourceMeta::dialects);
-        let distinct = decode.identity.dialects.as_ref() != source_dialects;
-        push_decode_summary(&mut rows, &decode, distinct)?;
-    }
-    let counts = load::arena_counts(ir);
-    for home in cadmpeg_ir::ArenaHome::ALL {
-        let name = home.as_str();
-        let matched: Vec<_> = counts.iter().filter(|row| row.0 == name).collect();
-        let entities = matched.iter().map(|row| row.2).sum::<u64>();
-        rows.push((format!("{name}_arenas"), matched.len().to_string().into()));
-        rows.push((format!("{name}_entities"), entities.to_string().into()));
-    }
-    for (codec, namespace) in ir.native.iter_any() {
-        let arenas = namespace.arenas();
-        let entities = arenas
-            .values()
-            .map(|records| cadmpeg_core::decode::u64_from_index(records.len()))
-            .sum::<u64>();
-        rows.push((
-            format!("native.{codec}.arenas"),
-            arenas.len().to_string().into(),
-        ));
-        rows.push((
-            format!("native.{codec}.entities"),
-            entities.to_string().into(),
-        ));
     }
     emit_summary(rows, json_output)
 }
@@ -1667,7 +1652,7 @@ fn count_severity(findings: &[FindingProbe], severities: &[&str]) -> usize {
 fn coverage(artifact: &Artifact, json_output: bool) -> Result<()> {
     note_unvalidated_sidecar_fidelity(artifact);
     let decode = match artifact {
-        Artifact::Report(report) => report.decode_report.as_ref(),
+        Artifact::Report(report) => report.load.decode_report.as_ref(),
         Artifact::Sidecar(sidecar) => sidecar.report.as_ref(),
         Artifact::Cadir(_) => bail!(
             "a CADIR document has no decode report; coverage is in the report \
@@ -1759,28 +1744,15 @@ fn losses(artifact: &Artifact, json_output: bool) -> Result<()> {
     let note = match artifact {
         Artifact::Report(report) => {
             let mut has_stage = false;
-            for (decode, read, stale) in std::iter::once((
-                &report.decode_report,
-                &report.read_report,
-                &report.sidecar_stale,
-            ))
-            .chain(report.inputs.iter().map(|input| {
-                (
-                    &input.decode_report,
-                    &input.read_report,
-                    &input.sidecar_stale,
-                )
-            })) {
-                for section in [decode, read].into_iter().flatten() {
+            for load in std::iter::once(&report.load).chain(&report.inputs) {
+                let sections = [&load.decode_report, &load.read_report];
+                for section in sections.into_iter().flatten() {
                     rows.extend(&section.losses);
                     has_stage = true;
                 }
-                if let Some(loss) = stale {
-                    if ![decode, read]
-                        .into_iter()
-                        .flatten()
-                        .any(|section| section.losses.contains(loss))
-                    {
+                if let Some(loss) = &load.sidecar_stale {
+                    let mut sections = sections.into_iter().flatten();
+                    if !sections.any(|section| section.losses.contains(loss)) {
                         rows.push(loss);
                     }
                     has_stage = true;

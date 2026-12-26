@@ -204,64 +204,57 @@ pub(crate) fn suggestions<T: Copy>(
     format!("{label}: {}", listed(&shown, |item| text(*item)))
 }
 
-pub(crate) enum ResolveError {
-    Missing,
-    Ambiguous(Vec<String>),
-}
-
-pub(crate) fn resolve_one<'a, T: Copy>(
-    request: &str,
-    indexed: impl Iterator<Item = (Option<&'a str>, T)> + Clone,
-) -> Result<T, ResolveError> {
-    let records: Vec<(Option<&str>, T)> = indexed.collect();
-    let candidates: Vec<Candidate> = records
-        .iter()
-        .map(|(id, _)| Candidate::id(id.unwrap_or_default()))
-        .collect();
-    let usable = |index: &usize| records[*index].0.is_some();
-    match find(request, &candidates) {
-        Match::One(index) if usable(&index) => Ok(records[index].1),
-        Match::Ambiguous(_, hits) => Err(ResolveError::Ambiguous(
-            hits.into_iter()
-                .filter(usable)
-                .map(|index| candidates[index].id.clone())
-                .collect(),
+/// The record of each requested id, or the refusal of the request, in request
+/// order. `records` holds every record that a request can match, and
+/// `all_ids` every id of the arena's `entry_count` entries.
+pub(crate) fn resolve_ids<'a, T: Copy>(
+    requests: &[String],
+    arena: &str,
+    entry_count: u64,
+    records: impl Iterator<Item = (&'a str, T)>,
+    all_ids: impl Iterator<Item = &'a str> + Clone,
+) -> Vec<Result<T, String>> {
+    let (candidates, records): (Vec<Candidate>, Vec<T>) = records
+        .map(|(id, record)| (Candidate::id(id), record))
+        .unzip();
+    let resolve = |request: &String| match find(request, &candidates) {
+        Match::One(index) => Ok(records[index]),
+        Match::Ambiguous(_, hits) => Err(format!(
+            "ambiguous id suffix {request:?} in {arena}; matches: {}; pass a longer \
+             suffix or the full id",
+            listed(&hits, |index| candidates[*index].id.clone())
         )),
-        Match::One(_) | Match::Missing => Err(ResolveError::Missing),
-    }
+        Match::Missing => Err(miss_id_message(
+            arena,
+            request,
+            entry_count,
+            all_ids.clone(),
+        )),
+    };
+    requests.iter().map(resolve).collect()
 }
 
-pub(crate) fn miss_id_message(
+fn miss_id_message<'a>(
     arena: &str,
     request: &str,
     entry_count: u64,
-    all_ids: &[String],
+    all_ids: impl Iterator<Item = &'a str> + Clone,
 ) -> String {
-    if all_ids.is_empty() {
-        format!(
+    if all_ids.clone().next().is_none() {
+        return format!(
             "no record in {arena} ({entry_count} entries) has string id {request:?}; \
              none of the entries carry a JSON-string `id` field"
-        )
-    } else {
-        let is_near = near(request);
-        let shown = suggestions(
-            all_ids.iter(),
-            |id| is_near(id),
-            String::clone,
-            ["close ids", "ids include"],
         );
-        format!(
-            "no record in {arena} ({entry_count} entries) has id {request:?}; {shown}; \
-             pass a longer suffix or the full id"
-        )
     }
-}
-
-pub(crate) fn ambiguous_message(request: &str, arena: &str, matches: &[String]) -> String {
+    let shown = suggestions(
+        all_ids,
+        near(request),
+        str::to_owned,
+        ["close ids", "ids include"],
+    );
     format!(
-        "ambiguous id suffix {request:?} in {arena}; matches: {}; pass a longer \
-         suffix or the full id",
-        listed(matches, String::clone)
+        "no record in {arena} ({entry_count} entries) has id {request:?}; {shown}; \
+         pass a longer suffix or the full id"
     )
 }
 
