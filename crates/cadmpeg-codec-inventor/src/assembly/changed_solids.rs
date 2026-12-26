@@ -43,11 +43,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 use cadmpeg_ir::CadIr;
 
-use crate::decode::withheld_part;
-use crate::kernel::{decode_kernel_carrier, select_assembly_carrier, ActiveCarrierState};
+use crate::kernel::{decode_kernel_carrier, ActiveCarrierState};
 use crate::loss::InventorLossCode;
 use crate::reader::Cursor;
 use crate::records::RseRecordTable;
+use crate::rse::{select_assembly_carrier, withheld_part};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [

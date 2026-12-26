@@ -16,7 +16,7 @@ pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
 
-use crate::decode::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -7755,7 +7755,7 @@ fn envelope_scalar(head: u8, view: &mut cadmpeg_core::decode::View<'_>) -> Optio
         })
         .flatten();
     let Some(angle) = replaced_angle else {
-        return crate::assembly::frame_scalar(head, view);
+        return crate::scalar::frame_scalar(head, view);
     };
     view.skip(1)?;
     let mut raw = angle.to_be_bytes();

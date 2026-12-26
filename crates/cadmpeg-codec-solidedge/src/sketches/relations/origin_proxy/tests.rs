@@ -170,7 +170,7 @@ fn slotted_ref_plane_proxy(total_len: usize, extended: bool, target: u32) -> Vec
 
 #[test]
 fn resolves_ref_plane_line_for_axes_and_listed_datums_and_rejects_invalid() {
-    use crate::features::{Kind, Listed, ListedIndex};
+    use crate::feature_list::{Kind, Listed, ListedIndex};
     use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::selection::PrincipalEntity;
 

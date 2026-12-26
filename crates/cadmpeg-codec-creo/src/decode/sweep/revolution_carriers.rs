@@ -120,7 +120,7 @@ fn boundary_frame(
     {
         return None;
     }
-    crate::decode::uniqueness::exactly_one(
+    crate::uniqueness::exactly_one(
         scan.planes
             .datum_cylinders
             .iter()
@@ -292,7 +292,7 @@ pub(in crate::decode) fn generator_carrier(
     row: &crate::curve::CurveTopologyRow,
     points: [[f64; 3]; 2],
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
-    let record = crate::decode::uniqueness::exactly_one(
+    let record = crate::uniqueness::exactly_one(
         scan.curves
             .parameters
             .iter()
@@ -335,7 +335,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
         .filter(|row| row.feature_id == feature_id)
         .any(|row| {
             let Some(face) =
-                crate::decode::uniqueness::exactly_one(ir.geometry.faces.iter().filter(|face| {
+                crate::uniqueness::exactly_one(ir.geometry.faces.iter().filter(|face| {
                     crate::identity::matches_numbered_identity(
                         face.id.as_str(),
                         "creo:visibgeom:face#",

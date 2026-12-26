@@ -216,7 +216,7 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
                 f64::from_bits(bits)
             })
         }
-        _ => crate::assembly::frame_scalar(head, &mut probe),
+        _ => crate::scalar::frame_scalar(head, &mut probe),
     };
     let len = match head {
         0x00..=0x02 => usize::from(head) + 3,

@@ -37,10 +37,10 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::extents::ScalarSlot::{Double, JDim, Measure};
 use crate::extents::{
-    is, named, named_of_class, real_at, simple_limit, slot, FeatureSlots, DOUBLE_CLASS,
-    KIND_AFTER_NAME_HOLE, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    named, named_of_class, real_at, simple_limit, slot, FeatureSlots, KIND_AFTER_NAME_HOLE,
+    SIDE_AFTER_NAME_HOLE,
 };
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
@@ -53,6 +53,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{
     profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
 };
+use crate::slots::{is, DOUBLE_CLASS, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH};
+use crate::units::MM_PER_M;
 
 mod edge_run;
 

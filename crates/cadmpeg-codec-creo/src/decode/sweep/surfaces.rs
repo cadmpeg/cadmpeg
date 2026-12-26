@@ -1855,16 +1855,17 @@ fn hole_generator_patch(
         )?;
         (frame, bounds)
     } else if surface.id.as_str().starts_with("creo:actdatums:surface#") {
-        let datum = crate::decode::uniqueness::exactly_one(
+        let datum = crate::uniqueness::exactly_one(
             scan.planes
                 .datum_cylinders
                 .iter()
                 .filter(|datum| datum.id == face),
         )?;
         (datum.feature_id == owner).then_some(())?;
-        let section = crate::decode::uniqueness::exactly_one(scan.framing.sections.iter().filter(
-            |section| section.name() == "ActDatums" && section.contains(datum.offset_in_payload),
-        ))?;
+        let section =
+            crate::uniqueness::exactly_one(scan.framing.sections.iter().filter(|section| {
+                section.name() == "ActDatums" && section.contains(datum.offset_in_payload)
+            }))?;
         let payload = crate::container::section_region(&scan.framing.data, section)?;
         let offset = datum.offset_in_payload.checked_sub(section.offset())?;
         let bounds = crate::surface::cylinder_frame_readers::counted_rotation_parameter_bounds(
@@ -1916,7 +1917,7 @@ pub(in crate::decode) fn transfer_hole_generators(
     let mut candidates =
         ctx.alloc_filled(rows.clone().count(), None, "stage Creo hole generators")?;
     for (row, candidate) in rows.zip(&mut candidates) {
-        if crate::decode::uniqueness::exactly_one(
+        if crate::uniqueness::exactly_one(
             scan.curves
                 .topology_rows
                 .iter()
@@ -1934,7 +1935,7 @@ pub(in crate::decode) fn transfer_hole_generators(
         let Some(points) = points.get(&row.id).copied() else {
             continue;
         };
-        let record = crate::decode::uniqueness::exactly_one(
+        let record = crate::uniqueness::exactly_one(
             scan.curves
                 .parameters
                 .iter()

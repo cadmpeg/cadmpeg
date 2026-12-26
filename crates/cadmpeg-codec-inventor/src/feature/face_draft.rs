@@ -13,9 +13,10 @@ use super::operation::operands::{EdgeRead, FaceRead};
 use super::operation::{DraftHold, Operation, PlaneSource, PlaneTarget};
 use super::result::FeatureResult;
 use super::{
-    ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::label::ClassId;
 
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x00, 0x09, 0xfa, 0xf4, 0xd1, 0x11, 0x0b, 0x2e, 0x60, 0x00, 0x8e, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
