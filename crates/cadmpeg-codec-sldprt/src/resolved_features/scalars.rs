@@ -5,8 +5,8 @@ use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
 use super::{
-    is_class_token, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER,
-    VALUE_ONLY_SCALAR_HEADER,
+    is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
+    SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::carchive::declaration::schema_one_declarations;
 use crate::records::{
@@ -26,6 +26,9 @@ use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
 
+/// The start of a counted UTF-16 string.
+const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,
@@ -42,6 +45,13 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
+        // The value of a string parameter is a string, which no dimension holds.
+        if payload
+            .get(value_offset..)
+            .is_some_and(|value| value.starts_with(STRING_MARKER))
+        {
+            continue;
+        }
         let count = count_cell(payload, value_offset).filter(|&cell| {
             !(dimension_class_token(payload, name)
                 .is_some_and(|token| short_classes.contains(&token))
@@ -216,8 +226,7 @@ pub(super) fn scalar_value_offset(
     let header_offset = name_offset
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(units.checked_mul(2)?)?;
-    let value_offset = header_offset.checked_add(SCALAR_HEADER.len())?;
-    if payload.get(header_offset..value_offset) == Some(SCALAR_HEADER) {
+    if let Some(value_offset) = scalar_header_end(payload, header_offset) {
         return Some(value_offset);
     }
     let compact_value_offset = header_offset.checked_add(COMPACT_SCALAR_HEADER.len())?;

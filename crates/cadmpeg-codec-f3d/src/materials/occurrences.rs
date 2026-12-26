@@ -15,6 +15,7 @@ use cadmpeg_ir::CadIr;
 
 use super::appearance_index::{AppearanceIndex, Selection};
 use crate::design::decode::components::is_root_instance;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
@@ -49,6 +50,16 @@ struct OccurrenceAppearance {
     visual: Option<DesignVisualToken>,
 }
 
+impl OccurrenceAppearance {
+    fn name(&self) -> String {
+        record_name(&self.stream, self.entity)
+    }
+}
+
+fn record_name(stream: &str, entity: u64) -> String {
+    format!("{stream} record {entity}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
     Unclear,
@@ -58,80 +69,80 @@ pub(crate) enum OwnAppearance {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unstated {
-    pub(crate) native: usize,
-    pub(crate) bodies: usize,
-    pub(crate) unclear: usize,
-    pub(crate) paths: usize,
-    pub(crate) versions: usize,
-    pub(crate) root_bodies: usize,
-    pub(crate) root_hidden: usize,
-    pub(crate) materials: usize,
-    pub(crate) tokens: usize,
-    pub(crate) several: usize,
+    pub(crate) native: NamedRecords,
+    pub(crate) bodies: NamedRecords,
+    pub(crate) unclear: NamedRecords,
+    pub(crate) paths: NamedRecords,
+    pub(crate) versions: NamedRecords,
+    pub(crate) root_bodies: NamedRecords,
+    pub(crate) root_hidden: NamedRecords,
+    pub(crate) materials: NamedRecords,
+    pub(crate) tokens: NamedRecords,
+    pub(crate) several: NamedRecords,
 }
 
 impl Unstated {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
-        if self.bodies != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} body or bodies inside an occurrence with an appearance keep their own; that their records state an appearance set on the body is assumed (DR-4246).",
-                self.bodies
-            )));
+        if !self.bodies.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.bodies,
+                "body or bodies inside an occurrence with an appearance keep their own; that their records state an appearance set on the body is assumed (DR-4246).",
+            ));
         }
-        if self.unclear != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
-                self.unclear
-            )));
+        if !self.unclear.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.unclear,
+                "body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
+            ));
         }
-        if self.paths != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
-                self.paths
-            )));
+        if !self.paths.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.paths,
+                "appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
+            ));
         }
-        if self.versions != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} appearance(s) are bound from a record of a type version other than {TYPE_VERSION}; that it has the members of that version is assumed (DR-4246).",
-                self.versions
-            )));
+        if !self.versions.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.versions,
+                &format!("appearance(s) are bound from a record of a type version other than {TYPE_VERSION}; that it has the members of that version is assumed (DR-4246)."),
+            ));
         }
-        if self.root_bodies != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} body or bodies directly in the root component take the appearance set on that component; that it applies to them as it does to the bodies of its occurrences is assumed (DR-4246).",
-                self.root_bodies
-            )));
+        if !self.root_bodies.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.root_bodies,
+                "body or bodies directly in the root component take the appearance set on that component; that it applies to them as it does to the bodies of its occurrences is assumed (DR-4246).",
+            ));
         }
-        if self.root_hidden != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} body or bodies show an appearance set on an occurrence or on the body in place of the one set on the root component; that the nearer one holds is assumed (DR-4246).",
-                self.root_hidden
-            )));
+        if !self.root_hidden.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.root_hidden,
+                "body or bodies show an appearance set on an occurrence or on the body in place of the one set on the root component; that the nearer one holds is assumed (DR-4246).",
+            ));
         }
-        if self.materials != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} record(s) of a component or an occurrence name the appearance of a material; that they set no appearance is assumed (DR-4246).",
-                self.materials
-            )));
+        if !self.materials.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.materials,
+                "record(s) of a component or an occurrence name the appearance of a material; that they set no appearance is assumed (DR-4246).",
+            ));
         }
-        if self.tokens != 0 {
-            losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
-                "{} appearance(s) set on a component or an occurrence have a visual token that several decoded appearances have, and are the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
-                self.tokens
-            )));
+        if !self.tokens.is_empty() {
+            losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+                &self.tokens,
+                "appearance(s) set on a component or an occurrence have a visual token that several decoded appearances have, and are the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
+            ));
         }
-        if self.several != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
-                "{} appearance(s) set on a component or an occurrence are not stated, because several decoded appearances that differ have the visual token (DR-4246A); the records remain in the source image.",
-                self.several
-            )));
+        if !self.several.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceNative.note_records(
+                &self.several,
+                "appearance(s) set on a component or an occurrence are not stated, because several decoded appearances that differ have the visual token (DR-4246A); the records remain in the source image.",
+            ));
         }
-        if self.native != 0 {
-            losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
-                "{} appearance(s) set on a component or an occurrence are not stated, in whole or for some of the bodies inside; the records remain in the source image.",
-                self.native
-            )));
+        if !self.native.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceNative.note_records(
+                &self.native,
+                "appearance(s) set on a component or an occurrence are not stated, in whole or for some of the bodies inside; the records remain in the source image.",
+            ));
         }
         losses
     }
@@ -140,16 +151,16 @@ impl Unstated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OccurrenceAppearances {
     set: Vec<OccurrenceAppearance>,
-    unread: usize,
-    materials: usize,
+    unread: Vec<String>,
+    materials: Vec<String>,
     own: BTreeMap<BodyId, OwnAppearance>,
 }
 
 impl OccurrenceAppearances {
     pub(super) fn extend(&mut self, other: Self) {
         self.set.extend(other.set);
-        self.unread += other.unread;
-        self.materials += other.materials;
+        self.unread.extend(other.unread);
+        self.materials.extend(other.materials);
         for (body, origin) in other.own {
             self.insert_own(body, origin);
         }
@@ -214,7 +225,7 @@ pub(super) fn read_stream(
         .map(|frame| frame.entity_id)
         .collect::<HashSet<_>>();
     occurrences.retain(|entity| !root_instances.contains(entity));
-    let named = NamedRecords {
+    let named = StreamRecords {
         occurrences,
         root_instances,
         components: records_of(COMPONENT_GUID, None),
@@ -237,8 +248,8 @@ pub(super) fn read_stream(
                 version_assumed: *version != TYPE_VERSION,
                 visual,
             }),
-            Some(Statement::Material) => out.materials += 1,
-            None => out.unread += 1,
+            Some(Statement::Material) => out.materials.push(record_name(&stream, frame.entity_id)),
+            None => out.unread.push(record_name(&stream, frame.entity_id)),
         }
     }
     Ok(out)
@@ -263,13 +274,13 @@ fn text(record: &[u8], at: &mut usize, least: usize) -> Option<String> {
     Some(value)
 }
 
-struct NamedRecords {
+struct StreamRecords {
     occurrences: HashSet<u64>,
     root_instances: HashSet<u64>,
     components: HashSet<u64>,
 }
 
-fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
+fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     let mut at = HEADER_LEN;
     if record.get(RECORD_INDEX_END..at)? != [0; HEADER_LEN - RECORD_INDEX_END]
         || record.get(at) != Some(&1)
@@ -440,8 +451,8 @@ pub(crate) fn bind(
 ) -> Unstated {
     if appearances.set.is_empty() {
         return Unstated {
-            native: appearances.unread,
-            materials: appearances.materials,
+            native: appearances.unread.iter().map(String::as_str).collect(),
+            materials: appearances.materials.iter().map(String::as_str).collect(),
             ..Unstated::default()
         };
     }
@@ -617,17 +628,35 @@ pub(crate) fn bind(
             ));
         }
     }
-    let unbound = (0..appearances.set.len())
+    let mut native = appearances
+        .unread
+        .iter()
+        .map(String::as_str)
+        .collect::<NamedRecords>();
+    for record in (0..appearances.set.len())
         .filter(|record| !repeats.contains(record) && !several.contains(record))
         .filter(|record| {
             assets[*record].is_none() || !populated.contains(record) || partial.contains(record)
         })
-        .count();
+    {
+        native.push(&appearances.set[record].name());
+    }
 
-    let kept = assumed.len();
-    let unclear = unclear.len();
-    let root_bodies = root_bodies.len();
-    let root_hidden = root_hidden.len();
+    let body_ids = |bodies: BTreeSet<&BodyId>| {
+        bodies
+            .into_iter()
+            .map(BodyId::as_str)
+            .collect::<NamedRecords>()
+    };
+    let [kept, unclear, root_bodies, root_hidden] =
+        [assumed, unclear, root_bodies, root_hidden].map(body_ids);
+    let record_names = |records: &BTreeSet<usize>| {
+        let mut names = NamedRecords::default();
+        for record in records {
+            names.push(&appearances.set[*record].name());
+        }
+        names
+    };
 
     let base_colors = ir
         .model
@@ -705,16 +734,16 @@ pub(crate) fn bind(
     }
     ir.model.appearance_bindings.extend(bindings);
     Unstated {
-        native: appearances.unread + unbound,
+        native,
         bodies: kept,
         unclear,
-        paths: paths.len(),
-        versions: versions.len(),
+        paths: record_names(&paths),
+        versions: record_names(&versions),
         root_bodies,
         root_hidden,
-        materials: appearances.materials,
-        tokens: tokens.len(),
-        several: several.len(),
+        materials: appearances.materials.iter().map(String::as_str).collect(),
+        tokens: record_names(&tokens),
+        several: record_names(&several),
     }
 }
 

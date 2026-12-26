@@ -79,10 +79,9 @@ fn sketch_geometry_flag_is_retained_with_a_loss_note() {
         .iter()
         .find(|loss| loss.code == F3dLossCode::SketchGeometryFlagUnprojected.kind())
         .expect("sketch geometry flag loss");
-    assert_eq!(
-        loss.message,
-        "1 sketch Geometry member(s) set the byte-34 flag; the native sketch visibility keeps it as sketch_flag."
-    );
+    assert!(loss
+        .message
+        .contains(&native.design_sketch_placements[0].id));
 }
 
 #[test]
@@ -106,7 +105,7 @@ fn history_past_its_binding_bound_reports_a_loss() {
         .iter()
         .find(|loss| loss.code == F3dLossCode::HistoryBindingBudgetExceeded.kind())
         .expect("history binding loss");
-    assert_eq!(loss.message, "1 ASM history stream(s) retain only their state headers, with no bulletin boards, history records or historical topology, because their estimated retained size exceeded the decode session's remaining retained-byte allowance.");
+    assert!(loss.message.contains("f3d:test:asm-history#0"));
 }
 
 #[test]
@@ -158,7 +157,7 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
         .iter()
         .find(|loss| loss.code == F3dLossCode::RecipeSideSearchBudgetExceeded.kind())
         .expect("recipe search loss");
-    assert_eq!(loss.message, "1 Design recipe program(s) retain no recipe structure because their side-sequence search exceeded the local work cap RECIPE_SIDE_SEARCH_WORK (4194304).");
+    assert!(loss.message.contains("f3d:test:face-operand#200"));
 }
 
 #[test]
@@ -206,7 +205,9 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
         .iter()
         .find(|loss| loss.code == F3dLossCode::FeaturePatternInstanceSearchCapped.kind())
         .expect("pattern instance search loss");
-    assert_eq!(loss.message, "1 rectangular pattern(s) have no instance transforms or direction because their instance search exceeded the local cap RECTANGULAR_PATTERN_RUN_WORK (1048576).");
+    assert!(loss
+        .message
+        .contains("f3d:Design/BulkStream.dat:parameter-scope#10"));
 }
 
 #[test]
@@ -360,7 +361,9 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
         .filter(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].message, "2 native feature scope(s) retain their source envelope without interpreted specialized operation data.");
+    for scope in &native.design_parameter_scopes {
+        assert!(losses[0].message.contains(&scope.id));
+    }
 }
 
 #[test]
@@ -434,10 +437,13 @@ fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
             .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>();
         assert_eq!(counted.len(), usize::from(unpositioned.is_some()));
-        assert!(counted
-            .iter()
-            .zip(unpositioned)
-            .all(|(message, start)| message.starts_with(start)));
+        for message in counted {
+            assert!(message.contains(&native.design_parameter_scopes[1].id));
+            assert_eq!(
+                message.contains(&native.design_parameter_scopes[0].id),
+                unpositioned == Some("2 native feature scope(s)")
+            );
+        }
     }
 }
 
@@ -499,5 +505,11 @@ fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind());
         assert_eq!(counted, !stated, "{label}");
+        for loss in losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
+        {
+            assert!(loss.message.contains(ir.design.features[0].id.as_str()));
+        }
     }
 }

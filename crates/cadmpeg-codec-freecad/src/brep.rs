@@ -1073,7 +1073,7 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
     }
 }
 
-fn stored_payload(
+pub(crate) fn stored_payload(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &[EntryRecord],

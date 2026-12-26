@@ -229,6 +229,7 @@ pub(super) fn read<'a>(
         .map(|set| (set.container.object_record.as_str(), set.container))
         .collect::<HashMap<_, _>>();
     let mut holders = HashMap::<_, Vec<String>>::new();
+    let mut held = HashSet::new();
     let mut tools = HashMap::new();
     for boolean in in_scope {
         if boolean.object_graph != root.object_graph
@@ -239,6 +240,9 @@ pub(super) fn read<'a>(
         let owner = walk.placed.get(&boolean.entity_id).copied();
         let tool = RecordEvidence(boolean).boolean_tool(&root_bodies, owner);
         if let Ok(tool) = tool {
+            if owner.is_some() {
+                held.insert(tool.entity_id);
+            }
             holders.entry(tool.entity_id).or_default().push(format!(
                 ", the tool of {} ({})",
                 boolean.object_record, boolean.class.name
@@ -248,6 +252,7 @@ pub(super) fn read<'a>(
     }
     let unlisted = sets[first_unlisted..]
         .iter()
+        .filter(|set| !held.contains(&set.container.entity_id))
         .map(|set| {
             let container = set.container;
             let holders = holders

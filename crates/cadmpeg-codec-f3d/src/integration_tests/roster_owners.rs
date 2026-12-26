@@ -74,6 +74,25 @@ fn a_decoded_roster_owner_is_valid_and_keeps_every_body() {
 }
 
 #[test]
+fn a_removed_body_beside_a_roster_owner_is_no_current_body() {
+    let result = decode(
+        &RosterDesign {
+            removes_unlisted: true,
+            ..Default::default()
+        },
+        &[0, 1],
+    );
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let binding = listed(&result);
+    assert_eq!(
+        binding.body.as_ref(),
+        Some(&result.ir().geometry.bodies[0].id)
+    );
+    assert_eq!(component(&binding), Some(u64::from(COMPONENT)));
+    assert_valid_bindings(&result);
+}
+
+#[test]
 fn a_body_of_two_pairs_takes_a_roster_owner_only_where_both_give_that_component() {
     for (other, owner) in [
         (None, None),

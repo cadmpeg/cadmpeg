@@ -15,6 +15,7 @@ use crate::design::dimensions::{DimensionConstraintInputs, TypedFrameConflicts};
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
@@ -127,21 +128,21 @@ pub(crate) fn read(
     let (planar, entities) = planar_res?;
     let spatial = spatial_res?;
     losses.extend(spatial.losses);
-    let mut assumed = BTreeMap::<&str, usize>::new();
+    let mut assumed = BTreeMap::<&str, NamedRecords>::new();
     for sketch in planar.iter().filter(|sketch| sketch.origin.is_none()) {
-        *assumed
+        let record = sketch.native_ref.as_deref();
+        assumed
             .entry(
-                sketch
-                    .native_ref
-                    .as_deref()
+                record
                     .and_then(native_stream)
                     .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM),
             )
-            .or_default() += 1;
+            .or_default()
+            .push(record.unwrap_or_else(|| sketch.id.as_str()));
     }
-    for (stream, count) in assumed {
-        losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note(format!(
-            "{count} planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+    for (stream, sketches) in assumed {
+        losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note_records(&sketches, &format!(
+            "planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
         )));
     }
     let mut out = Sketches {
@@ -185,7 +186,7 @@ pub(crate) fn read(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<BTreeSet<_>>();
-    let mut unprojected = BTreeMap::<&str, [usize; 2]>::new();
+    let mut unprojected = BTreeMap::<&str, [NamedRecords; 2]>::new();
     for curve in sources
         .curves
         .iter()
@@ -194,18 +195,21 @@ pub(crate) fn read(
         let circular = matches!(curve.geometry, Some(SketchCurveGeometry::Arc { .. }));
         unprojected
             .entry(native_stream(&curve.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM))
-            .or_default()[usize::from(circular)] += 1;
+            .or_default()[usize::from(circular)]
+        .push(&curve.id);
     }
     for (stream, [lines, circular]) in unprojected {
-        if lines != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
-                "{lines} planar sketch line(s) in {stream} store a unit auxiliary normal and the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."
-            )));
+        if !lines.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+                &lines,
+                &format!("planar sketch line(s) in {stream} store a unit auxiliary normal and the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
+            ));
         }
-        if circular != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
-                "{circular} circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."
-            )));
+        if !circular.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+                &circular,
+                &format!("circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
+            ));
         }
     }
     Ok(out)

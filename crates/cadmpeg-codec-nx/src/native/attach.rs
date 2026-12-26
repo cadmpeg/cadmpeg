@@ -439,7 +439,7 @@ fn attach_records(
         losses.push(NxLossCode::DisplayJtArithmeticLaneBounded.note(format!(
             "An arithmetic-coded Display-JT lane needed more than {} decoder table lookups; \
              the lanes above that bound were left undecoded.",
-            crate::jt::MAX_ARITHMETIC_WORK
+            cadmpeg_jt::packets::MAX_ARITHMETIC_WORK
         )));
     }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
@@ -2141,6 +2141,11 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
+                        empty_delete_stub: label.objects.values().iter().all(Option::is_none)
+                            && operation_body_writes.is_empty()
+                            && features
+                                .feature_empty_delete_stubs
+                                .contains(label.id.as_str()),
                         skin_class: features
                             .feature_skin_parameter_classes
                             .get(label.id.as_str())
@@ -2236,12 +2241,23 @@ fn attach_feature_operations(
             }
         }
     }
+    let writers_by_operation: BTreeMap<_, _> = history
+        .operations
+        .iter()
+        .map(|operation| {
+            let writer = lineage::Writer {
+                feature: operation.id.clone(),
+                family: lineage::WriterFamily::of_label(&operation.label),
+            };
+            (operation.native_ref.as_str(), writer)
+        })
+        .collect();
     let writers = features
         .feature_operation_body_writes
         .iter()
         .filter_map(|write| {
-            let feature = feature_ids_by_operation.get(write.operation_label.as_deref()?)?;
-            Some((write.id.as_str(), feature.clone()))
+            let writer = writers_by_operation.get(write.operation_label.as_deref()?)?;
+            Some((write.id.as_str(), writer.clone()))
         })
         .collect();
     history.lineages = lineage::lineages(
@@ -2833,6 +2849,13 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
+fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+    frame.legacy_inactive_modules() == Some(false)
+        && frame.modifies_parasolid_data() == Some(false)
+        && frame.split_tracking_data() == [0, 0]
+        && frame.group_count() == 0
+}
+
 fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeSet<&str> {
     let mut related = BTreeSet::new();
     features.visit_operation_records(|label, _, _| {
@@ -2888,6 +2911,7 @@ fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeS
     let framed = features
         .feature_operation_common_frames
         .iter()
+        .filter(|frame| !is_inert_common_frame(&frame.frame))
         .map(|frame| frame.operation_record.as_str())
         .collect::<BTreeSet<_>>();
     related.extend(

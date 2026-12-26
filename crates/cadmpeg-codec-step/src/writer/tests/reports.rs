@@ -197,11 +197,32 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
         StepLossCode::ProductNonPartKind.kind(),
         &["non-part kind"]
     ));
+    assert!(!has_loss(
+        &report.losses,
+        StepLossCode::ProductBomPropertyOmitted.kind(),
+        &[]
+    ));
+    let report = written_step(&ir, StepSchema::Ap203Edition1).1;
     assert!(has_loss(
         &report.losses,
         StepLossCode::ProductBomPropertyOmitted.kind(),
-        &["1 product BOM property"]
+        &[]
     ));
+}
+
+#[test]
+fn writer_reports_a_product_title() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    ir.model.product_definitions[0].title = Some("Bearing block".into());
+    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
+    assert_eq!(
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == StepLossCode::ProductTitleOmitted.kind())
+            .count(),
+        1
+    );
 }
 
 #[test]

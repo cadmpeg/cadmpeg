@@ -448,8 +448,24 @@ impl RawSabArchive {
         key: ArchiveRecordKey,
         index: usize,
     ) -> Result<Option<ChunkSummary>, NeedsMaterialization> {
-        let chunks = self.sparse_chunks(key)?;
         let meta = self.meta_of(key).ok_or(NeedsMaterialization)?;
+        self.chunk_of_meta(meta, index)
+    }
+
+    /// Chunk `index` of an already-resolved [`RevisionMeta`] without repeating
+    /// the revision lookup.
+    pub(super) fn chunk_of_meta(
+        &self,
+        meta: &RevisionMeta,
+        index: usize,
+    ) -> Result<Option<ChunkSummary>, NeedsMaterialization> {
+        if !meta.has(RevisionMeta::SUMMARIZED) {
+            return Err(NeedsMaterialization);
+        }
+        let chunks = self
+            .chunks
+            .get(meta.chunk_range())
+            .ok_or(NeedsMaterialization)?;
         if u64_from_index(index) >= u64::from(meta.chunk_count) {
             return Ok(None);
         }

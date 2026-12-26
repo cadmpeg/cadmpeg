@@ -10,6 +10,7 @@
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
@@ -167,7 +168,7 @@ pub(crate) struct DirectoryEntry {
 pub(crate) struct CacheCell {
     pub(crate) offset: usize,
     pub(crate) logical_len: u32,
-    pub(crate) physical_range: Option<std::ops::Range<usize>>,
+    pub(crate) physical_range: Option<Range<usize>>,
     pub(crate) name: String,
 }
 
@@ -706,28 +707,7 @@ fn extract_streams_for_owner(
     match ctx.run_part(|| crate::parasolid::extract_streams_in_section(payload, section, ctx))? {
         Ok(streams) => {
             for span in &streams.unread {
-                let mut member = Part::at(
-                    "sldprt",
-                    WRAPPED_MEMBER_PART,
-                    u64_from_index(span.start),
-                    &payload[span.clone()],
-                    SECTION_HOLDS,
-                )
-                .in_stream(stream.clone())
-                .digest_only();
-                if let Some(section) = section {
-                    member = member.named(section);
-                }
-                given_up.push(ctx.give_up_part(
-                    member,
-                    Cause::Unreadable,
-                    CodecError::malformed(
-                        "the ZLB-wrapped frames from this offset do not read: a zlib member \
-                         does not inflate to its declared size or passes the frame ceiling, a \
-                         frame runs past its section, or bytes after the frames are neither a \
-                         frame nor zero padding",
-                    ),
-                )?);
+                given_up.push(give_up_wrapped_member(ctx, payload, span, stream, section)?);
             }
             Ok(streams)
         }
@@ -739,17 +719,76 @@ fn extract_streams_for_owner(
     }
 }
 
+/// The part given up for the wrapped frames at `span` of `payload`, which do
+/// not read.
+fn give_up_wrapped_member(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    span: &Range<usize>,
+    stream: &cadmpeg_ir::StreamName,
+    section: Option<&str>,
+) -> Result<GivenUpPart, CodecError> {
+    let mut member = Part::at(
+        "sldprt",
+        WRAPPED_MEMBER_PART,
+        u64_from_index(span.start),
+        &payload[span.clone()],
+        SECTION_HOLDS,
+    )
+    .in_stream(stream.clone())
+    .digest_only();
+    if let Some(section) = section {
+        member = member.named(section);
+    }
+    ctx.give_up_part(
+        member,
+        Cause::Unreadable,
+        CodecError::malformed(
+            "the ZLB-wrapped frames from this offset do not read: a zlib member \
+             does not inflate to its declared size or passes the frame ceiling, a \
+             frame runs past its section, or bytes after the frames are neither a \
+             frame nor zero padding",
+        ),
+    )
+}
+
 fn compound_stream(
     ctx: &DecodeContext<'_>,
     path: &str,
     directory_id: u32,
     start_sector: u32,
     bytes: Vec<u8>,
-    decoded_bytes: Option<Vec<u8>>,
+    content: StreamPayload,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<CompoundStream, CodecError> {
-    let semantic_payload = decoded_bytes.as_deref().unwrap_or(&bytes);
     let stream = compound_stream_name(path, directory_id);
+    let (decoded_bytes, count_mismatch) = match content {
+        StreamPayload::Stored => (None, None),
+        StreamPayload::Decoded {
+            bytes,
+            count_mismatch,
+        } => (Some(bytes), count_mismatch),
+        StreamPayload::Unreadable(span) => {
+            given_up.push(give_up_wrapped_member(
+                ctx,
+                &bytes,
+                &span,
+                &stream,
+                Some(path),
+            )?);
+            return Ok(CompoundStream {
+                path: stream,
+                directory_id,
+                start_sector,
+                payload: bytes,
+                decoded_payload: None,
+                ps_streams: Vec::new(),
+                ps_probe_capped: false,
+                count_mismatch: None,
+            });
+        }
+    };
+    let semantic_payload = decoded_bytes.as_deref().unwrap_or(&bytes);
     let part = Part::at("sldprt", PARASOLID_STREAMS_PART, 0, &bytes, SECTION_HOLDS)
         .named(path)
         .in_stream(stream.clone())
@@ -764,7 +803,7 @@ fn compound_stream(
         decoded_payload: decoded_bytes,
         ps_streams: extracted.streams,
         ps_probe_capped: extracted.probe_capped,
-        count_mismatch: None,
+        count_mismatch,
     })
 }
 
@@ -853,8 +892,16 @@ fn compound_streams_with_workers(
                     ))
                 })
                 .ok()?;
-            let Ok((payload, (decoded_bytes, count_mismatch))) = opened else {
+            let Ok((payload, content)) = opened else {
                 return None;
+            };
+            let (decoded_bytes, count_mismatch) = match content {
+                StreamPayload::Stored => (None, None),
+                StreamPayload::Decoded {
+                    bytes,
+                    count_mismatch,
+                } => (Some(bytes), count_mismatch),
+                StreamPayload::Unreadable(_) => return None,
             };
             let path = entry.path();
             let directory_id = entry.id().directory_id();
@@ -903,7 +950,7 @@ fn compound_streams_with_workers(
         })?;
         let path = entry.path();
         let directory_id = entry.id().directory_id();
-        let (payload, (decoded, count_mismatch)) = match opened {
+        let (payload, content) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 let located = match snapshot.open_located(ctx, entry) {
@@ -930,16 +977,15 @@ fn compound_streams_with_workers(
                 continue;
             }
         };
-        let mut stream = compound_stream(
+        let stream = compound_stream(
             ctx,
             path,
             directory_id,
             entry.start_sector(),
             payload,
-            decoded,
+            content,
             &mut compound.given_up,
         )?;
-        stream.count_mismatch = count_mismatch;
         compound.streams.push(stream);
     }
     Ok(compound)
@@ -949,21 +995,39 @@ fn compound_streams_with_workers(
 /// configuration body stream (spec §1, CM-20).
 const COUNTED_MEMBER_OFFSET: usize = 4;
 
+/// What a compound stream holds (spec §1, §3.3).
+enum StreamPayload {
+    /// The stored bytes are the semantic bytes, or the wrapper is empty.
+    Stored,
+    /// The bytes of a `__ZLB` wrapper or of the implode member of a
+    /// configuration body stream. `count_mismatch` is the count of a counted
+    /// body stream whose member explodes to another length.
+    Decoded {
+        bytes: Vec<u8>,
+        count_mismatch: Option<u32>,
+    },
+    /// A `__ZLB` wrapper with a frame that does not read, from its magic to
+    /// the end of that frame. No frame of it is read.
+    Unreadable(Range<usize>),
+}
+
 /// The semantic bytes of a compound stream that stores them compressed: a
 /// `__ZLB` wrapper, or the implode member of a configuration body stream
-/// (spec §1, §3.3). The second value is the count of a counted body stream
-/// whose member explodes to another length.
+/// (spec §1, §3.3).
 fn decode_stream_payload(
     ctx: &DecodeContext<'_>,
     path: &str,
     source: View<'_>,
     configuration_bodies: bool,
-) -> Result<(Option<Vec<u8>>, Option<u32>), CodecError> {
+) -> Result<StreamPayload, CodecError> {
     if configuration_bodies && is_configuration_body_section(path) {
-        let (exploded, count_mismatch) = decode_imploded_payload(ctx, source)?;
-        return Ok((Some(exploded), count_mismatch));
+        let (bytes, count_mismatch) = decode_imploded_payload(ctx, source)?;
+        return Ok(StreamPayload::Decoded {
+            bytes,
+            count_mismatch,
+        });
     }
-    Ok((decode_wrapped_payload(ctx, source)?, None))
+    decode_wrapped_payload(ctx, source)
 }
 
 /// The exploded transmit of a configuration body stream (spec §1): the
@@ -1000,18 +1064,38 @@ fn decode_imploded_payload(
     }
 }
 
+/// The inflated bytes of a `__ZLB` wrapper (spec §1): its frames joined in
+/// file order. A wrapper with a frame that does not read is unreadable as a
+/// whole, so that a stream never counts as read with its end missing.
 fn decode_wrapped_payload(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<StreamPayload, CodecError> {
     let payload = source.window();
     if !payload.starts_with(&WRAPPED_PAYLOAD_MAGIC) {
-        return Ok(None);
+        return Ok(StreamPayload::Stored);
     }
-    match ZlibFrame::at(payload, WRAPPED_PAYLOAD_MAGIC.len()) {
-        Some(frame) if !frame.is_empty() => frame.expand(ctx, payload),
-        _ => Ok(None),
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut frame_at = WRAPPED_PAYLOAD_MAGIC.len();
+    while let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) {
+        let Some(decoded) = frame.expand(ctx, payload)? else {
+            return Ok(StreamPayload::Unreadable(0..frame.end().min(payload.len())));
+        };
+        frames.push(decoded);
+        frame_at = frame.end();
     }
+    let bytes = if frames.len() > 1 {
+        ctx.concat_retained(&frames, "retain joined ZLB frames")?
+    } else {
+        match frames.pop() {
+            Some(only) => only,
+            None => return Ok(StreamPayload::Stored),
+        }
+    };
+    Ok(StreamPayload::Decoded {
+        bytes,
+        count_mismatch: None,
+    })
 }
 
 struct RawBlock {

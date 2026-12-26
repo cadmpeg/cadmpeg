@@ -13,6 +13,7 @@ pub(crate) mod owners;
 pub(crate) mod revolution;
 pub(crate) mod row_prefix;
 mod ruled_arc_z;
+pub(crate) mod spline_rows;
 
 use crate::decode::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
@@ -468,6 +469,7 @@ fn spline_replay_shape(prototype: &SurfacePrototypeRecord) -> Option<SplineRepla
 pub(crate) struct SplineReplayPrototypes {
     complete_bounds: Option<Vec<(usize, usize)>>,
     records: Option<Vec<SurfacePrototypeRecord>>,
+    complete_rows: Option<BTreeMap<usize, Option<spline_rows::SplineRow>>>,
 }
 
 fn associated_spline_replay_prototype<'p>(
@@ -478,6 +480,9 @@ fn associated_spline_replay_prototype<'p>(
     replays: &'p mut SplineReplayPrototypes,
 ) -> Result<Option<&'p SurfacePrototypeRecord>, CodecError> {
     if row.kind != SurfaceKind::Spline {
+        return Ok(None);
+    }
+    if replays.owns_row(payload, rows, row.offset)? {
         return Ok(None);
     }
     let complete_bounds = replays
@@ -3938,9 +3943,17 @@ fn named_prototype_frames_cached<'a>(
                     name,
                     "radius" | "radius1" | "radius2" | "par_v_0" | "par_v_1" | "half_angle"
                 )
-                .then(|| named_scalar_sequence(name, &payload[value_offset..value_end], cache))
+                .then(|| {
+                    let field = &payload[value_offset..value_end];
+                    (name == "radius" && family == SurfacePrototypeFamily::Cylinder)
+                        .then(|| cylinder_frame_readers::complete_rows::radius_field_len(field))
+                        .flatten()
+                        .or_else(|| {
+                            named_scalar_sequence(name, field, cache).map(|(_, length)| length)
+                        })
+                })
                 .flatten();
-                if let Some((_, length)) = scalar_sequence {
+                if let Some(length) = scalar_sequence {
                     let scalar_end = value_offset + length;
                     value_end = scalar_end;
                     if scalar_end < field_end {
@@ -3960,21 +3973,47 @@ fn named_prototype_frames_cached<'a>(
                     truncated_at_close = true;
                 }
             }
-            if scalar_body {
+            let closed_local_system = (scalar_body && name == "local_sys")
+                .then(|| {
+                    revolution::complete_rows::closed_local_system_len(
+                        &payload[value_offset..value_end],
+                    )
+                })
+                .flatten();
+            if let Some(length) = closed_local_system {
+                value_end = value_offset + length;
+                truncated_at_close = true;
+            } else if scalar_body {
                 let mut bounded = false;
                 if name == "local_sys" {
-                    if let Some(length) =
-                        bounded_local_system_body_len(&payload[value_offset..value_end], cache)
+                    let Some(field) = payload.get(value_offset..value_end) else {
+                        continue;
+                    };
+                    let closes = |length: &usize| {
+                        field.get(*length..).is_some_and(|remaining| {
+                            remaining.is_empty()
+                                || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
+                                || prototype_block_close(remaining) == Some(0)
+                                || (family == SurfacePrototypeFamily::Cylinder
+                                    && starts_with_prototype_block_close(remaining))
+                        })
+                    };
+                    if let Some(length) = bounded_local_system_body_len(field, cache)
+                        .filter(closes)
+                        .or_else(|| {
+                            (family == SurfacePrototypeFamily::Cylinder)
+                                .then(|| {
+                                    cylinder_frame_readers::complete_rows::frame_field_len(field)
+                                })
+                                .flatten()
+                                .filter(closes)
+                        })
                     {
-                        let end = value_offset + length;
-                        let remaining = &payload[end..value_end];
-                        if remaining.is_empty()
-                            || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
-                            || prototype_block_close(remaining) == Some(0)
-                        {
-                            value_end = end;
-                            bounded = true;
-                        }
+                        let Some(end) = value_offset.checked_add(length) else {
+                            continue;
+                        };
+                        value_end = end;
+                        bounded = true;
                     }
                 }
                 if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
@@ -4026,6 +4065,13 @@ fn prototype_block_close(body: &[u8]) -> Option<usize> {
             && psb::reference_id(trimmed, start + 2)
                 .is_ok_and(|(reference, end)| reference != 0 && end == trimmed.len())
     })
+}
+
+fn starts_with_prototype_block_close(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xf1, psb::token::ENTITY_REF])
+        && psb::reference_id(bytes, 2).is_ok_and(|(reference, end)| {
+            reference != 0 && bytes.get(end) == Some(&psb::token::COMPOUND_CLOSE)
+        })
 }
 
 fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
@@ -4662,6 +4708,14 @@ fn inline_surface_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    if let Some(layout) = revolution::complete_rows::inline_body(kind, body) {
+        return Ok(Some(layout));
+    }
+    if kind == SurfaceKind::Cylinder {
+        if let Some((_, layout)) = cylinder_frame_readers::complete_rows::layout(body) {
+            return Ok(Some(layout));
+        }
+    }
     if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
         if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
             return Ok(Some(InlineSurfaceBody {
@@ -4673,11 +4727,6 @@ fn inline_surface_body(
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
             }));
-        }
-    }
-    if kind == SurfaceKind::Cone {
-        if let Some(layout) = revolution::inline_cone_body(body, cache) {
-            return Ok(Some(layout));
         }
     }
     if kind == SurfaceKind::Cylinder {
@@ -5931,6 +5980,10 @@ pub(crate) fn parameter_records_for_rows_cached(
         };
         let positional_spline_close = if fillet_body_end.is_some() {
             None
+        } else if let Some(close) =
+            spline_replays.positional_close(payload, rows, row, *body_start)?
+        {
+            Some(close)
         } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
@@ -5975,6 +6028,16 @@ pub(crate) fn parameter_records_for_rows_cached(
                     boundary = SurfaceBodyBoundary::NamedRecord;
                 }
             }
+        } else if let Some(length) = (row.kind == SurfaceKind::Cylinder)
+            .then(|| {
+                cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
+                    payload.get(*body_start..next_row)?,
+                )
+            })
+            .flatten()
+        {
+            body_end = body_start + length;
+            boundary = SurfaceBodyBoundary::NamedRecord;
         } else {
             if let Some(relative) = surface_body_compound_close(
                 ctx,
@@ -6036,11 +6099,12 @@ pub(crate) fn parameter_records_for_rows_cached(
                         )
                     })
                     .flatten();
-                let revolution_named = (!complete_rotation)
-                    .then(|| {
-                        revolution::named_frame(row, &record, rows, &prototypes, &bounds, cache)
-                    })
-                    .flatten();
+                let revolution_named = (!complete_rotation
+                    && !matrix_named.is_some_and(
+                        cylinder_frame_readers::CylinderRotationFrame::is_complete_row,
+                    ))
+                .then(|| revolution::named_frame(row, &record, rows, &prototypes, &bounds, cache))
+                .flatten();
                 let matrix_recognized = matrix_named.is_some();
                 let matrix_frame =
                     matrix_named.and_then(cylinder_frame_readers::CylinderRotationFrame::frame);
@@ -6164,13 +6228,16 @@ pub(crate) fn contour_records_for_rows_cached(
         if body_start >= row_end {
             continue;
         }
-        let positional_spline_close = if let Some(prototype) =
-            associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
-        {
-            positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
-        } else {
-            None
-        };
+        let positional_spline_close =
+            if let Some(close) = spline_replays.positional_close(payload, rows, row, body_start)? {
+                Some(close)
+            } else if let Some(prototype) =
+                associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
+            {
+                positional_spline_replay_body_end(payload, prototype, body_start, row_end, cache)?
+            } else {
+                None
+            };
         let contour_start = if let Some(close) = positional_spline_close {
             close.checked_add(1)
         } else if let Some(layout) =

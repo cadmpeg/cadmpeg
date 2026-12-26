@@ -67,14 +67,23 @@ impl Builder<'_> {
                 Kind::Reduced => (T::REDUCED, "were written to STEP without"),
                 Kind::Assumed => (T::ASSUMED, "were written to STEP with an assumed"),
             };
-            let message = format!(
-                "{} {} {verb} {what}: {}",
-                ids.len(),
-                T::NOUN,
-                listed(ids.iter().copied())
-            );
-            self.loss(code, message);
+            self.charge_ids(code, T::NOUN, &format!("{verb} {what}"), ids);
         }
+    }
+
+    pub(super) fn charge_ids(
+        &mut self,
+        code: StepLossCode,
+        noun: &str,
+        what: &str,
+        ids: &BTreeSet<&str>,
+    ) {
+        let message = format!(
+            "{} {noun} {what}: {}",
+            ids.len(),
+            listed(ids.iter().copied())
+        );
+        self.loss(code, message);
     }
 }
 

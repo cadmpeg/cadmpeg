@@ -25,6 +25,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Unstated};
 use cadmpeg_ir::units::FinitePoint3;
 
+use crate::counted_rows;
 use crate::extents::{has_slot_header, named, slot, vec3_at, MM_PER_M};
 use crate::features::{construction_function, feature_id, feature_indices, Kind, Listed};
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
@@ -41,6 +42,7 @@ const CSYS_CLASS: &str = "CLSID_JMCoordinateSystem";
 
 const SKETCH_3D_BITMAP: usize = sketch_3d::LEN;
 const POINT_SET_POINTS: usize = point_set::LEN;
+const POINT_LEN: usize = 24;
 
 const EPS_DIR_UNIT: f64 = 1e-6;
 const EPS_CLOSED_MM: f64 = 1e-6;
@@ -116,39 +118,23 @@ fn read_sketch_3d(
     if class != SKETCH_3D_CLASS {
         return Ok(Err(format!("the 3D sketch object is of class {class}")));
     }
-    let count = match View::u32_le_at(sketch_obj.bytes, sketch_3d::COUNT)
-        .ok_or_else(|| "the 3D sketch has no member count".to_owned())
-        .and_then(|c| {
-            usize::try_from(c).map_err(|_| "the 3D sketch member count overflows".to_owned())
-        }) {
-        Ok(count) => count,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let bitmap_len = count.div_ceil(8);
-    let Some(ids_start) = SKETCH_3D_BITMAP.checked_add(bitmap_len) else {
-        return Ok(Err("the 3D sketch member offset overflows".to_owned()));
-    };
-    let Some(ids_end) = count
-        .checked_mul(4)
-        .and_then(|bytes| ids_start.checked_add(bytes))
+    let Some((ids, _)) = View::u32_le_at(sketch_obj.bytes, sketch_3d::COUNT)
+        .and_then(|count| usize::try_from(count).ok())
+        .and_then(|count| SKETCH_3D_BITMAP.checked_add(count.div_ceil(8)))
+        .and_then(|start| counted_rows(sketch_obj.bytes, sketch_3d::COUNT, start, 4))
     else {
-        return Ok(Err("the 3D sketch member list overflows".to_owned()));
+        return Ok(Err("the 3D sketch member list does not read".to_owned()));
     };
-    if ids_end > sketch_obj.bytes.len() {
-        return Ok(Err(
-            "the 3D sketch member list runs past the object".to_owned()
-        ));
-    }
     ctx.charge_entities(1, "project Solid Edge spatial sketch")?;
     ctx.charge_entities(
-        u64_from_index(count),
+        u64_from_index(ids.len() / 4),
         "project Solid Edge spatial sketch members",
     )?;
     let sketch_id = spatial_sketch_id(sketch_obj_id);
     let mut entities = Vec::new();
     let mut unread = 0_usize;
-    for index in 0..count {
-        let Some(member_id) = View::u32_le_at(sketch_obj.bytes, ids_start + index * 4) else {
+    for id in ids.chunks_exact(4) {
+        let Some(member_id) = View::u32_le_at(id, 0) else {
             return Ok(Err("a 3D sketch member identifier is missing".to_owned()));
         };
         let Some((member, member_class)) =
@@ -219,31 +205,22 @@ fn read_curve_by_table(
     if class != POINT_SET_CLASS {
         return Ok(Err(format!("the point-set object is of class {class}")));
     }
-    let count = match View::u32_le_at(set_obj.bytes, point_set::COUNT)
-        .ok_or_else(|| "the point set has no point count".to_owned())
-        .and_then(|c| usize::try_from(c).map_err(|_| "the point count overflows".to_owned()))
-    {
-        Ok(count) => count,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let Some(data_end) = count
-        .checked_mul(24)
-        .and_then(|bytes| POINT_SET_POINTS.checked_add(bytes))
+    let Some((rows, _)) =
+        crate::counted_rows(set_obj.bytes, point_set::COUNT, POINT_SET_POINTS, POINT_LEN)
+            .filter(|(rows, _)| rows.len() >= 2 * POINT_LEN)
     else {
-        return Ok(Err("the point list overflows".to_owned()));
-    };
-    if count < 2 || data_end > set_obj.bytes.len() {
         return Ok(Err(
             "the point set does not hold a valid point list".to_owned()
         ));
-    }
+    };
+    let count = rows.len() / POINT_LEN;
     ctx.charge_entities(
         u64_from_index(count),
         "project Solid Edge curve-by-table points",
     )?;
     let mut raw_points = Vec::with_capacity(count);
-    for index in 0..count {
-        let Some(pt) = vec3_at(set_obj.bytes, POINT_SET_POINTS + index * 24) else {
+    for row in rows.chunks_exact(POINT_LEN) {
+        let Some(pt) = vec3_at(row, 0) else {
             return Ok(Err("a point in the table is not finite".to_owned()));
         };
         raw_points.push(Point3::new(

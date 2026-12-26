@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tangent dimensions between a line and a circle, and between two circles.
 
-use super::frame_fixtures::{companion, owner, placement, OWNER, SKETCH_ENTITY, STREAM};
+use super::frame_fixtures::{
+    annotation_frame, companion, owner, placement, OWNER, SKETCH_ENTITY, STREAM,
+};
 use super::{millimetre_parameter, presentation_frame, EPS_DIMENSION_PROJECTION_LINEAR};
-use crate::design::dimensions::{tangent_side, TangentSide};
+use crate::design::dimensions::{tangent_side, TangentSide, TANGENT_KIND};
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::record_ids::neutral_sketch_id;
 use crate::test_support::sketch_curve_identity;
-use cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame;
+use cadmpeg_f3d_native::records::dimensions::{
+    DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
+};
 use cadmpeg_f3d_native::records::parameters::DesignCompanionPayload;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
@@ -18,6 +22,7 @@ use cadmpeg_ir::scalar::Length;
 const LINE: u32 = 40;
 const CIRCLE: u32 = 41;
 const OTHER_CIRCLE: u32 = 42;
+const STYLE_DRIVEN: u8 = 1;
 
 fn circle(u: f64, radius: f64) -> SketchGeometry {
     SketchGeometry::circle(Point2::new(u, 0.0), Length::new(radius).unwrap()).unwrap()
@@ -28,12 +33,33 @@ fn line(u: f64) -> SketchGeometry {
     SketchGeometry::line(Point2::new(u, -5.0), Point2::new(u, 5.0)).unwrap()
 }
 
-/// The constraints of a tangent dimension of `value_mm` with these
-/// presentation frames and no annotation frame, in a sketch of a line through
-/// the origin, a circle of radius 5 whose centre is 8 from it, and `other`.
+/// The annotation part of a tangent frame that stores `value_cm`.
+fn annotation(value_cm: f64, style: u8, mask: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&0.0f64.to_le_bytes());
+    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 96]);
+    bytes.extend_from_slice(&[0, 1]);
+    bytes.extend_from_slice(&[0; 97]);
+    bytes.extend_from_slice(&value_cm.to_le_bytes());
+    bytes.extend_from_slice(&[0; 24]);
+    bytes.push(style);
+    bytes.extend_from_slice(&[0; 90]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[0; 24]);
+    bytes.extend_from_slice(&mask.to_le_bytes());
+    bytes
+}
+
+/// The constraints of a tangent dimension of `value_mm` with these frames, in
+/// a sketch of a line through the origin, a circle of radius 5 whose centre is
+/// 8 from it, and `other`.
 fn constraints(
     value_mm: f64,
     other: Option<SketchGeometry>,
+    annotation_frames: &[DesignDimensionAnnotationFrame],
     presentation_frames: &[DesignDimensionPresentationFrame],
 ) -> Vec<SketchConstraint> {
     let placement = placement();
@@ -80,7 +106,7 @@ fn constraints(
             owners: &[owner(value_mm / 10.0)],
             pairs: &[],
             groups: &[],
-            annotation_frames: &[],
+            annotation_frames,
             null_pairs: &[],
             companions: &[companion().bound(DesignCompanionPayload::new(58, 0, Vec::new()))],
             recipe_records: &[],
@@ -93,6 +119,15 @@ fn constraints(
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
     .0
+}
+
+/// The one constraint of a tangent dimension of `value_mm` whose annotation
+/// frame has the annotation part `frame`.
+fn project(value_mm: f64, frame: Vec<u8>) -> SketchConstraint {
+    let frame = annotation_frame(frame, [LINE, CIRCLE], [LINE, CIRCLE]);
+    let mut constraints = constraints(value_mm, None, &[frame], &[]);
+    assert_eq!(constraints.len(), 1);
+    constraints.remove(0)
 }
 
 /// The definitions of a tangent dimension of `value_mm` that one presentation
@@ -117,7 +152,7 @@ fn definitions(
             )
         })
         .collect::<Vec<_>>();
-    constraints(value_mm, other, &frames)
+    constraints(value_mm, other, &[], &frames)
         .into_iter()
         .map(|constraint| constraint.definition)
         .collect()
@@ -169,6 +204,54 @@ fn a_presentation_frame_to_the_far_side_stays_native_and_names_the_side() {
             .collect::<Vec<_>>(),
         [Some(LINE), Some(CIRCLE)]
     );
+}
+
+#[test]
+fn a_tangent_frame_states_the_distance_to_the_near_side() {
+    let constraint = project(3.0, annotation(0.3, 0, TANGENT_KIND));
+    assert!(is_line_circle_distance(&constraint.definition));
+    assert_ne!(constraint.driving, Some(false));
+}
+
+#[test]
+fn a_driven_tangent_frame_measures_its_stored_value() {
+    let constraint = project(9.0, annotation(0.3, STYLE_DRIVEN, TANGENT_KIND));
+    assert!(is_line_circle_distance(&constraint.definition));
+    assert_eq!(constraint.driving, Some(false));
+}
+
+#[test]
+fn a_tangent_frame_to_the_far_side_stays_native_and_names_the_side() {
+    let constraint = project(13.0, annotation(1.3, 0, TANGENT_KIND));
+    let SketchConstraintDefinition::Native {
+        native_properties,
+        parameter,
+        entities,
+        ..
+    } = &constraint.definition
+    else {
+        panic!("a native tangent dimension");
+    };
+    assert_eq!(
+        native_properties.get("tangent_side").map(String::as_str),
+        Some("far")
+    );
+    assert!(parameter.is_some());
+    assert_eq!(entities.len(), 2);
+}
+
+#[test]
+fn a_tangent_frame_with_another_mask_or_value_stays_native() {
+    for (value_mm, mask) in [(3.0, 0x4000), (8.0, TANGENT_KIND)] {
+        let constraint = project(value_mm, annotation(value_mm / 10.0, 0, mask));
+        let SketchConstraintDefinition::Native {
+            native_properties, ..
+        } = &constraint.definition
+        else {
+            panic!("a native tangent dimension");
+        };
+        assert!(!native_properties.contains_key("tangent_side"));
+    }
 }
 
 #[test]

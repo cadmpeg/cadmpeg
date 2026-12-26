@@ -2,7 +2,7 @@
 //! The entities that the inputs of datum features name in their input states.
 
 #[cfg(test)]
-use super::binding_histories::{visit_histories_with_topology, BindingHistories};
+use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::brep_source::historical_brep_source;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
@@ -164,7 +164,7 @@ pub(crate) fn bind(
 ) -> Result<(), CodecError> {
     let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
     let batches = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {

@@ -415,6 +415,31 @@ fn clockwise_strip() -> Vec<Stored> {
 }
 
 #[test]
+fn the_pieces_of_a_curve_join_at_its_cuts() {
+    let mut entities = strip();
+    entities.push(circle("disc", (30.0, 0.0), 2.0));
+    let arrangement = arrange(&entities);
+    let ends = |key: &str| {
+        arrangement
+            .piece_ends(&entity_id(key))
+            .expect("pieces")
+            .into_iter()
+            .map(|ends| ends.map(|end| (end.u, end.v)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ends("base"),
+        [(0.0, 5.0), (5.0, 10.0), (10.0, 15.0), (15.0, 20.0)]
+            .map(|(start, end)| [(start, 0.0), (end, 0.0)])
+    );
+    let [[start, end]] = ends("disc")[..] else {
+        panic!("one piece")
+    };
+    assert!((start.0 - end.0).hypot(start.1 - end.1) <= EPS_TEST_PARAMETER);
+    assert!(arrangement.piece_ends(&entity_id("absent")).is_err());
+}
+
+#[test]
 fn a_reversed_use_emits_its_pieces_in_descending_order() {
     let entities = strip();
     let arrangement = arrange(&entities);

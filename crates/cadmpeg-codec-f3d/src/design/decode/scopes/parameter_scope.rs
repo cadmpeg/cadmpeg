@@ -33,7 +33,6 @@ use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
 use super::copy_paste_bodies::exact_copy_paste_bodies_operation;
 use super::derived_instance;
-use super::direct_face::exact_axis_owner_scale;
 use super::direct_face::exact_direct_face_operation;
 use super::direct_face::exact_modify_operation;
 use super::direct_face::exact_move_face_operation;
@@ -46,7 +45,9 @@ use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
-use super::extrude::walls::{exact_extrude_walls, stores_wall_block, withhold_absent_walls};
+use super::extrude::walls::{
+    exact_extrude_walls, flagged_wall_block_loss, stores_wall_block, withhold_absent_walls,
+};
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
 };
@@ -669,6 +670,7 @@ fn decode_header_chunk(
                 losses.extend(super::extrude::decoded_prologue_losses(
                     bytes, start, &scope.id, prologue,
                 ));
+                losses.extend(flagged_wall_block_loss(bytes, &scope));
             } else {
                 let count_at = usize::try_from(scope.reference_count_offset())
                     .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
@@ -1062,17 +1064,15 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_scale_operation(bytes, records, &scope, stream_types, losses)
-                .or_else(|| {
-                    exact_axis_owner_scale(
-                        bytes,
-                        records,
-                        &scope,
-                        stream_types,
-                        parameters,
-                        parameter_owners,
-                    )
-                });
+            let construction = exact_scale_operation(
+                bytes,
+                records,
+                &scope,
+                stream_types,
+                parameters,
+                parameter_owners,
+                losses,
+            );
             if let scope::DesignScopePayloadMut::Scale(slot) = scope.payload_mut() {
                 *slot = construction;
             }
