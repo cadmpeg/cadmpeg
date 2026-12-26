@@ -949,9 +949,11 @@ An unreadable owner placement, a curved edge, another reference count or kind, a
 or a frame that does not agree gives one input with no role and the loss described below. Other
 attachment modes of datum lines and points keep their existing role limits.
 
-A datum whose sole input would be `Whole` `Coincident` on a principal axis or plane, with no
+A datum whose sole input would be `Coincident` on a principal axis, plane, or origin point, with no
 post-step, keeps that input without a role. The loss names the zero-offset principal restatement.
-This rule applies to `TwoPointLine` axes and `FlatFace` planes. It prevents the datum from restating
+The subject of the input makes no difference, so the rule applies to the Z axis of a
+`PartDesign::CoordinateSystem` in `TwoPointLine` as it does to a datum line there, to a datum plane in
+`FlatFace`, and to a datum in `Translate`. It prevents the datum from restating
 the principal entity while a sketch still picks that principal entity. A sketch or a primitive can
 state the role; a datum with attachment post-steps can also state it.
 

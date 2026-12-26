@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::design::construction::{FrameAxis, InputRole, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    ConstructionInput, FrameAxis, InputRole, PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::datum::DatumElement;
@@ -458,4 +460,73 @@ fn a_datum_plane_states_no_role_for_the_line_of_its_z_axis() {
         .losses
         .iter()
         .any(|loss| loss.code == FreecadLossCode::FeatureOperandNotTransferred.note("").code));
+}
+
+fn datum_inputs(ir: &cadmpeg_ir::CadIr) -> &[ConstructionInput] {
+    let FeatureOperation::Datum(datum) = &feature_of(ir, "Datum").definition.operation else {
+        panic!("datum");
+    };
+    match &datum.element {
+        DatumElement::Plane(plane) => &plane.inputs,
+        DatumElement::Frame(frame) => &frame.inputs,
+        _ => panic!("plane or frame"),
+    }
+}
+
+#[test]
+fn a_zero_offset_coordinate_system_does_not_restate_the_principal_axis() {
+    let xml = document_xml(r#"<Link obj="Y_Axis" sub=""/>"#)
+        .replace("PartDesign::Line", "PartDesign::CoordinateSystem");
+    let decoded = decode_document(&xml, LINE_SHAPE);
+    assert_valid_document(decoded.ir());
+    let inputs = datum_inputs(decoded.ir());
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs[0].role.is_none());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == FreecadLossCode::FeatureOperandNotTransferred.note("").code));
+
+    let moved = xml
+        .replace(r#"Py="0" Pz="0" Q0="0""#, r#"Py="25" Pz="0" Q0="0""#)
+        .replace(
+            r#"Py="0" Pz="0" Q0="-0.707"#,
+            r#"Py="0" Pz="-25" Q0="-0.707"#,
+        );
+    let decoded = decode_document(&moved, LINE_SHAPE);
+    assert_valid_document(decoded.ir());
+    assert_eq!(
+        coincident_picks(datum_inputs(decoded.ir()), Subject::ZAxis)[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::YAxis,
+            container: None
+        }
+    );
+    assert_supported(&decoded);
+}
+
+#[test]
+fn a_datum_plane_translated_to_the_origin_point_does_not_restate_it() {
+    let xml = document_xml(r#"<Link obj="Y_Axis" sub=""/>"#)
+        .replace(r#"<String value="Y_Axis"/>"#, r#"<String value="Origin"/>"#)
+        .replace("Y_Axis", "OriginPoint")
+        .replace("App::Line", "App::Point")
+        .replace("PartDesign::Line", "PartDesign::Plane")
+        .replace(r#"<Integer value="29"/>"#, r#"<Integer value="1"/>"#);
+    let decoded = decode_document(&xml, LINE_SHAPE);
+    assert_valid_document(decoded.ir());
+    let inputs = datum_inputs(decoded.ir());
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs[0].role.is_none());
+    let SketchPlane::Placed(frame) = &decoded.ir().design.sketches[0].plane else {
+        panic!("frame");
+    };
+    assert_eq!(
+        coincident_picks(&frame.inputs, Subject::Whole)[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::Origin,
+            container: None
+        }
+    );
 }

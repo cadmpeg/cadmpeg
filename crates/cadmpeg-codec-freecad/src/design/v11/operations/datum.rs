@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{
-    ConstructionKind, InputRole, PlaneValue, Relation, Subject,
-};
+use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue, Relation};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Picked, PrincipalEntity};
@@ -154,17 +152,19 @@ pub(super) fn of_kind<K: ConstructionKind>(
     }
 }
 
-/// Whether a datum is one principal axis or plane with no later step. Every other
-/// pick of that entity would have to name the datum.
+/// Whether a datum has one `Coincident` input on a principal entity and no later step.
+/// Every other pick of that entity would have to name the datum, whichever part of the
+/// datum the input constrains. `support` treats the principal frame.
 fn restates_principal(frame: &Construction<kinds::Frame>) -> bool {
     let [input] = frame.inputs.as_slice() else {
         return false;
     };
-    let whole = InputRole {
-        subject: Subject::Whole,
-        relation: Relation::Coincident,
-    };
-    if !frame.after.is_empty() || input.role != Some(whole) {
+    if !frame.after.is_empty()
+        || !input
+            .role
+            .as_ref()
+            .is_some_and(|role| matches!(role.relation, Relation::Coincident))
+    {
         return false;
     }
     let Some(InputReference::Picks(selection)) = &input.reference else {
@@ -173,21 +173,12 @@ fn restates_principal(frame: &Construction<kinds::Frame>) -> bool {
     let Picks::Named(picks) = &selection.picks else {
         return false;
     };
-    let [Picked {
-        target: PickTarget::Principal { entity, .. },
-        ..
-    }] = picks.as_slice()
-    else {
-        return false;
-    };
     matches!(
-        entity,
-        PrincipalEntity::XAxis
-            | PrincipalEntity::YAxis
-            | PrincipalEntity::ZAxis
-            | PrincipalEntity::XyPlane
-            | PrincipalEntity::XzPlane
-            | PrincipalEntity::YzPlane
+        picks.as_slice(),
+        [Picked {
+            target: PickTarget::Principal { entity, .. },
+            ..
+        }] if *entity != PrincipalEntity::Frame
     )
 }
 
