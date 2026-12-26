@@ -9,11 +9,14 @@ use super::shape_placement::{
 };
 use crate::test_support::link_list_property;
 
+const NO_ENTRIES: [(&str, &str); 0] = [];
+
 fn transient(name: &str) -> String {
     format!(r#"<_Property name="{name}" type="App::PropertyPlacement" status="1"/>"#)
 }
 
 fn occurrence_transform(result: &DecodeResult, object: &str) -> Option<Transform> {
+    let object = format!("fcstd:native:object#{object}");
     result
         .ir()
         .model
@@ -98,7 +101,7 @@ fn transient_shape_placement_restores_the_root_location_once() {
 fn transient_part_without_shape_restores_identity() {
     let result = decode_result(
         &[("Part", "App::Part", vec![transient("Placement")])],
-        &[] as &[(&str, &str)],
+        &NO_ENTRIES,
     );
     assert_no_placement_loss(&result);
     assert_eq!(
@@ -158,7 +161,7 @@ fn ordinary_placement_without_a_value_is_still_malformed() {
             "App::Part",
             vec![r#"<Property name="Placement" type="App::PropertyPlacement"/>"#.to_owned()],
         )],
-        &[] as &[(&str, &str)],
+        &NO_ENTRIES,
     );
     assert_eq!(occurrence_transform(&result, "Part"), None);
     assert!(result.report().losses.iter().any(|loss| {
