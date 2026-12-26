@@ -8,9 +8,10 @@ use crate::design::decode::dimension_frames::decode_recipe_references;
 use crate::history::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use crate::history::fallback_face::Withdrawals;
 use crate::test_support::history::{
-    cut_history, edge_sample, face_name_tag, face_operand_21, plane_faces_from, PlaneFace,
+    cut_history, edge_sample, face_name_tag, plane_faces_from, PlaneFace,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalRelation, AsmHistoricalTopology, HeldTopologies,
 };
@@ -32,11 +33,12 @@ const UPPER: Body<'static> = (2, &[(36, 5.0), (34, 6.0)]);
 
 fn topology(bodies: &[Body<'_>], first: i64) -> AsmHistoricalTopology {
     let square = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
-    let faces = bodies
+    let mut faces = bodies
         .iter()
         .flat_map(|(_, faces)| *faces)
         .map(|&(face, height)| (face, height, vec![square.clone()]))
         .collect::<Vec<PlaneFace>>();
+    faces.sort_by_key(|(face, ..)| *face);
     let mut topology = plane_faces_from(&faces, first);
     for &(body, faces) in bodies {
         let (region, shell) = (body + 100, body + 200);
@@ -72,8 +74,10 @@ fn after(bodies: &[Body<'_>]) -> AsmHistoricalTopology {
     topology(bodies, 20_000)
 }
 
-/// A recipe with one name of the references 7 and 9 and one further item.
-fn tool_operand() -> DesignFaceOperand {
+/// Reference `ordinal` of the scope, without a group as the decoder reads the
+/// members of a tool group: a recipe with one name of the references 7 and 9 and
+/// one further item.
+fn tool_operand(ordinal: u32) -> DesignFaceOperand {
     let mut prefix = vec![0; 10];
     for word in [1_u32, 3, 1, 1, 1] {
         prefix.extend_from_slice(&word.to_le_bytes());
@@ -82,8 +86,19 @@ fn tool_operand() -> DesignFaceOperand {
     for word in [0_u32, 2, 7, 9, 0, 1, 1, 0, 0, 3, 4, 6, 9, 0] {
         prefix.extend_from_slice(&word.to_le_bytes());
     }
-    let mut operand = face_operand_21(0, &[0, 0]);
-    operand.recipe_kind = ConstructionRecipeKind::Face;
+    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
+        "id": "f3d:test:face-operand#21", "scope_record_index": 10,
+        "scope_reference_ordinal": ordinal, "record_index": 21, "byte_offset": 0,
+        "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
+        "recipe_record_index": 24, "recipe_record_byte_offset": 24,
+        "recipe_id": "f3d:test:recipe#22", "recipe_prefix_offset": 35,
+        "recipe_prefix_bytes": "", "recipe_references": [],
+        "recipe_kind": "face", "recipe_program_offset": 0,
+        "recipe_program": [0, 0], "recipe_node_offsets": [],
+        "recipe_nodes": [], "next_record_index": 23, "next_byte_offset": 36
+    }))
+    .unwrap();
+    assert_eq!(operand.group_record_index(), None);
     operand.recipe_references = decode_recipe_references(&prefix, 0);
     operand.recipe_prefix_bytes = prefix.into();
     let references = operand.recipe_references.iter();
@@ -98,7 +113,7 @@ fn tool_operand() -> DesignFaceOperand {
 
 fn tool(before: &AsmHistoricalTopology, after: &AsmHistoricalTopology) -> Vec<i64> {
     let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-    tool_faces(&tool_operand(), before, after, &work).unwrap()
+    tool_faces(&tool_operand(1), before, after, &work).unwrap()
 }
 
 /// f3d.md: the tool is the set of the fully named faces in the plane of the cut.
@@ -162,7 +177,7 @@ fn named_faces_in_two_planes_state_no_tool() {
 
 #[test]
 fn a_face_that_lacks_a_name_of_the_recipe_is_not_a_tool() {
-    let mut operand = tool_operand();
+    let mut operand = tool_operand(1);
     let mut second = operand.recipe_references[0].clone();
     second.token = "4".to_owned();
     second.token_offset += 40;
@@ -183,7 +198,7 @@ fn a_recipe_with_nodes_or_without_budget_states_no_tool() {
     let read = |operand: &DesignFaceOperand, work: usize| {
         tool_faces(operand, &before, &after, &WorkBudget::new(work))
     };
-    let mut operand = tool_operand();
+    let mut operand = tool_operand(1);
     assert!(matches!(read(&operand, 0), Err(BudgetExhausted)));
     operand.recipe_program = vec![0, -1];
     assert_eq!(
@@ -203,12 +218,13 @@ fn a_recipe_with_nodes_or_without_budget_states_no_tool() {
     );
 }
 
-fn bound_faces(kind: DesignFeatureKind) -> Vec<i64> {
+fn bound_faces(ordinal: u32) -> Vec<i64> {
     let previous = before(&[WHOLE]);
     let histories = [cut_history(previous.clone(), after(&[LOWER, UPPER]))];
     let [history] = &histories;
-    let scope = DesignParameterScope::try_empty("f3d:test:scope#10", kind, 10).unwrap();
-    let mut operand = tool_operand();
+    let scope =
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Split, 10).unwrap();
+    let mut operand = tool_operand(ordinal);
     let recipe = operand.recipe_id.clone();
     let mut withdrawals = Withdrawals::default();
     bind_historical_face_operand_candidates(
@@ -231,8 +247,10 @@ fn bound_faces(kind: DesignFeatureKind) -> Vec<i64> {
     operand.resolved_face_slots
 }
 
+/// DR-118: a face recipe at reference zero has no tool group.
 #[test]
-fn a_grouped_tool_with_a_further_item_binds_in_a_split_of_bodies_alone() {
-    assert_eq!(bound_faces(DesignFeatureKind::Split), [31, 32]);
-    assert!(bound_faces(DesignFeatureKind::SplitFace).is_empty());
+fn a_member_of_the_tool_group_with_a_further_item_binds() {
+    assert_eq!(bound_faces(1), [31, 32]);
+    assert_eq!(bound_faces(2), [31, 32]);
+    assert!(bound_faces(0).is_empty());
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The faces that a grouped face recipe of a `Split` names as its tool, where
-//! the bodies of the step show the cut in the plane of these faces.
+//! The faces that a face recipe in the tool group of a `Split` names, where the
+//! bodies of the step show the cut in the plane of these faces.
 
 use super::blend_spine::{edge_ends, edge_points};
 use super::face_operand_history::FaceOperandTransition;
@@ -18,7 +18,6 @@ use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -167,13 +166,14 @@ fn tool_faces(
     Ok(if cut { named } else { Vec::new() })
 }
 
+/// Bind the member `operand` of the tool group. The group is at reference zero of
+/// the scope, and its members follow it as references of the scope.
 pub(super) fn bind_tool_faces(
     operand: &mut DesignFaceOperand,
     transition: &FaceOperandTransition<'_>,
     withdrawals: &mut Withdrawals,
 ) {
-    if transition.scope.kind() != DesignFeatureKind::Split || operand.group_record_index().is_none()
-    {
+    if operand.scope_reference_ordinal == 0 {
         return;
     }
     let Some(after) = transition
