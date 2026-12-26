@@ -28317,6 +28317,86 @@ source = "spec"
 anchor = "Offset 208 is the identity flag."
 
 [[record]]
+name = "local_component_occurrence_sourced_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
+kind = "byte"
+section = "3.1"
+anchor = "an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196"
+size = 219
+note = "The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219."
+
+[[record.gap]]
+offset = 0
+size = 196
+note = "The fields of `local_component_occurrence_prefix` before its zero separator, at the same offsets."
+
+[[record.field]]
+name = "source_reference"
+offset = 196
+type = "bytes[11]"
+source = "spec"
+anchor = "an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196"
+
+[[record.field]]
+name = "component_reference_repeat"
+offset = 207
+type = "bytes[9]"
+source = "spec"
+anchor = "the repeated component reference is at offset 207"
+
+[[record.gap]]
+offset = 216
+size = 2
+note = "Zero trailing field of the repeated component-record reference."
+
+[[record.field]]
+name = "identity_flag"
+offset = 218
+type = "u8"
+source = "spec"
+anchor = "the identity flag at offset 218"
+
+[[record]]
+name = "local_component_occurrence_empty_attributes_sourced_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
+kind = "byte"
+section = "3.1"
+anchor = "is assumed to store the same reference in place of its zero byte at offset 200"
+size = 223
+note = "The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223."
+
+[[record.gap]]
+offset = 0
+size = 200
+note = "The fields of `local_component_occurrence_empty_attributes_prefix` before its zero separator, at the same offsets."
+
+[[record.field]]
+name = "source_reference"
+offset = 200
+type = "bytes[11]"
+source = "spec"
+anchor = "is assumed to store the same reference in place of its zero byte at offset 200"
+
+[[record.field]]
+name = "component_reference_repeat"
+offset = 211
+type = "bytes[9]"
+source = "spec"
+anchor = "the repeated component reference is then at offset 211"
+
+[[record.gap]]
+offset = 220
+size = 2
+note = "Zero trailing field of the repeated component-record reference."
+
+[[record.field]]
+name = "identity_flag"
+offset = 222
+type = "u8"
+source = "spec"
+anchor = "the identity flag at offset 222"
+
+[[record]]
 name = "local_component_occurrence_identity_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
 kind = "byte"

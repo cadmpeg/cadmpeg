@@ -174,6 +174,15 @@ pub(crate) enum F3dLossCode {
     ComponentBodyOwnerPlacementAgreed,
     StoredFrameOccurrence,
     LocalOccurrenceInstanceNameAssumed,
+    /// A fixed local occurrence frame with a source reference states the
+    /// occurrence key or places a component of a frame of another form, places
+    /// the owner of a posed external occurrence, or stands in the occurrence
+    /// chain of a component path. The other frame, the pose and the path are
+    /// assumed to hold.
+    LocalOccurrenceCarrierAssumed,
+    /// Fixed local occurrence frames are assumed to store a source reference
+    /// before their repeated component reference.
+    LocalOccurrenceSourceFrameAssumed,
     LocalOccurrenceOwnerCycle,
     LocalOccurrenceExpansionLimit,
     FeatureOccurrencePathUnresolved,
@@ -599,6 +608,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeFaceControlAssumed,
     /// The place that an unsettled target word selects is assumed (DR-329).
     FeatureExtrudeTargetWordAssumed,
+    /// The faces that the face-extend option selects as the end of an Extrude
+    /// are assumed (DR-4774).
+    FeatureExtrudeFaceExtendAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
@@ -1144,6 +1156,10 @@ impl F3dLossCode {
             Self::LocalOccurrenceInstanceNameAssumed => {
                 "assembly.local-occurrence-instance-name-assumed"
             }
+            Self::LocalOccurrenceCarrierAssumed => "assembly.local-occurrence-carrier-assumed",
+            Self::LocalOccurrenceSourceFrameAssumed => {
+                "assembly.local-occurrence-source-frame-assumed"
+            }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::ComponentBodyOwnerRosterAssumed => "assembly.component-body-owner-roster-assumed",
             Self::LocalOccurrenceOwnerCycle => "assembly.local-occurrence-owner-cycle",
@@ -1682,6 +1698,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
             Self::FeatureExtrudeTargetWordAssumed => "feature.extrude-target-word-assumed",
+            Self::FeatureExtrudeFaceExtendAssumed => "feature.extrude-face-extend-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
@@ -2408,6 +2425,8 @@ impl F3dLossCode {
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
             | Self::LocalOccurrenceInstanceNameAssumed
+            | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -2745,6 +2764,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetWordAssumed
+            | Self::FeatureExtrudeFaceExtendAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -3510,6 +3530,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetWordAssumed
+            | Self::FeatureExtrudeFaceExtendAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -3802,6 +3823,8 @@ impl F3dLossCode {
             | Self::RemovedOccurrenceSuppressed
             | Self::RemovedOccurrenceAssumed
             | Self::RemovedOccurrenceNative
+            | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
             | Self::LocalComponentPathNative
@@ -4123,6 +4146,8 @@ mod tests {
                 "assembly.component-body-owner-placement-agreed",
                 "assembly.stored-frame-occurrence",
                 "assembly.local-occurrence-instance-name-assumed",
+                "assembly.local-occurrence-carrier-assumed",
+                "assembly.local-occurrence-source-frame-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",
@@ -4508,6 +4533,7 @@ mod tests {
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-word-assumed",
+                "feature.extrude-face-extend-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",

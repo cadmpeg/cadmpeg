@@ -2580,6 +2580,7 @@ impl<'a> F3dDecodeSession<'a> {
                 &mut table.references,
                 &local_sources,
                 &local.occurrences,
+                &mut self.report.losses,
             );
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
