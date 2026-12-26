@@ -557,18 +557,12 @@ fn decode_histories(
         .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
         .map_or(0, |last| last + 1);
     let mut committed = 0;
-    while committed < end {
-        let wave_end = if breps[committed].uncompressed_len >= HEAVY_HISTORY_BYTES {
-            committed + 1
-        } else {
-            let mut end_idx = committed + 1;
-            let max_end = (committed + WAVE_LIMIT).min(end);
-            while end_idx < max_end && breps[end_idx].uncompressed_len < HEAVY_HISTORY_BYTES {
-                end_idx += 1;
-            }
-            end_idx
-        };
-        let wave = &breps[committed..wave_end];
+    // A heavy history weighs more than a wave admits, so it runs alone.
+    let waves = cadmpeg_core::decode::wave_ranges(&breps[..end], WAVE_LIMIT, 1, |brep| {
+        2 * u64::from(brep.uncompressed_len >= HEAVY_HISTORY_BYTES)
+    });
+    for range in waves {
+        let wave = &breps[range.clone()];
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -635,7 +629,7 @@ fn decode_histories(
             histories.archive_keys.extend(run.archive_keys);
             committed += 1;
         }
-        if committed < wave_end {
+        if committed < range.end {
             break;
         }
     }
