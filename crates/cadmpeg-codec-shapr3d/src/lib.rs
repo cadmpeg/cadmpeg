@@ -11,7 +11,7 @@
 //! typed operations and native fallbacks.
 //!
 //! <!-- generated: capability shapr3d -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#shapr3d-shapr)).
+//! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#shapr3d-shapr)).
 //! <!-- /generated: capability shapr3d -->
 
 mod bodies;
@@ -74,6 +74,8 @@ impl CodecBackend for Shapr3dCodec {
     }
 }
 
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
