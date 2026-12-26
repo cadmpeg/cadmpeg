@@ -29,6 +29,9 @@ struct Graph<'a> {
     referenced: BTreeSet<&'a ProductDefinitionId>,
     owned: BTreeSet<&'a OccurrenceId>,
     order: Vec<&'a ProductDefinitionId>,
+    /// The definitions that are written: each active root, and each one that
+    /// a written Type 408 instance places.
+    written: BTreeSet<&'a ProductDefinitionId>,
     depths: BTreeMap<&'a ProductDefinitionId, usize>,
 }
 
@@ -40,6 +43,7 @@ impl<'a> Graph<'a> {
             referenced: BTreeSet::new(),
             owned: BTreeSet::new(),
             order: Vec::new(),
+            written: BTreeSet::new(),
             depths: BTreeMap::new(),
         };
         for definition in &ir.model.product_definitions {
@@ -96,7 +100,46 @@ impl<'a> Graph<'a> {
         for definition in &ir.model.product_definitions {
             graph.visit(ctx, &definition.id, &mut visiting)?;
         }
+        let mut pending = graph
+            .definitions
+            .values()
+            .filter(|definition| {
+                !graph.referenced.contains(&definition.id) && definition.active != Some(false)
+            })
+            .map(|definition| &definition.id)
+            .collect::<Vec<_>>();
+        pending.extend(
+            ir.model
+                .occurrences
+                .iter()
+                .filter(|occurrence| {
+                    !graph.owned.contains(&occurrence.id) && graph.is_instance(occurrence)
+                })
+                .map(|occurrence| &occurrence.prototype),
+        );
+        while let Some(id) = pending.pop() {
+            if graph.written.insert(id) {
+                let children = graph.definitions[id].occurrences.iter();
+                let children = children.map(|child| graph.occurrences[child]);
+                pending.extend(
+                    children
+                        .filter(|child| graph.is_instance(child))
+                        .map(|child| &child.prototype),
+                );
+            }
+        }
         Ok(graph)
+    }
+
+    /// Whether a Type 408 instance states an occurrence.
+    fn is_instance(&self, occurrence: &Occurrence) -> bool {
+        self.is_active(occurrence)
+            && subfigure_placement(occurrence.transform.unwrap_or_default()).is_some()
+    }
+
+    fn is_active(&self, occurrence: &Occurrence) -> bool {
+        occurrence.suppressed != Some(true)
+            && self.definitions[&occurrence.prototype].active != Some(false)
     }
 
     fn visit(
@@ -165,11 +208,16 @@ pub(super) fn synthesize(
     };
     for id in writer.graph.order.clone() {
         let definition = writer.graph.definitions[id];
-        let mut members = writer.bodies(
-            &definition.bodies,
-            Some(Transform::identity()),
-            definition.active == Some(false),
-        )?;
+        if !writer.graph.written.contains(id) {
+            if !writer.graph.referenced.contains(id) {
+                writer.part.losses.push(
+                    IgesLossCode::WriterSuppressedOccurrenceOmitted
+                        .note(format!("definition {id} is not active and is not written")),
+                );
+            }
+            continue;
+        }
+        let mut members = writer.bodies(&definition.bodies, Some(Transform::identity()), false)?;
         let mut depth = 0;
         for child in &definition.occurrences {
             let occurrence = writer.graph.occurrences[child];
@@ -179,9 +227,6 @@ pub(super) fn synthesize(
                 .any(|&index| writer.part.entities[index].type_code == 408)
             {
                 depth = depth.max(writer.depths[&occurrence.prototype] + 1);
-            }
-            if definition.active == Some(false) {
-                writer.blank(&children);
             }
             members.extend(children);
         }
@@ -354,10 +399,26 @@ impl<'a> AssemblyWriter<'a, '_> {
         }
     }
 
+    /// Whether the model does not hold an occurrence, with its loss.
+    fn omits(&mut self, occurrence: &Occurrence) -> bool {
+        let omitted = !self.graph.is_active(occurrence);
+        if omitted {
+            self.part.losses.push(
+                IgesLossCode::WriterSuppressedOccurrenceOmitted.note(format!(
+                    "occurrence {} is suppressed or places an inactive definition, and is not \
+                     written",
+                    occurrence.id
+                )),
+            );
+        }
+        omitted
+    }
+
     fn occurrence(&mut self, occurrence: &Occurrence) -> Result<Vec<usize>, CodecError> {
-        let blank = occurrence.suppressed == Some(true)
-            || occurrence.visible == Some(false)
-            || self.graph.definitions[&occurrence.prototype].active == Some(false);
+        if self.omits(occurrence) {
+            return Ok(Vec::new());
+        }
+        let blank = occurrence.visible == Some(false);
         let transform = occurrence.transform.unwrap_or_default();
         let Some((rotation, translation, scale)) = subfigure_placement(transform) else {
             self.part.losses.push(IgesLossCode::WriterOccurrenceFlattened.note(format!(
@@ -426,6 +487,9 @@ impl<'a> AssemblyWriter<'a, '_> {
         let mut members = self.bodies(&definition.bodies, transform, blank)?;
         for child in &definition.occurrences {
             let occurrence = self.graph.occurrences[child];
+            if self.omits(occurrence) {
+                continue;
+            }
             self.part.losses.push(IgesLossCode::WriterOccurrenceFlattened.note(format!(
                 "occurrence {} of definition {} is written without subfigure links below flattened definition {id}",
                 occurrence.id, occurrence.prototype
@@ -440,10 +504,7 @@ impl<'a> AssemblyWriter<'a, '_> {
             }
             let transform =
                 transform.and_then(|t| t.compose(occurrence.transform.unwrap_or_default()).ok());
-            let blank = blank
-                || occurrence.visible == Some(false)
-                || occurrence.suppressed == Some(true)
-                || self.graph.definitions[&occurrence.prototype].active == Some(false);
+            let blank = blank || occurrence.visible == Some(false);
             members.extend(self.flatten(&occurrence.prototype, transform, blank)?);
         }
         Ok(members)
@@ -574,7 +635,7 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
             }
             Storage::Embedded => {}
         }
-        if definition.active.is_some() {
+        if definition.active == Some(false) {
             fields.push("active");
         }
         if !placed.contains(&definition.id) {
@@ -607,9 +668,6 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
         }
         if !occurrence.overrides.is_empty() {
             fields.push("overrides");
-        }
-        if occurrence.suppressed.is_some() {
-            fields.push("suppressed (blank status carries display only)");
         }
         if !fields.is_empty() {
             losses.push(

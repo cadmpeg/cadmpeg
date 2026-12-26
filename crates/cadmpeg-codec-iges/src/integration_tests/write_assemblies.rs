@@ -229,11 +229,11 @@ fn subfigures_have_canonical_status_depth_and_member_ownership_at_every_target()
 }
 
 #[test]
-fn hidden_and_suppressed_occurrences_are_blank_and_ascii_names_are_kept() {
+fn hidden_occurrences_are_blank_and_ascii_names_are_kept() {
     let mut ir = assembly();
     ir.model.occurrences[0].visible = Some(false);
     ir.model.occurrences[0].name = Some("parent placement".into());
-    ir.model.occurrences[1].suppressed = Some(true);
+    ir.model.occurrences[1].excluded_from_bom = Some(true);
     ir.model.product_definitions[2].source_name = Some("pi=\u{3c0}".into());
     let (_, losses, read) = written(&ir, IgesVersion::V5_3);
     assert!(losses
@@ -248,7 +248,7 @@ fn hidden_and_suppressed_occurrences_are_blank_and_ascii_names_are_kept() {
         .collect::<Vec<_>>();
     assert_eq!(
         instances.iter().filter(|e| e["blank_status"] == 1).count(),
-        2
+        1
     );
     assert!(arena(&read, "properties")
         .iter()
@@ -256,6 +256,52 @@ fn hidden_and_suppressed_occurrences_are_blank_and_ascii_names_are_kept() {
             && p["value"]
                 == cadmpeg_ir::native::bytes::NativeBytes::<&[u8]>::from(b"parent placement")
                     .to_string()));
+}
+
+#[test]
+fn suppressed_occurrences_and_what_only_they_place_are_omitted() {
+    // The occurrences that the file holds, and the definitions, where one
+    // occurrence of the assembly is suppressed or one definition is inactive.
+    let suppress = |key: &'static str| {
+        move |ir: &mut CadIr| {
+            let id = occurrence_id(key);
+            let mut occurrences = ir.model.occurrences.iter_mut();
+            let occurrence = occurrences.find(|item| item.id == id).unwrap();
+            occurrence.suppressed = Some(true);
+        }
+    };
+    let cases: [(Box<dyn Fn(&mut CadIr)>, usize, usize, usize); 4] = [
+        (Box::new(suppress("turned")), 2, 2, 1),
+        (Box::new(suppress("mirrored")), 3, 2, 1),
+        (Box::new(suppress("parent")), 0, 0, 1),
+        (
+            Box::new(|ir| ir.model.product_definitions[2].active = Some(false)),
+            1,
+            1,
+            3,
+        ),
+    ];
+    for (index, (change, instances, definitions, omitted)) in cases.iter().enumerate() {
+        let mut ir = assembly();
+        change(&mut ir);
+        let (_, losses, read) = written(&ir, IgesVersion::V5_3);
+        assert_valid_model(read.ir());
+        assert_eq!(
+            arena(&read, "subfigure_instances").len(),
+            *instances,
+            "{index}"
+        );
+        assert_eq!(
+            arena(&read, "subfigure_definitions").len(),
+            *definitions,
+            "{index}"
+        );
+        let count = losses
+            .iter()
+            .filter(|loss| loss.code == IgesLossCode::WriterSuppressedOccurrenceOmitted.kind())
+            .count();
+        assert_eq!(count, *omitted, "{index}: {losses:#?}");
+    }
 }
 
 #[test]
@@ -386,7 +432,8 @@ fn flattened_children_reduce_the_emitted_definition_depth() {
     turned.transform = Transform::affine([[-1., 0., 0., 2.], [0., 1., 0., 3.], [0., 0., 1., 0.]]);
     let (_, _, read) = written(&ir, IgesVersion::V5_3);
     let definitions = arena(&read, "subfigure_definitions");
-    assert_eq!(definitions.len(), 2);
+    // The part has no instance left, thus no definition.
+    assert_eq!(definitions.len(), 1);
     assert!(definitions
         .iter()
         .all(|definition| definition["depth"] == 0));

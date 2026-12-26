@@ -119,6 +119,7 @@ cadmpeg_ir::loss_codes! {
     WriterProductMetadataNotRepresented => "writer.product-metadata-not-represented",
     WriterOccurrenceFlattened => "writer.occurrence-flattened",
     WriterOccurrenceOmitted => "writer.occurrence-omitted",
+    WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
     /// A body name cannot be encoded as a Type 406 Form 15 name.
     WriterBodyNameNotRepresented => "writer.body-name-not-represented",
     WriterBodyColorNotRepresented => "writer.body-color-not-represented",
@@ -243,6 +244,7 @@ impl IgesLossCode {
             | Self::WriterAssemblyNameNotRepresented
             | Self::WriterProductMetadataNotRepresented
             | Self::WriterOccurrenceFlattened
+            | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterBodyNameNotRepresented
             | Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
@@ -377,6 +379,7 @@ impl IgesLossCode {
             | Self::WriterAssemblyNameNotRepresented
             | Self::WriterProductMetadataNotRepresented
             | Self::WriterOccurrenceFlattened
+            | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
             | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
@@ -520,6 +523,7 @@ mod tests {
                 "writer.product-metadata-not-represented",
                 "writer.occurrence-flattened",
                 "writer.occurrence-omitted",
+                "writer.suppressed-occurrence-omitted",
                 "writer.body-name-not-represented",
                 "writer.body-color-not-represented",
                 "writer.body-opacity-not-represented",
