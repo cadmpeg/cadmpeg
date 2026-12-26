@@ -378,6 +378,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/ironcad_codec", "minimal", &synthetic_ironcad_seed()?)?;
     write_seed("seeds/shapr3d_codec", "minimal", &synthetic_shapr3d_seed()?)?;
     write_seed("seeds/vwx_codec", "minimal", &synthetic_vwx_seed())?;
+    write_seed("seeds/threedxml_codec", "minimal", &synthetic_3dxml_seed()?)?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -726,6 +727,32 @@ fn synthetic_vwx_seed() -> Vec<u8> {
     file[HDR_LEN + DOC_LEN..HDR_LEN + DOC_LEN + 8].copy_from_slice(&16_u64.to_le_bytes());
     file[HDR_LEN + DOC_LEN + 8..TOTAL_LEN].copy_from_slice(b"VWXSEED!");
     file.to_vec()
+}
+
+fn synthetic_3dxml_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("Manifest.xml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><Manifest><Root>Part.3dxml</Root></Manifest>"#,
+        )?;
+        writer
+            .start_file("Part.3dxml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML"><Header><SchemaVersion>4.3</SchemaVersion><Title>Seed</Title></Header><ProductStructure root="1"><Reference3D id="1" name="Part"/></ProductStructure></Model_3dxml>"#,
+        )?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    Ok(cursor.into_inner())
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
