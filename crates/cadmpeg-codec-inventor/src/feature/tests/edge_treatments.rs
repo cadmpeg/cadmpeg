@@ -138,6 +138,9 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
         directions: Vec::new(),
         constraints: Vec::new(),
         text_members: Vec::new(),
+        patterns: Vec::new(),
+        block_definitions: Vec::new(),
+        block_folders: Vec::new(),
         issues: Vec::new(),
     };
     let arena = DecodeArena::new();
