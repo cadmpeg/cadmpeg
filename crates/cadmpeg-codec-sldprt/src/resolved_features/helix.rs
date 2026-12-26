@@ -6,6 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
 /// The largest pivot at which the normal equations of a fit are singular.
@@ -225,24 +226,24 @@ fn linear_model(
         }
         solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
         let [_, _, cosine, sine] = rhs.map(|row| Vector3::new(row[0], row[1], row[2]));
-        let mut axis = cosine.cross(sine);
-        let axis_length = axis.norm();
-        if !axis_length.is_finite() || axis_length <= 0.0 {
+        let Some(axis) = cosine
+            .unit()
+            .zip(sine.unit())
+            .and_then(|(c, s)| UnitVector3::normalized(c.cross(s)))
+            .or_else(|| {
+                UnitVector3::normalized_with_length(cosine.cross(sine)).map(|(axis, _)| axis)
+            })
+        else {
             return None;
-        }
-        axis = Vector3::new(
-            axis.x / axis_length,
-            axis.y / axis_length,
-            axis.z / axis_length,
-        );
+        };
         let radius_estimate =
-            (subtract_axis(cosine, axis).norm() + subtract_axis(sine, axis).norm()) * 0.5;
+            (axis.perpendicular_part(cosine).norm() + axis.perpendicular_part(sine).norm()) * 0.5;
         if !radius_estimate.is_finite() || radius_estimate <= 0.0 {
             return None;
         }
         Some(LinearModel {
             coefficients: rhs,
-            axis,
+            axis: *axis.as_raw(),
             radius_estimate,
             sweep,
             total,
@@ -333,7 +334,11 @@ pub(super) fn fit_conical_polyline(
             if cone.max_error > cone.mean_radius * HELIX_MAX_RELATIVE_RESIDUAL {
                 continue;
             }
-            let sweep = sweep_about(points, &cone)?;
+            let Some((sweep, _)) =
+                axial_sweep(points, cone.origin, cone.axis, std::f64::consts::FRAC_PI_2)
+            else {
+                continue;
+            };
             let stated_sweep = std::f64::consts::TAU * revolutions.get();
             if (sweep.abs() - stated_sweep).abs() > stated_sweep * HELIX_MAX_RELATIVE_RESIDUAL {
                 continue;
@@ -346,7 +351,7 @@ pub(super) fn fit_conical_polyline(
         let (growth, sweep, cone) = accepted?;
         Some(ConeFit {
             origin: cone.origin,
-            axis: cone.axis,
+            axis: *cone.axis.as_raw(),
             radius: cone.radius,
             clockwise: sweep * advancing < 0.0,
             taper: cadmpeg_ir::scalar::Angle::new(growth * advancing * magnitude)?,
@@ -355,7 +360,7 @@ pub(super) fn fit_conical_polyline(
 }
 
 struct RefinedCone {
-    axis: Vector3,
+    axis: UnitVector3,
     origin: Point3,
     radius: f64,
     max_error: f64,
@@ -364,31 +369,31 @@ struct RefinedCone {
 
 fn cone_residuals(
     points: &[Point3],
-    seed: Vector3,
+    seed: UnitVector3,
     frame: (Vector3, Vector3),
     centre: Point3,
     slope: f64,
     x: [f64; 5],
-) -> Option<(Vec<f64>, Vector3, Point3)> {
+) -> Option<(Vec<f64>, UnitVector3, Point3)> {
     let (u, v) = frame;
-    let axis = Vector3::new(
-        seed.x + x[0] * u.x + x[1] * v.x,
-        seed.y + x[0] * u.y + x[1] * v.y,
-        seed.z + x[0] * u.z + x[1] * v.z,
-    )
-    .unit()?;
+    let raw_seed = *seed.as_raw();
+    let axis = UnitVector3::normalized(Vector3::new(
+        raw_seed.x + x[0] * u.x + x[1] * v.x,
+        raw_seed.y + x[0] * u.y + x[1] * v.y,
+        raw_seed.z + x[0] * u.z + x[1] * v.z,
+    ))?;
     let origin = Point3::new(
         centre.x + x[2] * u.x + x[3] * v.x,
         centre.y + x[2] * u.y + x[3] * v.y,
         centre.z + x[2] * u.z + x[3] * v.z,
     );
-    let first_height = points.first()?.vector_from(origin).dot(axis);
+    let first_height = points.first()?.vector_from(origin).dot(*axis.as_raw());
     let residuals = points
         .iter()
         .map(|point| {
             let offset = point.vector_from(origin);
-            let height = offset.dot(axis);
-            subtract_axis(offset, axis).norm() - (x[4] + slope * (height - first_height))
+            let height = offset.dot(*axis.as_raw());
+            axis.perpendicular_part(offset).norm() - (x[4] + slope * (height - first_height))
         })
         .collect::<Vec<_>>();
     residuals
@@ -404,7 +409,9 @@ fn refine_cone(
     radius: f64,
     slope: f64,
 ) -> Option<RefinedCone> {
-    let frame = perpendicular_frame(seed)?;
+    let seed = UnitVector3::normalized(seed)?;
+    let u = *seed.derived_reference().as_raw();
+    let frame = (u, seed.as_raw().cross(u));
     let mut x = [0.0, 0.0, 0.0, 0.0, radius];
     let evaluate = |x: [f64; 5]| cone_residuals(points, seed, frame, centre, slope, x);
     let steps = [1.0, 1.0, radius, radius, radius].map(|scale| scale * CONE_STEP);
@@ -448,16 +455,17 @@ fn refine_cone(
     }
     let (residuals, axis, origin) = evaluate(x)?;
     let first = points.first()?;
-    let plane = first.vector_from(origin).dot(axis);
+    let raw_axis = *axis.as_raw();
+    let plane = first.vector_from(origin).dot(raw_axis);
     let origin = Point3::new(
-        origin.x + plane * axis.x,
-        origin.y + plane * axis.y,
-        origin.z + plane * axis.z,
+        origin.x + plane * raw_axis.x,
+        origin.y + plane * raw_axis.y,
+        origin.z + plane * raw_axis.z,
     );
     let count = f64::from(u32::try_from(points.len()).ok()?);
     let mean_radius = points
         .iter()
-        .map(|point| subtract_axis(point.vector_from(origin), axis).norm())
+        .map(|point| axis.perpendicular_part(point.vector_from(origin)).norm())
         .sum::<f64>()
         / count;
     (x[4] > 0.0 && mean_radius.is_finite() && mean_radius > 0.0).then_some(RefinedCone {
@@ -469,53 +477,45 @@ fn refine_cone(
     })
 }
 
-/// The signed angle the points sweep about the cone's axis, counted
-/// counterclockwise about it. `None` where two successive points sweep a
-/// quarter turn or more, which are too few points to count turns with.
-fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
-    let (u, v) = perpendicular_frame(cone.axis)?;
-    let mut previous: Option<f64> = None;
-    let mut total = 0.0;
-    for point in points {
-        let offset = point.vector_from(cone.origin);
-        let angle = offset.dot(v).atan2(offset.dot(u));
-        if let Some(before) = previous {
-            let mut delta = angle - before;
-            if delta > std::f64::consts::PI {
-                delta -= std::f64::consts::TAU;
-            } else if delta < -std::f64::consts::PI {
-                delta += std::f64::consts::TAU;
-            }
-            if delta.abs() >= std::f64::consts::FRAC_PI_2 {
-                return None;
-            }
-            total += delta;
-        }
-        previous = Some(angle);
-    }
-    Some(total)
-}
-
-fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
-    let helper = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if axis.y.abs() <= axis.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
+/// Signed unwrapped angular turn and axial advance of `points` about
+/// `(origin, axis)`, counted counterclockwise about `axis`. Returns `None`
+/// when fewer than two points are given, any point lies on the axis, or two
+/// successive points turn by at least `max_step`.
+pub(crate) fn axial_sweep(
+    points: &[Point3],
+    origin: Point3,
+    axis: UnitVector3,
+    max_step: f64,
+) -> Option<(f64, f64)> {
+    let [first, .., last] = points else {
+        return None;
     };
-    let mut u = axis.cross(helper);
-    let u_length = u.norm();
-    if !u_length.is_finite() || u_length <= 0.0 {
+    if !max_step.is_finite() || max_step <= 0.0 {
         return None;
     }
-    u = Vector3::new(u.x / u_length, u.y / u_length, u.z / u_length);
-    let v = axis.cross(u);
-    Some((u, v))
+    let radial = |point: &Point3| axis.perpendicular_part(point.vector_from(origin)).unit();
+    let mut previous = radial(first)?;
+    let mut turn = 0.0;
+    for point in &points[1..] {
+        let current = radial(point)?;
+        let step = axis
+            .as_raw()
+            .dot(previous.cross(current))
+            .atan2(previous.dot(current));
+        if !step.is_finite() || step.abs() >= max_step {
+            return None;
+        }
+        turn += step;
+        previous = current;
+    }
+    let advance = last.vector_from(*first).dot(*axis.as_raw());
+    (turn.is_finite() && advance.is_finite()).then_some((turn, advance))
 }
 
 fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)> {
-    let (u, v) = perpendicular_frame(axis)?;
+    let axis = UnitVector3::normalized(axis)?;
+    let u = *axis.derived_reference().as_raw();
+    let v = axis.as_raw().cross(u);
     let reference = *points.first()?;
     let planar = points
         .iter()
@@ -534,15 +534,6 @@ fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)>
     origin.is_finite().then_some((origin, radius))
 }
 
-fn subtract_axis(vector: Vector3, axis: Vector3) -> Vector3 {
-    let axial = vector.dot(axis);
-    Vector3::new(
-        vector.x - axial * axis.x,
-        vector.y - axial * axis.y,
-        vector.z - axial * axis.z,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use crate::parasolid::control_vertices::ConstructionCurve;
@@ -552,6 +543,43 @@ mod tests {
 
     fn revolutions(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
+    }
+
+    #[test]
+    fn axial_sweep_measures_turns_and_rejects_degenerate_or_aliased_steps() {
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::units::UnitVector3;
+
+        let origin = Point3::new(1.0, -2.0, 3.0);
+        let axis = UnitVector3::Z_AXIS;
+        let points: Vec<Point3> = (0_u8..=24)
+            .map(|step| {
+                let angle = f64::from(step) * std::f64::consts::TAU / 12.0;
+                Point3::new(
+                    origin.x + 3.0 * angle.cos(),
+                    origin.y + 3.0 * angle.sin(),
+                    origin.z + 0.5 * f64::from(step),
+                )
+            })
+            .collect();
+        let (turn, advance) =
+            super::axial_sweep(&points, origin, axis, std::f64::consts::FRAC_PI_2).unwrap();
+        assert!((turn - 2.0 * std::f64::consts::TAU).abs() < EPS_COORD_E9);
+        assert!((advance - 12.0).abs() < EPS_COORD_E9);
+
+        let on_axis = [origin, Point3::new(1.0, -2.0, 5.0)];
+        assert_eq!(
+            super::axial_sweep(&on_axis, origin, axis, std::f64::consts::FRAC_PI_2),
+            None
+        );
+        let aliased = [
+            Point3::new(origin.x + 2.0, origin.y, origin.z),
+            Point3::new(origin.x, origin.y + 2.0, origin.z + 1.0),
+        ];
+        assert_eq!(
+            super::axial_sweep(&aliased, origin, axis, std::f64::consts::FRAC_PI_2),
+            None
+        );
     }
 
     #[test]
