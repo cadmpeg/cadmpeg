@@ -575,6 +575,90 @@ fn unresolved_occurrence_path_leaves_context_none_with_descent_loss() {
 }
 
 #[test]
+fn an_unplaced_geometric_relationship_component_is_charged_once() {
+    for owner_count in [0, 1, 2] {
+        let mut geom_model = GeometricModel::new();
+        for name in ["own", "own-second"].into_iter().take(owner_count) {
+            let id = super::occurrence(name);
+            geom_model.model.definitions[0].occurrences.push(id.clone());
+            geom_model
+                .model
+                .occurrences
+                .push(cadmpeg_ir::products::Occurrence::new(
+                    id,
+                    definition("unplaced"),
+                    None,
+                ));
+        }
+        let mut features = [geometric_feature("context", 100)];
+        features[0].component = Some(definition("unplaced"));
+        let (param, (rec, place)) =
+            scalar_parameter(&features[0].id, 301, "angle", 0.0, "rad", Vec::new());
+        let relationship = DesignGeometricRelationship {
+            operands: [30, 50].map(|record| DesignGeometricOperand {
+                locator: record + 1,
+                table: record + 2,
+                occurrence_path: vec![record],
+                pose: (record == 30).then(|| cadmpeg_ir::transform::Transform::identity().rows()),
+            }),
+            constraints: vec![DesignGeometricConstraint {
+                relation: 300,
+                form: DesignGeometricForm::Angular,
+                owner: 301,
+                sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
+            }],
+        };
+        let scopes = [relationship_scope(100, Some(relationship))];
+        let losses = run_projection(
+            &mut features,
+            &definition("root"),
+            &scopes,
+            &[param],
+            &HashMap::from([(rec, place)]),
+            &geom_model,
+        );
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            Vec::from_iter(
+                (owner_count != 1).then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
+            ),
+            "{owner_count}"
+        );
+        assert_eq!(features[0].component, Some(definition("unplaced")));
+        let joint = super::the_joint(&features[0]);
+        assert_eq!(
+            joint.kind,
+            JointKind::Angle {
+                angle: Some(Dimension::Parameter(param_id("angle"))),
+                limits: None,
+            }
+        );
+        for (connector, target) in joint.connectors.iter().zip(["b", "a"]) {
+            let JointConnector::Entity(selection) = connector else {
+                panic!("an entity connector")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("named picks")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one pick")
+            };
+            assert_eq!(
+                pick.context,
+                Some(PickContext::InContext {
+                    assembly: cadmpeg_ir::design::selection::DefinitionRef {
+                        definition: definition("root"),
+                        configuration: None,
+                    },
+                    own: (owner_count == 1).then(|| super::path(&["own"])),
+                    target: Some(super::path(&[target])),
+                })
+            );
+        }
+    }
+}
+
+#[test]
 fn projected_geometric_relationships_pass_cadir_neutral_validation() {
     use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
     use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
