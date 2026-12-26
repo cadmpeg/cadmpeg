@@ -900,7 +900,9 @@ rules, with the cells it references read first in dependency order:
   keeps its quantity, and the remainder of a plain number by a quantity raises;
   `x ^ n` and `pow(x, n)` multiply each exponent by the constant `n` where each product is an
   integer.
-- `abs`, `round`, `trunc`, `ceil`, `floor`, `mod`, `hypot`, `cath`, `href`, `sum`, `min`, `max`,
+- `mod(a, b)` divides the unit of `a` by the unit of `b`, as a quotient does, and its number is the
+  remainder of the two numbers in internal units, with the sign of `a`.
+- `abs`, `round`, `trunc`, `ceil`, `floor`, `hypot`, `cath`, `href`, `sum`, `min`, `max`,
   `average`, and `stddev` keep the quantity of their values, and an aggregate passes over an
   argument that is no number (text, `None`, a tuple, a set) and stops at a text, Boolean, or `None`
   cell of a range and at an argument that raises; `sqrt` and `cbrt` divide its
@@ -3753,8 +3755,7 @@ objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; parameters without
-tolerances or display overrides; XY-plane sketches with one simple closed loop of
+rollback, unstated history, or unproduced bodies; XY-plane sketches with one simple closed loop of
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
@@ -3784,8 +3785,15 @@ arena vocabulary, and native records from other formats are reported through nat
 dispositions.
 
 A parameter becomes one spreadsheet cell with its expression as the formula. Arithmetic,
-comparisons, conditions, and every CADIR function except `sign` have a FreeCAD form. `ln`
-becomes `log`, `if` becomes `?:`, and `and`, `or`, and `not` become nested conditionals.
+comparisons, conditions, and every CADIR function have a FreeCAD form. `ln` becomes `log`, and `if`
+becomes `?:`. FreeCAD reads a choice as a condition only where it is an operand of a comparison, so
+`and`, `or`, `not`, and a Boolean constant become a nested choice of 1 and 0 that is compared with 1.
+`sign(x)` becomes `(x > -(x)) ? 1 : ((x < -(x)) ? -1 : 0)`, and `mod(a, b)` becomes
+`a - trunc(a / b) * b`, since the `mod` of FreeCAD divides the units; an operand of either whose text
+is longer than 4096 bytes has no FreeCAD form. A number keeps its source unit: `grad`, `arcmin`, and
+`arcsec` become `gon`, `M`, and `AS`, and a revolution becomes 360 `deg`. The tolerance, the display
+override, and the native options of a parameter have no cell form, and `fcstd/writer.record-omitted`
+names them.
 A parameter whose expression has no FreeCAD form, such as a source expression that is not
 translated, becomes a cell with its stored value, and `export:parameter.flattened` names the
 parameter and the reason. A driven parameter becomes a cell with its stored value, and the sketch

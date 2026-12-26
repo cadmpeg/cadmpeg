@@ -7,6 +7,7 @@ mod plan;
 mod records;
 mod sketch;
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -159,9 +160,9 @@ fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Resul
     Ok(())
 }
 
-pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
+pub(super) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
-    let plan = plan::lower(ir, &mut losses)?;
+    let plan = plan::lower(ctx, ir, &mut losses)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut objects = Vec::with_capacity(ir.design.features.len());
     plan.parameters.emit(&mut builder)?;

@@ -187,7 +187,7 @@ fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBo
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(ctx, input);
     }
-    match super::parametric::plan(ir) {
+    match super::parametric::plan(ctx, ir) {
         Err(CodecError::NotImplemented(reason)) => {
             super::synthesis::plan_without_history(ctx, input, &reason)
         }
@@ -202,7 +202,7 @@ fn construct_complete(
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
     if super::parametric::has_history(input.ir) {
-        super::parametric::plan(input.ir)
+        super::parametric::plan(ctx, input.ir)
     } else {
         super::synthesis::plan_every_body(ctx, input)
     }

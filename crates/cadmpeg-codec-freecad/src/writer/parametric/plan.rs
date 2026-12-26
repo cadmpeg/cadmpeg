@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -126,6 +127,9 @@ fn history<'a>(
                         "cached value",
                     ),
                     (parameter.unit.is_some(), "separate unit declaration"),
+                    (parameter.tolerance.is_some(), "tolerance"),
+                    (parameter.display.is_some(), "display override"),
+                    (!parameter.native_options.is_empty(), "native options"),
                     (
                         local_settings(&parameter.source_settings).next().is_some(),
                         "source settings",
@@ -226,12 +230,16 @@ fn selection_metadata<O: MemberOrder>(selection: &Selection<O>) -> bool {
         || matches!(&selection.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| pick.native.is_some() || pick.resolved.is_some() || pick.witness.is_some()))
 }
 
-pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Plan<'a>, CodecError> {
+pub(super) fn lower<'a>(
+    ctx: &DecodeContext<'_>,
+    ir: &'a CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<Plan<'a>, CodecError> {
     let Records {
         containers,
         features,
         mut sketches,
-    } = Records::read(ir)?;
+    } = Records::read(ctx, ir)?;
     let scope = scope(ir)?;
     let design = &ir.design;
     let parameters = Parameters::lower(&design.parameters, &scope.definition, losses)?;

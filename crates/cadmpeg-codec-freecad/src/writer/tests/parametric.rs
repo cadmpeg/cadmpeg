@@ -13,6 +13,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, SourceMode};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node as ExprNode, UnaryOp,
@@ -30,7 +31,8 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
 use cadmpeg_ir::design::parameter::{
-    DimensionDisplay, ParameterDefinition, ParameterOwner, Tolerance,
+    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
+    Tolerance,
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
@@ -38,7 +40,7 @@ use cadmpeg_ir::design::selection::{
     Unordered,
 };
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
-use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
@@ -49,6 +51,7 @@ use cadmpeg_test_support::design;
 use roxmltree::Node;
 use zip::ZipArchive;
 
+use crate::test_support::with_service_context;
 use crate::FcstdCodec;
 
 const SUCCESS_MARKER: &str = "CADMPEG_FREECAD_PARAMETRIC_OK";
@@ -571,11 +574,30 @@ fn parametric_live_route_a_writes_redecodes_and_persists_parameter_edits() {
     );
 }
 
+/// Runs a script in `FreeCAD`, which finds `directory` in its environment, and
+/// returns what it prints.
+fn run_script(cli: &Path, directory: &Path, script: &str) -> String {
+    let path = directory.join("script.py");
+    fs::write(&path, script).expect("write the FreeCAD script");
+    let output = Command::new(cli)
+        .arg(path)
+        .env("QT_QPA_PLATFORM", "offscreen")
+        .env("CADMPEG_FREECAD_DIRECTORY", directory)
+        .output()
+        .expect("run FreeCAD");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    text
+}
+
 fn author_cache_free_extrusion(cli: &Path, archive: &Path) {
-    let directory = output_directory("route-c-author");
-    let script = directory.join("author.py");
-    fs::write(
-        &script,
+    let text = run_script(
+        cli,
+        archive.parent().expect("a file in a directory"),
         r#"import FreeCAD as App
 import Part
 import os
@@ -590,23 +612,10 @@ extrusion.Base = sketch
 extrusion.Solid = True
 extrusion.DirMode = "Normal"
 extrusion.LengthFwd = 8
-document.saveAs(os.environ["CADMPEG_FCSTD_AUTHOR_PATH"])
+document.saveAs(os.path.join(os.environ["CADMPEG_FREECAD_DIRECTORY"], "source.FCStd"))
 print("CADMPEG_FREECAD_AUTHOR_OK", flush=True)
 "#,
-    )
-    .expect("write FreeCAD fixture author");
-    let output = Command::new(cli)
-        .arg(script)
-        .env("QT_QPA_PLATFORM", "offscreen")
-        .env("CADMPEG_FCSTD_AUTHOR_PATH", archive)
-        .output()
-        .expect("author FreeCAD fixture");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output.status.success(), "{text}");
     assert!(text.contains("CADMPEG_FREECAD_AUTHOR_OK"), "{text}");
 }
 
@@ -671,12 +680,21 @@ fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
     cadmpeg_test_support::losses::charged_local(&report.losses, code)
 }
 
-fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, _reason: &str) {
-    let refused = super::super::parametric::plan(ir).expect_err("the history has no FreeCAD form");
+fn parametric_plan(
+    ir: &cadmpeg_ir::CadIr,
+) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
+    with_service_context(b"", |ctx| super::super::parametric::plan(ctx, ir))
+}
+
+fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, reason: &str) {
+    let refused = parametric_plan(ir).expect_err("the history has no FreeCAD form");
     assert!(
         matches!(&refused, cadmpeg_core::CodecError::NotImplemented(_)),
         "{refused}"
     );
+    if !refused.to_string().contains(reason) {
+        eprintln!("REASON {reason:?} {refused}");
+    }
     let plan = FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the bodies are written without their history");
@@ -897,7 +915,7 @@ fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),
     });
-    let base = super::super::parametric::plan(&ir).unwrap();
+    let base = parametric_plan(&ir).unwrap();
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
         panic!("unexpected branch")
     };
@@ -922,7 +940,7 @@ fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still
     design::extrude(&mut ir, "Pad")
         .source_settings
         .insert(key.clone(), flag.clone());
-    let with_settings = super::super::parametric::plan(&ir).unwrap();
+    let with_settings = parametric_plan(&ir).unwrap();
     assert_eq!(base.bytes, with_settings.bytes);
     assert_eq!(base.losses, with_settings.losses);
     let rows = with_settings.lowering.unwrap().features;
@@ -1242,7 +1260,16 @@ fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_written_empty() {
 
 type Edit = fn(&mut cadmpeg_ir::CadIr);
 
-fn malformed_edits() -> [(Edit, &'static str); 11] {
+fn absent() -> ParameterId {
+    ParameterId::mint("synthetic:test:parameter#absent").expect("parameter id")
+}
+
+fn unread_option() -> [(CodecName, NativeOption); 1] {
+    let key = CodecName::new(&cadmpeg_core::codec_id!("test"), "option").expect("option key");
+    [(key, NativeOption::Integer(Dimension::Literal(7)))]
+}
+
+fn malformed_edits() -> [(Edit, &'static str); 14] {
     [
         (
             |ir| ir.design.features.push(ir.design.features[0].clone()),
@@ -1300,11 +1327,36 @@ fn malformed_edits() -> [(Edit, &'static str); 11] {
         ),
         (
             |ir| {
-                let absent =
-                    ParameterId::mint("synthetic:test:parameter#absent").expect("parameter id");
-                ir.design.parameters[0].definition = formula("$0", &[&absent]);
+                ir.design.parameters[0].definition = formula("$0", &[&absent()]);
             },
             "unresolved parameter reference",
+        ),
+        (
+            |ir| {
+                design::extrude(ir, "Pad").profile =
+                    design::picked(PickTarget::Sketch(design::sketch_id("Absent")));
+            },
+            "has no sketch",
+        ),
+        (
+            |ir| {
+                design::extrude(ir, "Pad").span = Some(Span::Between {
+                    start: Box::new(Limit::AtOrigin),
+                    end: Box::new(Limit::Amount(Dimension::Parameter(absent()))),
+                });
+            },
+            "has no parameter",
+        ),
+        (
+            |ir| {
+                let relation = &mut ir.design.sketch_constraints[0].relation;
+                *relation = SketchRelation::Radial {
+                    of: design::entity_id("Sketch001-0"),
+                    measure: RadialMeasure::Radius,
+                    value: Dimension::Parameter(absent()),
+                };
+            },
+            "has no parameter",
         ),
     ]
 }
@@ -1314,7 +1366,11 @@ fn a_malformed_history_is_refused_although_the_document_has_bodies() {
     let unsupported: [Edit; 4] = [
         |_| (),
         |ir| ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members),
-        |ir| ir.design.parameters[0].tolerance = Some(Tolerance::Basic),
+        |ir| {
+            design::extrude(ir, "Pad")
+                .native_options
+                .extend(unread_option())
+        },
         |ir| design::feature(ir, "Pad").suppressed = Some(Dimension::Literal(true)),
     ];
     for (malform, text) in malformed_edits() {
@@ -1328,7 +1384,7 @@ fn a_malformed_history_is_refused_although_the_document_has_bodies() {
                 .expect_err("a malformed history gives no file");
             assert!(refused.to_string().contains(text), "{text}: {refused}");
             assert!(matches!(
-                super::super::parametric::plan(&ir),
+                parametric_plan(&ir),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ));
         }
@@ -1382,36 +1438,121 @@ fn cell_content(bytes: &[u8], alias: &str) -> String {
     cell.attribute("content").expect("cell content").to_owned()
 }
 
+/// Neutral formulas of the length `$0`, and the cells that hold them where
+/// `A2` holds the length.
+const FORMULAS: &[(&str, &str)] = &[
+    (
+        "if($0 > 1[mm], max($0, 3[mm]), 2[mm])",
+        "=((A2 > 1 mm) ? max(A2; 3 mm) : 2 mm)",
+    ),
+    (
+        "if($0 > 1[mm] and not ($0 == 3[mm]), $0, 2[mm])",
+        "=((((A2 > 1 mm) ? ((((A2 == 3 mm) ? 0 : 1) == 1) ? 1 : 0) : 0) == 1) ? A2 : 2 mm)",
+    ),
+    (
+        "if($0 < 1[mm] or $0 >= 2[mm], $0, 5[mm])",
+        "=((((A2 < 1 mm) ? 1 : ((A2 >= 2 mm) ? 1 : 0)) == 1) ? A2 : 5 mm)",
+    ),
+    ("abs(sin(30[deg])) * $0", "=(abs(sin(30 deg)) * A2)"),
+    ("mod($0, 3[mm])", "=(A2 - trunc(A2 / 3 mm) * 3 mm)"),
+    ("mod(-$0, 3[mm])", "=(-(A2) - trunc(-(A2) / 3 mm) * 3 mm)"),
+    ("if(true, $0, 5[mm])", "=((1 == 1) ? A2 : 5 mm)"),
+    ("ln(e) * $0", "=(log(e) * A2)"),
+    ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
+    (
+        "sign($0) * 3[mm]",
+        "=(((A2 > -(A2)) ? 1 : ((A2 < -(A2)) ? -1 : 0)) * 3 mm)",
+    ),
+    ("$0 * (2[kg] / 1[g])", "=(A2 * (2 kg / 1 g))"),
+    ("6[mm^2] / $0", "=((6 mm^2) / A2)"),
+    (
+        "$0 * (6[mm*kg] / 3[mm*kg])",
+        "=(A2 * ((6 (mm*kg)) / (3 (mm*kg))))",
+    ),
+    ("$0 * tan(50[grad])", "=(A2 * tan(50 gon))"),
+    ("$0 * tan(30[arcmin])", "=(A2 * tan(30 M))"),
+    ("$0 * tan(30[arcsec])", "=(A2 * tan(30 AS))"),
+    ("$0 * tan(0.125[rev])", "=(A2 * tan(45 deg))"),
+];
+
+fn formula_document(ir: &mut cadmpeg_ir::CadIr, text: &str) -> Vec<u8> {
+    ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
+    ir.design.parameters[0].value = None;
+    let plan = FcstdCodec.plan(EncodeInput::new(ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    bytes
+}
+
 #[test]
 fn functions_and_conditions_are_written_in_the_freecad_expression_language() {
     let mut ir = authored_design(false);
-    for (text, expected) in [
-        (
-            "if($0 > 1[mm], max($0, 3[mm]), 2[mm])",
-            "=((A2 > 1 mm) ? max(A2; 3 mm) : 2 mm)",
-        ),
-        (
-            "if($0 > 1[mm] and not ($0 == 3[mm]), $0, 2[mm])",
-            "=(((A2 > 1 mm) ? (((A2 == 3 mm) ? 0 : 1) ? 1 : 0) : 0) ? A2 : 2 mm)",
-        ),
-        (
-            "if($0 < 1[mm] or $0 >= 2[mm], $0, 5[mm])",
-            "=(((A2 < 1 mm) ? 1 : ((A2 >= 2 mm) ? 1 : 0)) ? A2 : 5 mm)",
-        ),
-        ("abs(sin(30[deg])) * $0", "=(abs(sin(30 deg)) * A2)"),
-        ("mod($0, 3[mm])", "=mod(A2; 3 mm)"),
-        ("ln(e) * $0", "=(log(e) * A2)"),
-        ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
-    ] {
-        ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
-        ir.design.parameters[0].value = None;
-        let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-        assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
-        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        assert_eq!(cell_content(&bytes, "p_1"), expected, "{text}");
+    for (text, expected) in FORMULAS {
+        let bytes = formula_document(&mut ir, text);
+        assert_eq!(cell_content(&bytes, "p_1"), *expected, "{text}");
         check_native_redecode(&bytes);
+    }
+}
+
+#[test]
+fn parametric_live_freecad_computes_the_value_of_each_formula() {
+    let Some(cli) = freecad_cli_path().expect("valid FreeCAD CLI selection") else {
+        return;
+    };
+    let directory = output_directory("formulas");
+    let mut ir = authored_design(false);
+    for (index, (text, _)) in FORMULAS.iter().enumerate() {
+        let bytes = formula_document(&mut ir, text);
+        fs::write(directory.join(format!("{index}.FCStd")), bytes).expect("write the document");
+    }
+    let output = run_script(
+        &cli,
+        &directory,
+        r#"import FreeCAD as App
+import os
+
+directory = os.environ["CADMPEG_FREECAD_DIRECTORY"]
+index = 0
+while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
+    document = App.openDocument(os.path.join(directory, f"{index}.FCStd"))
+    sheet = document.getObject("Parameters")
+    sheet.touch()
+    document.recompute()
+    value = sheet.get("p_1")
+    print("CELL", index, value.Value, *value.Unit.Signature, flush=True)
+    App.closeDocument(document.Name)
+    index += 1
+"#,
+    );
+    let cells = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("CELL "))
+        .collect::<Vec<_>>();
+    assert_eq!(cells.len(), FORMULAS.len(), "{output}");
+    let Some(ParameterValue::Number(length)) = ir.design.parameters[1].value else {
+        panic!("the length has a value")
+    };
+    for ((text, _), cell) in FORMULAS.iter().zip(cells) {
+        let words = cell.split(' ').collect::<Vec<_>>();
+        assert_eq!(words[2..5], ["1", "0", "0"], "{text}: a length: {cell}");
+        let ParameterDefinition::Expression(Expression::Neutral(tree)) =
+            formula(text, &[&ir.design.parameters[1].id])
+        else {
+            panic!("a neutral formula")
+        };
+        let evaluated = evaluate(&tree.0, &mut |_| {
+            Some(Value::Number {
+                value: length,
+                quantity: Quantity::LENGTH,
+            })
+        });
+        let Ok(Value::Number { value, .. }) = evaluated else {
+            panic!("{text}: {evaluated:?}")
+        };
+        let computed: f64 = words[1].parse().expect("a number");
+        assert!((computed - value.get()).abs() < 1e-9, "{text}: {cell}");
     }
 }
 
@@ -1427,7 +1568,6 @@ fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
         })
     };
     for (definition, reason) in [
-        (formula("sign($0) * $0", &[radius]), "no function sign"),
         (source(ExpressionDialect::FreeCad), "Expression::Source"),
         (source(ExpressionDialect::Spreadsheet), "Expression::Source"),
     ] {
@@ -1631,13 +1771,34 @@ fn parametric_orientation_and_binary_relations_require_distinct_geometry() {
 }
 
 #[test]
-fn parametric_refuses_parameter_tolerance_and_display() {
-    let mut ir = authored_design(false);
-    ir.design.parameters[0].tolerance = Some(Tolerance::Basic);
-    assert_unsupported(&ir);
-    ir.design.parameters[0].tolerance = None;
-    ir.design.parameters[1].display = Some(DimensionDisplay::Diameter);
-    assert_unsupported(&ir);
+fn a_parameter_keeps_its_formula_without_its_tolerance_and_display() {
+    let edits: [fn(&mut DesignParameter); 4] = [
+        |parameter| parameter.tolerance = Some(Tolerance::Basic),
+        |parameter| parameter.display = Some(DimensionDisplay::Diameter),
+        |parameter| parameter.native_options.extend(unread_option()),
+        |parameter| parameter.unit = Some(Unit::from(UnitSymbol::Kg)),
+    ];
+    let base = authored_design(false);
+    let content = cell_content(&encoded(&base), "p_1");
+    let code = crate::loss::FreecadLossCode::WriterRecordOmitted
+        .note("")
+        .code;
+    let charged = |ir: &cadmpeg_ir::CadIr| {
+        let id = ir.design.parameters[0].id.as_str();
+        let plan = FcstdCodec.plan(EncodeInput::new(ir, None)).unwrap();
+        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+        let losses = plan.report().losses.iter();
+        losses
+            .filter(|loss| loss.code == code && loss.message.contains(id))
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    for (index, edit) in edits.into_iter().enumerate() {
+        let mut ir = base.clone();
+        edit(&mut ir.design.parameters[0]);
+        assert_ne!(charged(&ir), charged(&base), "edit {index}");
+        assert_eq!(cell_content(&encoded(&ir), "p_1"), content, "edit {index}");
+    }
 }
 
 #[test]
@@ -1734,7 +1895,7 @@ fn parametric_labels_and_partial_records_are_accounted_for() {
     design::feature(&mut ir, "Parameters").name = Some("Dimensions".into());
     ir.design.parameters[0].comment = Some("Nominal height".into());
     ir.design.parameters[0].decimals = Some(2);
-    let body = super::super::parametric::plan(&ir).unwrap();
+    let body = parametric_plan(&ir).unwrap();
     let ArenaCoverage::Declared(coverage) = body.coverage else {
         panic!("partial design coverage")
     };
