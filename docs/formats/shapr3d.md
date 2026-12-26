@@ -216,7 +216,7 @@ In `HistoryFolders` and `Folders`, the single row with `FolderName = "root"` roo
 
 The float value `1337.0` in `transmission`, `ior`, `roughnessScale`, or `scale` marks an unset property.
 
-Parasolid transmit streams in `Shapes`, `BodyRevisionPartitions`, `BodyRevisionBlocks`, and `HistoryImportedBodies` / `HistoryImportedPrototypes` may also carry `SDL/TYSA_COLOUR` and `SDL/TYSA_NAME` attributes on bodies and faces, as well as `SDL/TYSA_TRANSLUCENCY` and application attributes. The decoder attaches these through the shared Parasolid attribute transfer into `ir.model.attributes`, body/face names, and body/face colors. Explicit Shapr3D `Metadata`, `Shapes.ShapeName`, and `MaterialInstances` values take precedence; `0xA0A0A4`, `0xCAFEBABE`, and unset rows leave `SDL/TYSA_COLOUR` intact, and empty or absent names leave `SDL/TYSA_NAME` intact.
+Parasolid transmit streams in `Shapes`, `BodyRevisionPartitions`, `BodyRevisionBlocks`, and `HistoryImportedBodies` / `HistoryImportedPrototypes` may also carry `SDL/TYSA_COLOUR` and `SDL/TYSA_NAME` attributes on bodies and faces, as well as `SDL/TYSA_TRANSLUCENCY` and application attributes. The decoder attaches these through the shared Parasolid attribute transfer into `ir.model.attributes`, body/face names, and body/face colors, while omitting literal `"NONE"` placeholder values from `face.name` (keeping the raw `SDL/TYSA_NAME` record in `ir.model.attributes`). Explicit Shapr3D `Metadata`, `Shapes.ShapeName`, and `MaterialInstances` values take precedence; `0xA0A0A4`, `0xCAFEBABE`, and unset rows leave `SDL/TYSA_COLOUR` intact, and empty or absent names leave `SDL/TYSA_NAME` intact.
 
 ### 4.6 Legacy `Shapes`
 

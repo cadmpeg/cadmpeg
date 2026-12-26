@@ -868,6 +868,11 @@ impl XtHostHooks for BodyHost {
             std::mem::take(&mut self.attributes),
             &BTreeMap::new(),
         )?;
+        for face in &mut ir.geometry.faces {
+            if face.name.as_deref() == Some("NONE") {
+                face.name = None;
+            }
+        }
         self.unresolved_attributes
             .extend(unresolved.into_iter().map(|(_, fact)| fact));
         Ok(())
@@ -1290,6 +1295,8 @@ mod tests {
         let val_col = max_xmt + 6;
         let attr_name = max_xmt + 7;
         let val_name = max_xmt + 8;
+        let attr_face_name = max_xmt + 9;
+        let val_face_name = max_xmt + 10;
 
         let col_name = b"SDL/TYSA_COLOUR";
         bytes.extend(counted_node(
@@ -1347,6 +1354,19 @@ mod tests {
             body_label,
         ));
 
+        let mut face_nm_attr = 3_u32.to_be_bytes().to_vec();
+        for ptr in [def_name, face_xmt, 1, 1, 1, 1, val_face_name] {
+            face_nm_attr.extend(encoded_xmt(ptr));
+        }
+        bytes.extend(counted_node(81, 1, attr_face_name, &face_nm_attr));
+        let face_placeholder = b"NONE";
+        bytes.extend(counted_node(
+            84,
+            u32::try_from(face_placeholder.len()).unwrap(),
+            val_face_name,
+            face_placeholder,
+        ));
+
         bytes.extend(end);
         bytes
     }
@@ -1397,6 +1417,13 @@ mod tests {
             .attributes
             .iter()
             .any(|a| a.name.starts_with("SDL/TYSA_NAME")));
+        assert!(ir.geometry.faces.iter().all(|f| f.name.is_none()));
+        assert!(ir.model.attributes.iter().any(|a| {
+            a.name.starts_with("SDL/TYSA_NAME")
+                && a.values.first().and_then(Option::as_ref).is_some_and(|v| {
+                    matches!(v, cadmpeg_ir::attributes::AttributeValue::String(s) if s == "NONE")
+                })
+        }));
 
         // Explicit Shapr3D name overrides Parasolid SDL/TYSA_NAME; DefaultGrey leaves colors intact.
         let mut ws = WorkspaceItems::default();
