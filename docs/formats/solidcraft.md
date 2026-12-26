@@ -197,7 +197,9 @@ vanishes at both ends, and each span is a cubic Bézier piece. With
 `pts`. A line marked `infinite` has no ends: it passes through its two
 points, and the decoder keeps such a point only where another curve or a
 constraint refers to it. A curve marked `construction`, `centerline`, or
-`infinite` bounds no profile.
+`infinite` bounds no profile. The distance from `c` to `a` is the radius of an
+`arc`. CADIR decision: an arc whose `b` is more than 1e-5 mm off that circle has
+no sketch entity.
 
 ### 3.5 Operations
 
@@ -236,7 +238,11 @@ A pick is a model point that snaps to the nearest edge or face on each
 evaluation. A `fillet` rounds the `edges` it picks by `radius` (a chord
 width when its `style` is `chord`); a `chamfer` cuts them by `distance`
 and `distance2` or `angle`. `edge_names` and `face_names` hold the
-persistent names of the picked topology. A `shell` opens the `faces` it
+persistent names of the picked topology, one for each pick. CADIR decision:
+a pick whose name reads is the named face, or the edge between the two faces
+of its name. An operand with a name that does not read keeps its picks and
+names as native text, and `solidcraft/history.selection-unread` counts it.
+A `shell` opens the `faces` it
 picks and leaves a wall of `thickness` `inside`, `outside`, or `both`. An
 `offset_face` moves the picked faces along their normals by `distance`.
 
@@ -246,10 +252,21 @@ about `rotate_axis` through `origin`, or copies them when `copy`. A
 `tools` into its `target`. A `scale` scales its `bodies` about `origin` by
 `factor`, or by `factors` per axis.
 
+A `hole` cuts a bore of `diameter` and `depth` at `position` along
+`direction`. The `hole` record gives its `type`: `simple`, `drilled`,
+`counterbore` (`cb_diameter`, `cb_depth`), or `countersink` (`cs_diameter`,
+`cs_angle`). A `tip_angle` adds a drill point below the bore of each type.
+`face_names` names the face on which the hole starts, and `body` the body
+that it cuts. A hole with another field stays a native operation.
+
 A `pattern` repeats its `features`, or its `bodies`: `rectangular` along
 `dir1` and `dir2` by `count` and `spacing`, `circular` about `axis` through
 `origin` over a total `angle` (a full turn spreads the copies evenly), or
-along a sketch `path`. An `alignment` of `right` places the copies along
+along a sketch `path`. The `spacing` is the step between two copies. In a
+rectangular pattern whose `distance1` or `distance2` is `count_extent`, the
+`extent1` or `extent2` is the length of the whole run instead, and the
+`spacing` of a path pattern with a true `extent` is also the whole length. An
+`alignment` of `right` places the copies along
 the direction, `left` against it, and `center` alternately on both sides;
 `reversed` turns the direction round. A `mirror` reflects its `features`
 or `bodies` in its `plane`. A `sweep` moves a profile of its `sketch`
@@ -321,7 +338,8 @@ stored, with or without `flip`. A CADIR limit is measured from where the two
 frames meet, so it is the stored range plus `offset` for a distance and plus
 `angle` for an angle. The values are the native options `angle` and `distance`,
 as stored. A limit with one side has no record, so a joint with one is not
-written. A joint that states no sense is written in the sense in which the
+written. The writer reports a joint option without a record with
+`solidcraft/writer.joint-option-omitted`. A joint that states no sense is written in the sense in which the
 placed frames lie.
 
 CADIR decision: a joint names an occurrence and not its copy, so a joint on an
@@ -348,7 +366,14 @@ list each body's face names in face order.
 
 `opacity` is in `[0, 1]`. CADIR decision: a look whose `opacity` is outside
 that interval keeps its colour and is read as opaque, and
-`solidcraft/appearance.opacity-unread` names it.
+`solidcraft/appearance.opacity-unread` names it. Each numeric field of `pbr`
+is a property of the appearance. Another field stays in the retained section,
+and `solidcraft/appearance.parameter-unread` names it. A look whose body or
+face the decode does not hold also stays there, and
+`solidcraft/appearance.look-unplaced` names it. The writer states the look of
+a face by the persistent name of the face. It omits the look of a body or face
+that no written feature names, and reports
+`solidcraft/writer.look-omitted`.
 
 ### 3.9 Presentation and application data
 
@@ -376,6 +401,8 @@ member `image_blob` of a container or the base64 `data` of plain JSON, and
 little-endian words, then x, y, z per point as f32 and, when flagged, r, g, b
 per point as bytes. The points are millimetres from the cloud's `origin`,
 and its `transform`, a 4 by 4 row-major matrix, moves them into the design.
+A cloud whose `transform` is not affine is not decoded. Colours that are not
+three bytes for each point are left out.
 
 ### 3.10 Earlier formats
 
