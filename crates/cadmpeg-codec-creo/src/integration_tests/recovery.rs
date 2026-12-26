@@ -159,7 +159,9 @@ fn a_section_past_the_expansion_ceiling_is_given_up_as_undecoded() {
         charges[0].message
     );
     assert!(
-        charges[0].message.contains("exceeds the 268435456-byte"),
+        charges[0]
+            .message
+            .contains("exceeds the limit of 268435456 bytes"),
         "{}",
         charges[0].message
     );
