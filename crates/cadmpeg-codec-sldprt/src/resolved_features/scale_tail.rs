@@ -10,6 +10,7 @@
 //! held no tail.
 
 use crate::loss::SldprtLossCode;
+use crate::stored::triple;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,11 +117,7 @@ pub(crate) fn final_scale(
 
 /// The three factors at `at`.
 fn stored_factors(payload: &[u8], at: usize) -> Option<[f64; 3]> {
-    let mut factors = [0.0; 3];
-    for (index, factor) in factors.iter_mut().enumerate() {
-        *factor = View::f64_le_at(payload, at + index * 8)?;
-    }
-    Scale::is_stated(factors).then_some(factors)
+    triple(payload, at).filter(|factors| Scale::is_stated(*factors))
 }
 
 pub(crate) fn lane_scales(

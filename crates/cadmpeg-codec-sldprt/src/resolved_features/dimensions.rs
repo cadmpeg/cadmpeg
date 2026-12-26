@@ -1,6 +1,7 @@
 //! Dimensioned sketch geometry and radial circle records.
 
-use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, NATIVE_TO_IR, QUANTUM};
+use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::unique_index;
 
 use super::endpoints::{compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc};
@@ -163,7 +164,7 @@ fn fold_radial_construction_state<'a>(
         else {
             continue;
         };
-        if same_dimension_length((ru - cu).hypot(rv - cv) * 1000.0, radius) {
+        if same_dimension_length((ru - cu).hypot(rv - cv) * NATIVE_TO_IR, radius) {
             if state.is_some_and(|previous| previous != construction) {
                 return None;
             }
@@ -246,7 +247,7 @@ fn unique_native_radial_witness(
             else {
                 return false;
             };
-            let radius = (ru - cu).hypot(rv - cv) * 1000.0;
+            let radius = (ru - cu).hypot(rv - cv) * NATIVE_TO_IR;
             radius.is_finite() && same_dimension_length(radius, expected_radius)
         })
         .take(2)
@@ -329,7 +330,7 @@ fn dimensioned_arc_native_geometry(
         && start_radius.is_finite()
         && start_radius > 0.0
         && same_dimension_length(start_radius, end_radius)
-        && same_dimension_length(start_radius * 1000.0, expected_radius);
+        && same_dimension_length(start_radius * NATIVE_TO_IR, expected_radius);
     valid.then_some(DimensionedCurveNative::Arc(DimensionedArcNative {
         center,
         start,
@@ -616,7 +617,7 @@ fn indexed_relation_carrier<'a>(
         .and_then(DimensionedCurveNative::arc)
         .is_some_and(|arc| {
             !same_dimension_length(
-                (arc.start[0] - arc.center[0]).hypot(arc.start[1] - arc.center[1]) * 1000.0,
+                (arc.start[0] - arc.center[0]).hypot(arc.start[1] - arc.center[1]) * NATIVE_TO_IR,
                 radius,
             )
         })
@@ -1380,7 +1381,7 @@ fn marker_circle_one_to_one(
     for (_, radius) in dimensions {
         let mut unique = None;
         for (index, (_, [ru, rv])) in markers.iter().enumerate() {
-            if !same_dimension_length((ru - cu).hypot(rv - cv) * 1000.0, *radius) {
+            if !same_dimension_length((ru - cu).hypot(rv - cv) * NATIVE_TO_IR, *radius) {
                 continue;
             }
             if unique.is_some() {

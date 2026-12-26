@@ -5,6 +5,7 @@ use super::scalars::{FeatureObjects, LaneObjects};
 use crate::classification::{classify, FeatureClass};
 use crate::records::{indexed_features, FeatureInputLane};
 use crate::sole::{sole, unanimous_by};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -272,7 +273,7 @@ pub(crate) fn move_body_translations(
         move_body_translation_record(&lane.native_payload, object.start, object.end, data.offset)
             .map(|record| record.translation_m)
     };
-    let millimetres = |metres: f64| Length::new(metres * 1000.0);
+    let millimetres = |metres: f64| Length::new(metres * NATIVE_TO_IR);
     histories
         .iter()
         .flat_map(|history| &history.features)

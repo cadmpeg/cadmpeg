@@ -35,7 +35,7 @@ use crate::design_read::relations::{
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
-use crate::sole::only_match;
+use crate::sole::{only_match, sole};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::CodecError;
@@ -1955,7 +1955,7 @@ fn current_coordinate_linked_line_endpoints<'a>(
         return None;
     }
     let local_id = u32::from(View::u16_le_at(cell, 2)?);
-    let mut endpoints = markers.iter().copied().filter(|marker| {
+    let endpoint = sole(markers.iter().copied().filter(|marker| {
         marker.feature_ref == line.feature_ref
             && marker.id() != line.id()
             && marker.local_id() == Some(local_id)
@@ -1967,9 +1967,8 @@ fn current_coordinate_linked_line_endpoints<'a>(
                     | SketchInputKind::LineOrCircle
                     | SketchInputKind::Arc
             )
-    });
-    let endpoint = endpoints.next()?;
-    endpoints.next().is_none().then_some([line, endpoint])
+    }))?;
+    Some([line, endpoint])
 }
 
 fn coordinate_centered_line_endpoints<'a>(

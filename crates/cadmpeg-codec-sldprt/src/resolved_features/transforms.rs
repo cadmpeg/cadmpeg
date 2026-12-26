@@ -1,6 +1,7 @@
 //! Marker-to-sketch transform selection.
 
 use super::grid::{located, quantize, GridCoordinate, GridPoint};
+use crate::sole::sole;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
@@ -549,12 +550,12 @@ fn unique_marker_transform(
     if let [transform] = candidates.as_slice() {
         return Some(*transform);
     }
-    let mut zero_translation = candidates
-        .iter()
-        .copied()
-        .filter(|transform| transform.translation == (0, 0));
-    let first = zero_translation.next()?;
-    zero_translation.next().is_none().then_some(first)
+    sole(
+        candidates
+            .iter()
+            .copied()
+            .filter(|transform| transform.translation == (0, 0)),
+    )
 }
 
 pub(super) fn compatible_marker_transform_candidates<V, S, VS>(
@@ -662,11 +663,12 @@ fn unique_scored_transform(
         .copied()
         .max()
         .filter(|count| *count >= 2)?;
-    let mut candidates = translations
-        .iter()
-        .filter_map(|(&translation, &count)| (count == maximum).then_some(translation));
-    let translation = candidates.next()?;
-    candidates.next().is_none().then_some(MarkerTransform {
+    let translation = sole(
+        translations
+            .iter()
+            .filter_map(|(&translation, &count)| (count == maximum).then_some(translation)),
+    )?;
+    Some(MarkerTransform {
         translation,
         ..axes
     })
@@ -682,7 +684,7 @@ fn unique_transform_translation(
         .iter()
         .filter_map(|point| transform.apply_axes(*point))
         .collect::<HashSet<_>>();
-    let mut translations = HashMap::<(i64, i64), usize>::new();
+    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
     for marker in &transformed {
         for locus in locus_points {
             let Some(translation) = locus
@@ -695,19 +697,7 @@ fn unique_transform_translation(
             *translations.entry(translation).or_default() += 1;
         }
     }
-    let maximum = translations
-        .values()
-        .copied()
-        .max()
-        .filter(|count| *count >= 2)?;
-    let mut candidates = translations
-        .into_iter()
-        .filter_map(|(translation, count)| (count == maximum).then_some(translation));
-    let translation = candidates.next()?;
-    candidates.next().is_none().then_some(MarkerTransform {
-        translation,
-        ..transform
-    })
+    unique_scored_transform(transform, &translations)
 }
 
 pub(super) fn sketch_entity_locus_points(

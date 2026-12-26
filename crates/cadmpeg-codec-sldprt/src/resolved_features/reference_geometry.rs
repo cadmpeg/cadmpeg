@@ -5,7 +5,6 @@ use super::datums::{
     parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity,
     PlaneFrame,
 };
-use super::grid::NATIVE_TO_IR;
 use super::scalars::FeatureObjects;
 use super::selections::{
     compact_component_path_end_at, component_face_reference_in_record, COMPACT_EDGE_VECTOR_MARKER,
@@ -22,6 +21,8 @@ use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
     FeatureInputName,
 };
+use crate::sole::{sole, unanimous};
+use crate::stored::{self, finite_f64, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
@@ -55,7 +56,6 @@ use crate::layout::reference_point_middle_solved_cache as pt_middle;
 use crate::layout::reference_point_short_solved_cache as pt_short;
 use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
-use crate::sole::unanimous;
 use cadmpeg_core::decode::u64_from_index;
 
 const EPS_PARALLEL_PLANES_SINE: f64 = 1e-9;
@@ -547,17 +547,8 @@ fn behind_class_token(payload: &[u8], at: usize) -> bool {
 
 fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
     let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
-    let scalar = |offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite());
-    let point = Point3::new(
-        scalar(data_head::POINT)? * NATIVE_TO_IR,
-        scalar(data_head::POINT + 8)? * NATIVE_TO_IR,
-        scalar(data_head::POINT + 16)? * NATIVE_TO_IR,
-    );
-    let normal = Vector3::new(
-        scalar(data_head::NORMAL)?,
-        scalar(data_head::NORMAL + 8)?,
-        scalar(data_head::NORMAL + 16)?,
-    );
+    let point = stored::point(bytes, data_head::POINT)?;
+    let normal = stored::vector(bytes, data_head::NORMAL)?;
     ((normal.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE && bytes[data_head::FLAG] <= 1)
         .then_some((point, normal))
 }
@@ -687,12 +678,7 @@ fn resolved_reference_point(
         {
             return None;
         }
-        let scalar = |offset: usize| {
-            let native = View::f64_le_at(payload, start + offset)?;
-            let value = native * NATIVE_TO_IR;
-            value.is_finite().then_some(value)
-        };
-        Some(Point3::new(scalar(0)?, scalar(8)?, scalar(16)?))
+        stored::point(payload, start)
     });
     let mut unique = None;
     for point in points {
@@ -863,16 +849,9 @@ fn coordinate_system_numerical_frame(
     {
         return NumericalFrame::Absent;
     }
-    let read_point = |at: usize| -> Option<Point3> {
-        let scalar = |delta: usize| {
-            let value = finite_f64(body, at + delta)? * NATIVE_TO_IR;
-            value.is_finite().then_some(value)
-        };
-        Some(Point3::new(scalar(0)?, scalar(8)?, scalar(16)?))
-    };
     let (Some(origin), Some(repeated)) = (
-        read_point(cs_num::ORIGIN),
-        read_point(cs_num::REPEATED_ORIGIN),
+        stored::point(body, cs_num::ORIGIN),
+        stored::point(body, cs_num::REPEATED_ORIGIN),
     ) else {
         return NumericalFrame::Unsupported;
     };
@@ -945,7 +924,7 @@ fn coordinate_system_ordinal_axes(
     if ordinals[0] == ordinals[1] || ordinals.iter().any(|ordinal| !(1..=3).contains(ordinal)) {
         return None;
     }
-    let repeated_z = finite_f64(tail, ordinal_tail::ORIGIN_Z)? * 1000.0;
+    let repeated_z = finite_f64(tail, ordinal_tail::ORIGIN_Z)? * NATIVE_TO_IR;
     if (repeated_z + 0.0).to_bits() != (origin.z + 0.0).to_bits() {
         return None;
     }
@@ -962,7 +941,7 @@ fn coordinate_system_tail(
     offsets: impl IntoIterator<Item = (usize, bool)>,
     origin: Point3,
 ) -> Option<[u8; 3]> {
-    let mut candidates = offsets.into_iter().filter_map(|(offset, has_zero_gap)| {
+    sole(offsets.into_iter().filter_map(|(offset, has_zero_gap)| {
         if has_zero_gap && record.get(offset.checked_sub(2)?..offset) != Some(&[0; 2]) {
             return None;
         }
@@ -974,15 +953,9 @@ fn coordinate_system_tail(
         {
             return None;
         }
-        let tail_origin = Point3::new(
-            finite_f64(bytes, xy_tail::ORIGIN)? * 1000.0,
-            finite_f64(bytes, xy_tail::ORIGIN + 8)? * 1000.0,
-            finite_f64(bytes, xy_tail::ORIGIN + 16)? * 1000.0,
-        );
+        let tail_origin = stored::point(bytes, xy_tail::ORIGIN)?;
         (reference_point_key(&tail_origin) == reference_point_key(&origin)).then_some(flips)
-    });
-    let flips = candidates.next()?;
-    candidates.next().is_none().then_some(flips)
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -1108,11 +1081,7 @@ fn coordinate_system_endpoint_origins<'a>(
                         return None;
                     }
                     Some(CoordinateSystemOrigin {
-                        point: Point3::new(
-                            finite_f64(record, trailer + ep_path_suf::ORIGIN)? * 1000.0,
-                            finite_f64(record, trailer + ep_path_suf::ORIGIN + 8)? * 1000.0,
-                            finite_f64(record, trailer + ep_path_suf::ORIGIN + 16)? * 1000.0,
-                        ),
+                        point: stored::point(record, trailer + ep_path_suf::ORIGIN)?,
                         generation,
                         start: prefix,
                         end: trailer.checked_add(ep_path_suf::LEN)?,
@@ -1241,11 +1210,7 @@ fn coordinate_system_origins<'a>(
                         return None;
                     }
                     Some(CoordinateSystemOrigin {
-                        point: Point3::new(
-                            finite_f64(record, prefix + origin_offset)? * 1000.0,
-                            finite_f64(record, prefix + origin_offset + 8)? * 1000.0,
-                            finite_f64(record, prefix + origin_offset + 16)? * 1000.0,
-                        ),
+                        point: stored::point(record, prefix + origin_offset)?,
                         generation,
                         start: prefix,
                         end: prefix.checked_add(record_len)?,
@@ -1296,29 +1261,17 @@ fn coordinate_system_two_point_frame(
         {
             return None;
         }
-        let cached_origin = Point3::new(
-            finite_f64(tail, two_pt_tail::ORIGIN)? * 1000.0,
-            finite_f64(tail, two_pt_tail::ORIGIN + 8)? * 1000.0,
-            finite_f64(tail, two_pt_tail::ORIGIN + 16)? * 1000.0,
-        );
+        let cached_origin = stored::point(tail, two_pt_tail::ORIGIN)?;
         if reference_point_key(&cached_origin) != reference_point_key(&origin.point)
-            || (finite_f64(tail, two_pt_tail::ORIGIN_YZ)? * 1000.0 + 0.0).to_bits()
+            || (finite_f64(tail, two_pt_tail::ORIGIN_YZ)? * NATIVE_TO_IR + 0.0).to_bits()
                 != (origin.point.y + 0.0).to_bits()
-            || (finite_f64(tail, two_pt_tail::ORIGIN_YZ + 8)? * 1000.0 + 0.0).to_bits()
+            || (finite_f64(tail, two_pt_tail::ORIGIN_YZ + 8)? * NATIVE_TO_IR + 0.0).to_bits()
                 != (origin.point.z + 0.0).to_bits()
         {
             return None;
         }
-        let x_axis = Vector3::new(
-            finite_f64(tail, two_pt_tail::X_DIRECTION)?,
-            finite_f64(tail, two_pt_tail::X_DIRECTION + 8)?,
-            finite_f64(tail, two_pt_tail::X_DIRECTION + 16)?,
-        );
-        let repeated = Vector3::new(
-            finite_f64(tail, two_pt_tail::REPEATED_X_DIRECTION)?,
-            finite_f64(tail, two_pt_tail::REPEATED_X_DIRECTION + 8)?,
-            finite_f64(tail, two_pt_tail::REPEATED_X_DIRECTION + 16)?,
-        );
+        let x_axis = stored::vector(tail, two_pt_tail::X_DIRECTION)?;
+        let repeated = stored::vector(tail, two_pt_tail::REPEATED_X_DIRECTION)?;
         if (x_axis.dot(x_axis) - 1.0).abs()
             > EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9
             || x_axis != repeated
@@ -1388,11 +1341,7 @@ fn coordinate_system_component_path_origin(
             return None;
         }
         Some((
-            Point3::new(
-                finite_f64(record, trailer + cs_path_suf::ORIGIN)? * 1000.0,
-                finite_f64(record, trailer + cs_path_suf::ORIGIN + 8)? * 1000.0,
-                finite_f64(record, trailer + cs_path_suf::ORIGIN + 16)? * 1000.0,
-            ),
+            stored::point(record, trailer + cs_path_suf::ORIGIN)?,
             generation,
             trailer.checked_add(cs_path_suf::LEN)?,
         ))
@@ -1424,21 +1373,9 @@ fn coordinate_system_line_axes(
                 return None;
             }
             let scalar = finite_f64(record, prefix + line_axis::CARRIER_SCALAR)?;
-            let point = Point3::new(
-                finite_f64(record, prefix + line_axis::LINE_POINT)? * 1000.0,
-                finite_f64(record, prefix + line_axis::LINE_POINT + 8)? * 1000.0,
-                finite_f64(record, prefix + line_axis::LINE_POINT + 16)? * 1000.0,
-            );
-            let direction = Vector3::new(
-                finite_f64(record, prefix + line_axis::DIRECTION)?,
-                finite_f64(record, prefix + line_axis::DIRECTION + 8)?,
-                finite_f64(record, prefix + line_axis::DIRECTION + 16)?,
-            );
-            let repeated = Vector3::new(
-                finite_f64(record, prefix + line_axis::REPEATED_DIRECTION)?,
-                finite_f64(record, prefix + line_axis::REPEATED_DIRECTION + 8)?,
-                finite_f64(record, prefix + line_axis::REPEATED_DIRECTION + 16)?,
-            );
+            let point = stored::point(record, prefix + line_axis::LINE_POINT)?;
+            let direction = stored::vector(record, prefix + line_axis::DIRECTION)?;
+            let repeated = stored::vector(record, prefix + line_axis::REPEATED_DIRECTION)?;
             let repeated_matches = (direction.x - repeated.x).abs()
                 <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12
                 && (direction.y - repeated.y).abs()
@@ -1451,11 +1388,6 @@ fn coordinate_system_line_axes(
                 && repeated_matches)
                 .then_some((prefix, point, direction))
         })
-}
-
-fn finite_f64(bytes: &[u8], offset: usize) -> Option<f64> {
-    let value = View::f64_le_at(bytes, offset)?;
-    value.is_finite().then_some(value)
 }
 
 fn offset_plane_reference_frame_matches(
@@ -1686,9 +1618,9 @@ pub(crate) fn enrich_history_sketch_block_references(
                 cadmpeg_core::nonblank_literal!("BlockOrigin"),
                 format!(
                     "{}mm,{}mm,{}mm",
-                    fields[9] * 1000.0,
-                    fields[10] * 1000.0,
-                    fields[11] * 1000.0
+                    fields[9] * NATIVE_TO_IR,
+                    fields[10] * NATIVE_TO_IR,
+                    fields[11] * NATIVE_TO_IR
                 ),
             );
         }
@@ -1726,11 +1658,11 @@ fn definitions_by_type_token(features: &[crate::records::Feature]) -> Vec<(usize
     of_kind(NativeClassKind::SketchBlockInstance)
         .filter_map(|(index, instance)| {
             let name = instance.kind.strip_suffix('-')?;
-            let mut named = of_kind(NativeClassKind::SketchBlockDefinition)
-                .filter(|(_, definition)| definition.name == name);
-            let (_, definition) = named.next()?;
-            let source = definition.source_value()?;
-            named.next().is_none().then_some((index, source))
+            let (_, definition) = sole(
+                of_kind(NativeClassKind::SketchBlockDefinition)
+                    .filter(|(_, definition)| definition.name == name),
+            )?;
+            Some((index, definition.source_value()?))
         })
         .collect()
 }
@@ -1862,11 +1794,11 @@ fn sketch_block_record_origin(payload: &[u8], start: usize, end: usize) -> Optio
     if coordinates.checked_add(24)? > end {
         return None;
     }
-    let scalar = |relative: usize| {
-        let value = View::f64_le_at(payload, coordinates + relative)? * NATIVE_TO_IR;
-        (value.is_finite() && value.abs() <= 1.0e9).then_some(value)
-    };
-    Some(Point3::new(scalar(0)?, scalar(8)?, scalar(16)?))
+    stored::point(payload, coordinates).filter(|point| {
+        <[f64; 3]>::from(*point)
+            .iter()
+            .all(|value| value.abs() <= 1.0e9)
+    })
 }
 
 pub(crate) fn sketch_block_identity_normalization_origin(
@@ -1900,36 +1832,19 @@ pub(crate) fn sketch_block_identity_normalization_origin(
     {
         return None;
     }
-    let scalar = |relative: usize| {
-        let value = View::f64_le_at(payload, body + relative)?;
-        value.is_finite().then_some(value)
-    };
-    let basis = [
-        scalar(72)?,
-        scalar(80)?,
-        scalar(88)?,
-        scalar(96)?,
-        scalar(104)?,
-        scalar(112)?,
-        scalar(120)?,
-        scalar(128)?,
-        scalar(136)?,
-    ];
-    if basis != [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    let row = |at: usize| stored::triple(payload, body + at);
+    if [row(72)?, row(96)?, row(120)?] != [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         || payload.get(body + 144..body + 152) != Some(&1_u64.to_le_bytes())
-        || scalar(176)? != 1.0
+        || finite_f64(payload, body + 176)? != 1.0
         || payload.get(body + 184..body + 192) != Some(&0_u64.to_le_bytes())
     {
         return None;
     }
-    let translation = [scalar(152)?, scalar(160)?, scalar(168)?];
-    (translation.iter().all(|value| value.abs() <= 1.0e6)).then(|| {
-        Point3::new(
-            -translation[0] * NATIVE_TO_IR,
-            -translation[1] * NATIVE_TO_IR,
-            -translation[2] * NATIVE_TO_IR,
-        )
-    })
+    let translation = row(152)?;
+    translation
+        .iter()
+        .all(|value| value.abs() <= 1.0e6)
+        .then(|| Point3::from(translation.map(|value| -value * NATIVE_TO_IR)))
 }
 
 fn sketch_block_compact_local_id(
@@ -2169,17 +2084,12 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
     const DIRECTION_ZERO_TOLERANCE: f64 = 1e-12;
     const PARAMETER_TOLERANCE: f64 = 1e-9;
 
-    let scalar = |bytes: &[u8], offset: usize| {
-        let value = View::f64_le_at(bytes, offset)?;
-        value.is_finite().then_some(value)
-    };
     let candidate = |bytes: &[u8]| {
-        let first = Vector3::new(scalar(bytes, 0)?, scalar(bytes, 8)?, scalar(bytes, 16)?);
-        let second = Vector3::new(scalar(bytes, 24)?, scalar(bytes, 32)?, scalar(bytes, 40)?);
-        let first_parameter = scalar(bytes, 48)?;
-        let second_parameter = scalar(bytes, 56)?;
-        let stored_direction =
-            Vector3::new(scalar(bytes, 64)?, scalar(bytes, 72)?, scalar(bytes, 80)?);
+        let first = stored::vector(bytes, 0)?;
+        let second = stored::vector(bytes, 24)?;
+        let first_parameter = finite_f64(bytes, 48)?;
+        let second_parameter = finite_f64(bytes, 56)?;
+        let stored_direction = stored::vector(bytes, 64)?;
         let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
         let delta_length = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
         let direction_length = (stored_direction.x * stored_direction.x
@@ -2849,28 +2759,12 @@ fn fixed_reference_plane_vectors(bytes: &[u8]) -> Option<(Point3, [Vector3; 3])>
     if bytes.len() != fixed_plane::LEN || bytes.get(fixed_plane::FRAME_MARKER) != Some(&1) {
         return None;
     }
-    let scalar = |offset| {
-        let value = View::f64_le_at(bytes, offset)?;
-        value.is_finite().then_some(value)
-    };
-    let vector = |offset| {
-        Some(Vector3::new(
-            scalar(offset)?,
-            scalar(offset + 8)?,
-            scalar(offset + 16)?,
-        ))
-    };
-    let origin = Point3::new(
-        scalar(fixed_plane::ORIGIN)? * NATIVE_TO_IR,
-        scalar(fixed_plane::ORIGIN + 8)? * NATIVE_TO_IR,
-        scalar(fixed_plane::ORIGIN + 16)? * NATIVE_TO_IR,
-    );
     Some((
-        origin,
+        stored::point(bytes, fixed_plane::ORIGIN)?,
         [
-            vector(fixed_plane::NORMAL)?,
-            vector(fixed_plane::U_AXIS)?,
-            vector(fixed_plane::V_AXIS)?,
+            stored::vector(bytes, fixed_plane::NORMAL)?,
+            stored::vector(bytes, fixed_plane::U_AXIS)?,
+            stored::vector(bytes, fixed_plane::V_AXIS)?,
         ],
     ))
 }
@@ -3039,16 +2933,12 @@ fn constraint_midplane_frame(
         let body = offset + record_len;
         let frame = (|| {
             payload.get(body..body + 8)?;
-            let scalar = |relative| {
-                let value = View::f64_le_at(payload, body + relative)?;
-                value.is_finite().then_some(value)
-            };
-            let tolerance = scalar(8)?;
+            let tolerance = finite_f64(payload, body + 8)?;
             if tolerance.abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
                 return None;
             }
-            let distance = scalar(16)?;
-            let normal = Vector3::new(scalar(24)?, scalar(32)?, scalar(40)?);
+            let distance = finite_f64(payload, body + 16)?;
+            let normal = stored::vector(payload, body + 24)?;
             let squared_norm = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
             if (squared_norm - 1.0).abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
                 return None;
@@ -3078,21 +2968,17 @@ fn constraint_midplane_frame(
 fn raw_angled_reference_plane_frame_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, (Point3, Vector3, Vector3))> + '_ {
-    let scalar = |bytes: &[u8], relative| {
-        let value = View::f64_le_at(bytes, relative)?;
-        value.is_finite().then_some(value)
-    };
     marked_windows(payload, 16, 1, ANGLED_REFERENCE_PLANE_FRAME_LEN).filter_map(
         move |(offset, bytes)| {
-            if bytes.get(89..113)?.iter().any(|byte| *byte != 0) || scalar(bytes, 113)? != 1.0 {
+            if bytes.get(89..113)?.iter().any(|byte| *byte != 0) || finite_f64(bytes, 113)? != 1.0 {
                 return None;
             }
-            let u_axis = Vector3::new(scalar(bytes, 17)?, scalar(bytes, 25)?, scalar(bytes, 33)?);
-            let normal = Vector3::new(scalar(bytes, 41)?, scalar(bytes, 49)?, scalar(bytes, 57)?);
-            let v_axis = Vector3::new(scalar(bytes, 65)?, scalar(bytes, 73)?, scalar(bytes, 81)?);
+            let u_axis = stored::vector(bytes, 17)?;
+            let normal = stored::vector(bytes, 41)?;
+            let v_axis = stored::vector(bytes, 65)?;
             if normal.x != 0.0
-                || scalar(bytes, 0)?.to_bits() != normal.z.to_bits()
-                || scalar(bytes, 8)?.to_bits() != normal.y.to_bits()
+                || finite_f64(bytes, 0)?.to_bits() != normal.z.to_bits()
+                || finite_f64(bytes, 8)?.to_bits() != normal.y.to_bits()
                 || [u_axis, normal, v_axis].into_iter().any(|vector| {
                     (vector.norm() - 1.0).abs()
                         > EPS_REFERENCE_GEOMETRY_ANGLED_REFERENCE_PLANE_FRAME_E9
@@ -3115,10 +3001,6 @@ fn matrix_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vect
 fn matrix_reference_plane_frame_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, ReferencePlaneFrame)> + '_ {
-    let scalar = |bytes: &[u8], relative| {
-        let value = View::f64_le_at(bytes, relative)?;
-        value.is_finite().then_some(value)
-    };
     marked_windows(payload, matrix_plane::FRAME_MARKER, 1, matrix_plane::LEN).filter_map(
         move |(offset, bytes)| {
             if View::f64_le_at(payload, offset + component_mirror_plane::SCALE)
@@ -3126,32 +3008,12 @@ fn matrix_reference_plane_frame_candidates(
             {
                 return None;
             }
-            let origin = Point3::new(
-                scalar(bytes, matrix_plane::ORIGIN)? * NATIVE_TO_IR,
-                scalar(bytes, matrix_plane::ORIGIN + 8)? * NATIVE_TO_IR,
-                scalar(bytes, matrix_plane::ORIGIN + 16)? * NATIVE_TO_IR,
-            );
-            let normal = Vector3::new(
-                scalar(bytes, matrix_plane::NORMAL)?,
-                scalar(bytes, matrix_plane::NORMAL + 8)?,
-                scalar(bytes, matrix_plane::NORMAL + 16)?,
-            );
+            let origin = stored::point(bytes, matrix_plane::ORIGIN)?;
+            let normal = stored::vector(bytes, matrix_plane::NORMAL)?;
             let rows = [
-                Vector3::new(
-                    scalar(bytes, matrix_plane::BASIS_MATRIX)?,
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 8)?,
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 16)?,
-                ),
-                Vector3::new(
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 24)?,
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 32)?,
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 40)?,
-                ),
-                Vector3::new(
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 48)?,
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 56)?,
-                    scalar(bytes, matrix_plane::BASIS_MATRIX + 64)?,
-                ),
+                stored::vector(bytes, matrix_plane::BASIS_MATRIX)?,
+                stored::vector(bytes, matrix_plane::BASIS_MATRIX + 24)?,
+                stored::vector(bytes, matrix_plane::BASIS_MATRIX + 48)?,
             ];
             let u_axis = Vector3::new(rows[0].x, rows[1].x, rows[2].x);
             let v_axis = Vector3::new(rows[0].y, rows[1].y, rows[2].y);
@@ -3183,26 +3045,15 @@ fn matrix_reference_plane_frame_candidates(
 fn minimal_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
     let frames = marked_windows(payload, minimal_plane::SCALE + 6, 0xf0, minimal_plane::LEN)
         .filter_map(|(_, bytes)| {
-            let scalar = |relative| {
-                let value = View::f64_le_at(bytes, relative)?;
-                value.is_finite().then_some(value)
-            };
-            let triple = |relative| {
-                Some([
-                    scalar(relative)?,
-                    scalar(relative + 8)?,
-                    scalar(relative + 16)?,
-                ])
-            };
             if bytes[minimal_plane::FRAME_MARKER] != 0
-                || scalar(minimal_plane::SCALE)? != 1.0
+                || finite_f64(bytes, minimal_plane::SCALE)? != 1.0
                 || frame_origin_contains_string(bytes)
             {
                 return None;
             }
-            let origin = triple(minimal_plane::ORIGIN)?;
-            let normal = triple(minimal_plane::NORMAL)?;
-            let translation = triple(minimal_plane::TRANSLATION)?;
+            let origin = stored::triple(bytes, minimal_plane::ORIGIN)?;
+            let normal = stored::triple(bytes, minimal_plane::NORMAL)?;
+            let translation = stored::triple(bytes, minimal_plane::TRANSLATION)?;
             if normal != [0.0, 0.0, 1.0]
                 || origin
                     .iter()
@@ -3211,19 +3062,11 @@ fn minimal_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vec
             {
                 return None;
             }
-            let origin = Point3::new(
-                origin[0] * NATIVE_TO_IR,
-                origin[1] * NATIVE_TO_IR,
-                origin[2] * NATIVE_TO_IR,
-            );
-            [origin.x, origin.y, origin.z]
-                .iter()
-                .all(|value| value.is_finite())
-                .then_some((
-                    origin,
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ))
+            Some((
+                stored::millimetres(origin)?.get(),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            ))
         });
     unanimous(frames)
 }
@@ -3235,10 +3078,6 @@ fn compact_reference_plane_frame(payload: &[u8]) -> Option<(Point3, Vector3, Vec
 fn compact_reference_plane_frame_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, (Point3, Vector3, Vector3))> + '_ {
-    let scalar = |bytes: &[u8], relative| {
-        let value = View::f64_le_at(bytes, relative)?;
-        value.is_finite().then_some(value)
-    };
     payload
         .windows(COMPACT_REFERENCE_PLANE_FRAME_LEN)
         .enumerate()
@@ -3248,20 +3087,15 @@ fn compact_reference_plane_frame_candidates(
                 if frame_origin_contains_string(bytes) {
                     return None;
                 }
-                let origin = Point3::new(
-                    scalar(bytes, 0)? * NATIVE_TO_IR,
-                    scalar(bytes, 8)? * NATIVE_TO_IR,
-                    scalar(bytes, 16)? * NATIVE_TO_IR,
-                );
-                let normal_xy = scalar(bytes, 24).zip(scalar(bytes, 32))?;
+                let origin = stored::point(bytes, 0)?;
+                let normal_xy = finite_f64(bytes, 24).zip(finite_f64(bytes, 32))?;
                 if normal_xy.0.abs() > 1.0 + COMPACT_FRAME_PREFILTER_MARGIN
                     || normal_xy.1.abs() > 1.0 + COMPACT_FRAME_PREFILTER_MARGIN
                 {
                     return None;
                 }
-                let u_axis =
-                    Vector3::new(scalar(bytes, 40)?, scalar(bytes, 48)?, scalar(bytes, 56)?);
-                let v_xy = scalar(bytes, 65).zip(scalar(bytes, 73))?;
+                let u_axis = stored::vector(bytes, 40)?;
+                let v_xy = finite_f64(bytes, 65).zip(finite_f64(bytes, 73))?;
                 if !may_be_unit(u_axis)
                     || (u_axis.dot(u_axis) - 1.0).abs()
                         > EPS_REFERENCE_GEOMETRY_COMPACT_REFERENCE_PLANE_FRAME_E9

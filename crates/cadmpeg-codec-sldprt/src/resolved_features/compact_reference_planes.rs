@@ -1,7 +1,6 @@
 //! Compact reference plane record index.
 
 use super::curves::SketchPlaneFrame;
-use super::grid::NATIVE_TO_IR;
 use crate::classification::PrincipalPlane;
 use crate::layout::compact_component_plane_frame as component_frame;
 use crate::layout::compact_component_plane_second_rotation as second_rotation;
@@ -11,6 +10,7 @@ use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
 use crate::sole::unanimous;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};

@@ -234,12 +234,10 @@ fn hole_profile_from_position_source<'a>(
             .filter_map(|lane| hole_position_sketch_source(feature, lane)),
     )?;
     let unique_position = || {
-        let mut positions = history.features.iter().filter(|candidate| {
+        sole(history.features.iter().filter(|candidate| {
             (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
                 && classify(candidate) == Some(FeatureClass::Sketch)
-        });
-        let position = positions.next()?;
-        positions.next().is_none().then_some(position)
+        }))
     };
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
         let position = unique_position()?;
@@ -448,12 +446,12 @@ fn hole_profile_from_child_order<'a>(
     };
     let ordinals = [first_ordinal, second_ordinal];
     let unique_child = |ordinal| {
-        let mut children = history
-            .features
-            .iter()
-            .filter(|child| child.source_ordinal() == ordinal);
-        let child = children.next()?;
-        children.next().is_none().then_some(child)
+        sole(
+            history
+                .features
+                .iter()
+                .filter(|child| child.source_ordinal() == ordinal),
+        )
     };
     let (Some(first_child), Some(second_child)) =
         (unique_child(ordinals[0]), unique_child(ordinals[1]))

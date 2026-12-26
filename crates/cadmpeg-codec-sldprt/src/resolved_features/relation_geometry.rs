@@ -51,6 +51,7 @@ use crate::records::{
     SketchInputKind, SketchRelationKind,
 };
 use crate::sole::{only_pair, sole, unanimous, unanimous_by};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{
@@ -1597,7 +1598,7 @@ fn rim_radius(
 ) -> Option<f64> {
     let [cu, cv] = center.coordinates_m?.get();
     let [ru, rv] = radial.coordinates_m?.get();
-    let radius = (ru - cu).hypot(rv - cv) * 1000.0;
+    let radius = (ru - cu).hypot(rv - cv) * NATIVE_TO_IR;
     same_dimension_length(radius, expected_radius).then_some(radius)
 }
 
@@ -2577,13 +2578,11 @@ fn owned_relation_parameters_with_cache<'a>(
             if relation.parameter_scalar_ref().is_some() {
                 continue;
             }
-            let mut exact_matches = relation
+            let exact_matches = relation
                 .scalar_refs()
                 .iter()
                 .filter_map(|scalar| parameters_by_scalar.get(scalar.as_str()).copied());
-            let exact = exact_matches
-                .next()
-                .filter(|_| exact_matches.next().is_none());
+            let exact = sole(exact_matches);
             let mut parameter = exact.or_else(|| named.by_relation_id(relation));
             if parameter.is_none() {
                 parameter = relation_parameter_by_driving_name(relation, ids, &named);
@@ -2843,11 +2842,11 @@ fn relation_parameter_matches_display_scalar(
         | FeatureInputRelationFamily::PointPointVerticalDistance => {
             match parameter.value.as_ref() {
                 Some(ParameterValue::Length(value)) => {
-                    same_dimension_length(value.get(), scalar_value.get() * 1000.0)
+                    same_dimension_length(value.get(), scalar_value.get() * NATIVE_TO_IR)
                 }
                 Some(ParameterValue::Integer(value)) => {
                     crate::history::parameters::eval::exact_integer_f64(*value).is_some_and(
-                        |value| same_dimension_length(value, scalar_value.get() * 1000.0),
+                        |value| same_dimension_length(value, scalar_value.get() * NATIVE_TO_IR),
                     )
                 }
                 Some(ParameterValue::Real(value)) => {
@@ -3155,7 +3154,8 @@ mod relation_geometry_tests {
             let mut marker =
                 SketchInputEntity::new(id, LANE, ordinal, offset, SketchInputKind::Point);
             marker.feature_ref = Some(FEATURE.into());
-            marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([u / 1000.0, v / 1000.0]);
+            marker.coordinates_m =
+                cadmpeg_ir::units::FiniteVector::new([u / NATIVE_TO_IR, v / NATIVE_TO_IR]);
             marker
         };
         let mut first_start = point("first-start", 2, 10, 0.0, 0.0);

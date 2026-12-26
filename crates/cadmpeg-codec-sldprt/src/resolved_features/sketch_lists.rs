@@ -13,7 +13,6 @@
 //! point record or a curve record"). A curve record of curve type `2` states a
 //! spline by its knot vector and control points.
 
-use super::grid::NATIVE_TO_IR;
 use super::lane_cache::LaneScanCache;
 use super::SKETCH_ANGLE_TOLERANCE;
 use crate::design_read::sketches::{Helper, SketchGeometry, SketchGeometryDefinition};
@@ -25,6 +24,7 @@ use crate::layout::{
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
@@ -1945,7 +1945,7 @@ fn fit_point_records<const N: usize>(
     Ok([start_at, end_at])
 }
 
-const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / 1000.0;
+const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;
 
 pub(crate) fn unchecked_record_conflict(
     payload: &[u8],

@@ -7,6 +7,7 @@ use crate::records::{
     indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputRelationFamily, FeatureInputScalar, FeatureInputScalarRole,
 };
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
 use std::collections::{BTreeMap, HashMap};
 
@@ -359,7 +360,7 @@ pub(crate) fn enrich_parameters<'a>(
                     feature.parameters.get(name.as_str()).map(String::as_str),
                 )
             }
-            ScalarUnit::Length => cadmpeg_ir::scalar::Length::new(first * 1000.0)
+            ScalarUnit::Length => cadmpeg_ir::scalar::Length::new(first * NATIVE_TO_IR)
                 .map(crate::history::literals::format_length_mm),
             ScalarUnit::Angle => cadmpeg_ir::scalar::Angle::new(first)
                 .map(crate::history::literals::format_angle_rad),

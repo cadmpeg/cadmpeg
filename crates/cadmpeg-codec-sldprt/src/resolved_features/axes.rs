@@ -7,7 +7,7 @@ use super::endpoints::{
     marker_is_selected_construction_line, roster_curve_endpoint_markers,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::{native_cell, NATIVE_TO_IR, QUANTUM};
+use super::grid::{native_cell, QUANTUM};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
@@ -24,6 +24,7 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
 use crate::sole::{sole, unanimous};
+use crate::stored::{triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
@@ -305,11 +306,7 @@ pub(super) fn linear_pattern_display_directions(
             {
                 return None;
             }
-            square_sum_unit_direction([
-                View::f64_le_at(payload, direction_offset)?,
-                View::f64_le_at(payload, direction_offset.checked_add(8)?)?,
-                View::f64_le_at(payload, direction_offset.checked_add(16)?)?,
-            ])
+            square_sum_unit_direction(triple(payload, direction_offset)?)
         })
         .collect()
 }
@@ -327,20 +324,20 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
     object_end: usize,
 ) -> Option<TypedRun<'a>> {
     let parameter = |class_name: &str| {
-        let mut classes = lane.classes.iter().filter(|class| {
+        let classes = lane.classes.iter().filter(|class| {
             class.name == class_name
                 && (u64_from_index(object_start)..u64_from_index(object_end))
                     .contains(&class.offset)
         });
-        let class = classes.next().filter(|_| classes.next().is_none())?;
+        let class = sole(classes)?;
         let class_offset = usize::try_from(class.offset).ok()?;
         let name_end = class_offset.checked_add(128)?.min(object_end);
-        let mut names = lane.names.iter().filter(|name| {
+        let names = lane.names.iter().filter(|name| {
             name.object_id == Some(ObjectId::Absent)
                 && (u64_from_index(class_offset)..u64_from_index(name_end)).contains(&name.offset)
                 && feature.parameters.contains_key(name.value.as_str())
         });
-        let name = names.next().filter(|_| names.next().is_none())?;
+        let name = sole(names)?;
         feature.parameters.get_key_value(name.value.as_str())
     };
     let (count, text) = parameter("moNumberDim_c")?;
@@ -685,7 +682,7 @@ pub(super) fn temporary_axis_reference(
 ) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     let end = super::DeclaredEnd::of(object_end, payload.len())?.get();
     let last_declaration = end.checked_sub(temporary_axis::LEN)?;
-    let mut candidates = (object_start..=last_declaration).filter_map(|declaration| {
+    unanimous((object_start..=last_declaration).filter_map(|declaration| {
         if payload.get(
             declaration + temporary_axis::CLASS_MARKER
                 ..declaration
@@ -750,11 +747,7 @@ pub(super) fn temporary_axis_reference(
         })()
         .is_some();
         (compact != declared).then_some((origin, direction))
-    });
-    let first = candidates.next()?;
-    candidates
-        .all(|candidate| candidate == first)
-        .then_some(first)
+    }))
 }
 
 #[derive(Clone, Default)]

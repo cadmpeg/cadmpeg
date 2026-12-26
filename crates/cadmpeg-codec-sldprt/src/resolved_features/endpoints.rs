@@ -666,7 +666,7 @@ pub(super) fn roster_curve_endpoint_markers<'a>(
         .into_iter()
         .filter_map(|relative| {
             let index = View::u16_le_at(payload, offset + relative)?.checked_add(1)?;
-            let mut candidates = markers.iter().copied().filter(|marker| {
+            sole(markers.iter().copied().filter(|marker| {
                 marker.feature_ref == curve.feature_ref
                     && marker.object_index() == Some(u32::from(index))
                     && marker.coordinates_m.is_some()
@@ -675,9 +675,7 @@ pub(super) fn roster_curve_endpoint_markers<'a>(
                             marker.kind(),
                             SketchInputKind::Point | SketchInputKind::ConstrainedPoint
                         ))
-            });
-            let candidate = candidates.next()?;
-            candidates.next().is_none().then_some(candidate)
+            }))
         })
         .collect::<Vec<_>>()
 }
@@ -2092,7 +2090,7 @@ pub(super) fn extended_identity_inline_line_endpoints(
         return None;
     }
     let identity = View::u32_le_at(payload, offset + 130)?;
-    let mut candidates = markers.iter().copied().filter(|marker| {
+    let endpoint = sole(markers.iter().copied().filter(|marker| {
         marker.feature_ref == curve.feature_ref
             && marker.id() != curve.id()
             && marker.object_index() == Some(identity)
@@ -2104,9 +2102,8 @@ pub(super) fn extended_identity_inline_line_endpoints(
                     | SketchInputKind::LineOrCircle
                     | SketchInputKind::Arc
             )
-    });
-    let endpoint = candidates.next()?;
-    candidates.next().is_none().then_some([
+    }))?;
+    Some([
         finite_coordinate_pair(payload, offset + 58)?,
         endpoint.coordinates_m?,
     ])
@@ -5446,7 +5443,7 @@ fn legacy_compact_92_profile_object_endpoint_markers<'a>(
     let pair = (|| {
         let endpoint = |relative| {
             let object_index = u32::from(View::u16_le_at(payload, offset + relative)?);
-            let mut candidates = markers.iter().copied().filter(|marker| {
+            sole(markers.iter().copied().filter(|marker| {
                 marker.feature_ref == curve.feature_ref
                     && marker.object_index() == Some(object_index)
                     && marker.coordinates_m.is_some()
@@ -5457,9 +5454,7 @@ fn legacy_compact_92_profile_object_endpoint_markers<'a>(
                             | SketchInputKind::LineOrCircle
                             | SketchInputKind::Arc
                     )
-            });
-            let marker = candidates.next()?;
-            candidates.next().is_none().then_some(marker)
+            }))
         };
         let [first, second] = [endpoint(64)?, endpoint(66)?];
         (first.id() != second.id()).then_some([first, second])

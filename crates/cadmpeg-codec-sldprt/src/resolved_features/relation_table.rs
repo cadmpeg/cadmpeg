@@ -27,6 +27,7 @@
 //! satisfies its relation; what flag 1 marks is open (`sldprt-open-items.md`
 //! DI-45), so a flag-1 row is retained and never typed.
 
+use crate::stored::NATIVE_TO_IR;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::carchive::declaration::schema_one_declarations;
@@ -41,7 +42,6 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
-use super::grid::NATIVE_TO_IR;
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
 use super::sketch_projection::is_profile_stream_sketch;

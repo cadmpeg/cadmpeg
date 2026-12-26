@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Quantized identity and checked integer-grid admission.
 
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_ir::math::Point2;
 
-/// The millimetres in a stored metre.
-pub(super) const NATIVE_TO_IR: f64 = 1000.0;
 /// The grid of sketch coordinates, in millimetres.
 pub(super) const QUANTUM: f64 = 1.0e-8;
 

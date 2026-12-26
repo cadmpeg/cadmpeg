@@ -22,6 +22,7 @@ use crate::records::{
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
 };
 use crate::sole::unanimous_by;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::NamedCount;
@@ -341,7 +342,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     };
                     let shows = |shown| match units.of(&scalar.id) {
                         Some(ScalarUnit::Length) => {
-                            same_dimension_length(value.get() * 1000.0, shown)
+                            same_dimension_length(value.get() * NATIVE_TO_IR, shown)
                         }
                         Some(ScalarUnit::Angle) => {
                             same_dimension_length(value.get().to_degrees(), shown)
@@ -370,11 +371,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     let unit = units.of_class(&scalar.id).or(thin).or(related).or(shown);
                     let value = match scalar.value.zip(unit) {
                         Some((value, ScalarUnit::Length)) => {
-                            let length = Length::new(value.get() * 1000.0).ok_or_else(|| {
-                                cadmpeg_core::CodecError::malformed(
-                                    "SolidWorks projected length must be finite",
-                                )
-                            })?;
+                            let length =
+                                Length::new(value.get() * NATIVE_TO_IR).ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "SolidWorks projected length must be finite",
+                                    )
+                                })?;
                             Some(ParameterValue::Length(length))
                         }
                         Some((value, ScalarUnit::Angle)) => {
@@ -580,7 +582,7 @@ fn relation_display_parameter_value(
             )
         }
         FeatureInputRelationFamily::CircleDiameter => {
-            let millimetres = Length::new(value * 1000.0)?;
+            let millimetres = Length::new(value * NATIVE_TO_IR)?;
             (
                 ParameterValue::Length(millimetres),
                 Some(DimensionDisplay::Diameter),
@@ -595,7 +597,7 @@ fn relation_display_parameter_value(
         | FeatureInputRelationFamily::PointLineDistance
         | FeatureInputRelationFamily::PointPointHorizontalDistance
         | FeatureInputRelationFamily::PointPointVerticalDistance => {
-            let millimetres = Length::new(value * 1000.0)?;
+            let millimetres = Length::new(value * NATIVE_TO_IR)?;
             (
                 ParameterValue::Length(millimetres),
                 None,
@@ -738,8 +740,8 @@ pub(crate) fn type_display_relation_parameters(
                 if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
-                    let value =
-                        cadmpeg_ir::scalar::Length::new(value.get() * 1000.0).ok_or_else(|| {
+                    let value = cadmpeg_ir::scalar::Length::new(value.get() * NATIVE_TO_IR)
+                        .ok_or_else(|| {
                             cadmpeg_core::CodecError::Malformed(
                                 "SolidWorks projected length must be finite".into(),
                             )

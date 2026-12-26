@@ -10,6 +10,7 @@ use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::annotations::Annotations;
@@ -218,11 +219,11 @@ pub(crate) fn lanes(
             exact.measured_lengths.insert(lane.id.clone(), lengths);
             scales_by_lane.push(scales);
             for cabinet in tails.cabinets {
-                let mut features = histories
+                let features = histories
                     .iter_mut()
                     .flat_map(|history| &mut history.features)
                     .filter(|feature| cabinet.name.as_deref() == Some(feature.name.as_str()));
-                if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+                if let Some(feature) = sole(features) {
                     let mut parameters = vec![
                         (
                             cadmpeg_core::nonblank_literal!("detail_cabinet.selector"),

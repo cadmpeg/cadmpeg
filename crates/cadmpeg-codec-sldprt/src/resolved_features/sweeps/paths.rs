@@ -5,7 +5,7 @@ use super::super::sketch_lists::{
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
-use cadmpeg_core::decode::View;
+use crate::stored::{self, NATIVE_TO_IR};
 use cadmpeg_ir::design::regions::chains::path;
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::point_grid::PointGrid;
@@ -163,7 +163,7 @@ pub(super) fn planar(
             &lane.native_payload,
             &lists,
             offset,
-            &|[u, v]| Some(Point2::new(u * 1000.0, v * 1000.0)),
+            &|[u, v]| Some(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR)),
             classes,
         )?;
         let assumed = None;
@@ -267,7 +267,7 @@ pub(super) fn spatial(
                     .get(index.checked_sub(1)?)
                     .and_then(|(_, point)| *point);
             };
-            point3_at(
+            stored::point(
                 payload,
                 spatial_coordinates_at(payload, sketch.point(index)?)?,
             )
@@ -329,19 +329,10 @@ fn spatial_primary_points(
             return None;
         }
         let coordinates = spatial_coordinates_at(payload, offset)?;
-        points.push((offset, point3_at(payload, coordinates)));
+        points.push((offset, stored::point(payload, coordinates)));
     }
     points.sort_unstable_by_key(|(offset, _)| *offset);
     Some(points)
-}
-
-fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
-    let point = Point3::new(
-        View::f64_le_at(payload, offset)? * 1000.0,
-        View::f64_le_at(payload, offset + 8)? * 1000.0,
-        View::f64_le_at(payload, offset + 16)? * 1000.0,
-    );
-    cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {

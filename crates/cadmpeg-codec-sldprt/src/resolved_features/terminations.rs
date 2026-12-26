@@ -24,6 +24,7 @@ use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header}
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::sole::{sole, unanimous, unanimous_by};
+use crate::stored::{triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
@@ -516,7 +517,7 @@ fn end_specs(
                 };
                 if crate::history::literals::parse_dimension_display_length(value).is_some_and(
                     |value| {
-                        (value.get() - scalar_value.get() * 1000.0).abs()
+                        (value.get() - scalar_value.get() * NATIVE_TO_IR).abs()
                             <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
                     },
                 ) {
@@ -1027,15 +1028,7 @@ fn layout_dimension_points(
             .and_then(|(start, end)| payload.get(start..end));
         bytes.is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
     };
-    let triple = |field: usize| -> Option<[f64; 3]> {
-        let start = at(field)?;
-        let mut out = [0.0; 3];
-        for (index, coordinate) in out.iter_mut().enumerate() {
-            let offset = start.checked_add(index * size_of::<f64>())?;
-            *coordinate = View::f64_le_at(payload, offset).filter(|value| value.is_finite())?;
-        }
-        Some(out)
-    };
+    let triple = |field: usize| triple(payload, at(field)?);
     View::f64_le_at(payload, at(layout.value)?).filter(|depth| depth.is_finite())?;
     let framed = zero(layout.trailer_zero_prefix, layout.object_id)
         && zero(layout.zero_before_points, layout.start_point)
@@ -1129,7 +1122,8 @@ fn insert_missing_depth(
     if names.iter().any(|name| parameters.contains_key(*name)) {
         return Ok(());
     }
-    let Some(depth) = depth_m.and_then(|depth_m| cadmpeg_ir::scalar::Length::new(depth_m * 1000.0))
+    let Some(depth) =
+        depth_m.and_then(|depth_m| cadmpeg_ir::scalar::Length::new(depth_m * NATIVE_TO_IR))
     else {
         return Ok(());
     };
@@ -2195,12 +2189,7 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     if point_at + POINT_BYTES > end {
         return None;
     }
-    let mut point = [0.0; 3];
-    for (index, value) in point.iter_mut().enumerate() {
-        *value =
-            View::f64_le_at(payload, point_at + 8 * index).filter(|value| value.is_finite())?;
-    }
-    Some(point)
+    triple(payload, point_at)
 }
 
 fn point_reference_vertex(

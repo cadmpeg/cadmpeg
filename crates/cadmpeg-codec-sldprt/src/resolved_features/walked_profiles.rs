@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::sole::sole_in;
 use std::collections::HashMap;
 
 use super::scalars::FeatureObjectNames;
@@ -63,19 +64,13 @@ pub(crate) fn bind(
             if name_counts.get(name) != Some(&1) {
                 continue;
             }
-            let mut sketches = history
-                .features
-                .iter()
-                .filter(|feature| &feature.name == name);
-            let Some(sketch) = sketches.next() else {
+            let Some(sketch) = sole_in(&history.features, |feature| &feature.name == name) else {
                 continue;
             };
             let Some(source) = sketch.source_value() else {
                 continue;
             };
-            if sketches.next().is_none()
-                && sketch.input_class.as_deref() == Some("moProfileFeature_c")
-            {
+            if sketch.input_class.as_deref() == Some("moProfileFeature_c") {
                 bindings.push((owner.id.clone(), source));
             }
         }

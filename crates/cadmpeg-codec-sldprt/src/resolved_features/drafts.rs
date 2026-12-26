@@ -10,9 +10,9 @@ use super::selections::{
 };
 use crate::classification::{classify, FeatureClass};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::stored::{self, finite_f64};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
@@ -171,11 +171,7 @@ fn sentinel_normal_at(
             return None;
         }
     }
-    let vector = Vector3::new(
-        View::f64_le_at(frame, pull)?,
-        View::f64_le_at(frame, pull + 8)?,
-        View::f64_le_at(frame, pull + 16)?,
-    );
+    let vector = stored::vector(frame, pull)?;
     UnitVector3::new(vector).map(without_rounding)
 }
 
@@ -270,11 +266,7 @@ fn addressed_neutral_operands(
         {
             continue;
         }
-        let normal = UnitVector3::new(Vector3::new(
-            View::f64_le_at(frame, addressed_frame::NORMAL)?,
-            View::f64_le_at(frame, addressed_frame::NORMAL + 8)?,
-            View::f64_le_at(frame, addressed_frame::NORMAL + 16)?,
-        ))?;
+        let normal = UnitVector3::new(stored::vector(frame, addressed_frame::NORMAL)?)?;
         if direction.replace(normal).is_some() {
             return None;
         }
@@ -531,7 +523,7 @@ fn same_draft_anchor(left: &DraftAnchor, right: &DraftAnchor) -> bool {
 }
 
 fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8; 2]> {
-    let mut tokens = lane.classes.iter().filter_map(|class| {
+    unanimous(lane.classes.iter().filter_map(|class| {
         if class.name != "moPlaneRef_w" {
             return None;
         }
@@ -540,9 +532,7 @@ fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8;
             .checked_add(6 + class.name.len())?;
         let value = View::u16_le_at(&lane.native_payload, body)?;
         is_class_token(value).then_some(value.to_le_bytes())
-    });
-    let first = tokens.next()?;
-    tokens.all(|token| token == first).then_some(first)
+    }))
 }
 
 fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize) -> Option<usize> {
@@ -634,11 +624,7 @@ fn unique_declared_draft_direction(
         {
             return None;
         }
-        let vector = Vector3::new(
-            View::f64_le_at(frame, neutral::PULL_DIRECTION)?,
-            View::f64_le_at(frame, neutral::PULL_DIRECTION + 8)?,
-            View::f64_le_at(frame, neutral::PULL_DIRECTION + 16)?,
-        );
+        let vector = stored::vector(frame, neutral::PULL_DIRECTION)?;
         direction = Some(without_rounding(UnitVector3::new(vector)?));
     }
     direction
@@ -659,22 +645,14 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
             {
                 return None;
             }
-            let scalar = |relative: usize| {
-                let value = View::f64_le_at(frame, relative)?;
-                value.is_finite().then_some(value)
-            };
             if !(DIRECTION_FRAME_PREFIX_LEN..aligned_dir::LEN)
                 .step_by(8)
-                .all(|relative| scalar(relative).is_some())
+                .all(|relative| finite_f64(frame, relative).is_some())
             {
                 return None;
             }
             let direction_at = |relative: usize| {
-                let direction = Vector3::new(
-                    View::f64_le_at(frame, relative)?,
-                    View::f64_le_at(frame, relative + 8)?,
-                    View::f64_le_at(frame, relative + 16)?,
-                );
+                let direction = stored::vector(frame, relative)?;
                 UnitVector3::new(direction).map(without_rounding)
             };
             direction_at(aligned_dir::PULL_DIRECTION).or_else(|| {

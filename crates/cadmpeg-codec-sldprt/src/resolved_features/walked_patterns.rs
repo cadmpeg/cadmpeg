@@ -1,6 +1,8 @@
 //! Circular-pattern operands the exact archive walk read (sldprt.md §2.2,
 //! §2.3).
 
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 use std::collections::HashMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -8,7 +10,6 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::line_segment;
-use super::grid::NATIVE_TO_IR;
 use crate::carchive::reader::V;
 use crate::carchive::PatternSeeds;
 
@@ -68,17 +69,17 @@ pub(crate) fn walked_circular(
         .filter(|_| pattern.axis_line)
         .and_then(|((tail, _), (origin, direction))| line_segment(origin, direction, tail[0]));
     let listed_value = |class: &str| {
-        let mut values = pattern
-            .parameters
-            .iter()
-            .filter_map(|parameter| match &parameter.name {
-                V::Str(name) if &*parameter.class == class && listed(name) => {
-                    Some((name.clone(), parameter.value))
-                }
-                _ => None,
-            });
-        let value = values.next()?;
-        values.next().is_none().then_some(value)
+        sole(
+            pattern
+                .parameters
+                .iter()
+                .filter_map(|parameter| match &parameter.name {
+                    V::Str(name) if &*parameter.class == class && listed(name) => {
+                        Some((name.clone(), parameter.value))
+                    }
+                    _ => None,
+                }),
+        )
     };
     let count = listed_value("moIntegerParameter_c").and_then(|(name, count)| {
         let count = Some(count)

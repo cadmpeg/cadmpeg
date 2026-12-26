@@ -31,6 +31,7 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
     FeatureInputSurfaceSelection, SketchInputKind,
 };
+use crate::sole::sole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::{
@@ -273,13 +274,11 @@ pub(super) fn compact_edge_selections(
     let objects = FeatureObjects::new(histories, lane);
     let lane_key = lane.key();
     let mut result = Vec::new();
-    let mut compact_edge_classes = lane
+    let compact_edge_classes = lane
         .classes
         .iter()
         .filter(|class| class.name == "moCompEdge_c");
-    let compact_edge_class = compact_edge_classes
-        .next()
-        .filter(|_| compact_edge_classes.next().is_none());
+    let compact_edge_class = sole(compact_edge_classes);
     let class_name_end = compact_edge_class.and_then(|class| {
         usize::try_from(class.offset)
             .ok()?
@@ -521,11 +520,11 @@ pub(super) fn compact_surface_selections(
     let features = LazyCell::new(|| {
         FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane)
     });
-    let mut classes = lane
+    let classes = lane
         .classes
         .iter()
         .filter(|class| class.name == "moCompSurfaceBody_c");
-    let surface_class = classes.next().filter(|_| classes.next().is_none());
+    let surface_class = sole(classes);
     let surface_token = surface_class.and_then(|class| {
         usize::try_from(class.offset)
             .ok()
@@ -2093,11 +2092,11 @@ fn counted_surface_component_path_at(
 }
 
 fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
-    let mut classes = lane
+    let classes = lane
         .classes
         .iter()
         .filter(|class| class.name == "moMirPatternSurfIdRep_c");
-    let class = classes.next().filter(|_| classes.next().is_none())?;
+    let class = sole(classes)?;
     let offset = usize::try_from(class.offset).ok()?;
     let signature = offset.checked_add(8 + class.name.len())?;
     let prefix: [u8; 4] = lane
@@ -2694,14 +2693,8 @@ fn compact_edge_component_path(
     marker: usize,
     count: usize,
 ) -> Result<Option<ComponentPathReference>, CodecError> {
-    let mut candidates =
-        compact_edge_component_path_candidates(ctx, payload, marker, count)?.into_iter();
-    let candidate = candidates.next();
-    Ok(if candidates.next().is_none() {
-        candidate
-    } else {
-        None
-    })
+    let candidates = compact_edge_component_path_candidates(ctx, payload, marker, count)?;
+    Ok(sole(candidates))
 }
 
 fn compact_edge_component_path_candidates(
@@ -3318,11 +3311,9 @@ pub(super) fn component_profile_placed_record_at(
     } else {
         &[placement::SHORT_SOURCE, placement::SOURCE]
     };
-    let mut sources = placements.iter().filter_map(|&at| {
+    sole(placements.iter().filter_map(|&at| {
         component_source_record_at(payload, prefix + at).map(|(source, end)| (source, end, at))
-    });
-    let source = sources.next()?;
-    sources.next().is_none().then_some(source)
+    }))
 }
 
 /// Whether the child prefix at `prefix` places its one complete source record

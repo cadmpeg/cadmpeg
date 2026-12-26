@@ -1,6 +1,6 @@
 //! Relation definition and profile locus resolution.
 
-use super::grid::{native_cell, quantize, GridPoint, NATIVE_TO_IR, QUANTUM};
+use super::grid::{native_cell, quantize, GridPoint, QUANTUM};
 use super::markers::marker_is_geometry_locus;
 use super::measure;
 use super::relation_geometry::{
@@ -30,6 +30,7 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use crate::sole::{only_match, only_pair, sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};

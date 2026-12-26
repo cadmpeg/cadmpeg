@@ -118,6 +118,7 @@ mod resolved_features;
 mod rollback;
 pub mod scrub;
 mod sole;
+mod stored;
 mod swift;
 mod tessellation;
 mod writer;

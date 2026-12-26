@@ -23,6 +23,7 @@ use crate::design_read::sketches::{
 };
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
+use crate::sole::sole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
@@ -650,11 +651,11 @@ pub(super) fn resolve_slot_marker_arcs(
     let endpoint_not_shared = |entity: usize, other: usize| {
         let entity = endpoint_refs(entity)?;
         let other = endpoint_refs(other)?;
-        let mut unique = entity
-            .into_iter()
-            .filter(|endpoint| !other.contains(endpoint));
-        let endpoint = unique.next()?;
-        unique.next().is_none().then_some(endpoint)
+        sole(
+            entity
+                .into_iter()
+                .filter(|endpoint| !other.contains(endpoint)),
+        )
     };
     let previous = cycle_entities[(target_position + 3) % 4];
     let previous_other = cycle_entities[(target_position + 2) % 4];
@@ -817,7 +818,7 @@ fn closed_cycle_marker_arc_geometry(
     };
     let target_lines = curves.lines_at(target_endpoints);
     let witnesses = curves.witnesses_along(&target_lines, entities);
-    let mut candidates = witnesses.into_iter().filter_map(|witness| {
+    sole(witnesses.into_iter().filter_map(|witness| {
         if witness.index == target_index
             || witness.sketch != &target.sketch
             || !witness.radius.is_finite()
@@ -930,9 +931,7 @@ fn closed_cycle_marker_arc_geometry(
             witness.center,
             tolerance,
         )
-    });
-    let geometry = candidates.next()?;
-    candidates.next().is_none().then_some(geometry)
+    }))
 }
 
 pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
@@ -1697,18 +1696,14 @@ pub(super) fn indexed_rectangle_from_line_cycle(
         let candidate = (|| {
             let marker = match endpoint_space {
                 EndpointSpace::Roster => *roster.get(usize::try_from(*vertex).ok()?)?,
-                EndpointSpace::Object => {
-                    let mut candidates = markers.iter().copied().filter(|marker| {
-                        marker.object_index() == Some(*vertex)
-                            && marker.coordinates_m.is_some()
-                            && matches!(
-                                marker.kind(),
-                                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                            )
-                    });
-                    let marker = candidates.next()?;
-                    candidates.next().is_none().then_some(marker)?
-                }
+                EndpointSpace::Object => sole(markers.iter().copied().filter(|marker| {
+                    marker.object_index() == Some(*vertex)
+                        && marker.coordinates_m.is_some()
+                        && matches!(
+                            marker.kind(),
+                            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                        )
+                }))?,
             };
             (matches!(
                 marker.kind(),

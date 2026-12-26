@@ -33,7 +33,7 @@ use super::endpoints::{
     relation_reference_curve_record, terminal_relation_class_offset, unique_arc_center_marker,
     wide_coordinate_roster_full_circle,
 };
-use super::grid::{located, native_cell, quantize, NATIVE_TO_IR, QUANTUM};
+use super::grid::{located, native_cell, quantize, QUANTUM};
 use super::holes::SupportFrame;
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, inline_arc_coordinates,
@@ -77,6 +77,8 @@ use crate::records::{
     FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
 };
 use crate::sole;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -4562,11 +4564,9 @@ fn legacy_config_hex_sketch(
 ) -> Option<(Sketch, Vec<SketchEntity>)> {
     let prepared = (|| {
         let unique_object = |object_index: u32| {
-            let mut candidates = markers.iter().copied().filter(|marker| {
+            sole(markers.iter().copied().filter(|marker| {
                 marker.object_index() == Some(object_index) && marker.coordinates_m.is_some()
-            });
-            let candidate = candidates.next()?;
-            candidates.next().is_none().then_some(candidate)
+            }))
         };
         let vertices = [
             unique_object(9)?,
@@ -4577,15 +4577,13 @@ fn legacy_config_hex_sketch(
             unique_object(14)?,
         ];
         let origin = unique_object(3).or_else(|| {
-            let mut candidates = markers.iter().copied().filter(|marker| {
+            sole(markers.iter().copied().filter(|marker| {
                 marker.object_index().is_none()
                     && marker.coordinates_m.is_some_and(|coordinates| {
                         same_dimension_length(coordinates[0], 0.0)
                             && same_dimension_length(coordinates[1], 0.0)
                     })
-            });
-            let candidate = candidates.next()?;
-            candidates.next().is_none().then_some(candidate)
+            }))
         })?;
         let horizontal = [unique_object(4)?, unique_object(5)?];
         let vertical = [unique_object(7)?, unique_object(8)?];
@@ -4915,7 +4913,6 @@ fn legacy_config_collinear_sketch(
 
 #[cfg(test)]
 mod detached_legacy_sketch_tests {
-    use super::super::grid::NATIVE_TO_IR;
     use super::{
         assemble_sketch_block_copies, assemble_sketch_block_profile, compact_linear_dimensions,
         HeldMarkerGeometry, MarkerSketchEntities, SketchBlockInstancePlacement,
@@ -4937,6 +4934,7 @@ mod detached_legacy_sketch_tests {
     use crate::records::{
         Feature, FeatureHistory, FeatureInputRelationFamily, FeatureInputRelationInstance,
     };
+    use crate::stored::NATIVE_TO_IR;
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
     use crate::test_support::records::feature_node;
