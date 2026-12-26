@@ -342,7 +342,7 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
             &scope,
             (0, &record),
             &[recipe],
-            Some(u64_from_index(later_recipe.len())),
+            (Some(u64_from_index(later_recipe.len())), true),
         )
         .is_none()
     );
