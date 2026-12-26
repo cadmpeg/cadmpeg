@@ -30,6 +30,7 @@ const OPERATION: &str = "transfer inline CATIA geometric tolerances";
 const MAX_INLINE_VALUES: usize = 79;
 const PROVENANCE_STREAM: &str = "catia:outer-pmi";
 const PROVENANCE_TAG: &str = "source-closed-inline-PMI";
+const TOLERANCE_ROLE: &str = "geometric-tolerance";
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Transfer {
@@ -565,12 +566,12 @@ impl<'a> Graph<'a, '_> {
         (matches.count() == 1).then_some(())
     }
 
-    fn field_key(&self, field: &Field<'_>, expected: Option<u32>) -> bool {
+    fn members_key(&self, groups: &[Group<'_>], expected: Option<u32>) -> bool {
         let Some(expected) = expected else {
             return true;
         };
         let mut carriers = [None; 2];
-        for group in [field.references, field.parameters] {
+        for group in groups {
             for at in 0..group.count {
                 let Some(id) = group.reference(at).and_then(ReferenceSlot::entity) else {
                     continue;
@@ -634,15 +635,25 @@ impl<'a> Graph<'a, '_> {
 
 fn characteristic(kind: &str, value: u32) -> Option<GeometricToleranceKind> {
     use GeometricToleranceKind::{
-        Angularity, Flatness, Parallelism, Perpendicularity, Position, SurfaceProfile,
+        Angularity, CircularRunout, Concentricity, Cylindricity, Flatness, LineProfile,
+        Parallelism, Perpendicularity, Position, Roundness, Straightness, SurfaceProfile, Symmetry,
+        TotalRunout,
     };
     match (kind, value) {
         ("CATTPSToleranceWithDRF", 0) => Some(Angularity),
-        ("CATTPSToleranceWithDRF", 3) => Some(Perpendicularity),
+        ("CATTPSToleranceWithDRF", 3 | 5) => Some(Perpendicularity),
         ("CATTPSToleranceWithDRF", 6) => Some(Parallelism),
-        ("CATTPSToleranceWithDRF", 9 | 11 | 12) => Some(Position),
+        ("CATTPSToleranceWithDRF", 9 | 11 | 12 | 13 | 29) => Some(Position),
+        ("CATTPSToleranceWithDRF", 14) => Some(Concentricity),
+        ("CATTPSToleranceWithDRF", 19) => Some(LineProfile),
         ("CATTPSToleranceWithDRF", 21 | 22) => Some(SurfaceProfile),
+        ("CATTPSToleranceWithDRF", 23) => Some(CircularRunout),
+        ("CATTPSToleranceWithDRF", 25) => Some(TotalRunout),
+        ("CATTPSToleranceWithDRF", 27) => Some(Symmetry),
+        ("CATTPSToleranceWithoutDRF", 0) => Some(Straightness),
         ("CATTPSToleranceWithoutDRF", 6) => Some(Flatness),
+        ("CATTPSToleranceWithoutDRF", 9) => Some(Roundness),
+        ("CATTPSToleranceWithoutDRF", 11) => Some(Cylindricity),
         ("CATTPSToleranceWithoutDRF", 16) => Some(SurfaceProfile),
         _ => None,
     }
@@ -889,6 +900,7 @@ struct Tolerance<'a> {
     magnitude: (Option<PmiMagnitude>, Exactness),
     frame: Option<(&'a Frame<'a>, usize)>,
     datum_system_unresolved: bool,
+    composite_of: Option<PmiId>,
 }
 
 fn emit_tolerance(
@@ -898,7 +910,7 @@ fn emit_tolerance(
     tolerance: Tolerance<'_>,
     stats: &mut Transfer,
 ) -> Result<Admission, CodecError> {
-    let id = identifier(tolerance.entity.byte_offset, "geometric-tolerance", 0)?;
+    let id = identifier(tolerance.entity.byte_offset, TOLERANCE_ROLE, 0)?;
     let saved_length = prepared.used;
     let saved_stats = *stats;
     let mut unresolved_datum_system = tolerance.datum_system_unresolved;
@@ -932,7 +944,7 @@ fn emit_tolerance(
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
-            composite_of: None,
+            composite_of: tolerance.composite_of,
             zones: Vec::new(),
         },
     );
@@ -988,10 +1000,13 @@ fn retained_size(annotation: &PmiAnnotation) -> Result<usize, CodecError> {
             }
         }
         PmiDefinition::GeometricTolerance {
-            datum_system: Some(system),
+            datum_system,
+            composite_of,
             ..
         } => {
-            add(system.as_str().len())?;
+            for id in [datum_system, composite_of].into_iter().flatten() {
+                add(id.as_str().len())?;
+            }
         }
         _ => {}
     }
@@ -1209,7 +1224,11 @@ pub(crate) fn transfer(
                     let number = field.parameters.reference(0)?.entity()?;
                     let tabulation = field.parameters.reference(1)?.entity()?;
                     graph.tabulation(tabulation, entity.entity_id, "TolTabValue")?;
-                    graph.parameter_key(number, declaration.key)?;
+                    let keyed = graph.parameter_key(number, declaration.key).is_some()
+                        || graph.members_key(&[field.references], declaration.key);
+                    if !keyed {
+                        return None;
+                    }
                     graph.magnitude(number, entity.entity_id, "TolNumValue")
                 })();
                 let with_drf =
@@ -1222,8 +1241,9 @@ pub(crate) fn transfer(
                     None
                 };
                 let main_frame = frame.as_ref().and_then(|f| f.admitted_prefix(f.count));
+                let mut upper_segment = None;
                 if let Some(magnitude) = main {
-                    match emit_tolerance(
+                    let admission = emit_tolerance(
                         ctx,
                         &mut prepared,
                         &graph,
@@ -1235,15 +1255,14 @@ pub(crate) fn transfer(
                             frame: main_frame,
                             datum_system_unresolved: kind_name == "CATTPSToleranceWithDRF"
                                 && main_frame.is_none(),
+                            composite_of: None,
                         },
                         &mut stats,
-                    )? {
-                        Admission::New => {
-                            stats.main_tolerances += 1;
-                            stats.unresolved_candidates -= 1;
-                        }
-                        Admission::Existing => stats.unresolved_candidates -= 1,
-                        Admission::Collision => {}
+                    )?;
+                    if !matches!(admission, Admission::Collision) {
+                        stats.unresolved_candidates -= 1;
+                        stats.main_tolerances += usize::from(matches!(admission, Admission::New));
+                        upper_segment = Some(identifier(entity.byte_offset, TOLERANCE_ROLE, 0)?);
                     }
                 }
                 if kind_name != "CATTPSToleranceWithDRF" {
@@ -1276,7 +1295,9 @@ pub(crate) fn transfer(
                     stats.unresolved_secondaries += 1;
                     continue;
                 };
-                let field_key_resolved = graph.field_key(&with_drf, secondary.key);
+                let members = [with_drf.references, with_drf.parameters];
+                let field_key_resolved = graph.members_key(&members, secondary.key);
+                let composite = upper_segment.is_some();
                 if matches!(
                     emit_tolerance(
                         ctx,
@@ -1289,13 +1310,14 @@ pub(crate) fn transfer(
                             magnitude,
                             frame: secondary_frame,
                             datum_system_unresolved: secondary_frame.is_none(),
+                            composite_of: upper_segment,
                         },
                         &mut stats
                     )?,
                     Admission::New
                 ) {
                     stats.secondary_tolerances += 1;
-                    stats.unresolved_composite_links += 1;
+                    stats.unresolved_composite_links += usize::from(!composite);
                     stats.unresolved_field_keys += usize::from(!field_key_resolved);
                 }
             }
