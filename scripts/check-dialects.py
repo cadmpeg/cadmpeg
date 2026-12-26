@@ -109,6 +109,10 @@ GENERATED_ID_OWNERS = {
         Path("crates/cadmpeg-codec-3dxml/src/dialect/registry_ids.rs"),
         "pub(crate)",
     ),
+    "skp": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-skp/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
     "step": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-step/src/dialect/registry_ids.rs"), "pub(crate)"
     ),

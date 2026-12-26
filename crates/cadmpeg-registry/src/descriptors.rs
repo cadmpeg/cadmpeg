@@ -36,7 +36,8 @@ type ScanConstructor = fn(
     feature = "solidcraft",
     feature = "shapr3d",
     feature = "vwx",
-    feature = "3dxml"
+    feature = "3dxml",
+    feature = "skp"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -106,7 +107,8 @@ pub(crate) enum FormatKind {
         feature = "solidcraft",
         feature = "shapr3d",
         feature = "vwx",
-        feature = "3dxml"
+        feature = "3dxml",
+        feature = "skp"
     ))]
     Native(NativeDescriptor),
 }
@@ -183,7 +185,8 @@ impl FormatDescriptor {
                 feature = "solidcraft",
                 feature = "shapr3d",
                 feature = "vwx",
-                feature = "3dxml"
+                feature = "3dxml",
+                feature = "skp"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -217,7 +220,8 @@ impl FormatDescriptor {
                 feature = "solidcraft",
                 feature = "shapr3d",
                 feature = "vwx",
-                feature = "3dxml"
+                feature = "3dxml",
+                feature = "skp"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -249,7 +253,8 @@ impl FormatDescriptor {
                 feature = "solidcraft",
                 feature = "shapr3d",
                 feature = "vwx",
-                feature = "3dxml"
+                feature = "3dxml",
+                feature = "skp"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -270,7 +275,8 @@ impl FormatDescriptor {
     feature = "onshape",
     feature = "shapr3d",
     feature = "vwx",
-    feature = "3dxml"
+    feature = "3dxml",
+    feature = "skp"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -379,6 +385,10 @@ reader!(
     &["3dxml"],
     || { Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec) }
 );
+#[cfg(feature = "skp")]
+reader!(SKP, cadmpeg_ir::format_id!("skp"), &["skp", "skb"], || {
+    Box::new(cadmpeg_codec_skp::SkpCodec)
+});
 #[cfg(feature = "inventor")]
 reader!(
     INVENTOR,
@@ -631,6 +641,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &SHAPR3D,
     #[cfg(feature = "vwx")]
     &VWX,
+    #[cfg(feature = "skp")]
+    &SKP,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "3dxml")]

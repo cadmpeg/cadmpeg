@@ -379,6 +379,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/shapr3d_codec", "minimal", &synthetic_shapr3d_seed()?)?;
     write_seed("seeds/vwx_codec", "minimal", &synthetic_vwx_seed())?;
     write_seed("seeds/threedxml_codec", "minimal", &synthetic_3dxml_seed()?)?;
+    write_seed("seeds/skp_codec", "minimal", &synthetic_skp_vff_seed()?)?;
+    write_seed("seeds/skp_codec", "classic", &synthetic_skp_classic_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -753,6 +755,88 @@ fn synthetic_3dxml_seed() -> std::io::Result<Vec<u8>> {
         writer.finish().map_err(std::io::Error::other)?;
     }
     Ok(cursor.into_inner())
+}
+
+fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    out.extend_from_slice(&[0xFF, 0xFE, 0xFF]);
+    out.push(u8::try_from(units.len()).expect("seed string length fits u8"));
+    for unit in units {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn push_skp_tlv(out: &mut Vec<u8>, tag: u16, payload: &[u8]) {
+    out.extend_from_slice(&tag.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(payload.len())
+            .expect("seed tlv payload fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(payload);
+}
+
+fn synthetic_skp_vff_seed() -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    push_skp_mfc_utf16(&mut out, "SketchUp Model");
+    push_skp_mfc_utf16(&mut out, "{23.2.0}");
+    out.extend_from_slice(b"VFF");
+    out.extend_from_slice(&8_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&13_u16.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+
+    let mut meta_body = Vec::new();
+    push_skp_tlv(&mut meta_body, 0x0075, b"23.2.0");
+    push_skp_tlv(&mut meta_body, 0x0076, &23_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x0077, &3_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x0073, &1_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x0074, &13_u16.to_le_bytes());
+    push_skp_tlv(&mut meta_body, 0x006D, b"Meter");
+    let mut meta = Vec::new();
+    push_skp_tlv(&mut meta, 0x0064, &meta_body);
+
+    let mut model_body = Vec::new();
+    push_skp_tlv(&mut model_body, 501, &[0, 0, 0, 0]);
+    let mut model = Vec::new();
+    push_skp_tlv(&mut model, 0x01F4, &model_body);
+
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("meta/meta.dat", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, &meta)?;
+        writer
+            .start_file("model.dat", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, &model)?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    out.extend_from_slice(&cursor.into_inner());
+    Ok(out)
+}
+
+fn synthetic_skp_classic_seed() -> Vec<u8> {
+    let mut out = Vec::new();
+    push_skp_mfc_utf16(&mut out, "SketchUp Model");
+    push_skp_mfc_utf16(&mut out, "{16.1.1449}");
+    out.extend_from_slice(&[0_u8; 16]);
+    push_skp_mfc_utf16(&mut out, "");
+    out.extend_from_slice(&1_480_176_499_u32.to_le_bytes());
+    out.extend_from_slice(b"\xff\xff\x00\x00\x0b\x00CVersionMap");
+    push_skp_mfc_utf16(&mut out, "CArcCurve");
+    out.extend_from_slice(&3_u32.to_le_bytes());
+    push_skp_mfc_utf16(&mut out, "End-Of-Version-Map");
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&1200_u32.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
