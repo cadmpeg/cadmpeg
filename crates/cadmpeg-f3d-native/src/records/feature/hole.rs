@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole constructions, their tangent points and face selections.
 
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::work_geometry::DesignWorkPointInput;
 use crate::records::identity::{DesignSecondaryIdentity, Located};
 use crate::records::mesh::DesignRelaxedGuidText;
@@ -129,10 +130,13 @@ fn hole_position_matches(left: &[FiniteReal; 3], right: &[f64; 3]) -> bool {
 pub struct DesignHoleLocation {
     /// Point-data record referenced by the Hole scope.
     pub record_index: u32,
-    /// Point coordinates in source model centimetres.
+    /// Stored point coordinates in centimetres.
     pub position: [FiniteReal; 3],
     /// Byte offset of the first position coordinate.
     pub position_offset: u64,
+    /// The frame of `position` and `plane`.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub frame: DesignDirectionFrame,
     /// `refType` of the point-data record.
     pub reference_type: u32,
     /// Sole input reference of a vertex-rule (`refType` 10) record.
@@ -157,6 +161,15 @@ pub struct DesignHoleLocation {
         deserialize_with = "deserialize_location_edge"
     )]
     pub edge: Option<DesignHoleEdge>,
+}
+
+/// A stored point and its frame.
+type StoredEntry<'a> = (&'a [FiniteReal; 3], &'a DesignDirectionFrame);
+
+impl DesignHoleLocation {
+    fn stored_entry(&self) -> StoredEntry<'_> {
+        (&self.position, &self.frame)
+    }
 }
 
 /// Edge that a Hole point record places its point on, or at the center of.
@@ -184,42 +197,50 @@ pub struct DesignHolePlane {
     pub selection_record_index: u32,
     /// Plane record that the selection owns.
     pub record_index: u32,
-    /// Plane origin in source model centimetres.
+    /// Plane origin in centimetres, in the frame of its point record.
     pub origin: [FiniteReal; 3],
     /// Byte offset of the first origin coordinate. The in-plane axes follow it.
     pub origin_offset: u64,
-    /// Unit in-plane u axis in model space.
+    /// Unit in-plane u axis in the frame of its point record.
     pub u_axis: [FiniteReal; 3],
-    /// Unit in-plane v axis in model space.
+    /// Unit in-plane v axis in the frame of its point record.
     pub v_axis: [FiniteReal; 3],
 }
 
 impl DesignHolePlane {
-    fn normal(&self) -> Option<[f64; 3]> {
+    fn normal(&self) -> Option<[FiniteReal; 3]> {
         let u = self.u_axis.map(FiniteReal::get);
         let v = self.v_axis.map(FiniteReal::get);
         let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let orthonormal = (dot(u, u) - 1.0).abs() <= EPS_HOLE_PLANE_FRAME
             && (dot(v, v) - 1.0).abs() <= EPS_HOLE_PLANE_FRAME
             && dot(u, v).abs() <= EPS_HOLE_PLANE_FRAME;
-        orthonormal.then(|| {
-            [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ]
-        })
+        if !orthonormal {
+            return None;
+        }
+        Some([
+            FiniteReal::new(u[1] * v[2] - u[2] * v[1])?,
+            FiniteReal::new(u[2] * v[0] - u[0] * v[2])?,
+            FiniteReal::new(u[0] * v[1] - u[1] * v[0])?,
+        ])
     }
 
-    fn places(&self, point: &[FiniteReal; 3], direction: &[FiniteReal; 3]) -> bool {
+    /// Whether the stored point of `location` lies on the plane and `direction`,
+    /// in the frame of the Hole, is parallel to the normal of the plane.
+    fn places(&self, location: &DesignHoleLocation, direction: &[FiniteReal; 3]) -> bool {
         let Some(normal) = self.normal() else {
             return false;
         };
+        let Some(own_normal) = location.frame.vector(normal) else {
+            return false;
+        };
         let distance: f64 = (0..3)
-            .map(|axis| (point[axis].get() - self.origin[axis].get()) * normal[axis])
+            .map(|axis| {
+                (location.position[axis].get() - self.origin[axis].get()) * normal[axis].get()
+            })
             .sum();
         let alignment: f64 = (0..3)
-            .map(|axis| direction[axis].get() * normal[axis])
+            .map(|axis| direction[axis].get() * own_normal[axis].get())
             .sum();
         distance.abs() <= EPS_HOLE_CARRIER_POSITION_CM
             && (alignment.abs() - 1.0).abs() <= EPS_HOLE_PLANE_FRAME
@@ -312,8 +333,8 @@ pub struct DesignHoleTangentPoint {
 
 /// Exact point-and-direction construction carried by a `Hole` scope.
 ///
-/// The native point carrier stores the coordinates in source centimetres and
-/// the direction as a unit model-space vector. The remaining fields preserve
+/// The native point carrier stores the coordinates in centimetres and the
+/// direction as a unit vector, both in its own frame. The remaining fields preserve
 /// the carrier's base-level evidence so later Hole forms can bind their input
 /// records without reparsing the byte stream.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -323,14 +344,16 @@ pub struct DesignHoleConstruction {
     pub point_record_index: u32,
     /// Byte offset of the point-data record header.
     pub point_record_byte_offset: u64,
-    /// Carrier position in source model centimetres.
+    /// Stored carrier position in centimetres.
     pub position: [FiniteReal; 3],
     /// Byte offset of the first position coordinate.
     pub position_offset: u64,
-    /// Carrier normal in model space.
+    /// Stored carrier normal.
     pub direction: [FiniteReal; 3],
     /// Byte offset of the first direction component.
     pub direction_offset: u64,
+    /// The frame of `position` and `direction`.
+    pub frame: DesignDirectionFrame,
     /// Two point-construction parameters carried by the point-data base level.
     pub point_parameters: [FiniteReal; 2],
     /// Byte offsets of the two point-construction parameters.
@@ -356,7 +379,41 @@ pub struct DesignHoleConstruction {
 }
 
 impl DesignHoleConstruction {
+    /// Entry point of each placed Hole, in centimetres in the frame of the
+    /// component that owns the Hole. `None` when the carrier and its point-data
+    /// records do not form an admitted placement.
     pub fn entry_points(&self) -> Option<Vec<[FiniteReal; 3]>> {
+        self.stored_entries()?
+            .into_iter()
+            .map(|(stored, frame)| frame.point(*stored))
+            .collect()
+    }
+
+    /// The frames of the stored numbers that give the entry points.
+    pub fn entry_frames(&self) -> Vec<&DesignDirectionFrame> {
+        self.stored_entries()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, frame)| frame)
+            .collect()
+    }
+
+    /// The frame of the point record whose point places the Hole because it lies
+    /// on the reconstructed plane that the record names.
+    pub fn plane_frame(&self) -> Option<&DesignDirectionFrame> {
+        let [location] = self.locations.as_slice() else {
+            return None;
+        };
+        let entries = self.stored_entries()?;
+        let [(point, frame)] = entries.as_slice() else {
+            return None;
+        };
+        (location.plane.is_some() && std::ptr::eq(*point, std::ptr::from_ref(&location.position)))
+            .then_some(*frame)
+    }
+
+    /// The stored point of each placed Hole, with its frame.
+    fn stored_entries(&self) -> Option<Vec<StoredEntry<'_>>> {
         if self.locations.is_empty() {
             return None;
         }
@@ -369,45 +426,50 @@ impl DesignHoleConstruction {
             .then(|| {
                 self.locations
                     .iter()
-                    .map(|location| location.position)
+                    .map(DesignHoleLocation::stored_entry)
                     .collect()
             }),
             HOLE_CARRIER_FACE_POINT => {
-                if self.locations.iter().all(|location| {
-                    hole_position_matches(&self.position, &location.position.map(FiniteReal::get))
-                }) {
-                    return Some(vec![self.position]);
+                let own = self
+                    .locations
+                    .iter()
+                    .map(|location| location.frame.point(location.position))
+                    .collect::<Option<Vec<_>>>()?;
+                let all_at = |point: &[FiniteReal; 3]| {
+                    own.iter()
+                        .all(|other| hole_position_matches(point, &other.map(FiniteReal::get)))
+                };
+                if all_at(&self.frame.point(self.position)?) {
+                    return Some(vec![(&self.position, &self.frame)]);
                 }
                 if let [location] = self.locations.as_slice() {
+                    let direction = self.frame.vector(self.direction)?;
                     if location.reference_type == POINT_DATA_HOST_POINT
                         && location
                             .plane
                             .as_ref()
-                            .is_some_and(|plane| plane.places(&location.position, &self.direction))
+                            .is_some_and(|plane| plane.places(location, &direction))
                     {
-                        return Some(vec![location.position]);
+                        return Some(vec![location.stored_entry()]);
                     }
                 }
-                let first = self.locations.first()?;
                 (self
                     .locations
                     .iter()
                     .any(|location| location.reference_type == POINT_DATA_HOST_POINT)
-                    && self.locations.iter().all(|location| {
-                        location.plane.is_none()
-                            && hole_position_matches(
-                                &first.position,
-                                &location.position.map(FiniteReal::get),
-                            )
-                    }))
-                .then(|| vec![first.position])
+                    && self
+                        .locations
+                        .iter()
+                        .all(|location| location.plane.is_none())
+                    && all_at(own.first()?))
+                .then_some(vec![self.locations.first()?.stored_entry()])
             }
             HOLE_CARRIER_PLANE_POINT => match self.locations.as_slice() {
                 [location]
                     if hole_position_matches(&self.position, &[0.0; 3])
                         && location.reference_type == POINT_DATA_PLANE_POINT =>
                 {
-                    Some(vec![location.position])
+                    Some(vec![location.stored_entry()])
                 }
                 _ => None,
             },
@@ -427,10 +489,17 @@ impl DesignHoleConstruction {
         self.reference_type == HOLE_CARRIER_PLANE_POINT
     }
 
+    /// Carrier normal in the frame of the component that owns the Hole.
+    pub fn normal(&self) -> Option<[f64; 3]> {
+        Some(self.frame.vector(self.direction)?.map(FiniteReal::get))
+    }
+
+    /// Drilling vector under the scope's direction control, in the frame of
+    /// the component that owns the Hole.
     pub fn drilling_direction(&self, direction_control: u8) -> Option<[f64; 3]> {
         match direction_control {
-            0 => Some(self.direction.map(|component| -component.get())),
-            1 => Some(self.direction.map(FiniteReal::get)),
+            0 => Some(self.normal()?.map(|component| -component)),
+            1 => self.normal(),
             _ => None,
         }
     }
@@ -442,14 +511,17 @@ struct DesignHoleConstructionWire {
     point_record_index: u32,
     /// Byte offset of the point-data record header.
     point_record_byte_offset: u64,
-    /// Carrier position in source model centimetres.
+    /// Stored carrier position in centimetres.
     position: [FiniteReal; 3],
     /// Byte offset of the first position coordinate.
     position_offset: u64,
-    /// Carrier normal in model space.
+    /// Stored carrier normal.
     direction: [FiniteReal; 3],
     /// Byte offset of the first direction component.
     direction_offset: u64,
+    /// The frame of `position` and `direction`.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    frame: DesignDirectionFrame,
     /// Two point-construction parameters carried by the point-data base level.
     point_parameters: [FiniteReal; 2],
     /// Byte offsets of the two point-construction parameters.
@@ -526,6 +598,7 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
             position_offset: wire.position_offset,
             direction: wire.direction,
             direction_offset: wire.direction_offset,
+            frame: wire.frame,
             point_parameters: wire.point_parameters,
             point_parameter_offsets: wire.point_parameter_offsets,
             reference_type: wire.reference_type,
@@ -567,6 +640,8 @@ struct HoleConstructionView<'a> {
     position_offset: u64,
     direction: &'a [FiniteReal; 3],
     direction_offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frame: Option<&'a DesignDirectionFrame>,
     point_parameters: &'a [FiniteReal; 2],
     point_parameter_offsets: &'a [u64; 2],
     reference_type: u32,
@@ -597,6 +672,7 @@ impl Serialize for DesignHoleConstruction {
             position_offset: self.position_offset,
             direction: &self.direction,
             direction_offset: self.direction_offset,
+            frame: (self.frame != DesignDirectionFrame::Owner).then_some(&self.frame),
             point_parameters: &self.point_parameters,
             point_parameter_offsets: &self.point_parameter_offsets,
             reference_type: self.reference_type,
@@ -938,6 +1014,78 @@ mod tests {
         assert_eq!(entry_points(&two), Some(vec![A, B]));
         let one = carrier(13, ZERO, &[(10, B)]);
         assert_eq!(entry_points(&one), Some(vec![B]));
+    }
+
+    fn assert_places(construction: &DesignHoleConstruction, expected: [f64; 3]) {
+        let points = entry_points(construction).unwrap();
+        let [point] = points.as_slice() else {
+            panic!("one entry point: {points:?}")
+        };
+        for (value, expected) in point.iter().zip(expected) {
+            assert!((value - expected).abs() < 1.0e-12, "{point:?}");
+        }
+    }
+
+    /// The component of the Hole has a quarter turn about X, and that of the
+    /// picked entity a quarter turn about Y.
+    #[test]
+    fn a_point_of_another_component_places_the_hole_in_its_own_component() {
+        use crate::records::test_support::direction_frame::located_direction;
+        const STORED: [f64; 3] = [0.3, 0.5, 0.7];
+        const OWN: [f64; 3] = [5.7, -0.3, -0.5];
+        for (carrier_type, record_type) in [(13, 10), (14, 12)] {
+            let mut hole = carrier(carrier_type, ZERO, &[(record_type, STORED)]);
+            hole.locations[0].frame = located_direction();
+            assert_places(&hole, OWN);
+        }
+        let mut hole = carrier(19, STORED, &[(17, STORED), (5, STORED)]);
+        hole.frame = located_direction();
+        for location in &mut hole.locations {
+            location.frame = located_direction();
+        }
+        assert_places(&hole, OWN);
+        let mut own_carrier = carrier(19, OWN, &[(5, STORED)]);
+        own_carrier.locations[0].frame = located_direction();
+        assert_places(&own_carrier, OWN);
+        let mut own_record = carrier(19, STORED, &[(5, OWN)]);
+        own_record.frame = located_direction();
+        assert_places(&own_record, OWN);
+        let mut equal_numbers = carrier(19, STORED, &[(5, STORED)]);
+        equal_numbers.frame = located_direction();
+        assert_eq!(entry_points(&equal_numbers), None);
+    }
+
+    #[test]
+    fn a_plane_of_another_component_is_compared_in_one_frame() {
+        use crate::records::test_support::direction_frame::located_direction;
+        // The plane z = 2 of the other component; its normal is +x of the Hole.
+        let mut hole = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        hole.locations[0].frame = located_direction();
+        assert_eq!(entry_points(&hole), None);
+        hole.direction = crate::bytes::test_support::reals([1.0, 0.0, 0.0]);
+        assert_places(&hole, [7.0, -3.0, -1.5]);
+    }
+
+    #[test]
+    fn a_direction_of_another_component_drills_in_the_frame_of_the_hole() {
+        let mut hole = carrier(13, ZERO, &[(10, A)]);
+        hole.frame = crate::records::test_support::direction_frame::located_direction();
+        for (control, expected) in [(0, [-1.0, 0.0, 0.0]), (1, [1.0, 0.0, 0.0])] {
+            let drilling = hole.drilling_direction(control).unwrap();
+            for (value, expected) in drilling.into_iter().zip(expected) {
+                assert!((value - expected).abs() < 1.0e-12, "{drilling:?}");
+            }
+        }
+        hole.locations[0].frame = crate::records::test_support::direction_frame::root_direction();
+        let value = json::to_value(&hole).unwrap();
+        assert_eq!(value["direction"], cadmpeg_core::json!([0.0, 0.0, 1.0]));
+        assert_eq!(value["frame"]["kind"], "located");
+        assert_eq!(
+            json::from_value::<DesignHoleConstruction>(value).unwrap(),
+            hole
+        );
+        let own = json::to_value(carrier(13, ZERO, &[(10, A)])).unwrap();
+        assert!(own.get("frame").is_none() && own["locations"][0].get("frame").is_none());
     }
 
     #[test]

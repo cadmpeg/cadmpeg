@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, Relation, ScalarDimension, Subject,
+    Construction, ConstructionInput, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -20,7 +20,7 @@ use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -64,7 +64,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     let direction = stored.point.as_ref().and_then(|point| {
         let [x, y, z] = match control {
             Some(control) => point.drilling_direction(control)?,
-            None => point.direction.map(FiniteReal::get),
+            None => point.normal()?,
         };
         Some(Vector3::new(x, y, z))
     });
@@ -93,6 +93,8 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
             "its direction control 1 is read as in the later type versions, as travel along the normal of its carrier (DR-471)",
         );
     }
+    let frame = stored.point.as_ref().map(|point| &point.frame);
+    source.assume_frames(frame, "the drilling direction");
     let shape = HoleShape::Bore(bore(stored, diameter, source));
     let extent = extent(stored, source);
     let stored_tap = stored
@@ -268,13 +270,18 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
+    let frames = point.map_or_else(Vec::new, DesignHoleConstruction::entry_frames);
+    source.assume_frames(frames, "a position");
+    if let Some(frame) = point.and_then(DesignHoleConstruction::plane_frame) {
+        source.assume_plane_frame(frame);
+    }
     if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) {
         source.unstated("the sketch point of a position");
     }
     let references = references(source);
     match placed.as_mut_slice() {
         [entry] => {
-            let places = edge_places(point, entry, source);
+            let places = edge_places(point, source);
             entry.inputs = references;
             entry.inputs.extend(places);
         }
@@ -286,20 +293,19 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
 
 fn edge_places(
     point: Option<&DesignHoleConstruction>,
-    entry: &Construction<kinds::Point>,
     source: &mut Source<'_>,
 ) -> Vec<ConstructionInput> {
     const EDGE: &str = "the edge of a position";
     let locations = point.map_or(&[][..], |point| point.locations.as_slice());
     let edges = locations
         .iter()
-        .filter_map(|location| Some((location.reference_type, location.edge.as_ref()?)));
+        .filter_map(|location| Some((location, location.edge.as_ref()?)));
     let mut inputs = Vec::new();
-    for (reference_type, edge) in edges {
+    for (location, edge) in edges {
         let pick = source.read.pick(source.scope, edge.record_index);
         let ends = pick.witness.as_ref().and_then(|witness| witness.endpoints);
         let picks = source.selection(vec![pick], EDGE);
-        if reference_type == POINT_DATA_EDGE_CENTER {
+        if location.reference_type == POINT_DATA_EDGE_CENTER {
             inputs.push(input(picks, Some((Subject::Whole, Relation::Center))));
             continue;
         }
@@ -312,7 +318,9 @@ fn edge_places(
             inputs.push(ConstructionInput::coincident(picks));
             continue;
         };
-        let place = edge_place(fraction.get(), ends, entry.resolved, source);
+        let [x, y, z] = location.position.map(|value| value.get() * MM_PER_CM);
+        let stored = FinitePoint3::new(Point3::new(x, y, z));
+        let place = edge_place(fraction.get(), ends, stored, source);
         let assumed = match place {
             EdgePlace::FromStart => None,
             EdgePlace::FromEnd => Some(
@@ -345,6 +353,10 @@ enum EdgePlace {
     Open,
 }
 
+/// Where the stored point `entry` lies on an edge with these `ends`, in the
+/// frame of the edge, and the stored place `fraction`. The segment between the
+/// ends shows every place on a straight edge, and the places `0` and `1` on a
+/// curved one.
 fn edge_place(
     fraction: f64,
     ends: Option<[FinitePoint3; 2]>,

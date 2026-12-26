@@ -77,7 +77,7 @@ fn a_split_direction_turns_only_with_the_pose_of_its_owner() {
         (DesignDirectionFrame::Owner, UnitVector3::Z_AXIS, false),
         (unplaced, UnitVector3::Z_AXIS, false),
         (located_direction(), UnitVector3::X_AXIS, true),
-        (DesignDirectionFrame::Unstated, UnitVector3::Z_AXIS, true),
+        (DesignDirectionFrame::Unstated, UnitVector3::Z_AXIS, false),
         (DesignDirectionFrame::Unread, UnitVector3::Z_AXIS, true),
     ] {
         let stated = split_along(&[301], frame);

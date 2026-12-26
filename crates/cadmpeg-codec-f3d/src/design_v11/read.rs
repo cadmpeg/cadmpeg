@@ -46,7 +46,8 @@ use super::{selections, sketch};
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_axis_entity,
-    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
+    is_construction_plane_entity, registers_several_components, sole_origin, OriginClassification,
+    OriginEntity,
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
@@ -2388,6 +2389,13 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.origins.get(stream))
             .is_some_and(|origin| !origin.is_empty())
+    }
+
+    /// Whether the stream of `scope` has several components, so that its numbers
+    /// can have several frames.
+    pub(super) fn has_several_components(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .is_some_and(|stream| registers_several_components(self.index.design_types, stream))
     }
 
     fn directed_entity(

@@ -36,7 +36,6 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
@@ -53,7 +52,6 @@ use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -96,16 +94,11 @@ pub(super) struct Source<'a> {
     absent_limits: bool,
 }
 
-fn turned(
-    owner: SketchPlacementMatrix,
-    source: SketchPlacementMatrix,
-    vector: UnitVector3,
-) -> Option<UnitVector3> {
-    let [owner, source] = [owner, source].map(|pose| Transform::from_matrix(pose.rows()));
-    let in_root = source?.apply_vector(Vector3::from(vector))?.get();
-    let inverse = owner?.try_inverse_affine().ok()?;
-    UnitVector3::normalized(inverse.apply_vector(in_root)?.get())
-}
+/// The readings of a stored value whose frame is assumed.
+const FRAME_UNREAD: &str = "is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read";
+const FRAME_UNSTATED: &str = "is stated as stored, in the frame of the component that owns the feature, although its record names no locators";
+const FRAME_UNPLACED: &str = "is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table";
+const FRAME_TURNED: &str = "is taken from the frame of the component that its record names into that of the component that owns the feature";
 
 impl<'a> Source<'a> {
     pub(super) fn without_absent_limits(&self) -> Self {
@@ -159,41 +152,82 @@ impl<'a> Source<'a> {
         vector: [FiniteReal; 3],
         frame: &DesignDirectionFrame,
     ) -> Option<UnitVector3> {
-        const UNREAD: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read (DR-4642)";
-        const UNSTATED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although its record names no locators (DR-4642)";
-        const UNPLACED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table (DR-4642)";
-        const TURNED: &str = "the vector of the direction is turned from the frame of the component that its record names into that of the component that owns the feature (DR-4642)";
-        let [x, y, z] = vector.map(FiniteReal::get);
-        let stored = UnitVector3::normalized(Vector3::new(x, y, z))?;
+        let unit = |vector: [FiniteReal; 3]| {
+            let [x, y, z] = vector.map(FiniteReal::get);
+            UnitVector3::normalized(Vector3::new(x, y, z))
+        };
+        let stored = unit(vector)?;
         let split_face = self.scope.kind() == DesignFeatureKind::SplitFace;
         let (resolved, assumed) = match frame {
             DesignDirectionFrame::Owner => (stored, None),
-            DesignDirectionFrame::Unplaced { .. } => (stored, (!split_face).then_some(UNPLACED)),
-            DesignDirectionFrame::Located {
-                owner,
-                source,
-                assumed,
-            } => match turned(owner.pose, source.pose, stored) {
-                Some(resolved) => {
-                    let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
-                    if turn > self.read.tolerances.angular.get() {
-                        (resolved, (split_face || *assumed).then_some(TURNED))
-                    } else {
-                        (stored, None)
-                    }
-                }
-                None => (stored, Some(UNREAD)),
-            },
-            DesignDirectionFrame::Unstated => {
-                let one_frame = self.read.has_sole_origin(self.scope);
-                (stored, (!one_frame).then_some(UNSTATED))
+            DesignDirectionFrame::Unplaced { .. } => {
+                (stored, (!split_face).then_some(FRAME_UNPLACED))
             }
-            DesignDirectionFrame::Unread => (stored, Some(UNREAD)),
+            DesignDirectionFrame::Located { assumed, .. } => {
+                match frame.vector(vector).and_then(unit) {
+                    Some(resolved) => {
+                        let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
+                        if turn > self.read.tolerances.angular.get() {
+                            (resolved, (split_face || *assumed).then_some(FRAME_TURNED))
+                        } else {
+                            (stored, None)
+                        }
+                    }
+                    None => (stored, Some(FRAME_UNREAD)),
+                }
+            }
+            DesignDirectionFrame::Unstated => {
+                let several = self.read.has_several_components(self.scope);
+                (stored, several.then_some(FRAME_UNSTATED))
+            }
+            DesignDirectionFrame::Unread => (stored, Some(FRAME_UNREAD)),
         };
-        if let Some(text) = assumed {
-            self.assume(F3dLossCode::FeatureDirectionFrameAssumed, text);
+        if let Some(reading) = assumed {
+            self.assume_reading("the vector of the direction", reading);
         }
         Some(resolved)
+    }
+
+    fn assume_reading(&mut self, value: &str, reading: &str) {
+        self.assume(
+            F3dLossCode::FeatureDirectionFrameAssumed,
+            format_args!("{value} {reading} (DR-4642)"),
+        );
+    }
+
+    /// Charge `value`, whose stored numbers have the frames `frames`, where one
+    /// of these frames is assumed.
+    pub(super) fn assume_frames<'f>(
+        &mut self,
+        frames: impl IntoIterator<Item = &'f DesignDirectionFrame>,
+        value: &str,
+    ) {
+        let reading = frames.into_iter().find_map(|frame| match frame {
+            DesignDirectionFrame::Owner => None,
+            DesignDirectionFrame::Located { assumed, .. } => {
+                (*assumed && frame.moves()).then_some(FRAME_TURNED)
+            }
+            DesignDirectionFrame::Unplaced { .. } => Some(FRAME_UNPLACED),
+            DesignDirectionFrame::Unstated => self
+                .read
+                .has_several_components(self.scope)
+                .then_some(FRAME_UNSTATED),
+            DesignDirectionFrame::Unread => Some(FRAME_UNREAD),
+        });
+        if let Some(reading) = reading {
+            self.assume_reading(value, reading);
+        }
+    }
+
+    /// Charge a position on a reconstructed plane whose point-data record has the
+    /// stated frame `frame`: that the plane has this frame too is assumed.
+    pub(super) fn assume_plane_frame(&mut self, frame: &DesignDirectionFrame) {
+        if matches!(frame, DesignDirectionFrame::Located { assumed: false, .. }) && frame.moves() {
+            self.assume_reading(
+                "a position",
+                "is on a reconstructed plane, which is read in the frame of the component that the point-data record names",
+            );
+        }
     }
 
     pub(super) fn charge_zero(&mut self, parameter: Option<&DesignParameter>, operand: &str) {

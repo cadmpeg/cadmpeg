@@ -1,6 +1,147 @@
 // SPDX-License-Identifier: Apache-2.0
+
+use super::exact_hole_construction as exact_hole_construction_with_ctx;
+use crate::design::decode::meta::StreamTypes;
 use crate::test_support::{indexed_header, lp_utf16};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+
+const EPS_HOLE_TEST_VALUE: f64 = 1.0e-12;
+
+fn exact_hole_construction(
+    bytes: &[u8],
+    records: &crate::metastream::IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction> {
+    crate::test_support::with_decode_context(|ctx| {
+        exact_hole_construction_with_ctx(
+            ctx,
+            bytes,
+            records,
+            scope,
+            stream_types,
+            &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole,
+        )
+    })
+    .unwrap()
+    .map(|hole| hole.construction)
+}
+
+fn assert_f64_array<const N: usize>(actual: [f64; N], expected: [f64; N]) {
+    for (actual, expected) in actual.into_iter().zip(expected) {
+        assert!((actual - expected).abs() < EPS_HOLE_TEST_VALUE);
+    }
+}
+
+fn hole_point_stream_version(version: u32) -> (Vec<u8>, DesignParameterScope, usize, usize) {
+    hole_point_stream_tail(version, if version == 1 { &[0x55; 13] } else { &[] })
+}
+
+fn hole_point_stream_tail(
+    version: u32,
+    class_tail: &[u8],
+) -> (Vec<u8>, DesignParameterScope, usize, usize) {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"282");
+    bytes.extend_from_slice(&55u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&7u32.to_le_bytes());
+    let position_at = bytes.len();
+    for value in [1.25_f64, -2.5, 3.75] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0.0_f64, 0.0, 1.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0.125_f64, -0.25] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&19u32.to_le_bytes());
+    if version == 4 {
+        bytes.push(0x7f);
+    }
+    if matches!(version, 2 | 4) {
+        for value in [-1.0_f64, -1.0, -1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    let input_reference_at = bytes.len();
+    bytes.push(1);
+    bytes.extend_from_slice(&378u64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(class_tail);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"259");
+    bytes.extend_from_slice(&55u32.to_le_bytes());
+
+    let mut scope = DesignParameterScope::try_empty(
+        "generated:hole#0",
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole,
+        12,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = {
+                let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
+                values.push(55);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(values)
+            };
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    (bytes, scope, position_at, input_reference_at)
+}
+
+fn point_data_frame(
+    bytes: &mut Vec<u8>,
+    record_index: u32,
+    position: [f64; 3],
+    reference_type: u32,
+) {
+    indexed_header(bytes, *b"325", record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.push(0);
+    for value in position {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&reference_type.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend_from_slice(&(-1.0_f64).to_le_bytes());
+    }
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(&90u64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    indexed_header(bytes, *b"259", record_index);
+}
+
+fn with_point_records(
+    scope: &mut DesignParameterScope,
+    bytes: &mut Vec<u8>,
+    frames: &[(u32, [f64; 3], u32)],
+) {
+    for (record_index, position, reference_type) in frames {
+        point_data_frame(bytes, *record_index, *position, *reference_type);
+    }
+    scope
+        .try_edit(|draft| {
+            let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
+            values.extend(frames.iter().map(|frame| frame.0));
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(values);
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+}
+
 const LEGACY: super::ExtentLayout = super::ExtentLayout {
     leading_word: false,
     control: false,
@@ -106,6 +247,130 @@ fn a_sizing_name_longer_than_the_bound_reads_no_direction() {
             super::hole_extent_payload(&extent_payload(&controls, false), 0, WORDED).unwrap();
         assert_eq!(extent.direction_control.is_some(), read);
     }
+}
+
+const LOCATOR_TYPE: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+const OWNER_LOCATOR: u32 = 140;
+const SOURCE_LOCATOR: u32 = 141;
+
+/// A sketch-point Hole whose carrier of type version `version` and version-3
+/// point record name the locators `references` after their inputs. The locators
+/// have the poses of [`crate::test_support::direction_frame::located_direction`].
+fn located_hole(
+    version: u32,
+    references: [Option<u32>; 2],
+) -> cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction {
+    use crate::test_support::direction_frame::{push_locator, Locator};
+    let mut pair = Vec::new();
+    for reference in references {
+        match reference {
+            Some(record) => {
+                crate::test_support::push_reference_u64(&mut pair, u64::from(record));
+            }
+            None => pair.push(0),
+        }
+    }
+    let (mut bytes, mut scope, position_at, _) = hole_point_stream_tail(version, &pair);
+    bytes[position_at..position_at + 24].fill(0);
+    bytes[position_at + 64..position_at + 68].copy_from_slice(&13_u32.to_le_bytes());
+    with_point_records(&mut scope, &mut bytes, &[(70, [0.3, 0.5, 0.7], 10)]);
+    let paired_header = bytes.len() - 11;
+    bytes.splice(paired_header..paired_header, pair);
+    for (record, rows) in [
+        (
+            OWNER_LOCATOR,
+            [
+                [1.0, 0.0, 0.0, 5.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        ),
+        (
+            SOURCE_LOCATOR,
+            [
+                [0.0, 0.0, 1.0, 10.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        ),
+    ] {
+        let locator = Locator {
+            prefix: Some(3),
+            table: Some(20),
+            pose: Some(rows),
+        };
+        push_locator(&mut bytes, record, 12, locator);
+    }
+    indexed_header(&mut bytes, *b"257", SOURCE_LOCATOR + 1);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    exact_hole_construction(
+        &bytes,
+        &records,
+        &scope,
+        &StreamTypes::from_iter([
+            (55_u64, (POINT_DIRECTION_TYPE_GUID, version)),
+            (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+            (u64::from(OWNER_LOCATOR), (LOCATOR_TYPE, 5)),
+            (u64::from(SOURCE_LOCATOR), (LOCATOR_TYPE, 5)),
+        ]),
+    )
+    .expect("a hole with its point record")
+}
+
+#[test]
+fn a_hole_and_its_point_record_name_the_frames_of_their_numbers() {
+    use crate::test_support::direction_frame::{assumed_direction, located_direction};
+    use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+    let both = [Some(OWNER_LOCATOR), Some(SOURCE_LOCATOR)];
+    for (version, references, frame, point_frame) in [
+        (4, both, located_direction(), located_direction()),
+        (1, both, assumed_direction(), located_direction()),
+        (
+            4,
+            [None, None],
+            DesignDirectionFrame::Owner,
+            DesignDirectionFrame::Owner,
+        ),
+        (
+            4,
+            [Some(OWNER_LOCATOR), None],
+            DesignDirectionFrame::Unread,
+            DesignDirectionFrame::Unread,
+        ),
+    ] {
+        let hole = located_hole(version, references);
+        assert_eq!(hole.frame, frame);
+        let [location] = hole.locations.as_slice() else {
+            panic!("one point record")
+        };
+        assert_eq!(location.frame, point_frame);
+        // The native record keeps the stored numbers.
+        assert_f64_array(
+            location.position.map(cadmpeg_ir::scalar::FiniteReal::get),
+            [0.3, 0.5, 0.7],
+        );
+        let points = hole.entry_points().unwrap();
+        let expected = if references == both {
+            [5.7, -0.3, -0.5]
+        } else {
+            [0.3, 0.5, 0.7]
+        };
+        assert_f64_array(points[0].map(cadmpeg_ir::scalar::FiniteReal::get), expected);
+    }
+}
+
+#[test]
+fn an_older_carrier_without_a_reference_pair_names_no_locators() {
+    let (bytes, scope, _, _) = hole_point_stream_version(1);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let types = StreamTypes::from_iter([(55_u64, (POINT_DIRECTION_TYPE_GUID, 1))]);
+    let hole = exact_hole_construction(&bytes, &records, &scope, &types).unwrap();
+    assert_eq!(
+        hole.frame,
+        cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame::Unstated
+    );
 }
 
 #[test]

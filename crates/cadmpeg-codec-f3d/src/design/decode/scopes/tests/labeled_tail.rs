@@ -88,6 +88,7 @@ fn a_renamed_feature_with_a_direction_reads_its_tail_with_a_slot_reference() {
     for (kind, guid) in [
         ("SplitFace", "7C5886AE-A774-4848-A89C-C3A578A9763A"),
         ("SilhouetteSplit", "D1C361B7-FA73-4D59-9406-066780667135"),
+        ("Hole", "1C037A07-4A15-43F6-ABFC-BBF61B9038D4"),
     ] {
         let tail = PlainTail {
             kind,

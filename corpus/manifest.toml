@@ -5891,6 +5891,18 @@ sha256 = "4d97b33065f448a8d68cd0acad2631ccafcb181abf77b774a6170cd52ad80dc0"
 notes = "CC0 Fusion API save. Simple 4 mm Hole, 6 mm deep, placed at the midpoint of the 40 mm edge at y = 0, z = 10 mm of a 40 x 30 x 10 mm box."
 
 [[file]]
+filename = "f3d/hole_point_sibling_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "65a32ab90c1c6798c46eab507e197d3018147c718f5bb26438c8faf5ebdf2eac"
+notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (63, -16, 12) mm; in the box of B a Simple Hole of 4 mm and 6 mm depth at a sketch point of C, which lies at (3, 5, 7) mm in C and at (20, 9, 11) mm in B."
+
+[[file]]
 filename = "f3d/hole_participants_edited.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -6273,6 +6285,30 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "565f7f0e719322411cba510a8468d7e9d63002dfb900e2f4fe1cdd4aed94f9be"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block with one corner at the origin and a 10 mm through hole, and a construction axis through the two vertices (0, 0, 0) and (40, 30, 10) mm."
+
+[[file]]
+filename = "f3d/work_axis_points_sibling_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c33668e686fa05b177a16e7a98c92d09c6f59e419f8a5f2ddf70b6d2b72d92ff"
+notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in B a construction axis through the vertices (3, 5, 7) and (13, 17, 21) mm of C, which lie at (57, -3, -5) and (71, -13, -17) mm in B."
+
+[[file]]
+filename = "f3d/work_axis_root_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c2a3e5f6616d33985f0f92034acadcdb033b78591f89ad878af934cbf4897554"
+notes = "CC0 Fusion API save. Component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in the root component a construction axis along the edge of C from (3, 5, 7) to (3, 5, 21) mm, which lies at (107, 5, -3) to (121, 5, -3) mm in the root component."
 
 [[file]]
 filename = "f3d/ucs_face_center.f3d"

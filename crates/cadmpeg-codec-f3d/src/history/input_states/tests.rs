@@ -7,6 +7,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalPoint, AsmHistoricalTopology,
 };
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandRole, DesignGroupSelection,
@@ -14,6 +15,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const GROUP: &str = "f3d:Design/BulkStream.dat:operand-group#90";
 fn scope(kind: DesignFeatureKind, previous: Option<i64>) -> DesignParameterScope {
@@ -210,6 +212,7 @@ fn the_bound_history_of_the_scope_holds_its_states() {
     );
     assert_eq!(bound(scope(), &[], histories(), &HashMap::new()), []);
 }
+
 fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParameterScope {
     use cadmpeg_f3d_native::records::feature::hole::{
         DesignHoleConstruction, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleLocation,
@@ -264,6 +267,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
         position_offset: 0,
         direction: crate::test_support::reals([0.0, 0.0, 1.0]),
         direction_offset: 0,
+        frame: DesignDirectionFrame::Owner,
         point_parameters: crate::test_support::reals([0.0; 2]),
         point_parameter_offsets: [0, 0],
         reference_type: 13,
@@ -279,6 +283,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             record_index: 56,
             position: crate::test_support::reals(point),
             position_offset: 0,
+            frame: DesignDirectionFrame::Owner,
             reference_type: 10,
             vertex_input: None,
             plane: None,
@@ -373,6 +378,23 @@ fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() 
             .collect::<Vec<_>>()
     };
     assert_eq!(slots(&scope), [3]);
+}
+
+/// The point and the direction of the Hole are stored in the frame of the root
+/// component; the component of the Hole has a quarter turn about X.
+#[test]
+fn a_placement_face_holds_a_point_of_another_component() {
+    let placed = |frame: &DesignDirectionFrame| {
+        let mut scope = hole_scope([5.1, -0.8, 0.1], 1, &[]);
+        let construction = scope.hole_construction_mut().unwrap();
+        construction.direction = crate::test_support::reals([0.0, -1.0, 0.0]);
+        construction.frame = frame.clone();
+        construction.locations[0].frame = frame.clone();
+        placement(&hole_bound(scope))
+    };
+    let root = crate::test_support::direction_frame::root_direction();
+    assert_eq!(placed(&root), Some(3));
+    assert_eq!(placed(&DesignDirectionFrame::Owner), None);
 }
 const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,

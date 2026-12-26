@@ -1300,6 +1300,10 @@ pub(super) fn axis(
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }
+    source.assume_frames(
+        axis::frames(source.scope),
+        "the line of the axis or a point of its inputs",
+    );
     for input in &mut axis.inputs {
         name_sketch_point(input, source);
     }
