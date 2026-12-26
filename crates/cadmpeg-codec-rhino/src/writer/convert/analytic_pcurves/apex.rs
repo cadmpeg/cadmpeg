@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -141,23 +142,8 @@ pub(super) fn trim(
     let offsets = traced
         .iter()
         .flat_map(Trace::ends)
-        .map(|point| point.v - height)
-        .collect::<Vec<_>>();
-    let side = offsets
-        .iter()
-        .copied()
-        .fold(0.0_f64, |far, offset| {
-            if offset.abs() > far.abs() {
-                offset
-            } else {
-                far
-            }
-        })
-        .signum();
-    if offsets
-        .iter()
-        .any(|offset| offset * side < -EPS_WRITE_DEGENERATE)
-    {
+        .map(|point| point.v - height);
+    if Side::of_values(offsets, EPS_WRITE_DEGENERATE) == Side::Both {
         return Ok(None);
     }
     let ids = || -> Option<(EdgeId, CoedgeId)> {
