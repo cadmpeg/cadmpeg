@@ -381,6 +381,18 @@ fn same_statement(a: &SketchConstraintDefinition, b: &SketchConstraintDefinition
     a == b || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
 }
 
+/// The definitions of the angles of `constraints`.
+fn angle_definitions<'a>(
+    constraints: impl IntoIterator<Item = &'a crate::design::sketches::SketchConstraint>,
+) -> Vec<SketchConstraintDefinition> {
+    constraints
+        .into_iter()
+        .map(|constraint| &constraint.definition)
+        .filter(|definition| angle_statement(definition).is_some())
+        .cloned()
+        .collect()
+}
+
 /// Give each angle of `constraints` that has no sector the definition of the
 /// angle in `stated` that has one, of the same parameter and the same lines.
 /// Angles in `stated` that name different sectors give none.
@@ -583,17 +595,12 @@ fn merge_typed_frame_constraints(
                 });
         }
     }
-    let stated = read
-        .iter()
-        .filter(|constraint| {
-            constraint
-                .native_ref
-                .as_deref()
-                .is_some_and(|native_ref| typed.ids.contains(native_ref))
-        })
-        .filter(|constraint| angle_statement(&constraint.definition).is_some())
-        .map(|constraint| constraint.definition.clone())
-        .collect::<Vec<_>>();
+    let stated = angle_definitions(read.iter().filter(|constraint| {
+        constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|native_ref| typed.ids.contains(native_ref))
+    }));
     settle_angle_sectors(&mut constraints, &stated);
     let repeated = repeated
         .into_iter()
@@ -644,6 +651,8 @@ fn merge_typed_frame_constraints(
         }
     }
     withhold_opposed_sectors(&mut added);
+    let stated = angle_definitions(&added);
+    settle_angle_sectors(&mut added, &stated);
     let measures = |constraint: &SketchConstraint| {
         constraint_parameters(&constraint.definition)
             .find_map(|parameter| repeated.get(parameter))
@@ -1672,11 +1681,7 @@ fn project_all_dimension_constraints(
     for projected in combined {
         constraints.push(projected);
     }
-    let stated = constraints
-        .iter()
-        .filter(|constraint| angle_statement(&constraint.definition).is_some())
-        .map(|constraint| constraint.definition.clone())
-        .collect::<Vec<_>>();
+    let stated = angle_definitions(&constraints);
     settle_angle_sectors(&mut constraints, &stated);
     let mut companions_by_key = HashMap::new();
     for companion in companions {

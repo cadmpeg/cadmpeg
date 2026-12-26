@@ -615,6 +615,25 @@ mod merge {
     }
 
     #[test]
+    fn a_typed_frame_without_a_sector_takes_the_sector_of_the_other() {
+        let sector = angle("first", "second", Some(sweep(true, true)));
+        let open = angle("second", "first", None);
+        for [earlier, later] in [[&sector, &open], [&open, &sector]] {
+            for companion in [None, Some(constraint("native", COMPANION, native("d2")))] {
+                let (constraints, conflicts) = merge(
+                    companion.into_iter().collect(),
+                    vec![
+                        constraint("typed", TYPED, earlier.clone()),
+                        constraint("typed", OTHER_TYPED, later.clone()),
+                    ],
+                );
+                assert_eq!(constraints, [constraint("typed", TYPED, sector.clone())]);
+                assert_eq!(conflicts, TypedFrameConflicts::default());
+            }
+        }
+    }
+
+    #[test]
     fn a_kept_constraint_takes_the_driving_state_of_its_parameter() {
         let companion = constraint("companion", COMPANION, diameter("first", "d2"));
         let other = constraint("other", COMPANION, diameter("third", "d3"));
