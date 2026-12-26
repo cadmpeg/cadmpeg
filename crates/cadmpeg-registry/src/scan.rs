@@ -88,7 +88,7 @@ fn detect(
     let head = reader.take(input.window().len().min(8))?;
     if head
         .window()
-        .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+        .starts_with(&cadmpeg_container::compound::MAGIC)
     {
         return Err(StopReason::Unsupported(
             "compound reader has no bounded feature scan".into(),

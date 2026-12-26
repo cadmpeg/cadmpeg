@@ -218,6 +218,16 @@ impl ProductDefinition {
         )
     }
 
+    /// The name to show: the label, or the source name where the label is
+    /// blank or not stated.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        [&self.label, &self.source_name]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .find(|name| !name.trim().is_empty())
+    }
+
     /// Whether this is a root definition: stored in the root file.
     #[must_use]
     pub const fn is_root(&self) -> bool {
