@@ -146,7 +146,38 @@ Payload offsets below are measured from the start of the record payload (`header
 - **User data (type `76`):** payloads beginning with `TDMD` contain a 16-byte header (`"TDMD"`, `u16` LE version, 4-byte key stored in reverse byte order, `u16` LE field count, `u32` LE body size), followed by a field directory of `(u16 LE field_number, u32 LE offset)` entries relative to the start of the body and typed field payloads `(u16 LE kind, u32 LE count, bytes)`. Other user-data records begin with a 4-byte tag.
 - **Colour palette (`TDMD:DCDN`):** document-level `TDMD` record with logical key `DCDN`. Field `1` holds the `u32` LE count in use. Fields `2`, `3`, `4`, and `5` hold cyan, magenta, yellow, and black channels as `f32` LE arrays in `[0, 1]`. Conversion to sRGB uses `(1 - ink) * (1 - black)`. Palette contents vary per document.
 
-## 5. Embedded kernel and image payloads
+## 5. 2D shapes and modelling steps
+
+Drawn-object payloads begin at offset `header_len` with a common `0x18`-byte attribute header (`i32` LE pen at `+0x00`, `u16` LE line weight at `+0x04`, four `u16` LE palette indices at `+0x06..+0x0e`, fill and pen opacity bytes at `+0x0e..+0x10`, padding at `+0x10..+0x14`, `i32` LE fill at `+0x14`) followed by a `0x20`-byte 2D plan box `(maxY, minX, minY, maxX)` as four `f64` LE values in millimetres. Format versions `210` through `232` insert 4 bytes immediately after the plan box (`ab_rel = 0x3c`); format versions `182` through `203` omit them (`ab_rel = 0x38`). All 2D point pairs are stored `(y, x)` as `f64` LE in millimetres.
+
+### 5.1 2D shape records
+
+- **Line (type `2`):** length `0x3c`; endpoints `(y1, x1, y2, x2)` at `+0x18`, followed by a 4-byte tail.
+- **2D locus (type `17`):** length `0x28`; position `(y, x)` at `+0x18`.
+- **Rectangle (type `3`):** length `ab_rel + 0x30`; `origin (y, x)` at `ab_rel`, direction vector `(y, x)` at `ab_rel + 0x10` (normalized before use), signed width at `ab_rel + 0x20`, signed height at `ab_rel + 0x28`. The local Y axis equals `(-ux_y, ux_x)` for the normalized direction `(ux_x, ux_y)`.
+- **Oval (type `4`):** length `ab_rel + 0x30`; same local frame as rectangle, encoding the inscribed circle or ellipse. Its stored plan box matches the enclosing rotated rectangle.
+- **Rounded rectangle (type `13`):** length `ab_rel + 0x40`; same local frame as rectangle, followed by corner height diameter (along Y) at `ab_rel + 0x30` and corner width diameter (along X) at `ab_rel + 0x38`.
+- **Polygon (type `5`):** length `ab_rel + 4 + 16 * count`; flags byte at `ab_rel`, closed byte at `ab_rel + 1` (`0` open, `1` closed), `u16` LE vertex count at `ab_rel + 2`, and `count` `(y, x)` pairs from `ab_rel + 4`.
+- **Arc (type `6`):** length `ab_rel + 0x46`; 4-byte tag at `ab_rel`, `start (y, x)` at `ab_rel + 4`, `end (y, x)` at `ab_rel + 0x14`, `center (y, x)` at `ab_rel + 0x24`, `angle_deg` at `ab_rel + 0x34`, `sweep_deg` at `ab_rel + 0x3c`, and a 2-byte tail at `ab_rel + 0x44`. Counterclockwise angles from `+X` are `start = 90 - (angle_deg + sweep_deg)` and `end = 90 - angle_deg` for positive `sweep_deg`. Full circles carry `|sweep_deg| == 360`.
+- **Polyline (type `21`):** length `ab_rel + 4 + 36 * count`; header bytes at `ab_rel..ab_rel + 2`, `u16` LE vertex count at `ab_rel + 2`, and 36-byte vertices from `ab_rel + 4` storing `(y, x)` at `+0x00`, `u32` LE flags at `+0x10` (bit `0x80` = outgoing side visible; `(flags >> 8) & 0xff` = vertex kind), radius or `aux_y` at `+0x14`, and `aux_x` at `+0x1c`:
+  - Kind `0`: corner vertex (ignore trailing radius value).
+  - Kind `1`: quadratic Bezier curve with control point at the vertex.
+  - Kind `2`: quadratic B-spline curve with control point stored at `(aux_x, aux_y)`.
+  - Kind `3`: circular arc fillet corner with radius at `+0x14` (or maximum fitting radius when zero); when followed by a curve vertex whose anchor lies past the tangent exit, a straight segment bridges the gap.
+  - Kind `4`: circular arc passing through `(prev_anchor, vertex, next_anchor)`.
+  - Child type `21` records represent interior holes of the parent polyline.
+
+### 5.2 Modelling steps
+
+- **Extrude (type `24`):** length `ab_rel + 0xb8`; child pointer pair at `ab_rel`, local 3D box `(maxX, maxY, maxZ, minX, minY, minZ)` at `ab_rel + 0x10`, 12 `f64` LE orthonormal frame `(x_axis, y_axis, z_axis, origin)` at `ab_rel + 0x40`, bottom offset at `ab_rel + 0xa4`, and top offset at `ab_rel + 0xac`. Profile children reside inside the record; child type `114` caches store geometry in local coordinates.
+- **Multiple extrude (type `38`):** length `ab_rel + 0xb8`; identical field layout to extrude, holding multiple profile children.
+- **Profile points grid (type `42`):** format version `195` stores `ppr` and `rings` (`u16` LE each) at `+0x1c` with 24-byte 3D points from `+0x20`; format versions `203` through `232` add `u16` LE `total` at `+0x20` with points from `+0x22`.
+- **Sweep (type `34`):** length `ab_rel + 0xd8`; shares the extrude layout through `ab_rel + 0xb0`, followed by `pitch` at `ab_rel + 0xb4`, `step_deg` at `ab_rel + 0xbc`, `start_deg` at `ab_rel + 0xc4`, and `arc_deg` at `ab_rel + 0xcc`. A child 2D locus (type `17`) defines the revolution axis X coordinate when present.
+- **CSG solid (type `84`):** minimum length `ab_rel + 0xf6`, with opcode byte at `ab_rel + 0xf1`: `0x01` union, `0x02` intersection, `0x03` subtraction (first operand is target, remaining operands are tools), `0x11` blend/fillet (`ab_rel + 0x140`, scalar at `ab_rel + 0x126`), `0x13` shell (`ab_rel + 0x144`, thickness at `ab_rel + 0x126`, or a 12-byte zero tail), and `0x1a` generic stored solid. Child type `114` caches store geometry in parent coordinates.
+- **Roof (type `83`), roof face (type `71`), and plug-in objects (type `86`):** `Tapered Extrude` and `Slab` plug-in objects link via child type `48` record-format references to type `47` format definitions.
+- **Associative links (type `110`):** payload length `0x28`; stores bidirectional endpoint links (`kind = 1` dimension/vertex attachments, `kind = 14..16` wall joins) keyed by partner `ref_num` at `+0x04`.
+
+## 6. Embedded kernel and image payloads
 
 Unpacked body records contain embedded payloads identified by their native headers:
 

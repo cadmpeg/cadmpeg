@@ -22,6 +22,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFra
 use crate::records::{kind, Record, RecordTree};
 
 /// Maximum nesting depth when recursively reading child polyline holes.
+// resource-cap: MAX_HOLE_DEPTH = 1
 const MAX_HOLE_DEPTH: usize = 4;
 /// Relative tolerance for treating an ellipse as an exact circle.
 const CIRCLE_REL_TOL: f64 = 1e-9;
@@ -33,6 +34,8 @@ const GAP_BRIDGE_TOL: f64 = 1e-9;
 const FULL_TURN_DEG_TOL: f64 = 1e-6;
 /// Tolerance for collinear corner detection on fillet / circumcircle vertices.
 const COLLINEAR_TOL: f64 = 1e-7;
+/// Minimum non-degenerate rectangle/oval direction vector length.
+const DIR_LEN_TOL: f64 = 1e-12;
 
 /// Common payload offset (`ab_rel`) immediately after the `0x18`-byte drawn
 /// header, the `0x20`-byte 2D plan box, and the version-dependent box trailer.
@@ -121,6 +124,7 @@ pub(crate) struct Shape2d {
 impl Shape2d {
     /// Signed area of the outer boundary minus hole areas (millimetres squared).
     #[must_use]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn net_signed_area(&self) -> f64 {
         let outer: f64 = self
             .segments
@@ -141,6 +145,7 @@ impl Shape2d {
 
     /// Absolute enclosed area (millimetres squared) when closed.
     #[must_use]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn area(&self) -> f64 {
         self.net_signed_area().abs()
     }
@@ -158,6 +163,7 @@ impl Curve2d {
 
     /// Start and end points for an open curve, or `None` for closed curves.
     #[must_use]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn endpoints(&self) -> Option<([f64; 2], [f64; 2])> {
         match *self {
             Self::Line { start, end } => Some((start, end)),
@@ -186,6 +192,7 @@ impl Curve2d {
 
     /// Contribution to Green's theorem integral `0.5 * ∫(x dy - y dx)`.
     #[must_use]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn signed_area_term(&self) -> f64 {
         match *self {
             Self::Line { start, end } => 0.5 * (start[0] * end[1] - end[0] * start[1]),
@@ -284,6 +291,7 @@ impl Curve2d {
 
     /// Converts this curve to a CADIR drawing curve geometry.
     #[must_use]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn to_drawing_curve(self) -> Option<DrawingCurveGeometry> {
         match self {
             Self::Line { start, end } => Some(DrawingCurveGeometry::Line {
@@ -584,7 +592,7 @@ fn read_rect_frame(payload: &[u8], ab: usize) -> Result<RectFrame, ShapeError> {
     let width = read_f64(payload, ab + 0x20)?;
     let height = read_f64(payload, ab + 0x28)?;
     let dlen = dir[0].hypot(dir[1]);
-    if !(dlen > 1e-12 && dlen.is_finite()) {
+    if !(dlen > DIR_LEN_TOL && dlen.is_finite()) {
         return Err(ShapeError::Degenerate);
     }
     let ux = dir[0] / dlen;
@@ -816,7 +824,13 @@ fn read_polygon(payload: &[u8], ab: usize, work: &WorkBudget) -> Result<Shape2d,
             actual: payload.len(),
         },
     )?);
-    let expected = ab + 4 + count.saturating_mul(16);
+    let expected = count
+        .checked_mul(16)
+        .and_then(|bytes| (ab + 4).checked_add(bytes))
+        .ok_or(ShapeError::LengthMismatch {
+            expected: usize::MAX,
+            actual: payload.len(),
+        })?;
     check_len(payload.len(), expected)?;
     if count < 2 {
         return Err(ShapeError::Degenerate);
@@ -966,7 +980,13 @@ fn read_polyline_payload(
             actual: payload.len(),
         },
     )?);
-    let expected = ab + 4 + count.saturating_mul(36);
+    let expected = count
+        .checked_mul(36)
+        .and_then(|bytes| (ab + 4).checked_add(bytes))
+        .ok_or(ShapeError::LengthMismatch {
+            expected: usize::MAX,
+            actual: payload.len(),
+        })?;
     check_len(payload.len(), expected)?;
     if count < 2 {
         return Err(ShapeError::Degenerate);
@@ -983,7 +1003,9 @@ fn read_polyline_payload(
             expected: base + 20,
             actual: payload.len(),
         })?;
-        let vkind = u8::try_from((flags >> 8) & 0xff).unwrap_or(u8::MAX);
+        let Ok(vkind) = u8::try_from((flags >> 8) & 0xff) else {
+            return Err(ShapeError::UnsupportedVariant(0xff));
+        };
         if vkind > 4 {
             return Err(ShapeError::UnsupportedVariant(vkind));
         }

@@ -17,3 +17,27 @@
 **Known.** Modern documents declare `0x94` at offset `0x08`, body endianness/flags `0x0100` at `0x38`, `VectorWorks\0` at `0x3a`, declared file length at `0x54`, optional `BUILD: <number>` at `0x62`, and body compression flag at `0x90`. Older documents declaring `0x54` at offset `0x08` share offsets `0x00..0x46` and end before `0x54`, `0x62`, and `0x90`. The decoder detects both outer headers and reports `vwx:layout.unsupported` for `0x54` headers, non-`0x0100` body flags, and unverified format versions or document header lengths.
 
 **Need.** Compare a minimal document declaring `hdr_len = 0x54` and an uncompressed document declaring non-`0x0100` body flags against a modern uncompressed little-endian document (`hdr_len = 0x94`, `body_flags = 0x0100`, compression flag `0`) to determine document-header offsets, compression rules, and body byte order.
+
+### VW-51. CSG solid opcodes `0x09`, `0x10`, and `0x11` and short zero tails
+
+**Question.** What exact modelling operations do CSG solid (type `84`) opcodes `0x09`, `0x10`, and `0x11` encode, and when do `0x10` and `0x13` emit a 12-byte zero tail instead of a slot table?
+
+**Known.** Type `84` records store an opcode byte at `ab_rel + 0xf1`. Opcode `0x09` stores length `ab_rel + 0xf6` with a NURBS surface child and a CSG solid child. Opcodes `0x10` (length `ab_rel + 0x144` or `ab_rel + 0x148`) and `0x11` (length `ab_rel + 0x140`) both carry a slot table beginning at `ab_rel + 0xf6` whose slot `1` (`f64` LE at `ab_rel + 0x126`) equals a real parameter value found in the embedded Parasolid transmit stream scaled by `1e-4`. Opcodes `0x10` and `0x13` also appear with a 12-byte all-zero tail (`ab_rel + 0x102`).
+
+**Need.** Save minimal single-body documents containing one constant-radius fillet, one chamfer, one variable fillet, one surface section, and one shell, then compare their type `84` opcode bytes and slot tables.
+
+### VW-52. Polyline vertex flag `0x40` and secondary polygon flags
+
+**Question.** What editing or continuity state does polyline (type `21`) vertex flag bit `0x40` encode, what does header byte `ab_rel + 1` indicate when the final vertex lacks bit `0x80`, and what do polygon (type `5`) closed bytes above `1` on two-vertex records mean?
+
+**Known.** Polyline vertices store a `u32` LE flags word at `+0x10` where bit `0x80` controls outgoing side visibility and `(flags >> 8) & 0xff` selects vertex kind `0` through `4`. Bit `0x40` appears alongside bit `0x80` (`0xc0`) on some corner vertices. Header byte `ab_rel + 1` takes value `0` or `1`. Two-vertex polygon records occasionally carry closed bytes above `1` with nonzero `ab_rel + 0` bytes.
+
+**Need.** Save minimal polyline and two-vertex polygon documents toggling closed state, hidden edges, vertex smoothing, and endpoint markers, then diff `ab_rel..ab_rel + 2` and each vertex `flags` word.
+
+### VW-53. Pre-182 shape and modelling step payload offsets
+
+**Question.** What internal payload offsets shift in 2D shape and modelling step records for format versions earlier than `182` (`146`, `153`, `162`, and `176`)?
+
+**Known.** Format versions `182` and `186` use `ab_rel = 0x38` and match the same drawn-object and modelling-step payload offsets as versions `195` through `203`. In versions `146`, `153`, `162`, and `176`, shape payloads are shorter (8 bytes shorter for types `2`, `3`, `6`, and `17` in `146..=162`, and 8 to 16 bytes shorter for extrude type `24` across `146..=176`).
+
+**Need.** Save minimal documents in format versions `146` through `176` containing one line, one rectangle, one arc, one polyline, and one extrude, then compare payload field offsets against format version `182`.

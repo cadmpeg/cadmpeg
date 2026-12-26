@@ -20,6 +20,7 @@ use crate::container::{self, BodyCompression, BodyEndianness, HeaderKind};
 use crate::dialect;
 use crate::loss::VwxLossCode;
 use crate::records::{RecordHeaderLayout, RecordTree};
+use crate::shapes;
 use crate::snappy::{self, ExpandOutcome};
 use crate::tables::{self, DocumentTables};
 
@@ -208,7 +209,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     ));
                 }
 
-                let doc_tables =
+                let mut doc_tables =
                     DocumentTables::parse(ctx, &tree, opened.header.format_version, &work)?;
                 attributes.insert(
                     cadmpeg_core::nonblank_const!("vwx.root_record_count"),
@@ -319,7 +320,35 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         layer_child_checks_ok.to_string(),
                     );
                 }
-                losses.extend(doc_tables.losses);
+                losses.extend(std::mem::take(&mut doc_tables.losses));
+
+                let (wire_bodies, features, sketches) = shapes::decode_shapes_and_steps(
+                    ctx,
+                    &tree,
+                    &doc_tables,
+                    opened.header.format_version,
+                    &work,
+                    &mut ir,
+                    &mut losses,
+                )?;
+                if wire_bodies > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
+                        wire_bodies.to_string(),
+                    );
+                }
+                if features > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.feature_count"),
+                        features.to_string(),
+                    );
+                }
+                if sketches > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.sketch_count"),
+                        sketches.to_string(),
+                    );
+                }
 
                 let inv = inventory_payloads(&tree, &work)?;
                 attributes.insert(

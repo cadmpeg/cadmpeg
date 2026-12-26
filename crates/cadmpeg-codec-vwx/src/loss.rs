@@ -16,6 +16,14 @@ pub(crate) enum VwxLossCode {
     RecordTreeAnomaly,
     BodiesPending,
     ScenePending,
+    ShapeHiddenSides,
+    ShapeDamaged,
+    StepDamaged,
+    StepUnverified,
+    StepMissingBody,
+    StepPartial,
+    StepNative,
+    ConstraintUnread,
 }
 }
 
@@ -41,6 +49,16 @@ impl VwxLossCode {
                 "scene.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::ShapeHiddenSides => {
+                ("shape.hidden-sides", LossTaxonomy::AttributesNotTransferred)
+            }
+            Self::ShapeDamaged => ("shape.damaged", LossTaxonomy::MissingGeometryStream),
+            Self::StepDamaged => ("step.damaged", LossTaxonomy::ObjectRecordsUntransferred),
+            Self::StepUnverified => ("step.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::StepMissingBody => ("step.missing-body", LossTaxonomy::MissingGeometryStream),
+            Self::StepPartial => ("step.partial", LossTaxonomy::GeometryNotTransferred),
+            Self::StepNative => ("step.native", LossTaxonomy::FeatureHistoryRetained),
+            Self::ConstraintUnread => ("constraint.unread", LossTaxonomy::FeatureHistoryRetained),
         }
     }
 
@@ -73,6 +91,14 @@ mod tests {
             (VwxLossCode::RecordTreeAnomaly, "record.tree-anomaly"),
             (VwxLossCode::BodiesPending, "body.decode-pending"),
             (VwxLossCode::ScenePending, "scene.decode-pending"),
+            (VwxLossCode::ShapeHiddenSides, "shape.hidden-sides"),
+            (VwxLossCode::ShapeDamaged, "shape.damaged"),
+            (VwxLossCode::StepDamaged, "step.damaged"),
+            (VwxLossCode::StepUnverified, "step.unverified"),
+            (VwxLossCode::StepMissingBody, "step.missing-body"),
+            (VwxLossCode::StepPartial, "step.partial"),
+            (VwxLossCode::StepNative, "step.native"),
+            (VwxLossCode::ConstraintUnread, "constraint.unread"),
         ];
         assert_eq!(VwxLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();
