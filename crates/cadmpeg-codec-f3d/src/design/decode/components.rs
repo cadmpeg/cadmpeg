@@ -1577,7 +1577,8 @@ impl StreamComponents {
                     instances.push((u64::from(record), root));
                 }
             } else if root_instance_path_count(bytes, start, end) == Some(0) {
-                self.unbound_root_instances.push(record.map_or(0, u64::from));
+                self.unbound_root_instances
+                    .push(record.map_or(0, u64::from));
             }
         }
         self.root_component = if roots.len() == 1 {
