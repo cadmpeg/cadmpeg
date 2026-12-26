@@ -1069,6 +1069,15 @@ fn project(
             ),
         });
     }
+    let shape_owners = properties
+        .iter()
+        .filter(|property| {
+            ((property.name == "Shape" && property.type_name == "Part::PropertyPartShape")
+                || property.type_name == "Mesh::PropertyMeshKernel")
+                && !property.side_entries().is_empty()
+        })
+        .map(|property| property.owner.as_str())
+        .collect::<HashSet<_>>();
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
@@ -1096,7 +1105,7 @@ fn project(
             .map(FiniteFrame::transform)
             .unwrap_or_default();
         let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
-        let prototype_transform = linked_prototype_transform(
+        let resolved = linked_prototype(
             ctx,
             record,
             &record_by_object,
@@ -1106,9 +1115,13 @@ fn project(
                 unknown_prototypes: &nodes.unknown_prototypes,
                 followed_cycles: &followed_cycles,
                 dropped_elements: &nodes.dropped_elements,
+                shape_owners: &shape_owners,
+                objects: &object_by_id,
             },
             &mut Links {
                 transforms: &mut transforms,
+                active: &mut HashSet::new(),
+                losses,
                 depth: 0,
                 charged: &mut charged_links,
                 deferred,
@@ -1182,7 +1195,7 @@ fn project(
                 record_unplaced,
                 element_transform,
                 element_scale,
-                &prototype_transform,
+                &resolved.transform,
             ) {
                 (true, ..) => (None, Some(record.object.as_str())),
                 (false, None, ..) | (false, _, None, _) => {
@@ -1228,7 +1241,7 @@ fn project(
                 };
                 external_definition(&mut externals, document)?
             } else if let Some(prototype) =
-                record.prototype().filter(|object| !dropped_link(object))
+                resolved.object.as_deref().filter(|object| !dropped_link(object))
             {
                 definition_id(prototype)?
             } else {
@@ -1559,10 +1572,14 @@ struct Placements<'a> {
     unknown_prototypes: &'a HashSet<String>,
     followed_cycles: &'a HashSet<&'a str>,
     dropped_elements: &'a HashMap<String, String>,
+    shape_owners: &'a HashSet<&'a str>,
+    objects: &'a HashMap<&'a str, &'a ObjectRecord>,
 }
 
 struct Links<'a> {
-    transforms: &'a mut HashMap<String, (Prototype, u64)>,
+    transforms: &'a mut HashMap<String, (ResolvedPrototype, u64)>,
+    active: &'a mut HashSet<String>,
+    losses: &'a mut Vec<LossNote>,
     depth: u64,
     charged: &'a mut HashSet<String>,
     deferred: &'a mut Vec<Deferred>,
@@ -1574,13 +1591,20 @@ enum Prototype {
     Unknown(String),
 }
 
-fn linked_prototype_transform(
+#[derive(Clone)]
+struct ResolvedPrototype {
+    object: Option<String>,
+    transform: Prototype,
+    cacheable: bool,
+}
+
+fn linked_prototype(
     ctx: &DecodeContext<'_>,
     record: &ProductNodeRecord,
     records: &HashMap<&str, &ProductNodeRecord>,
     placements: &Placements<'_>,
     links: &mut Links<'_>,
-) -> Result<Prototype, CodecError> {
+) -> Result<ResolvedPrototype, CodecError> {
     let _depth = ctx.enter_nested("resolve FCStd nested link transform")?;
     if let Some((value, depth)) = links.transforms.get(&record.object) {
         if *depth <= ctx.nesting_headroom() {
@@ -1588,11 +1612,25 @@ fn linked_prototype_transform(
             return Ok(value.clone());
         }
     }
+    if !links.active.insert(record.object.clone()) {
+        links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+            "link {} has a cyclic content chain; no content is selected",
+            record.object
+        )));
+        return Ok(ResolvedPrototype {
+            object: None,
+            transform: Prototype::Unknown(record.object.clone()),
+            cacheable: false,
+        });
+    }
     links.depth = 0;
     let result = compose_prototype(ctx, record, records, placements, links)?;
-    links
-        .transforms
-        .insert(record.object.clone(), (result.clone(), links.depth));
+    links.active.remove(&record.object);
+    if result.cacheable {
+        links
+            .transforms
+            .insert(record.object.clone(), (result.clone(), links.depth));
+    }
     Ok(result)
 }
 
@@ -1602,46 +1640,93 @@ fn compose_prototype(
     records: &HashMap<&str, &ProductNodeRecord>,
     placements: &Placements<'_>,
     links: &mut Links<'_>,
-) -> Result<Prototype, CodecError> {
-    if record.link_transform() != Some(true) || record.external_document().is_some() {
-        return Ok(Prototype::At(Transform::identity()));
+) -> Result<ResolvedPrototype, CodecError> {
+    let follows = record.link_transform() == Some(true);
+    let mut resolved = ResolvedPrototype {
+        object: record.prototype().map(str::to_owned),
+        transform: Prototype::At(Transform::identity()),
+        cacheable: true,
+    };
+    if record.external_document().is_some() {
+        resolved.object = None;
+        return Ok(resolved);
     }
     let Some(prototype) = record.prototype() else {
-        return Ok(if placements.unknown_prototypes.contains(&record.object) {
-            Prototype::Unknown(record.object.clone())
-        } else {
-            Prototype::At(Transform::identity())
-        });
+        if follows && placements.unknown_prototypes.contains(&record.object) {
+            resolved.transform = Prototype::Unknown(record.object.clone());
+        }
+        return Ok(resolved);
     };
     if placements.followed_cycles.contains(record.object.as_str()) {
-        return Ok(Prototype::Unknown(record.object.clone()));
+        resolved.object = None;
+        resolved.transform = Prototype::Unknown(record.object.clone());
+        return Ok(resolved);
     }
 
-    let target_record = records.get(prototype).copied();
-    let nested: Result<Prototype, CodecError> = target_record
-        .filter(|target| !matches!(target.node, ProductNode::Array(_)))
-        .map_or(Ok(Prototype::At(Transform::identity())), |target| {
-            let result = linked_prototype_transform(ctx, target, records, placements, links)?;
+    let target = records.get(prototype).copied();
+    let mut nested = Prototype::At(Transform::identity());
+    let mut scale = [1.0; 3];
+    if let Some(target) = target {
+        let array = copies::is_link_array(target);
+        if array {
+            links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                "link {} targets array link {prototype}; its target definition is retained, \
+                 and the content chain does not state its copies",
+                record.object
+            )));
+        }
+        if matches!(target.node, ProductNode::Occurrence(_))
+            && !placements.shape_owners.contains(prototype)
+        {
+            let content = linked_prototype(ctx, target, records, placements, links)?;
             links.depth += 1;
-            Ok(result)
-        });
-    let nested = match nested? {
+            nested = content.transform;
+            resolved.cacheable = !follows || content.cacheable;
+            if !array {
+                resolved.object = content.object;
+                scale = target.scale().unwrap_or([1.0; 3]);
+            }
+            if target.external_document().is_some() {
+                links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                    "link {} targets external link {prototype}; no local content is selected",
+                    record.object
+                )));
+            }
+        }
+    } else if !placements.objects.contains_key(prototype) {
+        links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+            "link {} targets missing object {prototype}; no content is selected",
+            record.object
+        )));
+    }
+    if !follows {
+        return Ok(resolved);
+    }
+    let nested = match nested {
         Prototype::At(nested) => nested,
-        unknown @ Prototype::Unknown(_) => return Ok(unknown),
+        unknown @ Prototype::Unknown(_) => {
+            resolved.transform = unknown;
+            return Ok(resolved);
+        }
     };
     if let Some(owner) = placements.dropped_elements.get(prototype) {
-        return Ok(Prototype::Unknown(owner.clone()));
+        resolved.transform = Prototype::Unknown(owner.clone());
+        return Ok(resolved);
     }
     if placements.unplaced.contains(prototype) {
-        return Ok(Prototype::Unknown(prototype.to_owned()));
+        resolved.transform = Prototype::Unknown(prototype.to_owned());
+        return Ok(resolved);
     }
-    let placement = target_record
+    let placement = target
         .and_then(ProductNodeRecord::local_transform)
         .map(FiniteFrame::transform)
         .or_else(|| placements.placed.get(prototype).copied())
         .unwrap_or_default();
-    match placement.compose(nested) {
-        Ok(transform) => Ok(Prototype::At(transform)),
+    resolved.transform = match placement
+        .compose(link_scale_transform(scale)?)
+        .and_then(|transform| transform.compose(nested))
+    {
+        Ok(transform) => Prototype::At(transform),
         Err(error) => {
             if links.charged.insert(record.object.clone()) {
                 links.deferred.push(Deferred {
@@ -1657,9 +1742,10 @@ fn compose_prototype(
                     ),
                 });
             }
-            Ok(Prototype::Unknown(record.object.clone()))
+            Prototype::Unknown(record.object.clone())
         }
-    }
+    };
+    Ok(resolved)
 }
 
 fn listed_occurrence_id(

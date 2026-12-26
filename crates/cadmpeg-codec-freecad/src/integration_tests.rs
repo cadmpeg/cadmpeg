@@ -30,6 +30,7 @@ mod metadata_recovery;
 mod missing_shapes;
 mod named_bindings;
 mod native_demand;
+mod nested_links;
 mod non_boundary_edges;
 mod pattern_stages;
 mod placed_pcurve_trims;

@@ -76,6 +76,12 @@ impl<'a> Document<'a> {
     }
 }
 
+pub(super) fn is_link_array(record: &ProductNodeRecord) -> bool {
+    matches!(record.node, ProductNode::Occurrence(_))
+        && (record.element_count().is_some_and(|count| count > 0)
+            || !record.element_objects().is_empty())
+}
+
 pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRecord]) -> bool {
     property.name == "Shape"
         && records.iter().any(|record| {
