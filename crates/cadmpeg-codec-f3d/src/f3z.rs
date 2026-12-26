@@ -783,8 +783,7 @@ fn finalize_result(
                     crate::design_v11::states::MemberScanMode::MemberHistoryScan => session
                         .archive
                         .with_member_history_scan(&session.scan, &job.path, workers, run_with_scan),
-                    crate::design_v11::states::MemberScanMode::MemberScan
-                    | crate::design_v11::states::MemberScanMode::Standalone => session
+                    crate::design_v11::states::MemberScanMode::Standalone => session
                         .archive
                         .with_member_scan(&session.scan, &job.path, run_with_scan),
                 }
@@ -888,6 +887,7 @@ fn finalize_result(
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
             const HEAVY_MEMBER_WORKING_BYTES: u64 = 8 << 20;
+            const MODERATE_HEAVY_MEMBER_BYTES: u64 = 48 << 20;
             const LIGHT_WAVE_WORKING_BYTES: u64 = 24 << 20;
             const LIGHT_WAVE_INFLIGHT_WEIGHT: u64 = 24 << 20;
 
@@ -918,43 +918,59 @@ fn finalize_result(
             let max_light_wave = workers.min(8);
             let pool_ledger = session.archive.history_pool.ledger();
             'member_waves: while committed < jobs.len() {
-                if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
-                    let inner_workers = workers.min(8);
-                    let result = run_coordinator(&ir, committed, inner_workers);
-                    settle(&mut ir, &mut held, committed, result)?;
-                    committed += 1;
-                    continue;
-                }
-                let mut wave_end = committed + 1;
-                let mut wave_bytes = job_weights[committed];
-                while wave_end < jobs.len() && wave_end - committed < max_light_wave {
-                    let w = job_weights[wave_end];
-                    let Some(next_bytes) = wave_bytes.checked_add(w) else {
-                        break;
+                let (wave_end, outer_workers, inner_workers, inflight_weight) =
+                    if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                        let moderate_pair = job_weights[committed] < MODERATE_HEAVY_MEMBER_BYTES
+                            && committed + 1 < jobs.len()
+                            && job_weights[committed + 1] >= HEAVY_MEMBER_WORKING_BYTES
+                            && job_weights[committed + 1] < MODERATE_HEAVY_MEMBER_BYTES;
+                        if moderate_pair {
+                            (
+                                committed + 2,
+                                2,
+                                (workers / 2).max(1),
+                                Some(MODERATE_HEAVY_MEMBER_BYTES * 2),
+                            )
+                        } else {
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                            continue;
+                        }
+                    } else {
+                        let mut wave_end = committed + 1;
+                        let mut wave_bytes = job_weights[committed];
+                        while wave_end < jobs.len() && wave_end - committed < max_light_wave {
+                            let w = job_weights[wave_end];
+                            let Some(next_bytes) = wave_bytes.checked_add(w) else {
+                                break;
+                            };
+                            if w >= HEAVY_MEMBER_WORKING_BYTES
+                                || next_bytes > LIGHT_WAVE_WORKING_BYTES
+                            {
+                                break;
+                            }
+                            wave_bytes = next_bytes;
+                            wave_end += 1;
+                        }
+                        let wave_count = wave_end - committed;
+                        if wave_count < 2 {
+                            let result = run_coordinator(&ir, committed, workers);
+                            settle(&mut ir, &mut held, committed, result)?;
+                            committed += 1;
+                            continue;
+                        }
+                        let outer = wave_count.min(max_light_wave);
+                        let inner = (workers / outer).clamp(1, 4);
+                        (wave_end, outer, inner, Some(LIGHT_WAVE_INFLIGHT_WEIGHT))
                     };
-                    if w >= HEAVY_MEMBER_WORKING_BYTES || next_bytes > LIGHT_WAVE_WORKING_BYTES {
-                        break;
-                    }
-                    wave_bytes = next_bytes;
-                    wave_end += 1;
-                }
-                let wave_count = wave_end - committed;
-                if wave_count < 2 {
-                    let inner_workers = workers.min(8);
-                    let result = run_coordinator(&ir, committed, inner_workers);
-                    settle(&mut ir, &mut held, committed, result)?;
-                    committed += 1;
-                    continue;
-                }
                 let wave: Vec<usize> = (committed..wave_end).collect();
-                let outer_workers = wave_count.min(max_light_wave);
-                let inner_workers = (workers / outer_workers).clamp(1, 4);
                 #[cfg(test)]
                 F3Z_LIGHT_WAVES_LAUNCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let forks = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
                         workers: outer_workers,
-                        max_inflight_weight: Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                        max_inflight_weight: inflight_weight,
                     },
                     &wave,
                     |&idx| job_weights[idx],
@@ -1018,8 +1034,7 @@ fn finalize_result(
                                 drop(evicted_fork);
                                 active_wave_end = active_wave_end.min(evicted_idx);
                             }
-                            let replay_workers = workers.min(8);
-                            let result = run_coordinator(&ir, committed, replay_workers);
+                            let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
                             committed += 1;
                         }
@@ -1055,7 +1070,7 @@ fn finalize_result(
                 .and_then(|(owed, own)| owed.checked_sub(own));
             let settled = session
                 .archive
-                .with_member_scan(&session.scan, &job.path, |scan| {
+                .with_member_history_scan(&session.scan, &job.path, workers, |scan| {
                     let sources = scan.history_brep_sources();
                     let empty_records = crate::design_v11::records::Records::default();
                     let held = crate::design_v11::states::HistoryBreps::from_scan(

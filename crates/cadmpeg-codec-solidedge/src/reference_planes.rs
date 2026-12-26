@@ -188,10 +188,7 @@ pub(crate) fn plane_pick_target(
     owner_id: u32,
     rp_id: u32,
 ) -> Option<(PickTarget, PlaneValue, bool)> {
-    let obj = cluster.object(rp_id)?;
-    if types.class_name(obj.form, obj.flags) != Some(REF_PLANE_CLASS) {
-        return None;
-    }
+    let obj = cluster.object_of_class(types, rp_id, REF_PLANE_CLASS)?;
     let resolved = plane(&obj).ok()?.resolved?;
     if listed_index.contains(rp_id) {
         let is_ref_plane = matches!(

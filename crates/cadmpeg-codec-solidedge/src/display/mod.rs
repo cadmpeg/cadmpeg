@@ -2,9 +2,10 @@
 //! Transfer of Solid Edge style libraries, body styles, face styles, and
 //! stored display meshes (`docs/formats/solidedge.md` §16).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::{decimal_number, NonBlankString};
 use cadmpeg_core::CodecError;
@@ -296,7 +297,7 @@ pub(crate) fn attach(
     }
     if state.missing_style_keys > 0 {
         losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-            "{} style key reference(s) did not resolve in the style library",
+            "{} style key reference(s) name no record or conflicting records of the style library",
             state.missing_style_keys
         )));
     }
@@ -326,7 +327,8 @@ fn read_libraries(
         .collect();
     library_paths.sort_by_key(|(index, _, _)| *index);
 
-    let mut style_map: BTreeMap<u32, (String, library::StyleRecord)> = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    let mut styles = HashMap::new();
     for (_, rel, entry) in library_paths {
         let Some(packed_stream) = open_and_unpack(ctx, member, entry, &rel, losses)? else {
             continue;
@@ -341,11 +343,18 @@ fn read_libraries(
                 continue;
             }
         };
-        for (key, style) in library::index_face_styles(records) {
-            style_map.entry(key).or_insert_with(|| (rel.clone(), style));
+        for style in records
+            .into_iter()
+            .filter(library::StyleRecord::is_face_style)
+        {
+            paths.entry(style.key).or_insert_with(|| rel.clone());
+            insert_consistent(&mut styles, style.key, style);
         }
     }
-    Ok(style_map)
+    Ok(paths
+        .into_iter()
+        .filter_map(|(key, path)| Some((key, (path, styles.remove(&key)??))))
+        .collect())
 }
 
 fn read_default_styles(
@@ -839,6 +848,20 @@ fn build_appearance(id: AppearanceId, style: &library::StyleRecord) -> Option<Ap
             }
         }
     }
+    for (channel, rgba) in [
+        ("ambient", style.colors[0]),
+        ("specular", style.colors[2]),
+        ("secondary", style.colors[3]),
+        ("emission", style.colors[4]),
+    ] {
+        for (component, value) in ["r", "g", "b", "a"].into_iter().zip(rgba) {
+            if let Some(real) = FiniteReal::new(f64::from(value)) {
+                if let Some(key) = NonBlankString::new(format!("{channel}.{component}")) {
+                    properties.insert(key, real);
+                }
+            }
+        }
+    }
     let name = (!style.name.is_empty()).then(|| style.name.clone());
     if base_color.is_none() && name.is_none() && properties.is_empty() {
         return None;
@@ -1115,5 +1138,64 @@ mod tests {
             .losses
             .iter()
             .any(|l| l.code == SolidEdgeLossCode::DisplayFaceStyleAssumed.note("").code));
+    }
+
+    #[test]
+    fn non_diffuse_style_colors_are_transferred_to_appearance_properties() {
+        let lib_plain =
+            library::synthetic_face_style(0x8000_0007, "Paint", [0.8, 0.2, 0.1, 1.0], 0.0);
+        let streams = vec![
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+            (
+                "Display/Styles/Library0",
+                packed::encode_packed_stored(&lib_plain),
+            ),
+            (
+                "Display/Styles/DefaultStyles",
+                default_styles_bytes(0x8000_0007, 0x8000_0007),
+            ),
+        ];
+        let decoded = test_support::decode(test_support::document(&streams));
+        let props = &decoded.ir().model.appearances[0].properties;
+        for (key, expected) in [
+            ("ambient.r", 0.1_f64),
+            ("specular.r", 0.9_f64),
+            ("secondary.r", 0.4_f64),
+            ("emission.r", 0.0_f64),
+        ] {
+            let value = props.iter().find(|(k, _)| k.as_str() == key).map_or_else(
+                || panic!("missing appearance property {key}"),
+                |(_, v)| v.get(),
+            );
+            assert!((value - expected).abs() < 1e-5, "{key}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_style_key_with_conflicting_records_binds_no_appearance() {
+        let style = |name, color| library::synthetic_face_style(0x8000_0007, name, color, 0.0);
+        let red = style("Red", [0.9, 0.1, 0.1, 1.0]);
+        let blue = style("Blue", [0.1, 0.1, 0.9, 1.0]);
+        for (first, second) in [
+            ([red.clone(), blue.clone()].concat(), red.clone()),
+            (red, blue),
+        ] {
+            let decoded = test_support::decode(test_support::document(&[
+                ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+                (
+                    "Display/Styles/Library0",
+                    packed::encode_packed_stored(&first),
+                ),
+                (
+                    "Display/Styles/Library1",
+                    packed::encode_packed_stored(&second),
+                ),
+                (
+                    "Display/Styles/DefaultStyles",
+                    default_styles_bytes(0x8000_0007, 0x8000_0007),
+                ),
+            ]));
+            assert!(decoded.ir().model.appearances.is_empty());
+        }
     }
 }
