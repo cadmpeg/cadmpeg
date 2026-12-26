@@ -532,7 +532,7 @@ fn only_the_empty_form_of_a_table_with_field_byte_3_is_read_without_a_charge() {
         let mut table = OperationTables::default();
         register(&ctx, &mut table, "Design/BulkStream.dat", body, Some(4)).unwrap();
         assert!(table.poses.is_empty());
-        table.native
+        table.native.count()
     };
     let empty = history_frame(3, &[], u32::MAX, &[]);
     assert_eq!(read(&empty), 0);
