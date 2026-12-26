@@ -32,7 +32,7 @@ impl Absence {
 }
 
 /// What a document holds and its current product does not show.
-#[derive(Debug)]
+#[derive(Debug, cadmpeg_derive::New)]
 pub struct AbsentParts<'ir> {
     /// The definitions with no instance in the product.
     pub definitions: BTreeSet<&'ir ProductDefinitionId>,

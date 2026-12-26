@@ -26,7 +26,7 @@ pub struct DependencyEdge {
 }
 
 /// The nodes and stored states reached by a dependency query.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, cadmpeg_derive::New)]
 #[non_exhaustive]
 pub struct DependencyImpact {
     /// Reached features, including feature seeds.

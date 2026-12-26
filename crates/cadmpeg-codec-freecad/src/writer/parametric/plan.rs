@@ -30,6 +30,14 @@ pub(super) struct Plan<'a> {
     pub(super) steps: Vec<Step<'a>>,
 }
 
+/// Why a history has no `FreeCAD` form.
+pub(super) struct Refused {
+    /// The place of the refused feature in the timeline, or `None` where the
+    /// history as a whole has no form.
+    pub(super) at: Option<usize>,
+    pub(super) error: CodecError,
+}
+
 pub(super) struct Step<'a> {
     pub(super) sketch_feature: &'a Feature,
     pub(super) sketch_label: Option<&'a str>,
@@ -94,8 +102,8 @@ fn scope(ir: &CadIr) -> Result<&DesignScope, CodecError> {
     Ok(scope)
 }
 
-struct Entry<'a> {
-    feature: &'a Feature,
+pub(super) struct Entry<'a> {
+    pub(super) feature: &'a Feature,
     body: Option<&'a ContainerId>,
 }
 
@@ -226,7 +234,44 @@ fn selection_metadata<O: MemberOrder>(selection: &Selection<O>) -> bool {
         || matches!(&selection.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| pick.native.is_some() || pick.resolved.is_some() || pick.witness.is_some()))
 }
 
-pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Plan<'a>, CodecError> {
+/// The features of the one scope of `ir` in the order in which they build it.
+pub(super) fn timeline(ir: &CadIr) -> Result<(&DesignScope, Vec<Entry<'_>>), CodecError> {
+    let Records {
+        containers,
+        features,
+        ..
+    } = Records::read(ir)?;
+    let scope = scope(ir)?;
+    let parameters = Parameters::lower(&ir.design.parameters, &scope.definition, &mut Vec::new())?;
+    let order = history(
+        ir,
+        scope,
+        &containers,
+        &features,
+        &parameters,
+        &mut Vec::new(),
+    )?;
+    Ok((scope, order))
+}
+
+/// Lowers the history of `ir`. Stored geometry of one body replaces the first
+/// `stored` features.
+pub(super) fn lower<'a>(
+    ir: &'a CadIr,
+    stored: usize,
+    losses: &mut Vec<LossNote>,
+) -> Result<Plan<'a>, Refused> {
+    let mut at = None;
+    lower_each(ir, stored, &mut at, losses).map_err(|error| Refused { at, error })
+}
+
+/// [`lower`], with the place of the feature in hand in `at`.
+fn lower_each<'a>(
+    ir: &'a CadIr,
+    stored: usize,
+    at: &mut Option<usize>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Plan<'a>, CodecError> {
     let Records {
         containers,
         features,
@@ -240,8 +285,22 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
     let mut lineage = Bodies::default();
     let mut steps = Vec::new();
     let mut sheet = None;
-    for Entry { feature, body } in order {
+    for (index, Entry { feature, body }) in order.into_iter().enumerate() {
         let id = &feature.id;
+        *at = Some(index);
+        if index < stored {
+            match &feature.definition.operation {
+                FeatureOperation::Sketch(sketch) => {
+                    available.insert(sketch, (body, feature));
+                    continue;
+                }
+                FeatureOperation::Spreadsheet(_) => {}
+                _ => {
+                    lineage.hold(id, body);
+                    continue;
+                }
+            }
+        }
         let refuse = |reason: &str| unsupported(format!("feature {id}: {reason}"));
         if !matches!(feature.suppressed, None | Some(Dimension::Literal(false))) {
             return Err(refuse("suppressed or conditional feature"));
@@ -410,6 +469,18 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
             }
         }
     }
+    *at = None;
+    if stored > 0 {
+        for (sketch, (_, owner)) in available {
+            if sketches.remove(sketch).is_some() {
+                dropped(
+                    losses,
+                    owner.id.as_str(),
+                    "sketch of features that stored geometry replaces",
+                );
+            }
+        }
+    }
     if let Some(id) = sketches.keys().next() {
         return Err(unsupported(format!("sketch {id} has no sweep")));
     }
@@ -430,7 +501,7 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
     {
         return Err(unsupported("body without a resolved history result"));
     }
-    if steps.is_empty() && parameters.is_empty() {
+    if steps.is_empty() && (parameters.is_empty() || stored > 0) {
         return Err(unsupported("empty construction history"));
     }
     dropped(

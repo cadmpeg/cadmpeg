@@ -303,7 +303,7 @@ pub enum CarrierArena {
 }
 
 /// A carrier that [`drop_unused_carriers`] removed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct DroppedCarrier {
     /// The arena it was in.
     pub arena: CarrierArena,

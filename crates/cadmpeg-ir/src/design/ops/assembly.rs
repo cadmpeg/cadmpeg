@@ -126,7 +126,7 @@ pub(crate) fn creating_features(
 /// component, Component Insert, `CopyPaste`, `CutPaste`, or `DerivedInstance`
 /// item, or an `App::Link`. The occurrence is a member of the `occurrences`
 /// of a definition the scope spans.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -198,7 +198,7 @@ pub enum PlacementBase {
 /// Several occurrences placed in one feature, each as a `Place` with no
 /// `placement`, `base`, or `constraints` would place it: a Fusion Component
 /// Insert or `DerivedInstance` item that inserts more than one occurrence.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -219,7 +219,7 @@ pub struct PlaceSet {
 /// Occurrences held in the placement they have relative to one another, so
 /// that they move as one. The group states no pose: a member's pose in the
 /// group is its `Occurrence.transform`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -239,7 +239,7 @@ pub struct RigidGroup {
 }
 
 /// Components repeated along a part-level layout.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -262,7 +262,7 @@ pub struct ComponentPattern {
 }
 
 /// One instance of a component pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -275,7 +275,7 @@ pub struct ComponentInstance {
 }
 
 /// Components mirrored across a plane.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -296,7 +296,7 @@ pub struct MirrorComponents {
 }
 
 /// The mirror of one seed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -443,7 +443,7 @@ fn reversal(reversed: MirrorReversal) -> Option<Transform> {
 /// changes for them. `None` keys the participants whose effect the source does
 /// not state. On the wire it is an array of `[effect, selection]` pairs in key
 /// order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
