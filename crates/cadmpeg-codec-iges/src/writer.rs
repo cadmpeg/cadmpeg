@@ -22,6 +22,7 @@ use cadmpeg_ir::codec::write::edge_ranges::{
     edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes,
 };
 use cadmpeg_ir::codec::write::required_edge_ends;
+use cadmpeg_ir::codec::write::solved_carriers::solved_where;
 use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::codec::write::{
     output_empty, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
@@ -166,6 +167,7 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod end_gaps;
 mod exact;
+mod occurrences;
 mod placement;
 mod pole_edges;
 mod rational_support;
@@ -224,7 +226,7 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         procedural_curves: Dropped,
         assets: Omitted,
         product_definitions: Omitted,
-        occurrences: Omitted,
+        occurrences: Reported,
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
@@ -676,6 +678,25 @@ fn synthesize(
             );
         }
     }
+    let is_placed = !ir.model.occurrences.is_empty()
+        || ir
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.transform.is_some());
+    let solved = solved_where(ctx, ir, |surface| {
+        is_placed
+            || !ir.geometry.procedural_surfaces.iter().any(|procedural| {
+                is_native_surface_construction(
+                    &surface.geometry,
+                    &procedural.id,
+                    procedural.definition(),
+                )
+            })
+    });
+    let (instanced, instance_losses) = occurrences::occurrences_as_bodies(ctx, solved.as_ref())?;
+    metadata_losses.extend(instance_losses);
+    let ir = instanced.as_ref();
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(

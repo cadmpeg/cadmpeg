@@ -124,6 +124,10 @@ cadmpeg_ir::loss_codes! {
     WriterAppearanceNotRepresented => "writer.appearance-not-represented",
     WriterFaceOmitted => "writer.face-omitted",
     WriterBodyOmitted => "writer.body-omitted",
+    /// The occurrences of an assembly do not resolve to placements.
+    WriterPlacementUnresolved => "writer.placement-unresolved",
+    /// A body that no occurrence shows, such as one of a suppressed component.
+    WriterUnplacedBodyOmitted => "writer.unplaced-body-omitted",
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
     WriterShellSplit => "writer.shell-split",
@@ -245,6 +249,8 @@ impl IgesLossCode {
             | Self::WriterLoopClassificationOmitted
             | Self::WriterSplineClaimSampled
             | Self::WriterSplineClaimAssumed
+            | Self::WriterPlacementUnresolved
+            | Self::WriterUnplacedBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
@@ -262,6 +268,8 @@ impl IgesLossCode {
             Self::WriterSupportEdgeNotRepresented
             | Self::WriterFaceOmitted
             | Self::WriterBodyOmitted
+            | Self::WriterPlacementUnresolved
+            | Self::WriterUnplacedBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
@@ -504,6 +512,8 @@ mod tests {
                 "writer.appearance-not-represented",
                 "writer.face-omitted",
                 "writer.body-omitted",
+                "writer.placement-unresolved",
+                "writer.unplaced-body-omitted",
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",
