@@ -1763,7 +1763,7 @@ fn decode_container<'a>(
         ));
         losses.extend(crate::sketch::curve::native_losses_of(
             &sketch_inventory,
-            &unresolved.stated_sketch_records,
+            (delivered >= DecodeDepth::Design).then_some(&unresolved.stated_sketch_records),
         ));
         losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
         losses.extend(crate::sketch::curve::member_losses(

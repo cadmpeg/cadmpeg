@@ -86,7 +86,7 @@ fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
     assert_eq!(projected.unresolved_entities, 0);
     assert_eq!(projected.unresolved_constraints, 0);
     assert!(super::super::graph_loss(0, 0, 0).is_none());
-    assert!(curve::native_losses_of(&inventory, &projected.stated_records).is_empty());
+    assert!(curve::native_losses_of(&inventory, Some(&projected.stated_records)).is_empty());
     let native = curve::native_losses(&inventory.entities);
     assert_eq!(native.len(), 1);
     assert!(native[0].message.contains("polygon control value"));

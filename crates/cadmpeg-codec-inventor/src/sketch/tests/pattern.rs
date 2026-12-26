@@ -210,8 +210,11 @@ fn outcome(inventory: &SketchInventory, spacing_mm: Option<f64>) -> Outcome {
             projected.unresolved_entities,
             projected.unresolved_constraints,
         ],
-        native_losses: super::super::curve::native_losses_of(inventory, &projected.stated_records)
-            .len(),
+        native_losses: super::super::curve::native_losses_of(
+            inventory,
+            Some(&projected.stated_records),
+        )
+        .len(),
     }
 }
 

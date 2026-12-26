@@ -91,17 +91,21 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
 
 /// The losses of the entity records that no neutral statement covers.
 /// `stated` holds the native identifiers of the records without a curve that
-/// the projection states.
+/// the projection states. It is `None` for a decode that does not project the
+/// design and so cannot tell which of these records are native.
 pub(crate) fn native_losses_of(
     inventory: &SketchInventory,
-    stated: &HashSet<String>,
+    stated: Option<&HashSet<String>>,
 ) -> Vec<LossNote> {
     let mut established = super::polygon::classify(inventory).entities;
     established.extend(
         inventory
             .entities
             .iter()
-            .filter(|entity| is_non_geometric(entity) && stated.contains(&entity.id()))
+            .filter(|entity| {
+                is_non_geometric(entity)
+                    && stated.is_none_or(|stated| stated.contains(&entity.id()))
+            })
             .map(|entity| {
                 (
                     entity.identity.segment_token.as_str(),

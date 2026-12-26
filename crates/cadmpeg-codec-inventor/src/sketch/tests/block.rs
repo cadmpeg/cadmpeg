@@ -124,7 +124,7 @@ pub(crate) fn attached(
 }
 
 fn native_losses(inventory: &SketchInventory, projected: &SketchProjection) -> usize {
-    super::super::curve::native_losses_of(inventory, &projected.stated_records).len()
+    super::super::curve::native_losses_of(inventory, Some(&projected.stated_records)).len()
 }
 
 fn assert_no_block(inventory: &SketchInventory, labels: &[crate::feature::PmDcFeatureLabel]) {
@@ -170,6 +170,14 @@ fn a_block_needs_exactly_one_folder() {
     let mut no_folder = stated_inventory();
     no_folder.block_folders.clear();
     assert_no_block(&no_folder, &labels());
+}
+
+#[test]
+fn a_decode_without_the_design_does_not_report_block_records_as_native() {
+    let losses = |stated| super::super::curve::native_losses_of(&stated_inventory(), stated).len();
+    let none_stated = std::collections::HashSet::new();
+    assert_eq!(losses(Some(&none_stated)), 2);
+    assert_eq!(losses(None), 0);
 }
 
 #[test]
