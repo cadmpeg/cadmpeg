@@ -849,7 +849,7 @@ each of `i_points`, `u_params`, `v_params`, `u_tangts`, `v_tangts`, and `uv_deri
 three derivative fields also contain `U * V` triples in that order. The carrier
 construction selects the lower-u and upper-u rows of `u_tangts`, the lower-v and
 upper-v columns of `v_tangts`, and the four `uv_deriv` corner entries in
-`[lower-u/lower-v, upper-u/lower-v, lower-u/upper-v, upper-u/upper-v]` order.
+`[lower-u/lower-v, lower-u/upper-v, upper-u/lower-v, upper-u/upper-v]` order.
 The two parameter arrays are strictly increasing and finite, with at least two
 values each. These fields define a non-rational, non-periodic clamped bicubic
 NURBS surface with the source parameter ranges. A missing, duplicate,
@@ -2607,8 +2607,8 @@ If `u_params` has `U` values and `v_params` has `V` values, `i_points` contains
 at the lower-u boundary followed by the `V` derivatives at the upper-u
 boundary. `end_v_tangts` contains the `U` derivatives at the lower-v boundary
 followed by the `U` derivatives at the upper-v boundary. `end_uv_deriv`
-contains the lower-u and upper-u mixed derivatives at the lower-v boundary,
-then the corresponding pair at the upper-v boundary.
+contains the lower-v and upper-v mixed derivatives at the lower-u boundary,
+then the corresponding pair at the upper-u boundary.
 
 Both parameter arrays are strictly increasing. Each direction is a clamped
 cubic interpolation basis. Its control count is the sample count plus two; its
