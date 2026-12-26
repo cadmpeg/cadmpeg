@@ -424,3 +424,5 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
     );
     assert_eq!(operand.record_index(), 21);
 }
+
+mod merged_pieces;
