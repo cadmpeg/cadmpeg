@@ -20,6 +20,7 @@ mod deleted_group;
 mod every_name;
 mod own_name;
 mod prior_feature;
+mod profile_copy;
 mod simple_recipe;
 
 #[test]
