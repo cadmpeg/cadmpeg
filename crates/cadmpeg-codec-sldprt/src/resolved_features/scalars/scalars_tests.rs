@@ -27,6 +27,13 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
     assert!(indexed.get(Some(1), "F1").is_none());
     assert!(indexed.get(None, "F0").is_none());
     assert_eq!(indexed.get(Some(1001), "F1").unwrap().id, "name#1");
+    // Two objects with one number are told apart by their names.
+    let mut shared = names.clone();
+    shared[2].object_id = shared[1].object_id;
+    let indexed_shared = FeatureObjectNames::new(&shared);
+    assert_eq!(indexed_shared.get(Some(2), "F2").unwrap().id, "name#2");
+    assert_eq!(indexed_shared.get(Some(2), "F1").unwrap().id, "name#1");
+    assert!(indexed_shared.get(Some(2), "F4").is_none());
     for index in 1u32..5 {
         let name = indexed.get(Some(index + 1), "F0").unwrap();
         assert_eq!(name.id, format!("name#{index}"));

@@ -512,6 +512,8 @@ pub(super) fn operand_kind(tag: [u8; 2]) -> Option<FeatureInputOperandKind> {
 
 pub(crate) struct FeatureObjectNames<'a> {
     by_source: HashMap<u32, Option<&'a FeatureInputName>>,
+    /// The names of the numbers that several objects have, by number and name.
+    by_both: HashMap<(u32, &'a str), Option<&'a FeatureInputName>>,
     by_value: HashMap<&'a str, Option<&'a FeatureInputName>>,
     last_repeat: HashMap<u32, &'a FeatureInputName>,
 }
@@ -519,6 +521,7 @@ pub(crate) struct FeatureObjectNames<'a> {
 impl<'a> FeatureObjectNames<'a> {
     pub(crate) fn new(names: &'a [FeatureInputName]) -> Self {
         let mut by_source = HashMap::new();
+        let mut by_both = HashMap::new();
         let mut by_value = HashMap::<&str, Option<&FeatureInputName>>::new();
         let mut repeats = HashMap::<u32, Option<&FeatureInputName>>::new();
         for name in names {
@@ -541,6 +544,10 @@ impl<'a> FeatureObjectNames<'a> {
                     .entry(source)
                     .and_modify(|value| *value = None)
                     .or_insert(Some(name));
+                by_both
+                    .entry((source, name.value.as_str()))
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(name));
             }
             by_value
                 .entry(name.value.as_str())
@@ -554,6 +561,7 @@ impl<'a> FeatureObjectNames<'a> {
             .collect();
         Self {
             by_source,
+            by_both,
             by_value,
             last_repeat,
         }
@@ -579,7 +587,7 @@ impl<'a> FeatureObjectNames<'a> {
     pub(super) fn get(&self, source: Option<u32>, name: &str) -> Option<&'a FeatureInputName> {
         if let Some(source) = source {
             if let Some(found) = self.by_source.get(&source) {
-                return *found;
+                return found.or_else(|| self.by_both.get(&(source, name)).copied().flatten());
             }
         }
         self.by_value.get(name).copied().flatten()
@@ -736,10 +744,15 @@ pub(crate) fn feature_object_name<'a>(
             .iter()
             .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
         if let Some(first) = matches.next() {
-            if matches.next().is_none() {
+            let others = matches.collect::<Vec<_>>();
+            if others.is_empty() {
                 return Some(first);
             }
-            return None;
+            let mut named = std::iter::once(first)
+                .chain(others)
+                .filter(|name| name.value == feature.name);
+            let found = named.next()?;
+            return named.next().is_none().then_some(found);
         }
     }
     let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
