@@ -292,7 +292,7 @@ The decoder reads the index of a singular use in the coedge index space: a singu
 
 **Conflict.** An agreement band of 2×10⁻⁵ m for every coedge disagrees with the endpoint residuals of up to 10⁻¹ m on B-spline faces (PVZ-24), and with the cone-face residuals of up to 1.4×10⁻⁴ m that PVZ-25 asks about. The decoder applies the band to every face and admits a larger residual on a face with a face tolerance and the loss `pvz/exact.endpoint-mismatch`.
 
-### PVZ-45. Placements that are not similarities
+### PVZ-45. Non-similarity placements kept as general affine transforms
 
 **Question.** Does a producer write a placement basis that is mirrored, skewed, flat, or of unequal axis lengths, and what does it mean?
 
@@ -300,7 +300,7 @@ The decoder reads the index of a singular use in the coedge index space: a singu
 
 **Need.** We must know whether such a basis is a real placement, for example of a mirrored component, before a decoder takes the transform without a loss.
 
-### PVZ-46. Out-of-range appearance values
+### PVZ-46. Out-of-range appearance values rejected without a palette join
 
 **Question.** Does a producer write a base colour or an opacity outside the range 0 to 1, and what does such a value mean?
 
