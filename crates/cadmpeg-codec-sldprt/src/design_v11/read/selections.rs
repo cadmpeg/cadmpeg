@@ -523,6 +523,17 @@ impl Read<'_> {
         faces.iter().all(|face| face.names_face()).then_some(faces)
     }
 
+    /// The faces that the object of the deform or freeform `record` names. It
+    /// names curves and points too.
+    pub(in crate::design_v11) fn deformed_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.faces_among(&lane.id, &span)
+    }
+
     /// The faces that the object of the face deletion `record` names. The edges
     /// around them can follow.
     pub(in crate::design_v11) fn deleted_faces(
