@@ -500,9 +500,12 @@ reader!(CATIA, cadmpeg_ir::format_id!("catia"), &["catpart"], || {
     Box::new(cadmpeg_codec_catia::CatiaCodec)
 });
 #[cfg(feature = "creo")]
-reader!(CREO, cadmpeg_ir::format_id!("creo"), &["prt"], || Box::new(
-    cadmpeg_codec_creo::CreoCodec
-));
+reader!(
+    CREO,
+    cadmpeg_ir::format_id!("creo"),
+    &["prt", "asm", "drw"],
+    || Box::new(cadmpeg_codec_creo::CreoCodec)
+);
 #[cfg(feature = "nx")]
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
