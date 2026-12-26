@@ -97,4 +97,18 @@ fn decode_and_validate_compact_delete_body_selection() {
         &mut Vec::new(),
     )
     .unwrap();
+
+    let mut native = native;
+    let stored = |native: &crate::native::SldprtNative| {
+        native.store(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut cadmpeg_ir::NativeNamespace::default(),
+        )
+    };
+    stored(&native).unwrap();
+    let lane = &mut native.feature_input_lanes[0];
+    lane.native_payload = [lane.native_payload.as_ref(), &[1, 2, 3, 4]]
+        .concat()
+        .into();
+    stored(&native).expect_err("a body list that does not end its object");
 }

@@ -5,13 +5,12 @@ use super::component_paths::same_component_path_semantics;
 use super::is_class_token;
 use super::scalars::FeatureObjects;
 use super::selections::{
-    compact_mixed_component_path, component_vector_path_at, is_component_vector_selector,
-    COMPACT_EDGE_VECTOR_MARKER,
+    compact_mixed_component_path, component_vector_at, component_vector_markers,
+    component_vector_path_at, is_component_vector_selector,
 };
 use crate::classification::{classify, FeatureClass};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
@@ -19,7 +18,6 @@ use std::collections::HashMap;
 use crate::layout::draft_addressed_face_reference as face_ref;
 use crate::layout::draft_addressed_normal_frame as addressed_frame;
 use crate::layout::draft_aligned_direction_frame as aligned_dir;
-use crate::layout::draft_compact_selection_prefix as compact_sel;
 use crate::layout::draft_extended_direction_frame as extended_dir;
 use crate::layout::draft_plane_reference_prefix as draft_plane;
 
@@ -72,26 +70,18 @@ fn draft_operands(
     lane: &FeatureInputLane,
     object_start: usize,
     object_end: usize,
-) -> Result<Option<DraftOperands>, CodecError> {
+) -> Option<DraftOperands> {
     if classify(feature) != Some(FeatureClass::Draft) || object_start >= object_end {
-        return Ok(None);
+        return None;
     }
     match declared_draft_operands(lane, object_start, object_end) {
         DeclaredDraftOperands::Absent => {}
-        DeclaredDraftOperands::Unresolved => return Ok(None),
-        DeclaredDraftOperands::Resolved(operands) => return Ok(Some(operands)),
+        DeclaredDraftOperands::Unresolved => return None,
+        DeclaredDraftOperands::Resolved(operands) => return Some(operands),
     }
-    if let Some(operands) = addressed_neutral_operands(lane, object_start, object_end) {
-        return Ok(Some(operands));
-    }
-    if let Some(operands) = compact_parting_line_draft_operands(lane, object_start, object_end)? {
-        return Ok(Some(operands));
-    }
-    Ok(sentinel_pull_operands(
-        &lane.native_payload,
-        object_start,
-        object_end,
-    ))
+    addressed_neutral_operands(lane, object_start, object_end)
+        .or_else(|| compact_parting_line_draft_operands(lane, object_start, object_end))
+        .or_else(|| sentinel_pull_operands(&lane.native_payload, object_start, object_end))
 }
 
 /// The pull of one sentinel alignment, when the interval holds exactly one.
@@ -362,28 +352,14 @@ fn compact_parting_line_draft_operands(
     lane: &FeatureInputLane,
     object_start: usize,
     object_end: usize,
-) -> Result<Option<DraftOperands>, CodecError> {
-    let Some(end) = super::DeclaredEnd::of(object_end, lane.native_payload.len()) else {
-        return Ok(None);
-    };
+) -> Option<DraftOperands> {
+    let end = super::DeclaredEnd::of(object_end, lane.native_payload.len())?;
     let end = end.get();
-    let Some(final_marker) = end.checked_sub(COMPACT_EDGE_VECTOR_MARKER.len()) else {
-        return Ok(None);
-    };
-    let Some(first_marker) = object_start.checked_add(12) else {
-        return Ok(None);
-    };
+    let first_marker = object_start.checked_add(12)?;
     let mut records = Vec::new();
-    for marker in first_marker..=final_marker {
-        if lane
-            .native_payload
-            .get(marker..marker + COMPACT_EDGE_VECTOR_MARKER.len())
-            != Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-        {
-            continue;
-        }
+    for marker in component_vector_markers(&lane.native_payload, first_marker..end) {
         if let Some(CompactDraftSelection(role, paths, selection_end)) =
-            compact_draft_selection_at(&lane.native_payload, marker)?
+            compact_draft_selection_at(&lane.native_payload, marker)
         {
             records.push((marker, role, paths, selection_end));
         }
@@ -392,22 +368,15 @@ fn compact_parting_line_draft_operands(
         .iter()
         .enumerate()
         .filter(|(_, (_, role, _, _))| *role == CompactDraftSelectionRole::PartingTool);
-    let Some((parting_index, parting_record)) = parting_records.next() else {
-        return Ok(None);
-    };
+    let (parting_index, parting_record) = parting_records.next()?;
     if parting_records.next().is_some() {
-        return Ok(None);
+        return None;
     }
-    let Some(first_face) = records.iter().find(|(marker, role, _, _)| {
+    let first_face = records.iter().find(|(marker, role, _, _)| {
         *role == CompactDraftSelectionRole::DraftedFace && *marker > parting_record.0
-    }) else {
-        return Ok(None);
-    };
-    let Some(pull_direction) =
-        unique_draft_direction(&lane.native_payload, parting_record.3, first_face.0)
-    else {
-        return Ok(None);
-    };
+    })?;
+    let pull_direction =
+        unique_draft_direction(&lane.native_payload, parting_record.3, first_face.0)?;
     let parting_start = parting_record.0;
     let mut parting_paths = None;
     let mut faces = Vec::<Vec<FeatureInputComponentPathEntry>>::new();
@@ -428,15 +397,13 @@ fn compact_parting_line_draft_operands(
             }
         }
     }
-    let Some(parting_paths) = parting_paths else {
-        return Ok(None);
-    };
-    Ok((!faces.is_empty()).then_some(DraftOperands {
+    let parting_paths = parting_paths?;
+    (!faces.is_empty()).then_some(DraftOperands {
         anchor: Some(DraftAnchor::PartingTool(parting_paths)),
         roles_assumed: false,
         faces,
         pull_direction,
-    }))
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -452,40 +419,13 @@ struct CompactDraftSelection(
     usize,
 );
 
-fn compact_draft_selection_at(
-    payload: &[u8],
-    marker: usize,
-) -> Result<Option<CompactDraftSelection>, CodecError> {
-    let Some(header) = marker.checked_sub(compact_sel::COMPONENT_MARKER) else {
-        return Ok(None);
+fn compact_draft_selection_at(payload: &[u8], marker: usize) -> Option<CompactDraftSelection> {
+    let role = match component_vector_at(payload, marker) {
+        Some((_, [_, 2, 0, 0])) => CompactDraftSelectionRole::PartingTool,
+        Some((_, [_, 3, 0, 0])) => CompactDraftSelectionRole::DraftedFace,
+        _ => return None,
     };
-    let Some(cell_count) = View::u32_le_at(payload, header + compact_sel::CELL_FIELD) else {
-        return Ok(None);
-    };
-    let Some(_cell_count) = usize::try_from(cell_count)
-        .ok()
-        .filter(|count| (1..=MAX_PATH_CELLS).contains(count))
-    else {
-        return Ok(None);
-    };
-    let Some(role_bytes) =
-        payload.get(header + compact_sel::SELECTION_ROLE..header + compact_sel::SELECTOR)
-    else {
-        return Ok(None);
-    };
-    let role = match role_bytes {
-        [_, 2, 0, 0] => CompactDraftSelectionRole::PartingTool,
-        [_, 3, 0, 0] => CompactDraftSelectionRole::DraftedFace,
-        _ => return Ok(None),
-    };
-    if payload.get(marker..marker + COMPACT_EDGE_VECTOR_MARKER.len())
-        != Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-        || payload.get(marker + COMPACT_EDGE_VECTOR_MARKER.len()..header + compact_sel::LEN)
-            != Some(&[0, 0])
-    {
-        return Ok(None);
-    }
-    let mut cursor = header + compact_sel::LEN;
+    let mut cursor = marker + 18;
     let mut paths = Vec::new();
     loop {
         let mut candidate = None;
@@ -506,7 +446,7 @@ fn compact_draft_selection_at(
             }
         }
         let Some((path, path_end)) = candidate else {
-            return Ok((!paths.is_empty()).then_some(CompactDraftSelection(role, paths, cursor)));
+            return (!paths.is_empty()).then_some(CompactDraftSelection(role, paths, cursor));
         };
         paths.push(path);
         cursor = path_end + 8;
@@ -545,7 +485,7 @@ fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8;
 }
 
 fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize) -> Option<usize> {
-    let header = (|| {
+    (|| {
         let header = payload.get(offset..offset.checked_add(draft_plane::COMPONENT_MARKER)?)?;
         if offset + draft_plane::LEN > object_end
             || !View::u16_le_at(header, draft_plane::CHILD_TOKEN).is_some_and(is_class_token)
@@ -562,24 +502,16 @@ fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize
             || header[63..72] != [0; 9]
             || !View::u16_le_at(header, draft_plane::INSTANCE_TOKEN).is_some_and(is_class_token)
             || header[draft_plane::ZERO_AT_78..draft_plane::CELL_COUNT] != [0; 4]
-            || !is_component_vector_selector(&header[draft_plane::PATH_KIND..draft_plane::SELECTOR])
         {
             return None;
         }
-        usize::try_from(View::u32_le_at(header, draft_plane::CELL_COUNT)?)
-            .ok()
-            .filter(|count| (2..=MAX_PATH_CELLS).contains(count))?;
         let marker = offset + draft_plane::COMPONENT_MARKER;
-        if payload.get(marker..marker + COMPACT_EDGE_VECTOR_MARKER.len())?
-            != COMPACT_EDGE_VECTOR_MARKER
-            || payload.get(marker + COMPACT_EDGE_VECTOR_MARKER.len()..offset + draft_plane::LEN)?
-                != [0, 0]
-        {
+        let (count, selector) = component_vector_at(payload, marker)?;
+        if count < 2 || !is_component_vector_selector(&selector) {
             return None;
         }
         Some(marker)
-    })();
-    header
+    })()
 }
 
 fn draft_plane_reference_at(
@@ -693,14 +625,14 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
 pub(crate) fn draft_operands_of(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Result<HashMap<String, DraftOperands>, CodecError> {
+) -> HashMap<String, DraftOperands> {
     let mut candidates = HashMap::<String, Vec<DraftOperands>>::new();
     for lane in lanes {
-        for (feature, operands) in draft_operand_candidates(histories, lane)? {
+        for (feature, operands) in draft_operand_candidates(histories, lane) {
             candidates.entry(feature).or_default().push(operands);
         }
     }
-    Ok(candidates
+    candidates
         .into_iter()
         .filter_map(|(feature, operands)| {
             let (first, rest) = operands.split_first()?;
@@ -708,24 +640,24 @@ pub(crate) fn draft_operands_of(
                 .all(|other| same_draft_operands(first, other))
                 .then(|| (feature, first.clone()))
         })
-        .collect())
+        .collect()
 }
 
 fn draft_operand_candidates(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
-) -> Result<Vec<(String, DraftOperands)>, CodecError> {
+) -> Vec<(String, DraftOperands)> {
     let objects = FeatureObjects::new(histories, lane);
     let mut candidates = Vec::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
         let Some(span) = objects.span(feature) else {
             continue;
         };
-        if let Some(operands) = draft_operands(feature, lane, span.start, span.end)? {
+        if let Some(operands) = draft_operands(feature, lane, span.start, span.end) {
             candidates.push((feature.id.clone(), operands));
         }
     }
-    Ok(candidates)
+    candidates
 }
 
 #[cfg(test)]

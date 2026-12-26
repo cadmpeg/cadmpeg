@@ -244,12 +244,13 @@ pub(crate) fn finalize_lane_bindings(
     let intervals = feature_intervals(histories, lane);
     lane.relation_bindings = relation_bindings(&lane.id, &lane.classes, &lane.scalars, &intervals)?;
     let relations = relation_instances(histories, lane, linear)?;
+    let mut notes = relations.notes;
     lane.relation_instances = relations.instances;
     lane.body_selections = compact_body_selections(histories, lane)?;
-    lane.edge_selections = compact_edge_selections(ctx, histories, lane)?;
-    lane.surface_selections = compact_surface_selections(ctx, histories, lane)?;
+    lane.edge_selections = compact_edge_selections(histories, lane, &mut notes)?;
+    lane.surface_selections = compact_surface_selections(ctx, histories, lane, &mut notes)?;
     lane.generated_surface_identities = generated_surface_identities(lane)?;
-    Ok(relations.notes)
+    Ok(notes)
 }
 
 fn represented_sketch_features(

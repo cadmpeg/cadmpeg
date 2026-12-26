@@ -1,8 +1,9 @@
 //! Generated Combine operand projection.
 
-use super::super::{combine_path, COMPACT_EDGE_VECTOR_MARKER};
+use super::super::combine_path;
 use super::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
 use crate::resolved_features::feature_sources::FeatureIndex;
+use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use std::collections::BTreeMap;
 
 #[test]

@@ -1,0 +1,142 @@
+//! Selections that the operations of a lane store, and the losses for those it gives up.
+
+use super::super::edge_owners::refused_selection_count;
+use super::super::COMPACT_EDGE_VECTOR_MARKER;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource, ObjectId};
+use crate::resolved_features::bindings::finalize_lane_bindings;
+use crate::test_support::history::{bare_feature, history};
+use crate::test_support::records::{feature_lane, input_name};
+use cadmpeg_core::decode::test_support::service_decode_context;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_fields;
+
+const PRODUCER: u32 = 1;
+const CONSUMER: u32 = 2;
+
+fn vector(count: u32, role: u8, cells: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*8");
+    bytes.extend(count.to_le_bytes());
+    bytes.extend([0, role, 0, 0, 1, 0, 0, 0]);
+    bytes.extend(COMPACT_EDGE_VECTOR_MARKER);
+    bytes.extend([0, 0]);
+    bytes.extend(cells);
+    bytes
+}
+
+fn cell(source: u32, local: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "u16:0x8130 00 00 2a 81 2c 01");
+    bytes.extend(source.to_le_bytes());
+    bytes.extend(0x48d3_0124_u32.to_le_bytes());
+    bytes.extend(local.to_le_bytes());
+    bytes
+}
+
+fn stored_by(
+    class: &str,
+    vectors: &[Vec<u8>],
+) -> (Vec<LossNote>, FeatureHistory, FeatureInputLane) {
+    let feature = |id: &str, source: u32, ordinal: u32, class: &str| Feature {
+        name: id.into(),
+        source_id: FeatureSource::from_value(source),
+        ordinal,
+        input_class: Some(class.into()),
+        ..bare_feature(id)
+    };
+    let history = history(vec![
+        feature("producer", PRODUCER, 0, "moExtrusion_c"),
+        feature("consumer", CONSUMER, 1, class),
+    ]);
+    let mut payload = vec![0; 40];
+    payload.extend(vectors.concat());
+    payload.extend([0; 64]);
+    let name = |id: &str, ordinal, offset, object, value| crate::records::FeatureInputName {
+        ordinal,
+        object_id: ObjectId::from_value(object),
+        ..input_name(id, "lane", offset, value)
+    };
+    let mut lane = FeatureInputLane {
+        names: vec![
+            name("producer-name", 0, 0, PRODUCER, "producer"),
+            name("consumer-name", 1, 24, CONSUMER, "consumer"),
+        ],
+        ..feature_lane("lane", payload)
+    };
+    let notes = finalize_lane_bindings(
+        &service_decode_context(),
+        std::slice::from_ref(&history),
+        &mut lane,
+        cadmpeg_ir::units::Tolerances::default().linear,
+    )
+    .unwrap();
+    (notes, history, lane)
+}
+
+fn refused(history: &FeatureHistory, lane: &FeatureInputLane) -> usize {
+    refused_selection_count(std::slice::from_ref(history), std::slice::from_ref(lane))
+}
+
+#[test]
+fn an_edge_vector_of_more_than_64_cells_is_read() {
+    let cells = (1..=300).flat_map(|local| cell(PRODUCER, local));
+    let (_, _, lane) = stored_by("Chamfer_c", &[vector(300, 2, &cells.collect::<Vec<_>>())]);
+    let [selection] = lane.edge_selections.as_slice() else {
+        panic!("one edge vector, not {:?}", lane.edge_selections);
+    };
+    assert_eq!(selection.local_edge_ids, (1..=300).collect::<Vec<_>>());
+    assert_eq!(selection.components.len(), 300);
+}
+
+#[test]
+fn an_edge_without_a_producer_beside_one_with_a_producer_is_a_loss() {
+    let unknown = 9;
+    let [known, other, own] =
+        [PRODUCER, unknown, CONSUMER].map(|source| vector(1, 2, &cell(source, 7)));
+    let (notes, _, lane) = stored_by("Chamfer_c", &[known.clone(), own]);
+    assert_eq!(lane.edge_selections.len(), 1);
+    assert_eq!(notes, []);
+    let (notes, _, lane) = stored_by("Chamfer_c", &[known, other]);
+    assert_eq!(lane.edge_selections.len(), 1);
+    let [note] = notes.as_slice() else {
+        panic!("one loss, not {notes:?}");
+    };
+    assert!(note.message.contains("1 edge selection"), "{note:?}");
+}
+
+#[test]
+fn an_edge_path_with_two_readings_is_a_refused_owner() {
+    let mut cells = cell(PRODUCER, 0);
+    push_fields(
+        &mut cells,
+        "00*4 u16:0x8140 00 00 u16:0x8150 00 00 u32:3 u32:4 u32:9 00*4 u32:9 00*8",
+    );
+    let (_, history, lane) = stored_by("Chamfer_c", &[vector(2, 2, &cells)]);
+    let [selection] = lane.edge_selections.as_slice() else {
+        panic!("one edge vector, not {:?}", lane.edge_selections);
+    };
+    assert_eq!(selection.local_edge_ids, [0, 9]);
+    assert!(selection.components.is_empty());
+    assert_eq!(refused(&history, &lane), 1);
+}
+
+#[test]
+fn a_shell_keeps_each_removed_face() {
+    let faces = [7, 8].map(|local| vector(2, 3, &cell(PRODUCER, local)));
+    let (notes, _, lane) = stored_by("moShell_c", &faces);
+    let removed = lane.surface_selections.iter();
+    let removed = removed.map(|face| face.components[0].local_id);
+    assert_eq!(removed.collect::<Vec<_>>(), [Some(7), Some(8)]);
+    assert_eq!(notes, []);
+}
+
+#[test]
+fn faces_in_a_number_that_the_operation_does_not_take_are_a_loss() {
+    let face = vector(2, 2, &cell(PRODUCER, 7));
+    let (notes, _, lane) = stored_by("moPlanarSurface_c", &[face]);
+    assert!(lane.surface_selections.is_empty());
+    let [note] = notes.as_slice() else {
+        panic!("one loss, not {notes:?}");
+    };
+    assert!(note.message.contains("1 face selection"), "{note:?}");
+}

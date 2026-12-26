@@ -11,8 +11,8 @@ use super::parameters::value_only_scalar_offset;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::selections::{
     compact_heterogeneous_component_path, compact_mixed_component_at, compact_mixed_component_path,
-    component_profile_source_at, component_reference_curve_path_at, is_component_vector_selector,
-    is_component_vector_selector_for_role, COMPACT_EDGE_VECTOR_MARKER,
+    component_profile_source_at, component_reference_curve_path_at, component_vector_at,
+    component_vector_markers, is_component_vector_selector, is_component_vector_selector_for_role,
 };
 use super::sweeps::section;
 use crate::carchive::reader::{
@@ -1296,25 +1296,20 @@ pub(crate) fn combine_selections(
             let mut first = None;
             let mut last = None;
             let mut ambiguous = false;
-            if let (Some(scan_start), Some(scan_end)) = (
-                start.checked_add(12),
-                end.checked_sub(COMPACT_EDGE_VECTOR_MARKER.len()),
-            ) {
-                for marker in scan_start..scan_end {
-                    match compact_body_component_path_state_at(&lane.native_payload, marker) {
-                        Some(CompactBodyPath::Complete(path)) => {
-                            if first.is_none() {
-                                first = Some((marker, path));
-                            } else {
-                                last = Some((marker, path));
-                            }
+            for marker in component_vector_markers(&lane.native_payload, start + 12..end) {
+                match compact_body_component_path_state_at(&lane.native_payload, marker) {
+                    Some(CompactBodyPath::Complete(path)) => {
+                        if first.is_none() {
+                            first = Some((marker, path));
+                        } else {
+                            last = Some((marker, path));
                         }
-                        Some(CompactBodyPath::Ambiguous) => {
-                            ambiguous = true;
-                            ambiguous_features.insert(feature.id.as_str());
-                        }
-                        None => {}
                     }
+                    Some(CompactBodyPath::Ambiguous) => {
+                        ambiguous = true;
+                        ambiguous_features.insert(feature.id.as_str());
+                    }
+                    None => {}
                 }
             }
             let selection = match (first, last) {
@@ -1600,9 +1595,7 @@ fn reference_path(
         {
             continue;
         }
-        let markers = (wrapper + 4..object.end).filter(|&marker| {
-            payload.get(marker..marker + 16) == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-        });
+        let markers = component_vector_markers(payload, wrapper + 4..object.end);
         let components = component_reference_curve_path_at(payload, sole(markers)?)?;
         let precedes = |id: &String| {
             features
@@ -1673,23 +1666,9 @@ enum CompactBodyPath {
 }
 
 fn compact_body_component_path_state_at(payload: &[u8], marker: usize) -> Option<CompactBodyPath> {
-    let count = (|| {
-        if marker < 12
-            || payload.get(marker..marker + 16) != Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-            || !payload
-                .get(marker - 8..marker - 4)
-                .is_some_and(|selector| is_component_vector_selector_for_role(selector, 3))
-            || payload.get(marker + 16..marker + 18) != Some(&[0, 0])
-        {
-            return None;
-        }
-        let count = usize::try_from(View::u32_le_at(payload, marker - 12)?)
-            .ok()
-            .filter(|count| *count != 0)?;
-        Some(count)
-    })();
-    let count = count?;
-    compact_body_component_entries_at(payload, marker + 18, count)
+    let (count, selector) = component_vector_at(payload, marker)?;
+    is_component_vector_selector_for_role(&selector, 3)
+        .then(|| compact_body_component_entries_at(payload, marker + 18, count))?
 }
 
 fn compact_body_component_entries_at(
@@ -2743,24 +2722,7 @@ pub(super) fn compact_single_face_reference_record_at(
     payload: &[u8],
     marker: usize,
 ) -> Option<super::selections::ComponentPathReference> {
-    let count = (|| {
-        let count = marker
-            .checked_sub(12)
-            .and_then(|offset| View::u32_le_at(payload, offset))?;
-        let count = usize::try_from(count)
-            .ok()
-            .filter(|count| (1..=64).contains(count))?;
-        if payload.get(marker..marker + 16) != Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-            || !payload
-                .get(marker - 8..marker - 4)
-                .is_some_and(is_component_vector_selector)
-            || payload.get(marker + 16..marker + 18) != Some(&[0, 0])
-        {
-            return None;
-        }
-        Some(count)
-    })();
-    let count = count?;
+    let count = compact_termination_reference_frame_at(payload, marker)?;
     if let Some((components, _)) = compact_heterogeneous_component_path(payload, marker + 18, count)
     {
         return Some(super::selections::ComponentPathReference(components, None));
@@ -2821,9 +2783,7 @@ pub(super) fn compact_termination_reference_path_at(
     if let Some(components) = compact_single_face_reference_path_at(ctx, payload, marker)? {
         return Ok(Some(components));
     }
-    let count = compact_termination_reference_frame_at(payload, marker)
-        .and_then(|count| usize::try_from(count).ok());
-    let Some(count) = count else {
+    let Some(count) = compact_termination_reference_frame_at(payload, marker) else {
         return Ok(None);
     };
     let entry_at = |offset: usize| -> Option<FeatureInputComponentPathEntry> {
@@ -2894,20 +2854,9 @@ pub(super) fn compact_termination_reference_path_at(
     Ok((!entries.is_empty()).then_some(entries))
 }
 
-fn compact_termination_reference_frame_at(payload: &[u8], marker: usize) -> Option<u32> {
-    let count = marker
-        .checked_sub(12)
-        .and_then(|offset| View::u32_le_at(payload, offset))?;
-    if !(1..=64).contains(&count)
-        || payload.get(marker..marker + 16) != Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-        || !payload
-            .get(marker - 8..marker - 4)
-            .is_some_and(is_component_vector_selector)
-        || payload.get(marker + 16..marker + 18) != Some(&[0, 0])
-    {
-        return None;
-    }
-    Some(count)
+fn compact_termination_reference_frame_at(payload: &[u8], marker: usize) -> Option<usize> {
+    let (count, selector) = component_vector_at(payload, marker)?;
+    is_component_vector_selector(&selector).then_some(count)
 }
 
 pub(crate) fn compact_surface_selection_value(

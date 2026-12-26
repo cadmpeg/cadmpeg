@@ -2998,7 +2998,7 @@ The variable component-path entries follow this prefix. Offsets begin at the lan
 | 72 | 2 | `instance_token` | `u16` | little | spec | +72 \| u16 LE \| tagged instance token |
 | 74 | 4 | `role` | `u32` | little | spec | +74 \| u32 LE \| role word |
 | 78 | 4 | `zero_at_78` | `u32` | little | spec | +78 \| u32 LE \| zero |
-| 82 | 4 | `cell_count` | `u32` | little | spec | +82 \| u32 LE \| component-vector cell count in `2..65` |
+| 82 | 4 | `cell_count` | `u32` | little | spec | +82 \| u32 LE \| component-vector cell count, two or more |
 | 86 | 4 | `path_kind` | `bytes[4]` | little | spec | +86 \| bytes[4] \| component-vector selector: byte 1 is `02` or `03`, byte 0 is a lane-specific subtype, and bytes 2–3 are zero |
 | 90 | 4 | `selector` | `u32` | little | spec | +90 \| u32 LE \| component selector |
 | 94 | 16 | `component_marker` | `bytes[16]` | little | spec | +94 \| bytes[16] \| duplicated component-vector marker |
@@ -3009,18 +3009,18 @@ Unstated regions:
 - `19..47` (28 B): Zero bytes.
 - `63..72` (9 B): Zero bytes.
 
-## `draft_compact_selection_prefix`
+## `component_vector_header`
 
 Spec §2 · layout: byte offsets · size: 30 B
 
-Variable mixed component paths follow this prefix. Offsets begin at the bounded cell field.
+The cells of the component paths follow this header, which every component vector has.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `cell_field` | `u32` | little | spec | a bounded u32 LE cell field in `1..65` |
+| 0 | 4 | `cell_count` | `u32` | little | spec | a nonzero u32 LE cell count |
 | 4 | 4 | `selection_role` | `bytes[4]` | little | spec | a component-vector selector whose byte 1 is `02` for the parting-tool selection or `03` for a drafted-face selection, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero |
 | 8 | 4 | `selector` | `u32` | little | spec | a u32 LE selector |
 | 12 | 16 | `component_marker` | `bytes[16]` | little | spec | the 16-byte duplicated component marker |

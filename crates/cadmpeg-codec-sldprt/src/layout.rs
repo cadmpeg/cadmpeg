@@ -2835,30 +2835,30 @@ pub(crate) mod draft_plane_reference_prefix {
     pub(crate) const CELL_COUNT: usize = 82;
     /// Offset of `path_kind` (`bytes[4]`). Spec §2.
     pub(crate) const PATH_KIND: usize = 86;
-    /// Offset of `selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const SELECTOR: usize = 90;
     /// Offset of `component_marker` (`bytes[16]`). Spec §2.
     pub(crate) const COMPONENT_MARKER: usize = 94;
 }
 
-/// Byte offsets for the `draft_compact_selection_prefix` record.
+/// Byte offsets for the `component_vector_header` record.
 ///
 /// Spec §2. Record length 30 B.
 ///
 /// ```text
-/// Variable mixed component paths follow this prefix. Offsets begin at the bounded cell field.
+/// The cells of the component paths follow this header, which every component vector has.
 /// ```
-pub(crate) mod draft_compact_selection_prefix {
+pub(crate) mod component_vector_header {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 30;
-    /// Offset of `cell_field` (`u32`, little-endian). Spec §2.
-    pub(crate) const CELL_FIELD: usize = 0;
+    /// Offset of `cell_count` (`u32`, little-endian). Spec §2.
+    pub(crate) const CELL_COUNT: usize = 0;
     /// Offset of `selection_role` (`bytes[4]`). Spec §2.
     pub(crate) const SELECTION_ROLE: usize = 4;
     /// Offset of `selector` (`u32`, little-endian). Spec §2.
     pub(crate) const SELECTOR: usize = 8;
     /// Offset of `component_marker` (`bytes[16]`). Spec §2.
     pub(crate) const COMPONENT_MARKER: usize = 12;
+    /// Offset of `marker_tail` (`u16`, little-endian). Spec §2.
+    pub(crate) const MARKER_TAIL: usize = 28;
 }
 
 /// Byte offsets for the `draft_aligned_direction_frame` record.
@@ -4527,12 +4527,6 @@ pub(crate) mod sweep_component_profile_extended_prefix {
 pub(crate) mod sweep_section_source_prefix {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 45;
-    /// Offset of `class_token` (`u16`, little-endian). Spec §2.
-    pub(crate) const CLASS_TOKEN: usize = 0;
-    /// Offset of `child_kind` (`bytes[8]`). Spec §2.
-    pub(crate) const CHILD_KIND: usize = 2;
-    /// Stated value of `child_kind` (`bytes[8]`). Spec §2.
-    pub(crate) const CHILD_KIND_VALUE: [u8; 8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `zero_block` (`bytes[7]`). Spec §2.
     pub(crate) const ZERO_BLOCK: usize = 10;
     /// Stated value of `zero_block` (`bytes[7]`). Spec §2.

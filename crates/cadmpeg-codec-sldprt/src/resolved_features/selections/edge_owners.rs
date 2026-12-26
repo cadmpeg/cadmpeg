@@ -1,6 +1,3 @@
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
-
 use super::super::component_paths::{component_feature_precedes, path_terminal};
 use super::super::feature_sources::{FeatureIndex, Lookup};
 use super::{CompactEdgePath, ComponentPathReference};
@@ -14,6 +11,7 @@ pub(crate) enum OwnerRefusal {
     OwnerAmbiguous,
     DifferentHistory,
     NonPreceding,
+    PathAmbiguous,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,18 +30,6 @@ impl OwnerResolution {
     }
 }
 
-pub(crate) fn resolve(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    marker: usize,
-    components: &[FeatureInputComponentPathEntry],
-    features: &FeatureIndex<'_>,
-    consumer_ref: &str,
-) -> Result<OwnerResolution, CodecError> {
-    let path = CompactEdgePath::at(ctx, payload, marker)?;
-    Ok(resolve_path(&path, components, features, consumer_ref))
-}
-
 pub(crate) fn resolve_path(
     path: &CompactEdgePath,
     components: &[FeatureInputComponentPathEntry],
@@ -54,6 +40,9 @@ pub(crate) fn resolve_path(
         CompactEdgePath::References(_) => None,
         CompactEdgePath::Path(ComponentPathReference(_, owner)) => *owner,
         CompactEdgePath::Unresolved => return OwnerResolution::Absent,
+        CompactEdgePath::Ambiguous => {
+            return OwnerResolution::Refused(OwnerRefusal::PathAmbiguous);
+        }
     };
     let consumer = match features.by_id(consumer_ref) {
         Some(Lookup::Unique(feature)) => feature,
@@ -86,34 +75,22 @@ pub(crate) fn resolve_path(
 }
 
 pub(crate) fn refused_selection_count(
-    ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Result<usize, CodecError> {
-    let mut count = 0usize;
-    for lane in lanes.iter().filter(|lane| !lane.edge_selections.is_empty()) {
+) -> usize {
+    let refused = |lane: &FeatureInputLane| {
         let features =
             FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane);
-        for selection in &lane.edge_selections {
-            let Some(offset) = usize::try_from(selection.offset).ok() else {
-                continue;
-            };
-            if matches!(
-                resolve(
-                    ctx,
-                    &lane.native_payload,
-                    offset,
-                    &selection.components,
-                    &features,
-                    &selection.feature_ref,
-                )?,
-                OwnerResolution::Refused(_)
-            ) {
-                count = count.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("SLDPRT refused edge selection count overflows usize")
-                })?;
-            }
-        }
-    }
-    Ok(count)
+        let refused = lane.edge_selections.iter().filter(|selection| {
+            usize::try_from(selection.offset).is_ok_and(|marker| {
+                let path = CompactEdgePath::at(&lane.native_payload, marker);
+                let consumer = &selection.feature_ref;
+                let owner = resolve_path(&path, &selection.components, &features, consumer);
+                matches!(owner, OwnerResolution::Refused(_))
+            })
+        });
+        refused.count()
+    };
+    let lanes = lanes.iter().filter(|lane| !lane.edge_selections.is_empty());
+    lanes.map(refused).sum()
 }

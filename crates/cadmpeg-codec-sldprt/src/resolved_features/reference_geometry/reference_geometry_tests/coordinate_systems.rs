@@ -12,47 +12,8 @@ use crate::test_support::name_record;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-use cadmpeg_core::CodecError;
-
-#[test]
-fn coordinate_system_enrichment_refuses_path_nesting_limit() {
-    let mut record = coordinate_system_record(
-        "lane",
-        [0.125, -0.25, 0.5],
-        &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        [0, 0, 0],
-    );
-    let prefix = record.origin;
-    record.lane.native_payload[prefix + 73..prefix + 80].fill(0xff);
-    record.lane.native_payload[prefix + 80..prefix + 84].copy_from_slice(&1u32.to_le_bytes());
-    record.lane.native_payload[prefix + 84..prefix + 92].fill(0);
-    record.lane.native_payload[prefix + 85] = 2;
-    let marker = prefix + 92;
-    record.lane.native_payload[marker..marker + 16]
-        .copy_from_slice(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER);
-    record.lane.native_payload[marker + 16..marker + 18].fill(0);
-    let entry = marker + 18;
-    record.lane.native_payload[entry..entry + 4].copy_from_slice(&[1, 0x80, 0, 0]);
-    record.lane.native_payload[entry + 4..entry + 16]
-        .copy_from_slice(&[0x38, 0x80, 0x3b, 0, 0x68, 1, 0, 0, 0xbc, 2, 0, 0]);
-    record.lane.native_payload[entry + 16..entry + 20].copy_from_slice(&10u32.to_le_bytes());
-    let lanes = [record.lane];
-    let histories = [coordinate_system_history()];
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&lanes[0].native_payload, &arena, &policy).unwrap();
-    let error = coordinate_systems(&ctx, &histories, &lanes).unwrap_err();
-    assert!(matches!(error, CodecError::ResourceLimit(limit)
-        if limit.dimension == ResourceDimension::RecursionDepth
-            && limit.operation == "decode SLDPRT sparse component path"));
-}
-
 struct CoordinateSystemRecord {
     lane: FeatureInputLane,
-    origin: usize,
     axes: Vec<usize>,
     tail: usize,
 }
@@ -132,7 +93,7 @@ fn coordinate_system_record(
             references: Vec::new(),
             sketch_entities: Vec::new(),
         },
-        origin: origin_offset,
+
         axes: axis_offsets,
         tail,
     }
@@ -160,12 +121,7 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
     );
     let histories = vec![coordinate_system_history()];
     let datums = Datums {
-        frames: coordinate_systems(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &histories,
-            &[record.lane],
-        )
-        .unwrap(),
+        frames: coordinate_systems(&histories, &[record.lane]),
         ..Datums::default()
     };
     let axes = (
@@ -179,13 +135,6 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
 
 #[test]
 fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     let mut record =
         coordinate_system_record("lane", [0.0, 0.0, 0.0], &[[1.0, 0.0, 0.0]], [1, 1, 0]);
     let axis = record.axes[0];
@@ -194,7 +143,7 @@ fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
         record.lane.native_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     assert_eq!(
-        resolved_coordinate_system(&path_ctx, &record.lane.native_payload).unwrap(),
+        resolved_coordinate_system(&record.lane.native_payload),
         Some((
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
@@ -207,14 +156,10 @@ fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
         .lane
         .native_payload
         .splice(record.tail..record.tail, [0, 0]);
-    assert!(
-        resolved_coordinate_system(&path_ctx, &record.lane.native_payload)
-            .unwrap()
-            .is_some()
-    );
+    assert!(resolved_coordinate_system(&record.lane.native_payload).is_some());
     record.lane.native_payload[record.tail] = 1;
     assert_eq!(
-        resolved_coordinate_system(&path_ctx, &record.lane.native_payload).unwrap(),
+        resolved_coordinate_system(&record.lane.native_payload),
         None
     );
 }
@@ -233,11 +178,6 @@ fn solved_coordinate_system_rejects_cross_lane_disagreement() {
         &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         [0, 0, 0],
     );
-    let frames = coordinate_systems(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[coordinate_system_history()],
-        &[first.lane, second.lane],
-    )
-    .unwrap();
+    let frames = coordinate_systems(&[coordinate_system_history()], &[first.lane, second.lane]);
     assert!(frames.is_empty());
 }

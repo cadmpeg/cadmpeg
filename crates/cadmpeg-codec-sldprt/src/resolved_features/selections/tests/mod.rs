@@ -2,6 +2,7 @@
 
 mod compact_edge;
 mod delete_body;
+mod operands;
 mod surfaces;
 
 use super::COMPACT_EDGE_VECTOR_MARKER;

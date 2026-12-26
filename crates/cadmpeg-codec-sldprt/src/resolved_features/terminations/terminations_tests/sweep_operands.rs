@@ -1,10 +1,8 @@
 //! Owned sweep operand roles.
 
-use super::super::{
-    enrich_history_sweep_profiles, sweep_reference_paths, SweepReferencePath,
-    COMPACT_EDGE_VECTOR_MARKER,
-};
+use super::super::{enrich_history_sweep_profiles, sweep_reference_paths, SweepReferencePath};
 use super::{FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
+use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::input_class;

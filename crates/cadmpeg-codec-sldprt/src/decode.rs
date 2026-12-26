@@ -947,10 +947,9 @@ fn design_losses(
 
     let refused_edge_terminals = match native.as_ref() {
         Some(native) => crate::resolved_features::selections::edge_owners::refused_selection_count(
-            ctx,
             &native.feature_histories,
             &native.feature_input_lanes,
-        )?,
+        ),
         None => 0,
     };
     if refused_edge_terminals > 0 {

@@ -129,7 +129,10 @@ fn compact_surface_selections_refuses_legacy_path_nesting_limit() {
         DecodeContext::from_root_bytes(&lane.native_payload, &arena, &DecodePolicy::service())
             .unwrap();
     let selections = crate::resolved_features::selections::compact_surface_selections(
-        &service, &histories, &lane,
+        &service,
+        &histories,
+        &lane,
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(selections.len(), 1);
@@ -140,7 +143,10 @@ fn compact_surface_selections_refuses_legacy_path_nesting_limit() {
     let (limited, _) =
         DecodeContext::from_root_bytes(&lane.native_payload, &arena, &policy).unwrap();
     let error = crate::resolved_features::selections::compact_surface_selections(
-        &limited, &histories, &lane,
+        &limited,
+        &histories,
+        &lane,
+        &mut Vec::new(),
     )
     .unwrap_err();
     assert!(

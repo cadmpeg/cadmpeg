@@ -193,7 +193,7 @@ impl Datums {
         Ok(Self {
             planes: reference_planes(ctx, histories, lanes, length_unit)?,
             points: reference_points(histories, lanes),
-            frames: coordinate_systems(ctx, histories, lanes)?,
+            frames: coordinate_systems(histories, lanes),
             ..Self::default()
         })
     }

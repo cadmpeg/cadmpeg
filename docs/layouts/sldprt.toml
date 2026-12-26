@@ -8687,7 +8687,7 @@ anchor = "+108 stores two zero bytes"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
-contains = "compact_wide_component_path(payload, marker + 18, count),"
+contains = "compact_component_paths(payload, marker + 18, count)"
 note = "The owning component-path parser starts counted entries 18 bytes after the compact marker."
 
 [[record]]
@@ -11259,7 +11259,7 @@ name = "cell_count"
 offset = 82
 type = "u32"
 source = "spec"
-anchor = "+82 | u32 LE | component-vector cell count in `2..65`"
+anchor = "+82 | u32 LE | component-vector cell count, two or more"
 
 [[record.field]]
 name = "path_kind"
@@ -11290,21 +11290,21 @@ source = "spec"
 anchor = "+110 | u16 LE | zero marker tail"
 
 [[record]]
-name = "draft_compact_selection_prefix"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs"
+name = "component_vector_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 kind = "byte"
 section = "2"
 anchor = "The 30-byte fixed prefix starts 12 bytes before the duplicated marker"
 size = 30
 endianness = "little"
-note = "Variable mixed component paths follow this prefix. Offsets begin at the bounded cell field."
+note = "The cells of the component paths follow this header, which every component vector has."
 
 [[record.field]]
-name = "cell_field"
+name = "cell_count"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "a bounded u32 LE cell field in `1..65`"
+anchor = "a nonzero u32 LE cell count"
 
 [[record.field]]
 name = "selection_role"
