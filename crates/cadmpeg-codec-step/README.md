@@ -72,6 +72,47 @@ Coordinates export unchanged in a millimetre representation context whose uncert
 
 [`StepWriteOptions`] sets `FILE_NAME` fields. An absent timestamp emits `1970-01-01T00:00:00` for deterministic output. `product_name` populates `FILE_NAME` and, when no product definitions exist, the single `PRODUCT`. Body names map to solid and shell-based surface model item names on write and read back on decode.
 
+### Part properties and layer membership
+
+The writer writes BOM properties as user-defined attributes of each emitted
+product definition. AP203 edition 1 has no `GENERAL_PROPERTY` and reports
+`product.bom-property-omitted`. The same code reports properties whose product
+definition has no output carrier, whose value is empty, or whose name is reserved
+for semantic text, validation properties, or material properties. Spaces around
+a reserved name do not count. STEP does not identify which attributes a parts
+list uses, so these properties decode as source attributes.
+
+STEP user-defined part attributes with one text, integer, or real value retain
+their name and value on write. Other source attributes remain subject to
+`attribute.source-record-not-written`. A separate product title reports
+`product.title-omitted`.
+
+Material name and density use CAx-IF material properties, except in AP203
+edition 1. Density uses kilograms per cubic millimetre. An explicit part density
+takes precedence over material density. `material.property-not-written` reports
+a conflicting material density, mass, centre of mass, inertia, friction,
+restitution, unsupported targets, repeated material records for one definition,
+and materials without an emitted product definition.
+
+A layer that names a body's mesh uses the mesh item carrier. A hidden body also
+hides its mesh. An item scoped to one occurrence is assigned to the shared
+carrier once; `layer.item-instance-widened` reports this change of scope.
+`layer.item-without-carrier` names each omitted layer item by kind and identity.
+
+### PMI paths and parameter values
+
+A curve-length dimension retains its edge path. Connected occurrence paths use
+`MULTI_LEVEL_REFERENCE_DESIGNATOR` for nested component targets. Disconnected
+paths have no writable target and report `pmi.annotation-not-written`.
+
+A parameter-bound nominal uses the cache selected by the active configuration
+and arrangements. It uses the parameter's tolerance when the dimension states
+none. Negated parameters reverse the deviations
+and their order, and leave out a fit, whose zone is about a positive size;
+`pmi.annotation-reduced` reports the fit. A parameter of unknown or incompatible quantity supplies
+neither a nominal nor a tolerance. `pmi.annotation-reduced` reports the severed
+parameter link, including when its stored value is written.
+
 ### Losses and errors
 
 Review [`ExportReport::losses`] and [`ExportReport::census`] (`EntityCensus::total`) before accepting output:
