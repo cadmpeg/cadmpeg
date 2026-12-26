@@ -62,6 +62,18 @@ fn settle(
     faces: Vec<(i64, SolvedSurfaceGeometry)>,
     recipes: &[&[i64]],
 ) -> (Vec<Option<i64>>, Vec<LossNote>) {
+    settle_with(element, resolved, input, faces, recipes, Vec::new())
+}
+
+/// [`settle`] with the losses `losses` of the earlier projection.
+fn settle_with(
+    element: &str,
+    resolved: &serde_json::Value,
+    input: &serde_json::Value,
+    faces: Vec<(i64, SolvedSurfaceGeometry)>,
+    recipes: &[&[i64]],
+    mut losses: Vec<LossNote>,
+) -> (Vec<Option<i64>>, Vec<LossNote>) {
     let base = feature(
         "f3d:model:feature#base",
         None,
@@ -103,7 +115,6 @@ fn settle(
             .collect();
         records.design_face_operands.push(operand);
     }
-    let mut losses = Vec::new();
     let mut marks = Vec::new();
     resolve(
         &mut ir,
@@ -202,6 +213,58 @@ fn a_midplane_selects_the_one_pair_of_faces_that_it_lies_midway_between() {
     let (slots, losses) = settle("plane", &plane_x(5.0), &midway(), twice, &[&[1], &[2, 5]]);
     assert_eq!(slots, [Some(1), None]);
     assert_code(&losses, F3dLossCode::FeatureDatumElementUnresolved);
+}
+
+#[test]
+fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
+    let earlier = [
+        (F3dLossCode::WorkPlaneInputRolesUnchecked, "datum"),
+        (F3dLossCode::WorkPlaneInputRolesUnchecked, "other"),
+        (F3dLossCode::WorkPlaneOffsetParentInferred, "datum"),
+    ]
+    .map(|(code, feature)| code.note(format!("feature f3d:model:feature#{feature}: assumed")));
+    let faces = || {
+        vec![
+            plane(1, [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            plane(2, [8.0, 5.0, 0.0], [1.0, 0.0, 0.0]),
+            plane(3, [5.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            plane(4, [5.0, 9.0, 0.0], [-1.0, 0.0, 0.0]),
+            plane(5, [8.0, -5.0, 0.0], [1.0, 0.0, 0.0]),
+        ]
+    };
+    let angle = cadmpeg_core::json!({"kind": "angle", "value": {"kind": "literal", "value": 0.0}});
+    let none = serde_json::Value::Null;
+    for (relation, value, x, recipes, withdrawn) in [
+        ("midway", &none, 5.0, [&[1][..], &[2]], true),
+        ("midway", &none, 5.0, [&[1, 3], &[2, 99]], true),
+        ("midway", &none, 6.0, [&[1], &[2]], false),
+        ("midway", &none, 5.0, [&[3], &[4]], false),
+        ("midway", &none, 5.0, [&[1], &[2, 5]], false),
+        ("angle", &angle, 5.0, [&[1], &[2]], false),
+    ] {
+        let records: &[u32] = if relation == "angle" {
+            &[101]
+        } else {
+            &[101, 102]
+        };
+        let (_, losses) = settle_with(
+            "plane",
+            &plane_x(x),
+            &input(relation, records, value.clone()),
+            faces(),
+            &recipes,
+            earlier.to_vec(),
+        );
+        let left = losses
+            .into_iter()
+            .filter(|loss| earlier.contains(loss))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            left,
+            earlier[usize::from(withdrawn)..],
+            "{relation} {x} {recipes:?}"
+        );
+    }
 }
 
 #[test]

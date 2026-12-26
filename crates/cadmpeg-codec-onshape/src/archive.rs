@@ -2,7 +2,6 @@
 //! Bounded ZIP admission and member views.
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use crate::reader::Report;
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath, ZipCompression};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -13,17 +12,13 @@ use cadmpeg_ir::unknown::part::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const SCHEMAS: [&str; 2] = ["dutchman.onshape-bundle/1", "onshape-bundle/1"];
-
-pub(super) fn is_schema_1(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|schema| SCHEMAS.contains(&schema))
-}
 const MEMBERS: usize = 4096;
 const JSON_BYTES: u64 = 32 << 20;
 const EXPANDED_BYTES: u64 = 256 << 20;
 const DIRECTORY_BYTES: u64 = 16 << 20;
+pub(super) const ROWS: usize = 10_000;
+// resource-cap: MAX_REFERENCE_DEPTH = 2
+pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
 const ARCHIVE_ENTRY_PART: &str = "archive-entry";
 
@@ -73,7 +68,7 @@ impl<'a> Bundle<'a> {
         let mut prefixes: Vec<String> = manifest
             .get("elements")
             .and_then(Value::as_array)
-            .filter(|elements| elements.len() <= super::reader::ROWS)
+            .filter(|elements| elements.len() <= ROWS)
             .into_iter()
             .flatten()
             .filter_map(|element| element.get("id").and_then(Value::as_str))
@@ -84,9 +79,7 @@ impl<'a> Bundle<'a> {
                 prefixes.push(root);
             }
         }
-        prefixes.extend(
-            crate::reader::external::entries(&manifest).map(|(_, prefix)| format!("{prefix}/")),
-        );
+        prefixes.extend(external_entries(&manifest).map(|(_, prefix)| format!("{prefix}/")));
         let mut members = BTreeMap::new();
         let mut json = BTreeMap::from([("manifest.json".to_owned(), manifest)]);
         let mut remaining = EXPANDED_BYTES;
@@ -329,7 +322,8 @@ impl<'a> Bundle<'a> {
         &mut self,
         ctx: &DecodeContext<'_>,
         expected: &str,
-        report: &mut Report,
+        losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), Error> {
         let pins: BTreeMap<String, String> = self
             .json
@@ -354,7 +348,7 @@ impl<'a> Bundle<'a> {
                 continue;
             }
             let external_pin = match self.json.get("manifest.json").and_then(|manifest| {
-                crate::reader::external::entries(manifest).find_map(|(entry, prefix)| {
+                external_entries(manifest).find_map(|(entry, prefix)| {
                     path.strip_prefix(prefix)
                         .filter(|tail| tail.starts_with('/'))
                         .map(|_| entry.get("microversionId").and_then(Value::as_str))
@@ -388,8 +382,8 @@ impl<'a> Bundle<'a> {
                             path,
                             (Cause::Unreadable, why),
                             false,
-                            &mut report.notes,
-                            &mut report.parts,
+                            losses,
+                            given_up,
                         )?;
                         omitted.push(path.clone());
                         continue;
@@ -397,7 +391,7 @@ impl<'a> Bundle<'a> {
                 },
             };
             for key in ["sourceMicroversion", "microversionId"] {
-                if let Err(reason) = super::reader::microversion(value, key, expected) {
+                if let Err(reason) = microversion(value, key, expected) {
                     let why = coded(
                         &OnshapeLossCode::MemberUnreadable
                             .note(format!("{path}: {reason}; omitted the member")),
@@ -407,8 +401,8 @@ impl<'a> Bundle<'a> {
                         path,
                         (Cause::Unreadable, why),
                         false,
-                        &mut report.notes,
-                        &mut report.parts,
+                        losses,
+                        given_up,
                     )?;
                     omitted.push(path.clone());
                     break;
@@ -445,31 +439,14 @@ impl<'a> Bundle<'a> {
             given_up,
         )
     }
-    pub(super) fn apply_solved_sketches(&mut self, report: &mut Report) {
-        let studios: Vec<(String, String)> = self
-            .json
-            .keys()
-            .filter_map(|path| {
-                let solved = format!("{}sketches.json", path.strip_suffix("features.json")?);
-                self.json
-                    .contains_key(&solved)
-                    .then(|| (path.clone(), solved))
-            })
-            .collect();
-        for (path, solved) in studios {
-            let Some(mut history) = self.json.remove(&path) else {
-                continue;
-            };
-            if let Some(response) = self.json.get(&solved) {
-                crate::reader::solved::apply(&mut history, response, report);
-            }
-            self.json.insert(path, history);
-        }
+    pub(super) fn json_mut(&mut self) -> &mut BTreeMap<String, Value> {
+        &mut self.json
     }
     pub(super) fn admit_topology(
         &mut self,
         ctx: &DecodeContext<'_>,
-        report: &mut Report,
+        losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), Error> {
         let mut count = 0usize;
         let mut omitted = Vec::new();
@@ -483,7 +460,7 @@ impl<'a> Bundle<'a> {
             let rows = (|| {
                 let mut count = 0usize;
                 let mut add = |length: usize| -> Option<()> {
-                    if length > super::reader::ROWS {
+                    if length > ROWS {
                         return None;
                     }
                     count = count.checked_add(length)?;
@@ -524,14 +501,7 @@ impl<'a> Bundle<'a> {
         for path in omitted {
             self.json.remove(&path);
             let why = format!("{path}: topology exceeds the row limit; omitted the topology table");
-            self.give_up_member(
-                ctx,
-                &path,
-                (Cause::Undecoded, why),
-                true,
-                &mut report.notes,
-                &mut report.parts,
-            )?;
+            self.give_up_member(ctx, &path, (Cause::Undecoded, why), true, losses, given_up)?;
         }
         Ok(ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(count),
@@ -580,6 +550,36 @@ pub(crate) fn source_record(address: &str) -> cadmpeg_ir::ids::Identity {
         &cadmpeg_ir::identity_namespace!("onshape", "bundle", "source"),
         cadmpeg_ir::ids::IdentityKey::encode_key_text(address),
     )
+}
+
+pub(super) fn microversion(row: &Value, key: &str, expected: &str) -> Result<(), String> {
+    if let Some(value) = row.get(key) {
+        let actual = value
+            .as_str()
+            .or_else(|| value.get("theId").and_then(Value::as_str));
+        if actual != Some(expected) {
+            return Err(format!(
+                "{key} does not match the pinned microversion; fetch a new bundle"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn external_entries(manifest: &Value) -> impl Iterator<Item = (&Value, &str)> {
+    manifest
+        .get("external")
+        .and_then(Value::as_array)
+        .filter(|rows| {
+            rows.len() <= ROWS && manifest.get("external_format").and_then(Value::as_u64) == Some(1)
+        })
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let prefix = row.get("fetched")?.as_str()?;
+            (prefix == format!("external/{index}")).then_some((row, prefix))
+        })
 }
 
 fn coded(note: &LossNote) -> String {
@@ -673,7 +673,7 @@ fn studio_prefix(folder: &str, manifest: &Value) -> Option<String> {
 
 fn reference_manifest(name: &str) -> bool {
     let mut remaining = name;
-    for _ in 0..crate::reader::MAX_REFERENCE_DEPTH {
+    for _ in 0..MAX_REFERENCE_DEPTH {
         let Some(path) = remaining.strip_prefix("references/") else {
             return false;
         };

@@ -26,8 +26,8 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
     DesignDerivedBaseOwner, DesignDerivedBaseSource,
 };
 use cadmpeg_f3d_native::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource,
-    DesignDerivedSourceKind::{self, Body, Sketch},
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedListed, DesignDerivedSource,
+    DesignDerivedSourceKind::{self, Body, Component, Occurrence, Sketch},
     Wire,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -46,6 +46,7 @@ const VERSION: &str = "urn:adsk.wipprod:fs.file:vf.SourceKey?version=17";
 fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedContext {
     DesignDerivedContext::try_from(Wire {
         id: format!("{STREAM}:design-derived-context#{record_index}"),
+        external_derived: false,
         byte_offset: u64::from(record_index),
         record_index,
         ordinal: 1,
@@ -71,8 +72,31 @@ fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedCon
                     .collect(),
             })
             .collect(),
+        component_scopes: Vec::new(),
+        component_sources: Vec::new(),
+        listed_sources: Vec::new(),
     })
     .unwrap()
+}
+
+/// A derive record that inserts two components of `Source v17`.
+fn component_context(record_index: u32) -> DesignDerivedContext {
+    let mut context = context(record_index, &[]);
+    context.external_derived = true;
+    context.source_version_urn = None;
+    context.component_scopes = vec![record_index + 1, record_index + 2];
+    let element = |kind, record_index| DesignDerivedSource {
+        kind,
+        record_index,
+        matches_source_identity: IN,
+        other_identity: None,
+    };
+    context.component_sources = vec![vec![element(Occurrence, 77)], vec![element(Occurrence, 78)]];
+    context.listed_sources = vec![DesignDerivedListed {
+        source: element(Component, 79),
+        local_record_index: 600,
+    }];
+    context
 }
 
 /// The records of the scopes of `context`.
@@ -98,8 +122,11 @@ fn link(
         context,
         &Context::new(context).scopes(led.iter().copied()).unwrap(),
     );
-    let form =
-        "the derive record is read in the form that the version of its base type is assumed to select";
+    let form = if context.external_derived {
+        "the derive record is read in the layout that version 3 of its type is assumed to select (DR-4548)"
+    } else {
+        "the derive record is read in the form that the version of its base type is assumed to select"
+    };
     let document = "the document `Source v17` that it names as the source of the derive";
     let read = if field == "value.origin.source" {
         format!("{form}, {document}, and the bodies with the source identity of its root component as the source bodies")
@@ -231,6 +258,63 @@ fn a_record_that_names_no_body_links_the_document() {
         assert_eq!(document.definition, definition_id(&context));
         assert_eq!((unread, unstated), (vec![NONE], Vec::new()));
     }
+}
+
+#[test]
+fn a_listed_element_stays_beside_the_selected_bodies() {
+    let mut context = context(40, &[&[Some((Body, 855, IN))]]);
+    context.listed_sources = component_context(40).listed_sources;
+    context.external_derived = true;
+    let (link, unread, unstated) = link(&context, &all(&context));
+    assert_eq!(picked(&link), Some(vec![855]));
+    let listed = "the source components and joints that the derive record lists";
+    assert_eq!((unread, unstated), (Vec::new(), vec![listed]));
+}
+
+#[test]
+fn the_item_of_a_derive_of_components_names_what_its_link_leaves_out() {
+    let contexts = [component_context(40)];
+    let item = feature(40, native());
+    let mut projected = Projected::default();
+    projected
+        .items
+        .insert(item.id.clone(), (STREAM.to_owned(), 40));
+    projected.features.push(item.clone());
+    let mut documents = BTreeMap::from([(String::new(), projected)]);
+    let (mut marks, mut incomplete, mut losses) = (Vec::new(), BTreeSet::new(), Vec::new());
+    link_items(
+        &mut documents,
+        &index(&contexts),
+        &[],
+        (&mut marks, &mut incomplete),
+        &mut losses,
+    );
+    let FeatureOperation::Stored {
+        bodies: None,
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &documents[""].features[0].definition.operation
+    else {
+        panic!("a link");
+    };
+    assert_eq!(
+        link.source.as_ref().map(|source| &source.picks),
+        Some(&Picks::Unread)
+    );
+    let document = link.document.as_ref().expect("the document");
+    assert_eq!(document.definition, definition_id(&contexts[0]));
+    assert_eq!(incomplete, BTreeSet::from([item.id.clone()]));
+    let assumed = linked(&contexts[0], &[]).assumed;
+    assert_eq!(
+        losses,
+        [
+            F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                "feature {}: the design operation does not state the source components and joints that the derive record lists, the source occurrences and the scopes that insert them, the frame of the derived bodies, the associativity of the link.",
+                item.id
+            )),
+            F3dLossCode::FeatureDerivedSourceAssumed.note(format!("feature {}: {assumed}.", item.id)),
+        ]
+    );
 }
 
 #[test]
@@ -510,6 +594,26 @@ fn the_records_of_one_cloud_file_version_share_one_definition() {
     });
     assert_eq!(found, [0, 3]);
     assert_eq!(losses, [shared(50, "Other v17", "another name", 40)]);
+}
+
+#[test]
+fn a_message_names_a_document_whose_stored_name_is_a_path_without_its_folders() {
+    let path = "C:\\Users\\Somebody\\Other v17";
+    let (_, losses) = definitions_of([40, 50], |contexts| {
+        contexts[1].source_name = path.to_owned();
+    });
+    assert_eq!(losses, [shared(50, "Other v17", "another name", 40)]);
+    for source in [None, Some((DesignDerivedSourceKind::Body, 855, IN))] {
+        let mut record = context(40, &[&[source]]);
+        record.source_name = path.to_owned();
+        let link = linked(&record, &Context::new(&record).scopes([41]).unwrap());
+        assert!(
+            link.assumed.contains("the document `Other v17`"),
+            "{}",
+            link.assumed
+        );
+        assert!(!link.assumed.contains("Somebody"), "{}", link.assumed);
+    }
 }
 
 /// The loss of the record `record`, whose document `name` has `other` than

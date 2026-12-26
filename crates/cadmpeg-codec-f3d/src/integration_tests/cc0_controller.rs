@@ -21,9 +21,79 @@ fn controller_1wire_rgbw_corpus_decode() {
         .unwrap();
     controller_manifest_feature_families_and_closed_bodies(&decoded);
     controller_1wire_rgbw_corpus_decodes_display_names(&decoded);
+    compact_angle_planes_turn_about_their_sketch_lines(&decoded);
     controller_fillets_state_the_settings_of_padded_flag_runs(&decoded);
 }
 
+/// Three angle planes store one selection, which names a sketch line. The
+/// lines run along -y, +x, and +z.
+fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
+    use cadmpeg_ir::design::construction::{InputReference, Relation};
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::geometry::InlineSurface;
+    use cadmpeg_ir::math::Vector3;
+
+    let mut references = Vec::new();
+    for feature in &decoded.ir().design.features {
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            continue;
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            continue;
+        };
+        let [axis, parent] = plane.inputs.as_slice() else {
+            continue;
+        };
+        if parent
+            .role
+            .as_ref()
+            .is_none_or(|role| role.relation != Relation::Angle)
+        {
+            continue;
+        }
+        let [axis, parent] = [axis, parent].map(|input| {
+            let Some(InputReference::Picks(selection)) = &input.reference else {
+                panic!("an angle plane input without picks")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("an unread angle plane input")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one pick for each input")
+            };
+            pick
+        });
+        assert!(matches!(axis.target, PickTarget::SketchEntity(_)));
+        let Some(InlineSurface::Plane(surface)) = parent
+            .witness
+            .as_ref()
+            .and_then(|witness| witness.surface.as_ref())
+        else {
+            panic!("a witness plane")
+        };
+        references.push(*surface.frame().axis());
+    }
+    let expected = [
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ];
+    assert_eq!(references.len(), expected.len());
+    for (reference, expected) in references.into_iter().zip(expected) {
+        assert!(
+            (Vector3::from(reference) - expected).norm() < 1e-9,
+            "{reference:?}"
+        );
+    }
+    let assumed = decoded.report().losses.iter().filter(|loss| {
+        loss.code == crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind()
+            && loss.message.contains("are assumed (open item DR-12)")
+    });
+    assert_eq!(assumed.count(), expected.len());
+}
+
+/// Every Fillet of the controller stores nonzero padding in its current flag
+/// run, and one set of tangent-continuous edges with rolling-ball corners.
 fn controller_fillets_state_the_settings_of_padded_flag_runs(decoded: &DecodeResult) {
     let mut fillets = 0;
     for feature in &decoded.ir().design.features {
