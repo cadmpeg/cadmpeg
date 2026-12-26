@@ -132,25 +132,6 @@ pub(in crate::history) fn own_operand_names(
     })
 }
 
-/// The one face of `topology` that repeats in full every name of the first
-/// prefix operand of `operand`, also where the nodes of its recipe do not read.
-pub(in crate::history) fn face_with_every_full_name(
-    operand: &DesignFaceOperand,
-    topology: &AsmHistoricalTopology,
-    work: &WorkBudget,
-) -> Result<Option<i64>, BudgetExhausted> {
-    let Some(references) = own_references(operand) else {
-        return Ok(None);
-    };
-    let faces = topology.faces.iter().copied().collect();
-    let names = own_names(&references);
-    let mut carrying = carried_names(&faces, &names, topology, work)?
-        .into_iter()
-        .filter(|(_, repeated)| repeated.len() == names.len())
-        .map(|(face, _)| face);
-    Ok(carrying.next().filter(|_| carrying.next().is_none()))
-}
-
 /// Whether the first prefix operand of `operand` names faces of `topology` and
 /// none of the resolved faces, also where the nodes of its recipe do not read.
 pub(in crate::history) fn contradicts_resolved_faces(
@@ -351,19 +332,9 @@ fn carried_own_names(
     topology: &AsmHistoricalTopology,
     work: &WorkBudget,
 ) -> Result<(BTreeMap<i64, BTreeSet<usize>>, usize), BudgetExhausted> {
-    if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
-        return Ok((BTreeMap::new(), 0));
-    }
-    let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
+    let Some(references) = own_references(operand) else {
         return Ok((BTreeMap::new(), 0));
     };
-    let references = operand
-        .recipe_references
-        .iter()
-        .zip(ordinals)
-        .filter(|(_, ordinal)| *ordinal == 0)
-        .map(|(reference, _)| reference)
-        .collect::<Vec<_>>();
     let faces = topology.faces.iter().copied().collect();
     let names = own_names(&references);
     let carried = carried_names(&faces, &names, topology, work)?;

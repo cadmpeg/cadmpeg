@@ -567,8 +567,11 @@ fn face_of_own_names(
     own_name_face(operand, topology, index, withdrawals).or_else(|| {
         let work =
             cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
-        let named =
-            super::face_recipe::own_name::face_with_every_full_name(operand, topology, &work);
+        let named = super::face_recipe::own_name::faces_with_every_name(operand, topology, &work)
+            .map(|faces| {
+                let mut faces = faces.into_iter();
+                faces.next().filter(|_| faces.next().is_none())
+            });
         own_name_within_work(operand, named, withdrawals)
     })
 }
