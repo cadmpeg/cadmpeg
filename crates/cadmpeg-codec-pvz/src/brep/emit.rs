@@ -38,6 +38,7 @@ use cadmpeg_ir::Exactness;
 use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
+use super::residue;
 use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};
 use super::topology::{self, Topology};
 use crate::loss::PvzLossCode;
@@ -169,15 +170,24 @@ fn emit_with_work(
     sink: &mut Sink<'_>,
     work: usize,
 ) -> Result<Vec<BodyId>, CodecError> {
+    sink.losses
+        .extend(residue::unread_records(ctx, exact, sink.member)?);
+    sink.losses
+        .extend(residue::unknown_bits(ctx, exact, sink.member)?);
+    sink.losses
+        .extend(residue::unbounded_faces(ctx, exact, sink.member)?);
     let mut tally = LossTally::default();
     tally.add(PvzLossCode::ExactRecordUninterpreted, exact.opaque.len());
-    let unbounded = exact
-        .faces
-        .iter()
-        .filter(|face| face.loops.is_empty())
-        .count();
-    tally.add(PvzLossCode::ExactFaceUnboundedOmitted, unbounded);
-    if unbounded == exact.faces.len() {
+    if exact.faces.iter().all(|face| face.loops.is_empty()) {
+        let face_id = |index| Ids { scope }.face(Ids::pair(index, 0));
+        sink.losses.extend(residue::left_out_faces(
+            ctx,
+            exact,
+            sink.member,
+            None,
+            None,
+            face_id,
+        )?);
         tally.notes(sink);
         return Ok(Vec::new());
     }
@@ -193,7 +203,22 @@ fn emit_with_work(
         dropped: BTreeSet::new(),
     };
     let bodies = writer.write()?;
-    let Writer { tally, sink, .. } = writer;
+    let Writer {
+        tally, sink, ids, ..
+    } = writer;
+    let open = sink
+        .geometry
+        .bodies
+        .iter()
+        .find(|body| body.kind == BodyKind::Sheet && bodies.contains(&body.id));
+    sink.losses.extend(residue::left_out_faces(
+        ctx,
+        exact,
+        sink.member,
+        Some(&topology),
+        open.map(|body| &body.id),
+        |index| ids.face(Ids::pair(index, 0)),
+    )?);
     tally.notes(sink);
     Ok(bodies)
 }
@@ -660,6 +685,12 @@ impl Writer<'_, '_, '_, '_> {
 
     fn write_vertices(&mut self, used: &BTreeSet<usize>) -> Result<(), CodecError> {
         for vertex in used {
+            if self.topology.unplaced.contains(vertex) {
+                return Err(CodecError::NotImplemented(format!(
+                    "exact-stream vertex {vertex} has no position: no edge at it has a curve that \
+                     evaluates, and no coedge at it has a pcurve that evaluates"
+                )));
+            }
             let point_id = self.ids.point(*vertex);
             let position = finite_point(self.topology.vertices[*vertex])?;
             let tolerance = (self.topology.vertex_spread[*vertex] * SPREAD_MARGIN)

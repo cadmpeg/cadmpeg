@@ -3,6 +3,7 @@
 
 use super::curve_conversion::angularly_equal;
 use super::free_edge::{FreeEdge, FreeSpan};
+use super::spline_extension::extended_curve;
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
@@ -1002,16 +1003,20 @@ fn second_axis(first: Vector3, column: Vector3) -> Option<Vector3> {
 /// less than the Global minimum resolution from where its orthonormal frame
 /// places it.
 ///
-/// Global field 20 bounds each model-space coordinate, so a point before the
-/// placement is no farther from its origin than the diagonal of that bound
-/// plus the length of the translation. `None` where the file gives no bound,
-/// or where the frame moves a point at that distance by the resolution.
+/// An entity that states its points bounds their distance from the origin
+/// before the placement. For another entity, Global field 20 bounds each
+/// model-space coordinate, so the distance is no more than the diagonal of
+/// that bound plus the length of the translation. `None` where neither gives a
+/// bound, or where the frame moves a point at that distance by the resolution.
 fn handedness_within_resolution(
     columns: [Vector3; 3],
     translation: Vector3,
     matrices: MatrixContext,
 ) -> Option<f64> {
-    let reach = matrices.maximum_coordinate_mm? * 3.0_f64.sqrt() + translation.norm();
+    let reach = match matrices.definition_reach_mm {
+        Some(reach) => reach,
+        None => matrices.maximum_coordinate_mm? * 3.0_f64.sqrt() + translation.norm(),
+    };
     let first = unit_vector(columns[0])?;
     let second = second_axis(first, columns[1])?;
     let perpendicular = first.cross(second);
@@ -1320,7 +1325,18 @@ pub(crate) fn resolve_transform(
             [first.z, second.z, third.z, values[11]],
         ])
         .ok_or(TransformFailure::NonFiniteScaled(sequence))?;
-        let parent = resolve_transform(entry.transform, entries, records, matrices, path, ctx)?;
+        let parent_matrices = MatrixContext {
+            definition_reach_mm: None,
+            ..matrices
+        };
+        let parent = resolve_transform(
+            entry.transform,
+            entries,
+            records,
+            parent_matrices,
+            path,
+            ctx,
+        )?;
         parent
             .compose(local)
             .map_err(|_| TransformFailure::NonFiniteComposed(sequence))
@@ -1734,6 +1750,8 @@ pub(crate) struct SourceSequences {
     points: BTreeMap<PointId, u32>,
     body_neutral_forms: BTreeMap<BodyId, u32>,
     consumed_dependencies: BTreeSet<u32>,
+    unjoined_composites: BTreeSet<u32>,
+    assumed_offset_sides: BTreeSet<u32>,
 }
 
 impl SourceSequences {
@@ -1750,6 +1768,27 @@ impl SourceSequences {
 
     pub(super) fn record_consumed_dependency(&mut self, sequence: u32) {
         self.consumed_dependencies.insert(sequence);
+    }
+
+    /// Records a Type 102 whose children do not join in their own coordinates.
+    /// The coordinates of a parameter-space curve are those of its support, so
+    /// the support decides whether its children are apart.
+    pub(super) fn record_unjoined_composite(&mut self, sequence: u32) {
+        self.unjoined_composites.insert(sequence);
+    }
+
+    pub(super) fn unjoined_composites(&self) -> &BTreeSet<u32> {
+        &self.unjoined_composites
+    }
+
+    /// Records a Type 140 that took a likely side of its support. Its faces,
+    /// which come later, can show that side.
+    pub(super) fn record_assumed_offset_side(&mut self, sequence: u32) {
+        self.assumed_offset_sides.insert(sequence);
+    }
+
+    pub(super) fn assumed_offset_sides(&self) -> &BTreeSet<u32> {
+        &self.assumed_offset_sides
     }
 
     pub(crate) fn is_consumed_dependency(&self, sequence: u32) -> bool {
@@ -2190,19 +2229,19 @@ fn stage_type126_entry(
     };
     // IGES PROP4 is informational; neutral evaluation uses the
     // serialized active carrier without periodic parameter wrapping.
-    let nurbs = match NurbsCurve::from_checked_lanes(degree, knots, control_points, weights, false)
-    {
-        Ok(nurbs) => nurbs,
-        Err(error) => {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("spline cardinalities are inconsistent: {error}"),
-            );
-            return Ok((losses, None));
-        }
-    };
+    let mut nurbs =
+        match NurbsCurve::from_checked_lanes(degree, knots, control_points, weights, false) {
+            Ok(nurbs) => nurbs,
+            Err(error) => {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("spline cardinalities are inconsistent: {error}"),
+                );
+                return Ok((losses, None));
+            }
+        };
     let within_resolution = |bound: f64, excess: f64, inner: f64| -> Result<bool, CodecError> {
         if !(excess > 0.0
             && inner >= domain_start.get()
@@ -2237,12 +2276,12 @@ fn stage_type126_entry(
             parameter_range[1] = domain_end;
         }
     }
-    let Some(parameter_interval) =
-        IncreasingParameterInterval::between(parameter_range[0], parameter_range[1]).filter(|_| {
-            parameter_range[0].get() >= domain_start.get()
-                && parameter_range[1].get() <= domain_end.get()
-        })
-    else {
+    let extended = IncreasingParameterInterval::between(parameter_range[0], parameter_range[1])
+        .and_then(|interval| {
+            let extended = extended_curve(&nurbs, interval.endpoints()).ok()?;
+            Some((interval, extended))
+        });
+    let Some((parameter_interval, extended)) = extended else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2251,6 +2290,18 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
+    if let Some(extended) = extended {
+        nurbs = extended;
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            crate::loss::IgesLossCode::SplineDomainExtended,
+            format_args!(
+                "the parameter range leaves the spline knot domain; the end spans are extended to \
+                 the range"
+            ),
+        );
+    }
     let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
         cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, parameter_range[0].get()),
     )?)?
@@ -2468,21 +2519,28 @@ pub(crate) fn project_geometry(
             continue;
         }
         let values = values.map(|value| value.get() * factor);
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let [plane_z, center_x, center_y, start_x, start_y, end_x, end_y] = values;
+        let arc_radius = (start_x - center_x)
+            .hypot(start_y - center_y)
+            .max((end_x - center_x).hypot(end_y - center_y));
+        let matrices = MatrixContext {
+            definition_reach_mm: Some((center_x.hypot(center_y) + arc_radius).hypot(plane_z)),
+            ..global.matrix_context()
+        };
+        let transform = match entry_transform(entry, &entries, &records, matrices, ctx) {
+            Ok(transform) => transform,
+            Err(error) => {
+                let message = error.non_resource()?;
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    message.needs(),
+                    message.cause(),
+                    format_args!("{message}"),
+                );
+                continue;
+            }
+        };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
             .map(cadmpeg_ir::units::FiniteVector3::get)
@@ -3082,6 +3140,7 @@ pub(crate) fn project_geometry(
     trimming_projection.merge_into(&mut decoded, &mut losses);
 
     let mut supports = BTreeMap::new();
+    let trimmed_faces = ir.geometry.faces.len();
     super::brep::project(
         ir,
         directory,
@@ -3092,6 +3151,14 @@ pub(crate) fn project_geometry(
         &mut supports,
     )?
     .merge_into(&mut decoded, &mut losses);
+    losses.extend(super::surfaces::offset_side::charge_assumed(
+        ir,
+        &ir.geometry.faces[trimmed_faces..],
+        &entries,
+        global,
+        &sequences,
+        ctx,
+    )?);
 
     super::csg::project(ir, directory, parameters, global, ctx)?
         .merge_into(&mut decoded, &mut losses);

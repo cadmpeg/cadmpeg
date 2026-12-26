@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{moved_face_selection, selection_among, FaceChanges};
+use super::{
+    group_selection, moved_face_selection, recipe_face_selection, selected_in_topologies,
+    selection_among, FaceChanges, GroupFit,
+};
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -268,26 +271,214 @@ fn cone_output(apex_z: f64, half_angle: f64) -> AsmHistoricalTopology {
         ..cone_input()
     }
 }
-#[test]
-fn a_cone_and_an_unchanged_cylinder_leave_the_plane_and_the_cylinder_selected() {
+/// Faces 10, 30, 50 and 60 of a plane, a cylinder and two cones, before and
+/// after the plane and the cones rise by 2 along the axis of the cylinder.
+fn stepped_shaft() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut before = cone_input();
-    before.faces.push(30);
-    before.face_surfaces.push(binding(30, 300));
+    before.faces = vec![10, 30, 50, 60].into();
+    before.face_surfaces = vec![
+        binding(10, 100),
+        binding(30, 300),
+        binding(50, 500),
+        binding(60, 600),
+    ]
+    .into();
     before.surface_cylinders = vec![cylinder_at(300, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
+    before.surface_cones = vec![cone_rows(500, -1.0, 0.5), cone_rows(600, -3.0, 0.5)].into();
     let mut after = cone_output(1.0, 0.5);
-    after.faces.push(30);
-    after.face_surfaces.push(binding(30, 310));
+    after.faces = vec![10, 30, 50, 60].into();
+    after.face_surfaces = vec![
+        binding(10, 110),
+        binding(30, 310),
+        binding(50, 510),
+        binding(60, 610),
+    ]
+    .into();
     after.surface_cylinders = vec![cylinder_at(310, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
-    let updated: BTreeSet<i64> = [10, 30, 50].into_iter().collect();
+    after.surface_cones = vec![cone_rows(510, 1.0, 0.5), cone_rows(610, -1.0, 0.5)].into();
+    (before, after)
+}
+fn grouped(
+    slots: &[i64],
+    changes: &FaceChanges,
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+) -> [Option<Vec<i64>>; 2] {
+    let members = (1..).take(slots.len()).collect::<Vec<u32>>();
+    let operands = members
+        .iter()
+        .zip(slots)
+        .map(|(&record, &slot)| member(record, "bounded_face", &[slot]))
+        .collect::<Vec<_>>();
+    let operands = operands.iter().collect::<Vec<_>>();
     let motion = translate(0.0, 0.0, 2.0);
+    let fit = GroupFit::read(&members, &motion, changes, before, after);
+    let recipes = recipe_face_selection(&members, &operands, before);
+    [None, recipes].map(|recipes| group_selection(fit.as_ref(), recipes, || None))
+}
+#[test]
+fn the_members_decide_between_a_moved_cone_and_an_unchanged_cylinder() {
+    let (before, after) = stepped_shaft();
+    let one_cone = changes(&[10, 30, 50], &[], &[]);
+    let two_cones = changes(&[10, 30, 50, 60], &[], &[]);
+    for (slots, changes) in [
+        ([10, 30], &one_cone),
+        ([10, 50], &one_cone),
+        ([10, 30], &two_cones),
+        ([10, 60], &two_cones),
+    ] {
+        let read = grouped(&slots, changes, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+    assert_eq!(grouped(&[10, 60], &one_cone, &before, &after), [None, None]);
+    let plane = grouped(&[10], &two_cones, &before, &after);
+    assert_eq!(plane, [Some(vec![10]), Some(vec![10])]);
+}
+#[test]
+fn a_moved_cone_or_a_resting_cylinder_that_is_stored_again_is_a_candidate_too() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 30, 51].into();
+    after.face_surfaces = vec![binding(10, 110), binding(30, 310), binding(51, 510)].into();
+    let cone = changes(&[10, 30], &[50], &[51]);
+    for slots in [[10, 30], [10, 50]] {
+        let read = grouped(&slots, &cone, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+    let plane = grouped(&[10], &cone, &before, &after);
+    assert_eq!(plane, [Some(vec![10]), Some(vec![10])]);
+
+    after.faces = vec![10, 31, 50].into();
+    after.face_surfaces = vec![binding(10, 110), binding(31, 310), binding(50, 510)].into();
+    let cylinder = changes(&[10, 50], &[30], &[31]);
+    for slots in [[10, 30], [10, 50]] {
+        let read = grouped(&slots, &cylinder, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+}
+#[test]
+fn a_resting_cylinder_that_is_stored_again_completes_the_selection() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 31].into();
+    after.face_surfaces = vec![binding(10, 110), binding(31, 310)].into();
+    let cylinder = changes(&[10], &[30], &[31]);
     assert_eq!(
-        moved_face_selection(&[1, 2], &motion, &updated, &before, &after),
-        Some(vec![10, 30])
+        grouped(&[10, 30], &cylinder, &before, &after),
+        [Some(vec![10, 30]), Some(vec![10, 30])]
     );
     assert_eq!(
-        moved_face_selection(&[1, 2, 3], &motion, &updated, &before, &after),
-        None
+        grouped(&[10], &cylinder, &before, &after),
+        [Some(vec![10]), Some(vec![10])]
     );
+}
+#[test]
+fn a_deleted_face_that_nothing_replaces_is_a_candidate_too() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 30, 50].into();
+    let beside_cylinder = changes(&[10, 30], &[60], &[]);
+    assert_eq!(
+        grouped(&[10, 60], &beside_cylinder, &before, &after),
+        [Some(vec![10, 30]), Some(vec![10, 60])]
+    );
+    let beside_cone = changes(&[10, 50], &[60], &[]);
+    for slots in [[10, 50], [10, 60]] {
+        let read = grouped(&slots, &beside_cone, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+}
+#[test]
+fn a_moved_cone_beside_more_deleted_faces_than_missing_members_leaves_the_selection_open() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 50].into();
+    let beside_two = changes(&[10, 50], &[30, 60], &[]);
+    for slots in [[10, 30], [10, 50], [10, 60]] {
+        let read = grouped(&slots, &beside_two, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+}
+#[test]
+fn the_members_can_leave_out_a_moved_face_beside_a_moved_cone() {
+    let (before, after) = tangent_shaft();
+    let cone = changes(&[10, 50, 70], &[], &[]);
+    for slots in [[10, 50], [50, 70], [10, 70]] {
+        let read = grouped(&slots, &cone, &before, &after);
+        assert_eq!(read, [Some(vec![10, 70]), Some(slots.to_vec())]);
+    }
+    let no_cone = changes(&[10, 30, 70], &[], &[]);
+    assert_eq!(
+        grouped(&[10, 30], &no_cone, &before, &after),
+        [Some(vec![10, 70]), None]
+    );
+    let cylinder = changes(&[10, 30, 50], &[], &[]);
+    assert_eq!(
+        grouped(&[30], &cylinder, &before, &after),
+        [Some(vec![10]), None]
+    );
+}
+#[test]
+fn candidates_that_number_the_missing_members_complete_the_selection() {
+    let (before, after) = tangent_shaft();
+    let few = changes(&[10, 30, 50], &[], &[]);
+    assert_eq!(
+        grouped(&[10, 30, 70], &few, &before, &after),
+        [Some(vec![10, 30, 50]), None]
+    );
+    let four = [10, 30, 60, 70];
+    assert_eq!(
+        grouped(&four, &few, &before, &after),
+        [None, Some(four.to_vec())]
+    );
+}
+#[test]
+fn a_group_whose_changed_faces_are_cones_selects_among_them() {
+    let (before, after) = stepped_shaft();
+    let cones = changes(&[50, 60], &[], &[]);
+    assert_eq!(
+        grouped(&[50, 60], &cones, &before, &after),
+        [Some(vec![50, 60]), Some(vec![50, 60])]
+    );
+    assert_eq!(
+        grouped(&[50], &cones, &before, &after),
+        [None, Some(vec![50])]
+    );
+}
+#[test]
+fn moved_cones_that_number_the_missing_members_outweigh_fewer_unchanged_cylinders() {
+    let (before, after) = stepped_shaft();
+    let two_cones = changes(&[10, 30, 50, 60], &[], &[]);
+    assert_eq!(
+        grouped(&[10, 50, 60], &two_cones, &before, &after),
+        [Some(vec![10, 50, 60]), Some(vec![10, 50, 60])]
+    );
+    assert_eq!(
+        grouped(&[10, 30, 50], &two_cones, &before, &after),
+        [Some(vec![10, 50, 60]), Some(vec![10, 30, 50])]
+    );
+}
+#[test]
+fn an_open_group_excludes_a_face_that_no_member_can_select() {
+    let (before, after) = tangent_shaft();
+    let motion = translate(0.0, 0.0, 2.0);
+    let excluded = |members: &[u32], updated: &[i64]| {
+        let changes = changes(updated, &[], &[]);
+        let fit = GroupFit::read(members, &motion, &changes, &before, &after).unwrap();
+        [10, 30, 50, 60, 70].map(|face| fit.excludes(face))
+    };
+    assert_eq!(
+        excluded(&[1, 2], &[10, 30, 50]),
+        [false, false, false, true, true]
+    );
+    assert_eq!(excluded(&[1, 2], &[10, 50]), [false; 5]);
+    assert_eq!(excluded(&[1], &[10, 30, 50]), [false; 5]);
+}
+/// [`stepped_shaft`] with a second plane, face 70, that rises with the first.
+fn tangent_shaft() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let (mut before, mut after) = stepped_shaft();
+    for (state, surface, height) in [(&mut before, 700, 6.0), (&mut after, 710, 8.0)] {
+        state.faces.push(70);
+        state.face_surfaces.push(binding(70, surface));
+        state.surface_planes.push(plane(surface, height));
+    }
+    (before, after)
 }
 fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
     let set = |faces: &[i64]| faces.iter().copied().collect::<BTreeSet<i64>>();
@@ -410,15 +601,19 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
     );
     let operand = member(21, "bounded_face", &[]);
     assert_eq!(
-        crate::history::face_motion::offset_face_selection(
-            Length::new(2.0).unwrap(),
+        selected_in_topologies(
+            &[21],
+            &FaceMotion::Offset {
+                distance: Length::new(2.0).unwrap(),
+            },
             &history,
             (&history.states()[1], &history.states()[0]),
             (&input(), &top_moves_up()),
-            &[21],
-            &operand,
+            &[&operand],
         ),
         Some(vec![10])
     );
     assert_eq!(operand.record_index(), 21);
 }
+
+mod merged_pieces;

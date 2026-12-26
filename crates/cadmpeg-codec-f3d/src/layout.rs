@@ -3170,8 +3170,8 @@ pub(crate) mod standard_sweep_prologue {
 /// Offsets are relative to the result-operation u32 of the Sweep scope.
 /// ```
 pub(crate) mod six_lane_sweep_controls {
-    /// Offset of `lead_flag` (`u8`). Spec §3.1.
-    pub(crate) const LEAD_FLAG: usize = 4;
+    /// Offset of `chain_selection_flag` (`u8`). Spec §3.1.
+    pub(crate) const CHAIN_SELECTION_FLAG: usize = 4;
     /// Offset of `lead_word` (`u32`, little-endian). Spec §3.1.
     pub(crate) const LEAD_WORD: usize = 5;
     /// Offset of `zero_pair` (`bytes[2]`). Spec §3.1.
@@ -3198,8 +3198,8 @@ pub(crate) mod six_lane_sweep_controls {
 /// Offsets are relative to the result-operation u32 of the Sweep scope.
 /// ```
 pub(crate) mod short_six_lane_sweep_controls {
-    /// Offset of `lead_flag` (`u8`). Spec §3.1.
-    pub(crate) const LEAD_FLAG: usize = 4;
+    /// Offset of `chain_selection_flag` (`u8`). Spec §3.1.
+    pub(crate) const CHAIN_SELECTION_FLAG: usize = 4;
     /// Offset of `guide_flag` (`u8`). Spec §3.1.
     pub(crate) const GUIDE_FLAG: usize = 5;
     /// Offset of `zero_byte` (`u8`). Spec §3.1.
@@ -5166,10 +5166,10 @@ pub(crate) mod sketch_extrude_boolean_scope_frame {
 /// Offsets are relative to the recipe's indexed header. The record has no paired header; the next indexed header starts at offset 88.
 /// ```
 pub(crate) mod body_recipe_single_entry {
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const ZERO_RUN_10: usize = 11;
     /// Offset of `entry_count` (`u32`, little-endian). Spec §Records of a design with several sketch-driven Extrudes.
     pub(crate) const ENTRY_COUNT: usize = 33;
-    /// Offset of `identity_text_length` (`u32`, little-endian). Spec §Records of a design with several sketch-driven Extrudes.
-    pub(crate) const IDENTITY_TEXT_LENGTH: usize = 37;
 }
 
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
@@ -11225,6 +11225,30 @@ pub(crate) mod thread_owner_extended_scope_prefix {
     pub(crate) const ENTRY_COUNT: usize = 34;
 }
 
+/// Byte offsets for the `work_axis_scope_prefix` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`.
+/// ```
+pub(crate) mod work_axis_scope_prefix {
+    /// Offset of `property_presence` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_PRESENCE: usize = 20;
+}
+
+/// Byte offsets for the `work_axis_scope_body` record.
+///
+/// Spec §3.1. Record length 13 B.
+///
+/// ```text
+/// Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block.
+/// ```
+pub(crate) mod work_axis_scope_body {
+    /// Offset of `axis_entity_marker` (`u8`). Spec §3.1.
+    pub(crate) const AXIS_ENTITY_MARKER: usize = 4;
+}
+
 /// Byte offsets for the `constructed_plane_entity_prefix` record.
 ///
 /// Spec §3.1. Record length 21 B.
@@ -12673,6 +12697,46 @@ pub(crate) mod sketch_item_dimension_frame_angular {
     pub(crate) const LEN: usize = 146;
     /// Offset of `angle` (`f64`, little-endian). Spec §Records of a Sketch item.
     pub(crate) const ANGLE: usize = 0;
+    /// Offset of `quadrant` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const QUADRANT: usize = 8;
+    /// Offset of `first_line_end` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const FIRST_LINE_END: usize = 18;
+    /// Offset of `first_line_start` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const FIRST_LINE_START: usize = 42;
+    /// Offset of `second_line_end` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SECOND_LINE_END: usize = 66;
+    /// Offset of `second_line_start` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SECOND_LINE_START: usize = 90;
+}
+
+/// Byte offsets for the `sketch_item_dimension_frame_tangent` record.
+///
+/// Spec §Records of a Sketch item. Record length 251 B.
+///
+/// ```text
+/// Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_tangent {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 251;
+    /// Offset of `prefix_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT: usize = 0;
+    /// Stated value of `prefix_count` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_VALUE: u32 = 0x0000_0002;
+    /// Offset of `prefix_count_2` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_2: usize = 20;
+    /// Stated value of `prefix_count_2` (`u32`). Spec §Records of a Sketch item.
+    pub(crate) const PREFIX_COUNT_2_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO: usize = 120;
+    /// Stated value of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 121;
+    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `value` (`f64`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const VALUE: usize = 219;
 }
 
 /// Byte offsets for the `sketch_item_dimension_frame_text` record.
@@ -14668,6 +14732,10 @@ pub(crate) mod circular_pattern_linked_axis_record {
 pub(crate) mod circular_pattern_typed_linked_axis_record {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 495;
+    /// Offset of `selection_link_one` (`bytes[51]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 148;
+    /// Offset of `selection_link_two` (`bytes[51]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 199;
 }
 
 /// Byte offsets for the `assembly_ownerless_as_built_scope` record.

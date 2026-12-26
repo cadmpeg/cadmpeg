@@ -27,7 +27,9 @@
 
 pub(super) mod compact;
 pub(super) mod joined;
+pub(super) mod new_body;
 pub(super) mod overlap;
+pub(super) mod placed;
 pub(super) mod spatial;
 
 use std::collections::{HashMap, HashSet};
@@ -64,7 +66,6 @@ const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
 const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
 pub(super) const PARALLEL_CAP: f64 = 1e-9;
-const STRAIGHT_CARRIER: f64 = 1e-9;
 pub(super) const SIDE_OFFSET: f64 = 4.0;
 
 const CURVE_SAMPLES: u32 = 64;
@@ -82,11 +83,15 @@ pub(super) struct PlaneFrame {
 
 impl PlaneFrame {
     fn of_sketch(sketch: &crate::design::sketches::Sketch) -> Self {
+        Self::of_frame(sketch.frame)
+    }
+
+    fn of_frame(frame: crate::design::sketches::SketchFrame) -> Self {
         let crate::design::sketches::SketchFrame {
             origin,
             normal,
             u_axis: u,
-        } = sketch.frame;
+        } = frame;
         let (normal, u) = (normal.get(), u.get());
         Self {
             origin: origin.get(),
@@ -1882,10 +1887,8 @@ fn edge_piece(
             let off_line = |point: Point3| {
                 point.vector_from(axis.origin).cross(direction).norm() / direction.norm()
             };
-            if direction.cross(chord).norm() <= STRAIGHT_CARRIER * direction.norm() * chord.norm()
-                && off_line(from) <= tolerance
-                && off_line(to) <= tolerance
-            {
+            let along_line = chord.dot(direction).abs() / direction.norm();
+            if along_line > tolerance && off_line(from) <= tolerance && off_line(to) <= tolerance {
                 return match interior {
                     Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((PlanarSegment::Line { start, end }, None)),

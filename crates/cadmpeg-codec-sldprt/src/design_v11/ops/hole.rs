@@ -292,6 +292,8 @@ impl<'a> Reader<'a> {
         Some(
             if !own.is_empty() && context.last_body.as_ref() == Some(&self.feature.id) {
                 Drilled::Undrilled
+            } else if context.read.drilled_points(self.record) == points {
+                Drilled::Referenced
             } else {
                 Drilled::Unsure
             },
@@ -724,6 +726,10 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     reader.out.free_positions.push(reader.feature.id.clone());
                     chosen = Some(reader.selection(points));
                 }
+                Some(Drilled::Referenced) => {
+                    let feature = reader.feature.id.clone();
+                    reader.out.referenced_positions.push(feature);
+                }
                 Some(Drilled::Unsure) => {
                     reader.unread("which points of the position sketch are holes");
                 }
@@ -1066,6 +1072,8 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
 enum Drilled {
     Undrilled,
     Free(Picks<cadmpeg_ir::design::selection::Ordered>),
+    /// References name faces of the hole at as many points as the sketch has.
+    Referenced,
     Unsure,
 }
 

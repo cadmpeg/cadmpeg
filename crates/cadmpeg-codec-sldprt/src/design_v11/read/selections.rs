@@ -314,8 +314,41 @@ impl Read<'_> {
         (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
     }
 
+    /// The face at which the turn of the revolution `record` ends.
+    pub(in crate::design_v11) fn turn_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        self.held(record, |exact, lane, span| exact.turn_face(&lane.id, span))
+    }
+
     pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, |exact, lane, span| exact.turn_end(&lane.id, span))
+    }
+
+    /// The motion that the object of `record`, a move or copy of bodies, states.
+    pub(in crate::design_v11) fn body_motion(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::BodyMotion> {
+        self.held(record, |exact, lane, span| {
+            exact.body_motion(&lane.id, span)
+        })
+    }
+
+    /// The number of points at which the references of the lanes of the active
+    /// configuration name a face of the Hole Wizard feature `record`.
+    pub(in crate::design_v11) fn drilled_points(&self, record: &records::Feature) -> usize {
+        let Some(source) = record.source_value() else {
+            return 0;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(active) = self.active_slot() else {
+            return 0;
+        };
+        let lanes = self.lanes.iter().filter(|lane| slot(lane) == Some(active));
+        let points = lanes.map(|lane| exact.drilled_points(&lane.id, source).len());
+        points.max().unwrap_or(0)
     }
 
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
@@ -331,10 +364,34 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// The turn words of the helix `record`.
+    pub(in crate::design_v11) fn helix_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::reader::HelixWords> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let words = |lane: &records::FeatureInputLane| exact.helix(&lane.id, feature);
+        words(self.lane(|lane| words(lane).is_some())?)
+    }
+
     pub(in crate::design_v11) fn loft_merge(&self, record: &records::Feature) -> Option<u32> {
         let exact = self.objects.witnessed.exact_profiles;
         let merge = |lane: &records::FeatureInputLane| exact.loft_merge(&lane.id, &record.name);
         merge(self.lane(|lane| merge(lane).is_some())?)
+    }
+
+    /// The references of the plane `record` that constraints place, as the
+    /// archive walk read them.
+    pub(in crate::design_v11) fn plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let held = |lane: &records::FeatureInputLane| {
+            exact.plane_references(&lane.id, &record.name).is_some()
+        };
+        exact.plane_references(&self.lane(held)?.id, &record.name)
     }
 
     pub(in crate::design_v11) fn mirror_plane(
@@ -402,6 +459,28 @@ impl Read<'_> {
         let feature = record.source_value()?;
         let mut lanes = self.lanes.iter();
         lanes.find_map(|lane| exact.split_line(&lane.id, feature))
+    }
+
+    /// The operands of the wrap `record` that the archive walk read.
+    pub(in crate::design_v11) fn wrap(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedWrap> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.wrap(&lane.id, feature))
+    }
+
+    /// The operands of the draft `record` that the archive walk read.
+    pub(in crate::design_v11) fn draft(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedDraft> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.draft(&lane.id, feature))
     }
 
     pub(in crate::design_v11) fn walked_bodies(

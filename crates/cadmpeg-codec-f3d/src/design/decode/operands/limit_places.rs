@@ -15,6 +15,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
+use crate::design::extrusions::Extrusion;
 use crate::layout::{
     assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
     assembly_root_operand_path as root_path,
@@ -69,6 +70,9 @@ pub(crate) struct GroupPlaces {
     /// The places of each start or termination group, by group.
     pub(crate) limits: HashMap<String, LimitPlaces>,
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
+    /// The places of each profile group of an Extrude whose members all select
+    /// in the component that its second locator names.
+    pub(crate) recipe_profiles: HashMap<String, LimitPlaces>,
 }
 
 /// The places of each start or termination group with one member whose two locators name
@@ -104,6 +108,31 @@ pub(crate) fn read(
         }
     }
     Ok(places)
+}
+
+/// Give each Extrude the places that its sole profile group stores.
+pub(crate) fn bind_extrude_profiles(
+    extrusions: &mut [Extrusion<'_>],
+    groups: &[DesignConstructionOperandGroup],
+    profiles: &[(String, DesignProfilePlaces)],
+) {
+    if profiles.is_empty() {
+        return;
+    }
+    for extrusion in extrusions {
+        let mut own = groups.iter().filter(|group| {
+            group.scope_record_index == extrusion.scope.record_index
+                && selects_profile(group)
+                && native_stream(&group.id) == native_stream(&extrusion.scope.id)
+        });
+        let (Some(group), None) = (own.next(), own.next()) else {
+            continue;
+        };
+        extrusion.profile_places = profiles
+            .iter()
+            .find(|(id, _)| *id == group.id)
+            .map(|(_, places)| places.clone());
+    }
 }
 
 pub(crate) fn state_profiles(
@@ -211,6 +240,11 @@ impl<'a> Reader<'a> {
             if found.same_component() {
                 return;
             }
+            if !operand && self.selects_in(group, &found.target) {
+                places
+                    .recipe_profiles
+                    .insert(group.id.clone(), found.clone());
+            }
             let LimitPlaces { own, target } = found;
             places.profiles.push((
                 group.id.clone(),
@@ -222,15 +256,18 @@ impl<'a> Reader<'a> {
             ));
             return;
         }
-        let [member] = group.members() else {
-            return;
-        };
-        if self
-            .member_context(member.value)
-            .is_some_and(|context| same(&context, &found.target.context))
-        {
+        if matches!(group.members(), [_]) && self.selects_in(group, &found.target) {
             places.limits.insert(group.id.clone(), found);
         }
+    }
+
+    /// Whether each member of `group` is a recipe selection in the component of
+    /// `place`.
+    fn selects_in(&self, group: &DesignConstructionOperandGroup, place: &LimitPlace) -> bool {
+        group.members().iter().all(|member| {
+            self.member_context(member.value)
+                .is_some_and(|context| same(&context, &place.context))
+        })
     }
 
     fn frame(

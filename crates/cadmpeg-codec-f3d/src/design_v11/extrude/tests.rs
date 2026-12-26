@@ -1287,6 +1287,36 @@ fn reading_of(stated: &Stated) -> Option<String> {
 }
 
 #[test]
+fn a_start_offset_reads_the_face_in_the_state_that_its_group_selects() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let mut start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    start.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 2,
+        member_slots: vec![Some(7)],
+        slots: vec![7],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let mut document = over_face(form, UP, false).groups([start]);
+    document.records.design_parameter_scopes[0].input_states[0].state_id = 2;
+    let document = length(document, "ProfileOffset", 2.0);
+    let stated = length(document, "AlongDistance", 8.0).stated();
+    let assumed = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
+    assert!(!charged(&stated, assumed));
+    let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+        panic!("expected start faces")
+    };
+    let Picks::Named(members) = &faces.picks else {
+        panic!("expected a named face")
+    };
+    assert!(members.as_slice()[0].witness.is_some());
+}
+
+#[test]
 fn a_start_that_the_records_do_not_settle_is_charged() {
     let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
     let form = |start| Form {
@@ -1660,6 +1690,7 @@ fn an_unread_extent_names_each_number_that_it_holds() {
 }
 
 mod absent_limits;
+mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
 mod mixed_profile_walls;
@@ -1668,6 +1699,7 @@ mod opposed_normal;
 mod other_component;
 mod place_in_target;
 mod plane_targets;
+mod profile_face;
 pub(in crate::design_v11) mod profile_place;
 mod side_controls;
 mod sketch_operands;
@@ -1676,3 +1708,48 @@ mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;
 mod turned_component;
+
+#[test]
+fn a_computed_offset_of_zero_charges_its_parameter() {
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    for (role, start) in [
+        ("Side1Offset", DesignExtrudeStart::ProfilePlane),
+        ("ProfileOffset", DesignExtrudeStart::FromFace),
+    ] {
+        for (text, count) in [("0 mm", 0), ("5 mm", 1)] {
+            let form = Form {
+                start,
+                ..to(DesignExtrudeExtent::OneSidedToFace)
+            };
+            let mut document = length(document(form), role, 0.0).groups([
+                end(1, 120, 121),
+                faces(2, 130, 131, DesignExtrudeFaceRole::Start),
+            ]);
+            let node = crate::design_v11::parameters::literal(text, Some(&LENGTH)).unwrap();
+            let node = if count == 0 {
+                node
+            } else {
+                Node::add(node.clone(), AddOp::Subtract, node)
+            };
+            document.parameters[0].definition =
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(node)));
+            let stated = document.stated();
+            assert_eq!(
+                stated
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code == F3dLossCode::FeatureParameterValueUnbound.kind()
+                    })
+                    .count(),
+                count
+            );
+            assert!(matches!(
+                limits(&stated).1,
+                Limit::ToGeometry { offset: None, .. }
+            ));
+        }
+    }
+}

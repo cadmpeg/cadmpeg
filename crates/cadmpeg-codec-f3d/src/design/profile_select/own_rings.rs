@@ -41,6 +41,15 @@ pub(super) enum Coincident {
 }
 
 impl Coincident {
+    /// The readings of rings whose Sketch was edited after the pick, or whose
+    /// lines run against their flags, in the order in which they are tried.
+    pub(super) const OF_EDITED_SKETCH: [Self; 4] = [
+        Self::AssumedWithLengthenedLines,
+        Self::AssumedWithLinesAgainstFlags,
+        Self::AssumedWithChangedCurves,
+        Self::AssumedWithChangedCurvesAndLinesAgainstFlags,
+    ];
+
     pub(super) fn lines_against_flags(self) -> bool {
         matches!(
             self,
@@ -72,23 +81,8 @@ pub(super) fn of_extrude(
         if !operand_is_whole(scope, operand, selection) {
             return Ok(None);
         }
-        let Some(placement) =
-            DesignSketchPlacement::sole_of_sketch(selection.placements, stream, &operand.entity_id)
-        else {
-            return Ok(None);
-        };
-        let id = crate::record_ids::neutral_sketch_id(placement);
-        let Some(sketch) = selection.sketches.iter().find(|sketch| sketch.id == id) else {
-            return Ok(None);
-        };
-        return resolve_operand(
-            stream,
-            operand,
-            sketch,
-            selection.curve_identities,
-            resolution,
-            coincident,
-        );
+        let path = selection.path_resolution();
+        return resolve_operand(stream, operand, &path, resolution, coincident);
     }
     let mut groups = selection.groups.iter().filter(|group| {
         native_stream(&group.id) == Some(stream)
@@ -99,6 +93,23 @@ pub(super) fn of_extrude(
         return Ok(None);
     };
     resolve_group(group, &selection.path_resolution(), resolution, coincident)
+}
+
+/// The area of the stored rings of the only profile group of a Revolve.
+pub(super) fn of_revolve(
+    group: &DesignConstructionOperandGroup,
+    operand: Option<&DesignSketchProfileOperand>,
+    path: &EntitySelectionPathResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let Some(stream) = native_stream(&group.id) else {
+        return Ok(None);
+    };
+    match operand.filter(|operand| operand.planar_region_selection().is_some()) {
+        Some(operand) => resolve_operand(stream, operand, path, resolution, coincident),
+        None => resolve_group(group, path, resolution, coincident),
+    }
 }
 
 pub(super) fn operand_is_whole(
@@ -120,11 +131,19 @@ pub(super) fn operand_is_whole(
 fn resolve_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
-    sketch: &Sketch,
-    curves: &[SketchCurveIdentity],
+    path: &EntitySelectionPathResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
     coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let Some(placement) =
+        DesignSketchPlacement::sole_of_sketch(path.placements, stream, &operand.entity_id)
+    else {
+        return Ok(None);
+    };
+    let id = crate::record_ids::neutral_sketch_id(placement);
+    let Some(sketch) = path.sketches.iter().find(|sketch| sketch.id == id) else {
+        return Ok(None);
+    };
     let (Some(selection), Ok(owner)) = (
         operand.planar_region_selection(),
         u32::try_from(operand.entity_id.suffix()),
@@ -137,9 +156,14 @@ fn resolve_operand(
             return Ok(None);
         };
         for loops in parts {
-            let Some(rings) =
-                operand_region(stream, owner, &loops, sketch, curves, resolution.entities)
-            else {
+            let Some(rings) = operand_region(
+                stream,
+                owner,
+                &loops,
+                sketch,
+                path.curve_identities,
+                resolution.entities,
+            ) else {
                 return Ok(None);
             };
             regions.push(rings);
@@ -181,6 +205,24 @@ pub(super) fn resolve_group(
         return Ok(None);
     };
     resolve(&regions, sketch, resolution, coincident)
+}
+
+/// The stored regions of `group` whose rings close with their stored pieces.
+pub(super) fn closed_regions(
+    group: &DesignConstructionOperandGroup,
+    path: &EntitySelectionPathResolution<'_>,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Vec<SketchProfileRegion>, CodecError> {
+    let stored = native_stream(&group.id)
+        .and_then(|stream| profile_curve_selection_curves(group, stream, path, true))
+        .filter(|(owner, _)| *owner == sketch.id)
+        .and_then(|(_, named)| group_regions(group, path.profile_curves, named));
+    let mut closed = Vec::new();
+    for rings in stored.iter().flatten() {
+        closed.extend(region(rings, sketch, resolution, Coincident::Refused)?);
+    }
+    Ok(closed)
 }
 
 /// The rings of each region that the profile curve selections of `group`

@@ -95,7 +95,7 @@ from a conformant file.
 
 **Question.** What repair rule applies when a Type 124 linear part fails orthonormality under declared-real interval arithmetic and its canonical frame can move a model point by the Global minimum resolution or more?
 
-**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when Global fields 19 and 20 show that the canonical frame moves no model point by the minimum resolution. The second rule needs a nonzero field 20 and a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when the canonical frame moves no model point by the minimum resolution. A Type 100 arc bounds its own points for the second rule; for every other entity the rule needs a nonzero Global field 20. The rule needs a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Producer files with an unspecified maximum coordinate or a larger deviation, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
 
@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:2236-2326` concatenates children only within the Global minimum resolution. Without a Directory transformation, a failed join retains an ordered native composite carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 

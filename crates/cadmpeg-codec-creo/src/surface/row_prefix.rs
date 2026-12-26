@@ -17,10 +17,6 @@ const FRAME_END_LABELS: [&[u8]; 4] = [
 
 const ROW_CLOSE: u8 = 0xe3;
 
-const NAMED_RECORD: u8 = 0xe0;
-
-const NAMED_RECORD_FIELD_TYPE_MAX: u8 = 0x24;
-
 const POSITIONAL_HEADER_MAX: usize = 12;
 
 const PACKED_FIELD_LEN: usize = 3;
@@ -43,8 +39,10 @@ fn packed_field(payload: &[u8], offset: usize, limit: usize) -> Option<(u32, usi
     let limit = limit.min(label_limit(payload, offset, PACKED_FIELD_LEN));
     let (value, end) = psb::packed_compact_int(payload.get(..limit)?, offset)?;
     (value >= PACKED_ROW_FIELD_MIN).then_some(())?;
-    (offset + 1..end)
-        .all(|at| payload.get(at) != Some(&ROW_CLOSE) && !named_record_header_at(payload, at))
+    (offset.checked_add(1)?..end)
+        .all(|at| {
+            payload.get(at) != Some(&ROW_CLOSE) && super::named_record_length(payload, at).is_none()
+        })
         .then_some((value, end))
 }
 
@@ -70,14 +68,6 @@ fn row_field(
     reading: RowReading,
 ) -> Option<(u32, usize)> {
     field_readings(payload, offset, limit, reading).next()
-}
-
-fn named_record_header_at(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset) == Some(&NAMED_RECORD)
-        && payload
-            .get(offset + 1)
-            .is_some_and(|field_type| *field_type <= NAMED_RECORD_FIELD_TYPE_MAX)
-        && payload.get(offset + 2).is_some_and(u8::is_ascii_alphabetic)
 }
 
 pub(super) fn named_row_field(

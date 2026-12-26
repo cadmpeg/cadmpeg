@@ -68,6 +68,7 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
                     offset: 138,
                 }),
                 profile_scaling: stored,
+                chain_selection: None,
                 solid_flag: None,
             }),
             sweep_profile: None,
@@ -129,6 +130,7 @@ fn joining_sweep(bodies: &[(u32, u32)]) -> Stated {
             record_indexes: (30..36).collect(),
             value_offsets: Vec::new(),
             orientation: None,
+            chain_selection: None,
             solid_flag: None,
         }),
         sweep_profile: None,
@@ -193,6 +195,7 @@ fn railed(values: [f64; 6]) -> Document {
                 offset: 138,
             }),
             profile_scaling: Some(DesignSweepProfileScaling::None),
+            chain_selection: None,
             solid_flag: None,
         }),
         sweep_profile: None,
@@ -222,5 +225,59 @@ fn a_fraction_out_of_range_is_charged() {
         assert_eq!(sweep.extent.unwrap().along.is_none(), on_path, "{values:?}");
         let guide = sweep.guides[0].extent.as_ref().unwrap();
         assert_eq!(guide.against.is_none(), on_rail, "{values:?}");
+    }
+}
+
+#[test]
+fn a_computed_twist_or_taper_of_zero_charges_its_parameter() {
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+
+    let angle = ValueKind::Quantity(Quantity::ANGLE);
+    for (record, taper) in [(34, None), (35, None), (34, Some(0.0)), (34, Some(0.2))] {
+        for (text, count) in [("0 deg", 0), ("360 deg", 1)] {
+            let document = railed([1.0, 0.0, 1.0, 0.0, 0.0, taper.unwrap_or(0.0)]).parameter(
+                "Angle",
+                angle.clone(),
+                ParameterValue::Number(real(0.0)),
+            );
+            let mut document = place_last_parameter(document, record, 0.0);
+            if taper.is_some() {
+                let DesignScopePayloadMut::Sweep(Some(sweep)) =
+                    document.records.design_parameter_scopes[0].payload_mut()
+                else {
+                    panic!("expected a sweep")
+                };
+                sweep.construction.as_mut().unwrap().record_indexes[5] = record;
+            }
+            let node = crate::design_v11::parameters::literal(text, Some(&angle)).unwrap();
+            let node = if count == 0 {
+                node
+            } else {
+                Node::add(node.clone(), AddOp::Subtract, node)
+            };
+            document.parameters[0].definition =
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(node)));
+            let stated = document.stated();
+            assert_eq!(
+                stated
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code == F3dLossCode::FeatureParameterValueUnbound.kind()
+                    })
+                    .count(),
+                usize::from(count != 0 || taper.is_some_and(|value| value != 0.0))
+            );
+            let FeatureOperation::Sweep(sweep) = stated.operation else {
+                panic!("expected a sweep")
+            };
+            assert_eq!(sweep.controls.twist, None);
+            let taper = taper.filter(|value| *value != 0.0).map(|value| {
+                ScalingLaw::Taper(Dimension::Literal(
+                    cadmpeg_ir::scalar::Angle::new(value).unwrap(),
+                ))
+            });
+            assert_eq!(sweep.controls.scaling, taper);
+        }
     }
 }

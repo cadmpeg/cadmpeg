@@ -16,9 +16,12 @@ use cadmpeg_ir::tessellation::TessellationId;
 
 use super::super::source_entities::{topology_entities, SourceEntity};
 use super::super::topology::TopologyData;
-use super::super::{source_numeric_id, step_source_id, RecordExt, ValueExt};
+use super::super::{
+    entity_type, named_parameter, source_numeric_id, step_source_id, RecordExt, ValueExt,
+};
 use super::{
-    introduced, is_datum_target_name, is_dimension_name, is_shape_aspect_name, references,
+    introduced, is_datum_target_name, is_dimension_name, is_pmi_entity_name, is_shape_aspect_name,
+    references,
 };
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
@@ -87,7 +90,7 @@ impl Carriers {
     }
 }
 
-pub(super) struct Aspects<'a> {
+pub(in crate::reader) struct Aspects<'a> {
     pub(super) exchange: &'a Exchange,
     topology: &'a TopologyData,
     pub(super) carriers: Carriers,
@@ -102,6 +105,13 @@ pub(super) struct Aspects<'a> {
     losses: Vec<LossNote>,
 }
 
+/// What an aspect identifies: the decoded entities, and the aspects and items
+/// that decode as none.
+pub(in crate::reader) struct Members {
+    pub(in crate::reader) targets: Vec<InstanceTarget<SourceEntity>>,
+    pub(in crate::reader) unresolved: Vec<u64>,
+}
+
 struct Place {
     location: u64,
     path: OccurrencePath,
@@ -109,15 +119,16 @@ struct Place {
 
 #[derive(Default)]
 struct Found {
-    targets: Vec<InstanceTarget<PmiTarget>>,
+    targets: Vec<InstanceTarget<SourceEntity>>,
     items: BTreeSet<(u64, Option<u64>)>,
+    unread: Vec<u64>,
     visited: BTreeSet<(u64, Option<u64>)>,
     unresolved: Vec<u64>,
     without_targets: bool,
 }
 
 impl<'a> Aspects<'a> {
-    pub(super) fn new(
+    pub(in crate::reader) fn new(
         exchange: &'a Exchange,
         topology: &'a TopologyData,
         ir: &CadIr,
@@ -126,7 +137,13 @@ impl<'a> Aspects<'a> {
         let mut usages = BTreeMap::<u64, Vec<Usage>>::new();
         let mut related = BTreeMap::<u64, Vec<Link>>::new();
         let mut relating = BTreeMap::<u64, Vec<Link>>::new();
-        for (&id, record) in exchange.records() {
+        let states_aspects = exchange
+            .has_entity_matching(|name| is_shape_aspect_name(name) || is_pmi_entity_name(name));
+        for (&id, record) in states_aspects
+            .then(|| exchange.records())
+            .into_iter()
+            .flatten()
+        {
             if let Some((definition, items)) = item_usage(record, ctx)? {
                 let rows = usages.entry(definition).or_default();
                 rows.push(Usage { id, items });
@@ -146,7 +163,11 @@ impl<'a> Aspects<'a> {
         Ok(Self {
             exchange,
             topology,
-            carriers: Carriers::of(ir),
+            carriers: if states_aspects {
+                Carriers::of(ir)
+            } else {
+                Carriers::default()
+            },
             occurrences: ir
                 .model
                 .occurrences
@@ -164,7 +185,7 @@ impl<'a> Aspects<'a> {
         })
     }
 
-    pub(super) fn is_aspect(&self, id: u64) -> bool {
+    pub(in crate::reader) fn is_aspect(&self, id: u64) -> bool {
         is_aspect(self.exchange, id)
     }
 
@@ -174,6 +195,21 @@ impl<'a> Aspects<'a> {
         ctx: &DecodeContext<'_>,
     ) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
         self.find(aspect, Found::default(), ctx)
+    }
+
+    pub(in crate::reader) fn members(
+        &mut self,
+        aspect: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Members, CodecError> {
+        let mut found = Found::default();
+        self.collect(aspect, None, &mut found, ctx)?;
+        let mut unresolved = found.unresolved;
+        unresolved.append(&mut found.unread);
+        Ok(Members {
+            targets: found.targets,
+            unresolved,
+        })
     }
 
     pub(super) fn members_of_datum(
@@ -195,18 +231,19 @@ impl<'a> Aspects<'a> {
         ctx: &DecodeContext<'_>,
     ) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
         self.collect(aspect, None, &mut found, ctx)?;
+        let mut targets = pmi_targets(found.targets);
         for id in found.unresolved {
-            found.targets.push(InstanceTarget::new(unresolved(id)));
+            targets.push(InstanceTarget::new(unresolved(id)));
             self.charge(id);
             self.claims.insert(id);
         }
-        Ok(found.targets)
+        Ok(targets)
     }
 
     pub(super) fn region(&mut self, aspect: u64) -> Vec<InstanceTarget<PmiTarget>> {
         let mut found = Found::default();
         self.own_items(aspect, None, &mut found);
-        found.targets
+        pmi_targets(found.targets)
     }
 
     pub(super) fn target_feature(
@@ -270,8 +307,24 @@ impl<'a> Aspects<'a> {
         }
     }
 
-    pub(super) fn finish(self) -> (HashSet<u64>, Vec<LossNote>) {
-        (self.claims, self.losses)
+    /// The claims and losses since the last call.
+    pub(in crate::reader) fn take_outcome(&mut self) -> (HashSet<u64>, Vec<LossNote>) {
+        (
+            std::mem::take(&mut self.claims),
+            std::mem::take(&mut self.losses),
+        )
+    }
+
+    /// The decoded occurrence of `owner`, an assembly usage or its
+    /// `PRODUCT_DEFINITION_SHAPE`.
+    pub(in crate::reader) fn occurrence(&self, owner: u64) -> Option<OccurrenceId> {
+        let usage = self
+            .exchange
+            .records()
+            .get(owner)
+            .and_then(|record| named_parameter(record, "PRODUCT_DEFINITION_SHAPE", 2)?.reference())
+            .unwrap_or(owner);
+        self.occurrences.get(&occurrence_id(usage)).cloned()
     }
 
     fn has_partial(&self, id: u64, matches: impl Fn(&str) -> bool) -> bool {
@@ -441,6 +494,7 @@ impl<'a> Aspects<'a> {
             let entities = self.item_targets(item);
             complete &= !entities.is_empty();
             if entities.is_empty() {
+                found.unread.push(item);
                 self.charged.insert(usage.id);
                 if first {
                     self.losses
@@ -544,7 +598,7 @@ impl<'a> Aspects<'a> {
         let mut steps = Vec::with_capacity(usages.len());
         let mut held = true;
         for usage in usages {
-            let id = OccurrenceId::from(ids::product(kind!("occurrence"), usage));
+            let id = occurrence_id(usage);
             held &= self.occurrences.contains(&id);
             steps.push(PathStep {
                 occurrence: if held {
@@ -558,12 +612,48 @@ impl<'a> Aspects<'a> {
         OccurrencePath(steps)
     }
 
-    fn item_targets(&self, item: u64) -> Vec<PmiTarget> {
+    /// The entities that the record `item` decodes as. A geometric set is its
+    /// members, and it decodes as none when one of them does.
+    fn item_targets(&self, item: u64) -> Vec<SourceEntity> {
+        let own = self.entities(item);
+        if !own.is_empty() {
+            return own;
+        }
+        let members = self.exchange.records().get(item).and_then(|record| {
+            let set = entity_type(record, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
+            named_parameter(record, set, 1)?.list()
+        });
+        let mut entities = Vec::new();
+        for member in members.into_iter().flatten() {
+            let found = member.reference().map(|member| self.entities(member));
+            match found {
+                Some(mut found) if !found.is_empty() => entities.append(&mut found),
+                _ => return Vec::new(),
+            }
+        }
+        entities
+    }
+
+    fn entities(&self, item: u64) -> Vec<SourceEntity> {
         topology_entities(item, self.topology)
             .chain(self.carriers.of_record(item))
-            .map(PmiTarget::from)
             .collect()
     }
+}
+
+fn occurrence_id(usage: u64) -> OccurrenceId {
+    ids::product(kind!("occurrence"), usage).into()
+}
+
+fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget<PmiTarget>> {
+    targets
+        .into_iter()
+        .map(|target| InstanceTarget {
+            entity: target.entity.into(),
+            path: target.path,
+            state: target.state,
+        })
+        .collect()
 }
 
 impl From<SourceEntity> for PmiTarget {

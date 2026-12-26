@@ -19,7 +19,9 @@ use super::read::Read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
+use cadmpeg_f3d_native::records::feature::thread::{
+    DesignThreadConstruction, DesignThreadEnd, DesignThreadForm,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
@@ -77,11 +79,14 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let thread = spec_with_geometric_hand(
-        stored,
-        extent(stored, scope, source.read, length),
-        source.read,
-    );
+    let length = extent(stored, scope, source.read, length);
+    if length.is_none() {
+        source.unstated("the length of the thread");
+    }
+    if matches!(length, Some(ThreadLength::Blind(_))) {
+        hole.native_options.extend(measured_end(stored, source));
+    }
+    let thread = spec_with_geometric_hand(stored, length, source.read);
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -121,7 +126,17 @@ fn detail(
         unread.push("its side");
     }
     if hand.is_none() {
-        unread.push("its hand");
+        if geometric_hand(stored, source.read).is_some() {
+            source.assume(
+                F3dLossCode::ThreadDetailNative,
+                format_args!(
+                    "its thread {} does not state its hand; the hand is that of the helical faces of the final model",
+                    scope.id
+                ),
+            );
+        } else {
+            unread.push("its hand");
+        }
     }
     if unread.is_empty() {
         return;
@@ -223,11 +238,11 @@ fn measured_end(
         DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
         DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
     };
-    if stored.extended.is_none() {
+    if stored.form != DesignThreadForm::StandardExtended || stored.extended.is_none() {
         source.assume(
             F3dLossCode::ThreadEndAssumed,
             format_args!(
-                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended form (DR-142)",
+                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended standard form (DR-142)",
                 text.as_str()
             ),
         );
@@ -291,10 +306,14 @@ fn spec_with_geometric_hand(
 ) -> ThreadSpec {
     let mut projected = spec(stored, length);
     if projected.hand.is_none() {
-        let helices = helix_hand::paths(read.procedural_surfaces());
-        projected.hand = helix_hand::hand(&helices, stored);
+        projected.hand = geometric_hand(stored, read);
     }
     projected
+}
+
+/// The hand of the helical faces of the final model that fit the thread.
+fn geometric_hand(stored: &DesignThreadConstruction, read: &Read<'_>) -> Option<Hand> {
+    helix_hand::hand(&helix_hand::paths(read.procedural_surfaces()), stored)
 }
 
 #[cfg(test)]

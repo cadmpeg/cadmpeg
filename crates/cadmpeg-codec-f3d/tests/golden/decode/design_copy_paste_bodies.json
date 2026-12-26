@@ -1227,7 +1227,7 @@
           }
         },
         "severity": "warning",
-        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."
+        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1846, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#2344."
       },
       {
         "code": {
@@ -1251,7 +1251,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof."
+        "message": "1 source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:lost-edge-reference#2967."
       },
       {
         "code": {
@@ -1263,7 +1263,7 @@
           }
         },
         "severity": "warning",
-        "message": "5 decoded sketch point(s) have no neutral sketch entity."
+        "message": "5 decoded sketch point(s) have no neutral sketch entity. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1022, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1228, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1434, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1640, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#2086."
       },
       {
         "code": {
@@ -1275,7 +1275,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 decoded sketch curve(s) have no neutral sketch entity."
+        "message": "1 decoded sketch curve(s) have no neutral sketch entity. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1846."
       },
       {
         "code": {
@@ -1287,7 +1287,7 @@
           }
         },
         "severity": "warning",
-        "message": "2 decoded sketch relation(s) have no neutral constraint."
+        "message": "2 decoded sketch relation(s) have no neutral constraint. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#33, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#44."
       },
       {
         "code": {
@@ -1299,7 +1299,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 decoded feature scope(s) have no neutral construction-history feature."
+        "message": "1 decoded feature scope(s) have no neutral construction-history feature. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3042."
       }
     ],
     "notes": [

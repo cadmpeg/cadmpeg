@@ -30,7 +30,7 @@ use cadmpeg_f3d_native::history_records::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod added_cylinders;
-pub(crate) mod archive_pool;
+pub(crate) use crate::archive_pool;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod datum_inputs;
@@ -91,11 +91,13 @@ mod face_support;
 mod fallback_face;
 mod feature_states;
 pub(crate) mod fillet_blends;
+pub(crate) mod former_start;
 pub(crate) mod fragment_edge;
 mod full_round_center;
 pub(crate) mod history_bodies;
 pub(crate) mod linked_states;
 mod loop_index;
+mod mirror_result;
 mod output_chain;
 mod own_edge;
 mod recipe_index;
@@ -252,8 +254,7 @@ pub(crate) fn decode_with_budget_from(
     decode_with_budget_from_pool(
         ctx,
         bytes,
-        &scope,
-        stream,
+        (&scope, stream),
         width,
         history_boundary,
         &pool,
@@ -262,12 +263,10 @@ pub(crate) fn decode_with_budget_from(
     .map(|opt| opt.map(|(history, _)| history))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn decode_with_budget_from_pool(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    scope: &str,
-    stream: &str,
+    (scope, stream): (&str, &str),
     width: RefWidth,
     history_boundary: usize,
     pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
@@ -276,8 +275,7 @@ pub(crate) fn decode_with_budget_from_pool(
     decode_framed_in_pool(
         ctx,
         bytes,
-        scope,
-        stream,
+        (scope, stream),
         width,
         history_boundary,
         pool,
@@ -314,8 +312,7 @@ fn decode_framed(
     decode_framed_in_pool(
         ctx,
         bytes,
-        "",
-        stream,
+        ("", stream),
         width,
         history_boundary,
         &pool,
@@ -324,12 +321,10 @@ fn decode_framed(
     .map(|opt| opt.map(|(history, _)| history))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn decode_framed_in_pool(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    scope: &str,
-    stream: &str,
+    (scope, stream): (&str, &str),
     width: RefWidth,
     history_boundary: usize,
     pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
@@ -421,10 +416,8 @@ fn decode_framed_in_pool(
                     &mut headers,
                     &views,
                     &lease,
-                    pooled.ledger(),
-                    ExecutionAuthority::GlobalCoordinator,
-                    budget.work,
-                    budget.workers,
+                    (pooled.ledger(), ExecutionAuthority::GlobalCoordinator),
+                    (budget.work, budget.workers),
                 )?;
                 let tail = cadmpeg_f3d_native::history_records::tail::compact_lease(&lease);
                 let mut history = AsmHistory::new(

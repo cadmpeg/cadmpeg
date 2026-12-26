@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge operand history candidates, transitions, and active edge operands.
 
-use super::binding_histories::{visit_histories_with_topology, BindingHistories};
+use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::face_boundaries::{
@@ -37,7 +37,7 @@ pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
-    histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<
     Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
@@ -403,7 +403,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
-    mut histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<
     (
@@ -413,13 +413,13 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     cadmpeg_core::CodecError,
 > {
     let Some((plan, jobs)) =
-        prepare_edge_operand_history(operands, scopes, recipes, histories.get(), scope_histories)?
+        prepare_edge_operand_history(operands, scopes, recipes, histories, scope_histories)?
     else {
         return Ok((Vec::new(), Vec::new()));
     };
     let independent = plan.independent;
     let results = visit_histories_with_topology(
-        histories.reborrow(),
+        histories,
         jobs,
         independent,
         |histories, history_index, previous_index, topology, group, batch| {
@@ -461,7 +461,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             );
         },
     );
-    plan.finish(results, operands, scopes, histories.get(), scope_histories)
+    plan.finish(results, operands, scopes, histories, scope_histories)
 }
 
 pub(super) fn keep_first_error(
@@ -787,6 +787,20 @@ fn bind_edge_operand_transition<'a>(
         return resolve_swept_edge_in_topology(operand, topology, topology_queries);
     }
     if crate::design::design_feature_family(&scope.kind())
+        == Some(crate::design::DesignFeatureFamily::Pipe)
+    {
+        let edge_contexts = topology_queries
+            .edge_contexts
+            .get(topology, EdgeContextIndex::new);
+        let own_edge = super::own_edge::own_edge(operand, topology, edge_contexts);
+        if let Some(edge) =
+            own_edge.or_else(|| path_clause_edge(operand, topology, topology_queries))
+        {
+            operand.resolved_edge_slot = Some(edge);
+            return Ok(EdgeReading::Plain);
+        }
+    }
+    if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Revolve)
     {
         let reference_faces = terminal_edge_recipe_reference_faces(
@@ -1066,6 +1080,15 @@ fn clause_edge<'a>(
         [edge] => Some(edge),
         _ => None,
     }
+}
+
+fn path_clause_edge<'a>(
+    operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    operand.recipe_structure.as_ref()?;
+    clause_edge(operand, topology, topology_queries)
 }
 
 fn clause_edge_slots<'a>(
@@ -1455,6 +1478,7 @@ fn resolve_swept_edge_in_topology<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
+    let bound_by_clauses = path_clause_edge(operand, topology, topology_queries);
     let reference_faces = terminal_edge_recipe_reference_faces(
         &operand.recipe_references,
         operand.local_topology_references.as_deref(),
@@ -1484,6 +1508,7 @@ fn resolve_swept_edge_in_topology<'a>(
     operand.resolved_edge_slot = own_edge
         .filter(|(_, reading)| *reading == EdgeReading::Plain)
         .map(|(edge, _)| edge)
+        .or(bound_by_clauses)
         .or_else(|| {
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
                 &operand.recipe_selectors,
@@ -1872,13 +1897,11 @@ fn bind_cross_history_pattern_direction_edges(
             }
             let index = recipe_topologies.get(topology);
             operand.recipe_references.iter().all(|reference| {
-                !index
-                    .matching_tags(
-                        &reference.token,
-                        (reference.token_integer, reference.discriminator),
-                        reference.design_reference,
-                    )
-                    .is_empty()
+                index.has_matching_tag(
+                    &reference.token,
+                    (reference.token_integer, reference.discriminator),
+                    reference.design_reference,
+                )
             })
         });
         let (Some(&(_, state_id, source, topology)), None) = (matches.next(), matches.next())

@@ -46,7 +46,9 @@ use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
-use super::extrude::walls::{exact_extrude_walls, stores_wall_block, withhold_absent_walls};
+use super::extrude::walls::{
+    exact_extrude_walls, flagged_wall_block_loss, stores_wall_block, withhold_absent_walls,
+};
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
 };
@@ -59,7 +61,7 @@ use super::hole::exact_hole_construction;
 use super::path_feature::{
     exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
     loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    sweep_lead_flag_loss, three_flag_loft_settings_loss,
+    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -674,6 +676,7 @@ fn decode_header_chunk(
                 losses.extend(super::extrude::decoded_prologue_losses(
                     bytes, start, &scope.id, prologue,
                 ));
+                losses.extend(flagged_wall_block_loss(bytes, &scope));
             } else {
                 let count_at = usize::try_from(scope.reference_count_offset())
                     .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
@@ -980,7 +983,12 @@ fn decode_header_chunk(
         }
         {
             let construction = exact_direct_face_operation(bytes, records, &scope);
-            let scope_offset = scope.byte_offset();
+            let auxiliary = match &construction {
+                Some(direct_face::DesignDirectFaceOperation::Shell(value)) => {
+                    super::direct_face::shell_auxiliary_references_loss(&scope, value)
+                }
+                _ => None,
+            };
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::OffsetFaces(slot),
@@ -990,17 +998,7 @@ fn decode_header_chunk(
                     scope::DesignScopePayloadMut::Shell(slot),
                     Some(direct_face::DesignDirectFaceOperation::Shell(value)),
                 ) => {
-                    if !value.auxiliary_references.is_empty() {
-                        losses.push(
-                                crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative
-                                    .note(format!(
-                                        "Shell scope at {} in {} projects from its wall slot and face group; its auxiliary references {:?} have no neutral form.",
-                                        scope_offset,
-                                        stream_ctx.entry_name,
-                                        value.auxiliary_references
-                                    )),
-                            );
-                    }
+                    losses.extend(auxiliary);
                     *slot = Some(value);
                 }
                 _ => {}
@@ -1203,12 +1201,6 @@ fn decode_header_chunk(
             {
                 losses.extend(referenced_revolve_reference_loss(bytes, &scope, value));
             }
-            if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
-                value,
-            ) = &construction
-            {
-                losses.extend(sweep_lead_flag_loss(bytes, &scope, value));
-            }
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::Revolve(slot),
@@ -1323,33 +1315,9 @@ fn decode_header_chunk(
                 &scope,
                 parameter_owners,
             )?;
-            if let Some(stored) = &construction {
-                let linked = matches!(
-                    stored.axis,
-                    cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
-                ) && records
-                    .frames(stored.axis_record_index)
-                    .any(|(start, end)| {
-                        matches!(
-                            end.checked_sub(start),
-                            Some(
-                                crate::layout::circular_pattern_linked_axis_record::LEN
-                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
-                                    | crate::layout::circular_pattern_typed_linked_axis_record::LEN
-                            )
-                        )
-                    });
-                if linked {
-                    losses.push(
-                        crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
-                            format!(
-                            "scope {} retains auxiliary axis selection links in its native bytes",
-                            scope.id
-                        ),
-                        ),
-                    );
-                }
-            }
+            losses.extend(construction.as_ref().and_then(|stored| {
+                super::pattern::linked_axis_loss(bytes, records, &scope.id, stored)
+            }));
             if let scope::DesignScopePayloadMut::CPattern(slot)
             | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
             {

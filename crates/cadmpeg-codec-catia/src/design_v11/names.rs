@@ -32,7 +32,11 @@ use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::operation::{Curve, Operation, Selected, SketchPick};
+use crate::sketch::geometry::projection_mode;
 use crate::sketch::record::SketchRecord;
+
+mod stored;
+mod targets;
 
 const SOLID: &str = "Solid";
 const SURFACE_SOLID: &str = "SurfaceSolid";
@@ -94,7 +98,7 @@ enum Cell {
     Element(Option<Element>),
     Entity(Entity),
     Plane(FeatureId, PrincipalEntity),
-    Unmade(u32, String),
+    Unmade,
     Placed(Rc<Cell>),
     Unnamed,
 }
@@ -119,12 +123,6 @@ impl Cell {
             other => other,
         }
     }
-}
-
-#[derive(PartialEq, Eq, Hash)]
-enum Identity {
-    Origin(usize),
-    Unmade(u32, String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -168,7 +166,8 @@ pub(super) struct Names<'r, 'a> {
     stated: Stated,
     elements: HashMap<(u32, i32), Element>,
     recorded: HashMap<u32, Element>,
-    /// The unique element of each projected, intersected, or offset sketch set.
+    /// The unique element of each projected, intersected, silhouette, or
+    /// offset sketch set.
     projected_sets: HashMap<u32, Element>,
     /// The unique feature whose `_FtrList` holds each `CATSHM_FeatForTopoStorage`.
     shm_owners: HashMap<u32, Option<u32>>,
@@ -541,19 +540,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    fn identity(&self, cell: &Cell) -> Option<Identity> {
-        match cell {
-            Cell::Entity(entity) => self
-                .origins
-                .get(&entity.origin)
-                .filter(|_| !entity.partial && !entity.assumed)
-                .copied()
-                .map(Identity::Origin),
-            Cell::Unmade(body, key) => Some(Identity::Unmade(*body, key.clone())),
-            _ => None,
-        }
-    }
-
     fn labelled(
         &mut self,
         label: &NamedRecord<'a>,
@@ -921,7 +907,7 @@ impl<'r, 'a> Names<'r, 'a> {
         match outer.as_ref() {
             Cell::Entity(entity) => entity.kind == Some(kind),
             Cell::Unnamed | Cell::Placed(_) => false,
-            Cell::Element(_) | Cell::Plane(..) | Cell::Unmade(..) => true,
+            Cell::Element(_) | Cell::Plane(..) | Cell::Unmade => true,
         }
         .then_some(outer)
     }
@@ -1124,7 +1110,7 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 
     /// The element of `sketch` with `key`, or the unique element of the
-    /// projected, intersected, or offset set that an empty-key node wraps.
+    /// projected, intersected, silhouette, or offset set that an empty-key node wraps.
     fn sketch_element(&self, sketch: u32, key: &str, children: &[Option<u32>]) -> Cell {
         if key.is_empty() {
             if let [Some(child)] = children {
@@ -1166,7 +1152,7 @@ impl<'r, 'a> Names<'r, 'a> {
         .filter(|_| kind == NameKind::Face);
         match (solid, sources, stored_index(key)) {
             (Some(solid), [], Some(index)) => made(stored(kind, solid, index), room),
-            (_, [], _) => Some(Cell::Unmade(body, key.to_owned())),
+            (_, [], _) => Some(Cell::Unmade),
             (Some(solid), [Cell::Entity(face)], _) if key.is_empty() && face.kind == Some(kind) => {
                 modified(solid, &[face], room).map(Cell::assume)
             }
@@ -1473,7 +1459,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 }
                 _ => None,
             };
-            if name.is_none() && !matches!(cell, Some(Cell::Unmade(..))) {
+            if name.is_none() && !matches!(cell, Some(Cell::Unmade)) {
                 self.unnamed.insert(face.as_str().to_owned());
             }
             entries.insert(
@@ -1488,45 +1474,6 @@ impl<'r, 'a> Names<'r, 'a> {
             );
         }
         Ok(NameTable::from(entries))
-    }
-
-    pub(super) fn selected_faces(&mut self) -> Result<BTreeMap<u32, Vec<FaceId>>, CodecError> {
-        let mut faces = HashMap::<Identity, Vec<FaceId>>::new();
-        for (face, _, member) in self.current.clone() {
-            self.member(member)?;
-            let cell = self
-                .cells
-                .get(&member)
-                .and_then(Option::as_ref)
-                .map(Rc::as_ref);
-            if let Some(identity) = cell.and_then(|cell| self.identity(cell)) {
-                faces.entry(identity).or_default().push(face);
-            }
-        }
-        let mut selected = BTreeMap::new();
-        let graphs = self.named.graphs().iter();
-        for graph in graphs.filter(|graph| graph.id == self.graph) {
-            for record in self.named.records(graph) {
-                let Some(label) = Some(record)
-                    .filter(|record| FACES.contains(&record.class()))
-                    .and_then(|record| self.named.target(record, "Label"))
-                    .filter(|label| label.class() == "BrpRsur" && !limited(label))
-                else {
-                    continue;
-                };
-                let identity = self
-                    .supported(label, NameKind::Face)?
-                    .and_then(|cell| self.identity(&cell));
-                if let Some(faces) = identity.and_then(|identity| faces.get(&identity)) {
-                    self.ctx.charge_entities(
-                        u64_from_index(faces.len()),
-                        "resolve a CATIA selection of a face",
-                    )?;
-                    selected.insert(record.entity.entity_id, faces.clone());
-                }
-            }
-        }
-        Ok(selected)
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
@@ -1566,7 +1513,8 @@ impl<'r, 'a> Names<'r, 'a> {
 }
 
 /// The unique owning feature of each `CATSHM_FeatForTopoStorage`, and the
-/// unique decoded element of each projected, intersected, or offset sketch set.
+/// unique decoded element of each projected, intersected, silhouette, or
+/// offset sketch set.
 fn indexed_children(
     named: &NamedRecords<'_>,
     graph: &str,
@@ -1581,7 +1529,7 @@ fn indexed_children(
                 continue;
             }
             let members = record.fields().entities("_FtrList");
-            if is_projection_set(class) {
+            if projection_mode(class).is_some() {
                 let mut found = members.iter().filter_map(|id| recorded.get(id));
                 if let (Some(only), None) = (found.next(), found.next()) {
                     projected_sets.insert(record.entity.entity_id, only.clone());
@@ -1601,24 +1549,6 @@ fn indexed_children(
     (
         cadmpeg_core::decode::unique_index(shm_links),
         projected_sets,
-    )
-}
-
-fn is_projection_set(class: &str) -> bool {
-    matches!(
-        class,
-        "R21ProjectedGeometrySet"
-            | "R7ProjectedGeometrySet"
-            | "R6ProjectedGeometrySet"
-            | "Projected3DGeometrySet"
-            | "ProjectedGeomSet"
-            | "R21IntersectedGeometrySet"
-            | "R7IntersectedGeometrySet"
-            | "R6IntersectedGeometrySet"
-            | "Intersected3DGeometrySet"
-            | "IntersectedGeomSet"
-            | "OffsetGeometrySet"
-            | "Offset"
     )
 }
 

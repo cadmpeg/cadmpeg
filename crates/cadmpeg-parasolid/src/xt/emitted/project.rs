@@ -734,8 +734,16 @@ fn ordered_on_workers<I: Sync, T: Send>(
         .filter(|_| workers > 1)
         .map(|shared| shared.blend_workers(workers));
     let workers = permit.as_ref().map_or(workers, |lease| lease.count);
+    let schedule = if inputs.len() >= 8 {
+        Schedule::at_once(workers)
+    } else {
+        Schedule {
+            workers,
+            ..Schedule::default()
+        }
+    };
     let shared = Projections::current();
-    ctx.try_map_ordered_with(Schedule::at_once(workers), inputs, |ctx, input| {
+    ctx.try_map_ordered_with(schedule, inputs, |ctx, input| {
         Projections::scoped(shared.as_ref(), || evaluate(ctx, input))
     })
 }
@@ -888,6 +896,7 @@ pub(crate) fn derive_cylindrical_pcurves(
     let lookup = BrepLookup::new(arenas);
     derive_cylindrical_pcurves_with_lookup(
         ctx,
+        None,
         &lookup,
         arenas.coedges,
         policy,
@@ -898,6 +907,7 @@ pub(crate) fn derive_cylindrical_pcurves(
 
 pub(crate) fn derive_cylindrical_pcurves_with_lookup(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     lookup: &BrepLookup<'_>,
     coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
@@ -1043,7 +1053,7 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
     }
     let outcomes =
         if candidates.len() >= PARALLEL_CYLINDRICAL_MIN_CANDIDATES || nurbs_without_range >= 4 {
-            ordered_derive(ctx, None, &candidates, evaluate_candidate)?
+            ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
         } else {
             candidates
                 .iter()
@@ -1366,6 +1376,7 @@ pub(crate) fn derive_spherical_pcurves(
     let lookup = BrepLookup::new(arenas);
     derive_spherical_pcurves_with_lookup(
         ctx,
+        None,
         &lookup,
         arenas.coedges,
         policy,
@@ -1376,6 +1387,7 @@ pub(crate) fn derive_spherical_pcurves(
 
 pub(crate) fn derive_spherical_pcurves_with_lookup(
     ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
     lookup: &BrepLookup<'_>,
     coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
@@ -1446,7 +1458,7 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         }
     }
     let evaluated = if candidates.len() >= PARALLEL_SPHERICAL_MIN_CANDIDATES {
-        ordered_derive(ctx, None, &candidates, evaluate_candidate)?
+        ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
     } else {
         candidates
             .iter()
