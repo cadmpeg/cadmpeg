@@ -152,9 +152,16 @@ fn group_seeds(
     };
     if faces {
         if group.role() == DesignOperandRole::BODIES_A && !named.is_empty() {
+            let named = named
+                .iter()
+                .map(|seed| seed.record_index)
+                .collect::<Vec<_>>();
             source.assume(
                 F3dLossCode::FeaturePatternFeatureSeedSubstituted,
-                "the members of the seed group are read as faces, and the scopes that they name are no features of the design",
+                format_args!(
+                    "the members of seed group {} are read as faces, because the scope records {named:?} that they name are no features of the design",
+                    group.record_index
+                ),
             );
         }
         return PatternSeeds::Faces(source.members(Some(group), SEEDS));
@@ -312,10 +319,13 @@ pub(super) fn mirror(
             method: None,
         },
         (None, Some(stored)) => {
-            if stored.seed_feature_scope_record_index.is_some() {
+            if let Some(seed) = &stored.seed_feature_scope_record_index {
                 source.assume(
                     F3dLossCode::FeaturePatternFeatureSeedSubstituted,
-                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no earlier feature of the design",
+                    format_args!(
+                        "the seeds are those of the seed group, because scope record {} that the mirror names as its seed is no earlier feature of the design",
+                        seed.value
+                    ),
                 );
             }
             seeds(source)

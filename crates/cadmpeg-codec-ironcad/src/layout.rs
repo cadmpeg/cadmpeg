@@ -138,4 +138,10 @@ pub(crate) mod shape_object_item {
     pub(crate) const COUNT: usize = 14;
     /// Stated value of `count` (`u16`). Spec §6.
     pub(crate) const COUNT_VALUE: u16 = 0x0001;
+    /// Offset of `data_offset` (`u64`, little-endian). Spec §6.
+    pub(crate) const DATA_OFFSET: usize = 24;
+    /// Offset of `size_tag` (`u32`, little-endian). Spec §6.
+    pub(crate) const SIZE_TAG: usize = 32;
+    /// Offset of `data_size` (`u32`, little-endian). Spec §6.
+    pub(crate) const DATA_SIZE: usize = 36;
 }

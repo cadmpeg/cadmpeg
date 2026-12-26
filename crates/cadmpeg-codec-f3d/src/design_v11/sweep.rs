@@ -19,8 +19,8 @@ use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
-    DesignSweepOrientationKind, DesignSweepProfileScaling,
+    DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignStoredFlag,
+    DesignSweepOrientation, DesignSweepOrientationKind, DesignSweepProfileScaling,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -189,6 +189,12 @@ pub(super) fn sweep(
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:sweep_rail_full_extent"),
             NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
+    if construction.chain_selection.and_then(DesignStoredFlag::set) == Some(false) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:is_chain_selection"),
+            NativeOption::Bool(Dimension::Literal(false)),
         );
     }
     let targets = targets(construction.operation, source);

@@ -61,7 +61,6 @@ pub(in crate::design_v11) mod class {
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     pub(super) const SURFACE: u32 = 36;
-    pub(super) const WIZARD_HOLE: u32 = 49;
 }
 
 #[derive(Clone, Copy)]
@@ -110,11 +109,16 @@ pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
 enum Copies {
     MirrorPattern,
     MirrorBody,
-    Linear { second: bool },
+    Linear {
+        second: bool,
+    },
     Circular,
     Steps,
     Offsets,
     Pieces,
+    /// The faces that a cut by a surface leaves. The word of their hop stays native.
+    Remains,
+    Bulges,
 }
 
 impl Copies {
@@ -131,6 +135,8 @@ impl Copies {
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
             "moSplit_c" => Self::Pieces,
+            "moSurfCut_c" => Self::Remains,
+            "moDome_c" => Self::Bulges,
             _ => return None,
         })
     }
@@ -259,7 +265,7 @@ impl<'a> Names<'a> {
         self.identities
             .iter()
             .filter(|identity| match identity.values.as_slice() {
-                &[class::WIZARD_HOLE, producer, ..] => matches!(
+                &[code::WIZARD_HOLE, producer, ..] => matches!(
                     self.producers.get(&producer),
                     Some(Producer::Feature(made)) if made == feature
                 ),
@@ -425,13 +431,28 @@ impl<'a> Names<'a> {
                 });
             }
             let copies = *self.copies.get(&producer)?;
-            if copies == Copies::Offsets {
-                return (code == code::SHELL).then(|| TopoName::Generated {
+            let changes = match copies {
+                Copies::Offsets => Some((code::SHELL, None)),
+                Copies::Bulges => {
+                    let code = code::INDIRECT;
+                    let role = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string());
+                    Some((code, role.map(GenerationRole::Other)))
+                }
+                _ => None,
+            };
+            if let Some((made, role)) = changes {
+                return (code == made).then(|| TopoName::Generated {
                     kind: NameKind::Face,
                     feature: feature.clone(),
-                    role: None,
+                    role,
                     generator: Some(Generator::Entity(of)),
                     index: None,
+                });
+            }
+            if copies == Copies::Remains {
+                return (code == code::COPY).then(|| TopoName::Modified {
+                    feature: feature.clone(),
+                    from: of,
                 });
             }
             if copies == Copies::Pieces {
@@ -642,6 +663,20 @@ mod tests {
         assert!(matches!(
             names.face(&wrapped(65, &[]), |_| true),
             Some(TopoName::Generated { role: None, index: None, generator: Some(Generator::Entity(from)), .. })
+                if Some(&*from) == names.face(&of, |_| true).as_ref()
+        ));
+        names.copies.insert(46, Copies::Remains);
+        assert_eq!(names.face(&wrapped(65, &[]), |_| true), None);
+        assert!(matches!(
+            names.face(&wrapped(53, &[2]), |_| true),
+            Some(TopoName::Modified { from, .. })
+                if Some(&*from) == names.face(&of, |_| true).as_ref()
+        ));
+        names.copies.insert(46, Copies::Bulges);
+        assert_eq!(names.face(&wrapped(65, &[]), |_| true), None);
+        assert!(matches!(
+            names.face(&wrapped(56, &[]), |_| true),
+            Some(TopoName::Generated { role: Some(_), index: None, generator: Some(Generator::Entity(from)), .. })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
         names.copies.insert(46, Copies::Pieces);

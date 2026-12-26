@@ -62,7 +62,16 @@ pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
 }
 
 pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
-    let mut bytes = prefix(first, second, auxiliary);
+    reference_fixture_at(first, second, auxiliary, 23)
+}
+
+pub(crate) fn reference_fixture_at(
+    first: u32,
+    second: u32,
+    auxiliary: Auxiliary,
+    version: u8,
+) -> Vec<u8> {
+    let mut bytes = prefix_at(first, second, auxiliary, version);
     for value in [5, 0, 77] {
         word(&mut bytes, value);
     }

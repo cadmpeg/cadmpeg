@@ -182,6 +182,31 @@ pub(super) fn short_header_witnesses(
     short
 }
 
+/// Whether the parameter `name` of a `Contents/Config-N` stream stands outside
+/// a feature object: a zero byte and the next named object follow its value,
+/// and no trailer.
+pub(super) fn is_loose(payload: &[u8], name: &FeatureInputName) -> bool {
+    let read = || {
+        let at = usize::try_from(name.offset).ok()?;
+        let units = usize::from(*payload.get(at.checked_add(NAME_MARKER.len())?)?);
+        let header = at + NAME_MARKER.len() + 1 + units * 2;
+        let after = payload.get(header..)?.strip_prefix(SCALAR_HEADER)?;
+        let trailer = after.get(size_of::<f64>()..)?;
+        let next = trailer.get(class_reference::CLASS_REFERENCE..)?;
+        let head = if let Some(declared) = next.strip_prefix(CLASS_MARKER) {
+            let length = usize::from(View::u16_le_at(declared, 0)?);
+            declared.get(2 + length..)?
+        } else {
+            is_class_token(View::u16_le_at(next, 0)?).then_some(next.get(2..)?)?
+        };
+        // The token of the name object differs between streams.
+        let named = is_class_token(View::u16_le_at(head, 0)?)
+            && head.get(2..)?.starts_with(&NAME_MARKER[2..]);
+        Some(trailer[class_reference::ZERO] == 0 && named)
+    };
+    read().unwrap_or(false)
+}
+
 pub(super) fn scalar_value_offset(
     payload: &[u8],
     name_offset: usize,

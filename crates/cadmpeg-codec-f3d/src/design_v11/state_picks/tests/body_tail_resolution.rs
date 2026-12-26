@@ -15,8 +15,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
 
 use super::tail_bodies::{
-    body_ref, delete_bodies, held_topology, history, pair_wire, resolve_removal, scope_feature,
-    tail_document, with_states, CREATOR, HISTORY,
+    body_ref, delete_bodies, held_topology, history, history_of_states, pair_wire, resolve_removal,
+    scope_feature, tail_document, with_states, CREATOR, HISTORY,
 };
 use super::{base_ir, body_recipe, feature, resolve_with_head_consumed, Inputs};
 use crate::design::decode::body_reference_tails::TailBodyNodes;
@@ -31,6 +31,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn history_only_pair(
@@ -171,6 +172,47 @@ fn history_only_head_consumed_rejects_wrong_blob_and_disagreement() {
     }
 }
 
+/// A join `Extrude` that takes its targets from the operand record 21.
+fn join_of_record_21() -> FeatureOperation {
+    FeatureOperation::Extrude(Box::new(cadmpeg_ir::design::ops::swept::Extrude {
+        profile: crate::design_v11::selections::unread(),
+        loops: None,
+        direction: None,
+        origin: None,
+        span: None,
+        draft: None,
+        fit: None,
+        outside: None,
+        sheet_cut: None,
+        output: SolidOutput {
+            body: None,
+            boolean: Some(Boolean::Apply {
+                op: cadmpeg_ir::design::options::BooleanOp::Join,
+                targets: Some(Targets::Selected(crate::design_v11::read::record(21))),
+            }),
+        },
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+    }))
+}
+
+/// The bodies of the target pick of the last feature, a join `Extrude`.
+fn join_targets(ir: &CadIr) -> Option<Vec<EntityRef>> {
+    let FeatureOperation::Extrude(extrude) =
+        &ir.design.features.last().unwrap().definition.operation
+    else {
+        panic!("expected Extrude");
+    };
+    let Some(Boolean::Apply {
+        targets: Some(Targets::Selected(selection)),
+        ..
+    }) = &extrude.output.boolean
+    else {
+        panic!("expected selected targets");
+    };
+    picks(selection)[0].resolved.clone()
+}
+
 #[test]
 fn multi_node_operand_tail_binds_all_or_nothing() {
     let run = |held_ids: &[&str], nodes: Vec<DesignCombineBodyNode>| {
@@ -191,27 +233,7 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
             history_only_pair(0, 7, 41, "BREP.a.smbh"),
             history_only_pair(1, 8, 42, "BREP.a.smbh"),
         ];
-        let operation =
-            FeatureOperation::Extrude(Box::new(cadmpeg_ir::design::ops::swept::Extrude {
-                profile: crate::design_v11::selections::unread(),
-                loops: None,
-                direction: None,
-                origin: None,
-                span: None,
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output: SolidOutput {
-                    body: None,
-                    boolean: Some(Boolean::Apply {
-                        op: cadmpeg_ir::design::options::BooleanOp::Join,
-                        targets: Some(Targets::Selected(crate::design_v11::read::record(21))),
-                    }),
-                },
-                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            }));
+        let operation = join_of_record_21();
         let creator_id = crate::record_ids::neutral_feature_id(&creator);
         let features = vec![
             feature(
@@ -256,19 +278,7 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
             &mut Vec::new(),
         )
         .unwrap();
-        let FeatureOperation::Extrude(extrude) =
-            &ir.design.features.last().unwrap().definition.operation
-        else {
-            panic!("expected Extrude");
-        };
-        let Some(Boolean::Apply {
-            targets: Some(Targets::Selected(selection)),
-            ..
-        }) = &extrude.output.boolean
-        else {
-            panic!("expected selected targets");
-        };
-        picks(selection)[0].resolved.clone()
+        join_targets(&ir)
     };
 
     let two_nodes = vec![
@@ -310,6 +320,116 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
         run(&["f3d:brep:entity#5", "f3d:brep:entity#6"], dup_nodes),
         None
     );
+}
+
+/// The second node names a body that a scope inserts without a body-map pair,
+/// or a scope that the design does not hold.
+#[test]
+fn the_recipe_of_an_operand_with_several_browser_nodes_names_no_sole_body() {
+    const SECOND_CREATOR: u32 = CREATOR + 1;
+    const FIRST: &str = "f3d:brep/a.smbh/brep:entity#6";
+    const SECOND: &str = "f3d:brep/a.smbh/brep:entity#5";
+    let run = |second_scope: Option<u32>, other_component: bool| {
+        let creators = [
+            with_states(scope_at(DesignFeatureKind::Extrude, CREATOR), 1, 0),
+            with_states(scope_at(DesignFeatureKind::Extrude, SECOND_CREATOR), 2, 1),
+        ];
+        let consumer = with_states(scope_at(DesignFeatureKind::Extrude, SCOPE), 3, 2);
+        let scopes = [consumer.clone(), creators[0].clone(), creators[1].clone()];
+        let mut document = Document::new(scopes.clone()).groups([group(
+            0,
+            100,
+            &[21],
+            DesignOperandRole::BODIES_A,
+        )]);
+        if let Some(second_scope) = second_scope {
+            document.body_tails = vec![TailBodyNodes {
+                tail_id: format!("{STREAM}:design-body-reference-tail#21"),
+                tail_record_index: 21,
+                nodes: [(31, 7, CREATOR), (32, 8, second_scope)]
+                    .map(
+                        |(record_index, body_entity_suffix, scope)| DesignCombineBodyNode {
+                            record_index,
+                            body_entity_suffix,
+                            creating_scope_record_index: scope,
+                        },
+                    )
+                    .to_vec(),
+            }];
+        }
+        let mut features = creators
+            .iter()
+            .map(|creator| {
+                scope_feature(
+                    creator,
+                    FeatureOperation::unresolved(OperationFamily::Extrude),
+                )
+            })
+            .collect::<Vec<_>>();
+        let last_creator = features[1].id.clone();
+        features.push(scope_feature(&consumer, join_of_record_21()));
+        let (mut ir, scope_def) = base_ir(
+            features,
+            Some((&last_creator, held_topology(&[SECOND, FIRST]))),
+        );
+        let mut records = document.records;
+        records
+            .histories
+            .push(history_of_states(&[&[], &[6], &[5, 6], &[5, 6]]));
+        let mut operand = body_recipe(21, 0, (!other_component).then_some(5));
+        operand.component_body = other_component.then(|| DesignComponentBody {
+            brep_source: "a.smbh".to_owned(),
+            slot: 5,
+        });
+        records.design_body_recipe_operands.push(operand);
+        let scope_histories = scopes
+            .iter()
+            .map(|scope| (scope.id.clone(), HISTORY.to_owned()))
+            .collect::<HashMap<_, _>>();
+        let mut losses = Vec::new();
+        resolve_with_head_consumed(
+            &mut ir,
+            &records,
+            &scope_def,
+            &Inputs {
+                scope_histories: &scope_histories,
+                body_tails: &document.body_tails,
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &BTreeMap::new(),
+            &mut Vec::new(),
+            &mut losses,
+        )
+        .unwrap();
+        let assumed = losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureBodyTailSlotAssumed.kind());
+        (join_targets(&ir), assumed)
+    };
+    let bodies = |ids: &[&str]| {
+        Some(
+            ids.iter()
+                .map(|id| EntityRef::Body(BodyId::mint(*id).unwrap()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    for other_component in [false, true] {
+        assert_eq!(
+            run(None, other_component),
+            (bodies(&[SECOND]), false),
+            "no browser node, other component {other_component}"
+        );
+        assert_eq!(
+            run(Some(SECOND_CREATOR), other_component),
+            (bodies(&[FIRST, SECOND]), true),
+            "two bound nodes, other component {other_component}"
+        );
+        assert_eq!(
+            run(Some(99), other_component),
+            (None, false),
+            "an unbound node, other component {other_component}"
+        );
+    }
 }
 
 #[test]

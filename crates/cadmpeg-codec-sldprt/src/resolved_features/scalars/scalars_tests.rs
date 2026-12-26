@@ -133,3 +133,31 @@ fn indexed_feature_objects_match_the_linear_scans() {
         .map(|(start, end, feature)| ((start, end), feature.id.as_str()));
     assert!(owned.into_iter().eq(intervals));
 }
+
+/// A parameter that stands outside a feature object ends with a zero byte before the next named
+/// object.
+#[test]
+fn a_parameter_without_a_trailer_is_loose() {
+    use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
+
+    let name = [0x05, 0x80, 0xff, 0xfe, 0xff, 1, b'A', 0];
+    let named = |zero: u8, class: &[u8]| [&[zero][..], class, &name].concat();
+    let declared = [&[0xff, 0xff, 1, 0, 3, 0][..], b"moA"].concat();
+    for (end, expected) in [
+        (named(0, &[0x86, 0xe4]), true),
+        (named(0, &declared), true),
+        (named(1, &[0x86, 0xe4]), false),
+        // The trailer of a dimension of a feature, and that of one with a tolerance.
+        (vec![0, 0, 0, 0xc3, 0, 0, 0, 0, 0], false),
+        (vec![0, 0x86, 0xe4, 1, 0, 0, 0, 0, 0], false),
+    ] {
+        let mut payload = NAME_MARKER.to_vec();
+        payload.push(2);
+        payload.extend("D8".encode_utf16().flat_map(u16::to_le_bytes));
+        payload.extend(SCALAR_HEADER);
+        payload.extend(0.01_f64.to_le_bytes());
+        payload.extend(end);
+        let name = input_name("name", "lane", 0, "D8");
+        assert_eq!(super::is_loose(&payload, &name), expected);
+    }
+}

@@ -4764,6 +4764,19 @@ Parsed by:
 | 4 | 4 | `form` | `u32` | little | spec | the form, a little-endian u32 at +4 |
 | 8 | 4 | `form_word` | `u32` | little | spec | the form word, a little-endian u32 at +8 |
 
+## `wrap_values`
+
+Spec §2.3 · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/wrap.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | a marker, a little-endian u32 `1` at +0 · value `1` |
+| 4 | 8 | `depth` | `f64` | little | spec | its depth as a little-endian f64 in metres at +4 |
+| 12 | 1 | `kind` | `u8` | little | spec | a byte for its kind at +12 |
+
 ## `sweep_wire_contact`
 
 Spec §2 · layout: byte offsets · size: 62 B

@@ -45,13 +45,17 @@ fn explicit_null_faces_are_removed_before_half_edge_indexes_are_built() {
         });
     }
     let mut losses = Vec::new();
-    let (unowned_faces, unowned_loop_curves, body_loop_curves) =
-        super::super::exclude_explicit_unowned_faces(
-            &scan,
-            &mut eligible_faces,
-            &mut face_regions,
-            &mut losses,
-        );
+    let super::super::ExcludedFaces {
+        faces: unowned_faces,
+        loop_curves: unowned_loop_curves,
+        body_loop_curves,
+        ..
+    } = super::super::exclude_explicit_unowned_faces(
+        &scan,
+        &mut eligible_faces,
+        &mut face_regions,
+        &mut losses,
+    );
     assert_eq!(unowned_faces, BTreeSet::from([6]));
     assert!(face_regions.is_empty());
     assert_eq!(losses.len(), 1);

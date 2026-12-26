@@ -330,3 +330,89 @@ fn a_repeated_angle_owner_charges_its_unbound_value_once() {
         Some(between(amount(-1.2), amount(1.2)))
     );
 }
+
+#[test]
+fn a_revolution_without_a_solid_flag_infers_its_body_form_or_names_it() {
+    use cadmpeg_ir::design::options::BodyForm;
+
+    for (flag, operation, made, expected, inferred) in [
+        (None, "new_body", None, None, false),
+        (
+            None,
+            "new_body",
+            Some("solid"),
+            Some(BodyForm::Solid),
+            false,
+        ),
+        (
+            None,
+            "new_body",
+            Some("sheet"),
+            Some(BodyForm::Sheet),
+            false,
+        ),
+        (None, "new_body", Some("unresolved"), None, false),
+        (None, "join", None, Some(BodyForm::Solid), true),
+        (None, "cut", None, Some(BodyForm::Solid), true),
+        (None, "intersect", None, Some(BodyForm::Solid), true),
+        (None, "join", Some("sheet"), Some(BodyForm::Sheet), false),
+        (
+            Some(true),
+            "new_body",
+            Some("sheet"),
+            Some(BodyForm::Solid),
+            false,
+        ),
+        (
+            Some(false),
+            "new_body",
+            Some("solid"),
+            Some(BodyForm::Sheet),
+            false,
+        ),
+    ] {
+        let mut stored = turn();
+        stored.as_object_mut().unwrap().remove("solid");
+        if let Some(flag) = flag {
+            stored["solid"] = cadmpeg_core::json!(flag);
+        }
+        stored["operation"] = cadmpeg_core::json!(operation);
+        let mut document = Document::new([revolution(&stored)]).groups(groups());
+        if operation != "new_body" {
+            document = document.groups([group(2, 120, &[121], DesignOperandRole::BODIES_A)]);
+        }
+        if let Some(kind) = made {
+            let body: cadmpeg_ir::topology::Body = json::from_value(cadmpeg_core::json!({
+                "id": "f3d:model:body#result", "kind": "solid"
+            }))
+            .unwrap();
+            document.records.design_parameter_scopes[0]
+                .output_bodies
+                .push(body.id.clone());
+            if kind != "unresolved" {
+                let mut body = body;
+                body.kind = if kind == "sheet" {
+                    cadmpeg_ir::topology::BodyKind::Sheet
+                } else {
+                    cadmpeg_ir::topology::BodyKind::Solid
+                };
+                document.ir.geometry.bodies.push(body);
+            }
+        }
+        let stated = document.stated();
+        assert_eq!(revolve(&stated).output.body, expected);
+        assert_eq!(
+            stated
+                .losses
+                .iter()
+                .filter(|loss| { loss.code == F3dLossCode::FeatureSweepResultModeInferred.kind() })
+                .count(),
+            usize::from(inferred)
+        );
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            expected.is_none()
+        );
+        assert_eq!(stated.marked, expected.is_none());
+    }
+}
