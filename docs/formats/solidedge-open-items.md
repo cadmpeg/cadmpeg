@@ -898,3 +898,29 @@ bytes, operand entries and trailing value block.
 **Known.** Section 8.1 states the `JMFastMirrorFunction` seed list at function-name end `+ 88` and the `JMFastPatternFunction` seed list at `+ 116` (header `0x80000010`, `u32` count, mark `0x80000000` or `0x10` when count is zero, entries at stride `20`). When count is `0` with mark `0x10`, the wrapper group slot still names an earlier feature, while the carrier stores no seed and the feature leaves no surviving faces; the decoder refuses the empty list with `feature.pattern-unread`. For multi-seed `JMFastMirrorFunction` and `JMFastPatternFunction` carriers, `SolidEdge/MNKR_ATTR_CID` names only the carrier object and `MONIKER/MONIKER_DATA_ATTRIB` carries only the body GUID index and creation-order face index, so faces emit `TopoName::Generated` and the document charges `face.pattern-copy-unstated` (§12.1).
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
+
+### DR-TODO. Stored result of an older feature
+
+**Question.** Which listed faces close an open profile when the protrusion
+creates a closing face? Does the box at the end of an older feature object
+enclose the body after that feature when the part has several bodies? What
+selects the long or short box form? Where do current feature classes store
+these results?
+
+**Known.** The older `PartObject` class can hold face geometry records with a
+`u32` count 9 bytes before the first geometry class identifier (§6.7). A finite
+protrusion can list one face per profile curve and two end faces. A partial
+revolution has two ends, and a full revolution has none. Equality with this
+count is read as closure by earlier faces, with
+`feature.open-profile-closure-assumed`. The object can end with two `f64[3]`
+box corners in metres. A long 84-byte form has a 12-byte prefix
+`00 00 00 00 88 00 00 0b 00 00 00 00` and a 24-byte zero suffix. A short
+64-byte form has a 12-byte zero prefix and a four-byte zero suffix. The box is
+read as the body box after the feature, with `feature.body-box-assumed`.
+
+**Need.** Save an open protrusion that ends on the earlier body, then move an
+end outside that body so that a new face closes it. Compare the face list and
+the stored profile side. Save an older part with two separate bodies and a
+suppressed intermediate feature. Compare each feature box with each body at
+its rollback position. Save the same open protrusion in older and current
+versions and compare the feature records.
