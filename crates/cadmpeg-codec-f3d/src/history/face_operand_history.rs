@@ -518,17 +518,23 @@ fn is_mirror_plane(
         })
 }
 
+enum RepeatedNames {
+    Dropped(Vec<i64>),
+    NoFace,
+    Exhausted,
+}
+
 /// Keep the selected faces of a simple recipe that repeat every stored name of
 /// it in full, where one of them does. Returns the faces that it drops.
 fn keep_repeated_names(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
     withdrawals: &mut super::fallback_face::Withdrawals,
-) -> Vec<i64> {
+) -> RepeatedNames {
     let work =
         cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
     match super::face_recipe::own_name::repeated_names(operand, topology, &work) {
-        Ok(faces) if faces.is_empty() => Vec::new(),
+        Ok(faces) if faces.is_empty() => RepeatedNames::NoFace,
         Ok(faces) => {
             let (kept, dropped) = operand
                 .resolved_face_slots
@@ -536,7 +542,7 @@ fn keep_repeated_names(
                 .copied()
                 .partition(|slot| faces.contains(slot));
             operand.resolved_face_slots = kept;
-            dropped
+            RepeatedNames::Dropped(dropped)
         }
         Err(cadmpeg_core::decode::BudgetExhausted) => {
             withdrawals.losses.push(
@@ -545,16 +551,18 @@ fn keep_repeated_names(
                     operand.id
                 )),
             );
-            Vec::new()
+            RepeatedNames::Exhausted
         }
     }
 }
 
+/// The loss of a `Split` tool whose faces the names of its recipe decide, or
+/// leave open. An exhausted comparison has its own loss.
 fn split_tool_names_note(
     operand: &str,
     kept: &[i64],
-    dropped: &[i64],
-) -> cadmpeg_ir::report::loss::LossNote {
+    names: &RepeatedNames,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let named = |faces: &[i64]| {
         let slots = faces.iter().map(i64::to_string).collect::<Vec<_>>();
         slots
@@ -562,11 +570,23 @@ fn split_tool_names_note(
             .map(String::as_str)
             .collect::<crate::loss::named_records::NamedRecords>()
     };
-    crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-        "Face operand {operand} selects as the tool of its Split the preceding faces that repeat every name of the first prefix operand of its recipe: {}. It drops the other faces with the own Design reference of the recipe: {}.",
-        named(kept),
-        named(dropped)
-    ))
+    let selection = match names {
+        RepeatedNames::Dropped(dropped) if !dropped.is_empty() => format!(
+            "the preceding faces that repeat every name of the first prefix operand of its recipe: {}. It drops the other faces with the own Design reference of the recipe: {}",
+            named(kept),
+            named(dropped)
+        ),
+        RepeatedNames::NoFace if kept.len() > 1 => format!(
+            "every preceding face with the own Design reference of its recipe, because none of them repeats every name of the first prefix operand: {}",
+            named(kept)
+        ),
+        _ => return None,
+    };
+    Some(
+        crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+            "Face operand {operand} selects as the tool of its Split {selection}."
+        )),
+    )
 }
 
 fn own_name_face(
@@ -1853,14 +1873,12 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         } else if is_mirror_plane(operand, scope) {
             keep_repeated_names(operand, topology, withdrawals);
         } else if feature_family == Some(crate::design::DesignFeatureFamily::Split) {
-            let dropped = keep_repeated_names(operand, topology, withdrawals);
-            if !dropped.is_empty() {
-                withdrawals.losses.push(split_tool_names_note(
-                    &operand.id,
-                    &operand.resolved_face_slots,
-                    &dropped,
-                ));
-            }
+            let names = keep_repeated_names(operand, topology, withdrawals);
+            withdrawals.losses.extend(split_tool_names_note(
+                &operand.id,
+                &operand.resolved_face_slots,
+                &names,
+            ));
         }
         return Ok(());
     }

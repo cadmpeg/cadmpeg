@@ -69,10 +69,10 @@ fn tool_faces(named: Named<'_>) -> (Vec<i64>, Vec<String>) {
     (operand.resolved_face_slots, losses.collect())
 }
 
-/// f3d.md: of the faces with the own reference, a Split takes the fully named
-/// ones, and the dropped faces are charged.
+/// f3d.md: of the faces with the own reference, a Split takes the ones that
+/// repeat every name, and the dropped faces are charged.
 #[test]
-fn the_fully_named_faces_are_the_tool_of_a_split_and_the_others_are_charged() {
+fn the_faces_that_repeat_every_name_are_the_tool_of_a_split_and_the_others_are_charged() {
     let (faces, losses) = tool_faces(&[(100, &[8, 9]), (101, &[7, 9]), (103, &[7, 8, 9])]);
     assert_eq!(faces, [101]);
     let [loss] = losses.as_slice() else {
@@ -89,21 +89,29 @@ fn the_fully_named_faces_are_the_tool_of_a_split_and_the_others_are_charged() {
     assert_eq!(losses.len(), 1);
 }
 
+/// f3d.md: when no face repeats every name, the tool is the whole set, and a
+/// set of several faces is charged.
 #[test]
-fn a_split_tool_without_a_face_to_drop_keeps_its_faces_and_charges_nothing() {
-    let cases: [(Named<'_>, &[i64]); 4] = [
-        // Every face repeats the name in full.
-        (
-            &[(100, &[7, 9]), (101, &[7, 9]), (103, &[7, 9])],
-            &[100, 101, 103],
-        ),
-        // No face does.
-        (&[(100, &[8, 9]), (103, &[9])], &[100, 103]),
-        // One face, with a part of the name and with the full name.
-        (&[(101, &[9])], &[101]),
-        (&[(101, &[7, 9])], &[101]),
-    ];
-    for (named, expected) in cases {
-        assert_eq!(tool_faces(named), (expected.to_vec(), Vec::new()));
-    }
+fn a_split_tool_whose_names_no_face_repeats_keeps_its_faces_and_charges_several() {
+    let (faces, losses) = tool_faces(&[(100, &[8, 9]), (103, &[7, 8, 9])]);
+    assert_eq!(faces, [100, 103]);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert!(
+        loss.contains("f3d:test:face-operand#21")
+            && loss.contains("none of them repeats every name")
+            && loss.contains(": 100, 103."),
+        "{loss}"
+    );
+    assert_eq!(tool_faces(&[(101, &[9])]), (vec![101], Vec::new()));
+}
+
+#[test]
+fn a_split_tool_whose_faces_all_repeat_every_name_charges_nothing() {
+    assert_eq!(
+        tool_faces(&[(100, &[7, 9]), (101, &[7, 9]), (103, &[7, 9])]),
+        (vec![100, 101, 103], Vec::new())
+    );
+    assert_eq!(tool_faces(&[(101, &[7, 9])]), (vec![101], Vec::new()));
 }
