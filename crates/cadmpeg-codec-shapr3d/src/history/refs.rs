@@ -265,6 +265,13 @@ impl TopologyResolver {
                         crate::names::TouchState::Kept => {}
                     }
                 }
+                for &(pid, state) in &rec.partition_states {
+                    match state {
+                        crate::names::TouchState::UsedUp => used_up.push(pid),
+                        crate::names::TouchState::Changed => changed.push(pid),
+                        crate::names::TouchState::Kept => {}
+                    }
+                }
                 for entry in &rec.record_entries {
                     if entry.tags.len() == entry.name_ids.len() {
                         for (&tag, &name_id) in entry.tags.iter().zip(&entry.name_ids) {
@@ -272,7 +279,7 @@ impl TopologyResolver {
                             push_unique_pair(&mut name_tags, canon, (entry.partition_id, tag));
                         }
                     }
-                    if entry.mark == -1 {
+                    if entry.mark == -1 || entry.consumed {
                         used_up.push(entry.partition_id);
                     } else if entry.mark >= 0 {
                         changed.push(entry.partition_id);
@@ -988,7 +995,7 @@ pub(crate) fn load_active_partitions(
     let mut partitions = BTreeMap::new();
     let mut imported_bodies = BTreeMap::new();
     let mut scan_capped = false;
-    let removed = removed_partition_ids(calls);
+    let removed = calls.map(CallTable::removed_partitions).unwrap_or_default();
 
     if db.has_table("BodyRevisionBlocks") && db.table_has_rows("BodyRevisionBlocks")? {
         let mut by_pid: BTreeMap<i64, PartitionChunks> = BTreeMap::new();
@@ -1032,13 +1039,9 @@ pub(crate) fn load_active_partitions(
         && db.table_has_rows("BodyRevisionPartitions")?
     {
         let mut rows: BTreeMap<i64, (Option<i64>, Vec<u8>)> = BTreeMap::new();
-        let mut has_is_deleted = false;
         let outcome = db.scan_table("BodyRevisionPartitions", |row| {
-            if row.has_column("IsDeleted") {
-                has_is_deleted = true;
-                if row.get_bool("IsDeleted").unwrap_or(false) {
-                    return Ok(());
-                }
+            if row.has_column("IsDeleted") && row.get_bool("IsDeleted").unwrap_or(false) {
+                return Ok(());
             }
             let Some(pid) = row.get_i64("PartitionID") else {
                 return Ok(());
@@ -1061,7 +1064,7 @@ pub(crate) fn load_active_partitions(
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
         for (pid, (_, bytes)) in rows {
-            if !has_is_deleted && removed.contains(&pid) {
+            if removed.contains(&pid) {
                 continue;
             }
             let scope = signed_scope("shapr3d:p", pid);
@@ -1070,6 +1073,8 @@ pub(crate) fn load_active_partitions(
                 PartitionTopology::from_parasolid_stream(&bytes, &scope, None),
             );
         }
+    } else if db.has_table("Shapes") && db.table_has_rows("Shapes")? {
+        // Shapes workspaces do not emit HistoryImportedBodies entities.
     } else if db.has_table("HistoryImportedBodies") && db.table_has_rows("HistoryImportedBodies")? {
         let mut prototypes: BTreeMap<i64, Vec<u8>> = BTreeMap::new();
         if db.has_table("HistoryImportedPrototypes")
@@ -1117,43 +1122,6 @@ pub(crate) fn load_active_partitions(
         imported_bodies,
         scan_capped,
     })
-}
-
-fn removed_partition_ids(calls: Option<&CallTable>) -> BTreeSet<i64> {
-    let mut removed = BTreeSet::new();
-    let Some(table) = calls else {
-        return removed;
-    };
-    for rec in &table.records {
-        for entry in &rec.record_entries {
-            if entry.mark == -1 {
-                removed.insert(entry.partition_id);
-            } else if entry.mark >= 0 {
-                removed.remove(&entry.partition_id);
-            }
-        }
-        for entry in &rec.touched {
-            match entry.state {
-                crate::names::TouchState::UsedUp => {
-                    removed.insert(entry.partition_id);
-                }
-                crate::names::TouchState::Changed => {
-                    removed.remove(&entry.partition_id);
-                }
-                crate::names::TouchState::Kept => {}
-            }
-        }
-        for op in &rec.placements {
-            if let crate::names::PlacementOp::Remove { tag } = op {
-                for entry in &rec.touched {
-                    if entry.tag == *tag {
-                        removed.insert(entry.partition_id);
-                    }
-                }
-            }
-        }
-    }
-    removed
 }
 
 fn signed_scope(prefix: &str, id: i64) -> String {
