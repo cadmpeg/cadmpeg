@@ -231,6 +231,8 @@ fn with_fillet(set: cadmpeg_ir::design::ops::dressup::FilletSet) -> CadIr {
         source_settings: std::collections::BTreeMap::new(),
     }));
     let id = cadmpeg_test_support::design::feature_id("fillet");
+    cadmpeg_test_support::design::members(&mut ir)
+        .push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
     ir.design
         .features
         .push(cadmpeg_test_support::design::bare_feature(id, fillet));
@@ -280,6 +282,8 @@ fn a_fillet_is_reported_whether_it_is_suppressed_or_left_out() {
 
 #[test]
 fn a_sketch_and_its_parameters_report_what_sketcher_does_not_hold() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+
     let (_, losses) = document(&rectangle_extrusion());
     assert!(reports(
         &losses,
@@ -298,12 +302,12 @@ fn a_sketch_and_its_parameters_report_what_sketcher_does_not_hold() {
         "id": "test:model:sketch-entity#endless", "sketch": "test:model:sketch#profile", "roles": [],
         "construction": true, "native_options": {}, "source_settings": {},
         "definition": {"kind": "free", "value": {"kind": "infinite_line", "value": {
-            "through": {"u": 0.0, "v": 5.0}, "direction": {"u": 1.0, "v": 0.0}}}}
+            "through": {"u": 0.0, "v": 5.0}, "direction": [1.0, 0.0]}}}
     });
     let formula = parameter(
         "test:model:parameter#formula",
         "test:model:feature#extrude",
-        "twice the width",
+        "1[mm] + 1[mm]",
         2.0,
         false,
     );
@@ -314,6 +318,10 @@ fn a_sketch_and_its_parameters_report_what_sketcher_does_not_hold() {
     ir.design.parameters.push(
         cadmpeg_core::serde_erase::json::from_value(formula).expect("a parameter of the extrusion"),
     );
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
+        panic!("the second feature is the extrusion");
+    };
+    extrude.origin = None;
     let (_, losses) = document(&ir);
     for code in [
         FreecadLossCode::WriterSketchEntityNotTransferred,
