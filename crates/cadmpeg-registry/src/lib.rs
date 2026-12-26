@@ -12,6 +12,8 @@ mod catalog;
 mod descriptors;
 mod disposition;
 mod encoders;
+#[cfg(feature = "mesh")]
+mod facets;
 mod format;
 mod identify;
 mod registry;
@@ -34,6 +36,8 @@ pub use disposition::{
     Disposition, LadderLevel, ReadDisposition, UnknownDisposition, WriteDisposition,
 };
 pub use encoders::build_encoder;
+#[cfg(feature = "mesh")]
+pub use facets::faceted_for;
 pub use format::Format;
 pub use identify::{resolve_and_inspect_with, InspectError, Inspected, DETECTION_PREFIX_LEN};
 pub use registry::{headline_level, support, DialectEntry, RegistryLoadError};

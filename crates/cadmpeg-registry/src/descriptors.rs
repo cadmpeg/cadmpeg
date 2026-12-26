@@ -479,6 +479,17 @@ writable!(
     OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_xt::XtCodec)
 );
+#[cfg(feature = "fcstd")]
+writable!(
+    BREP,
+    BREP_OUTPUT,
+    cadmpeg_ir::format_id!("brep"),
+    &["brep", "brp"],
+    || Box::new(cadmpeg_codec_freecad::BrepCodec),
+    &["brep", "brp"],
+    OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_freecad::BrepCodec)
+);
 #[cfg(feature = "mesh")]
 writable!(
     STL,
@@ -542,12 +553,9 @@ reader!(
     || Box::new(cadmpeg_codec_mesh::GltfCodec)
 );
 #[cfg(feature = "mesh")]
-reader!(
-    COLLADA,
-    cadmpeg_ir::format_id!("dae"),
-    &["dae"],
-    || Box::new(cadmpeg_codec_mesh::ColladaCodec)
-);
+reader!(COLLADA, cadmpeg_ir::format_id!("dae"), &["dae"], || {
+    Box::new(cadmpeg_codec_mesh::ColladaCodec)
+});
 #[cfg(feature = "pvz")]
 reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
@@ -679,6 +687,8 @@ static CADIR: FormatDescriptor = FormatDescriptor {
 pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "fcstd")]
+    &BREP,
     #[cfg(feature = "f3d")]
     &F3D,
     #[cfg(feature = "inventor")]
@@ -750,6 +760,8 @@ impl Format {
             Self::Step => (&STEP, &STEP_OUTPUT),
             #[cfg(feature = "fcstd")]
             Self::Fcstd => (&FCSTD, &FCSTD_OUTPUT),
+            #[cfg(feature = "fcstd")]
+            Self::Brep => (&BREP, &BREP_OUTPUT),
             #[cfg(feature = "f3d")]
             Self::F3d => (&F3D, &F3D_OUTPUT),
             #[cfg(feature = "sldprt")]

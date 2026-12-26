@@ -154,6 +154,38 @@ scored = ["sat:text"]
 level = 2
 scored = ["edrawings:hsf-19-10", "edrawings:hsf-18-00", "edrawings:hsf-19-00"]
 
+[format.stl]
+level = 0
+scored = ["stl:binary", "stl:ascii"]
+
+[format.obj]
+level = 0
+scored = ["obj:polygons"]
+
+[format.3mf]
+level = 0
+scored = ["3mf:core"]
+
+[format.ply]
+level = 0
+scored = ["ply:ascii", "ply:binary-little-endian", "ply:binary-big-endian"]
+
+[format.off]
+level = 0
+scored = ["off:ascii"]
+
+[format.gltf]
+level = 0
+scored = ["gltf:glb-2.0", "gltf:json-2.0"]
+
+[format.dae]
+level = 0
+scored = ["dae:collada-1"]
+
+[format.brep]
+level = 3
+scored = ["brep:text", "brep:binary"]
+
 [format.pvz]
 level = 3
 scored = ["pvz:pvs-0301", "pvz:pvs-0302", "pvz:pvs-0303", "pvz:pvs-0304", "pvz:pvs-0305"]
@@ -1628,3 +1660,124 @@ refusal = "no-framing-grammar"
 reason = """
 `skp:unknown` means no SketchUp classic or VFF identity matched. Detection
 returns Confidence::No and the forced codec path returns WrongFormat"""
+
+[[support]]
+dialect = "3mf:core"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "3mf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`3mf:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "brep:binary"
+read = "detected"
+write = "none"
+
+[[support]]
+dialect = "brep:text"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "brep:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`brep:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "dae:collada-1"
+read = "detected"
+write = "none"
+
+[[support]]
+dialect = "dae:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`dae:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "gltf:glb-2.0"
+read = "detected"
+write = "none"
+
+[[support]]
+dialect = "gltf:json-2.0"
+read = "detected"
+write = "none"
+
+[[support]]
+dialect = "gltf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`gltf:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "obj:polygons"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "obj:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`obj:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "off:ascii"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "off:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`off:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "ply:ascii"
+read = "detected"
+write = "none"
+
+[[support]]
+dialect = "ply:binary-big-endian"
+read = "detected"
+write = "none"
+
+[[support]]
+dialect = "ply:binary-little-endian"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "ply:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`ply:unknown`: the reader refuses a file without one of the declared encodings"
+
+[[support]]
+dialect = "stl:ascii"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "stl:binary"
+read = "detected"
+write = "emitted"
+
+[[support]]
+dialect = "stl:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`stl:unknown`: the reader refuses a file without one of the declared encodings"

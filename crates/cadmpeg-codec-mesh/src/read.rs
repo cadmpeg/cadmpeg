@@ -40,9 +40,10 @@ impl ReadFile {
     }
 
     fn assume_millimetres(&mut self, format: &str) {
-        self.losses.push(MeshLossCode::SourceUnitAssumed.note(format!(
-            "{format} states no unit; the coordinates are read as millimetres"
-        )));
+        self.losses
+            .push(MeshLossCode::SourceUnitAssumed.note(format!(
+                "{format} states no unit; the coordinates are read as millimetres"
+            )));
     }
 }
 
@@ -67,9 +68,10 @@ pub(crate) fn read(
         mesh.weld_equal();
     }
     if skipped > 0 {
-        file.losses.push(MeshLossCode::SourceFacetSkipped.note(format!(
-            "{skipped} facet(s) name an absent or non-finite vertex and are not transferred"
-        )));
+        file.losses
+            .push(MeshLossCode::SourceFacetSkipped.note(format!(
+                "{skipped} facet(s) name an absent or non-finite vertex and are not transferred"
+            )));
     }
     file.meshes.retain(|mesh| !mesh.triangles.is_empty());
     Ok(file)

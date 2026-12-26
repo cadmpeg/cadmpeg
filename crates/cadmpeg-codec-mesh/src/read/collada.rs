@@ -102,7 +102,10 @@ fn geometry(ids: &Ids<'_, '_>, node: Node<'_, '_>) -> Result<Mesh, CodecError> {
             part.push_vertex(position)?;
         }
         let mut lanes: Vec<Vec<u32>> = Vec::new();
-        for node in primitive.descendants().filter(|node| node.has_tag_name("p") || node.tag_name().name() == "p") {
+        for node in primitive
+            .descendants()
+            .filter(|node| node.has_tag_name("p") || node.tag_name().name() == "p")
+        {
             lanes.push(
                 list::<u32>(node)?
                     .chunks(stride)
@@ -260,7 +263,8 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
             [0.0, scale, 0.0, 0.0],
         ],
     };
-    let base = Transform::affine(rows).ok_or_else(|| malformed("the COLLADA unit is not finite"))?;
+    let base =
+        Transform::affine(rows).ok_or_else(|| malformed("the COLLADA unit is not finite"))?;
     let mut file = ReadFile::new(DAE_COLLADA_1);
     let mut place = |node: Node<'_, '_>, placement: Transform, name: Option<String>| {
         let mut mesh = geometry(&ids, node)?

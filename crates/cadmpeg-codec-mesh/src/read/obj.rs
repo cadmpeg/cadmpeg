@@ -115,9 +115,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<ReadFile, CodecError> {
     }
     file.meshes.push(mesh);
     if skipped > 0 {
-        file.losses.push(MeshLossCode::SourceFacetSkipped.note(format!(
-            "{skipped} OBJ face(s) name an absent vertex and are not transferred"
-        )));
+        file.losses
+            .push(MeshLossCode::SourceFacetSkipped.note(format!(
+                "{skipped} OBJ face(s) name an absent vertex and are not transferred"
+            )));
     }
     if materials {
         file.losses.push(

@@ -24,11 +24,7 @@ pub(super) fn confidence(bytes: &[u8]) -> Confidence {
         return Confidence::High;
     }
     let start = probe(bytes).trim_ascii_start();
-    let holds = |word: &[u8]| {
-        bytes
-            .windows(word.len())
-            .any(|window| window == word)
-    };
+    let holds = |word: &[u8]| bytes.windows(word.len()).any(|window| window == word);
     if start.starts_with(b"{")
         && holds(b"\"asset\"")
         && (holds(b"\"accessors\"") || holds(b"\"bufferViews\"") || holds(b"\"meshes\""))
@@ -40,9 +36,7 @@ pub(super) fn confidence(bytes: &[u8]) -> Confidence {
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(at..at + 4)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
 fn chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), CodecError> {
@@ -168,8 +162,8 @@ impl Scene<'_> {
             .get(index(view, "buffer").unwrap_or(usize::MAX))
             .ok_or_else(|| malformed("a glTF buffer view names an absent buffer"))?;
         let stride = index(view, "byteStride").unwrap_or(size * width);
-        let start = index(view, "byteOffset").unwrap_or(0)
-            + index(accessor, "byteOffset").unwrap_or(0);
+        let start =
+            index(view, "byteOffset").unwrap_or(0) + index(accessor, "byteOffset").unwrap_or(0);
         let short = || malformed("a glTF accessor ends after its buffer");
         let end = count
             .checked_mul(stride)
@@ -244,9 +238,11 @@ impl Scene<'_> {
                 None => (0_u32..).take(part.positions.len()).collect(),
             };
             match (mode, order.as_slice()) {
-                (4, order) => part
-                    .triangles
-                    .extend(order.chunks_exact(3).map(|ring| [ring[0], ring[1], ring[2]])),
+                (4, order) => part.triangles.extend(
+                    order
+                        .chunks_exact(3)
+                        .map(|ring| [ring[0], ring[1], ring[2]]),
+                ),
                 (5, order) => {
                     part.triangles
                         .extend(order.windows(3).enumerate().map(|(at, ring)| {
@@ -312,8 +308,9 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
     } else {
         (GLTF_JSON_2_0, bytes, None)
     };
-    let root: Value = serde_json::from_slice(json)
-        .map_err(|error| CodecError::WrongFormat(format!("the glTF JSON does not parse: {error}")))?;
+    let root: Value = serde_json::from_slice(json).map_err(|error| {
+        CodecError::WrongFormat(format!("the glTF JSON does not parse: {error}"))
+    })?;
     let version = root
         .get("asset")
         .and_then(|asset| asset.get("version"))
@@ -336,8 +333,9 @@ pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
     };
     let mut file = ReadFile::new(dialect);
     if root.get("materials").is_some() {
-        file.losses
-            .push(MeshLossCode::SourceMaterialOmitted.note("the glTF materials are not transferred"));
+        file.losses.push(
+            MeshLossCode::SourceMaterialOmitted.note("the glTF materials are not transferred"),
+        );
     }
     let nodes = root.get("nodes").and_then(Value::as_array);
     let roots: Vec<usize> = match root.get("scenes").and_then(Value::as_array) {

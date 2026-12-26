@@ -10,7 +10,10 @@ use crate::mesh::Mesh;
 
 fn header(word: &str) -> bool {
     word.strip_suffix("OFF").is_some_and(|prefix| {
-        prefix.len() <= 4 && prefix.chars().all(|letter| matches!(letter, 'S' | 'T' | 'C' | 'N'))
+        prefix.len() <= 4
+            && prefix
+                .chars()
+                .all(|letter| matches!(letter, 'S' | 'T' | 'C' | 'N'))
     })
 }
 
@@ -96,10 +99,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<ReadFile, CodecError> {
     let mut file = ReadFile::new(OFF_ASCII);
     file.assume_millimetres("OFF");
     if texture_first {
-        file.losses
-            .push(crate::loss::MeshLossCode::SourceMaterialOmitted.note(
-                "the texture coordinates of the OFF vertices are not transferred",
-            ));
+        file.losses.push(
+            crate::loss::MeshLossCode::SourceMaterialOmitted
+                .note("the texture coordinates of the OFF vertices are not transferred"),
+        );
     }
     file.meshes.push(mesh);
     Ok(file)

@@ -36,10 +36,9 @@ impl MeshLossCode {
             Self::WriterFaceUnmeshed => {
                 ("writer.face-unmeshed", LossTaxonomy::GeometryNotTransferred)
             }
-            Self::WriterFaceCoarse => (
-                "writer.face-coarse",
-                LossTaxonomy::GeometryAgreementSampled,
-            ),
+            Self::WriterFaceCoarse => {
+                ("writer.face-coarse", LossTaxonomy::GeometryAgreementSampled)
+            }
             Self::WriterMeshOpen => ("writer.mesh-open", LossTaxonomy::GeometryAgreementSampled),
             Self::WriterPlacementUnresolved => (
                 "writer.placement-unresolved",

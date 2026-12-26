@@ -194,7 +194,10 @@ impl Mesh {
             .collect::<Option<Vec<_>>>()?;
         let mirrored = placement.orientation().is_some_and(|sign| sign < 0.0);
         let triangles = if mirrored {
-            self.triangles.iter().map(|[a, b, c]| [*a, *c, *b]).collect()
+            self.triangles
+                .iter()
+                .map(|[a, b, c]| [*a, *c, *b])
+                .collect()
         } else {
             self.triangles.clone()
         };
@@ -216,8 +219,12 @@ impl Mesh {
                 CodecError::NotImplemented("the mesh exceeds the u32 vertex range".to_owned())
             })?;
         self.positions.extend_from_slice(&other.positions);
-        self.triangles
-            .extend(other.triangles.iter().map(|corners| corners.map(|at| at + base)));
+        self.triangles.extend(
+            other
+                .triangles
+                .iter()
+                .map(|corners| corners.map(|at| at + base)),
+        );
         Ok(())
     }
 

@@ -323,9 +323,10 @@ pub(super) fn read(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<ReadFile, 
         }
     }
     if absent > 0 {
-        file.losses.push(MeshLossCode::SourceFacetSkipped.note(format!(
-            "{absent} 3MF build item(s) name an object that is absent or a support"
-        )));
+        file.losses
+            .push(MeshLossCode::SourceFacetSkipped.note(format!(
+                "{absent} 3MF build item(s) name an object that is absent or a support"
+            )));
     }
     Ok(file)
 }

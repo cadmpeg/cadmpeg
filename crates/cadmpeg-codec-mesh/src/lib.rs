@@ -6,6 +6,34 @@
 //! definition. A writer places every body through the occurrences of the
 //! document, tessellates its exact faces, and joins the face meshes at their
 //! shared edges. [`faceted`] states the meshes of a document as plane faces.
+//!
+//! <!-- generated: capability stl -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#stl-stl)).
+//! <!-- /generated: capability stl -->
+//!
+//! <!-- generated: capability obj -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#wavefront-obj-obj)).
+//! <!-- /generated: capability obj -->
+//!
+//! <!-- generated: capability 3mf -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#3mf-3mf)).
+//! <!-- /generated: capability 3mf -->
+//!
+//! <!-- generated: capability ply -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#stanford-ply-ply)).
+//! <!-- /generated: capability ply -->
+//!
+//! <!-- generated: capability off -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#off-off)).
+//! <!-- /generated: capability off -->
+//!
+//! <!-- generated: capability gltf -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#gltf-20-gltf-and-glb)).
+//! <!-- /generated: capability gltf -->
+//!
+//! <!-- generated: capability dae -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#collada-dae)).
+//! <!-- /generated: capability dae -->
 
 mod collect;
 mod decode;
@@ -31,11 +59,7 @@ use cadmpeg_ir::ContainerSummary;
 use dialect::MeshFormat;
 
 macro_rules! mesh_reader {
-    ($(#[$meta:meta])* $codec:ident, $format:expr, $ids:ident) => {
-        $(#[$meta])*
-        #[derive(Debug, Default, Clone, Copy)]
-        pub struct $codec;
-
+    ($codec:ident, $format:expr, $ids:ident) => {
         impl CodecBackend for $codec {
             const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::$ids::FORMAT);
 
@@ -103,58 +127,51 @@ macro_rules! mesh_writer {
     };
 }
 
-mesh_reader!(
-    /// STL codec.
-    StlCodec,
-    MeshFormat::Stl,
-    stl_ids
-);
+/// STL codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StlCodec;
+
+mesh_reader!(StlCodec, MeshFormat::Stl, stl_ids);
 mesh_writer!(StlCodec, MeshFormat::Stl, "STL", dialect::STL_TARGETS);
-mesh_reader!(
-    /// Wavefront OBJ codec.
-    ObjCodec,
-    MeshFormat::Obj,
-    obj_ids
-);
+/// Wavefront OBJ codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ObjCodec;
+
+mesh_reader!(ObjCodec, MeshFormat::Obj, obj_ids);
 mesh_writer!(ObjCodec, MeshFormat::Obj, "OBJ", dialect::OBJ_TARGETS);
-mesh_reader!(
-    /// 3MF codec.
-    ThreeMfCodec,
-    MeshFormat::ThreeMf,
-    threemf_ids
-);
+/// 3MF codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ThreeMfCodec;
+
+mesh_reader!(ThreeMfCodec, MeshFormat::ThreeMf, threemf_ids);
 mesh_writer!(
     ThreeMfCodec,
     MeshFormat::ThreeMf,
     "3MF",
     dialect::THREEMF_TARGETS
 );
-mesh_reader!(
-    /// Stanford PLY codec.
-    PlyCodec,
-    MeshFormat::Ply,
-    ply_ids
-);
+/// Stanford PLY codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PlyCodec;
+
+mesh_reader!(PlyCodec, MeshFormat::Ply, ply_ids);
 mesh_writer!(PlyCodec, MeshFormat::Ply, "PLY", dialect::PLY_TARGETS);
-mesh_reader!(
-    /// OFF codec.
-    OffCodec,
-    MeshFormat::Off,
-    off_ids
-);
+/// OFF codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OffCodec;
+
+mesh_reader!(OffCodec, MeshFormat::Off, off_ids);
 mesh_writer!(OffCodec, MeshFormat::Off, "OFF", dialect::OFF_TARGETS);
-mesh_reader!(
-    /// Read-only glTF 2.0 codec.
-    GltfCodec,
-    MeshFormat::Gltf,
-    gltf_ids
-);
-mesh_reader!(
-    /// Read-only COLLADA codec.
-    ColladaCodec,
-    MeshFormat::Collada,
-    dae_ids
-);
+/// Read-only glTF 2.0 codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GltfCodec;
+
+mesh_reader!(GltfCodec, MeshFormat::Gltf, gltf_ids);
+/// Read-only COLLADA codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ColladaCodec;
+
+mesh_reader!(ColladaCodec, MeshFormat::Collada, dae_ids);
 
 #[cfg(test)]
 mod integration_tests;

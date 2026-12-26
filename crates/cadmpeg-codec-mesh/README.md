@@ -19,3 +19,47 @@ The writers place every body of the document through its occurrences, tessellate
 `faceted` turns the meshes of a document into boundary representation with one plane face per triangle, so that a mesh can be written to a format that holds exact geometry only.
 
 Licensed under Apache-2.0.
+
+## Support
+
+<!-- generated: capability stl -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#stl-stl)).
+
+<!-- /generated: capability stl -->
+
+<!-- generated: capability obj -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#wavefront-obj-obj)).
+
+<!-- /generated: capability obj -->
+
+<!-- generated: capability 3mf -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#3mf-3mf)).
+
+<!-- /generated: capability 3mf -->
+
+<!-- generated: capability ply -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#stanford-ply-ply)).
+
+<!-- /generated: capability ply -->
+
+<!-- generated: capability off -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#off-off)).
+
+<!-- /generated: capability off -->
+
+<!-- generated: capability gltf -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#gltf-20-gltf-and-glb)).
+
+<!-- /generated: capability gltf -->
+
+<!-- generated: capability dae -->
+
+Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#collada-dae)).
+
+<!-- /generated: capability dae -->

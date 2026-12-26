@@ -41,7 +41,7 @@ pub(crate) const STL_TARGETS: &[TargetDescriptor] = &[
     target(stl_ids::STL_ASCII, &[]),
 ];
 pub(crate) const OBJ_TARGETS: &[TargetDescriptor] = &[target(obj_ids::OBJ_POLYGONS, &[])];
-pub(crate) const THREEMF_TARGETS: &[TargetDescriptor] = &[target(threemf_ids::THREEMF_CORE, &[])];
+pub(crate) const THREEMF_TARGETS: &[TargetDescriptor] = &[target(threemf_ids::ID_3MF_CORE, &[])];
 pub(crate) const PLY_TARGETS: &[TargetDescriptor] =
     &[target(ply_ids::PLY_BINARY_LITTLE_ENDIAN, &[])];
 pub(crate) const OFF_TARGETS: &[TargetDescriptor] = &[target(off_ids::OFF_ASCII, &[])];

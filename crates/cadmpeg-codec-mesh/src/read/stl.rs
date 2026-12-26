@@ -93,8 +93,7 @@ fn read_binary(bytes: &[u8]) -> Result<ReadFile, CodecError> {
     for facet in facets.chunks_exact(FACET_BYTES).take(count) {
         let mut corners = [0_u32; 3];
         for (slot, start) in corners.iter_mut().zip([12, 24, 36]) {
-            let [x, y, z] =
-                [0, 4, 8].map(|step| float(facet, start + step).unwrap_or(f64::NAN));
+            let [x, y, z] = [0, 4, 8].map(|step| float(facet, start + step).unwrap_or(f64::NAN));
             *slot = mesh.push_vertex(Point3::new(x, y, z))?;
         }
         mesh.triangles.push(corners);

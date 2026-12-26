@@ -31,7 +31,7 @@ pub(crate) fn inspect(
         .enumerate()
         .map(|(at, mesh)| ContainerEntry {
             name: mesh.name.clone().unwrap_or_else(|| format!("mesh {at}")),
-            role: ContainerRole::Tessellation,
+            role: ContainerRole::ModelData,
             storage: EntryStorage::payload_only(VerbatimLabel::None, 0),
             attributes: BTreeMap::from([
                 ("vertices".to_owned(), mesh.positions.len().to_string()),

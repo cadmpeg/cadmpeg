@@ -21,6 +21,9 @@ pub enum Format {
     /// `FreeCAD` `.FCStd`.
     #[cfg(feature = "fcstd")]
     Fcstd,
+    /// Open CASCADE text B-rep.
+    #[cfg(feature = "fcstd")]
+    Brep,
     /// Autodesk Fusion `.f3d`.
     #[cfg(feature = "f3d")]
     F3d,
@@ -74,6 +77,8 @@ impl Format {
             Self::Step,
             #[cfg(feature = "fcstd")]
             Self::Fcstd,
+            #[cfg(feature = "fcstd")]
+            Self::Brep,
             #[cfg(feature = "f3d")]
             Self::F3d,
             #[cfg(feature = "sldprt")]

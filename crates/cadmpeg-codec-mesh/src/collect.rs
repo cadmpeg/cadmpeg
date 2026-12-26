@@ -201,8 +201,7 @@ fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
         .product_definitions
         .iter()
         .find(|definition| definition.id == *id)
-        .and_then(|definition| definition.name.as_ref())
-        .map(ToString::to_string)
+        .and_then(|definition| definition.label.clone().or(definition.source_name.clone()))
 }
 
 /// The meshes that `ir` shows, each in the space of the document.
@@ -306,8 +305,8 @@ pub(crate) fn collect(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Collected, 
             meshes.push(mesh.placed(*placement).ok_or_else(lost)?);
         }
     }
-    let mut place = |stock: &BTreeMap<&ProductDefinitionId, Vec<&Tessellation>>,
-                     meshes: &mut Vec<Mesh>|
+    let place = |stock: &BTreeMap<&ProductDefinitionId, Vec<&Tessellation>>,
+                 meshes: &mut Vec<Mesh>|
      -> Result<(), CodecError> {
         for (definition, placement) in &placements.definitions {
             for tessellation in stock.get(definition).into_iter().flatten() {

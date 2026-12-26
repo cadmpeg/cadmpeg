@@ -205,5 +205,8 @@ pub(crate) fn threemf(meshes: &[Mesh]) -> Result<Vec<u8>, CodecError> {
             .map_err(CodecError::malformed)?;
         archive.write_all(text.as_bytes())?;
     }
-    Ok(archive.finish().map_err(CodecError::malformed)?.into_inner())
+    Ok(archive
+        .finish()
+        .map_err(CodecError::malformed)?
+        .into_inner())
 }
