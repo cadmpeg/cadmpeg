@@ -391,13 +391,17 @@ impl Serialize for DesignMeshFeature {
             texture_table_reference_offset: self.collection.texture_table_reference_offset(),
             collection_owner_record: owner.map(|owner| RecordRef::from_identity(&owner.record)),
             collection_owner_reference_offset: self.collection.owner_reference_offset(),
-            collection_owner_backlink_offset: owner.map(|owner| owner.backlink_offset()),
-            collection_owner_name_count: owner.and_then(|owner| owner.name_count()),
+            collection_owner_backlink_offset: owner
+                .map(super::DesignMeshCollectionOwner::backlink_offset),
+            collection_owner_name_count: owner
+                .and_then(super::DesignMeshCollectionOwner::name_count),
             collection_owner_native_frame: owner
-                .and_then(|owner| owner.native_frame())
+                .and_then(super::DesignMeshCollectionOwner::native_frame)
                 .map(NativeBytes::from),
-            texture_flags_count_offset: table.map(|table| table.flags_count_offset()),
-            texture_filename_count_offset: table.map(|table| table.filename_count_offset()),
+            texture_flags_count_offset: table
+                .map(super::DesignMeshTextureTable::flags_count_offset),
+            texture_filename_count_offset: table
+                .map(super::DesignMeshTextureTable::filename_count_offset),
             bodies: SliceColumn::new(&self.bodies, BodyRef),
             unjoined_bodies: &self.unjoined_bodies,
             textures: TextureRows(table),

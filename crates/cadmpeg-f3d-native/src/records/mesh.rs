@@ -2678,8 +2678,9 @@ impl From<DesignMeshFeature> for DesignMeshFeatureWire {
             bodies.push(body.into());
         }
         let owner = value.collection_owner.as_ref();
-        let collection_owner_backlink_offset = owner.map(|owner| owner.backlink_offset());
-        let collection_owner_name_count = owner.and_then(|owner| owner.name_count());
+        let collection_owner_backlink_offset =
+            owner.map(DesignMeshCollectionOwner::backlink_offset);
+        let collection_owner_name_count = owner.and_then(DesignMeshCollectionOwner::name_count);
         let collection_owner_native_frame = owner.and_then(|owner| owner.native_frame().cloned());
         let table = value.texture_table.map(DesignMeshTextureTable::into_wire);
         let (
