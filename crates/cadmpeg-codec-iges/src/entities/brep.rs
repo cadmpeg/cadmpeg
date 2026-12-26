@@ -28,6 +28,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod face_senses;
 mod vertex_gaps;
 
 use vertex_gaps::VertexGaps;
@@ -1158,6 +1159,22 @@ fn stage_brep_body<'a, 'entry>(
             added_curves,
             candidate: None,
         });
+    }
+    if definition.closed {
+        for (opposed, agreeing) in face_senses::settle(&mut candidate, shared, ctx)? {
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::FaceSenseAssumed,
+                format_args!(
+                    "IGES entity type {} form {}: {opposed} face uses of a closed shell state a \
+                     sense opposite the winding of their loops about the support normal, and \
+                     {agreeing} state the sense of their loops; the loops use each edge once in \
+                     each direction, so those {opposed} faces take the sense of their loops",
+                    entry.entity_type, entry.form,
+                ),
+            );
+        }
     }
     radial_rings::link(&mut candidate.geometry_mut().coedges);
     for shell in assumed_loop_shells {

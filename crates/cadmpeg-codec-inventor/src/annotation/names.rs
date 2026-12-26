@@ -6,6 +6,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::feature::naming_attribute::NamingAttribute;
 use crate::layout::{
@@ -25,6 +28,15 @@ pub(super) const HOLE_NAME: [u8; 16] = [
 ];
 pub(super) const BLEND_NAME: [u8; 16] = [
     0x98, 0x41, 0x5d, 0x8e, 0xc3, 0x41, 0xc7, 0xa5, 0xad, 0xc5, 0xf9, 0x90, 0x46, 0x05, 0x79, 0xa4,
+];
+pub(super) const FLANGE_NAME: [u8; 16] = [
+    0x34, 0x1b, 0x89, 0x6f, 0xc6, 0x49, 0xba, 0xfd, 0x4a, 0xae, 0xcf, 0x8e, 0xec, 0x12, 0x08, 0x97,
+];
+pub(super) const BOUNDARY_PATCH_NAME: [u8; 16] = [
+    0xb8, 0x18, 0x70, 0x16, 0x57, 0x49, 0x7c, 0x26, 0x5e, 0xf1, 0x27, 0xa0, 0xf9, 0x77, 0xa4, 0x71,
+];
+pub(super) const LOFT_NAME: [u8; 16] = [
+    0x9c, 0x66, 0x7d, 0x35, 0xd1, 0x11, 0xb0, 0x49, 0x00, 0x08, 0x87, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
 pub(super) const EDGE_NAME: [u8; 16] = [
     0xa6, 0xe0, 0x32, 0xbf, 0xd1, 0x11, 0x46, 0x4a, 0x00, 0x08, 0x88, 0xba, 0x32, 0xa3, 0xdc, 0x09,
@@ -51,7 +63,15 @@ pub(super) enum NameFamily {
     Generated,
     Hole,
     Blend,
+    Flange,
+    BoundaryPatch,
+    Loft,
 }
+
+const BOUNDARY_PATCH_FACE_TAIL: [u8; 21] = [0; 21];
+const BOUNDARY_PATCH_FACE_ATTRIBUTE: [i64; 6] = [0; 6];
+/// The least bytes of one loft section: five u32 values.
+const LOFT_SECTION_LEN: usize = 20;
 
 impl NameFamily {
     pub(super) fn of(type_id: [u8; 16]) -> Option<Self> {
@@ -59,6 +79,9 @@ impl NameFamily {
             SWEEP_NAME | GENERATED_NAME => Some(Self::Generated),
             HOLE_NAME => Some(Self::Hole),
             BLEND_NAME => Some(Self::Blend),
+            FLANGE_NAME => Some(Self::Flange),
+            BOUNDARY_PATCH_NAME => Some(Self::BoundaryPatch),
+            LOFT_NAME => Some(Self::Loft),
             _ => None,
         }
     }
@@ -71,6 +94,9 @@ impl NameFamily {
             | "INV_NMX_SWEEPGENERATED_TAG" => Some(Self::Generated),
             "NMx_Hole_Brep_tag" | "INV_NMX_HOLE_TAG" => Some(Self::Hole),
             "NMx_blend_tag" | "INV_NMX_BLEND_TAG" => Some(Self::Blend),
+            "NMx_flange_tag" => Some(Self::Flange),
+            "NMx_BPatch_Tag" | "INV_NMX_BPATCH_TAG" => Some(Self::BoundaryPatch),
+            "NMx_Loft_Surface_Brep_tag" | "INV_NMX_ORDERED_GEN_TAG" => Some(Self::Loft),
             _ => None,
         }
     }
@@ -80,12 +106,11 @@ impl NameFamily {
         let byte = |offset: usize| tail.get(offset).copied().map(i64::from);
         match self {
             Self::Generated => {
-                (View::u32_le_at(tail, generated_tail::LEAD)? == generated_tail::LEAD_VALUE
-                    && View::u32_le_at(tail, generated_tail::SECOND)?
-                        == generated_tail::SECOND_VALUE)
+                (View::u32_le_at(tail, generated_tail::LEAD)? == generated_tail::LEAD_VALUE)
                     .then_some(())?;
                 Some(vec![
                     word(generated_tail::ASSOCIATIVE_ID)?,
+                    word(generated_tail::SECOND)?,
                     word(generated_tail::ROLE)?,
                 ])
             }
@@ -105,17 +130,66 @@ impl NameFamily {
                     word(blend_tail::THIRD)?,
                 ])
             }
+            Self::Flange => flange_tail(tail).ok(),
+            Self::BoundaryPatch => {
+                (tail == BOUNDARY_PATCH_FACE_TAIL).then(|| BOUNDARY_PATCH_FACE_ATTRIBUTE.to_vec())
+            }
+            Self::Loft => loft_tail(tail).ok(),
         }
     }
 
     pub(super) fn attribute_tail(self, tail: &[i64]) -> Option<Vec<i64>> {
         match (self, tail) {
-            (Self::Generated, [associative, 0, role, ..]) => Some(vec![*associative, *role]),
+            (Self::Generated, [associative, second, role, ..]) => {
+                Some(vec![*associative, *second, *role])
+            }
             (Self::Hole, [first, role, ..]) => Some(vec![*first, *role]),
             (Self::Blend, [first, second, third, ..]) => Some(vec![*first, *second, *third]),
+            (Self::Flange | Self::BoundaryPatch | Self::Loft, _) => Some(tail.to_vec()),
             _ => None,
         }
     }
+}
+
+fn name_tail_lead(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
+    if cursor.u32("name tail lead")? == 0 {
+        Ok(())
+    } else {
+        Err(CodecError::malformed("Inventor name tail lead is not 0"))
+    }
+}
+
+fn flange_tail(tail: &[u8]) -> Result<Vec<i64>, CodecError> {
+    let mut cursor = Cursor::new(View::over_retained(tail));
+    name_tail_lead(&mut cursor)?;
+    let parts = cursor.array::<3>("flange name parts")?;
+    let [id, fifth, sixth, word] = cursor.u32_array("flange name values")?;
+    cursor.finish("flange name")?;
+    Ok(parts
+        .into_iter()
+        .map(i64::from)
+        .chain([id, sixth, fifth, word].map(i64::from))
+        .collect())
+}
+
+fn loft_tail(tail: &[u8]) -> Result<Vec<i64>, CodecError> {
+    let mut cursor = Cursor::new(View::over_retained(tail));
+    name_tail_lead(&mut cursor)?;
+    let (count, _) = cursor.list_head(
+        2,
+        LOFT_SECTION_LEN,
+        "loft name sections",
+        Cursor::u32_array::<2>,
+    )?;
+    let mut values = vec![i64::try_from(count)
+        .map_err(|_| CodecError::malformed("Inventor loft name count is too large"))?];
+    for _ in 0..count {
+        let [first, second, rest @ ..] = cursor.u32_array::<5>("loft name section")?;
+        values.extend([second, first].map(i64::from));
+        values.extend(rest.map(i64::from));
+    }
+    cursor.finish("loft name")?;
+    Ok(values)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,10 +205,22 @@ pub(super) struct AttributeName<'m> {
     pub(super) tail: Vec<i64>,
 }
 
+/// A line in model space, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Axis {
+    pub(super) origin: Point3,
+    pub(super) span: Vector3,
+}
+
+const EPS_COAXIAL_OFFSET_MM: f64 = 1e-6;
+const EPS_COAXIAL_SINE: f64 = 1e-9;
+
 #[derive(Default)]
 pub(super) struct BodyNames<'m> {
+    pub(super) bodies: Vec<&'m BodyId>,
     pub(super) by_pairs: HashMap<Vec<(i64, i64)>, Vec<AttributeName<'m>>>,
     pub(super) face_edges: HashMap<&'m str, HashSet<&'m str>>,
+    pub(super) cylinders: HashMap<&'m str, Axis>,
 }
 
 impl<'m> BodyNames<'m> {
@@ -182,35 +268,93 @@ impl<'m> BodyNames<'m> {
                     .insert(coedge.edge.as_str());
             }
         }
+        let surfaces = ir
+            .geometry
+            .surfaces
+            .iter()
+            .map(|surface| (&surface.id, &surface.geometry))
+            .collect::<HashMap<_, _>>();
+        for face in &ir.geometry.faces {
+            if let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surfaces
+                .get(&face.surface)
+                .and_then(|geometry| geometry.solved())
+            {
+                names.cylinders.insert(
+                    face.id.as_str(),
+                    Axis {
+                        origin: cylinder.origin().get(),
+                        span: *cylinder.frame().axis().as_raw(),
+                    },
+                );
+            }
+        }
+        names.bodies = ir.geometry.bodies.iter().map(|body| &body.id).collect();
         names
     }
 
-    pub(super) fn select(&self, name: &GeneratedName, kind: EntityKind) -> Option<&'m str> {
-        let expected = name.family.record_tail(&name.tail)?;
-        let mut found = None;
-        for candidate in self.by_pairs.get(&name.pairs)? {
-            if candidate.kind != kind
-                || candidate.family != name.family
-                || name.family.attribute_tail(&candidate.tail).as_ref() != Some(&expected)
-            {
-                continue;
-            }
-            match found {
-                None => found = Some(candidate.entity),
-                Some(entity) if entity == candidate.entity => {}
-                Some(_) => return None,
-            }
-        }
+    /// The entities that carry an attribute of the name, in identity order.
+    pub(super) fn matches(&self, name: &GeneratedName, kind: EntityKind) -> Vec<&'m str> {
+        let Some(expected) = name.family.record_tail(&name.tail) else {
+            return Vec::new();
+        };
+        let mut found = self
+            .by_pairs
+            .get(&name.pairs)
+            .into_iter()
+            .flatten()
+            .filter(|candidate| {
+                candidate.kind == kind
+                    && candidate.family == name.family
+                    && name.family.attribute_tail(&candidate.tail).as_ref() == Some(&expected)
+            })
+            .map(|candidate| candidate.entity)
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
         found
     }
 
-    pub(super) fn shared_edge(&self, first: &str, second: &str) -> Option<&'m str> {
-        let first = self.face_edges.get(first)?;
-        let second = self.face_edges.get(second)?;
-        let mut shared = first.intersection(second);
-        let edge = shared.next()?;
-        shared.next().is_none().then_some(*edge)
+    /// The edges that bound a face of `first` and another face of `second`.
+    pub(super) fn shared_edges(&self, first: &[&str], second: &[&str]) -> HashSet<&'m str> {
+        let mut shared = HashSet::new();
+        for face in first {
+            for other in second.iter().filter(|other| *other != face) {
+                if let (Some(near), Some(far)) =
+                    (self.face_edges.get(face), self.face_edges.get(other))
+                {
+                    shared.extend(near.intersection(far));
+                }
+            }
+        }
+        shared
     }
+
+    pub(super) fn bounds(&self, face: &str, edges: &HashSet<&str>) -> bool {
+        self.face_edges
+            .get(face)
+            .is_some_and(|bounding| !bounding.is_disjoint(edges))
+    }
+
+    /// Whether the face lies on a cylinder about the line of `axis`.
+    pub(super) fn coaxial(&self, face: &str, axis: &Axis) -> bool {
+        let length = axis.span.norm();
+        self.cylinders.get(face).is_some_and(|cylinder| {
+            length > 0.0
+                && axis.span.cross(cylinder.span).norm() <= EPS_COAXIAL_SINE * length
+                && axis
+                    .origin
+                    .vector_from(cylinder.origin)
+                    .cross(cylinder.span)
+                    .norm()
+                    <= EPS_COAXIAL_OFFSET_MM
+        })
+    }
+}
+
+pub(super) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
+    let mut items = items.into_iter();
+    let item = items.next()?;
+    items.next().is_none().then_some(item)
 }
 
 fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {

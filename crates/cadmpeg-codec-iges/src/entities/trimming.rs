@@ -53,6 +53,13 @@ pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
 
 const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
+/// The largest distance between the curves of one boundary, as a fraction of
+/// the boundary size, that the reader takes as a tolerance.
+const BOUNDARY_GAP_FRACTION: f64 = 1.0 / 500.0;
+
+/// The size of a boundary comes from points at these steps of each curve.
+const BOUNDARY_EXTENT_STEPS: u32 = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Preference {
     ModelCurve,
@@ -365,6 +372,22 @@ pub(super) struct PcurveSupport<'a> {
     pub(super) surface_id: &'a SurfaceId,
     pub(super) geometry: &'a SurfaceGeometry,
     pub(super) factor: f64,
+}
+
+/// The distance up to which the curves of one boundary agree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoundaryAgreement {
+    /// The Global minimum resolution.
+    Resolution,
+    /// [`BOUNDARY_GAP_FRACTION`] of the boundary size. The largest distance
+    /// that the boundary shows becomes its tolerance.
+    Measured,
+}
+
+struct BoundaryReading {
+    agreement: BoundaryAgreement,
+    /// Curves of a boundary lie farther apart than the agreement allows.
+    curves_apart: bool,
 }
 
 /// The surface whose parameters a parameter curve on `support` states: an
@@ -1845,6 +1868,7 @@ struct BoundaryMatch<'a> {
     pcurves: &'a [(PcurveGeometry, [f64; 2])],
     sense: Sense,
     tolerance: f64,
+    pcurve_tolerance: f64,
     parameter_curves_authoritative: bool,
     reversal: PairedSegmentReversal,
 }
@@ -1885,6 +1909,7 @@ fn select_boundary_edge_from_resolved(
         pcurves,
         sense,
         tolerance,
+        pcurve_tolerance,
         parameter_curves_authoritative,
         reversal,
     } = boundary;
@@ -1923,11 +1948,21 @@ fn select_boundary_edge_from_resolved(
         };
     }
 
-    let chain = evaluate_pcurve_endpoints(carrier_index, surface_id, pcurves, tolerance, ctx)
-        .map_err(BoundaryEdgeSelectionError::Resource)?;
+    let chain =
+        evaluate_pcurve_endpoints(carrier_index, surface_id, pcurves, pcurve_tolerance, ctx)
+            .map_err(BoundaryEdgeSelectionError::Resource)?;
     let order = |start: FinitePoint3, end: FinitePoint3| {
         let (first, last) = chain?;
-        EndMisses::new([first.get(), last.get()], [start.get(), end.get()]).within(tolerance)
+        let misses = EndMisses::new([first.get(), last.get()], [start.get(), end.get()]);
+        let order = misses.within(pcurve_tolerance)?;
+        if order == EndOrder::Either && !close(start.get(), end.get(), tolerance) {
+            return Some(match misses.nearer() {
+                Some(Sense::Forward) => EndOrder::Along,
+                Some(Sense::Reversed) => EndOrder::Against,
+                None => EndOrder::Either,
+            });
+        }
+        Some(order)
     };
     let agreeing_in = |direction: Sense| -> Vec<_> {
         candidates
@@ -1942,10 +1977,7 @@ fn select_boundary_edge_from_resolved(
     let mut agreeing = agreeing_in(sense);
     let mut direction = PcurveDirection::Traversal;
     if reversal == PairedSegmentReversal::ReverseModelCurve {
-        let opposite = match sense {
-            Sense::Forward => Sense::Reversed,
-            Sense::Reversed => Sense::Forward,
-        };
+        let opposite = sense.reversed();
         if agreeing.is_empty() {
             agreeing = agreeing_in(opposite);
             direction = PcurveDirection::ReversedModelCurve;
@@ -2181,6 +2213,83 @@ fn evaluate_pcurve_endpoints(
     Ok(chain_ends(&mapped, tolerance))
 }
 
+/// The largest distance that a chain of parameter curves shows between its
+/// own pieces and from the two ends of its edge, in the nearer direction.
+fn pcurve_chain_gap(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    pcurves: &[(PcurveGeometry, [f64; 2])],
+    ends: [FinitePoint3; 2],
+    ctx: &DecodeContext<'_>,
+) -> Result<f64, CodecError> {
+    let mut mapped = Vec::with_capacity(pcurves.len());
+    for pcurve in pcurves {
+        let Some(ends) = mapped_pcurve_ends(index, surface_id, pcurve, ctx)? else {
+            return Ok(0.0);
+        };
+        mapped.push(ends);
+    }
+    let (Some((first, _)), Some((_, last))) = (mapped.first(), mapped.last()) else {
+        return Ok(0.0);
+    };
+    let misses = EndMisses::new([first.get(), last.get()], ends.map(FinitePoint3::get));
+    Ok(mapped
+        .windows(2)
+        .map(|pair| pair[0].1.get().distance(pair[1].0.get()))
+        .fold(misses.along.min(misses.against), f64::max))
+}
+
+/// The diagonal of the box around the model curves of a boundary, from points
+/// at equal steps of each curve range.
+fn boundary_extent(
+    segments: &[ResolvedBoundarySegment],
+    carrier_index: &ModelIndex<'_>,
+    edges_by_curve: &BTreeMap<&CurveId, Vec<&Edge>>,
+    ctx: &DecodeContext<'_>,
+) -> Result<f64, CodecError> {
+    let mut pending: Vec<&CurveId> = segments
+        .iter()
+        .filter_map(|segment| segment.model_curve.as_ref())
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut points = Vec::new();
+    while let Some(curve_id) = pending.pop() {
+        if !seen.insert(curve_id) {
+            continue;
+        }
+        let Some(geometry) = carrier_index
+            .curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
+            .and_then(|curve| curve.geometry.solved())
+        else {
+            continue;
+        };
+        if let SolvedCurveGeometry::Composite { segments, .. } = geometry {
+            pending.extend(segments.iter().map(|segment| &segment.curve));
+            continue;
+        }
+        let ranges = edges_by_curve
+            .get(curve_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|edge| edge.param_range());
+        for range in ranges {
+            let [start, end] = range.get();
+            for step in 0..=BOUNDARY_EXTENT_STEPS {
+                let parameter =
+                    start + (end - start) * f64::from(step) / f64::from(BOUNDARY_EXTENT_STEPS);
+                let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, parameter),
+                )?)?
+                else {
+                    continue;
+                };
+                points.push(point.get());
+            }
+        }
+    }
+    Ok(winding::points_extent(&points).unwrap_or(0.0))
+}
+
 fn type102_child_curve_ids(
     sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -2208,6 +2317,7 @@ fn type102_child_curve_ids(
 
 fn expand_degraded_boundary_segments(
     segments: &[BoundarySegment],
+    agreement: BoundaryAgreement,
     carrier_index: &ModelIndex<'_>,
     edges_by_curve: &BTreeMap<&CurveId, Vec<&Edge>>,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -2231,9 +2341,7 @@ fn expand_degraded_boundary_segments(
                 {
                     Some(SolvedCurveGeometry::Composite {
                         segments: pc_segs, ..
-                    }) if !pc_segs.is_empty() && pc_segs.iter().all(|c| c.same_sense) => {
-                        Some(pc_segs)
-                    }
+                    }) if !pc_segs.is_empty() => Some(pc_segs),
                     _ => None,
                 }
             } else {
@@ -2250,33 +2358,48 @@ fn expand_degraded_boundary_segments(
                     .curves(mc_id.as_str(), cadmpeg_ir::index::StandardIndex)
                     .and_then(|curve| curve.geometry.solved())
                 {
-                    if !mc_children.is_empty() && mc_children.iter().all(|c| c.same_sense) {
+                    if !mc_children.is_empty() {
+                        let sense_of = |child: &cadmpeg_ir::geometry::CompositeCurveSegment| {
+                            if child.same_sense {
+                                segment.sense
+                            } else {
+                                segment.sense.reversed()
+                            }
+                        };
                         if let Some(pc_segs) = degraded_pcurve_children
                             .filter(|pc_segs| pc_segs.len() == mc_children.len())
                         {
                             let pairs: Vec<_> = mc_children
                                 .iter()
                                 .zip(pc_segs.iter())
-                                .map(|(mc, pc)| (mc.curve.clone(), Some(pc.curve.clone())))
+                                .map(|(mc, pc)| (sense_of(mc), mc.curve.clone(), pc.curve.clone()))
                                 .collect();
-                            let iter: Box<dyn Iterator<Item = &(CurveId, Option<CurveId>)>> =
+                            let iter: Box<dyn Iterator<Item = &(Sense, CurveId, CurveId)>> =
                                 if segment.sense == Sense::Reversed {
                                     Box::new(pairs.iter().rev())
                                 } else {
                                     Box::new(pairs.iter())
                                 };
-                            for (mc, pc) in iter {
+                            for (sense, mc, pc) in iter {
                                 expanded.push(ResolvedBoundarySegment {
                                     model_curve: Some(mc.clone()),
-                                    pcurves: pc.clone().into_iter().collect(),
-                                    sense: segment.sense,
+                                    pcurves: vec![pc.clone()],
+                                    sense: *sense,
                                     preference: segment.preference,
                                     reversal: PairedSegmentReversal::ReversePcurve,
                                 });
                             }
                             continue;
                         }
-                        if segment.preference == Preference::Either
+                        let paired = match agreement {
+                            BoundaryAgreement::Resolution => {
+                                segment.preference == Preference::Either
+                            }
+                            BoundaryAgreement::Measured => {
+                                segment.preference.needs_parameter_curves()
+                            }
+                        };
+                        if paired
                             && segment.pcurves.len() == 1
                             && entries
                                 .get(&segment.pcurves[0])
@@ -2293,19 +2416,19 @@ fn expand_degraded_boundary_segments(
                                 let pairs: Vec<_> = mc_children
                                     .iter()
                                     .zip(pc_children)
-                                    .map(|(mc, pc)| (mc.curve.clone(), pc))
+                                    .map(|(mc, pc)| (sense_of(mc), mc.curve.clone(), pc))
                                     .collect();
-                                let iter: Box<dyn Iterator<Item = &(CurveId, CurveId)>> =
+                                let iter: Box<dyn Iterator<Item = &(Sense, CurveId, CurveId)>> =
                                     if segment.sense == Sense::Reversed {
                                         Box::new(pairs.iter().rev())
                                     } else {
                                         Box::new(pairs.iter())
                                     };
-                                for (mc, pc) in iter {
+                                for (sense, mc, pc) in iter {
                                     expanded.push(ResolvedBoundarySegment {
                                         model_curve: Some(mc.clone()),
                                         pcurves: vec![pc.clone()],
-                                        sense: segment.sense,
+                                        sense: *sense,
                                         preference: segment.preference,
                                         reversal: PairedSegmentReversal::ReverseModelCurve,
                                     });
@@ -2325,7 +2448,7 @@ fn expand_degraded_boundary_segments(
                                 expanded.push(ResolvedBoundarySegment {
                                     model_curve: Some(mc.curve.clone()),
                                     pcurves: Vec::new(),
-                                    sense: segment.sense,
+                                    sense: sense_of(mc),
                                     preference: Preference::ModelCurve,
                                     reversal: PairedSegmentReversal::None,
                                 });
@@ -2406,11 +2529,47 @@ struct TrimmedEntryOutcome<'entry> {
     staged: Option<sewing::StagedTrimmedFace<'entry>>,
 }
 
+/// Reads one face at the Global minimum resolution. Where curves of a boundary
+/// lie farther apart, the face is read again with the distance that they show,
+/// and the first reading holds if the second gives no face.
 fn stage_trimmed_entry<'entry>(
     entry: &'entry DirectoryEntry,
     shared_ctx: &TrimmingReadContext<'_, '_, 'entry>,
     shared_pcurves: &mut SharedPcurves,
     planar_budget: PlanarBudgetCheck<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<TrimmedEntryOutcome<'entry>, CodecError> {
+    let mut read = |agreement| {
+        let mut reading = BoundaryReading {
+            agreement,
+            curves_apart: false,
+        };
+        let outcome = stage_trimmed_entry_reading(
+            entry,
+            shared_ctx,
+            shared_pcurves,
+            planar_budget,
+            &mut reading,
+            ctx,
+        )?;
+        Ok::<_, CodecError>((outcome, reading.curves_apart))
+    };
+    let (stated, curves_apart) = read(BoundaryAgreement::Resolution)?;
+    if curves_apart {
+        let (measured, still_apart) = read(BoundaryAgreement::Measured)?;
+        if measured.staged.is_some() && !still_apart {
+            return Ok(measured);
+        }
+    }
+    Ok(stated)
+}
+
+fn stage_trimmed_entry_reading<'entry>(
+    entry: &'entry DirectoryEntry,
+    shared_ctx: &TrimmingReadContext<'_, '_, 'entry>,
+    shared_pcurves: &mut SharedPcurves,
+    planar_budget: PlanarBudgetCheck<'_>,
+    reading: &mut BoundaryReading,
     ctx: &DecodeContext<'_>,
 ) -> Result<TrimmedEntryOutcome<'entry>, CodecError> {
     let mut losses = Vec::new();
@@ -2779,6 +2938,7 @@ fn stage_trimmed_entry<'entry>(
     let mut explicit_outer_loop: Option<cadmpeg_ir::ids::LoopId> = None;
     let mut linear_boundary_candidates = Vec::new();
     let mut face_tolerance = 0.0_f64;
+    let mut widest_gap = 0.0_f64;
     let mut drafts = Vec::new();
     for (boundary_index, sequence) in boundary_sequences.iter().copied().enumerate() {
         let Some(boundary) = boundaries.get(&sequence) else {
@@ -2804,11 +2964,20 @@ fn stage_trimmed_entry<'entry>(
         }
         let expanded_segments = expand_degraded_boundary_segments(
             &boundary.segments,
+            reading.agreement,
             carrier_index,
             edges_by_curve,
             entries,
             records,
         );
+        let boundary_tolerance = match reading.agreement {
+            BoundaryAgreement::Resolution => carrier_agreement_tolerance,
+            BoundaryAgreement::Measured => carrier_agreement_tolerance.max(
+                BOUNDARY_GAP_FRACTION
+                    * boundary_extent(&expanded_segments, carrier_index, edges_by_curve, ctx)?,
+            ),
+        };
+        let mut boundary_gap = 0.0_f64;
         for raw_seg in &boundary.segments {
             if let Some(mc) = raw_seg.model_curve {
                 face_dependencies.push(mc);
@@ -3025,6 +3194,7 @@ fn stage_trimmed_entry<'entry>(
                     pcurves: &pcurves,
                     sense: segment.sense,
                     tolerance: carrier_agreement_tolerance,
+                    pcurve_tolerance: boundary_tolerance,
                     parameter_curves_authoritative: segment.preference.needs_parameter_curves(),
                     reversal: segment.reversal,
                 };
@@ -3048,6 +3218,11 @@ fn stage_trimmed_entry<'entry>(
                 match selection {
                     Ok(edge) => selected = Some(edge),
                     Err(error) => {
+                        reading.curves_apart |= matches!(
+                            error,
+                            BoundaryEdgeSelectionError::InvalidRange
+                                | BoundaryEdgeSelectionError::PcurveDisagreement
+                        );
                         // A SENSE=2 collection can run in either direction, and
                         // only its model-space curve tells which one.
                         let composition_selected = segment.preference
@@ -3068,7 +3243,7 @@ fn stage_trimmed_entry<'entry>(
                                 carrier_index,
                                 &surface_id,
                                 &pcurves,
-                                carrier_agreement_tolerance,
+                                boundary_tolerance,
                                 ctx,
                             )?;
                         }
@@ -3100,9 +3275,10 @@ fn stage_trimmed_entry<'entry>(
                     carrier_index,
                     &surface_id,
                     &pcurves,
-                    carrier_agreement_tolerance,
+                    boundary_tolerance,
                     ctx,
                 )?;
+                reading.curves_apart |= composed.is_none();
             }
             let (source_edge, start, end, pcurve_direction) = if let Some(selected) = selected {
                 selected
@@ -3132,6 +3308,7 @@ fn stage_trimmed_entry<'entry>(
                 break;
             };
             if pcurve_direction == PcurveDirection::Disagrees {
+                reading.curves_apart = true;
                 super::push_attributed_loss(
                     &mut losses,
                     entry,
@@ -3146,15 +3323,18 @@ fn stage_trimmed_entry<'entry>(
                 );
                 pcurves.clear();
             }
+            if reading.agreement == BoundaryAgreement::Measured {
+                boundary_gap = boundary_gap.max(pcurve_chain_gap(
+                    carrier_index,
+                    &surface_id,
+                    &pcurves,
+                    [start, end],
+                    ctx,
+                )?);
+            }
             let (item_sense, pcurve_direction) =
                 if pcurve_direction == PcurveDirection::ReversedModelCurve {
-                    (
-                        match segment.sense {
-                            Sense::Forward => Sense::Reversed,
-                            Sense::Reversed => Sense::Forward,
-                        },
-                        PcurveDirection::Traversal,
-                    )
+                    (segment.sense.reversed(), PcurveDirection::Traversal)
                 } else {
                     (segment.sense, pcurve_direction)
                 };
@@ -3192,13 +3372,16 @@ fn stage_trimmed_entry<'entry>(
                 .iter()
                 .flat_map(|item| [item.start.get(), item.end.get()]),
         );
-        let sewing_tolerance = tolerance_policy.topology_sewing;
-        face_tolerance = face_tolerance.max(sewing_tolerance);
-        if items.iter().enumerate().any(|(index, item)| {
-            let (_, end) = traversal(item);
-            let (next_start, _) = traversal(&items[(index + 1) % items.len()]);
-            !close(end.get(), next_start.get(), sewing_tolerance)
-        }) {
+        let ring_gap = (0..items.len())
+            .map(|index| {
+                let (_, end) = traversal(&items[index]);
+                let (next_start, _) = traversal(&items[(index + 1) % items.len()]);
+                end.get().distance(next_start.get())
+            })
+            .fold(0.0, f64::max);
+        let stated_sewing = tolerance_policy.topology_sewing;
+        if ring_gap > stated_sewing.max(boundary_tolerance) {
+            reading.curves_apart = true;
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3208,6 +3391,25 @@ fn stage_trimmed_entry<'entry>(
             valid = false;
             break;
         }
+        boundary_gap = boundary_gap.max(ring_gap);
+        let sewing_tolerance = stated_sewing.max(boundary_gap);
+        if items.iter().any(|item| {
+            let length = item.start.get().distance(item.end.get());
+            sewing_tolerance > stated_sewing
+                && length > stated_sewing
+                && length <= 2.0 * sewing_tolerance
+        }) {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("the distance between boundary curves covers a boundary edge"),
+            );
+            valid = false;
+            break;
+        }
+        widest_gap = widest_gap.max(boundary_gap);
+        face_tolerance = face_tolerance.max(sewing_tolerance);
         linear_boundary_candidates.push(linear_boundary_geometry(
             &items,
             carrier_index,
@@ -3227,6 +3429,20 @@ fn stage_trimmed_entry<'entry>(
             ring_points_to_admit: None,
             staged: None,
         });
+    }
+    if reading.agreement == BoundaryAgreement::Measured && widest_gap > carrier_agreement_tolerance
+    {
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            IgesLossCode::BoundaryCurvesApart,
+            format_args!(
+                "IGES entity type {} form {}: the curves of a boundary lie up to {widest_gap:e} \
+                 millimetres apart, beyond the minimum resolution; the boundary takes that \
+                 distance as its tolerance",
+                entry.entity_type, entry.form,
+            ),
+        );
     }
     let windings = if surface_kind == BoundarySurfaceKind::Trimmed {
         let support = winding::TrimmedSupport {
