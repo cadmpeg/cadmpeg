@@ -503,6 +503,7 @@ pub(crate) enum F3dLossCode {
     HistoryNewComponentUnread,
     HistoryNewComponentStepFlagAssumed,
     HistoryNewComponentFormAssumed,
+    HistoryExternalDeriveLayoutAssumed,
     HistoryStateUnread,
     HistoryStatesUnread,
     HistoryStateBodyOmitted,
@@ -799,11 +800,11 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     FeatureSplitSketchNormalAssumed,
     FeatureSelectionSketchOrBodyAssumed,
-    /// A `DerivedContext` record that a feature links is read in the form
-    /// that the version of its base type is assumed to select. The document
-    /// that it names is read as the source of its derive, and a body element
-    /// with the source identity of the root component element as a body in
-    /// it. Records are read as naming one
+    /// A derive record that a feature links is read in the form that the
+    /// version of its type, or of its base type, is assumed to select. The
+    /// document that it names is read as the source of its derive, and a body
+    /// element with the source identity of the root component element as a
+    /// body in it. Records are read as naming one
     /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
@@ -1547,6 +1548,7 @@ impl F3dLossCode {
             Self::HistoryNewComponentUnread => "history.new-component-unread",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryNewComponentFormAssumed => "history.new-component-form-assumed",
+            Self::HistoryExternalDeriveLayoutAssumed => "history.external-derive-layout-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -2644,6 +2646,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3412,6 +3415,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -4395,6 +4399,7 @@ mod tests {
                 "history.new-component-unread",
                 "history.new-component-step-flag-assumed",
                 "history.new-component-form-assumed",
+                "history.external-derive-layout-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
