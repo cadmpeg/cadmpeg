@@ -7,6 +7,7 @@ use crate::test_support::design_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Color;
 use cadmpeg_test_support::solidcraft::rectangle;
 
 fn plate() -> Vec<Value> {
@@ -572,7 +573,7 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
     assert_eq!(written["bodies"]["Body1"]["color"], json!([255, 0, 0]));
     assert_eq!((coverage, omitted), (ArenaDisposition::Written, 0));
 
-    let mut ir = decoded(
+    let ir = decoded(
         json!([{"body": "Body1", "point": [10.0, 0.0, 2.0], "name": "F2:side",
         "look": {"name": "Blue", "color": [0, 0, 255], "opacity": 0.5}}]),
     );
@@ -580,22 +581,17 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
     assert!(written.get("faces").is_none());
     assert_eq!((coverage, omitted), (ArenaDisposition::Reported, 1));
 
-    let face = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| cadmpeg_test_support::appearance::stated_color(&ir, &face.id).is_some())
-        .unwrap()
-        .id
-        .clone();
-    let extrude = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_)))
-        .unwrap()
-        .id
-        .clone();
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
+    );
+    design::push_extrusion(&mut ir, "Extrude", "Sketch", Boolean::NewBody, 1.0);
+    let extrude = design::feature_id("Extrude");
+    ir.geometry.faces[0].color = Some(Color::new(0.0, 0.0, 1.0, 1.0).unwrap());
+    let face = ir.geometry.faces[0].id.clone();
     let mut names = ir.design.names.entries().clone();
     names.insert(
         EntityRef::Face(face),

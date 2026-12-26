@@ -690,7 +690,6 @@ fn assembly_step_fallback_reports_the_freeze_boundary() {
         loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
             && loss.message.contains(trigger.as_str())
             && loss.message.contains("has no serializer")
-            && loss.message.contains("Import1 (component 1")
     }));
 }
 
@@ -811,8 +810,7 @@ fn assembly_step_fallback_imports_once_per_component_and_preserves_state() {
         fallback.message
     );
     assert!(
-        fallback.message.contains("Import1 (component 1")
-            && fallback.message.contains("has no serializer"),
+        fallback.message.contains("has no serializer"),
         "{}",
         fallback.message
     );

@@ -74,7 +74,7 @@ fn a_picked_face_is_the_face_that_its_name_states() {
         assert_eq!(pick["target"]["kind"], "entity");
         let name = &pick["target"]["value"]["value"];
         assert_eq!(name["feature"], "solidcraft:design:feature#2");
-        assert_eq!(name["role"], role);
+        assert_eq!(name["role"]["kind"], role);
     }
     assert_eq!(unread_selections(&codes), 0, "{codes:?}");
 }
@@ -96,7 +96,7 @@ fn a_picked_edge_lies_between_the_two_faces_of_its_name() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|face| face["value"]["role"].as_str().unwrap())
+            .map(|face| face["value"]["role"]["kind"].as_str().unwrap())
             .collect();
         assert_eq!(roles, ["end", "side"]);
         assert_eq!(pick["native"]["value"]["value"], "F2:side:c1|F2:top");
@@ -154,7 +154,7 @@ fn a_hole_reads_its_start_face_and_the_tip_below_its_recess() {
     assert_eq!(second["shape"]["head"]["value"]["diameter"]["value"], 6.0);
     for hole in [first, second] {
         let start = &hole["start"]["picks"]["value"][0];
-        assert_eq!(start["target"]["value"]["value"]["role"], "end");
+        assert_eq!(start["target"]["value"]["value"]["role"]["kind"], "end");
         assert_eq!(
             hole["targets"]["value"]["picks"]["value"][0]["target"]["value"],
             "solidcraft:design:feature#2"

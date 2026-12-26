@@ -3697,7 +3697,9 @@ mod tests {
             pitch: Some(Dimension::Literal(Length::ZERO)),
         };
         design::push_feature(&mut ir, "Pattern1", operation);
-        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported"));
+        assert!(
+            refusal(document(&ir, Encoding::Json, None)).contains("unresolved pattern direction")
+        );
     }
 
     #[test]

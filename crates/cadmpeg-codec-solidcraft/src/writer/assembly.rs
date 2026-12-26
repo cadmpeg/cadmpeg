@@ -15,7 +15,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -615,13 +616,15 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
             None => omitted.push(body.id.as_str()),
         }
     }
+    let surfaces = ir.geometry.surfaces.iter();
+    let surfaces = surfaces.map(|surface| (&surface.id, surface)).collect();
     let mut faces = Vec::new();
     for face in &ir.geometry.faces {
         bindings += display.bindings(&face.id).len();
         let Some(look) = display.stated(&face.id).and_then(|look| look_record(&look)) else {
             continue;
         };
-        match named_face(ir, lineage, face) {
+        match named_face(ir, lineage, &surfaces, face) {
             Some(named) => faces.push(
                 json!({"body": named.body, "point": named.point, "name": named.name, "look": look}),
             ),
@@ -653,18 +656,19 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     }
 }
 
-fn named_face(ir: &CadIr, lineage: &Lineage, face: &Face) -> Option<ResolvedFace> {
+fn named_face(
+    ir: &CadIr,
+    lineage: &Lineage,
+    surfaces: &BTreeMap<&SurfaceId, &Surface>,
+    face: &Face,
+) -> Option<ResolvedFace> {
     let entry = ir
         .design
         .names
         .entries()
         .get(&EntityRef::Face(face.id.clone()))?;
     let mut pick = Picked::new(PickTarget::Entity(entry.name.clone()?));
-    let surface = ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == face.surface)?;
+    let surface = surfaces.get(&face.surface)?;
     pick.witness = Some(Witness::of_face(face, &surface.geometry));
     super::references::resolve_face(ir, lineage, &pick, None).ok()
 }

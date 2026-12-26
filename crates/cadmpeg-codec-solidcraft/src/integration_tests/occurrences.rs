@@ -78,7 +78,10 @@ fn a_hidden_nested_occurrence_is_written_as_its_path() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 
     let ir = crate::test_support::design_ir(&json!({
-        "format": "solidcraft/87", "name": "Nested", "units": "mm", "params": [], "features": [],
+        "format": "solidcraft/87", "name": "Nested", "units": "mm", "params": [],
+        "features": [{"id": 1, "name": "Block", "type": "box", "corner": [0.0, 0.0, 0.0],
+            "length": "5 mm", "width": "5 mm", "height": "5 mm", "operation": "new_body",
+            "component": 2}],
         "components": [{"id": 1, "name": "Sub", "parent": 0}, {"id": 2, "name": "Leaf", "parent": 1}],
         "occurrences": [
             {"id": 1, "component": 1, "parent": 0},
