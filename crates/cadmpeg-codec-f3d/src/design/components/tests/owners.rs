@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    carrier, external_owner_table, nested_fixture, two_component_stream, BTreeSet,
-    DesignComponentOccurrencePlacement, COMPONENT_ROOT, DOCUMENT_ROOT,
+    carrier, derived_construction, external_owner_table, nested_fixture, two_component_stream,
+    BTreeSet, DesignComponentOccurrencePlacement, COMPONENT_ROOT, DOCUMENT_ROOT,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 
 #[test]
@@ -228,6 +231,201 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
         let codes = projection.losses.into_iter().map(|loss| loss.code);
         assert_eq!(codes.collect::<Vec<_>>(), losses, "{case}");
     }
+}
+
+/// A component that only a frame with a source reference places holds an
+/// external occurrence. A component path that poses the occurrence in the
+/// document still places it there; without one the occurrence sits in the
+/// component.
+#[test]
+fn a_component_path_outranks_an_owner_that_only_a_sourced_frame_places() {
+    use crate::loss::F3dLossCode;
+    let components = two_component_stream(Some(276));
+    let bodies = BTreeSet::new();
+    let plain = carrier(
+        225,
+        "00000000-0000-4000-8000-000000000225",
+        DesignComponentOccurrencePlacement::Base,
+        DOCUMENT_ROOT,
+    );
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    let sourced = plain.clone().with_source_record(source).unwrap();
+    let mut rows = crate::xref::IDENTITY_ROWS;
+    rows[0][3] = 6.0;
+    for (owner, posed, nested, x, losses) in [
+        (&plain, false, true, 20.0, vec![]),
+        (
+            &plain,
+            true,
+            true,
+            20.0,
+            vec![F3dLossCode::XrefCurrentPoseNative.kind()],
+        ),
+        (&sourced, false, true, 20.0, vec![]),
+        (
+            &sourced,
+            true,
+            false,
+            60.0,
+            vec![
+                F3dLossCode::LocalOccurrenceCarrierAssumed.kind(),
+                F3dLossCode::XrefPlacementCurrentPose.kind(),
+            ],
+        ),
+    ] {
+        let sources = super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &[],
+            occurrences: std::slice::from_ref(owner),
+            paths: &[],
+            components: &components,
+            body_bindings: &[],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        };
+        let local = super::super::project_local_components(&sources).unwrap();
+        let mut table = external_owner_table(COMPONENT_ROOT);
+        table.references[0].current_pose =
+            posed.then(|| cadmpeg_f3d_native::records::xref::XrefCurrentPose {
+                carrier_record_index: 98,
+                frame_bytes: Vec::new().into(),
+                transform: Some(rows.try_into().unwrap()),
+                superseded: false,
+            });
+        let projection =
+            crate::xref_compose::project_occurrences(&table, &sources, &local.occurrences).unwrap();
+        let [(_, parent)] = projection.placements.as_slice() else {
+            panic!("one placement: {:?}", projection.placements)
+        };
+        assert_eq!(parent.is_some(), nested);
+        assert_eq!(projection.occurrences[0].transform.unwrap().rows()[0][3], x);
+        let codes = projection.losses.into_iter().map(|loss| loss.code);
+        assert_eq!(codes.collect::<Vec<_>>(), losses);
+    }
+}
+
+/// Two component paths that state different world poses select none. An owner
+/// that only a frame with a source reference places has an instance, so the
+/// occurrence stays in it and no report says that the owner has none.
+#[test]
+fn paths_that_select_no_pose_leave_the_occurrence_in_its_sourced_owner() {
+    use crate::test_support::own_path_fixture::own_pose;
+    let components = two_component_stream(Some(276));
+    let bodies = BTreeSet::new();
+    let owner = carrier(
+        225,
+        "00000000-0000-4000-8000-000000000225",
+        DesignComponentOccurrencePlacement::Base,
+        DOCUMENT_ROOT,
+    )
+    .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+    .unwrap();
+    let ambiguous = crate::loss::F3dLossCode::XrefCurrentPoseAmbiguous.kind();
+    for (carriers, nested) in [(std::slice::from_ref(&owner), true), (&[], false)] {
+        let sources = super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &[],
+            occurrences: carriers,
+            paths: &[],
+            components: &components,
+            body_bindings: &[],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        };
+        let local = super::super::project_local_components(&sources).unwrap();
+        let mut table = external_owner_table(COMPONENT_ROOT);
+        table.references[0].owned_poses = [(98, 6.0), (99, 7.0)]
+            .map(|(record, x)| {
+                let mut rows = crate::xref::IDENTITY_ROWS;
+                rows[0][3] = x;
+                own_pose(record, "external-role", 500, &[225, 500], rows)
+            })
+            .into();
+        let projection =
+            crate::xref_compose::project_occurrences(&table, &sources, &local.occurrences).unwrap();
+        let [(_, parent)] = projection.placements.as_slice() else {
+            panic!("one placement: {:?}", projection.placements)
+        };
+        assert_eq!(parent.is_some(), nested);
+        assert_eq!(
+            projection.losses.iter().any(|loss| loss.code == ambiguous),
+            !nested
+        );
+    }
+}
+
+/// A frame with a source reference elsewhere in the document does not move an
+/// occurrence out of an owner that the root component does not reach.
+#[test]
+fn an_unreached_owner_keeps_its_occurrence_beside_a_sourced_frame() {
+    let components = two_component_stream(None);
+    let bodies = BTreeSet::new();
+    let plain = carrier(
+        225,
+        "00000000-0000-4000-8000-000000000225",
+        DesignComponentOccurrencePlacement::Base,
+        DOCUMENT_ROOT,
+    );
+    let mut beside = carrier(
+        226,
+        "00000000-0000-4000-8000-000000000226",
+        DesignComponentOccurrencePlacement::Base,
+        DOCUMENT_ROOT,
+    );
+    beside.component_record_index = 700;
+    let beside = beside
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
+    let carriers = [plain, beside];
+    // Without a root component, an operation places the owner.
+    let mut operation = DesignParameterScope::try_empty(
+        &format!("{}:design-parameter-scope#600", super::STREAM),
+        DesignFeatureKind::DerivedInstance,
+        600,
+    )
+    .unwrap();
+    let DesignScopePayloadMut::DerivedInstance(slot) = operation.payload_mut() else {
+        panic!("expected a derived instance")
+    };
+    *slot = Some(derived_construction(
+        &carriers[0],
+        601,
+        600,
+        crate::xref::IDENTITY_ROWS,
+    ));
+    let scopes = [operation];
+    let mut rows = crate::xref::IDENTITY_ROWS;
+    rows[0][3] = 6.0;
+    let mut table = external_owner_table(COMPONENT_ROOT);
+    table.references[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
+        carrier_record_index: 98,
+        frame_bytes: Vec::new().into(),
+        transform: Some(rows.try_into().unwrap()),
+        superseded: false,
+    });
+    let [alone, both] = [&carriers[..1], &carriers[..]].map(|occurrences| {
+        let sources = super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &scopes,
+            occurrences,
+            paths: &[],
+            components: &components,
+            body_bindings: &[],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        };
+        let local = super::super::project_local_components(&sources).unwrap();
+        let projection =
+            crate::xref_compose::project_occurrences(&table, &sources, &local.occurrences).unwrap();
+        let codes = projection.losses.iter().map(|loss| loss.code.clone());
+        let nested = projection
+            .placements
+            .iter()
+            .map(|(_, parent)| parent.is_some());
+        (nested.collect::<Vec<_>>(), codes.collect::<Vec<_>>())
+    });
+    assert_eq!(alone.0, [true]);
+    assert_eq!(both, alone);
 }
 
 fn history_only(
