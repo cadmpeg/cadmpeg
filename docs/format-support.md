@@ -392,7 +392,7 @@ Connected Parasolid B-rep with structural validation across mainstream `nx:splms
 - **Tessellation (Partial):** Embedded JT 9 shape-LOD segments decode coordinates, normals, colors, texture coordinates, vertex flags, dual-mesh connectivity, and instance transforms. Body association remains open.
 - **Design intent (Partial):** Transfers ordered feature records, datum planes/CSYS, parameters, numeric expressions, arrangements/configurations, sketch lanes, and typed unite/subtract/intersect, sew, trim-body, surface-trim/extend, extrude, offset, thicken, blend/face-blend, block, simple-hole/hole-package, rib, chamfer, and pattern operations where operands resolve. Suppression and incomplete intermediate-body relations remain open.
 - **Product structure (Inspect):** Indexes `EXTREFSTREAM` records, persistent handles, child `.prt` references, and raw `assembly_placements` matrices (translation unit assignment and child-occurrence binding remain open).
-- **Presentation and metadata (Partial):** Retains Parasolid attribute classes and topology-bound attribute lists, deltas headers/trailers, and part attributes. Colors and materials remain open.
+- **Presentation and metadata (Partial):** Retains Parasolid attribute classes and topology-bound attribute lists, deltas headers/trailers, and part attributes. Transfers body and face colors. Materials remain open.
 - **Write:** None.
 
 See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-coverage.md`](formats/siemens_nx-coverage.md), and [`formats/siemens_nx-open-items.md`](formats/siemens_nx-open-items.md).

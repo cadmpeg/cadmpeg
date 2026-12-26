@@ -5536,6 +5536,120 @@ Unstated regions:
 - `60..68` (8 B): The first two identifiers of the object the class tag opens (DR-1179).
 - `72..76` (4 B): The third identifier of the object the class tag opens (DR-1179).
 
+## `corner_relief_round_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 30 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 34 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 38 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 42 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 54 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..30` (14 B): No reader checks these bytes (EV-247).
+- `46..54` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_round_parameters_long`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 32 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 36 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 40 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 44 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 56 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..32` (16 B): No reader checks these bytes (EV-247).
+- `48..56` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_square_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 78 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `1` · value `1` |
+| 38 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 42 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 46 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 50 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `3` |
+| 62 | 8 | `width` | `f64` | little | spec | the width in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..38` (22 B): No reader checks these bytes (EV-247).
+- `54..62` (8 B): The meaning of the f64 is open (EV-247).
+- `70..78` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_tear_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 46 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `3` · value `3` |
+| 22 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 26 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 30 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 34 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..22` (6 B): No reader checks these bytes (EV-247).
+- `38..46` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_bend_component`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `component_tag` | `u16` | little | spec | the class tag of the unit component |
+| 2 | 2 | `form` | `u16` | little | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes · value `2` |
+| 6 | 39 | `zeros_first` | `bytes[39]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 45 | 16 | `ff_run` | `bytes[16]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 61 | 20 | `zeros_second` | `bytes[20]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 81 | 4 | `version` | `u32` | little | spec | the u32 version number |
+| 85 | 4 | `feature` | `u32` | little | spec | the u32 object identifier of the bend |
+
+Unstated regions:
+
+- `4..6` (2 B): The flag word of the unit component; the reader does not check it.
+- `89..93` (4 B): The time stamp of the bend; the reader does not check it.
+
 ## `block_definition_identity`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
@@ -6185,8 +6299,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `angle` | `f64` | little | spec | Radians. |
 | 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
-| 16 | 8 | `length` | `f64` | little | spec | an f64 length in metres that equals the child's `D8` and `D9` |
-| 24 | 8 | `length_repeat` | `f64` | little | spec | the same f64 again |
+| 16 | 8 | `first_length` | `f64` | little | spec | Metres. Equal to the second length where the first flag is 1. |
+| 24 | 8 | `radius` | `f64` | little | spec | Metres. |
 | 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
 | 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
 | 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |

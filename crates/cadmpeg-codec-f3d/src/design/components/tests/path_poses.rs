@@ -3,6 +3,7 @@
 
 mod numbered;
 mod operation_tables;
+mod pose_sources;
 mod superseded;
 mod under_operations;
 

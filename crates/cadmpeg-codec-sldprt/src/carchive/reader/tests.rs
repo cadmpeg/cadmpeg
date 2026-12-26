@@ -273,3 +273,28 @@ fn a_datum_in_place_holds_its_data_and_the_features_in_it() {
         assert_eq!(nested.collect::<Vec<_>>(), expected);
     });
 }
+
+/// The words after the count tell the faces of a macro feature apart.
+#[test]
+fn a_face_of_a_macro_feature_has_an_identity() {
+    use crate::test_support::carchive::{inline_declaration, read_with};
+
+    let words = [33_u32, 7, 3, 14, 16].map(u32::to_le_bytes).concat();
+    let hop = [
+        &inline_declaration("moMacroFeatSurfIdRep_c")[..],
+        &[0, 0],
+        &inline_declaration("moFR_c"),
+        &[0, 0],
+        &words,
+        &[0; 24],
+    ];
+    read_with(&hop.concat(), None, |reader| {
+        reader.ptr(None).unwrap();
+        let [(_, hop)] = &reader.hop_reads[..] else {
+            panic!("one hop")
+        };
+        assert_eq!((hop.fid, hop.ts), (33, 7));
+        assert_eq!(hop.own, [14_u32, 16].map(u32::to_le_bytes).concat());
+        assert!(hop.unlisted());
+    });
+}

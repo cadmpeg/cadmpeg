@@ -2,11 +2,11 @@
 
 ### DR-5236. Slots of the sweep definition without a known meaning
 
-**Question.** What do the slots `3`, `4`, `13`, `14`, `16`, `38`, `42`, `47`, `62`, `75`, and `78` of table 13 store, and in which direction does a revolution of less than a full turn go?
+**Question.** What do the slots `3`, `4`, `11`, `13`, `14`, `16`, `38`, `42`, `54`, `62`, `75`, and `78` of table 13 store?
 
-**Known.** Table 13 of a sweep holds the depths of an extrusion in slots `55` and `56`, the angle of a revolution in slot `37`, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slot `47` holds an angle in shapes whose kernel record has side faces that are not parallel to the profile normal. Slots `13`, `14`, `16`, `38`, and `42` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. A shape with a value in one of the other slots stays an extrusion or a revolution without operands, and a revolution whose slot `37` is not a full turn stays a revolution without operands. Their kernel records are retained with `ironcad/body.feature-shape-retained`.
+**Known.** Table 13 of a sweep holds the lengths and the draft angle of an extrusion, the angle of a revolution, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slots `3`, `11`, `13`, `14`, `16`, `38`, `42`, and `54` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. A shape with a value in one of the other slots stays an extrusion or a revolution without operands. Its kernel record is retained with `ironcad/body.feature-shape-retained`.
 
-**Need.** Save one extruded block, then save it again after a draft of the side faces, after a blend of the start face, after a chamfer of the end face, and after a shell. Save one revolved shape with a turn of 90° and of 270°. Compare table 13 and the kernel record of the shape after each change.
+**Need.** Save one extruded block, then save it again after a blend of the start face, after a chamfer of the end face, and after a shell. Compare table 13 and the kernel record of the shape after each change.
 
 ### DR-5236A. Edges and form of an edge treatment
 
@@ -16,21 +16,13 @@
 
 **Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
 
-### DR-5236B. Source of a linked shape
+### DR-5236C. Shapes whose stored definition does not give their kernel record
 
-**Question.** Which record names the shape that a linked shape repeats?
+**Question.** Which item gives the face where a sweep end of the kind `2` ends, what do the items of kind `30` and `32` store, and does a nested part that is not the first shape add or remove material?
 
-**Known.** A linked shape of a legacy `Shape Contents` stream has no first item list. Its identifier, its name, and its second item list with the kinds `5` and `4` follow directly after the second item list of the object before it (`ironcad.md` §6.1). It stores its own anchor and placement, and no offset of a kernel record. The decoder states it as a native operation.
+**Known.** After table 13, a sweep stores the kind of each end (`ironcad.md` §6.2). With the kind `2`, the kernel record ends at a face of the part and not at the stored length. Lists of `u32` words that can name faces follow the two kinds. A shape with an item of kind `32` has a kernel record with other faces than its sweep. A shape with an item of kind `30` comes after two profiles, and its kernel record joins them. A nested part stores its placement and no word for the boolean. The decoder types none of these shapes. It retains the kernel records of the sweeps and of the shapes with an item of kind `30` with `ironcad/body.feature-shape-retained`.
 
-**Need.** Save a part with one hole, then add one linked copy and one copy that is not linked. Compare the objects of `Shape Contents` and the nodes of `Public Access`.
-
-### DR-5236C. Kernel records that are not the full sweep, and the order of the shapes
-
-**Question.** Which rule shortens the kernel record of a shape below its stored depth, and in which order do the shapes of a part apply when the first stored shape removes material?
-
-**Known.** The kernel record of most shapes is the solid that the profile and the stored depths bound (`ironcad.md` §6.3). The kernel record of a shape can end before the stored depth. The first stored shape of a part can have `1` in slot `1` of table 13, although no shape before it adds material. The decoder types neither shape and retains its kernel record with `ironcad/body.feature-shape-retained`.
-
-**Need.** Save a block with a hole whose depth is larger than the block, then increase the depth of the hole only. Save a part to which the hole is added before the block that it cuts. Compare table 13, the kernel record of the hole, and the order of the objects of `Shape Contents`.
+**Need.** Save a block with a hole up to an inclined face, then move that face. Save a block, then the block after a shell. Save a loft between two squares. Save a part in a part that cuts it, then the same part after the sense is changed. Compare the items of each shape with its kernel record.
 
 ### DR-5236D. Shapes of a version `0x11` scene
 

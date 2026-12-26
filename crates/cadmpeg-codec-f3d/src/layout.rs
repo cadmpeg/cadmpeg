@@ -1292,48 +1292,66 @@ pub(crate) mod silhouette_split_selection_prefix {
     pub(crate) const BROWSER_COUNT: usize = 27;
 }
 
-/// Byte offsets for the `scale_modern_operation_prefix` record.
+/// Byte offsets for the `scale_owner_marker_zero_head` record.
 ///
-/// Spec §3.1. Record length 79 B.
+/// Spec §3.1. Record length 29 B.
 ///
 /// ```text
-/// Offsets are relative to the modern Scale scope's primary indexed header. The ordered-reference tail continues after this fixed operation prefix.
+/// Fixed head of a Scale record whose factors have parameter owners. The members after the factor have no fixed offset.
 /// ```
-pub(crate) mod scale_modern_operation_prefix {
+pub(crate) mod scale_owner_marker_zero_head {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 79;
-}
-
-/// Byte offsets for the `scale_legacy_operation_prefix` record.
-///
-/// Spec §3.1. Record length 75 B.
-///
-/// ```text
-/// Offsets are relative to the legacy Scale scope's primary indexed header. The frame tail carries the ordered-reference members.
-/// ```
-pub(crate) mod scale_legacy_operation_prefix {
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `zero_run_4` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_4: usize = 16;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 0;
     /// Offset of `factor` (`f64`, little-endian). Spec §3.1.
     pub(crate) const FACTOR: usize = 21;
-    /// Offset of `center_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const CENTER_REFERENCE: usize = 29;
-    /// Offset of `factor_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const FACTOR_REFERENCE: usize = 40;
 }
 
-/// Byte offsets for the `scale_legacy_uniform_head` record.
+/// Byte offsets for the `scale_owner_marker_one_head` record.
 ///
-/// Spec §3.1. Record length 221 B.
+/// Spec §3.1. Record length 33 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed header. The LP-UTF16 kind code units start at offset 221, and `scale_legacy_uniform_tail` gives the offsets after them.
+/// Fixed head of a Scale record whose factors have parameter owners. The members after the factor have no fixed offset.
 /// ```
-pub(crate) mod scale_legacy_uniform_head {
-    /// Offset of `null_guid_code_unit_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const NULL_GUID_CODE_UNIT_COUNT: usize = 75;
-    /// Offset of `zero_before_reference_table` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_BEFORE_REFERENCE_TABLE: usize = 151;
-    /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const REFERENCE_COUNT: usize = 154;
+pub(crate) mod scale_owner_marker_one_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 33;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_WORD: usize = 21;
+    /// Stated value of `zero_word` (`u32`). Spec §3.1.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `factor` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const FACTOR: usize = 25;
+}
+
+/// Byte offsets for the `scale_owner_uniform_block` record.
+///
+/// Spec §3.1. Record length 6 B.
+///
+/// ```text
+/// The three members between the uniform owner and the axis owners of a Scale record.
+/// ```
+pub(crate) mod scale_owner_uniform_block {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `one` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE: usize = 0;
+    /// Stated value of `one` (`u32`). Spec §3.1.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 4;
+    /// Stated value of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `uniform_flag` (`u8`). Spec §3.1.
+    pub(crate) const UNIFORM_FLAG: usize = 5;
 }
 
 /// Byte offsets for the `scale_counted_group_head` record.
@@ -1342,6 +1360,14 @@ pub(crate) mod scale_legacy_uniform_head {
 pub(crate) mod scale_counted_group_head {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 56;
+    /// Offset of `zero_run_5` (`bytes[5]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_5: usize = 16;
+    /// Offset of `factor` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const FACTOR: usize = 21;
+    /// Offset of `center_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const CENTER_REFERENCE: usize = 29;
+    /// Offset of `factor_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FACTOR_REFERENCE: usize = 40;
     /// Offset of `marker` (`u8`). Spec §3.1.
     pub(crate) const MARKER: usize = 51;
     /// Stated value of `marker` (`u8`). Spec §3.1.
@@ -1364,70 +1390,6 @@ pub(crate) mod scale_counted_group_suffix {
     pub(crate) const ZERO: usize = 4;
     /// Stated value of `zero` (`u32`). Spec §3.1.
     pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
-}
-
-/// Byte offsets for the `scale_axis_owner_prefix` record.
-///
-/// Spec §3.1. Record length 95 B.
-pub(crate) mod scale_axis_owner_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 95;
-    /// Offset of `zero_run_18` (`bytes[18]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_18: usize = 11;
-    /// Offset of `center_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const CENTER_REFERENCE: usize = 29;
-    /// Offset of `zero_byte` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_BYTE: usize = 40;
-    /// Stated value of `zero_byte` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_BYTE_VALUE: u8 = 0;
-    /// Offset of `one` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const ONE: usize = 41;
-    /// Stated value of `one` (`u32`). Spec §3.1.
-    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
-    /// Offset of `zero_word` (`u16`, little-endian). Spec §3.1.
-    pub(crate) const ZERO_WORD: usize = 45;
-    /// Stated value of `zero_word` (`u16`). Spec §3.1.
-    pub(crate) const ZERO_WORD_VALUE: u16 = 0x0000;
-    /// Offset of `x_owner` (`bytes[11]`). Spec §3.1.
-    pub(crate) const X_OWNER: usize = 47;
-    /// Offset of `y_owner` (`bytes[11]`). Spec §3.1.
-    pub(crate) const Y_OWNER: usize = 58;
-    /// Offset of `z_owner` (`bytes[11]`). Spec §3.1.
-    pub(crate) const Z_OWNER: usize = 69;
-    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const GROUP_COUNT: usize = 80;
-    /// Stated value of `group_count` (`u32`). Spec §3.1.
-    pub(crate) const GROUP_COUNT_VALUE: u32 = 0x0000_0001;
-    /// Offset of `group_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const GROUP_REFERENCE: usize = 84;
-}
-
-/// Byte offsets for the `scale_axis_owner_modern_head` record.
-///
-/// Spec §3.1. Record length 33 B.
-pub(crate) mod scale_axis_owner_modern_head {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 33;
-    /// Offset of `leading_zero_run` (`bytes[9]`). Spec §3.1.
-    pub(crate) const LEADING_ZERO_RUN: usize = 11;
-    /// Offset of `factor_kind` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const FACTOR_KIND: usize = 20;
-    /// Stated value of `factor_kind` (`u32`). Spec §3.1.
-    pub(crate) const FACTOR_KIND_VALUE: u32 = 0x0000_0001;
-    /// Offset of `trailing_zero_run` (`bytes[9]`). Spec §3.1.
-    pub(crate) const TRAILING_ZERO_RUN: usize = 24;
-}
-
-/// Byte offsets for the `scale_legacy_uniform_tail` record.
-///
-/// Spec §3.1. Record length 78 B.
-///
-/// ```text
-/// Offsets are relative to the first byte after the LP-UTF16 kind code units of the 299-byte-payload legacy uniform Scale form, for any kind spelling. The paired same-index header follows the tail.
-/// ```
-pub(crate) mod scale_legacy_uniform_tail {
-    /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 31;
 }
 
 /// Byte offsets for the `paramesh_compact_v6_body_prefix` record.
@@ -6899,6 +6861,30 @@ pub(crate) mod local_component_occurrence_prefix {
     pub(crate) const COMPONENT_REFERENCE_REPEAT: usize = 197;
     /// Offset of `identity_flag` (`u8`). Spec §3.1.
     pub(crate) const IDENTITY_FLAG: usize = 208;
+}
+
+/// Byte offsets for the `local_component_occurrence_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 219 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+/// ```
+pub(crate) mod local_component_occurrence_sourced_prefix {
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 196;
+}
+
+/// Byte offsets for the `local_component_occurrence_empty_attributes_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 223 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+/// ```
+pub(crate) mod local_component_occurrence_empty_attributes_sourced_prefix {
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 200;
 }
 
 /// Byte offsets for the `local_component_occurrence_identity_tail` record.
@@ -12579,6 +12565,64 @@ pub(crate) mod sketch_conic_curve_members_head {
     pub(crate) const LEN: usize = 19;
     /// Offset of `zero_run` (`bytes[8]`). Spec §3.1.
     pub(crate) const ZERO_RUN: usize = 11;
+}
+
+/// Byte offsets for the `sketch_spline_carrier_head` record.
+///
+/// Spec §3.1. Record length 27 B.
+///
+/// ```text
+/// Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+/// ```
+pub(crate) mod sketch_spline_carrier_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 27;
+    /// Offset of `class_tag_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CLASS_TAG_LENGTH: usize = 8;
+    /// Offset of `class_tag` (`bytes[3]`). Spec §3.1.
+    pub(crate) const CLASS_TAG: usize = 12;
+    /// Offset of `record_index` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const RECORD_INDEX: usize = 15;
+    /// Offset of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 19;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `sketch_spline_tolerance_run` record.
+///
+/// Spec §3.1. Record length 12 B.
+///
+/// ```text
+/// Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12.
+/// ```
+pub(crate) mod sketch_spline_tolerance_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Stated value of `zero_run` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `fit_tolerance` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const FIT_TOLERANCE: usize = 4;
+}
+
+/// Byte offsets for the `sketch_spline_degree_run` record.
+///
+/// Spec §3.1. Record length 14 B.
+///
+/// ```text
+/// Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14.
+/// ```
+pub(crate) mod sketch_spline_degree_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `second_flag` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_FLAG: usize = 1;
+    /// Offset of `degree` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const DEGREE: usize = 2;
+    /// Offset of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN: usize = 6;
+    /// Stated value of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN_VALUE: [u8; 8] = [0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e];
 }
 
 /// Byte offsets for the `sketch_item_dimension_frame_linear` record.

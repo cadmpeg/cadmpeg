@@ -57,6 +57,7 @@ pub(crate) fn project_occurrences(
             .or_default()
             .push(&occurrence.id);
     }
+    let only_sourced = superseded::placed_only_by_sourced_frames(sources);
     let mut projection = crate::xref::ExternalOccurrenceProjection {
         definitions: Vec::new(),
         occurrences: Vec::new(),
@@ -154,16 +155,33 @@ pub(crate) fn project_occurrences(
         let parents = instances
             .get(&(source.stream.as_str(), owner.target))
             .filter(|_| unique);
-        let Some(parents) = parents else {
-            let pose = selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses);
+        let assumed =
+            parents.is_some() && only_sourced.contains(&(source.stream.as_str(), owner.target));
+        let pose = if assumed {
+            // The owner has an instance, so records that select no pose leave
+            // the occurrence in it.
+            unique_root_pose(reference, RootOwner::Unresolved)
+        } else if parents.is_none() {
+            selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses)
+        } else {
+            None
+        };
+        let Some(parents) = parents.filter(|_| pose.is_none()) else {
             if let Some(pose) = pose {
                 if reference.current_pose.is_some() && chain_poses(reference).next().is_some() {
                     native_poses.push(&reference.id);
                 }
-                projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
-                    "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
-                    source.carrier_record_index, source.stream, owner.target
-                )));
+                projection.losses.push(if assumed {
+                    F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                        "external occurrence carrier {} in {}: only fixed local component-occurrence frames with a source reference place local owner {}; the decoded world carrier is assumed to hold, and it places the occurrence at the document root",
+                        source.carrier_record_index, source.stream, owner.target
+                    ))
+                } else {
+                    F3dLossCode::XrefOwnerUnresolved.note(format!(
+                        "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
+                        source.carrier_record_index, source.stream, owner.target
+                    ))
+                });
                 let occurrence = place_at(occurrence, Some(pose), &mut current_poses)?;
                 projection.placements.push((occurrence.id.clone(), None));
                 projection.occurrences.push(occurrence);
@@ -258,19 +276,28 @@ enum RootOwner {
     Unstated,
 }
 
+/// The world pose of the one component-path record that places an occurrence
+/// at the document root.
+fn unique_root_pose(reference: &XrefReference, owner: RootOwner) -> Option<[[f64; 4]; 4]> {
+    let mut chains = chain_poses(reference);
+    let Some(first) = chains.next() else {
+        return current_pose(reference);
+    };
+    (chains.next().is_none()
+        && (owner == RootOwner::Unresolved || reference.current_pose.is_none()))
+    .then(|| pose_rows(first.transform))
+}
+
 fn selected_root_pose(
     reference: &XrefReference,
     owner: RootOwner,
     losses: &mut Vec<LossNote>,
 ) -> Option<[[f64; 4]; 4]> {
-    let mut chains = chain_poses(reference);
-    let Some(first) = chains.next() else {
-        return current_pose(reference);
-    };
-    let current = reference.current_pose.as_ref();
-    if chains.next().is_none() && (owner == RootOwner::Unresolved || current.is_none()) {
-        return Some(pose_rows(first.transform));
+    let pose = unique_root_pose(reference, owner);
+    if pose.is_some() || chain_poses(reference).next().is_none() {
+        return pose;
     }
+    let current = reference.current_pose.as_ref();
     let carriers = current
         .map(|pose| pose.carrier_record_index)
         .into_iter()

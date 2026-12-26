@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete stored plane envelopes and frames in construction geometry.
 
-use crate::surface::fillet::read_scalars;
+use crate::surface::fillet::{read_scalars_with, ScalarLane};
 use crate::surface::{PositionalFrame, SurfaceKind, SurfaceRow};
 use crate::{psb, vecmath};
 
@@ -99,14 +99,16 @@ fn check_outline(envelope: [f64; 10], frame: PositionalFrame) -> Result<(), Refu
 }
 
 pub(crate) fn positional(body: &[u8]) -> Result<([f64; 10], PositionalFrame), Refusal> {
-    let (values, end) = read_scalars(body, 0, 10).ok_or(Refusal::Envelope)?;
+    let (values, end) =
+        read_scalars_with(body, 0, 10, ScalarLane::SurfaceRow).ok_or(Refusal::Envelope)?;
     let envelope = values.try_into().map_err(|_| Refusal::Envelope)?;
     let end = skip_ref(body, end).ok_or(Refusal::Frame)?;
     if body.get(end) != Some(&psb::token::COMPOUND_CLOSE) {
         return Err(Refusal::Frame);
     }
     let start = end.checked_add(1).ok_or(Refusal::Frame)?;
-    let (values, end) = read_scalars(body, start, 12).ok_or(Refusal::Frame)?;
+    let (values, end) =
+        read_scalars_with(body, start, 12, ScalarLane::SurfaceRow).ok_or(Refusal::Frame)?;
     let frame = matrix(values.try_into().map_err(|_| Refusal::Frame)?).ok_or(Refusal::Frame)?;
     let end = if body.get(end) == Some(&0xe1) {
         end.checked_add(1).ok_or(Refusal::Frame)?
@@ -122,7 +124,8 @@ pub(crate) fn positional(body: &[u8]) -> Result<([f64; 10], PositionalFrame), Re
 }
 
 pub(crate) fn named(body: &[u8], start: usize) -> Result<([f64; 10], PositionalFrame), Refusal> {
-    let (mut values, end) = read_scalars(body, start, 4).ok_or(Refusal::Envelope)?;
+    let (mut values, end) =
+        read_scalars_with(body, start, 4, ScalarLane::SurfaceRow).ok_or(Refusal::Envelope)?;
     let outline = b"\xe0\x02outline\0\xf9\x02\x03";
     if !body
         .get(end..)
@@ -131,7 +134,8 @@ pub(crate) fn named(body: &[u8], start: usize) -> Result<([f64; 10], PositionalF
         return Err(Refusal::Envelope);
     }
     let start = end.checked_add(outline.len()).ok_or(Refusal::Envelope)?;
-    let (corners, end) = read_scalars(body, start, 6).ok_or(Refusal::Envelope)?;
+    let (corners, end) =
+        read_scalars_with(body, start, 6, ScalarLane::SurfaceRow).ok_or(Refusal::Envelope)?;
     values.extend(corners);
     let envelope = values.try_into().map_err(|_| Refusal::Envelope)?;
     let next = b"\xe0\x00srf_prim_ptr(plane)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03";
@@ -139,7 +143,8 @@ pub(crate) fn named(body: &[u8], start: usize) -> Result<([f64; 10], PositionalF
         return Err(Refusal::Frame);
     }
     let start = end.checked_add(next.len()).ok_or(Refusal::Frame)?;
-    let (values, end) = read_scalars(body, start, 12).ok_or(Refusal::Frame)?;
+    let (values, end) =
+        read_scalars_with(body, start, 12, ScalarLane::SurfaceRow).ok_or(Refusal::Frame)?;
     if !body
         .get(end..)
         .is_some_and(|tail| tail.starts_with(b"\xe0\x00frst_cntr_ptr\0"))
