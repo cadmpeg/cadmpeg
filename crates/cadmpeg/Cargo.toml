@@ -42,6 +42,7 @@ default = [
   "onshape",
   "solidcraft",
   "shapr3d",
+  "vwx",
   "xt",
 ]
 #
@@ -68,6 +69,7 @@ onshape = ["cadmpeg-registry/onshape", "step"]
 usd = ["cadmpeg-registry/usd"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
+vwx = ["cadmpeg-registry/vwx"]
 xt = ["cadmpeg-registry/xt"]
 
 [dependencies]
