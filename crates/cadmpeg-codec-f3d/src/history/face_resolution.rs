@@ -73,6 +73,31 @@ pub(super) fn draft_surface_geometry(
         })
 }
 
+/// Whether `face` lies on a plane before and after a transition, and the plane
+/// turns. A face beside a drafted face keeps its plane while its edges move.
+pub(super) fn plane_turns(
+    preceding: &AsmHistoricalTopology,
+    result: &AsmHistoricalTopology,
+    face: i64,
+) -> bool {
+    let normal = |topology: &AsmHistoricalTopology| match draft_surface_geometry(topology, face) {
+        Some(DraftSurfaceGeometry::Plane { normal, .. }) => {
+            cadmpeg_ir::units::UnitVector3::normalized(normal)
+        }
+        _ => None,
+    };
+    normal(preceding)
+        .zip(normal(result))
+        .is_some_and(|(before, after)| {
+            cadmpeg_ir::geometry::parallel::directions(
+                before,
+                after,
+                super::EPS_HISTORY_PARALLEL_DIRECTIONS_E7,
+            )
+            .is_none()
+        })
+}
+
 pub(super) fn resolve_draft_face_by_surface_transition(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     preceding: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
