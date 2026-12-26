@@ -59,8 +59,12 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
                 edges.any(|edge| reader.bounded(edge).is_none())
             });
             let walked = (unnamed || rounds_faces(&reader)).then(|| walked_edges(&mut reader));
-            let edges = walked
-                .flatten()
+            let sized = (unnamed || stored.is_none()).then(|| sized_edges(&reader));
+            let sized = sized.flatten();
+            let sized = sized.and_then(|edges| picks::named(edges.into_iter().map(Some)));
+            let sized = sized.map(|edges| reader.selection(edges));
+            let edges = sized
+                .or_else(|| walked.flatten())
                 .or_else(|| {
                     let stored = stored.as_ref()?;
                     reader.edges(&stored.edges, &stored.native)
@@ -142,6 +146,20 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
 /// The lists of a fillet of edges in most files: the edges, the faces, two others and the one that
 /// closes them.
 const FILLET_LISTS: usize = 5;
+
+/// The edges of a variable fillet: its first list holds a size for each.
+fn sized_edges(reader: &Reader<'_>) -> Option<Vec<Picked>> {
+    if !variable_fillet(reader.record) {
+        return None;
+    }
+    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let edges = lists.first().filter(|edges| !edges.is_empty())?;
+    let edges = edges.iter().map(|edge| match edge {
+        Some(edge) if edge.is_edge() => reader.entity(edge),
+        _ => None,
+    });
+    edges.collect()
+}
 
 fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let lists = reader.context.read.fillet_lists(reader.record)?;
@@ -375,11 +393,26 @@ fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize
 }
 
 fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
-    let sets = stored.radii.iter().map(|group| {
+    // The scan of the lane can take other edge references of the object for edges of the fillet.
+    let mut scanned = stored.edges.iter();
+    let unnamed = scanned.any(|edge| reader.bounded(edge).is_none());
+    let sized = unnamed.then(|| sized_edges(reader)).flatten();
+    let one = stored.radii.len() == 1;
+    let sized = sized.filter(|edges| one || edges.len() == stored.radii.len());
+    let sets = stored.radii.iter().enumerate().map(|(index, group)| {
         let radii = &group.stations;
         let edges = group.edges.iter().map(|&edge| &stored.edges[edge]);
-        let edges = reader
-            .edges(edges, &stored.native)
+        let sized = sized.as_ref().and_then(|sized| {
+            let own = if one {
+                &sized[..]
+            } else {
+                &sized[index..=index]
+            };
+            picks::named(own.iter().cloned().map(Some))
+        });
+        let sized = sized.map(|edges| reader.selection(edges));
+        let edges = sized
+            .or_else(|| reader.edges(edges, &stored.native))
             .unwrap_or_else(|| reader.unread_picks("the edges"));
         let points = radii
             .iter()
