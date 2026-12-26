@@ -484,31 +484,11 @@ fn unique_face_body<'a>(
     ir: &'a CadIr,
     face_id: &cadmpeg_ir::ids::FaceId,
 ) -> Option<&'a cadmpeg_ir::topology::Body> {
-    let body_ids = ir
-        .geometry
-        .regions
-        .iter()
-        .filter_map(|region| {
-            let owns_face = region.stated_shells().any(|shell_id| {
-                ir.geometry
-                    .shells
-                    .iter()
-                    .find(|shell| shell.id == *shell_id)
-                    .is_some_and(|shell| {
-                        ir.geometry
-                            .stated_shell_faces(&shell.id)
-                            .any(|face| &face.id == face_id)
-                    })
-            });
-            owns_face.then_some(region.body.clone())
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut body_ids = body_ids.into_iter();
-    let body_id = body_ids.next()?;
-    if body_ids.next().is_some() {
-        return None;
-    }
-    ir.geometry.bodies.iter().find(|body| body.id == body_id)
+    let mut faces = ir.geometry.faces.iter();
+    let face = faces.find(|face| &face.id == face_id)?;
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
+    let owner = owners.of_face(face)?;
+    ir.geometry.bodies.iter().find(|body| &body.id == owner)
 }
 
 fn canonical_sha256(

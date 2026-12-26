@@ -12,6 +12,7 @@ use cadmpeg_ir::codec::write::record_residual_unavailable;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ShellId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::topology::{Shell, ShellMember};
 
 use super::frames::DesignRecords;
@@ -94,7 +95,7 @@ pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, 
         .map(|shell| (&shell.id, shell))
         .collect::<HashMap<&ShellId, &Shell>>();
     let mut bodies = Vec::new();
-    let mut body_of_face = HashMap::new();
+    let mut ordinals = HashMap::new();
     for (ordinal, body) in geometry.bodies.iter().enumerate() {
         let mut faces = Vec::new();
         let mut edges = BTreeSet::<&EdgeId>::new();
@@ -114,20 +115,15 @@ pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, 
                 }));
             }
         }
-        for face in &faces {
-            body_of_face.insert(*face, ordinal);
-        }
+        ordinals.insert(&body.id, ordinal);
         bodies.push((body, faces, edges));
     }
-    let face_of_loop = geometry
-        .loops
-        .iter()
-        .map(|face_loop| (&face_loop.id, &face_loop.face))
-        .collect::<HashMap<_, _>>();
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
+    let body_of_loop = loop_bodies(&faces, &geometry.loops);
     for coedge in &geometry.coedges {
-        let body = face_of_loop
+        let body = body_of_loop
             .get(&coedge.owner_loop)
-            .and_then(|face| body_of_face.get(*face));
+            .and_then(|body| ordinals.get(*body));
         if let Some(&body) = body {
             bodies[body].2.insert(&coedge.edge);
         }

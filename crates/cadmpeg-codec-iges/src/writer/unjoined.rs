@@ -6,6 +6,7 @@ use super::{has_brep_topology, is_decoder_free_geometry_body};
 use crate::loss::IgesLossCode;
 use cadmpeg_ir::ids::{BodyId, EdgeId, RegionId, ShellId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -153,7 +154,8 @@ pub(super) fn unjoined_open_shells(
         }
         split_bodies.insert(body.id.as_str(), (faces.len(), bodies));
     }
-    let body_of_loop = owning_bodies(ir);
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
+    let body_of_loop = loop_bodies(&faces, &geometry.loops);
     let mut edges = BTreeMap::new();
     for edge in &geometry.edges {
         edges.entry(&edge.id).or_insert(edge);
@@ -173,7 +175,7 @@ pub(super) fn unjoined_open_shells(
         copy.id = EdgeId::try_from(format!("{}{RESTATED}{count}", edge.id)).ok()?;
         coedge.edge = copy.id.clone();
         copies.push(copy);
-        shared.extend(body_of_loop.get(coedge.owner_loop.as_str()).copied());
+        shared.extend(body_of_loop.get(&coedge.owner_loop).copied());
     }
     unjoined.geometry.edges.extend(copies);
     if has_brep_topology(&unjoined) {
@@ -199,7 +201,7 @@ pub(super) fn unjoined_open_shells(
             )));
             continue;
         }
-        if split.is_none() && !shared.contains(body.id.as_str()) {
+        if split.is_none() && !shared.contains(&body.id) {
             continue;
         }
         let surfaces = split.map_or_else(
@@ -218,15 +220,4 @@ pub(super) fn unjoined_open_shells(
         )));
     }
     Some((unjoined, losses, sources))
-}
-
-fn owning_bodies(ir: &CadIr) -> BTreeMap<&str, &str> {
-    let geometry = &ir.geometry;
-    let owners = geometry.body_owners();
-    geometry
-        .faces
-        .iter()
-        .filter_map(|face| Some((face, owners.of_face(face)?.as_str())))
-        .flat_map(|(face, body)| face.loops.stated().map(move |loop_| (loop_.as_str(), body)))
-        .collect()
 }

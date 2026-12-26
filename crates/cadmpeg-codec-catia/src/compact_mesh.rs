@@ -769,11 +769,7 @@ pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
         };
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let loops: HashMap<_, _> = geometry
-        .loops
-        .iter()
-        .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
-        .collect();
+    let loops = cadmpeg_ir::topology::owners::loop_bodies(&faces, &geometry.loops);
     let ends: HashMap<_, _> = geometry
         .edges
         .iter()

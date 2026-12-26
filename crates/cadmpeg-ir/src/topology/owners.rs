@@ -7,7 +7,7 @@ use cadmpeg_core::decode::unique_index;
 
 use super::{Coedge, Edge, Face, Loop, Region, Shell};
 use crate::document::Topology;
-use crate::ids::{BodyId, FaceId, RegionId, ShellId};
+use crate::ids::{BodyId, FaceId, LoopId, RegionId, ShellId};
 use crate::index::FastBuildHasher;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
@@ -112,6 +112,19 @@ impl<'a> BodyOwners<'a> {
             .map(|(shell, _)| *shell)
             .collect()
     }
+}
+
+/// The body that holds each of `loops`, from the body that holds each face, as
+/// [`BodyOwners::of_faces`] gives it. A loop that no body holds is left out.
+#[must_use]
+pub fn loop_bodies<'l, 'a>(
+    faces: &HashMap<&FaceId, &'a BodyId, FastBuildHasher>,
+    loops: &'l [Loop],
+) -> HashMap<&'l LoopId, &'a BodyId, FastBuildHasher> {
+    loops
+        .iter()
+        .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -301,7 +314,7 @@ impl Topology {
 
 #[cfg(test)]
 mod tests {
-    use super::{BodyOwners, EntityOwners};
+    use super::{loop_bodies, BodyOwners, EntityOwners};
     use crate::document::Topology;
     use crate::examples::unit_cube;
     use crate::ids::ShellId;
@@ -318,6 +331,11 @@ mod tests {
         let both = two_cubes();
         let owners = both.body_owners();
         let faces = owners.of_faces(&both.faces);
+        let loops = loop_bodies(&faces, &both.loops);
+        assert_eq!(loops.len(), both.loops.len());
+        for ring in &both.loops {
+            assert_eq!(loops.get(&ring.id), faces.get(&ring.face));
+        }
         assert_eq!(both.bodies.len(), 2);
         for body in &both.bodies {
             let held: Vec<_> = both.faces_of_bodies(|id| id == &body.id).collect();

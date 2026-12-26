@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Focused validation checks for geometry payloads.
 
-use crate::index::ModelIndex;
+use std::collections::HashMap;
+
+use crate::ids::{BodyId, FaceId};
+use crate::index::{FastBuildHasher, ModelIndex};
 use crate::report::{
     check::{Check, Finding},
     Severity,
@@ -35,18 +38,7 @@ pub(super) fn check_tessellations_with(
             add(face.id.as_str(), ());
         }
     });
-    let lists = index.child_lists();
-    let mut face_bodies = std::collections::BTreeMap::new();
-    for body in &ir.geometry.bodies {
-        for face in lists
-            .stated_body_regions(&body.id)
-            .iter()
-            .flat_map(|region| region.stated_shells())
-            .flat_map(|shell| lists.stated_shell_faces(shell))
-        {
-            face_bodies.insert(face.id.as_str(), body.id.as_str());
-        }
-    }
+    let face_bodies = ir.geometry.body_owners().of_faces(&ir.geometry.faces);
     let assets = crate::index::identities::BorrowedIdentities::build(|add| {
         for asset in &ir.model.assets {
             add(asset.id.as_str(), ());
@@ -119,7 +111,7 @@ pub(super) fn check_tessellations_with(
             }
             (Some(_), None) => None,
             (None, _) => triangle_group_face_error(mesh, |face, body| {
-                face_bodies.get(face.as_str()) != Some(&body)
+                face_bodies.get(face).map(|id| id.as_str()) != Some(body)
             }),
         };
         if let Some(message) = group {
@@ -182,7 +174,7 @@ fn meshed_error(
     mesh: &crate::tessellation::Tessellation,
     bodies: &crate::index::identities::BorrowedIdentities<'_, ()>,
     faces: &crate::index::identities::BorrowedIdentities<'_, ()>,
-    face_bodies: &std::collections::BTreeMap<&str, &str>,
+    face_bodies: &HashMap<&FaceId, &BodyId, FastBuildHasher>,
     definitions: &std::collections::BTreeMap<&str, &crate::products::ProductDefinition>,
     pmi: &std::collections::BTreeMap<&str, &crate::pmi::PmiAnnotation>,
 ) -> Option<&'static str> {
@@ -200,7 +192,7 @@ fn meshed_error(
             }
             covered
                 .iter()
-                .any(|face| face_bodies.get(face.as_str()) != Some(&body.as_str()))
+                .any(|face| face_bodies.get(face) != Some(&body))
                 .then_some("covers a face outside the tessellation body")
         }
         Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
