@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{
-    AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction,
+    AxisRevolutionSurfaceConstruction, ExtrusionSurfaceConstruction, LinearSweepSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::reason::UnavailableReason;
@@ -171,6 +172,69 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
     let report = measure(&ir, &faces());
     let expected = 2.0 * PI * RADIUS * HEIGHT;
     assert_measured(only_face(&report).measures().area(), expected, expected);
+}
+
+#[test]
+fn an_extrusion_of_a_circle_measures_the_cylinder_side() {
+    let (mut ir, surface) = seam_cut_band(RADIUS, RADIUS);
+    let directrix = add_curve(
+        &mut ir,
+        "section",
+        SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .unwrap(),
+        ),
+    );
+    make_procedural(
+        &mut ir,
+        &surface,
+        "extrusion",
+        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+            directrix,
+            None,
+            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            None,
+            None,
+        )),
+    );
+    ir.finalize();
+    let report = measure(&ir, &faces());
+    let expected = 2.0 * PI * RADIUS * HEIGHT;
+    assert_measured(only_face(&report).measures().area(), expected, expected);
+}
+
+#[test]
+fn an_extrusion_of_an_unknown_directrix_stays_unavailable() {
+    let (mut ir, surface) = seam_cut_band(RADIUS, RADIUS);
+    let directrix = add_curve(
+        &mut ir,
+        "section",
+        SolvedCurveGeometry::Unknown { record: None },
+    );
+    make_procedural(
+        &mut ir,
+        &surface,
+        "extrusion",
+        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+            directrix,
+            None,
+            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            None,
+            None,
+        )),
+    );
+    ir.finalize();
+    let report = measure(&ir, &faces());
+    assert!(matches!(
+        only_face(&report).measures().area(),
+        Quantity::Unavailable(value)
+            if value.reason() == UnavailableReason::CarrierProceduralUnevaluated
+    ));
 }
 
 fn plane_fillet() -> CadIr {
