@@ -303,13 +303,12 @@ law.
 surface parameter to the revolution angle?
 
 **Known.** `parasolid.md` §6.1 gives the SPUN_SURF record: `x_axis:v` at
-`+133` and `scale:f64` at `+157`. Null `start`, `end`, `start_param`, and
-`end_param` values select a full revolution. A record with null angular
-limits states a finite `scale` and a unit `x_axis`. The decoder reads a record
-with angular limits as the same axis revolution of its profile.
+`+133` and `scale:f64` at `+157`. Finite `start_param` and `end_param`
+values bound the profile curve. A record with null profile limits can state
+a finite `scale` and a unit `x_axis`.
 
 **Need.** A revolved face saved with a full revolution and with a partial
-revolution at two start angles. Compare `x_axis`, `scale`, and the angular
+revolution at two start angles. Compare `x_axis`, `scale`, and the profile
 limits with a surface point at a known parameter.
 
 **Conflict.** None.
