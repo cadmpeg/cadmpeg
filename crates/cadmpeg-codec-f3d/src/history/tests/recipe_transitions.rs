@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
 
-use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -231,7 +230,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &HashMap::new(),
         )
     })
@@ -320,7 +319,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&cylinder_scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&cylinder_history)),
+            std::slice::from_ref(&cylinder_history),
             &HashMap::new(),
         )
     })
@@ -339,7 +338,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&cylinder_scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&cylinder_history)),
+            std::slice::from_ref(&cylinder_history),
             &HashMap::new(),
         )
     })
@@ -365,7 +364,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             &[cylinder_scope],
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(&[ambiguous_geometry_history]),
+            &[ambiguous_geometry_history],
             &HashMap::new(),
         )
     })
@@ -387,7 +386,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             &[scope],
             &[unrelated_group],
             &[],
-            BindingHistories::Shared(&[history]),
+            &[history],
             &HashMap::new(),
         )
     })
@@ -679,7 +678,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             std::slice::from_ref(&scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&changed_history)),
+            std::slice::from_ref(&changed_history),
             &scope_histories,
         )
     })
@@ -728,7 +727,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
                 std::slice::from_ref(&scope),
                 std::slice::from_ref(&group),
                 &[],
-                BindingHistories::Shared(std::slice::from_ref(&kept_history)),
+                std::slice::from_ref(&kept_history),
                 &scope_histories,
             )
         })
@@ -756,7 +755,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             &[scope],
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&unrelated_history)),
+            std::slice::from_ref(&unrelated_history),
             &scope_histories,
         )
     })

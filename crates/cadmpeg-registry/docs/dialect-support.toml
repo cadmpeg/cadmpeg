@@ -1628,3 +1628,42 @@ refusal = "no-framing-grammar"
 reason = """
 `skp:unknown` means no SketchUp classic or VFF identity matched. Detection
 returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# prc
+# --------------------------------------------------------------------------
+
+[format.prc]
+level = 0
+scored = ["prc:stream", "prc:pdf-3d"]
+
+[[support]]
+dialect = "prc:stream"
+read = "detected"
+write = "none"
+reason = """
+Standalone ISO 14739-1 PRC stream detection, global FileHeader and
+FileStructure section framing, ModelFileData bitstream metadata extraction, and
+pending losses for exact geometry, tessellation, and product-tree sections. No
+committed binary fixture backs a higher dialect row score."""
+
+[[support]]
+dialect = "prc:pdf-3d"
+read = "detected"
+write = "none"
+reason = """
+3D PDF detection (excluding 2D PDFs and non-PRC 3D PDFs), bounded extraction of
+raw and FlateDecode embedded PRC streams (both /Subtype /PRC 3D streams and
+embedded-file PRC payloads), PRC header/section inspection, ModelFileData
+metadata extraction, and pending losses. No committed binary fixture backs a
+higher dialect row score."""
+
+[[support]]
+dialect = "prc:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`prc:unknown` means neither a standalone PRC stream nor a 3D PDF with embedded
+PRC matched. Detection returns Confidence::No and the forced codec path returns
+WrongFormat."""
