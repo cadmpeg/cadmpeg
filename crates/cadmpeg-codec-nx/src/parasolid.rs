@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_container::compression::{
-    inflate_zlib_exact_owned_checked, inflate_zlib_member_owned, ExactZlibError,
+    inflate_zlib_exact_owned, inflate_zlib_member_owned, ExactZlibError,
 };
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
@@ -259,13 +259,12 @@ pub(crate) fn extract_streams<'a>(
             let source = part_view.child(offset, compressed_end).ok_or_else(|| {
                 CodecError::Malformed("indexed NX member exceeds its part payload".into())
             })?;
-            let inflated = match inflate_zlib_exact_owned_checked(ctx, source, ExpandSpec::Unknown)
-            {
+            let inflated = match inflate_zlib_exact_owned(ctx, source, ExpandSpec::Unknown) {
                 Ok(inflated) => inflated,
-                Err(ExactZlibError::ResourceLimit(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit));
+                Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
+                    return Err(error);
                 }
-                Err(ExactZlibError::Invalid(_)) => {
+                Err(ExactZlibError::Member(_)) => {
                     return Err(CodecError::malformed(format_args!(
                         "invalid indexed zlib member at file offset {}",
                         start + offset

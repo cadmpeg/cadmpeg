@@ -450,7 +450,9 @@ impl ZlibFrame {
             return Ok(None);
         };
         let size = ExpandSpec::Exact(u64_from_index(self.uncompressed_size));
-        match inflate_zlib_exact_owned(ctx, View::over_retained(member), size) {
+        match inflate_zlib_exact_owned(ctx, View::over_retained(member), size)
+            .map_err(CodecError::from)
+        {
             Ok(expanded) => Ok(Some(expanded)),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(_) => Ok(None),

@@ -97,7 +97,7 @@ fn inflate_display_jt<'a>(
     let (result, charges) = ctx.record_trace(|| {
         inflate_zlib_exact_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
     });
-    let buffer = match result {
+    let buffer = match result.map_err(CodecError::from) {
         Ok(output) => output,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(None),

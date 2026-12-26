@@ -5,7 +5,7 @@
 //! followed by a zlib member of `packed_len` bytes, terminated by `(0, 0)` and
 //! four `0xED` bytes.
 
-use cadmpeg_container::compression::{inflate_zlib_exact_owned_checked, ExactZlibError};
+use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -102,19 +102,19 @@ pub(crate) fn decode_packed(
             return Ok(Err(PackedError::Truncated));
         }
         let block_view = View::over_retained(&source.window()[pos..block_end]);
-        let mut chunk = match inflate_zlib_exact_owned_checked(
+        let mut chunk = match inflate_zlib_exact_owned(
             ctx,
             block_view,
             ExpandSpec::Exact(u64::from(plain_len)),
         ) {
             Ok(chunk) => chunk,
-            Err(ExactZlibError::ResourceLimit(limit)) => {
-                return Err(CodecError::ResourceLimit(limit));
+            Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
+                return Err(error);
             }
             Err(ExactZlibError::Trailing { declared, actual }) => {
                 return Ok(Err(PackedError::LengthMismatch { declared, actual }));
             }
-            Err(ExactZlibError::Invalid(error)) => {
+            Err(ExactZlibError::Member(error)) => {
                 return Ok(Err(PackedError::Inflate(error.to_string())));
             }
         };

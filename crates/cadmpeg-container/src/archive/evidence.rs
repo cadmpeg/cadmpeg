@@ -3,14 +3,11 @@
 
 use std::borrow::Cow;
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::records::LocalHeader;
-use super::{
-    central_header_at, directory_admission, index, locate, Admission, ArchiveSnapshot,
-    ZipCompression,
-};
+use super::{ArchiveSnapshot, ZipCompression};
 
 const HEAD_BYTES: usize = 64 * 1024;
 
@@ -121,6 +118,8 @@ impl LocalMember<'_> {
     }
 }
 
+/// Whether bytes that do not start at a local header end in a directory whose
+/// first member in physical order `is_member`.
 fn footer_first_matches(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -129,36 +128,15 @@ fn footer_first_matches(
     if !ArchiveSnapshot::has_footer(bytes) {
         return Ok(false);
     }
-    let admitted = match directory_admission(ctx, bytes) {
-        Ok(Admission::Indexed(admitted)) => admitted,
-        Ok(Admission::Unreadable(_)) => return Ok(false),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(false),
-    };
-    let mut earliest: Option<(u64, u64)> = None;
-    let mut central = admitted.central_start;
-    for _ in 0..admitted.entry_count {
-        let Some((header, next)) = central_header_at(bytes, central) else {
-            return Ok(false);
-        };
-        let Some(record) = locate::bytes_at(bytes, central).get(..header.len()) else {
-            return Ok(false);
-        };
-        let Ok(extent) = header.extent(record.get(header.extra()).unwrap_or_default()) else {
-            return Ok(false);
-        };
-        if earliest.is_none_or(|(best_local, _)| extent.local < best_local) {
-            earliest = Some((extent.local, central));
-        }
-        central = next;
+    match ArchiveSnapshot::with_repeated_names(ctx, View::over_retained(bytes)) {
+        Ok(archive) => Ok(archive
+            .entries()
+            .iter()
+            .min_by_key(|entry| entry.header_start)
+            .is_some_and(|entry| is_member(&entry.name))),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(false),
     }
-    let Some((_, first_central)) = earliest else {
-        return Ok(false);
-    };
-    let Ok((name, _)) = index::declaration_name(bytes, first_central, admitted.entries_end) else {
-        return Ok(false);
-    };
-    Ok(is_member(&name))
 }
 
 /// The members of `prefix`, the first bytes of a ZIP, up to the first name that

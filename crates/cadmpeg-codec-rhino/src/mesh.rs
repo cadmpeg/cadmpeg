@@ -1065,16 +1065,13 @@ fn inflate<'a>(
     use cadmpeg_container::compression::ExactZlibError;
 
     let base = source.start();
-    cadmpeg_container::compression::inflate_zlib_exact_checked(
+    cadmpeg_container::compression::inflate_zlib_exact(
         expand.ctx(),
         source,
         ExpandSpec::Exact(cadmpeg_core::decode::u64_from_index(expected)),
     )
     .map_err(|failure| match failure {
-        ExactZlibError::ResourceLimit(limit) => {
-            expansion_refused(base, CodecError::ResourceLimit(limit))
-        }
-        ExactZlibError::Invalid(refusal) => expansion_refused(base, refusal),
+        ExactZlibError::Member(refusal) => expansion_refused(base, refusal),
         ExactZlibError::Trailing { actual, .. } => {
             error(base + actual, "zlib chunk has trailing bytes")
         }

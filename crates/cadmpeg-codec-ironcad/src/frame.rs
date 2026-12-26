@@ -99,7 +99,11 @@ fn block<'a>(
             ))
         })?;
     let source = cursor.req_take_child(compressed.get())?;
-    inflate_zlib_exact(ctx, source, ExpandSpec::Exact(u64::from(block_size)))
+    Ok(inflate_zlib_exact(
+        ctx,
+        source,
+        ExpandSpec::Exact(u64::from(block_size)),
+    )?)
 }
 
 #[cfg(test)]

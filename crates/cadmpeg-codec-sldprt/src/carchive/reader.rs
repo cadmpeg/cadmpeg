@@ -2118,7 +2118,7 @@ impl<'b> Reader<'b> {
     pub(crate) fn zlib_exact(&self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
         let size = ExpandSpec::Exact(u64::from(declared));
         inflate_zlib_exact_owned(self.ctx, View::over_retained(compressed), size).map_err(|error| {
-            match stopped(error) {
+            match stopped(error.into()) {
                 Stop::Bad(_) => bad("blob zlib"),
                 refused => refused,
             }
