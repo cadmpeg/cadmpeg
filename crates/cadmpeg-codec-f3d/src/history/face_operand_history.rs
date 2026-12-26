@@ -493,6 +493,18 @@ fn keep_changed_candidates(
     );
 }
 
+fn thread_face_above_major_note(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
+        "Face operand {operand} selects face {face}, the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter."
+    ))
+}
+
+fn changed_support_note(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(format!(
+        "Face operand {operand} assumes that the single-node header counts its two side clauses and that face {face}, the sole transition-changed predecessor in the first reference's complete support lane, is the termination face."
+    ))
+}
+
 /// Whether `operand` selects the plane of the Mirror `scope`.
 fn is_mirror_plane(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
@@ -1815,7 +1827,7 @@ let mut groups=matching_groups();
     };
     let fallback_slots = operand.resolved_face_slots.clone();
     if let Some(candidates) = &thread_face_candidates {
-        let mut resized = false;
+        let mut resized = None;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,
@@ -1828,18 +1840,15 @@ let mut groups=matching_groups();
                     topology,
                     &changed_faces,
                 )?;
-                resized = above_major;
+                resized = above_major.then_some(face);
                 Some(face)
             })
             .into_iter()
             .collect();
-        if resized {
-            withdrawals.losses.push(
-                crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
-                    "Face operand {} selects the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter.",
-                    operand.id
-                )),
-            );
+        if let Some(face) = resized {
+            withdrawals
+                .losses
+                .push(thread_face_above_major_note(&operand.id, face));
         }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
@@ -2062,9 +2071,9 @@ let mut groups=matching_groups();
                 .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
         {
             operand.resolved_face_slots = vec![face];
-            withdrawals.losses.push(crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(
-                format!("Face operand {} assumes that the single-node header counts its two side clauses and that the sole transition-changed predecessor in the first reference's complete support lane is the termination face.", operand.id)
-            ));
+            withdrawals
+                .losses
+                .push(changed_support_note(&operand.id, face));
         }
     }
 
