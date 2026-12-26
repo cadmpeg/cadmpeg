@@ -49,39 +49,27 @@ fn prototype_vector_array(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
 ) -> Option<Vec<[f64; 3]>> {
-    let field = record.field(name)?;
-    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &field.value else {
+    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &record.field(name)?.value else {
         return None;
     };
-    if array.count() != 3 {
-        return None;
-    }
-    let mut triples = Vec::new();
-    for coordinates in array.values().chunks_exact(3) {
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            return None;
-        };
-        triples.push([*x, *y, *z]);
-    }
-    Some(triples)
+    (array.count() == 3).then_some(())?;
+    array
+        .values()
+        .chunks_exact(3)
+        .map(|vector| Some([vector[0]?, vector[1]?, vector[2]?]))
+        .collect()
 }
 
 fn prototype_parameter_array(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
 ) -> Option<Vec<f64>> {
-    let field = record.field(name)?;
-    let crate::surface::SurfaceNamedValue::CountedScalarArray(array) = &field.value else {
-        return None;
-    };
-    let mut parameters = Vec::new();
-    for value in array.values() {
-        let Some(value) = value else {
-            return None;
-        };
-        parameters.push(*value);
+    match &record.field(name)?.value {
+        crate::surface::SurfaceNamedValue::CountedScalarArray(array) => {
+            array.values().iter().copied().collect()
+        }
+        _ => None,
     }
-    Some(parameters)
 }
 
 fn prototype_spline_nurbs(
