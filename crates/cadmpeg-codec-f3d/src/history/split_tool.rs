@@ -10,6 +10,7 @@ use super::fallback_face::Withdrawals;
 use super::selection::{
     coincident_mirror_plane_in_topology, mirror_planes_coincident, HistoricalMirrorPlane,
 };
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -21,6 +22,7 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
 
 const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
@@ -166,6 +168,15 @@ fn tool_faces(
     Ok(if cut { named } else { Vec::new() })
 }
 
+fn tool_faces_loss(operand: &str, faces: &[i64]) -> LossNote {
+    let slots = faces.iter().map(i64::to_string).collect::<Vec<_>>();
+    let slots = slots.iter().map(String::as_str).collect::<NamedRecords>();
+    F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+        "Face operand {operand} selects {} preceding face(s) as the tool of its Split, those that repeat every name of the first prefix operand of its recipe and lie in the plane in which the step cuts a body (DR-878): {slots}.",
+        slots.count()
+    ))
+}
+
 /// Bind the member `operand` of the tool group. The group is at reference zero of
 /// the scope, and its members follow it as references of the scope.
 pub(super) fn bind_tool_faces(
@@ -184,7 +195,11 @@ pub(super) fn bind_tool_faces(
     };
     let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
     match tool_faces(operand, transition.topology, after, &work) {
-        Ok(faces) => operand.resolved_face_slots = faces,
+        Ok(faces) if faces.is_empty() => {}
+        Ok(faces) => {
+            withdrawals.losses.push(tool_faces_loss(&operand.id, &faces));
+            operand.resolved_face_slots = faces;
+        }
         Err(BudgetExhausted) => withdrawals.losses.push(
             F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                 "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that a Split cuts with; its source recipe is retained.",

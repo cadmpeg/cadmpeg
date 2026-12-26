@@ -7,6 +7,7 @@ use super::tool_faces;
 use crate::design::decode::dimension_frames::decode_recipe_references;
 use crate::history::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use crate::history::fallback_face::Withdrawals;
+use crate::loss::F3dLossCode;
 use crate::test_support::history::{
     cut_history, edge_sample, face_name_tag, plane_faces_from, PlaneFace,
 };
@@ -218,13 +219,16 @@ fn a_recipe_with_nodes_or_without_budget_states_no_tool() {
     );
 }
 
-fn bound_faces(ordinal: u32) -> Vec<i64> {
+/// The tool faces that reference `ordinal` of the scope binds with the terminal
+/// word `terminal`, and the messages of its losses.
+fn bound_faces(ordinal: u32, terminal: i32) -> (Vec<i64>, Vec<String>) {
     let previous = before(&[WHOLE]);
     let histories = [cut_history(previous.clone(), after(&[LOWER, UPPER]))];
     let [history] = &histories;
     let scope =
         DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Split, 10).unwrap();
     let mut operand = tool_operand(ordinal);
+    operand.recipe_program = vec![0, terminal];
     let recipe = operand.recipe_id.clone();
     let mut withdrawals = Withdrawals::default();
     bind_historical_face_operand_candidates(
@@ -243,14 +247,27 @@ fn bound_faces(ordinal: u32) -> Vec<i64> {
         &mut withdrawals,
     )
     .unwrap();
-    assert!(withdrawals.losses.is_empty(), "{:?}", withdrawals.losses);
-    operand.resolved_face_slots
+    let own_name = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind();
+    let losses = withdrawals.losses.into_iter().map(|loss| {
+        assert_eq!(loss.code, own_name, "{}", loss.message);
+        loss.message
+    });
+    (operand.resolved_face_slots, losses.collect())
 }
 
 /// DR-118: a face recipe at reference zero has no tool group.
 #[test]
-fn a_member_of_the_tool_group_with_a_further_item_binds() {
-    assert_eq!(bound_faces(1), [31, 32]);
-    assert_eq!(bound_faces(2), [31, 32]);
-    assert!(bound_faces(0).is_empty());
+fn a_member_of_the_tool_group_with_a_further_item_binds_and_charges_its_reading() {
+    for (ordinal, terminal) in [(1, 0), (1, -1), (2, 0)] {
+        let (faces, losses) = bound_faces(ordinal, terminal);
+        assert_eq!(faces, [31, 32]);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert!(
+            loss.contains("f3d:test:face-operand#21") && loss.contains("31, 32"),
+            "{loss}"
+        );
+    }
+    assert_eq!(bound_faces(0, 0), (Vec::new(), Vec::new()));
 }
