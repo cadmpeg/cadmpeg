@@ -354,7 +354,7 @@ mod tests {
             import_transforms: BTreeMap::new(),
             scan_capped: false,
         };
-        let replay = replay_instances(&calls, &HistoryNameTable::default());
+        let replay = replay_instances(&calls, &HistoryNameTable::default()).unwrap();
         assert!(replay.deleted_partitions.contains(&400));
         assert!(replay.deleted_partitions.contains(&500));
         let outputs = StepOutputs::from_replay(&replay);

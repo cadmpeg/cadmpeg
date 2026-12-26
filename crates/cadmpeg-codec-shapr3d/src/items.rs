@@ -828,9 +828,12 @@ pub(crate) fn apply_to_ir(
         ));
     }
     if items.unnamed_bodies > 0 || unrecognized_unresolved > 0 {
+        let total = items
+            .unnamed_bodies
+            .checked_add(unrecognized_unresolved)
+            .ok_or_else(|| CodecError::malformed("Shapr3D item counter overflow"))?;
         losses.push(Shapr3dLossCode::ItemNameUnresolved.note(format!(
-            "{} body item(s) could not be linked to an exact name row",
-            items.unnamed_bodies.saturating_add(unrecognized_unresolved)
+            "{total} body item(s) could not be linked to an exact name row"
         )));
     }
     if items.split_ambiguous > 0 {
@@ -938,7 +941,7 @@ mod tests {
     fn read_items(db: &SqliteDb<'_>, settings: &BTreeMap<String, String>) -> WorkspaceItems {
         let names = HistoryNameTable::load(db).unwrap();
         let calls = names::read_calls(db).unwrap();
-        let replay = names::replay_instances(&calls, &names);
+        let replay = names::replay_instances(&calls, &names).unwrap();
         read_workspace_items_with_history(db, settings, &names, &calls, &replay).unwrap()
     }
 

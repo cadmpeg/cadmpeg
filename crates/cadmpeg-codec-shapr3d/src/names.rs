@@ -1162,7 +1162,10 @@ fn opt_true_payload(value: Option<&MsgPackValue>) -> Option<&MsgPackValue> {
 }
 
 /// Replay call records per record into live body instances and deleted partitions.
-pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> ReplayResult {
+pub(crate) fn replay_instances(
+    calls: &CallTable,
+    names: &HistoryNameTable,
+) -> Result<ReplayResult, CodecError> {
     let mut has_unrecognized_records = false;
     let mut unresolved_placements = 0_usize;
     let mut instances: BTreeMap<i64, BodyInstance> = BTreeMap::new();
@@ -1393,7 +1396,12 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                                     },
                                 );
                             } else {
-                                unresolved_placements = unresolved_placements.saturating_add(1);
+                                unresolved_placements =
+                                    unresolved_placements.checked_add(1).ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "Shapr3D replay placement counter overflow",
+                                        )
+                                    })?;
                             }
                         }
                         PlacementOp::Move { tag, matrix } => {
@@ -1415,7 +1423,12 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
                             }
                         }
                         PlacementOp::Unresolved => {
-                            unresolved_placements = unresolved_placements.saturating_add(1);
+                            unresolved_placements =
+                                unresolved_placements.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Shapr3D replay placement counter overflow",
+                                    )
+                                })?;
                         }
                     }
                 }
@@ -1475,7 +1488,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
             .push(tag);
     }
 
-    ReplayResult {
+    Ok(ReplayResult {
         has_unrecognized_records,
         unresolved_placements,
         instances,
@@ -1483,7 +1496,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
         deleted_partitions,
         removed_imports,
         consumed_by_step,
-    }
+    })
 }
 
 /// Convert a column-major 4x4 transform matrix in metres to a CADIR affine transform in mm.
@@ -1730,7 +1743,7 @@ mod tests {
         assert_eq!(entry.mark, i64::from(i32::MAX));
         assert_eq!(entry.tags, vec![i64::from(i32::MAX)]);
         assert_eq!(entry.name_ids, vec![2]);
-        let replay = replay_instances(&calls, &names);
+        let replay = replay_instances(&calls, &names).unwrap();
         assert!(replay.deleted_partitions.contains(&100));
         let inst = replay.instances.get(&101).unwrap();
         assert_eq!(inst.tag, 101);
@@ -1966,7 +1979,7 @@ mod tests {
         assert_eq!(calls.records[0].kind, CallKind::PersistedCalls6);
         assert_eq!(calls.records[1].frames.len(), 1);
         assert_eq!(calls.records[1].forked[0].new_partition_id, 201);
-        let replay = replay_instances(&calls, &names);
+        let replay = replay_instances(&calls, &names).unwrap();
         let moved = replay.instances.get(&1).unwrap();
         assert_eq!(moved.partition_id, 201);
         assert_eq!(moved.import_body_id, Some(5));
@@ -2091,7 +2104,7 @@ mod tests {
             import_transforms: std::collections::BTreeMap::new(),
             scan_capped: false,
         };
-        let replay = replay_instances(&calls, &HistoryNameTable::default());
+        let replay = replay_instances(&calls, &HistoryNameTable::default()).unwrap();
         assert!(replay.has_unrecognized_records);
         assert_eq!(replay.unresolved_placements, 1);
         assert!(!replay.deleted_partitions.contains(&100));
@@ -2138,7 +2151,7 @@ mod tests {
             import_transforms: std::collections::BTreeMap::new(),
             scan_capped: false,
         };
-        let pc3_replay = replay_instances(&pc3_calls, &HistoryNameTable::default());
+        let pc3_replay = replay_instances(&pc3_calls, &HistoryNameTable::default()).unwrap();
         assert!(!pc3_replay.deleted_partitions.contains(&500));
         assert!(pc3_replay.instances.contains_key(&500));
         assert!(pc3_replay.deleted_partitions.contains(&600));

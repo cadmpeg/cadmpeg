@@ -132,12 +132,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 None
                             }
                         };
-                        shared_replay = shared_calls.as_ref().map(|calls| {
-                            names::replay_instances(
-                                calls,
-                                shared_names.as_ref().unwrap_or(&empty_names),
-                            )
-                        });
+                        shared_replay = shared_calls
+                            .as_ref()
+                            .map(|calls| {
+                                names::replay_instances(
+                                    calls,
+                                    shared_names.as_ref().unwrap_or(&empty_names),
+                                )
+                            })
+                            .transpose()?;
                         let collect_history_topology = summary.has_history_tables
                             && ctx.depth().scope().holds(ArenaClass::Design);
                         let outcome = bodies::decode_bodies(
@@ -257,12 +260,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                             None
                                         }
                                     };
-                                    shared_replay = shared_calls.as_ref().map(|calls| {
-                                        names::replay_instances(
-                                            calls,
-                                            shared_names.as_ref().unwrap_or(&empty_names),
-                                        )
-                                    });
+                                    shared_replay = shared_calls
+                                        .as_ref()
+                                        .map(|calls| {
+                                            names::replay_instances(
+                                                calls,
+                                                shared_names.as_ref().unwrap_or(&empty_names),
+                                            )
+                                        })
+                                        .transpose()?;
                                 }
                                 if let Some(names) = shared_names.as_ref() {
                                     let bodies_by_instance: BTreeMap<

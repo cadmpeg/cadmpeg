@@ -77,4 +77,6 @@ impl CodecBackend for Shapr3dCodec {
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
+mod integration_tests_replay;
+#[cfg(test)]
 mod test_support;
