@@ -11,13 +11,12 @@ const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
 
 // resource-cap: MAX_EXPANDED_SECTION = 2
-pub(crate) const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
+const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     expected_length: Option<usize>,
-    max_expanded: usize,
 ) -> Result<Option<Vec<u8>>, CodecError> {
     if data.get(unix_compress::MAGIC..unix_compress::FLAGS) != Some(&[0x1f, 0x9d]) {
         return Ok(None);
@@ -32,7 +31,7 @@ pub(crate) fn decode(
     if !(9..=16).contains(&max_bits) || flags & !(BLOCK_MODE | 0x1f) != 0 {
         return Ok(None);
     }
-    admit_length(expected_length.unwrap_or(0), max_expanded)?;
+    admit_length(expected_length.unwrap_or(0))?;
     let block_mode = flags & BLOCK_MODE != 0;
     let dictionary_limit = 1usize << max_bits;
     let mut output = ctx.begin_expand(expected_length.map_or(ExpandSpec::Unknown, |length| {
@@ -94,7 +93,7 @@ pub(crate) fn decode(
                     "Creo LZW expansion exceeds its TOC length",
                 ));
             }
-            admit_length(written, max_expanded)?;
+            admit_length(written)?;
             output.write(&[final_byte])?;
             continue;
         }
@@ -138,7 +137,7 @@ pub(crate) fn decode(
                 "Creo LZW expansion exceeds its TOC length",
             ));
         }
-        admit_length(next_written, max_expanded)?;
+        admit_length(next_written)?;
         output.write(&[final_byte])?;
         stack.reverse();
         output.write(&stack)?;
@@ -169,13 +168,13 @@ pub(crate) fn decode(
     output.finalize_owned().map(Some)
 }
 
-fn admit_length(length: usize, ceiling: usize) -> Result<(), CodecError> {
-    if length <= ceiling {
+fn admit_length(length: usize) -> Result<(), CodecError> {
+    if length <= MAX_EXPANDED_SECTION {
         return Ok(());
     }
     Err(ResourceLimit::budget_exceeded(
         ResourceDimension::DecompressedBytes,
-        u64_from_index(ceiling),
+        u64_from_index(MAX_EXPANDED_SECTION),
         0,
         u64_from_index(length),
         "creo LZW section",
@@ -263,14 +262,14 @@ impl<'a> CodeReader<'a> {
 mod tests {
     use crate::test_support::nine_bit_codes;
 
-    use super::{CLEAR, MAX_EXPANDED_SECTION};
+    use super::CLEAR;
 
     fn decode(data: &[u8], expected_length: usize) -> Option<Vec<u8>> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
             .expect("test stream is admitted");
-        match super::decode(&ctx, data, Some(expected_length), MAX_EXPANDED_SECTION) {
+        match super::decode(&ctx, data, Some(expected_length)) {
             Ok(value) => value,
             Err(cadmpeg_core::CodecError::Malformed(_)) => None,
             Err(error) => panic!("test stream resource refusal: {error}"),
@@ -289,11 +288,10 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &policy)
             .expect("small compressed input is admitted");
         assert_eq!(
-            super::decode(&ctx, &stream, Some(3), MAX_EXPANDED_SECTION)
-                .expect("first section is admitted"),
+            super::decode(&ctx, &stream, Some(3)).expect("first section is admitted"),
             Some(b"ABC".to_vec())
         );
-        let error = super::decode(&ctx, &stream, Some(3), MAX_EXPANDED_SECTION)
+        let error = super::decode(&ctx, &stream, Some(3))
             .expect_err("second section exceeds the remaining two bytes");
         assert!(matches!(
             error,
@@ -308,14 +306,20 @@ mod tests {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
         crate::decode::with_service_context(|ctx| {
             assert_eq!(
-                super::decode(ctx, &stream, None, MAX_EXPANDED_SECTION).expect("bounded expansion"),
+                super::decode(ctx, &stream, None).expect("bounded expansion"),
                 Some(b"ABC".to_vec())
             );
-            assert!(matches!(
-                super::decode(ctx, &stream, None, 2),
-                Err(cadmpeg_core::CodecError::ResourceLimit(limit)) if limit.limit == 2
-            ));
         });
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_decompressed_bytes_per_expand = 2;
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+                .expect("small compressed input is admitted");
+        assert!(matches!(
+            super::decode(&ctx, &stream, None),
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit)) if limit.limit == 2
+        ));
     }
 
     #[test]
@@ -395,7 +399,7 @@ mod tests {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
-                super::decode(ctx, &stream, Some(1), usize::MAX),
+                super::decode(ctx, &stream, Some(1)),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ));
         });

@@ -943,27 +943,24 @@ pub(crate) fn expand_lzw_section(
     payload: &[u8],
     expected_length: Option<usize>,
 ) -> Result<Result<Vec<u8>, (Cause, String)>, CodecError> {
-    use crate::compress::{decode, MAX_EXPANDED_SECTION};
-    let refusal =
-        match ctx.run_part(|| decode(ctx, payload, expected_length, MAX_EXPANDED_SECTION))? {
-            Ok(Some(expanded)) => return Ok(Ok(expanded)),
-            Ok(None) => (
-                Cause::Unreadable,
-                "invalid or incomplete LZW framing".to_owned(),
-            ),
-            Err(CodecError::Malformed(reason)) => (Cause::Unreadable, reason),
-            Err(CodecError::ResourceLimit(limit)) => {
-                let expansion = expected_length.map_or("expansion".to_owned(), |length| {
-                    format!("declared expansion of {length} bytes")
-                });
-                let allowance = limit.limit;
-                (
-                    Cause::Undecoded,
-                    format!("{expansion} exceeds the {allowance}-byte per-expansion allowance"),
-                )
-            }
-            Err(error) => return Err(error),
-        };
+    let refusal = match ctx.run_part(|| crate::compress::decode(ctx, payload, expected_length))? {
+        Ok(Some(expanded)) => return Ok(Ok(expanded)),
+        Ok(None) => (
+            Cause::Unreadable,
+            "invalid or incomplete LZW framing".to_owned(),
+        ),
+        Err(CodecError::Malformed(reason)) => (Cause::Unreadable, reason),
+        Err(CodecError::ResourceLimit(limit)) => {
+            let expansion = expected_length.map_or("expansion".to_owned(), |length| {
+                format!("declared expansion of {length} bytes")
+            });
+            (
+                Cause::Undecoded,
+                format!("{expansion} exceeds the limit of {} bytes", limit.limit),
+            )
+        }
+        Err(error) => return Err(error),
+    };
     Ok(Err(refusal))
 }
 
