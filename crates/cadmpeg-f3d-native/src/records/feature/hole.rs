@@ -84,7 +84,7 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_standard, DesignHoleStandard, "standard");
 cadmpeg_core::named_optional_field!(deserialize_hole_type, Located<u32>, "hole_type");
 
-/// Standard sizing names that a type-version-5 or -7 Hole stores after its
+/// Standard sizing names that a Hole of type version 5 to 7 stores after its
 /// extent controls when its standard flag is `1`, in source order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignHoleStandard {
@@ -255,7 +255,7 @@ impl DesignHolePlane {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "DesignHoleExtentWire")]
 pub struct DesignHoleExtent {
-    /// Located u32 word before the extent controls in type versions 5 and 7.
+    /// Located u32 word before the extent controls in type versions 5 to 7.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leading_word: Option<Located<u32>>,
     /// Extent control; type version 3 stores none.
@@ -263,7 +263,7 @@ pub struct DesignHoleExtent {
     pub extent_control: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_non_distance_depth: Option<Located<FiniteReal>>,
-    /// Located control of type versions 5 and 7: `0` travels against the
+    /// Located control of type versions 5 to 7: `0` travels against the
     /// carrier normal and `1` travels along it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction_control: Option<Located<u8>>,
