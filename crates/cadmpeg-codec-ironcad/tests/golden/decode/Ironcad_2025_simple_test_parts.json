@@ -3119,15 +3119,11 @@
                 "source_settings": {},
                 "span": {
                   "end": {
-                    "kind": "amount",
-                    "value": {
-                      "kind": "literal",
-                      "value": 39.99999999999915
-                    }
+                    "kind": "through_all"
                   },
                   "kind": "between",
                   "start": {
-                    "kind": "at_origin"
+                    "kind": "through_all"
                   }
                 }
               }
@@ -18235,7 +18231,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "15524784d551c6066a71a26852a33a9f205a4776fbf591135c8180005daa542f",
+    "content_digest": "d669be0e15aff5a01b88a579630573e5fe6ebc44c4391d742d6d01d8d491d581",
     "decode_digest": "03c05ecf71888373235c49c01568f4930ee66ef907a791c00cfac59510b3e8c0",
     "file_digests": {},
     "retained_records": {

@@ -2,11 +2,13 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{
+    ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View,
+};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::StateBase;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Extrude;
@@ -17,10 +19,13 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
-use super::{confirm_whole_part, project, BodyFaces, PartShapes, Swept, Tool, Verified};
-use crate::feature_objects::{FeatureObject, Shape};
+use super::{
+    confirm_whole_part, project, BodyFaces, Boundary, FeatureKernel, FeatureRecord, Held,
+    PartResult, PartShapes, Swept, Tool, Verified,
+};
+use crate::feature_objects::{FeatureObject, RecordKey, Shape};
 use crate::loss::IronCadLossCode;
-use crate::sweep::{Curve, Extent, Profile};
+use crate::sweep::{Curve, End, Extent, Loop, Profile, Segment};
 use crate::test_support::{corpus, scene_with_shape_data};
 use crate::IronCadCodec;
 
@@ -185,15 +190,22 @@ fn a_part_of_several_shapes_joins_and_cuts_the_solids_of_its_records() {
     let result = decode(corpus(SCENE), DecodeDepth::Design);
     assert_eq!(charged(&result), 0);
     let expected = [
-        ("2-1", Boolean::NewBody, 25.0, 6),
-        ("2-2", boolean(BooleanOp::Join), 50.0, 3),
-        ("2-3", boolean(BooleanOp::Cut), 40.0, 3),
+        ("2-1", Boolean::NewBody, Some(25.0), 6),
+        ("2-2", boolean(BooleanOp::Join), Some(50.0), 3),
+        ("2-3", boolean(BooleanOp::Cut), None, 3),
     ];
     for (key, boolean, length, faces) in expected {
         let id = format!("ironcad:design:feature#{key}");
         let shape = extrude(&result, &id);
         assert_eq!(shape.output.boolean, Some(boolean), "{id}");
-        assert!((depth(shape) - length).abs() < 1.0e-9, "{id}");
+        if let Some(length) = length {
+            assert!((depth(shape) - length).abs() < 1.0e-9, "{id}");
+        } else {
+            let Some(Span::Between { end, .. }) = &shape.span else {
+                panic!("two limits: {:?}", shape.span);
+            };
+            assert_eq!(**end, Limit::ThroughAll, "{id}");
+        }
         let evaluation = result
             .ir()
             .design
@@ -244,6 +256,7 @@ fn disk(id: u32, removes: bool) -> FeatureObject {
     FeatureObject {
         id,
         name: "Disk".to_owned(),
+        source: None,
         record: None,
         shape: Shape::Sweep {
             revolved: false,
@@ -253,12 +266,14 @@ fn disk(id: u32, removes: bool) -> FeatureObject {
                     curves: vec![Curve::Circle {
                         center: [0.0, 0.0],
                         radius: 2.0,
+                        construction: false,
                     }],
                 },
                 extent: Extent::Length {
-                    behind: 0.0,
-                    ahead: 1.0,
+                    behind: End::At(0.0),
+                    ahead: End::At(1.0),
                 },
+                draft: 0.0,
                 removes,
             }),
         },
@@ -277,7 +292,9 @@ fn part(shapes: Vec<FeatureObject>) -> PartShapes {
 fn verified() -> Verified {
     Verified {
         record: 0,
+        source: 0,
         placement: Transform::identity(),
+        boundary: Boundary::default(),
         tool: Tool {
             geometry: Topology::default(),
             attributes: Vec::new(),
@@ -289,11 +306,14 @@ fn verified() -> Verified {
 #[test]
 fn a_first_shape_that_removes_material_is_not_confirmed() {
     let topology = Topology::default();
-    let faces = BodyFaces::new(&topology);
+    let result = PartResult {
+        faces: &BodyFaces::new(&topology),
+        bodies: &[],
+    };
     for (removes, kept) in [(true, false), (false, true)] {
         let part = part(vec![disk(1, removes), disk(2, true)]);
         let mut shapes = [Some(verified()), Some(verified())];
-        confirm_whole_part(&part, &mut shapes, &faces, &[]);
+        confirm_whole_part(&part, &mut shapes, &result);
         assert_eq!(shapes[0].is_some(), kept, "{removes}");
         assert!(shapes[1].is_some());
     }
@@ -318,4 +338,204 @@ fn a_part_that_repeats_a_shape_identifier_states_no_history() {
         assert_eq!(ir.design.scopes.len(), features / 2);
         assert!(losses.is_empty());
     }
+}
+
+const BLOCK_RECORD: RecordKey = RecordKey::Start(4);
+
+/// A shape of the part of [`BOX`]. The one placement of its block maps the
+/// record of the block to the part.
+fn boxed(id: u32, shape: Shape, x: f64) -> FeatureObject {
+    let placement = Transform::affine([
+        [1.0, 0.0, 0.0, x],
+        [0.0, 1.0, 0.0, -20.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    FeatureObject {
+        id,
+        name: "Shape".to_owned(),
+        source: None,
+        record: (!matches!(shape, Shape::Other | Shape::EdgeTreatment { .. }))
+            .then_some(BLOCK_RECORD),
+        shape,
+        placement: Some(placement.unwrap()),
+    }
+}
+
+fn block() -> Shape {
+    let corners = [
+        [0.0, 0.0],
+        [50.0, 0.0],
+        [50.0, 40.0],
+        [0.0, 40.0],
+        [0.0, 0.0],
+    ];
+    let segments = corners.windows(2).map(|ends| Segment {
+        start: ends[0],
+        end: ends[1],
+        bulge: 0.0,
+    });
+    Shape::Sweep {
+        revolved: false,
+        swept: Some(Swept {
+            profile: Profile {
+                frame: Transform::identity(),
+                curves: vec![Curve::Chain(Loop {
+                    segments: segments.collect(),
+                })],
+            },
+            extent: Extent::Length {
+                behind: End::At(0.0),
+                ahead: End::At(25.0),
+            },
+            draft: 0.0,
+            removes: false,
+        }),
+    }
+}
+
+/// The history of the part of [`BOX`] with `shapes` in place of its own, and
+/// what it holds of the record of the block.
+fn history(shapes: Vec<FeatureObject>) -> (CadIr, Option<Held>) {
+    let decoded = decode(corpus(BOX), DecodeDepth::Geometry);
+    let record = decoded
+        .source_fidelity()
+        .retained_record("ironcad:source:kernel-record#0")
+        .unwrap();
+    let bytes = record.data().unwrap();
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let mut ir = decoded.ir().clone();
+    let part = PartShapes {
+        definition: ir.model.product_definitions[0].id.clone(),
+        result: 0,
+        shapes,
+    };
+    let record = FeatureRecord {
+        ordinal: 0,
+        carrier: "record 0".to_owned(),
+        bytes: View::over_retained(bytes),
+        key: Some(BLOCK_RECORD),
+        kernel: if bytes.starts_with(b"ACIS") {
+            FeatureKernel::AcisBinary
+        } else {
+            FeatureKernel::Parasolid
+        },
+    };
+    let held = project(&ctx, &mut ir, &[part], &[record], &mut Vec::new()).unwrap();
+    (ir, held.get(&0).copied())
+}
+
+fn operation(ir: &CadIr, at: usize) -> &FeatureOperation {
+    let own = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| !feature.id.as_str().ends_with("sketch"));
+    let features: Vec<_> = own.collect();
+    &features[at].definition.operation
+}
+
+fn solid(evaluation: &Evaluation) -> &Topology {
+    &evaluation.content.as_ref().unwrap().delta.records
+}
+
+#[test]
+fn a_part_in_a_part_is_the_stored_body_that_the_later_shapes_change() {
+    let blend = || {
+        let shape = Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        };
+        boxed(6, shape, 0.0)
+    };
+    let (ir, held) = history(vec![boxed(5, Shape::Part, -25.0), blend()]);
+    assert!(held.is_some());
+    let [evaluation] = &ir.design.evaluations[..] else {
+        panic!("one state: {:?}", ir.design.evaluations);
+    };
+    let FeatureOperation::Stored { bodies, origin, .. } = operation(&ir, 0) else {
+        panic!("a stored body: {:?}", operation(&ir, 0));
+    };
+    assert_eq!(*origin, StoredOrigin::Base {});
+    let state: Vec<_> = solid(evaluation)
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    assert_eq!(bodies.as_deref(), Some(&state[..]));
+    assert!(matches!(
+        evaluation.of,
+        Evaluated::State(Position::After(_))
+    ));
+
+    let (ir, held) = history(vec![blend(), boxed(5, Shape::Part, -25.0)]);
+    assert!(held.is_some());
+    assert!(matches!(ir.design.evaluations[0].of, Evaluated::Tool(_)));
+    let FeatureOperation::Native { kind, .. } = operation(&ir, 1) else {
+        panic!("no sense of the boolean is stored: {:?}", operation(&ir, 1));
+    };
+    assert_eq!(kind.as_str(), "ironcad:part");
+}
+
+#[test]
+fn a_part_that_only_holds_a_part_is_its_current_body() {
+    let (ir, held) = history(vec![boxed(5, Shape::Part, -25.0)]);
+    assert_eq!(held, Some(Held::Solid));
+    assert!(ir.design.evaluations.is_empty());
+    let FeatureOperation::Stored { bodies, .. } = operation(&ir, 0) else {
+        panic!("a stored body: {:?}", operation(&ir, 0));
+    };
+    assert_eq!(
+        *bodies,
+        Some(ir.model.product_definitions[0].bodies.clone())
+    );
+
+    let (ir, held) = history(vec![boxed(5, Shape::Part, -24.0)]);
+    assert_eq!(held, None, "another place");
+    assert!(matches!(operation(&ir, 0), FeatureOperation::Native { .. }));
+}
+
+#[test]
+fn a_linked_shape_is_the_sweep_that_it_repeats_at_its_own_place() {
+    let linked = |x, source| FeatureObject {
+        source: Some(source),
+        ..boxed(2, Shape::Other, x)
+    };
+    for link_first in [false, true] {
+        let mut shapes = vec![boxed(1, block(), -25.0), linked(-25.0, 1)];
+        if link_first {
+            shapes.reverse();
+        }
+        let (ir, held) = history(shapes);
+        assert!(held.is_some());
+        for at in [0, 1] {
+            let FeatureOperation::Extrude(extrude) = operation(&ir, at) else {
+                panic!("an extrude: {:?}", operation(&ir, at));
+            };
+            assert_eq!(depth(extrude), 25.0);
+        }
+        let [first, second] = &ir.design.evaluations[..] else {
+            panic!("two solids");
+        };
+        assert_eq!(solid(second).faces.len(), 6);
+        assert_ne!(solid(first).bodies[0].id, solid(second).bodies[0].id);
+    }
+    let native = |shapes| {
+        let (ir, _) = history(shapes);
+        matches!(operation(&ir, 1), FeatureOperation::Native { .. })
+    };
+    let away = FeatureObject {
+        placement: Some(
+            Transform::affine([
+                [1.0, 0.0, 0.0, 100.0],
+                [0.0, 1.0, 0.0, 100.0],
+                [0.0, 0.0, 1.0, 100.0],
+            ])
+            .unwrap(),
+        ),
+        ..linked(0.0, 1)
+    };
+    assert!(native(vec![boxed(1, block(), -25.0), away]));
+    assert!(native(vec![boxed(1, block(), -25.0), linked(-25.0, 3)]));
+    assert!(native(vec![boxed(5, Shape::Part, -25.0), linked(-25.0, 5)]));
 }
