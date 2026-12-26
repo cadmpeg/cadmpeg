@@ -2766,20 +2766,21 @@ fn singular_trim_iso(surface: WritableFaceSurface<'_>, pcurve: &WritablePcurve<'
         return 0;
     };
     let points = &pcurve.domain_extent_points;
-    let on = |lane: fn(&cadmpeg_ir::math::Point2) -> f64, bound: f64| {
+    let on = |lane: fn(&cadmpeg_ir::math::Point2) -> f64, domain: [f64; 2], side: usize| {
+        let slack = EPS_WRITE_DEGENERATE * (domain[1] - domain[0]);
         points
             .iter()
-            .all(|point| (lane(point) - bound).abs() <= EPS_WRITE_DEGENERATE)
+            .all(|point| (lane(point) - domain[side]).abs() <= slack)
     };
     let u_of = |point: &cadmpeg_ir::math::Point2| point.u;
     let v_of = |point: &cadmpeg_ir::math::Point2| point.v;
-    if on(u_of, u[0]) {
+    if on(u_of, u, 0) {
         3
-    } else if on(v_of, v[0]) {
+    } else if on(v_of, v, 0) {
         4
-    } else if on(u_of, u[1]) {
+    } else if on(u_of, u, 1) {
         5
-    } else if on(v_of, v[1]) {
+    } else if on(v_of, v, 1) {
         6
     } else {
         0

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::trims::validate_trim;
+use super::super::trims::{validate_trim, TrimEnd};
 use super::super::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use cadmpeg_ir::{
     geometry::{
@@ -20,6 +20,10 @@ pub(super) fn nurbs_face(surface: &NurbsSurface) -> WritableFaceSurface<'_> {
         pole_count: i32::try_from(surface.u_count() * surface.v_count())
             .expect("a small fixture net"),
     }
+}
+
+pub(super) fn exact_end(point: Point3) -> TrimEnd {
+    TrimEnd { point, reach: 0.0 }
 }
 
 #[test]
@@ -104,7 +108,7 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
                 domain: [0., 1.],
                 reversed: false,
             };
-            let ends = [Point3::new(x, 0., 0.), Point3::new(x, 1., 0.)];
+            let ends = [Point3::new(x, 0., 0.), Point3::new(x, 1., 0.)].map(exact_end);
             assert_eq!(
                 matches!(
                     validate_trim(
@@ -194,7 +198,8 @@ fn trim_finding_on(
     let ends = [
         Point3::new(0.5, edge_domain[0], 0.),
         Point3::new(0.5, edge_domain[1], 0.),
-    ];
+    ]
+    .map(exact_end);
     validate_trim(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         nurbs_face(surface),
@@ -385,4 +390,38 @@ fn a_trim_beside_its_edge_misses_it_by_the_distance_to_the_closest_edge_point() 
             && (distance - 0.01).abs() < 1e-9,
         "{finding}"
     );
+}
+
+/// The trim check and the side of a singular trim admit the same distance from
+/// the border of the surface.
+#[test]
+fn a_singular_trim_within_the_slack_of_the_domain_has_its_side() {
+    let height = 1000.0;
+    let surface = cadmpeg_test_support::model::bilinear_surface([0.0, height], 1.0);
+    let ([low, high], _) =
+        super::super::convert::nurbs_surface_domain(&surface).expect("a knot domain");
+    assert_eq!([low, high], [0.0, height]);
+    let geometry = vertical_line_at_max();
+    let source = Pcurve {
+        id: PcurveId::mint("test:audit:pcurve#side").unwrap(),
+        geometry,
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    for (offset, side) in [(1.0e-8, 5), (1.0e-6, 0)] {
+        let trim = WritablePcurve {
+            source: &source,
+            payload: ([0; 16], vec![]),
+            domain_extent_points: vec![
+                Point2::new(height + offset, 0.0),
+                Point2::new(height + offset, 1.0),
+            ],
+            domain: [0.0, 1.0],
+            reversed: false,
+        };
+        assert_eq!(
+            super::super::singular_trim_iso(nurbs_face(&surface), &trim),
+            side,
+            "{offset} outside"
+        );
+    }
 }
