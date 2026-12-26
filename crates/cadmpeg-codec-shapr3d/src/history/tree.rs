@@ -131,7 +131,8 @@ impl HistoryTree {
                 nodes.insert(node_id, HistoryNode::Damaged { reason });
                 return Ok(());
             };
-            let row_enc = if bytes.first() == Some(&b'{') {
+            let first_non_ws = bytes.iter().copied().find(|b| !b.is_ascii_whitespace());
+            let row_enc = if first_non_ws == Some(b'{') {
                 HistoryEncoding::Json
             } else {
                 HistoryEncoding::MessagePack
@@ -202,8 +203,11 @@ impl HistoryTree {
             };
             match node {
                 HistoryNode::Root { children } | HistoryNode::Group { children, .. } => {
+                    let mut pushed = BTreeSet::new();
                     for &child in children.iter().rev() {
-                        stack.push(child);
+                        if !visited.contains(&child) && pushed.insert(child) {
+                            stack.push(child);
+                        }
                     }
                 }
                 HistoryNode::Step {
@@ -285,5 +289,83 @@ mod tests {
         let bad = "{not json".to_owned();
         assert!(parse_suppressed_nodes(Some(&bad)).is_empty());
         assert!(parse_suppressed_nodes(None).is_empty());
+    }
+
+    #[test]
+    fn json_encoding_detection_skips_leading_whitespace() {
+        let db_bytes = crate::test_support::sqlite_db_with_tables(&[crate::test_support::TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![crate::test_support::Field::Int(1), crate::test_support::Field::Int(0), crate::test_support::Field::Text("  \n\t{\"children\":[2]}")]),
+                (2, vec![crate::test_support::Field::Int(2), crate::test_support::Field::Int(2), crate::test_support::Field::Text(" {\"version\":1,\"stepName\":\"S\",\"functionName\":\"Delete\",\"parameters\":[]}")]),
+            ],
+        }]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &db_bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
+        let db = crate::sqlite::SqliteDb::open(root, &ctx).unwrap();
+        let tree = HistoryTree::load(&db, &BTreeMap::new()).unwrap().unwrap();
+        assert_eq!(tree.encoding, Some(HistoryEncoding::Json));
+        assert!(tree.damaged_nodes.is_empty());
+        assert_eq!(tree.steps.len(), 1);
+        assert_eq!(tree.steps[0].id, 2);
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn collect_ordered_entries_deduplicates_duplicate_and_cyclic_children() {
+        let mut nodes = BTreeMap::new();
+        nodes.insert(
+            1,
+            HistoryNode::Root {
+                children: vec![2, 2, 2, 3, 2, 1],
+            },
+        );
+        nodes.insert(
+            2,
+            HistoryNode::Step {
+                version: Some(1),
+                secondary_version: None,
+                step_name: "A".to_owned(),
+                op_name: "Delete".to_owned(),
+                params: Vec::new(),
+            },
+        );
+        nodes.insert(
+            3,
+            HistoryNode::Group {
+                name: Some("G".to_owned()),
+                children: vec![2, 4, 4, 3, 1],
+            },
+        );
+        nodes.insert(
+            4,
+            HistoryNode::Step {
+                version: Some(1),
+                secondary_version: None,
+                step_name: "B".to_owned(),
+                op_name: "Delete".to_owned(),
+                params: Vec::new(),
+            },
+        );
+        let mut tree = HistoryTree {
+            encoding: Some(HistoryEncoding::MessagePack),
+            root_id: Some(1),
+            nodes,
+            steps: Vec::new(),
+            var_defs: Vec::new(),
+            suppressed_ids: BTreeSet::new(),
+            damaged_nodes: Vec::new(),
+            scan_capped: false,
+        };
+        tree.collect_ordered_entries();
+        let ids: Vec<i64> = tree.steps.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec![2, 4]);
     }
 }

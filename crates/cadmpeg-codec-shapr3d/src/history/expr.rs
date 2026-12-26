@@ -24,6 +24,8 @@ use super::value::{insert_native_option, int_to_f64, TypedValue, METRES_TO_MM};
 
 // resource-cap: MAX_EXPR_DEPTH = 2
 const MAX_EXPR_DEPTH: usize = 64;
+// resource-cap: MAX_EXPR_VISITS = 2
+const MAX_EXPR_VISITS: usize = 4096;
 
 /// Decoded variable definition table and cached evaluation values.
 #[derive(Debug, Default)]
@@ -44,10 +46,11 @@ pub(crate) enum EvalValue {
 }
 
 impl EvalValue {
-    pub(crate) const fn as_f64(self) -> Option<f64> {
+    pub(crate) fn as_scalar_f64(self) -> Option<f64> {
         match self {
             Self::LengthM(v) | Self::AngleRad(v) | Self::Real(v) => Some(v),
-            Self::Int(_) | Self::Bool(_) => None,
+            Self::Int(i) => int_to_f64(i),
+            Self::Bool(_) => None,
         }
     }
 
@@ -161,7 +164,7 @@ fn lower_var_def(
             NativeOption::Integer(Dimension::Literal(var.kind)),
         );
         losses.push(Shapr3dLossCode::HistoryExpressionPartial.note(format!(
-            "variable `{}` (node {}) carries unverified kind {}",
+            "variable `{}` (node {}) uses kind {}; its meaning is not established",
             var.name, var.id, var.kind
         )));
     }
@@ -222,6 +225,7 @@ pub(crate) fn bind_length_param(
         }
         HistoryNode::Step { .. } => {
             let mut visited = BTreeSet::new();
+            let mut remaining = MAX_EXPR_VISITS;
             let mut used_unverified_op = false;
             let ast = lower_expr_node(
                 bind.tree,
@@ -229,44 +233,48 @@ pub(crate) fn bind_length_param(
                 param_node_id,
                 0,
                 &mut visited,
+                &mut remaining,
                 &mut used_unverified_op,
             )?;
-            let mut eval_visited = BTreeSet::new();
-            let cached_m = eval_expr_node(
-                bind.tree,
-                bind.values_by_name,
-                param_node_id,
-                0,
-                &mut eval_visited,
-            )
-            .and_then(EvalValue::as_length_m);
+            let mut eval_state = EvalState {
+                tree: bind.tree,
+                values_by_name: bind.values_by_name,
+                visited: BTreeSet::new(),
+                remaining: MAX_EXPR_VISITS,
+                memo: BTreeMap::new(),
+                transient: false,
+            };
+            let cached_m =
+                eval_expr_node(&mut eval_state, param_node_id, 0).and_then(EvalValue::as_length_m);
             if used_unverified_op {
                 losses.push(Shapr3dLossCode::HistoryExpressionPartial.note(format!(
-                    "expression node {param_node_id} on {slot_key} uses arithmetic AST operations pending wider verification"
+                    "expression node {param_node_id} on {slot_key} uses arithmetic operations whose full edge-case rules are not established"
                 )));
             }
             let pid = parameter_id(param_node_id);
-            let value = cached_m
-                .and_then(|m| FiniteReal::new(m * METRES_TO_MM))
-                .map(ParameterValue::Number);
-            extra_params.push(DesignParameter {
-                id: pid.clone(),
-                scope: bind.scope_id.clone(),
-                owner: Some(ParameterOwner::Feature(bind.owner.clone())),
-                position: None,
-                name: NonBlankString::new(slot_key),
-                kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-                unit: Some(Unit::from(UnitSymbol::M)),
-                definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(ast))),
-                value,
-                display: None,
-                tolerance: None,
-                decimals: None,
-                comment: None,
-                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-                native_ref: None,
-            });
+            if !extra_params.iter().any(|p| p.id == pid) {
+                let value = cached_m
+                    .and_then(|m| FiniteReal::new(m * METRES_TO_MM))
+                    .map(ParameterValue::Number);
+                extra_params.push(DesignParameter {
+                    id: pid.clone(),
+                    scope: bind.scope_id.clone(),
+                    owner: Some(ParameterOwner::Feature(bind.owner.clone())),
+                    position: None,
+                    name: NonBlankString::new(slot_key),
+                    kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
+                    unit: Some(Unit::from(UnitSymbol::M)),
+                    definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(ast))),
+                    value,
+                    display: None,
+                    tolerance: None,
+                    decimals: None,
+                    comment: None,
+                    native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+                    source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+                    native_ref: None,
+                });
+            }
             Some((Dimension::Parameter(pid), cached_m))
         }
         _ => None,
@@ -280,11 +288,13 @@ pub(crate) fn lower_expr_node(
     node_id: i64,
     depth: usize,
     visited: &mut BTreeSet<i64>,
+    remaining: &mut usize,
     used_unverified_op: &mut bool,
 ) -> Option<Node<ParameterRef>> {
-    if depth > MAX_EXPR_DEPTH || !visited.insert(node_id) {
+    if depth > MAX_EXPR_DEPTH || *remaining == 0 || !visited.insert(node_id) {
         return None;
     }
+    *remaining -= 1;
     let result = match tree.node(node_id)? {
         HistoryNode::Literal(lit) => match lit {
             TypedValue::Length(m) => Node::literal(*m, Unit::from(UnitSymbol::M)),
@@ -307,6 +317,7 @@ pub(crate) fn lower_expr_node(
             *target_node,
             depth + 1,
             visited,
+            remaining,
             used_unverified_op,
         ),
         HistoryNode::Step {
@@ -321,6 +332,7 @@ pub(crate) fn lower_expr_node(
                     *params.get(1)?,
                     depth + 1,
                     visited,
+                    remaining,
                     used_unverified_op,
                 )?;
                 let right = lower_expr_node(
@@ -329,6 +341,7 @@ pub(crate) fn lower_expr_node(
                     *params.get(2)?,
                     depth + 1,
                     visited,
+                    remaining,
                     used_unverified_op,
                 )?;
                 match op_code {
@@ -347,6 +360,7 @@ pub(crate) fn lower_expr_node(
                     *params.first()?,
                     depth + 1,
                     visited,
+                    remaining,
                     used_unverified_op,
                 )?;
                 Some(Node::Unary {
@@ -366,6 +380,7 @@ pub(crate) fn lower_expr_node(
                     *params.first()?,
                     depth + 1,
                     visited,
+                    remaining,
                     used_unverified_op,
                 )?;
                 let unit_one = Node::literal(1.0, unit)?;
@@ -379,19 +394,37 @@ pub(crate) fn lower_expr_node(
     result
 }
 
+/// Mutable state for bounded, memoized expression evaluation.
+pub(crate) struct EvalState<'a> {
+    pub(crate) tree: &'a HistoryTree,
+    pub(crate) values_by_name: &'a BTreeMap<String, EvalValue>,
+    pub(crate) visited: BTreeSet<i64>,
+    pub(crate) remaining: usize,
+    pub(crate) memo: BTreeMap<i64, Option<EvalValue>>,
+    pub(crate) transient: bool,
+}
+
 /// Evaluate an expression AST node into source units (metres / radians / real).
 pub(crate) fn eval_expr_node(
-    tree: &HistoryTree,
-    values_by_name: &BTreeMap<String, EvalValue>,
+    state: &mut EvalState<'_>,
     node_id: i64,
     depth: usize,
-    visited: &mut BTreeSet<i64>,
 ) -> Option<EvalValue> {
-    if depth > MAX_EXPR_DEPTH || !visited.insert(node_id) {
+    if depth > MAX_EXPR_DEPTH || state.remaining == 0 {
+        state.transient = true;
         return None;
     }
-    let result = match tree.node(node_id)? {
-        HistoryNode::Literal(lit) => match lit {
+    if let Some(&cached) = state.memo.get(&node_id) {
+        return cached;
+    }
+    if !state.visited.insert(node_id) {
+        state.transient = true;
+        return None;
+    }
+    state.remaining -= 1;
+    let outer_transient = std::mem::replace(&mut state.transient, false);
+    let result = match state.tree.node(node_id) {
+        Some(HistoryNode::Literal(lit)) => match lit {
             TypedValue::Length(m) => Some(EvalValue::LengthM(*m)),
             TypedValue::Angle(rad) => Some(EvalValue::AngleRad(*rad)),
             TypedValue::Real(r) | TypedValue::RawFloat(r) => Some(EvalValue::Real(*r)),
@@ -399,74 +432,127 @@ pub(crate) fn eval_expr_node(
             TypedValue::Bool(b) => Some(EvalValue::Bool(*b)),
             _ => None,
         },
-        HistoryNode::VarRef { name } => values_by_name.get(name).copied(),
-        HistoryNode::ExprWrap { target_node, .. } => {
-            eval_expr_node(tree, values_by_name, *target_node, depth + 1, visited)
+        Some(HistoryNode::VarRef { name }) => state.values_by_name.get(name).copied(),
+        Some(HistoryNode::ExprWrap { target_node, .. }) => {
+            let target = *target_node;
+            eval_expr_node(state, target, depth + 1)
         }
-        HistoryNode::Step {
+        Some(HistoryNode::Step {
             op_name, params, ..
-        } => match op_name.as_str() {
-            "ArithmeticBinaryOperation" => {
-                let op_code = tree.literal(*params.first()?)?.as_int()?;
-                let lhs =
-                    eval_expr_node(tree, values_by_name, *params.get(1)?, depth + 1, visited)?;
-                let rhs =
-                    eval_expr_node(tree, values_by_name, *params.get(2)?, depth + 1, visited)?;
-                eval_binop(op_code, lhs, rhs)
-            }
-            "ArithmeticNegate" => {
-                let inner =
-                    eval_expr_node(tree, values_by_name, *params.first()?, depth + 1, visited)?;
-                match inner {
-                    EvalValue::LengthM(v) => Some(EvalValue::LengthM(-v)),
-                    EvalValue::AngleRad(v) => Some(EvalValue::AngleRad(-v)),
-                    EvalValue::Real(v) => Some(EvalValue::Real(-v)),
-                    EvalValue::Int(v) => v.checked_neg().map(EvalValue::Int),
-                    EvalValue::Bool(_) => None,
-                }
-            }
-            "ApplyUnit" => {
-                let unit_code = tree.literal(*params.get(1)?)?.as_int()?;
-                let inner =
-                    eval_expr_node(tree, values_by_name, *params.first()?, depth + 1, visited)?;
-                let scalar = inner.as_f64()?;
-                match unit_code {
-                    0 => {
-                        let m = scalar * 0.001;
-                        m.is_finite().then_some(EvalValue::LengthM(m))
+        }) => {
+            let op_name = op_name.clone();
+            let params = params.clone();
+            match op_name.as_str() {
+                "ArithmeticBinaryOperation" => (|| {
+                    let op_code = state.tree.literal(*params.first()?)?.as_int()?;
+                    let lhs = eval_expr_node(state, *params.get(1)?, depth + 1)?;
+                    let rhs = eval_expr_node(state, *params.get(2)?, depth + 1)?;
+                    eval_binop(op_code, lhs, rhs)
+                })(),
+                "ArithmeticNegate" => (|| {
+                    let inner = eval_expr_node(state, *params.first()?, depth + 1)?;
+                    match inner {
+                        EvalValue::LengthM(v) => Some(EvalValue::LengthM(-v)),
+                        EvalValue::AngleRad(v) => Some(EvalValue::AngleRad(-v)),
+                        EvalValue::Real(v) => Some(EvalValue::Real(-v)),
+                        EvalValue::Int(v) => v.checked_neg().map(EvalValue::Int),
+                        EvalValue::Bool(_) => None,
                     }
-                    _ => None,
-                }
+                })(),
+                "ApplyUnit" => (|| {
+                    let unit_code = state.tree.literal(*params.get(1)?)?.as_int()?;
+                    let inner = eval_expr_node(state, *params.first()?, depth + 1)?;
+                    let scalar = inner.as_scalar_f64()?;
+                    match unit_code {
+                        0 => {
+                            let m = scalar * 0.001;
+                            m.is_finite().then_some(EvalValue::LengthM(m))
+                        }
+                        _ => None,
+                    }
+                })(),
+                _ => None,
             }
-            _ => None,
-        },
+        }
         _ => None,
     };
-    visited.remove(&node_id);
+    state.visited.remove(&node_id);
+    let sub_transient = state.transient;
+    if !sub_transient {
+        state.memo.insert(node_id, result);
+    }
+    state.transient = outer_transient || sub_transient;
     result
 }
 
 fn eval_binop(op_code: i64, lhs: EvalValue, rhs: EvalValue) -> Option<EvalValue> {
-    let l = lhs.as_f64()?;
-    let r = rhs.as_f64()?;
-    let value = match op_code {
-        0 => l + r,
-        1 => l - r,
-        2 => l * r,
-        3 if r != 0.0 => l / r,
-        _ => return None,
-    };
-    if !value.is_finite() {
-        return None;
-    }
-    match (op_code, lhs, rhs) {
-        (0 | 1, EvalValue::LengthM(_), EvalValue::LengthM(_)) => Some(EvalValue::LengthM(value)),
-        (0 | 1, EvalValue::AngleRad(_), EvalValue::AngleRad(_)) => Some(EvalValue::AngleRad(value)),
-        (2 | 3, EvalValue::LengthM(_), EvalValue::Real(_))
-        | (2, EvalValue::Real(_), EvalValue::LengthM(_)) => Some(EvalValue::LengthM(value)),
-        (2 | 3, EvalValue::AngleRad(_), EvalValue::Real(_))
-        | (2, EvalValue::Real(_), EvalValue::AngleRad(_)) => Some(EvalValue::AngleRad(value)),
-        _ => Some(EvalValue::Real(value)),
+    let finite = |v: f64| v.is_finite().then_some(v);
+    match op_code {
+        0 => match (lhs, rhs) {
+            (EvalValue::LengthM(l), EvalValue::LengthM(r)) => finite(l + r).map(EvalValue::LengthM),
+            (EvalValue::AngleRad(l), EvalValue::AngleRad(r)) => {
+                finite(l + r).map(EvalValue::AngleRad)
+            }
+            (EvalValue::Int(l), EvalValue::Int(r)) => l.checked_add(r).map(EvalValue::Int),
+            (EvalValue::Real(_) | EvalValue::Int(_), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                finite(lhs.as_scalar_f64()? + rhs.as_scalar_f64()?).map(EvalValue::Real)
+            }
+            _ => None,
+        },
+        1 => match (lhs, rhs) {
+            (EvalValue::LengthM(l), EvalValue::LengthM(r)) => finite(l - r).map(EvalValue::LengthM),
+            (EvalValue::AngleRad(l), EvalValue::AngleRad(r)) => {
+                finite(l - r).map(EvalValue::AngleRad)
+            }
+            (EvalValue::Int(l), EvalValue::Int(r)) => l.checked_sub(r).map(EvalValue::Int),
+            (EvalValue::Real(_) | EvalValue::Int(_), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                finite(lhs.as_scalar_f64()? - rhs.as_scalar_f64()?).map(EvalValue::Real)
+            }
+            _ => None,
+        },
+        2 => match (lhs, rhs) {
+            (EvalValue::LengthM(l), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                finite(l * rhs.as_scalar_f64()?).map(EvalValue::LengthM)
+            }
+            (EvalValue::Real(_) | EvalValue::Int(_), EvalValue::LengthM(r)) => {
+                finite(lhs.as_scalar_f64()? * r).map(EvalValue::LengthM)
+            }
+            (EvalValue::AngleRad(l), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                finite(l * rhs.as_scalar_f64()?).map(EvalValue::AngleRad)
+            }
+            (EvalValue::Real(_) | EvalValue::Int(_), EvalValue::AngleRad(r)) => {
+                finite(lhs.as_scalar_f64()? * r).map(EvalValue::AngleRad)
+            }
+            (EvalValue::Int(l), EvalValue::Int(r)) => l.checked_mul(r).map(EvalValue::Int),
+            (EvalValue::Real(_) | EvalValue::Int(_), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                finite(lhs.as_scalar_f64()? * rhs.as_scalar_f64()?).map(EvalValue::Real)
+            }
+            _ => None,
+        },
+        3 => {
+            let r = rhs.as_scalar_f64()?;
+            if r == 0.0 {
+                return None;
+            }
+            match (lhs, rhs) {
+                (EvalValue::LengthM(l), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                    finite(l / r).map(EvalValue::LengthM)
+                }
+                (EvalValue::AngleRad(l), EvalValue::Real(_) | EvalValue::Int(_)) => {
+                    finite(l / r).map(EvalValue::AngleRad)
+                }
+                (EvalValue::LengthM(l), EvalValue::LengthM(_))
+                | (EvalValue::AngleRad(l), EvalValue::AngleRad(_)) => {
+                    finite(l / r).map(EvalValue::Real)
+                }
+                (
+                    EvalValue::Real(_) | EvalValue::Int(_),
+                    EvalValue::Real(_) | EvalValue::Int(_),
+                ) => finite(lhs.as_scalar_f64()? / r).map(EvalValue::Real),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -557,7 +643,6 @@ mod tests {
                 params: vec![50, 51],
             },
         );
-        // Self-cycle node to verify cycle termination.
         nodes.insert(
             60,
             HistoryNode::Step {
@@ -568,7 +653,6 @@ mod tests {
                 params: vec![60],
             },
         );
-        // Division by zero node.
         nodes.insert(70, HistoryNode::Literal(TypedValue::Int(3))); // /
         nodes.insert(71, HistoryNode::Literal(TypedValue::Real(0.0)));
         nodes.insert(
@@ -612,46 +696,177 @@ mod tests {
     #[test]
     fn evaluates_and_lowers_arithmetic_negate_and_apply_unit() {
         let tree = sample_tree();
-        let scope_id = super::super::ids::root_definition_id();
+        let scope_id = crate::decode::root_definition_id();
         let mut losses = Vec::new();
         let vars = build_variable_scope(&tree, &scope_id, &mut losses);
         assert_eq!(vars.parameters.len(), 2);
         assert!(losses.is_empty());
 
-        let mut visited = BTreeSet::new();
-        let val = eval_expr_node(&tree, &vars.values_by_name, 42, 0, &mut visited)
+        let mut state = EvalState {
+            tree: &tree,
+            values_by_name: &vars.values_by_name,
+            visited: BTreeSet::new(),
+            remaining: MAX_EXPR_VISITS,
+            memo: BTreeMap::new(),
+            transient: false,
+        };
+        let val = eval_expr_node(&mut state, 42, 0)
             .and_then(EvalValue::as_length_m)
             .unwrap();
         assert!((val - 0.144).abs() < 1e-12);
 
-        visited.clear();
-        let neg = eval_expr_node(&tree, &vars.values_by_name, 43, 0, &mut visited)
+        state.visited.clear();
+        state.remaining = MAX_EXPR_VISITS;
+        state.transient = false;
+        let neg = eval_expr_node(&mut state, 43, 0)
             .and_then(EvalValue::as_length_m)
             .unwrap();
         assert!((neg + 0.144).abs() < 1e-12);
 
-        visited.clear();
-        let mm = eval_expr_node(&tree, &vars.values_by_name, 52, 0, &mut visited)
+        state.visited.clear();
+        state.remaining = MAX_EXPR_VISITS;
+        state.transient = false;
+        let mm = eval_expr_node(&mut state, 52, 0)
             .and_then(EvalValue::as_length_m)
             .unwrap();
         assert!((mm - 0.005).abs() < 1e-12);
 
         let mut used_unverified = false;
-        visited.clear();
+        let mut visited = BTreeSet::new();
+        let mut rem = MAX_EXPR_VISITS;
         assert!(lower_expr_node(
             &tree,
             &vars.params_by_name,
             43,
             0,
             &mut visited,
+            &mut rem,
             &mut used_unverified
         )
         .is_some());
         assert!(used_unverified);
 
-        visited.clear();
-        assert!(eval_expr_node(&tree, &vars.values_by_name, 60, 0, &mut visited).is_none());
-        visited.clear();
-        assert!(eval_expr_node(&tree, &vars.values_by_name, 72, 0, &mut visited).is_none());
+        state.visited.clear();
+        state.remaining = MAX_EXPR_VISITS;
+        state.transient = false;
+        assert!(eval_expr_node(&mut state, 60, 0).is_none());
+        state.visited.clear();
+        state.remaining = MAX_EXPR_VISITS;
+        state.transient = false;
+        assert!(eval_expr_node(&mut state, 72, 0).is_none());
+    }
+
+    #[test]
+    fn dag_expression_respects_visit_budget_and_memoizes_evaluation() {
+        let mut nodes = BTreeMap::new();
+        nodes.insert(1, HistoryNode::Literal(TypedValue::Int(0)));
+        nodes.insert(2, HistoryNode::Literal(TypedValue::Length(0.001)));
+        let levels = 60_i64;
+        for i in 0..levels {
+            let child = if i == 0 { 2 } else { 100 + i - 1 };
+            nodes.insert(
+                100 + i,
+                HistoryNode::Step {
+                    version: Some(72),
+                    secondary_version: Some(72),
+                    step_name: String::new(),
+                    op_name: "ArithmeticBinaryOperation".to_owned(),
+                    params: vec![1, child, child],
+                },
+            );
+        }
+        let tree = HistoryTree {
+            encoding: Some(super::super::tree::HistoryEncoding::MessagePack),
+            root_id: None,
+            nodes,
+            steps: Vec::new(),
+            var_defs: Vec::new(),
+            suppressed_ids: BTreeSet::new(),
+            damaged_nodes: Vec::new(),
+            scan_capped: false,
+        };
+        let top = 100 + levels - 1;
+
+        let empty = BTreeMap::new();
+        let mut state = EvalState {
+            tree: &tree,
+            values_by_name: &empty,
+            visited: BTreeSet::new(),
+            remaining: MAX_EXPR_VISITS,
+            memo: BTreeMap::new(),
+            transient: false,
+        };
+        let val = eval_expr_node(&mut state, top, 0)
+            .and_then(EvalValue::as_length_m)
+            .unwrap();
+        let expected = 0.001 * 2_f64.powi(i32::try_from(levels).unwrap());
+        assert!((val - expected).abs() / expected < 1e-12);
+        assert!(MAX_EXPR_VISITS - state.remaining <= usize::try_from(levels + 2).unwrap());
+
+        let empty_params = BTreeMap::new();
+        let mut visited = BTreeSet::new();
+        let mut rem = MAX_EXPR_VISITS;
+        let mut used_unverified = false;
+        assert!(lower_expr_node(
+            &tree,
+            &empty_params,
+            top,
+            0,
+            &mut visited,
+            &mut rem,
+            &mut used_unverified
+        )
+        .is_none());
+        assert_eq!(rem, 0);
+    }
+
+    #[test]
+    fn eval_binop_handles_integers_and_rejects_mismatched_dimensions() {
+        assert_eq!(
+            eval_binop(2, EvalValue::LengthM(0.01), EvalValue::Int(3)),
+            Some(EvalValue::LengthM(0.03))
+        );
+        assert_eq!(
+            eval_binop(2, EvalValue::Int(4), EvalValue::AngleRad(0.5)),
+            Some(EvalValue::AngleRad(2.0))
+        );
+        assert_eq!(
+            eval_binop(3, EvalValue::LengthM(0.06), EvalValue::Int(2)),
+            Some(EvalValue::LengthM(0.03))
+        );
+        assert_eq!(
+            eval_binop(3, EvalValue::LengthM(0.06), EvalValue::LengthM(0.02)),
+            Some(EvalValue::Real(3.0))
+        );
+        assert_eq!(
+            eval_binop(0, EvalValue::Int(7), EvalValue::Int(5)),
+            Some(EvalValue::Int(12))
+        );
+        assert!(eval_binop(2, EvalValue::LengthM(0.02), EvalValue::LengthM(0.03)).is_none());
+        assert!(eval_binop(0, EvalValue::LengthM(0.02), EvalValue::Real(1.0)).is_none());
+        assert!(eval_binop(0, EvalValue::LengthM(0.02), EvalValue::Int(1)).is_none());
+        assert!(eval_binop(3, EvalValue::Real(1.0), EvalValue::LengthM(0.02)).is_none());
+        assert!(eval_binop(3, EvalValue::LengthM(0.02), EvalValue::Int(0)).is_none());
+    }
+
+    #[test]
+    fn bind_length_param_deduplicates_shared_expression_node_id() {
+        let tree = sample_tree();
+        let scope_id = crate::decode::root_definition_id();
+        let mut losses = Vec::new();
+        let vars = build_variable_scope(&tree, &scope_id, &mut losses);
+        let owner = super::super::ids::step_feature_id(99);
+        let bind = LengthBind {
+            tree: &tree,
+            params_by_name: &vars.params_by_name,
+            values_by_name: &vars.values_by_name,
+            scope_id: &scope_id,
+            owner: &owner,
+        };
+        let mut extra = Vec::new();
+        let first = bind_length_param(&bind, 42, "distance", &mut extra, &mut losses);
+        let second = bind_length_param(&bind, 42, "start_offset", &mut extra, &mut losses);
+        assert!(first.is_some() && second.is_some());
+        assert_eq!(extra.len(), 1);
     }
 }

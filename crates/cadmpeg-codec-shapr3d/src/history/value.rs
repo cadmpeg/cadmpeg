@@ -46,7 +46,8 @@ pub(crate) enum TypedValue {
     Length(f64),
     /// Angle quantity in radians (`MessagePack` tag 12, unit `(2, 1)`).
     Angle(f64),
-    /// 3D vector or position in metres (JSON tag 8, `MessagePack` tag 5).
+    /// 3D vector: position in metres or dimensionless direction vector depending
+    /// on the enclosing map key (JSON tag 8, `MessagePack` tag 5).
     Vec3([f64; 3]),
     /// Frame value in metres (`MessagePack` tag 6).
     Frame(RawFrame),
@@ -179,6 +180,9 @@ impl TypedValue {
 
     /// Converts this value into a CADIR [`NativeOption`] for retention on
     /// native/unresolved operations. Maps flatten to key-sorted list entries.
+    /// `Vec3` values stay raw because untyped 3-tuples carry either positions
+    /// in metres or dimensionless unit direction vectors; typed callers convert
+    /// positions via [`build_frame_value`].
     pub(crate) fn to_native_option(&self) -> Option<NativeOption> {
         match self {
             Self::Unset => None,
@@ -258,6 +262,29 @@ pub(crate) fn build_frame_value(
         y_axis,
         z_axis,
     })
+}
+
+/// Parse a history frame map (`center.position`, `axis.coordinates`,
+/// `referenceDirection.coordinates`) into a right-handed [`FrameValue`] in
+/// millimetres.
+pub(crate) fn parse_frame_map(map: &BTreeMap<String, TypedValue>) -> Option<FrameValue> {
+    let pos = map
+        .get("center")
+        .and_then(TypedValue::as_map)
+        .and_then(|center| center.get("position"))
+        .and_then(TypedValue::as_vec3)?;
+    let axis = map
+        .get("axis")
+        .and_then(TypedValue::as_map)
+        .and_then(|a| a.get("coordinates"))
+        .and_then(TypedValue::as_vec3)?;
+    let ref_dir = map
+        .get("referenceDirection")
+        .and_then(TypedValue::as_map)
+        .and_then(|r| r.get("coordinates"))
+        .and_then(TypedValue::as_vec3)?;
+
+    build_frame_value(pos, axis, ref_dir)
 }
 
 /// Inserts a key-value pair into `options` using the `shapr3d:` namespace.

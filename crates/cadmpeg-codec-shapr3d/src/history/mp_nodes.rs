@@ -108,6 +108,9 @@ fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
         .iter()
         .position(|item| item.as_str().is_some())
         .ok_or_else(|| "MessagePack step node has no string fields".to_owned())?;
+    if first_str > 2 || !arr[..first_str].iter().all(|item| item.as_i64().is_some()) {
+        return Err("MessagePack step node has invalid leading version fields".to_owned());
+    }
     let version = if first_str > 0 { arr[0].as_i64() } else { None };
     let secondary_version = if first_str > 1 { arr[1].as_i64() } else { None };
     let step_name = arr[first_str]
@@ -223,6 +226,12 @@ fn decode_tagged_literal(tagged: &[MsgPackValue], depth: usize) -> Result<TypedV
                 .get(1)
                 .and_then(MsgPackValue::as_array)
                 .ok_or_else(|| "MessagePack frame literal missing payload array".to_owned())?;
+            if frame_arr.len() != 3 {
+                return Err(format!(
+                    "MessagePack frame literal expected 3 vectors, got {}",
+                    frame_arr.len()
+                ));
+            }
             let origin = read_vec3(frame_arr.first())?;
             let normal = read_vec3(frame_arr.get(1))?;
             let u_dir = read_vec3(frame_arr.get(2))?;
@@ -271,10 +280,22 @@ fn decode_tagged_literal(tagged: &[MsgPackValue], depth: usize) -> Result<TypedV
                 .get(1)
                 .and_then(MsgPackValue::as_array)
                 .ok_or_else(|| "MessagePack quantity literal missing payload array".to_owned())?;
+            if payload.len() != 2 {
+                return Err(format!(
+                    "MessagePack quantity literal expected 2 elements, got {}",
+                    payload.len()
+                ));
+            }
             let unit = payload
                 .first()
                 .and_then(MsgPackValue::as_array)
                 .ok_or_else(|| "MessagePack quantity literal missing unit pair".to_owned())?;
+            if unit.len() != 2 {
+                return Err(format!(
+                    "MessagePack quantity unit expected 2 elements, got {}",
+                    unit.len()
+                ));
+            }
             let kind = unit
                 .first()
                 .and_then(MsgPackValue::as_i64)
@@ -319,4 +340,79 @@ fn read_vec3(value: Option<&MsgPackValue>) -> Result<[f64; 3], String> {
         read_finite_f64(coords.get(1))?,
         read_finite_f64(coords.get(2))?,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_json_mp(val: &serde_json::Value, out: &mut Vec<u8>) {
+        match val {
+            serde_json::Value::Null => out.push(0xc0),
+            serde_json::Value::Bool(b) => out.push(if *b { 0xc3 } else { 0xc2 }),
+            serde_json::Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    rmp::encode::write_sint(out, i).unwrap();
+                } else {
+                    rmp::encode::write_f64(out, n.as_f64().unwrap()).unwrap();
+                }
+            }
+            serde_json::Value::String(s) => rmp::encode::write_str(out, s).unwrap(),
+            serde_json::Value::Array(items) => {
+                rmp::encode::write_array_len(out, u32::try_from(items.len()).unwrap()).unwrap();
+                for item in items {
+                    write_json_mp(item, out);
+                }
+            }
+            serde_json::Value::Object(_) => panic!("unexpected map in synthetic node"),
+        }
+    }
+
+    fn encode_mp(val: &serde_json::Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        write_json_mp(val, &mut out);
+        out
+    }
+
+    #[test]
+    fn rejects_extra_step_prefix_and_bad_frame_and_quantity_arity() {
+        let bad_step = encode_mp(&cadmpeg_core::json!([1, 2, 3, "S", "Delete", []]));
+        assert!(decode_node(2, &bad_step).is_err());
+
+        let non_int_prefix = encode_mp(&cadmpeg_core::json!([true, "S", "Delete", []]));
+        assert!(decode_node(2, &non_int_prefix).is_err());
+
+        let good_step = encode_mp(&cadmpeg_core::json!([72, 72, "S", "Delete", []]));
+        assert!(matches!(
+            decode_node(2, &good_step),
+            Ok(HistoryNode::Step {
+                version: Some(72),
+                secondary_version: Some(72),
+                ..
+            })
+        ));
+
+        let bad_frame = encode_mp(&cadmpeg_core::json!([[[
+            6,
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0]
+            ]
+        ]]]));
+        assert!(decode_node(3, &bad_frame).is_err());
+
+        let bad_qty = encode_mp(&cadmpeg_core::json!([[[12, [[1, 1], 0.5, 99]]]]));
+        assert!(decode_node(3, &bad_qty).is_err());
+
+        let bad_unit = encode_mp(&cadmpeg_core::json!([[[12, [[1, 1, 0], 0.5]]]]));
+        assert!(decode_node(3, &bad_unit).is_err());
+
+        let good_qty = encode_mp(&cadmpeg_core::json!([[[12, [[1, 1], 0.5]]]]));
+        assert!(matches!(
+            decode_node(3, &good_qty),
+            Ok(HistoryNode::Literal(TypedValue::Length(v))) if (v - 0.5).abs() < 1e-12
+        ));
+    }
 }

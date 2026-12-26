@@ -30,8 +30,6 @@ pub(crate) struct StepOutputs {
 
 impl StepOutputs {
     /// Build exact step-to-body attribution from `calls` and `names`.
-    /// `known_bodies` maps `PartitionID` -> `BodyId` for bodies present in the
-    /// decoded geometry (or `None` to retain partition IDs without filtering).
     pub(crate) fn from_calls(calls: &CallTable, names: Option<&HistoryNameTable>) -> Self {
         let mut out = Self::default();
         if calls.kind == CallKind::None || calls.kind == CallKind::Other {
@@ -52,11 +50,19 @@ impl StepOutputs {
                         if mark == -1 {
                             deleted.insert(pid);
                         } else {
+                            deleted.remove(&pid);
                             creator.entry(pid).or_insert(step_id);
                             last_changer.insert(pid, step_id);
                         }
                     }
-                    // Legacy import pairing via HistoryNames t0 -> t11.bodyID.
+                    if calls.kind == CallKind::PersistedCalls3 {
+                        for entry in &record.record_entries {
+                            seen.insert(entry.partition_id);
+                            if entry.consumed {
+                                deleted.insert(entry.partition_id);
+                            }
+                        }
+                    }
                     if record.op_name.as_deref() == Some("MaterializeImportedBodies") {
                         if let Some(table) = names {
                             for &(pid, name_id) in &record.record_first_names {
@@ -72,6 +78,7 @@ impl StepOutputs {
                 CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
                     for entry in &record.created {
                         seen.insert(entry.partition_id);
+                        deleted.remove(&entry.partition_id);
                         creator.entry(entry.partition_id).or_insert(step_id);
                         last_changer.insert(entry.partition_id, step_id);
                         if record.op_name.as_deref() == Some("MaterializeImportedBodies") {
@@ -79,21 +86,40 @@ impl StepOutputs {
                                 .insert(entry.first_id, entry.partition_id);
                         }
                     }
-                    for entry in &record.touched {
-                        seen.insert(entry.partition_id);
-                        match entry.state {
-                            TouchState::Changed => {
-                                creator.entry(entry.partition_id).or_insert(step_id);
-                                last_changer.insert(entry.partition_id, step_id);
+                    if record.partition_states.is_empty() {
+                        for entry in &record.touched {
+                            seen.insert(entry.partition_id);
+                            match entry.state {
+                                TouchState::Changed => {
+                                    deleted.remove(&entry.partition_id);
+                                    creator.entry(entry.partition_id).or_insert(step_id);
+                                    last_changer.insert(entry.partition_id, step_id);
+                                }
+                                TouchState::UsedUp => {
+                                    deleted.insert(entry.partition_id);
+                                }
+                                TouchState::Kept => {}
                             }
-                            TouchState::UsedUp => {
-                                deleted.insert(entry.partition_id);
+                        }
+                    } else {
+                        for &(pid, state) in &record.partition_states {
+                            seen.insert(pid);
+                            match state {
+                                TouchState::Changed => {
+                                    deleted.remove(&pid);
+                                    creator.entry(pid).or_insert(step_id);
+                                    last_changer.insert(pid, step_id);
+                                }
+                                TouchState::UsedUp => {
+                                    deleted.insert(pid);
+                                }
+                                TouchState::Kept => {}
                             }
-                            TouchState::Kept => {}
                         }
                     }
                     for entry in &record.forked {
                         seen.insert(entry.new_partition_id);
+                        deleted.remove(&entry.new_partition_id);
                         creator.entry(entry.new_partition_id).or_insert(step_id);
                         last_changer.insert(entry.new_partition_id, step_id);
                     }
@@ -102,20 +128,27 @@ impl StepOutputs {
             }
         }
 
+        let mut created_sets: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+        let mut changed_sets: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
         for pid in seen {
             if !deleted.contains(&pid) {
                 out.live_partitions.insert(pid);
                 if let Some(&step_id) = creator.get(&pid) {
-                    out.created_by_step.entry(step_id).or_default().push(pid);
+                    created_sets.entry(step_id).or_default().insert(pid);
                 }
                 if let Some(&step_id) = last_changer.get(&pid) {
-                    out.last_changed_by_step
-                        .entry(step_id)
-                        .or_default()
-                        .push(pid);
+                    changed_sets.entry(step_id).or_default().insert(pid);
                 }
             }
         }
+        out.created_by_step = created_sets
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect();
+        out.last_changed_by_step = changed_sets
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect();
         out
     }
 
@@ -418,5 +451,45 @@ mod tests {
         assert_eq!(ir.design.scopes[0].current.len(), 1);
         assert_eq!(ir.design.scopes[0].current[0].bodies, vec![b200, b300]);
         assert!(ir.design.scopes[0].unproduced.is_empty());
+    }
+
+    #[test]
+    fn restores_deleted_partition_tracks_untagged_used_up_and_dedups() {
+        let mut r1 = mk_record(10, "Extrude");
+        r1.partition_states.push((500, TouchState::UsedUp));
+        r1.partition_states.push((600, TouchState::UsedUp));
+        let mut r2 = mk_record(20, "Transform");
+        r2.partition_states.push((500, TouchState::Changed));
+        r2.touched.push(CallTouched {
+            tag: 1,
+            partition_id: 500,
+            state: TouchState::Changed,
+            own_body_name: None,
+            joined_tags: Vec::new(),
+            tags: Vec::new(),
+            name_ids: Vec::new(),
+        });
+        r2.touched.push(CallTouched {
+            tag: 2,
+            partition_id: 500,
+            state: TouchState::Changed,
+            own_body_name: None,
+            joined_tags: Vec::new(),
+            tags: Vec::new(),
+            name_ids: Vec::new(),
+        });
+        let calls = CallTable {
+            kind: CallKind::PersistedCalls5,
+            records: vec![r1, r2],
+            step_ops: BTreeMap::new(),
+            step_names: BTreeMap::new(),
+            import_transforms: BTreeMap::new(),
+            scan_capped: false,
+        };
+        let outputs = StepOutputs::from_calls(&calls, None);
+        assert!(outputs.live_partitions.contains(&500));
+        assert!(!outputs.live_partitions.contains(&600));
+        assert_eq!(outputs.created_by_step.get(&20), Some(&vec![500]));
+        assert_eq!(outputs.last_changed_by_step.get(&20), Some(&vec![500]));
     }
 }

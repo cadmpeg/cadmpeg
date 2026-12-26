@@ -67,6 +67,9 @@ pub(crate) struct BodyDecodeOutcome {
     pub(crate) transferred: bool,
     pub(crate) scan_capped: bool,
     pub(crate) body_sources: Vec<BodySourceRef>,
+    pub(crate) partition_topologies: BTreeMap<i64, crate::history::refs::PartitionTopology>,
+    pub(crate) imported_topologies:
+        BTreeMap<i64, (BodyId, crate::history::refs::PartitionTopology)>,
 }
 
 struct BodySource {
@@ -84,6 +87,8 @@ struct DecodeSink {
     unknowns: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
     body_sources: Vec<BodySourceRef>,
+    partition_topologies: BTreeMap<i64, crate::history::refs::PartitionTopology>,
+    imported_topologies: BTreeMap<i64, (BodyId, crate::history::refs::PartitionTopology)>,
     losses: Vec<LossNote>,
 }
 
@@ -102,6 +107,8 @@ pub(crate) fn decode_bodies(
         unknowns: Vec::new(),
         given_up: Vec::new(),
         body_sources: Vec::new(),
+        partition_topologies: BTreeMap::new(),
+        imported_topologies: BTreeMap::new(),
         losses: std::mem::take(losses),
     };
     for source in sources {
@@ -129,6 +136,8 @@ pub(crate) fn decode_bodies(
         transferred,
         scan_capped,
         body_sources: sink.body_sources,
+        partition_topologies: sink.partition_topologies,
+        imported_topologies: sink.imported_topologies,
     })
 }
 
@@ -765,6 +774,8 @@ struct BodyHost {
     admitted_entities: u64,
     retained: bool,
     face_node_ids: BTreeMap<String, i64>,
+    collect_topology: bool,
+    topology: Option<crate::history::refs::PartitionTopology>,
 }
 
 impl XtHostHooks for BodyHost {
@@ -807,6 +818,13 @@ impl XtHostHooks for BodyHost {
                     }
                 }
             }
+        }
+        if self.collect_topology {
+            self.topology = Some(crate::history::refs::PartitionTopology::from_graph(
+                &parsed.stream(0).graph,
+                &format!("shapr3d:{}", self.scope),
+                None,
+            ));
         }
         Ok(())
     }
@@ -960,6 +978,8 @@ fn decode_one_body(
         admitted_entities: 0,
         retained: false,
         face_node_ids: BTreeMap::new(),
+        collect_topology: source.partition_id.is_some() || source.import_body_id.is_some(),
+        topology: None,
     };
     let mut xt_host = XtHost {
         profiles,
@@ -1082,6 +1102,18 @@ fn decode_one_body(
             import_body_id: source.import_body_id,
             faces,
         });
+    }
+    if let Some(mut topo) = host.topology.take() {
+        if geometry.bodies.len() == 1 {
+            topo.body_id = Some(geometry.bodies[0].id.clone());
+        }
+        if let Some(pid) = source.partition_id {
+            sink.partition_topologies.insert(pid, topo);
+        } else if let Some(imp_id) = source.import_body_id {
+            if let Some(body_id) = topo.body_id.clone() {
+                sink.imported_topologies.insert(imp_id, (body_id, topo));
+            }
+        }
     }
     if geometry.bodies.is_empty()
         && geometry.surfaces.is_empty()

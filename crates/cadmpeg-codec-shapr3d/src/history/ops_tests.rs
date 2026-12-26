@@ -456,7 +456,7 @@ fn single_set_resolved_id(picks: &Picks<cadmpeg_ir::design::selection::Unordered
 
 #[test]
 fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
-    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let (stream, _, fa_xmt, _, e_xmt) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -526,7 +526,10 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
     let FilletSet::Edges { edges, section, .. } = &edge_fillet.sets[0] else {
         panic!("expected edge set");
     };
-    assert_eq!(single_resolved_id(&edges.picks), "shapr3d:p500:edge#10");
+    assert_eq!(
+        single_resolved_id(&edges.picks),
+        format!("shapr3d:p500:edge#{e_xmt}")
+    );
     assert!(matches!(
         &section.size,
         Some(FilletSize::Radius(Dimension::Literal(r))) if (r.get() - 3.0).abs() < 1e-9
@@ -538,7 +541,10 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
     let FilletSet::Edges { edges, .. } = &face_fillet.sets[0] else {
         panic!("expected edge set carrying face target");
     };
-    assert_eq!(single_resolved_id(&edges.picks), "shapr3d:p500:face#4");
+    assert_eq!(
+        single_resolved_id(&edges.picks),
+        format!("shapr3d:p500:face#{fa_xmt}")
+    );
     assert!(losses
         .iter()
         .any(|note| Shapr3dLossCode::HistoryOptionPartial.matches(note)));
@@ -546,7 +552,7 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
 
 #[test]
 fn decodes_chamfer_with_two_distances() {
-    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let (stream, _, fa_xmt, _, e_xmt) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -593,11 +599,11 @@ fn decodes_chamfer_with_two_distances() {
     let set = &chamfer.sets[0];
     assert_eq!(
         single_set_resolved_id(&set.edges.picks),
-        "shapr3d:p500:edge#10"
+        format!("shapr3d:p500:edge#{e_xmt}")
     );
     assert_eq!(
         single_set_resolved_id(&set.reference.as_ref().expect("reference face").picks),
-        "shapr3d:p500:face#4"
+        format!("shapr3d:p500:face#{fa_xmt}")
     );
     assert!(matches!(
         &set.size,
@@ -610,7 +616,7 @@ fn decodes_chamfer_with_two_distances() {
 
 #[test]
 fn decodes_face_offset_direct_and_reference_modes() {
-    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let (stream, _, fa_xmt, _, _) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -664,7 +670,7 @@ fn decodes_face_offset_direct_and_reference_modes() {
     assert_eq!(direct.result, OffsetResult::Move {});
     assert_eq!(
         single_set_resolved_id(&direct.sets[0].faces.picks),
-        "shapr3d:p500:face#4"
+        format!("shapr3d:p500:face#{fa_xmt}")
     );
     assert!(matches!(
         &direct.sets[0].distance,
@@ -759,7 +765,7 @@ fn vanished_edge_remains_unresolved_native_reference() {
 
 #[test]
 fn decodes_boolean_join_and_keeps_unproven_mode_native() {
-    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let (stream, body_xmt, _, _, _) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
     let names = vec![(
         10,
         0,
@@ -798,7 +804,10 @@ fn decodes_boolean_join_and_keeps_unproven_mode_native() {
     assert_eq!(join.op, Some(BooleanOp::Join));
     assert_eq!(join.tools_after, Some(ToolDisposition::Consumed));
     let target = join.target.as_ref().expect("target selection");
-    assert_eq!(single_set_resolved_id(&target.picks), "shapr3d:p500:body#2");
+    assert_eq!(
+        single_set_resolved_id(&target.picks),
+        format!("shapr3d:p500:body#{body_xmt}")
+    );
 
     let FeatureOperation::Combine(other) = &features[1].definition.operation else {
         panic!("expected Combine");

@@ -4,11 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{Construction, FrameValue};
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
-use cadmpeg_ir::design::names::{CodecId, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, DeleteFaces, MoveFaces, Retention, TransformBodies, TransformMode, TransformStep,
     Transformation,
@@ -19,9 +17,8 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, SolidOutput,
     SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
-};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::loss::Shapr3dLossCode;
@@ -30,8 +27,9 @@ use crate::names::HistoryNameTable;
 use super::dispatch::{emit_native_step, HistoryContext, StepOutcome};
 use super::expr::{bind_length_param, LengthBind};
 use super::ids::{sketch_id_for_controller, step_feature_id};
+use super::refs::{ResolvedRef, TargetKind};
 use super::tree::StepNode;
-use super::value::{build_frame_value, insert_native_option, TypedValue, METRES_TO_MM};
+use super::value::{insert_native_option, parse_frame_map, TypedValue, METRES_TO_MM};
 
 /// Reader for `MaterializeSketchPlane` (3- and 4-parameter layouts).
 pub(crate) fn read_sketch_plane(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOutcome {
@@ -45,10 +43,17 @@ pub(crate) fn read_sketch_plane(ctx: &mut HistoryContext<'_>, step: &StepNode) -
     let mut outcome = StepOutcome::new(FeatureOperation::Sketch(sketch_id));
     if let Some(support) = ctx.param_literal(step, 1) {
         if let Some(name_id) = support.as_name_id() {
-            outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-                "MaterializeSketchPlane step `{}` references support plane name {name_id}",
-                step.id
-            )));
+            if matches!(
+                ctx.refs.resolve_name(ctx.names, name_id, TargetKind::Plane),
+                ResolvedRef::Unresolved { .. }
+            ) {
+                outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(
+                    format!(
+                        "MaterializeSketchPlane step `{}` keeps unresolved support plane reference {name_id}",
+                        step.id
+                    ),
+                ));
+            }
         }
     }
     outcome
@@ -85,13 +90,36 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     ) else {
         return emit_native_step(ctx, step, "Extrude distance parameter is unreadable");
     };
-    ctx.extra_params.extend(extra_params);
+    let mut start_offset_dim = None;
+    let extent_mode = ctx
+        .param_literal(step, 10)
+        .and_then(TypedValue::as_int)
+        .unwrap_or(0);
+    if extent_mode == 1 {
+        if let Some(&p11_node_id) = step.params.get(11) {
+            let mut offset_params = Vec::new();
+            let offset = bind_length_param(
+                &bind,
+                p11_node_id,
+                "start_offset",
+                &mut offset_params,
+                &mut extra_losses,
+            );
+            extra_params.extend(offset_params);
+            if let Some((offset_dim, _)) = offset {
+                start_offset_dim = Some(offset_dim);
+            }
+        }
+    }
+    ctx.push_extra_params(extra_params);
 
-    let (profile, has_inner_loops, unresolved_profile) =
-        build_profile_selection(&profile_ids, Some(ctx.names));
-    if unresolved_profile {
+    let (profile, unresolved_profile) =
+        ctx.refs
+            .build_ordered_selection(ctx.names, &profile_ids, TargetKind::Any);
+    let has_inner_loops = profile_has_inner_loops(&profile_ids, ctx.names);
+    if unresolved_profile > 0 {
         extra_losses.push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "Extrude step `{}` profile keeps native HistoryNames references",
+            "Extrude step `{}` keeps {unresolved_profile} unresolved profile reference(s)",
             step.id
         )));
     }
@@ -106,66 +134,84 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         .and_then(TypedValue::as_int)
         .unwrap_or(0)
         == 1;
-    let extent_mode = ctx
-        .param_literal(step, 10)
-        .and_then(TypedValue::as_int)
-        .unwrap_or(0);
 
     let mut origin = None;
     let mut native_options = NativeOptions::new();
 
     if symmetric {
-        span = Some(Span::symmetric(
-            distance_dim.clone(),
-            SymmetricMeasure::PerSide,
-        ));
-    } else if matches!(distance_dim, Dimension::Literal(_)) && extent_mode != 2 {
-        if let Some(d_m) = distance_m {
-            if d_m < 0.0 {
-                if let Some(pos_mm) = Length::new(-d_m * METRES_TO_MM) {
-                    direction = Some(ExtrudeDirection::ProfileNormal {
-                        reversed: Some(Dimension::Literal(true)),
-                    });
-                    span = Some(Span::one_side(Limit::Amount(Dimension::Literal(pos_mm))));
+        let sym_dim = match (distance_dim.clone(), distance_m) {
+            (Dimension::Literal(len), Some(d_m)) if d_m < 0.0 => {
+                extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
+                    "Extrude step `{}` symmetric negative distance normalized to positive per-side span",
+                    step.id
+                )));
+                Length::new(-len.get()).map_or(distance_dim.clone(), Dimension::Literal)
+            }
+            (Dimension::Parameter(pid), Some(d_m)) if d_m < 0.0 => {
+                extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
+                    "Extrude step `{}` symmetric negative parameter distance negated using its cached sign",
+                    step.id
+                )));
+                Dimension::Negated(pid)
+            }
+            _ => distance_dim.clone(),
+        };
+        span = Some(Span::symmetric(sym_dim, SymmetricMeasure::PerSide));
+    }
+
+    let mut resolved_to_geometry = false;
+    if extent_mode == 1 {
+        if let Some(offset_dim) = start_offset_dim {
+            origin = Some(ExtrudeOrigin::Offset(offset_dim));
+            extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
+                "Extrude step `{}` start offset mapped from p[11]",
+                step.id
+            )));
+        }
+    } else if extent_mode == 2 {
+        if let Some(&p11_node_id) = step.params.get(11) {
+            if let Some(p11_m) = ctx
+                .tree
+                .literal(p11_node_id)
+                .and_then(TypedValue::as_length_m)
+            {
+                if p11_m.abs() > 0.0 {
+                    if let Some(len) = Length::new(p11_m * METRES_TO_MM) {
+                        insert_native_option(
+                            &mut native_options,
+                            "to_face_offset",
+                            NativeOption::Length(Dimension::Literal(len)),
+                        );
+                        extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(
+                            format!(
+                                "Extrude step `{}` extent mode 2 carries non-zero p[11] offset",
+                                step.id
+                            ),
+                        ));
+                    }
                 }
             }
         }
-    }
-
-    if extent_mode == 1 {
-        if let Some(&p11_node_id) = step.params.get(11) {
-            let mut offset_params = Vec::new();
-            let offset = bind_length_param(
-                &bind,
-                p11_node_id,
-                "start_offset",
-                &mut offset_params,
-                &mut extra_losses,
-            );
-            ctx.extra_params.extend(offset_params);
-            if let Some((offset_dim, _)) = offset {
-                origin = Some(ExtrudeOrigin::Offset(offset_dim));
-                extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
-                    "Extrude step `{}` start offset mapped from p[11]",
-                    step.id
-                )));
-            }
-        }
-    } else if extent_mode == 2 {
         if let Some(to_face_id) = ctx.param_literal(step, 12).and_then(TypedValue::as_name_id) {
-            let target = SetSelection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::one(native_name_pick(to_face_id))),
-                native: None,
-            };
+            let (target, unresolved_to_face) =
+                ctx.refs
+                    .build_set_selection(ctx.names, &[to_face_id], TargetKind::Face);
             span = Some(Span::one_side(Limit::ToGeometry {
                 target,
                 offset: None,
                 extend: None,
                 far: None,
             }));
+            resolved_to_geometry = true;
+            if unresolved_to_face > 0 {
+                extra_losses.push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                    "Extrude step `{}` keeps unresolved to-face target {to_face_id}",
+                    step.id
+                )));
+            }
+        } else {
             extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
-                "Extrude step `{}` to-face limit retains native HistoryNames target {to_face_id}",
+                "Extrude step `{}` extent mode 2 lacks a readable target face reference in p[12]",
                 step.id
             )));
         }
@@ -176,9 +222,39 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             NativeOption::Integer(Dimension::Literal(extent_mode)),
         );
         extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
-            "Extrude step `{}` carries unverified extent mode {extent_mode}",
+            "Extrude step `{}` extent mode {extent_mode} meaning is not established",
             step.id
         )));
+    }
+
+    if !symmetric && !resolved_to_geometry {
+        if let Some(d_m) = distance_m {
+            if d_m < 0.0 {
+                match distance_dim {
+                    Dimension::Literal(_) => {
+                        if let Some(pos_mm) = Length::new(-d_m * METRES_TO_MM) {
+                            direction = Some(ExtrudeDirection::ProfileNormal {
+                                reversed: Some(Dimension::Literal(true)),
+                            });
+                            span = Some(Span::one_side(Limit::Amount(Dimension::Literal(pos_mm))));
+                        }
+                    }
+                    Dimension::Parameter(pid) => {
+                        direction = Some(ExtrudeDirection::ProfileNormal {
+                            reversed: Some(Dimension::Literal(true)),
+                        });
+                        span = Some(Span::one_side(Limit::Amount(Dimension::Negated(pid))));
+                        extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(
+                            format!(
+                                "Extrude step `{}` reverses direction from cached negative parameter value",
+                                step.id
+                            ),
+                        ));
+                    }
+                    Dimension::Negated(_) => {}
+                }
+            }
+        }
     }
 
     let draft = ctx
@@ -218,18 +294,34 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             }
             Some(Boolean::NewBody)
         }
-        1 => Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: build_targets(&target_ids),
-        }),
+        1 => {
+            let (targets, unresolved_targets) = resolve_targets(ctx, &target_ids);
+            if unresolved_targets > 0 {
+                extra_losses.push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                    "Extrude step `{}` keeps {unresolved_targets} unresolved boolean target reference(s)",
+                    step.id
+                )));
+            }
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                targets,
+            })
+        }
         3 => {
+            let (targets, unresolved_targets) = resolve_targets(ctx, &target_ids);
+            if unresolved_targets > 0 {
+                extra_losses.push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                    "Extrude step `{}` keeps {unresolved_targets} unresolved boolean target reference(s)",
+                    step.id
+                )));
+            }
             extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
                 "Extrude step `{}` boolean mode 3 mapped to cut",
                 step.id
             )));
             Some(Boolean::Apply {
                 op: BooleanOp::Cut,
-                targets: build_targets(&target_ids),
+                targets,
             })
         }
         other => {
@@ -239,7 +331,7 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
                 NativeOption::Integer(Dimension::Literal(other)),
             );
             extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
-                "Extrude step `{}` carries unverified boolean mode {other}",
+                "Extrude step `{}` boolean mode {other} meaning is not established",
                 step.id
             )));
             None
@@ -374,46 +466,53 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         return emit_native_step(ctx, step, "Delete has empty target list");
     }
 
-    let mut body_picks = Vec::new();
-    let mut face_picks = Vec::new();
+    let mut body_ids = Vec::new();
+    let mut face_ids = Vec::new();
     let mut other_count = 0usize;
     for &raw_id in &target_ids {
-        match classify_name_target(Some(ctx.names), raw_id) {
-            TargetKind::Body => body_picks.push(native_name_pick(raw_id)),
-            TargetKind::Face => face_picks.push(native_name_pick(raw_id)),
-            TargetKind::Other => other_count += 1,
+        match classify_delete_target(ctx, raw_id) {
+            DeleteTargetKind::Body => body_ids.push(raw_id),
+            DeleteTargetKind::Face => face_ids.push(raw_id),
+            DeleteTargetKind::Other => other_count += 1,
         }
     }
 
-    if !body_picks.is_empty() && face_picks.is_empty() && other_count == 0 {
-        let Ok(bodies) = SetSelection::named(Anchor::Input, body_picks) else {
-            return emit_native_step(ctx, step, "Delete body selection contains duplicates");
-        };
-        return StepOutcome::new(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-            bodies,
-            retain: Some(Retention::DeleteSelected),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
-        .with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "Delete step `{}` body target(s) retained as native HistoryNames",
-            step.id
-        )));
+    if !body_ids.is_empty() && face_ids.is_empty() && other_count == 0 {
+        let (bodies, unresolved) =
+            ctx.refs
+                .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
+        let mut outcome =
+            StepOutcome::new(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
+                bodies,
+                retain: Some(Retention::DeleteSelected),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })));
+        if unresolved > 0 {
+            outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                "Delete step `{}` keeps {unresolved} unresolved body target reference(s)",
+                step.id
+            )));
+        }
+        return outcome;
     }
-    if !face_picks.is_empty() && body_picks.is_empty() && other_count == 0 {
-        let Ok(faces) = SetSelection::named(Anchor::Input, face_picks) else {
-            return emit_native_step(ctx, step, "Delete face selection contains duplicates");
-        };
-        return StepOutcome::new(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
+    if !face_ids.is_empty() && body_ids.is_empty() && other_count == 0 {
+        let (faces, unresolved) =
+            ctx.refs
+                .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
+        let mut outcome = StepOutcome::new(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
             faces,
             heal: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
-        })))
-        .with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "Delete step `{}` face target(s) retained as native HistoryNames",
-            step.id
-        )));
+        })));
+        if unresolved > 0 {
+            outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                "Delete step `{}` keeps {unresolved} unresolved face target reference(s)",
+                step.id
+            )));
+        }
+        return outcome;
     }
 
     emit_native_step(ctx, step, "Delete targets mix body, face, or edge kinds")
@@ -497,12 +596,9 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
     };
 
     if !bodies.is_empty() && faces.is_empty() && edges.is_empty() {
-        let Ok(body_sel) = SetSelection::named(
-            Anchor::Input,
-            bodies.into_iter().map(native_name_pick).collect(),
-        ) else {
-            return emit_native_step(ctx, step, "Transform body selection contains duplicates");
-        };
+        let (body_sel, unresolved) =
+            ctx.refs
+                .build_set_selection(ctx.names, &bodies, TargetKind::Body);
         let mode = if copy {
             TransformMode::Copy {
                 count: Some(Dimension::Literal(1)),
@@ -521,22 +617,21 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
             },
         )));
         outcome.extra_losses = losses;
-        outcome
-            .extra_losses
-            .push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-                "Transform step `{}` body selection retained as native HistoryNames",
-                step.id
-            )));
+        if unresolved > 0 {
+            outcome
+                .extra_losses
+                .push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                    "Transform step `{}` keeps {unresolved} unresolved body reference(s)",
+                    step.id
+                )));
+        }
         return outcome;
     }
 
     if !faces.is_empty() && bodies.is_empty() && edges.is_empty() && !copy {
-        let Ok(face_sel) = SetSelection::named(
-            Anchor::Input,
-            faces.into_iter().map(native_name_pick).collect(),
-        ) else {
-            return emit_native_step(ctx, step, "Transform face selection contains duplicates");
-        };
+        let (face_sel, unresolved) =
+            ctx.refs
+                .build_set_selection(ctx.names, &faces, TargetKind::Face);
         let mut outcome = StepOutcome::new(FeatureOperation::MoveFaces(Box::new(MoveFaces {
             faces: face_sel,
             transformation,
@@ -544,108 +639,91 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
             source_settings: NativeOptions::new(),
         })));
         outcome.extra_losses = losses;
-        outcome
-            .extra_losses
-            .push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-                "Transform step `{}` face selection retained as native HistoryNames",
-                step.id
-            )));
+        if unresolved > 0 {
+            outcome
+                .extra_losses
+                .push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
+                    "Transform step `{}` keeps {unresolved} unresolved face reference(s)",
+                    step.id
+                )));
+        }
         return outcome;
     }
 
-    emit_native_step(ctx, step, "Transform targets edges or mixes entity kinds")
+    let reason = if !faces.is_empty() && bodies.is_empty() && edges.is_empty() && copy {
+        "Transform face copy is not mapped to a typed operation"
+    } else {
+        "Transform targets edges or mixes entity kinds"
+    };
+    emit_native_step(ctx, step, reason)
 }
 
-fn build_profile_selection(
-    profile_ids: &[u64],
-    names: Option<&HistoryNameTable>,
-) -> (OrderedSelection, bool, bool) {
-    let mut picks = Vec::with_capacity(profile_ids.len());
-    let mut has_inner_loops = false;
-    let unresolved = true;
-
+fn profile_has_inner_loops(profile_ids: &[u64], names: &HistoryNameTable) -> bool {
     for &raw_id in profile_ids {
-        if let (Some(table), Ok(id)) = (names, i64::try_from(raw_id)) {
-            let unwrapped = table.unwrap_wrappers(id);
-            if let Some(record) = table.get(unwrapped) {
-                if record.kind == 3 {
-                    if let Some(holes) = record
-                        .data
-                        .get("finsOfInnerLoops")
-                        .and_then(|v| v.as_array())
-                    {
-                        if !holes.is_empty() {
-                            has_inner_loops = true;
-                        }
-                    }
-                }
+        let Ok(id) = i64::try_from(raw_id) else {
+            continue;
+        };
+        let unwrapped = names.unwrap_wrappers(id);
+        if let Some(record) = names.get(unwrapped) {
+            if record.kind == 3
+                && record
+                    .data
+                    .get("finsOfInnerLoops")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|holes| !holes.is_empty())
+            {
+                return true;
             }
         }
-        picks.push(native_name_pick(raw_id));
     }
-
-    let sel = OrderedSelection::named(Anchor::Input, picks).unwrap_or(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    });
-    (sel, has_inner_loops, unresolved)
+    false
 }
 
-fn build_targets(target_ids: &[u64]) -> Option<Targets> {
+fn resolve_targets(ctx: &HistoryContext<'_>, target_ids: &[u64]) -> (Option<Targets>, usize) {
     if target_ids.is_empty() {
-        return None;
+        return (None, 0);
     }
-    let picks = target_ids.iter().copied().map(native_name_pick).collect();
-    SetSelection::named(Anchor::Input, picks)
-        .ok()
-        .map(Targets::Selected)
+    let (sel, unresolved): (SetSelection, usize) =
+        ctx.refs
+            .build_set_selection(ctx.names, target_ids, TargetKind::Body);
+    (Some(Targets::Selected(sel)), unresolved)
 }
 
-fn native_name_pick(name_id: u64) -> Picked {
-    let native = CodecId::new(crate::dialect::registry_ids::FORMAT).and_then(|codec| {
-        let value = match i64::try_from(name_id) {
-            Ok(signed) => NativeNameValue::Integers(vec![signed]),
-            Err(_) => NativeNameValue::Text(NonBlankString::new(name_id.to_string())?),
-        };
-        Some(NativeName { codec, value })
-    });
-    Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
-        native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
-enum TargetKind {
+enum DeleteTargetKind {
     Body,
     Face,
     Other,
 }
 
-fn classify_name_target(names: Option<&HistoryNameTable>, raw_id: u64) -> TargetKind {
-    let (Some(table), Ok(id)) = (names, i64::try_from(raw_id)) else {
-        return TargetKind::Other;
+fn classify_delete_target(ctx: &HistoryContext<'_>, raw_id: u64) -> DeleteTargetKind {
+    if let ResolvedRef::Entities(items) = ctx.refs.resolve_name(ctx.names, raw_id, TargetKind::Any)
+    {
+        if let [single] = items.as_slice() {
+            return match single {
+                EntityRef::Body(_) => DeleteTargetKind::Body,
+                EntityRef::Face(_) => DeleteTargetKind::Face,
+                _ => DeleteTargetKind::Other,
+            };
+        }
+    }
+    let Ok(id) = i64::try_from(raw_id) else {
+        return DeleteTargetKind::Other;
     };
-    let unwrapped = table.unwrap_wrappers(id);
-    let Some(record) = table.get(unwrapped) else {
-        return TargetKind::Other;
+    let unwrapped = ctx.names.unwrap_wrappers(id);
+    let Some(record) = ctx.names.get(unwrapped) else {
+        return DeleteTargetKind::Other;
     };
     match record.kind {
-        5 => TargetKind::Body,
-        6 | 9 => TargetKind::Face,
+        5 | 8 => DeleteTargetKind::Body,
+        6 | 9 => DeleteTargetKind::Face,
         0 | 1 => match record
             .data
             .get("qualifier")
             .and_then(serde_json::Value::as_i64)
         {
-            Some(4) => TargetKind::Body,
-            Some(0..=2) => TargetKind::Face,
-            _ => TargetKind::Other,
+            Some(4) => DeleteTargetKind::Body,
+            Some(0..=2) => DeleteTargetKind::Face,
+            _ => DeleteTargetKind::Other,
         },
         11 => {
             if record
@@ -653,12 +731,12 @@ fn classify_name_target(names: Option<&HistoryNameTable>, raw_id: u64) -> Target
                 .get("identifier")
                 .is_none_or(serde_json::Value::is_null)
             {
-                TargetKind::Body
+                DeleteTargetKind::Body
             } else {
-                TargetKind::Other
+                DeleteTargetKind::Other
             }
         }
-        _ => TargetKind::Other,
+        _ => DeleteTargetKind::Other,
     }
 }
 
@@ -698,24 +776,4 @@ fn is_translation_only_delta(
         .and_then(|r| r.get("coordinates"))
         .and_then(TypedValue::as_vec3);
     matches!((start_axis, end_axis, start_ref, end_ref), (Some(sa), Some(ea), Some(sr), Some(er)) if sa == ea && sr == er)
-}
-
-fn parse_frame_map(map: &BTreeMap<String, TypedValue>) -> Option<FrameValue> {
-    let pos = map
-        .get("center")
-        .and_then(TypedValue::as_map)
-        .and_then(|center| center.get("position"))
-        .and_then(TypedValue::as_vec3)?;
-    let axis = map
-        .get("axis")
-        .and_then(TypedValue::as_map)
-        .and_then(|a| a.get("coordinates"))
-        .and_then(TypedValue::as_vec3)?;
-    let ref_dir = map
-        .get("referenceDirection")
-        .and_then(TypedValue::as_map)
-        .and_then(|r| r.get("coordinates"))
-        .and_then(TypedValue::as_vec3)?;
-
-    build_frame_value(pos, axis, ref_dir)
 }

@@ -4,7 +4,7 @@
 //! Additional operation readers register in [`lookup_op`] and return a
 //! [`StepOutcome`] without changing the tree or context signatures.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -71,17 +71,23 @@ pub(crate) struct OutputCtx<'a> {
     pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
 }
 
+// resource-cap: MAX_NATIVE_PARAM_DEPTH = 2
+const MAX_NATIVE_PARAM_DEPTH: usize = 8;
+// resource-cap: MAX_NATIVE_PARAM_VISITS = 2
+const MAX_NATIVE_PARAM_VISITS: usize = 256;
+
 /// Shared context passed to every step reader.
 pub(crate) struct HistoryContext<'a> {
     pub(crate) tree: &'a HistoryTree,
     pub(crate) names: &'a HistoryNameTable,
-    pub(crate) refs: &'a TopologyResolver,
+    pub(crate) refs: &'a TopologyResolver<'a>,
     pub(crate) scope_id: ProductDefinitionId,
     pub(crate) params_by_name: BTreeMap<String, ParameterId>,
     pub(crate) step_outputs: BTreeMap<i64, Vec<BodyId>>,
     pub(crate) losses: &'a mut Vec<LossNote>,
     pub(crate) vars: &'a VariableScope,
     pub(crate) extra_params: Vec<DesignParameter>,
+    pub(crate) emitted_expr_params: BTreeSet<ParameterId>,
     pub(crate) outputs: Option<&'a StepOutputs>,
     pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
 }
@@ -90,7 +96,7 @@ impl<'a> HistoryContext<'a> {
     pub(crate) fn new(
         tree: &'a HistoryTree,
         names: &'a HistoryNameTable,
-        refs: &'a TopologyResolver,
+        refs: &'a TopologyResolver<'a>,
         scope_id: ProductDefinitionId,
         vars: &'a VariableScope,
         output_ctx: &OutputCtx<'a>,
@@ -115,8 +121,17 @@ impl<'a> HistoryContext<'a> {
             losses,
             vars,
             extra_params: Vec::new(),
+            emitted_expr_params: BTreeSet::new(),
             outputs: output_ctx.outputs,
             bodies_by_partition: output_ctx.bodies_by_partition,
+        }
+    }
+
+    pub(crate) fn push_extra_params(&mut self, params: Vec<DesignParameter>) {
+        for param in params {
+            if self.emitted_expr_params.insert(param.id.clone()) {
+                self.extra_params.push(param);
+            }
         }
     }
 
@@ -341,31 +356,53 @@ pub(crate) fn collect_native_params(
 ) {
     for (idx, &param_id) in params.iter().enumerate() {
         let key = format!("p{idx}");
-        let value = match tree.node(param_id) {
-            Some(HistoryNode::Literal(lit)) => lit.to_native_option(),
-            Some(HistoryNode::VarRef { name }) => Some(NativeOption::text(format!("var:{name}"))),
-            Some(HistoryNode::Step { op_name, .. }) => {
-                Some(NativeOption::text(format!("expr:{op_name}")))
-            }
-            Some(HistoryNode::List { children }) => Some(NativeOption::List(
-                children
-                    .iter()
-                    .map(|id| NativeOption::Integer(Dimension::Literal(*id)))
-                    .collect(),
-            )),
-            Some(HistoryNode::Damaged { reason }) => {
-                Some(NativeOption::text(format!("damaged:{reason}")))
-            }
-            Some(HistoryNode::ExprWrap { target_node, .. }) => {
-                Some(NativeOption::text(format!("expr_wrap:{target_node}")))
-            }
-            Some(
-                HistoryNode::Root { .. } | HistoryNode::Group { .. } | HistoryNode::VarDef { .. },
-            )
-            | None => None,
-        };
-        if let Some(value) = value {
+        let mut remaining = MAX_NATIVE_PARAM_VISITS;
+        let mut seen = BTreeSet::new();
+        if let Some(value) = native_option_for_node(tree, param_id, 0, &mut remaining, &mut seen) {
             insert_native_option(native_options, &key, value);
         }
     }
+}
+
+fn native_option_for_node(
+    tree: &HistoryTree,
+    node_id: i64,
+    depth: usize,
+    remaining: &mut usize,
+    seen: &mut BTreeSet<i64>,
+) -> Option<NativeOption> {
+    if depth > MAX_NATIVE_PARAM_DEPTH || *remaining == 0 || !seen.insert(node_id) {
+        return None;
+    }
+    *remaining -= 1;
+    let value = match tree.node(node_id) {
+        Some(HistoryNode::Literal(lit)) => lit.to_native_option(),
+        Some(HistoryNode::VarRef { name }) => Some(NativeOption::text(format!("var:{name}"))),
+        Some(HistoryNode::Step { op_name, .. }) => {
+            Some(NativeOption::text(format!("expr:{op_name}")))
+        }
+        Some(HistoryNode::List { children }) => {
+            let mut out = Vec::with_capacity(children.len());
+            for &child in children {
+                if *remaining == 0 {
+                    break;
+                }
+                if let Some(opt) = native_option_for_node(tree, child, depth + 1, remaining, seen) {
+                    out.push(opt);
+                }
+            }
+            Some(NativeOption::List(out))
+        }
+        Some(HistoryNode::Damaged { reason }) => {
+            Some(NativeOption::text(format!("damaged:{reason}")))
+        }
+        Some(HistoryNode::ExprWrap { target_node, .. }) => {
+            native_option_for_node(tree, *target_node, depth + 1, remaining, seen)
+                .or_else(|| Some(NativeOption::text(format!("expr_wrap:{target_node}"))))
+        }
+        Some(HistoryNode::Root { .. } | HistoryNode::Group { .. } | HistoryNode::VarDef { .. })
+        | None => None,
+    };
+    seen.remove(&node_id);
+    value
 }

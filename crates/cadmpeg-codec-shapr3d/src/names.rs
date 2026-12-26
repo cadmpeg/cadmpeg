@@ -67,13 +67,15 @@ pub(crate) struct HistoryName {
     pub(crate) data: JsonValue,
 }
 
+type StepNameEntries = Vec<(Vec<i64>, i64)>;
+
 /// Canonicalized `HistoryNames` table with optional `HistoryNameAnchoringPoints`.
 #[derive(Debug, Default)]
 pub(crate) struct HistoryNameTable {
     rows: HashMap<i64, HistoryName>,
     canonical_of: HashMap<i64, i64>,
     anchors: BTreeMap<i64, i64>,
-    body_names_by_step: HashMap<i64, Vec<(Vec<i64>, i64)>>,
+    names_by_step: HashMap<(i64, i64), StepNameEntries>,
     import_body_names: HashMap<i64, i64>,
     duplicate_count: usize,
     scan_capped: bool,
@@ -122,21 +124,24 @@ impl HistoryNameTable {
             // discarded-value: HistoryName.version is retained only in test builds until history reads it
             let _ = version;
             let data = serde_json::from_str::<JsonValue>(&text).unwrap_or(JsonValue::Null);
-            if kind == 0
-                && data.get("qualifier").and_then(JsonValue::as_i64) == Some(BODY_QUALIFIER)
-            {
-                if let Some(node_id) = data
-                    .get("callKey")
-                    .and_then(|key| key.get("nodeID"))
-                    .and_then(JsonValue::as_i64)
-                {
-                    let entropy =
-                        json_i64_list(data.get("callKey").and_then(|key| key.get("entropy")));
-                    table
-                        .body_names_by_step
-                        .entry(node_id)
-                        .or_default()
-                        .push((entropy, id));
+            if kind == 0 {
+                if let Some(qualifier) = data.get("qualifier").and_then(JsonValue::as_i64) {
+                    if matches!(qualifier, 0..=2 | BODY_QUALIFIER) {
+                        if let Some(node_id) = data
+                            .get("callKey")
+                            .and_then(|key| key.get("nodeID"))
+                            .and_then(JsonValue::as_i64)
+                        {
+                            let entropy = json_i64_list(
+                                data.get("callKey").and_then(|key| key.get("entropy")),
+                            );
+                            table
+                                .names_by_step
+                                .entry((node_id, qualifier))
+                                .or_default()
+                                .push((entropy, id));
+                        }
+                    }
                 }
             }
             if kind == 11 {
@@ -363,17 +368,34 @@ impl HistoryNameTable {
         self.canonical(name_id)
     }
 
-    /// Return all canonical `Type 0 (qualifier=4)` body names created by `node_id`
-    /// whose `callKey.entropy` starts with `entropy_prefix`.
-    pub(crate) fn body_names_for_step(&self, node_id: i64, entropy_prefix: &[i64]) -> Vec<i64> {
-        let Some(entries) = self.body_names_by_step.get(&node_id) else {
+    /// Return all canonical `Type 0` names created by `node_id` with
+    /// `qualifier` whose `callKey.entropy` starts with `entropy_prefix`.
+    pub(crate) fn names_for_step_and_qualifier(
+        &self,
+        node_id: i64,
+        qualifier: i64,
+        entropy_prefix: &[i64],
+    ) -> Vec<i64> {
+        let Some(entries) = self.names_by_step.get(&(node_id, qualifier)) else {
             return Vec::new();
         };
         entries
             .iter()
             .filter(|(entropy, _)| entropy.starts_with(entropy_prefix))
-            .map(|(_, id)| self.normalize_body_name(*id))
+            .map(|(_, id)| {
+                if qualifier == BODY_QUALIFIER {
+                    self.normalize_body_name(*id)
+                } else {
+                    self.canonical(*id)
+                }
+            })
             .collect()
+    }
+
+    /// Return all canonical `Type 0 (qualifier=4)` body names created by `node_id`
+    /// whose `callKey.entropy` starts with `entropy_prefix`.
+    pub(crate) fn body_names_for_step(&self, node_id: i64, entropy_prefix: &[i64]) -> Vec<i64> {
+        self.names_for_step_and_qualifier(node_id, BODY_QUALIFIER, entropy_prefix)
     }
 
     /// Resolve a target name (after `Type 18`) into the set(s) of canonical body

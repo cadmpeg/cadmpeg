@@ -95,6 +95,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     let mut shared_calls: Option<CallTable> = None;
                     let mut calls_loaded = false;
                     let mut body_sources = Vec::new();
+                    let mut partition_topologies = BTreeMap::new();
+                    let mut imported_topologies = BTreeMap::new();
                     if ctx.depth().scope().holds(ArenaClass::Model) {
                         calls_loaded = true;
                         shared_calls = match names::read_calls(&db) {
@@ -123,6 +125,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         model_transferred = outcome.transferred;
                         scan_capped |= outcome.scan_capped;
                         body_sources = outcome.body_sources;
+                        partition_topologies = outcome.partition_topologies;
+                        imported_topologies = outcome.imported_topologies;
                     }
                     if model_transferred {
                         if let Some(root) = ir.state_root_definition(
@@ -230,6 +234,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                             names,
                                             calls: shared_calls.as_ref(),
                                             bodies_by_partition: &bodies_by_partition,
+                                            partition_topologies: &partition_topologies,
+                                            imported_topologies: &imported_topologies,
                                         },
                                         &mut ir,
                                         &mut losses,
