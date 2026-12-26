@@ -1100,3 +1100,60 @@ fn elevated_layer_2d_shapes_avoid_double_elevation_and_flag_symbols_and_indirect
         "expected indirect SymA -> Group -> SymA cycle to be caught"
     );
 }
+
+#[test]
+fn legacy_186_2d_shapes_are_owned_by_root_definition() {
+    let layout = RecordHeaderLayout::V182;
+    let doc = build_legacy_doc_header(0x8a8, 0x116, 0x658, 25.4, "Millimeters", 0);
+    let mut records = Vec::new();
+    records.extend_from_slice(&build_ref_table(layout, 186, &[(0, 0), (0x2000, 0)]));
+    records.extend_from_slice(&build_name_list_legacy(
+        layout,
+        186,
+        &[(0, ""), (2, "None")],
+    ));
+    records.extend_from_slice(&build_class_record_for_version(
+        layout, 186, 2, 0x1000, 0x80, 0,
+    ));
+    records.extend_from_slice(&build_layer_record(
+        layout, 186, 1, 0x1000, 1, 0, 100.0, 0.0, "Design-1", "", "",
+    ));
+    let mut line_pl = vec![0_u8; 0x18];
+    for v in [0.0_f64, 0.0, 0.0, 10.0] {
+        line_pl.extend_from_slice(&v.to_le_bytes());
+    }
+    line_pl.extend_from_slice(&0_u32.to_le_bytes());
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        0,
+        2,
+        0x2000,
+        [0; 16],
+        &line_pl,
+    ));
+    records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+    records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        version_banner: "VectorWorks 186",
+        format_version: 186,
+        compression: 0,
+        doc_header_override: Some(&doc),
+        body_bytes: &records,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .expect("root definition must exist");
+    assert_eq!(root.bodies.len(), 1);
+    assert_eq!(root.bodies[0], ir.geometry.bodies[0].id);
+}

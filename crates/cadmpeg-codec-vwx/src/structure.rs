@@ -265,6 +265,7 @@ pub(crate) fn decode_structure(
             "structure decoding layout for format version {} is not verified",
             inputs.format_version
         )));
+        ensure_root_body_ownership(ir);
         return Ok(StructureOutcome::default());
     };
 
@@ -297,13 +298,20 @@ pub(crate) fn ensure_root_body_ownership(ir: &mut CadIr) {
     if ir.geometry.bodies.is_empty() {
         return;
     }
-    let Some(root_idx) = ir
+    let root_idx = if let Some(idx) = ir
         .model
         .product_definitions
         .iter()
         .position(ProductDefinition::is_root)
-    else {
-        return;
+    {
+        idx
+    } else {
+        let idx = ir.model.product_definitions.len();
+        ir.model.product_definitions.push(ProductDefinition::root(
+            crate::decode::root_definition_id(),
+            ExternalDocument::default(),
+        ));
+        idx
     };
     let mut owned = BTreeSet::new();
     for def in &ir.model.product_definitions {

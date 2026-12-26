@@ -900,8 +900,16 @@ fn scales_polar_nurbs_axial_poles_only() {
         false,
     )
     .expect("polar nurbs fixture");
-    let scaled =
-        super::parasolid::scale_polar_nurbs_axial(&polar, 10.0).expect("axial scaling succeeds");
+    let mut geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarNurbs {
+        nurbs: polar.clone(),
+    };
+    geometry
+        .try_scale_coordinates([1.0, 10.0])
+        .expect("axial scaling succeeds");
+    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarNurbs { nurbs: scaled } = geometry
+    else {
+        panic!("expected polar nurbs");
+    };
     assert_eq!(
         scaled.radial_control_points(),
         polar.radial_control_points()
