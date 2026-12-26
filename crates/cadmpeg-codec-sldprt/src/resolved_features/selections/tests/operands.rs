@@ -1,7 +1,7 @@
 //! Selections that the operations of a lane store, and the losses for those it gives up.
 
 use super::super::edge_owners::refused_selection_count;
-use super::super::COMPACT_EDGE_VECTOR_MARKER;
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource, ObjectId};
 use crate::resolved_features::bindings::finalize_lane_bindings;
 use crate::test_support::history::{bare_feature, history};
@@ -18,7 +18,7 @@ fn vector(count: u32, role: u8, cells: &[u8]) -> Vec<u8> {
     push_fields(&mut bytes, "00*8");
     bytes.extend(count.to_le_bytes());
     bytes.extend([0, role, 0, 0, 1, 0, 0, 0]);
-    bytes.extend(COMPACT_EDGE_VECTOR_MARKER);
+    bytes.extend(MARKER_VALUE);
     bytes.extend([0, 0]);
     bytes.extend(cells);
     bytes

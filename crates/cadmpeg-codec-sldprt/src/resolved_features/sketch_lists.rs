@@ -414,7 +414,7 @@ impl SketchRecordLists {
     pub(crate) fn is_entity(&self, payload: &[u8], offset: usize) -> bool {
         self.is_curve(payload, offset)
             || (matches!(self.records.get(&offset), Some((_, RecordPlace::Point)))
-                && (point_record(payload, offset) || opaque_point_record(payload, offset))
+                && point_array_record(payload, offset)
                 && !external_record(payload, offset))
     }
 
@@ -429,6 +429,29 @@ impl SketchRecordLists {
             return None;
         }
         curve_form(payload, offset)
+    }
+
+    /// The two point records that the line or arc record at `offset` names by
+    /// position in its sketch, `None` for a position past its point records.
+    /// Only a record that ends on two different positions names ends here, and
+    /// a curve of locus `05 00 01 00` only where both positions hold a record.
+    pub(super) fn curve_points(&self, payload: &[u8], offset: usize) -> Option<[Option<usize>; 2]> {
+        let ListedRecord::Curve { sketch, .. } = self.record(offset)? else {
+            return None;
+        };
+        let form = curve_form(payload, offset);
+        let ends = match form {
+            Some(CurveForm::Line { start, end } | CurveForm::Arc { start, end, .. }) => {
+                [start, end]
+            }
+            None => helper_line(payload, offset)?,
+        };
+        let points = ends.map(|end| sketch.point(end));
+        let locus = offset.checked_add(RecordHead::at(payload, offset).locus)?;
+        let object_indices = form.is_some()
+            && points.contains(&None)
+            && payload.get(locus..locus.checked_add(4)?)? == OBJECT_INDEX_LOCUS;
+        (ends[0] != ends[1] && !object_indices).then_some(points)
     }
 
     pub(super) fn listed_curve_kind(&self, payload: &[u8], offset: usize) -> Option<FramedCurve> {
@@ -555,11 +578,10 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     let count = list_count(payload, head)?;
     let end = first.checked_add(count)?;
     let points = heads.get(first..end)?;
-    if !points.iter().all(|&point| {
-        point_record(payload, point)
-            || opaque_point_record(payload, point)
-            || external_record(payload, point)
-    }) {
+    if !points
+        .iter()
+        .all(|&point| point_array_record(payload, point) || external_record(payload, point))
+    {
         return None;
     }
     // The words before a projected record among the curves can look like a header.
@@ -709,6 +731,11 @@ fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
 
 fn point_record(payload: &[u8], offset: usize) -> bool {
     point_fields(payload, offset).is_some() && curve_fields(payload, offset).is_none()
+}
+
+/// Whether the record at `offset` stands in the point array of a sketch.
+pub(super) fn point_array_record(payload: &[u8], offset: usize) -> bool {
+    point_record(payload, offset) || opaque_point_record(payload, offset)
 }
 
 fn opaque_point_record(payload: &[u8], offset: usize) -> bool {

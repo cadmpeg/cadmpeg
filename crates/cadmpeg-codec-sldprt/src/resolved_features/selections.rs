@@ -43,6 +43,7 @@ use crate::loss::SldprtLossCode;
 use crate::sole::{sole, unanimous};
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::layout::{
     component_face_compact_reference_prefix as compact_face,
     component_face_flagged_operation_prefix as flagged_face,
@@ -832,16 +833,11 @@ fn fillet_face_selection_candidates(
                 else {
                     continue;
                 };
-                let Some(selector) = marker
-                    .checked_sub(8)
-                    .and_then(|start| lane.native_payload.get(start..marker - 4))
-                else {
-                    continue;
-                };
-                if !is_component_vector_selector_for_role(selector, 3) {
-                    continue;
+                if component_vector_at(&lane.native_payload, marker).is_some_and(|(_, selector)| {
+                    is_component_vector_selector_for_role(&selector, 3)
+                }) {
+                    candidates.push((marker, components));
                 }
-                candidates.push((marker, components));
             }
         }
     }
@@ -1620,27 +1616,22 @@ pub(crate) fn surface_reference_matches_at(
     Ok(false)
 }
 
-pub(crate) const COMPACT_EDGE_VECTOR_MARKER: [u8; 16] = [
-    0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
-];
-
 /// The markers of the component vectors in `range` of `payload`.
 pub(crate) fn component_vector_markers(
     payload: &[u8],
     range: Range<usize>,
 ) -> impl Iterator<Item = usize> + '_ {
     let searched = payload.get(range.clone()).unwrap_or_default();
-    memchr::memmem::find_iter(searched, &COMPACT_EDGE_VECTOR_MARKER)
-        .map(move |relative| range.start + relative)
+    memchr::memmem::find_iter(searched, &MARKER_VALUE).map(move |relative| range.start + relative)
 }
 
 /// The cell count and the selector of the component vector whose marker is at
 /// `marker`. The payload can hold that many cells in their shortest form.
-pub(super) fn component_vector_at(payload: &[u8], marker: usize) -> Option<(usize, [u8; 4])> {
+pub(crate) fn component_vector_at(payload: &[u8], marker: usize) -> Option<(usize, [u8; 4])> {
     let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
     let cells = start.checked_add(vector::LEN)?;
     let header = payload.get(start..cells)?;
-    if header[vector::COMPONENT_MARKER..vector::MARKER_TAIL] != COMPACT_EDGE_VECTOR_MARKER
+    if header[vector::COMPONENT_MARKER..vector::MARKER_TAIL] != MARKER_VALUE
         || header[vector::MARKER_TAIL..] != [0, 0]
     {
         return None;
@@ -1876,11 +1867,9 @@ fn previous_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) ->
 }
 
 fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputComponentPathEntry>> {
-    if payload.get(offset..offset + COMPACT_EDGE_VECTOR_MARKER.len())
-        == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+    if payload.get(offset..offset + MARKER_VALUE.len()) == Some(MARKER_VALUE.as_slice())
         || offset.checked_sub(8).is_some_and(|start| {
-            payload.get(start..start + COMPACT_EDGE_VECTOR_MARKER.len())
-                == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+            payload.get(start..start + MARKER_VALUE.len()) == Some(MARKER_VALUE.as_slice())
         })
         || payload
             .get(offset..offset + SURFACE_COMPONENT_LEN)

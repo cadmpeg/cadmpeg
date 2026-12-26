@@ -710,13 +710,14 @@ pub(super) fn normalize_indexed_curve_entities(lane: &mut FeatureInputLane) {
 }
 
 fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
+    let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
     let selected_axis_endpoints = {
         let mut markers_by_id = HashMap::new();
         for marker in &lane.sketch_entities {
             markers_by_id.insert(marker.id(), marker);
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
-        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers, &lists);
         let referrers = marker_referrers(&markers_by_id);
         let mut selected = HashSet::new();
         for curve in markers.iter().copied().filter(|curve| {
@@ -750,7 +751,7 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
             markers_by_id.insert(marker.id(), marker);
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
-        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers, &lists);
         let referrers = marker_referrers(&markers_by_id);
         let mut resolved_curves = HashSet::new();
         let mut resolved_endpoints = HashSet::new();

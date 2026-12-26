@@ -43,6 +43,7 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
+use super::sketch_lists::point_array_record;
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::records::{FeatureInputLane, SketchInputEntity};
@@ -110,6 +111,8 @@ impl SketchTable {
 #[derive(Debug, Default)]
 pub(crate) struct LaneHandles {
     sketches: Vec<SketchTable>,
+    /// The sketch and the array of each record.
+    places: HashMap<usize, (usize, ArrayKind)>,
     kinds: HashMap<HandleTag, ArrayKind>,
 }
 
@@ -117,17 +120,47 @@ impl LaneHandles {
     pub(crate) fn new(payload: &[u8]) -> Self {
         let sketches = lane_tables(payload);
         let kinds = tag_kinds_with_declarations([(payload, &sketches[..])], None);
-        Self { sketches, kinds }
+        let mut places = HashMap::new();
+        for (index, sketch) in sketches.iter().enumerate() {
+            for (kind, records) in [
+                (ArrayKind::Point, &sketch.points),
+                (ArrayKind::Line, &sketch.lines),
+                (ArrayKind::Arc, &sketch.arcs),
+            ] {
+                places.extend(records.iter().map(|&record| (record, (index, kind))));
+            }
+        }
+        Self {
+            sketches,
+            places,
+            kinds,
+        }
     }
 
     pub(crate) fn kind(&self, tag: u16) -> Option<ArrayKind> {
         self.kinds.get(&HandleTag::Class(tag)).copied()
     }
 
-    pub(crate) fn records(&self, kind: ArrayKind, slot: u16) -> impl Iterator<Item = usize> + '_ {
-        self.sketches
-            .iter()
-            .filter_map(move |sketch| sketch.record(kind, slot))
+    /// The records at `slot` in the arrays of `kind` that hold one of `records`,
+    /// `None` where no such array holds one.
+    pub(crate) fn beside(
+        &self,
+        records: impl IntoIterator<Item = usize>,
+        kind: ArrayKind,
+        slot: u16,
+    ) -> Option<Vec<usize>> {
+        let sketches = records
+            .into_iter()
+            .filter_map(|record| self.places.get(&record))
+            .filter(|(_, array)| *array == kind)
+            .map(|(sketch, _)| *sketch)
+            .collect::<HashSet<_>>();
+        (!sketches.is_empty()).then(|| {
+            sketches
+                .into_iter()
+                .filter_map(|sketch| self.sketches.get(sketch)?.record(kind, slot))
+                .collect()
+        })
     }
 }
 
@@ -164,8 +197,6 @@ fn curve_body(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
 }
 
-const POINT_TAGS: [[u8; 2]; 4] = [[0x1e, 0], [0x1a, 0], [0x16, 0], [0x5e, 0]];
-
 fn record_kind(payload: &[u8], offset: usize) -> Option<ArrayKind> {
     if curve_body(payload, offset) {
         if payload.get(offset + 86..offset + 102) == Some(&ARC_TAIL) {
@@ -173,10 +204,7 @@ fn record_kind(payload: &[u8], offset: usize) -> Option<ArrayKind> {
         }
         return (View::u16_le_at(payload, offset + 80) == Some(0)).then_some(ArrayKind::Line);
     }
-    let tag64 = payload.get(offset + 64..offset + 66)?;
-    let tag56 = payload.get(offset + 56..offset + 58)?;
-    (POINT_TAGS.iter().any(|tag| tag == tag64) || tag56 == [0x1e, 0] || tag56 == [0x1a, 0])
-        .then_some(ArrayKind::Point)
+    point_array_record(payload, offset).then_some(ArrayKind::Point)
 }
 
 fn external(payload: &[u8], offset: usize) -> bool {

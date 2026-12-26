@@ -10,6 +10,7 @@ use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
 };
 use crate::sole::sole;
+use cadmpeg_core::decode::index_from_u64;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn resolve_scalar_operand_markers<'a>(
@@ -21,10 +22,18 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
     let resolve = |operand: &FeatureInputOperand, excluded: &dyn Fn(&str) -> bool| {
         let (kind, address) = (operand.kind, operand.entity_index);
         let stated = stated_array(kind, handles);
-        if let Some(marker) =
-            stated.and_then(|array| record_marker(&entities, handles, array, address))
-        {
-            return Some(marker).filter(|marker| !excluded(marker.id()));
+        let records = stated.and_then(|array| {
+            let offsets = entities
+                .iter()
+                .filter_map(|entity| index_from_u64(entity.offset()));
+            handles.beside(offsets, array, address)
+        });
+        if let Some(records) = records {
+            let on_record = |entity: &&SketchInputEntity| {
+                index_from_u64(entity.offset()).is_some_and(|offset| records.contains(&offset))
+            };
+            return sole(entities.iter().copied().filter(on_record))
+                .filter(|marker| !excluded(marker.id()));
         }
         resolve_operand_marker_excluding(&entities, kind, address, excluded).filter(|marker| {
             let point = matches!(
@@ -76,44 +85,15 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
     resolved
 }
 
-/// The record array that the lane states for the tag of an operand, where the
-/// fixed reading of the tag does not know that array. A tag is a class number
-/// of its lane, so the lane decides.
+/// The record array that the lane states for the tag of an operand. A tag is a
+/// class number of its lane, so the lane decides ahead of the fixed reading of
+/// the tag.
 fn stated_array(kind: FeatureInputOperandKind, handles: &LaneHandles) -> Option<ArrayKind> {
-    let tag = match kind {
+    handles.kind(match kind {
         FeatureInputOperandKind::D6 => 0x80d6,
         FeatureInputOperandKind::E1 => 0x80e1,
         FeatureInputOperandKind::Native(tag) => tag.value(),
-    };
-    let point = match kind {
-        FeatureInputOperandKind::Native(NativeOperandTag::TAG_810F) => Some(false),
-        FeatureInputOperandKind::Native(NativeOperandTag::TAG_814C) => Some(true),
-        _ => {
-            let point = operand_accepts_marker(kind, SketchInputKind::Point);
-            (point != operand_accepts_marker(kind, SketchInputKind::LineOrCircle)).then_some(point)
-        }
-    };
-    handles
-        .kind(tag)
-        .filter(|array| point != Some(*array == ArrayKind::Point))
-}
-
-fn record_marker<'a>(
-    entities: &[&'a SketchInputEntity],
-    handles: &LaneHandles,
-    array: ArrayKind,
-    slot: u16,
-) -> Option<&'a SketchInputEntity> {
-    let records = handles
-        .records(array, slot)
-        .filter_map(|record| u64::try_from(record).ok())
-        .collect::<Vec<_>>();
-    sole(
-        entities
-            .iter()
-            .copied()
-            .filter(|entity| records.contains(&entity.offset())),
-    )
+    })
 }
 
 #[cfg(test)]

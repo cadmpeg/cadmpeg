@@ -2,7 +2,7 @@
 
 use super::super::{enrich_history_sweep_profiles, sweep_reference_paths, SweepReferencePath};
 use super::{FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
-use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::input_class;
@@ -64,7 +64,7 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
         let marker = wrapper + 48;
         payload[marker - 12..marker - 8].copy_from_slice(&5u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[4, 2, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
         for index in 0..4 {
             let at = marker + 18 + index * 20;
             payload[at..at + 2]

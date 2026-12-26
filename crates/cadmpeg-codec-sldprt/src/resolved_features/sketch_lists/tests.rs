@@ -437,3 +437,77 @@ fn a_listed_line_between_points_at_one_place_is_a_degenerate_line() {
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, SldprtLossCode::SketchLineDegenerate.kind());
 }
+
+/// A point record of mask `12 00` keeps its place in the point array although
+/// its marker has no coordinates.
+#[test]
+fn a_line_ends_on_the_point_records_at_its_positions() {
+    use crate::records::SketchInputKind;
+    use crate::resolved_features::endpoints::coordinate_rosters::CoordinateRosters;
+    use crate::resolved_features::endpoints::output_curve_endpoint_markers;
+    use crate::test_support::sketch_records::lane_marker;
+    use cadmpeg_core::decode::{index_from_u64, u64_from_index};
+
+    let places = [
+        [0.0, 0.0],
+        [0.01, 0.0],
+        [0.0, 0.0],
+        [0.02, 0.0],
+        [0.0, 0.02],
+    ];
+    let mut payload = vec![0; 7];
+    header(&mut payload, 5);
+    let points = places.map(|[u, v]| point(&mut payload, u, v));
+    payload[points[2] + 64..points[2] + 66].copy_from_slice(&0x12u16.to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let mut helper = |start, end| {
+        let at = curve(&mut payload, start, end, 0, None);
+        let kind = at + kind_offset(&payload, at);
+        payload[kind..kind + 4].copy_from_slice(&0u32.to_le_bytes());
+        payload[at + SELECTOR..at + SELECTOR + 2].copy_from_slice(&5u16.to_le_bytes());
+        at
+    };
+    let lines = [helper(1, 3), helper(3, 4), helper(1, 2), helper(3, 5)];
+
+    let marker = |at: usize, kind, coordinates| {
+        lane_marker(
+            &at.to_string(),
+            "feature",
+            0,
+            u64_from_index(at),
+            kind,
+            coordinates,
+        )
+    };
+    let markers = points
+        .iter()
+        .zip(places)
+        .map(|(&at, place)| {
+            let place = (at != points[2]).then_some(place);
+            marker(at, SketchInputKind::Point, place)
+        })
+        .chain(lines.map(|at| marker(at, SketchInputKind::LineOrCircle, None)))
+        .collect::<Vec<_>>();
+    let by_id = markers
+        .iter()
+        .map(|marker| (marker.id(), marker))
+        .collect::<HashMap<_, _>>();
+    let lists = SketchRecordLists::new(&payload);
+    let rosters = CoordinateRosters::new(markers.iter().collect(), &lists);
+    let ends = lines.map(|line| {
+        let line = by_id[line.to_string().as_str()];
+        output_curve_endpoint_markers(&payload, line, &by_id, &rosters)
+            .into_iter()
+            .map(|end| index_from_u64(end.offset()).unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        ends,
+        [
+            vec![points[1], points[3]],
+            vec![points[3], points[4]],
+            Vec::new(),
+            Vec::new()
+        ]
+    );
+}

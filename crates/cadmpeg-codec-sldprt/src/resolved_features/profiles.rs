@@ -2832,8 +2832,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     object_markers.push(marker);
                 }
             }
-            let object_markers =
-                super::endpoints::coordinate_rosters::CoordinateRosters::new(object_markers);
+            let object_markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(
+                object_markers,
+                record_lists,
+            );
             let object_marker_ids = object_markers
                 .iter()
                 .map(|marker| (marker.offset(), marker.id()))

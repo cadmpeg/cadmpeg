@@ -2687,17 +2687,13 @@ fn legacy_single_face_reference_path_at(
         let Some(token) = View::u16_le_at(prefix, 0) else {
             return Ok(None);
         };
-        let Some(count) = View::u32_le_at(prefix, 10).and_then(|count| usize::try_from(count).ok())
-        else {
-            return Ok(None);
+        let Some((count, selector)) = component_vector_at(payload, control + 22) else {
+            continue;
         };
         if !is_class_token(token)
             || prefix[2..6] != 1u32.to_le_bytes()
             || prefix[6..10] != [0; 4]
-            || !(1..=64).contains(&count)
-            || !is_component_vector_selector(&prefix[14..18])
-            || prefix[22..30] != prefix[30..38]
-            || prefix[38..40] != [0, 0]
+            || !is_component_vector_selector(&selector)
         {
             continue;
         }
@@ -2708,7 +2704,7 @@ fn legacy_single_face_reference_path_at(
             else {
                 continue;
             };
-            search.visit(control + 40, entry_count, prefix[15] == 3)?;
+            search.visit(control + 40, entry_count, selector[1] == 3)?;
         }
     }
     Ok(if search.ambiguous {

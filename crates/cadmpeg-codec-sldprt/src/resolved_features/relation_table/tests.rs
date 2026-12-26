@@ -98,12 +98,16 @@ impl Lane {
 }
 
 fn chain_and_arc() -> (Lane, [usize; 3]) {
+    chain_and_arc_with(LINE_TAG)
+}
+
+fn chain_and_arc_with(line_tag: u16) -> (Lane, [usize; 3]) {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
-    lane.point(Some(7), 0.0, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.01, 0.0, &[(LINE_TAG, 0), (LINE_TAG, 1)]);
-    lane.point(None, 0.01, 0.01, &[(LINE_TAG, 1), (LINE_TAG, 2)]);
-    lane.point(None, 0.0, 0.01, &[(LINE_TAG, 2)]);
+    lane.point(Some(7), 0.0, 0.0, &[(line_tag, 0)]);
+    lane.point(None, 0.01, 0.0, &[(line_tag, 0), (line_tag, 1)]);
+    lane.point(None, 0.01, 0.01, &[(line_tag, 1), (line_tag, 2)]);
+    lane.point(None, 0.0, 0.01, &[(line_tag, 2)]);
     lane.point(None, 0.03, 0.0, &[(ARC_TAG, 0)]);
     lane.point(None, 0.02, 0.01, &[(ARC_TAG, 0)]);
     lane.point(None, 0.02, 0.0, &[]);
@@ -112,8 +116,8 @@ fn chain_and_arc() -> (Lane, [usize; 3]) {
     lane.line(None, 2, 3);
     lane.arc(Some(1), 4, 5, 6);
     lane.payload.resize(lane.payload.len() + 30, 0);
-    let horizontal = lane.row(4, 0, &[(LINE_TAG, 0)]);
-    let tangent = lane.row(6, 1, &[(ARC_TAG, 0), (LINE_TAG, 2)]);
+    let horizontal = lane.row(4, 0, &[(line_tag, 0)]);
+    let tangent = lane.row(6, 1, &[(ARC_TAG, 0), (line_tag, 2)]);
     let coincident = lane.row(9, 0, &[(POINT_TAG, 0), (POINT_TAG, 5)]);
     (lane, [horizontal, tangent, coincident])
 }
@@ -172,6 +176,46 @@ fn a_scalar_operand_takes_the_record_of_the_array_that_its_lane_gives_the_tag() 
         named(&LaneHandles::default()),
         [Some("LineOrCircle-1"), Some("Arc-0")]
     );
+}
+
+/// The fixed reading knows tag `e1 80` as a line tag too, by object index.
+#[test]
+fn a_line_operand_takes_its_slot_where_the_fixed_reading_agrees_on_the_array() {
+    use crate::records::{FeatureInputOperand, FeatureInputOperandKind, SketchInputKind};
+    use crate::resolved_features::operands::resolve_scalar_operand_markers;
+
+    let (mut lane, _) = chain_and_arc_with(0x80e1);
+    let unplaced = lane_tables(&lane.payload)[0].points[6];
+    lane.payload[unplaced + 64..unplaced + 66].copy_from_slice(&[0x12, 0x00]);
+    let sketch = &lane_tables(&lane.payload)[0];
+    let markers = sketch
+        .lines
+        .iter()
+        .zip(1u32..)
+        .map(|(&record, index)| {
+            SketchInputEntity::new(
+                format!("line-{}", index - 1),
+                "lane",
+                index,
+                u64::try_from(record).unwrap(),
+                SketchInputKind::LineOrCircle,
+            )
+            .with_test_identity(Some(index), None)
+        })
+        .collect::<Vec<_>>();
+    let named = |slot| {
+        let operand = FeatureInputOperand {
+            kind: FeatureInputOperandKind::E1,
+            entity_index: slot,
+            offset: 0,
+            reference_ref: "reference".into(),
+            entity_ref: None,
+        };
+        resolve_scalar_operand_markers(&markers, &[operand], &LaneHandles::new(&lane.payload))[0]
+            .map(SketchInputEntity::id)
+    };
+    assert_eq!(named(1), Some("line-1"));
+    assert_eq!(named(3), None);
 }
 
 mod projection {
