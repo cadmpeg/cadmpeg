@@ -186,7 +186,7 @@ fn mesh_common(version: u8) -> Vec<u8> {
     payload
 }
 
-pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: bool) -> Vec<u8> {
+pub(crate) fn mesh_payload(major: u8, minor: u8, unread_vertices: bool, mapping: bool) -> Vec<u8> {
     let mut payload = mesh_common((major << 4) | minor);
     let vertices = [
         [0.0_f32, 0.0, 0.0],
@@ -225,9 +225,8 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: 
         for bytes in [vertex_bytes, normals, uv, Vec::new(), colors] {
             let start = payload.len();
             payload.extend(stored_buffer(&bytes));
-            if bad_vertex_crc && start == mesh_common((major << 4) | minor).len() {
-                payload[start + compressed::CRC32..start + compressed::METHOD]
-                    .copy_from_slice(&0_u32.to_le_bytes());
+            if unread_vertices && start == mesh_common((major << 4) | minor).len() {
+                payload[start + compressed::METHOD] = 9;
             }
         }
     }

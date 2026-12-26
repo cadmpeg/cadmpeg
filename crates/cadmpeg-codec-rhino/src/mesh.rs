@@ -2074,8 +2074,7 @@ mod tests {
 
     #[test]
     fn dropped_compressed_buffer_keeps_its_document_budget_charge() {
-        let mut bytes = buffer(&[1, 2, 3, 4], 1);
-        bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
+        let bytes = buffer(&[1, 2, 3, 4], 1);
         let mut document_budget = MeshBudget::with_limit(4);
         with_expand_bytes(&bytes, |expand| {
             let mut warnings = Diagnostics::new();
@@ -2084,7 +2083,7 @@ mod tests {
                 read_v8(
                     expand,
                     &mut first,
-                    4,
+                    3,
                     "first",
                     &mut warnings,
                     &mut document_budget

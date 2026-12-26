@@ -1187,6 +1187,7 @@ fn parse_view_children(
         let child = chunk_at(data, offset, body.end, archive, false)?;
 
         checksum_children.push(child.range());
+        let losses_before = losses.len();
         if matches!(
             child.typecode,
             VIEW_VIEWPORT | VIEW_CPLANE | VIEW_TARGET | VIEW_POSITION | VIEW_NAME | VIEW_WALLPAPER
@@ -1390,6 +1391,7 @@ fn parse_view_children(
             }
             Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => {
+                losses.truncate(losses_before);
                 let message = format!("{} dropped: {error}", child_kind(child.typecode));
                 push_view_loss(
                     losses,
