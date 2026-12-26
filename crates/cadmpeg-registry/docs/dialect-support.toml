@@ -1599,3 +1599,32 @@ reason = """
 `3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
 `<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
 forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# skp
+# --------------------------------------------------------------------------
+
+[format.skp]
+level = 0
+scored = ["skp:classic", "skp:vff"]
+
+[[support]]
+dialect = "skp:classic"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, preamble, GUID, saved path, timestamp, CVersionMap, and CDib PNG preview extraction, and pending losses for model geometry and appearances."
+
+[[support]]
+dialect = "skp:vff"
+read = "detected"
+write = "none"
+reason = "Content detection, VFF header and embedded ZIP container inspection, meta/meta.dat TLV metadata, model.dat section counting, PNG preview extraction, and pending losses for model geometry and appearances."
+
+[[support]]
+dialect = "skp:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`skp:unknown` means no SketchUp classic or VFF identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
