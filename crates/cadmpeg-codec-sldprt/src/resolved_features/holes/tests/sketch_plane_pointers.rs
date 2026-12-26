@@ -128,3 +128,18 @@ fn plane_pointer_decides_over_an_own_component_frame() {
         ))
     );
 }
+
+#[test]
+fn the_plane_pointer_names_the_support_of_a_profile_without_plane_records() {
+    use crate::resolved_features::sketch_supports::{named_plane, NamedPlane};
+    let (payload, [front, datum, (start, end)]) = lane();
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let named = |pointers: &[SketchPlanePointer]| {
+        named_plane(&index, &frames(), pointers, [datum.0, start, end])
+    };
+    assert_eq!(named(&[]), Some(NamedPlane::Object(DATUM)));
+    assert_eq!(
+        named(&[pointer(start + 8, Some(front))]),
+        Some(NamedPlane::Object(2))
+    );
+}

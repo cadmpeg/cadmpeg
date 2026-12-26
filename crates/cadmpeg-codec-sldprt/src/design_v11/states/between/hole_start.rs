@@ -333,11 +333,7 @@ fn placement_frame<'a>(
 }
 
 fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
-    let plane = FacePlane {
-        origin: plane.origin().get(),
-        normal: *plane.frame().axis().as_raw(),
-    };
-    plane.holds(frame.origin.get(), *frame.z_axis.as_raw())
+    FacePlane::of(plane).holds(frame.origin.get(), *frame.z_axis.as_raw())
 }
 
 fn set_resolved<O: MemberOrder>(selection: &mut Selection<O>, face: &FaceId) -> bool {

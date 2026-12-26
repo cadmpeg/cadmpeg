@@ -42,6 +42,7 @@ pub(crate) struct DesignRead {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) values: ConfigurationValues,
     pub(crate) sketches: Vec<Sketch>,
+    pub(crate) sketch_supports: HashMap<String, String>,
     pub(crate) sketch_entities: Vec<SketchEntity>,
     pub(crate) sketch_texts: Vec<SketchText>,
     pub(crate) sketch_constraints: Vec<SketchConstraint>,

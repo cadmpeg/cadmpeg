@@ -15,6 +15,7 @@ use crate::loss::SldprtLossCode;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -54,6 +55,13 @@ pub(crate) struct FacePlane {
 }
 
 impl FacePlane {
+    pub(crate) fn of(plane: &PlaneSurface) -> Self {
+        Self {
+            origin: plane.origin().get(),
+            normal: *plane.frame().axis().as_raw(),
+        }
+    }
+
     pub(crate) fn holds(&self, origin: Point3, normal: Vector3) -> bool {
         let scale = [
             self.origin.x,
@@ -97,10 +105,7 @@ impl SupportFace {
                 else {
                     return None;
                 };
-                Some(FacePlane {
-                    origin: plane.origin().get(),
-                    normal: *plane.frame().axis().as_raw(),
-                })
+                Some(FacePlane::of(plane))
             })
             .collect();
         Self {

@@ -29,7 +29,6 @@ use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{break_corner, ops, sheet_metal, sketch, swept};
-use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
 use crate::loss::SldprtLossCode;
@@ -116,7 +115,7 @@ pub(super) fn project<'a>(
     scope: &Scope<'_>,
     persistent: Persistent<'a>,
 ) -> Result<Typed<'a>, cadmpeg_core::decode::ResourceLimit> {
-    let supports = supports(&stated.nodes, read, timeline);
+    let supports = supports(stated, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
@@ -815,8 +814,7 @@ pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
 }
 
 fn supports(
-    nodes: &[Node],
-    read: &Read<'_>,
+    stated: &DesignRead,
     timeline: &Timeline,
 ) -> HashMap<FeatureId, (FeatureId, PrincipalEntity)> {
     let principal = timeline
@@ -824,8 +822,9 @@ fn supports(
         .iter()
         .filter_map(|feature| Some((&feature.id, principal_plane(feature)?)))
         .collect::<HashMap<_, _>>();
-    crate::resolved_features::sketch_supports::sketch_supports(nodes, read.histories, read.lanes)
-        .into_iter()
+    stated
+        .sketch_supports
+        .iter()
         .filter_map(|(sketch, plane)| {
             let sketch = timeline.features_by_record.get(sketch)?;
             let plane = timeline.features_by_record.get(plane)?;

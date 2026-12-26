@@ -5,23 +5,31 @@
 
 use std::collections::HashMap;
 
-use crate::classification::{classify, FeatureClass};
+use crate::carchive::reader::SketchPlanePointer;
+use crate::classification::{classify, FeatureClass, PrincipalPlane};
 use crate::design_read::nodes::Node;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
-use super::compact_reference_planes::CompactReferencePlaneIndex;
+use super::compact_reference_planes::{CompactReferencePlaneIndex, PlaneSource, SourceRoute};
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
-use super::holes::{principal_profile_frame, profile_interval, profile_objects};
+use super::holes::{pointed_plane, principal_profile_frame, profile_interval};
+use super::lane_cache::LaneScanCache;
+use super::profiles::ExactProfiles;
 
-pub(crate) fn sketch_supports<'a>(
+/// The plane record of each sketch, by the record of the sketch.
+pub(crate) fn sketch_supports(
     nodes: &[Node],
-    histories: &'a [FeatureHistory],
+    histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> HashMap<&'a str, &'a str> {
+    cache: &LaneScanCache<'_>,
+    exact: &ExactProfiles,
+) -> HashMap<String, String> {
     let mut candidates = HashMap::<&str, Option<&str>>::new();
     for lane in lanes {
-        let objects = profile_objects(histories, lane);
-        let index = CompactReferencePlaneIndex::new(&lane.native_payload);
+        let Some(cached) = cache.get(lane) else {
+            continue;
+        };
+        let objects = cached.profile_objects();
         let plane_frames = lane_sketch_plane_frames(nodes, histories, lane);
         let mut by_object = HashMap::<u32, Option<&str>>::new();
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -43,17 +51,16 @@ pub(crate) fn sketch_supports<'a>(
             .flat_map(|history| &history.features)
             .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
-            let Some([context, start, end]) = profile_interval(&objects, sketch) else {
+            let Some(interval) = profile_interval(objects, sketch) else {
                 continue;
             };
-            let plane = match principal_profile_frame(&plane_frames, &index, context, start, end) {
-                Some(placement) => {
-                    principal_plane_feature(&plane_frames, &by_object, placement.plane)
+            let pointers = exact.planes(&lane.id);
+            let plane = match named_plane(cached.plane_index(), &plane_frames, pointers, interval) {
+                Some(NamedPlane::Principal(plane)) => {
+                    principal_plane_feature(&plane_frames, &by_object, plane)
                 }
-                None => index
-                    .profile_source([context, start, end], &plane_frames)
-                    .and_then(|source| source.feature(&plane_frames))
-                    .and_then(|object| by_object.get(&object).copied().flatten()),
+                Some(NamedPlane::Object(object)) => by_object.get(&object).copied().flatten(),
+                None => None,
             };
             let Some(plane) = plane else {
                 continue;
@@ -70,14 +77,53 @@ pub(crate) fn sketch_supports<'a>(
     }
     candidates
         .into_iter()
-        .filter_map(|(sketch, plane)| Some((sketch, plane?)))
+        .filter_map(|(sketch, plane)| Some((sketch.to_owned(), plane?.to_owned())))
         .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum NamedPlane {
+    Principal(PrincipalPlane),
+    Object(u32),
+}
+
+/// The plane that the profile `[start, end)` names: its own records decide,
+/// then the object that its `sgSketch` plane pointer names (§2.3), then the
+/// plane reference before the profile or of the lane.
+pub(super) fn named_plane(
+    index: &CompactReferencePlaneIndex,
+    plane_frames: &HashMap<u32, SketchPlaneFrame>,
+    pointers: &[SketchPlanePointer],
+    [context, start, end]: [usize; 3],
+) -> Option<NamedPlane> {
+    let principal = |[context, start, end]: [usize; 3]| {
+        principal_profile_frame(plane_frames, index, context, start, end)
+            .map(|placement| NamedPlane::Principal(placement.plane))
+    };
+    let object = |source: PlaneSource| source.feature(plane_frames).map(NamedPlane::Object);
+    let source = index.profile_source_route([context, start, end], plane_frames);
+    let pointed = || {
+        let plane = pointed_plane(pointers, start, end)?;
+        principal([plane.start, plane.start, plane.end]).or_else(|| {
+            index
+                .reference_source(plane.start, plane.end, plane_frames)
+                .or(plane.feature.map(PlaneSource::Feature))
+                .and_then(object)
+        })
+    };
+    principal([context, start, end])
+        .or_else(|| match source? {
+            (source, SourceRoute::Profile) => object(source),
+            _ => None,
+        })
+        .or_else(pointed)
+        .or_else(|| object(source?.0))
 }
 
 fn principal_plane_feature<'a>(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     by_object: &HashMap<u32, Option<&'a str>>,
-    plane: crate::classification::PrincipalPlane,
+    plane: PrincipalPlane,
 ) -> Option<&'a str> {
     let mut features = plane_frames
         .iter()

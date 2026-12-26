@@ -3452,6 +3452,13 @@ fn build_ir(
         pmi_losses.extend(configuration_losses);
         relation_points.extend(configuration_points);
         pmi_losses.extend(relation_points.into_notes());
+        read.sketch_supports = crate::resolved_features::sketch_supports::sketch_supports(
+            &read.nodes,
+            &histories,
+            &all_lanes,
+            lane_cache,
+            &exact_profiles,
+        );
         crate::resolved_features::stream_readings::note_stream_readings(
             &read,
             &unbound_readings,

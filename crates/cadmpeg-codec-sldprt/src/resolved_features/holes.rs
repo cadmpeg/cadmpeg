@@ -1633,7 +1633,7 @@ pub(super) fn sketch_feature_frames_with_cache(
         for feature in histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| feature.xml_tag == "Sketch")
+            .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
             let Some(interval) = profile_interval(objects, feature) else {
                 continue;
